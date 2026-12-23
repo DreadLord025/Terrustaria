@@ -1,27 +1,27 @@
 //! W4-d11 — the aiStyle 101-110 census slice (`Projectile.cs`'s `AI()`
-//! if/else chain, `:33165-34109`). Census on this branch's base (a725acb0):
-//! - **101** (`:33165-33221`, the 536 MedusaHeadRay + the 591
+//! if/else chain, `:33721-34677`). Census on this branch's base (a725acb0):
+//! - **101** (`:33721-33777`, the 536 MedusaHeadRay + the 591
 //!   MinecartMechLaser) — MISSING (no rows, no arm). Ported here.
-//! - **102** (`:33222-33447`, the 539/573/574 tower orbs) — the 574-only
+//! - **102** (`:33778-34009`, the 539/573/574 tower orbs) — the 574-only
 //!   `ai_nebula_eye` stand-in is replaced by the verbatim three-kind
 //!   machine (the release volley, the dust-gate census, the frames).
-//! - **103** (`:33448-33477`, the 540 mark) — already armed
+//! - **103** (`:34010-34039`, the 540 mark) — already armed
 //!   (`ai_stardust_mark`); the row's alpha + the spawn anchor are fixed
 //!   to the C# in projectile.rs / data.rs (a separate commit).
-//! - **104** (`:33478-33511`, the 565 BrainOfConfusion) — MISSING.
-//! - **105** (`:33512-33515` -> `AI_105_SporeSac` `:40043-40192`, the
+//! - **104** (`:34040-34073`, the 565 BrainOfConfusion) — MISSING.
+//! - **105** (`:34074-34077` -> `AI_105_SporeSac` `:40717-40867`, the
 //!   567/568 spore traps) — MISSING.
-//! - **106** (`:33516-33552`, the 569-571 spore gas) — MISSING.
-//! - **107** (`:33553-33678`, the 575 NebulaSphere + the 596
+//! - **106** (`:34078-34114`, the 569-571 spore gas) — MISSING.
+//! - **107** (`:34115-34240`, the 575 NebulaSphere + the 596
 //!   DesertDjinnCurse) — MISSING.
-//! - **108** (`:33679-34025`, the 578/579/813 ritual markers) — the
+//! - **108** (`:34241-34592`, the 578/579/813 ritual markers) — the
 //!   578/579 core is armed (`ai_vortex_ritual`); the 813 arm + the
 //!   dust-gate census + the cues land in projectile.rs (a separate
 //!   commit).
 //! - **109** (`:34593-34632`, the 582 MechanicWrench) — MISSING.
 //! - **110** (`:34633-34677`, the 584 NurseSyringeHeal) — MISSING.
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:18055`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
 //! order; the dust BODIES are skipped (no draw layer wired here) and the
 //! `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS "Dust &
@@ -30,7 +30,7 @@
 //!
 //! Movement is the dispatch's `kill_step` (the `HandleMovement` default
 //! arm's stand-in) run AFTER the AI, exactly as the C# runs
-//! `HandleMovement` after `AI()` (`:17015`) — EXCEPT the 582 wrench,
+//! `HandleMovement` after `AI()` (`:17025`) — EXCEPT the 582 wrench,
 //! whose aiStyle-109 `HandleMovement` arm (`:19531-19592`) bounces off
 //! tiles instead of dying: that arm integrates its own movement (the
 //! `ai_boomerang` precedent).
@@ -55,7 +55,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-101 block (`Projectile.cs:33165-33221`) — the
+/// `AI()`'s aiStyle-101 block (`Projectile.cs:33721-33777`) — the
 /// owner-anchored rays: the 536 MedusaHeadRay hangs off its 535 head
 /// (the `ProjectileKey` lookup), the 591 MinecartMechLaser rides the
 /// owning player's per-tick position delta. Both fade in over 20 ticks
@@ -70,7 +70,7 @@ fn kill(p: &mut Projectile) {
 ///
 /// Movement: the arm pins `Center = anchor - velocity`, then the
 /// dispatch's `kill_step` adds the velocity back (the generic
-/// `UpdatePosition` add, `:20445` — 101 is not on the skip list), so the
+/// `UpdatePosition` add, `:20466` — 101 is not on the skip list), so the
 /// net position is the anchor. ZERO `Main.rand` draws by construction.
 pub(crate) fn ai_medusa_ray(
     p: &mut Projectile,
@@ -78,11 +78,11 @@ pub(crate) fn ai_medusa_ray(
     player: Option<&crate::player::Player>,
     local_owner: u8,
 ) {
-    // `:33167-33169` — the 20-tick fade-in.
+    // `:33723-33725` — the 20-tick fade-in.
     let num782 = 20.0f32;
     p.local_ai[0] += 1.0;
     p.alpha = (255.0 * (p.local_ai[0] / num782)) as i32;
-    // `:33170-33181` — the per-type anchor selector.
+    // `:33726-33737` — the per-type anchor selector.
     let (expected_type, num783) = match p.kind {
         536 => (535u16, 0i32),
         591 => (0, 1),
@@ -90,7 +90,7 @@ pub(crate) fn ai_medusa_ray(
     };
     match num783 {
         1 => {
-            // `:33184-33207` — the 591's player-index anchor.
+            // `:33740-33763` — the 591's player-index anchor.
             let num784 = p.ai[0] as i32;
             let pl = player.filter(|_| num784 == local_owner as i32);
             let valid = pl.is_some_and(|pl| !pl.dead);
@@ -100,7 +100,7 @@ pub(crate) fn ai_medusa_ray(
             }
             let pl = pl.unwrap();
             if p.kind == 591 {
-                // `:33194-33201` — ride the owner's position delta, then
+                // `:33749-33757` — ride the owner's position delta, then
                 // die when the flight opposes the player's travel.
                 p.pos -= p.vel;
                 p.pos += Vec2::new(pl.x - pl.old_x, pl.y - pl.old_y);
@@ -110,7 +110,7 @@ pub(crate) fn ai_medusa_ray(
                     return;
                 }
             } else {
-                // `:33205` — the non-591 case-1 anchor (no rowed kind
+                // `:33761` — the non-591 case-1 anchor (no rowed kind
                 // reaches it today; kept verbatim).
                 let (cx, cy) = pl.center();
                 let c = Vec2::new(cx, cy) - p.vel;
@@ -118,7 +118,7 @@ pub(crate) fn ai_medusa_ray(
             }
         }
         0 => {
-            // `:33209-33217` — the 536's key-linked head anchor.
+            // `:33765-33773` — the 536's key-linked head anchor.
             let Some(center) = parent else {
                 kill(p);
                 return;
@@ -132,7 +132,7 @@ pub(crate) fn ai_medusa_ray(
         }
         _ => {}
     }
-    // `:33220` — the shared rotation tail.
+    // `:33776` — the shared rotation tail.
     p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
     let _ = expected_type;
 }
@@ -143,7 +143,7 @@ fn slot_center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `AI()`'s aiStyle-102 block (`Projectile.cs:33222-33447`) — the three
+/// `AI()`'s aiStyle-102 block (`Projectile.cs:33778-34009`) — the three
 /// tower orbs: the 539 StardustJellyfishSmall (the 407 host), the 573
 /// NebulaBolt (the 424 host) and the 574 NebulaEye (the 420 host, the
 /// 576 laser volley). The machine: the host drag, the sign-homing accel
@@ -181,7 +181,7 @@ pub(crate) fn ai_tower_orb(
     local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
-    // `:33234-33264` — the per-kind parameter table.
+    // `:33790-33821` — the per-kind parameter table.
     // (host type, release tick, accel x/y, speed, !flag49 drag+accel,
     // spawn kind, spawn damage, host-lock flag50)
     let (host_type, release, ax, ay, speed, drag, spawn_kind, spawn_dmg, host_lock) = match p.kind
@@ -191,7 +191,7 @@ pub(crate) fn ai_tower_orb(
         574 => (420, 180.0, 0.15, 0.075, 8.0, true, 576, if expert { 50 } else { 65 }, true),
         _ => return,
     };
-        // `:33266-33275` — the 574's host lock: die when the host is gone,
+        // `:33822-33831` — the 574's host lock: die when the host is gone,
     // else pin timeLeft = 2.
     if host_lock {
         let ok = host.is_some_and(|(_, h)| h.kind.net_id() == host_type as i32 && h.hp > 0);
@@ -201,19 +201,20 @@ pub(crate) fn ai_tower_orb(
         }
         p.time_left = 2;
     }
-    // `:33276-33300` — the counter, the host drag and the homing accel.
+    // `:33832-33856` — the counter, the host drag and the homing accel.
     p.ai[0] += 1.0;
     let mut flag51 = true;
     if p.ai[0] < release {
         let host_ok = host.is_some_and(|(_, h)| h.kind.net_id() == host_type as i32 && h.hp > 0);
         if host_ok {
             let (_, h) = host.unwrap();
-            // `:33283-33286` — the drag rides oldPos[1] (the two-tick-old
-            // position); the port latches `old_x/old_y` once per tick
-            // (the recorded one-tick stand-in, the ai_nebula_eye
-            // precedent it replaces).
-            if drag && (h.old_x != 0.0 || h.old_y != 0.0) {
-                p.pos += Vec2::new(h.x - h.old_x, h.y - h.old_y);
+            // `:33839-33842` — the drag rides `oldPos[1]` (the two-tick-old
+            // ring slot; the `update_trails` mode 6 for 407/420, and 424 has
+            // no trail so `oldPos[1]` stays zero and the drag is skipped,
+            // exactly as the C# `oldPos[1] != Vector2.Zero` gate does).
+            let op1 = h.old_pos[1];
+            if drag && op1 != Vec2::ZERO {
+                p.pos += Vec2::new(h.x - op1.x, h.y - op1.y);
             }
         } else {
             p.ai[0] = release;
@@ -1210,8 +1211,7 @@ mod tests {
         let w = world();
         let mut rng = census();
         let mut h = host_npc(crate::npc::NpcKind::StardustJellyfishBig, 800.0, 400.0);
-        h.old_x = 796.0; // a +4 px host delta
-        h.old_y = 400.0;
+        h.old_pos[1] = Vec2::new(796.0, 400.0); // a +4 px two-tick host delta (`:33839-33841`)
         let mut p = proj(539);
         p.pos = Vec2::new(600.0, 400.0);
         let before = p.pos;

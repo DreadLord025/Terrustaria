@@ -21,75 +21,75 @@
 pub fn victory_medals(difficulty: i32) -> Option<i32> {
     // The three `if (OngoingDifficulty == n)` statements in source order.
     if difficulty == 1 {
-        return Some(3); // `:330`
+        return Some(3); // `:331`
     }
     if difficulty == 2 {
-        return Some(15); // `:334`
+        return Some(15); // `:335`
     }
     if difficulty == 3 {
-        // `:338`'s `AchievementsHelper.NotifyProgressionEvent(23)` is an
+        // `:339`'s `AchievementsHelper.NotifyProgressionEvent(23)` is an
         // achievement-side effect with no port counterpart yet (deferred).
-        return Some(60); // `:339`
+        return Some(60); // `:340`
     }
     None
 }
 
-/// `DD2Event.WinInvasionInternal`'s downed-tier latches (`:316-327`):
+/// `DD2Event.WinInvasionInternal`'s downed-tier latches (`:317-328`):
 /// each `if (OngoingDifficulty >= n)` sets its flag — a tier-3 win latches
-/// all three. The flags persist (`Save` `:151-156`).
+/// all three. The flags persist (`Save` `:152-157`).
 pub fn victory_downed_flags(difficulty: i32) -> (bool, bool, bool) {
     (difficulty >= 1, difficulty >= 2, difficulty >= 3)
 }
 
-/// `DD2Event.CheckProgress`'s wave-complete medal rows (`:405-449`), read
+/// `DD2Event.CheckProgress`'s wave-complete medal rows (`:406-450`), read
 /// AFTER the wave advance (`num3` is the NEW wave). Tier 1 pays on waves
-/// 5 then 4 (`:407-414`), tier 2 on 7/6/5 (`:418-429`), tier 3 on 7/6/5/4
-/// (`:433-448`). The rows are independent `if`s but a single wave matches
+/// 5 then 4 (`:408-415`), tier 2 on 7/6/5 (`:417-431`), tier 3 on 7/6/5/4
+/// (`:432-450`). The rows are independent `if`s but a single wave matches
 /// at most one, so the sum is the C#'s total. No drop on other waves.
 pub fn wave_complete_medals(difficulty: i32, new_wave: i32) -> Option<i32> {
     if difficulty == 1 {
         if new_wave == 5 {
-            return Some(1); // `:409`
+            return Some(1); // `:410`
         }
         if new_wave == 4 {
-            return Some(1); // `:413`
+            return Some(1); // `:414`
         }
     }
     if difficulty == 2 {
         if new_wave == 7 {
-            return Some(6); // `:420`
+            return Some(6); // `:421`
         }
         if new_wave == 6 {
-            return Some(3); // `:424`
+            return Some(3); // `:425`
         }
         if new_wave == 5 {
-            return Some(1); // `:428`
+            return Some(1); // `:429`
         }
     }
     if difficulty == 3 {
         if new_wave == 7 {
-            return Some(25); // `:435`
+            return Some(25); // `:436`
         }
         if new_wave == 6 {
-            return Some(11); // `:439`
+            return Some(11); // `:440`
         }
         if new_wave == 5 {
-            return Some(3); // `:443`
+            return Some(3); // `:444`
         }
         if new_wave == 4 {
-            return Some(1); // `:447`
+            return Some(1); // `:448`
         }
     }
     None
 }
 
-/// `DD2Event.StartVictoryScene` (`:481-505`) — the scene's decision half:
-/// `WonThisRun = true` (`:483`) always; the first Eternia Crystal (548)
-/// flips to `ai[1] = 2, ai[0] = 2` (`:493-494`, `NPC.FindFirstNPC` order)
-/// and EVERY live portal (549) to `ai[0] = 0, ai[1] = 1` (`:496-504`).
+/// `DD2Event.StartVictoryScene` (`:482-506`) — the scene's decision half:
+/// `WonThisRun = true` (`:484`) always; the first Eternia Crystal (548)
+/// flips to `ai[1] = 2, ai[0] = 2` (`:494-495`, `NPC.FindFirstNPC` order)
+/// and EVERY live portal (549) to `ai[0] = 0, ai[1] = 1` (`:497-505`).
 /// With no crystal (`FindFirstNPC == -1`) the C# returns before touching
-/// any portal (`:489-492`). The returned plan is what the app applies;
-/// `_damageTracker.Stop(won: true)` (`:484-487`) has no port counterpart
+/// any portal (`:489-493`). The returned plan is what the app applies;
+/// `_damageTracker.Stop(won: true)` (`:485-488`) has no port counterpart
 /// yet (the tracker is deferred with the scene's filters/music).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VictoryScene<'a> {
@@ -109,9 +109,9 @@ pub struct VictoryScene<'a> {
 /// `None` = -1), `portals` = the active 549 slots in `Main.npc` order.
 pub fn victory_scene<'a>(crystal: Option<usize>, portals: &'a [usize]) -> VictoryScene<'a> {
     VictoryScene {
-        won: true, // `:483` — unconditional, before the lookup
+        won: true, // `:484` — unconditional, before the lookup
         crystal_slot: crystal,
-        // `:489-492`: no crystal → return; the portal loop never runs.
+        // `:489-493`: no crystal → return; the portal loop never runs.
         portal_slots: if crystal.is_some() { portals } else { &[] },
     }
 }
@@ -146,8 +146,8 @@ pub fn attempt_skip_wait_time(time_left: i32) -> Option<i32> {
 }
 
 /// `DD2Event._crystalsDropping_lastWave/_toDrop/_alreadyDropped`
-/// (`:79-83`) — the crystal-drop budget's state; `StartInvasion` zeroes
-/// all three (`:257-259`).
+/// (`:80-84`) — the crystal-drop budget's state; `StartInvasion` zeroes
+/// all three (`:258-260`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CrystalDropState {
     pub last_wave: i32,

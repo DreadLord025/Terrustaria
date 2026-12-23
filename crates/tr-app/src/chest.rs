@@ -875,9 +875,9 @@ fn slot_from_wld<T: crate::prefix::PrefixRandom + ?Sized>(
         kind,
         name: registry::name(kind),
         count: rec.stack as u32,
-        // `Item.Prefix(byte)` on type 0 refuses and leaves prefix 0
-        // (`Item.cs:509-512`); the in-table re-roll deviation is above.
-        prefix: if kind == 0 { 0 } else { rec.prefix as u16 },
+        // `Item.Prefix(byte)` (`Item.cs:498-613`): `0`/non-prefixable kinds
+        // keep 0 (`:505-512`); a rejected no-op prefix re-rolls here.
+        prefix: u16::from(crate::prefix::apply_loaded_prefix(kind, rec.prefix, &mut *rng)),
     }
 }
 
@@ -3028,7 +3028,7 @@ pub(crate) fn try_placing_in_chest(app: &mut App, slot: usize, just_check: bool)
 /// reads that context's array).
 pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) -> bool {
     // `GetCurrentContainer` (`Player.cs:33812-33823`): `chest -2..-5` map to
-    // bank..bank4 and `TryPlacingInChest` (`ChestUI.cs:1205-1210`) walks that
+    // bank..bank4 and `TryPlacingInChest` (`ChestUI.cs:1201-1211`) walks that
     // container too; `IsBlockedFromTransferIntoChest` (`:1283-1294`) refuses a
     // favorited Piggy Bank (3213) into bank and a favorited Void Bag
     // (4131/5325) into bank4.
@@ -3679,8 +3679,9 @@ pub(crate) fn rename_submit(app: &mut App, text: &str) -> u32 {
 /// `SendData(33)` arms of the pending rename: a live source chest (the
 /// `number2 == 1f` arm, `Main.cs:17862`/`:17581`, open-click
 /// `Player.cs:33199`/`:33413`) writes the UTF-16 code-unit count
-/// `text5.Length` (`:901`) — an empty or >-20 name turns into the 255 refusal
-/// byte (`:902-905`) with no text, else `1..=20` carries the text (`:906-909`);
+/// `text5.Length` cast to `byte` (`:901` — mod 256) — an empty or >-20 byte
+/// turns into the 255 refusal byte (`:902-905`) with no text, else `1..=20`
+/// carries the text (`:906-909`);
 /// a missing/null source (`Main.cs:17864-17867` else arm: `SendData(33, ...,
 /// null, ..., number2 = 0f)`) writes the nameless `name_len == 0`. Returns
 /// `(name_len, name)`.
@@ -5777,8 +5778,20 @@ mod tests {
         assert_eq!(chests[0].slots[0], slot(9, 6));
         assert_eq!(chests[0].slots[1], EMPTY_SLOT);
         assert_eq!(chests[2].slots.len(), 40);
-        assert_eq!(chests[1].slots[0], prefixed_slot(24, 4, 3));
-        assert_eq!(to_wld(&chests), records, "entities re-encode byte-equal");
+        // `LoadChests:2795` runs `Item.Prefix(3)`: Keen (3) is a stat no-op
+        // on the Wooden Sword (24) (`Item.cs:1058`), so it is rejected and
+        // re-rolled on the load stream (`from_wld`'s seed-0 `Main.rand`):
+        // Next(4) = 2, RollAPrefix -> rollable[32] = 48.
+        assert_eq!(chests[1].slots[0], prefixed_slot(24, 4, 48));
+        assert_eq!(
+            to_wld(&chests),
+            vec![
+                wld_chest(10, 18, "", 4, vec![wld_slot(9, 6, 0)]),
+                wld_chest(30, 40, "Vault", 3, vec![wld_slot(24, 4, 48)]),
+                wld_chest(50, 60, "", 40, vec![wld_slot(8, 1, 0)]),
+            ],
+            "entities re-encode byte-equal"
+        );
     }
 
     /// DW-3.2 — the duplicate-`(x, y)` removal (`LoadChests:2815-2830`): the
@@ -5869,7 +5882,7 @@ mod tests {
                 wld_slot(58, 99, 7),   // banned (ID/ItemID.cs:70) + oversized + prefixed
                 wld_slot(71, 999, 0),  // copper coins past their maxStack (100)
                 wld_slot(9, 5, 1),      // wood carries no rollable prefix
-                wld_slot(24, 4, 3),     // an in-table prefix stays (c0542 KNOWN DEVIATION)
+                wld_slot(24, 4, 3),     // Keen (3) is a no-op on the Wooden Sword: re-rolled (`Item.Prefix`)
             ],
         )];
         let chests = from_wld(&records);
@@ -5884,8 +5897,8 @@ mod tests {
         assert_eq!(slots[2].count, 5, "the prefix reset keeps the stack");
         assert_eq!(
             slots[3],
-            prefixed_slot(24, 4, 3),
-            "an in-table prefix is untouched (the c0542 KNOWN DEVIATION: C# re-rolls a no-op prefix)"
+            prefixed_slot(24, 4, 48),
+            "Keen (3) is a stat no-op on item 24: Item.Prefix rejects it and re-rolls to 48 (seed-0 stream)"
         );
     }
 
@@ -5934,7 +5947,9 @@ mod tests {
         let records =
             tr_core::wld::sections::chests::read(&mut r, 293).expect("the legacy record reads");
         assert_eq!(records[0].slots[0].stack, 1, "`item.stack = 1`");
-        assert_eq!(from_wld(&records)[0].slots[0], prefixed_slot(24, 1, 3));
+        // `item.Prefix(3)` on the Wooden Sword (24) rejects the no-op Keen
+        // and re-rolls on the seed-0 load stream -> 48.
+        assert_eq!(from_wld(&records)[0].slots[0], prefixed_slot(24, 1, 48));
     }
 
     /// DW-3.3 — the save pre-pass (`SaveChests:1609-1642`): a chest whose four
@@ -6945,6 +6960,78 @@ mod tests {
             "the live chest open edge arms forceClearGlowsOnChest"
         );
         assert_eq!(app.player.as_ref().unwrap().last_chest, 0);
+    }
+
+    /// c4684/c4685/c4686 — the `ChestChangeEvents` open edge runs
+    /// `Projectile.GasTrapCheck` (`Player.cs:29008`; `Projectile.cs:41928-41978`):
+    /// a Gas Trap (5346) in the opened chest is consumed by `UseGasTrapInChest`
+    /// (`Projectile.cs:41755-41818` — the slot becomes a Used Gas Trap 5356) and
+    /// the gas-trap projectile 1007 (damage 10, owner 0 = `Main.myPlayer`) spawns
+    /// at `(x*16 + 24, y*16 + 16)`: the 2×2 chest's TileObjectData width 2 →
+    /// `ceil(2/2) = 1` (odd) → `num2 = num3 = 16 + 8 = 24`, then `num3 -= 8`.
+    #[test]
+    fn c4684_open_edge_consumes_the_gas_trap_and_spawns_the_gas_projectile() {
+        let mut w = world();
+        place_chest(&mut w, 10, 18, 21, 0);
+        let mut app = interact_app(w);
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            slots: vec![slot(5346, 1)],
+            max_items: DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 0).unwrap().kind,
+            5356,
+            "the gas trap 5346 is consumed -> the used gas trap 5356"
+        );
+        let proj = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == crate::projectile::GAS_TRAP)
+            .expect("the gas-trap projectile 1007 spawned");
+        assert_eq!(proj.damage, 10, "Damage: 10 (`Projectile.cs:41975`)");
+        assert_eq!(
+            (proj.pos.x, proj.pos.y),
+            ((10 * 16 + 24) as f32, (18 * 16 + 16) as f32),
+            "the position (x*16+num2, y*16+num3-8)"
+        );
+        assert!(app.slot_glow.force_clear_chest, "the glow clear still arms");
+    }
+
+    /// c4684 — `UseGasTrapInChest`'s top-up arm (`Projectile.cs:41777-41786`):
+    /// a non-full Used Gas Trap (5356) stack is incremented instead of homing the
+    /// spare, and the emptied 5346 slot turns to air (`TurnToAir`, `:41793`).
+    #[test]
+    fn c4684_gas_trap_tops_up_a_used_trap_stack_and_airs_the_trap_slot() {
+        let mut w = world();
+        place_chest(&mut w, 10, 18, 21, 0);
+        let mut app = interact_app(w);
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            slots: vec![slot(5346, 1), slot(5356, 3)],
+            max_items: DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        assert_eq!(chest_slot(&app.world_chests, 0, 0).unwrap(), EMPTY_SLOT, "TurnToAir");
+        assert_eq!(
+            chest_slot(&app.world_chests, 0, 1).unwrap().count,
+            4,
+            "the 5356 stack was topped up (3 + 1)"
+        );
     }
 
     /// c0549 — `flush_edited_chest_name`'s `33` name byte follows

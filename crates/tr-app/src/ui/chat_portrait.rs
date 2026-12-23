@@ -42,23 +42,19 @@ pub(crate) fn portrait_anchor(panel_top_left: Vec2, frame_counter: i32) -> Vec2 
 /// 1 CloseUp / 2 FullBodyRetro / 3 Disabled — 3 returns (`:41391-41394`);
 /// the provider/texture gates (`:41395-41404`) also return BEFORE the
 /// counter increment `int num = npcChatPortraitFrameCounter++` (`:41405`), so
-/// the tick belongs INSIDE this function after those gates. 1/2 draw the
+/// the read-then-increment happens INSIDE this function after those gates
+/// (the caller passes `&mut` and no longer ticks on its own). 1/2 draw the
 /// window + dummy body (`:41451-41521`). Returns whether the window drew
 /// (false only for the Disabled/no-provider/texture gates).
-///
-/// NOTE c2453 (cross-file): the caller still ticks
-/// `npc_chat_portrait_frame_counter` unconditionally while `talk_npc` is set
-/// (`app/frame/draw.rs:5912-5915`), including the Disabled-preference and
-/// panel-not-drawn frames; wiring the `:41405` increment here needs the
-/// `draw.rs`/`ui/mod.rs` `&mut` counter pass.
 pub(crate) fn draw_portrait(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     npc: &Npc,
     panel_top_left: Vec2,
-    frame_counter: i32,
+    frame_counter: &mut i32,
     preference: u8,
     lycanthrope: bool,
+    ui_scale: f32,
 ) -> bool {
     if preference == 3 {
         return false; // `DialoguePortraitDrawOption.Disabled` (`:41391-41394`)
@@ -74,7 +70,13 @@ pub(crate) fn draw_portrait(
     let Some(&sheet) = lookups.chat_portraits.get(&name) else {
         return false; // texture null-gate (`:41401-41404`)
     };
-    let anchor = portrait_anchor(panel_top_left, frame_counter);
+    // `int num = npcChatPortraitFrameCounter++;` (`:41405`) — read the
+    // pre-increment value for this frame's hop/anchor, then tick only on a
+    // frame that passed all three gates (the panel-draw site in `ui/mod.rs`
+    // matches GUIChatDraw's gate, so panel-not-drawn frames do not tick).
+    let num = *frame_counter;
+    *frame_counter = (*frame_counter).wrapping_add(1);
+    let anchor = portrait_anchor(panel_top_left, num);
     // `:41445` — the Portrait_Window backdrop at the chatBack tint
     // (`Color(200,200,200,200)`, `NPCChatPanel.cs:62`), centre origin. It is
     // drawn for EVERY non-Disabled preference: only the portrait sprite
@@ -94,7 +96,7 @@ pub(crate) fn draw_portrait(
     }
     // `:41451-41521` — the CloseUp / FullBodyRetro dummy body.
     match preference {
-        1 | 2 => draw_retro_dummy(r, lookups, npc, anchor, preference),
+        1 | 2 => draw_retro_dummy(r, lookups, npc, anchor, preference, ui_scale),
         _ => {}
     }
     draw_name_label(r, lookups, npc, anchor);
@@ -105,16 +107,19 @@ pub(crate) fn draw_portrait(
 /// fresh portrait dummy (`SetDefaults` + `FindFrame`, `:41453-41458` /
 /// `:41496-41501`) drawn through `DrawNPCDirect`'s generic arm (`:26088`).
 /// Only the talkable kinds `portrait_sheet_name` admits reach here; their
-/// `FindFrame` at zero velocity/ai rests on row 0. Type-specific
-/// `DrawNPCDirect` extras stay deferred: the Mechanic's 582 headgear
-/// overlay (`Main.cs:23571+`), the town-slime rainbow shader
-/// (`:25971-26005`) and the party hat (`NPC.UsesPartyHat`).
+/// `FindFrame` at zero velocity/ai rests on row 0. The Mechanic's 582
+/// headgear overlay (`Main.cs:23571-23607`, `DrawNPCDirect`'s type-124
+/// branch) is ported below; the town-slime rainbow shader
+/// (`:25971-26005`) has no shader pass in this renderer (the plain body is
+/// drawn instead). The party hat is NOT part of `DrawNPCDirect` in C# (it
+/// rides `DrawNPCExtras`, `:27601`, which the portrait never calls).
 fn draw_retro_dummy(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     npc: &Npc,
     anchor: Vec2,
     preference: u8,
+    ui_scale: f32,
 ) {
     let kind = npc.kind;
     let Some(sheet) = npc_portrait_sheet(lookups, kind) else {
@@ -195,10 +200,56 @@ fn draw_retro_dummy(
     if preference == 1 {
         // CloseUp scissor (`Main.cs:41485-41488`): `CenteredRectangle(anchor
         // * UIScale, (96,96) * UIScale)` then `Y -= 50; Height += 50`. The
-        // renderer's `push_clip` scales the logical rect by `ui_scale`, so
-        // the 50 px lift is exact at ui_scale 1 (the caller does not carry
-        // ui_scale into this pass).
-        r.push_clip([anchor.x - 48.0, anchor.y - 48.0 - 50.0, 96.0, 96.0 + 50.0]);
+        // 50 px lift/extension is applied in DEVICE pixels in C#, while the
+        // renderer's `push_clip` multiplies the logical rect by `ui_scale`
+        // (in-game `clip_scale` is 1); divide the 50 by `ui_scale` so the
+        // scaled scissor matches C# exactly at any UI scale.
+        let lift = 50.0 / ui_scale.max(1e-6);
+        r.push_clip([anchor.x - 48.0, anchor.y - 48.0 - lift, 96.0, 96.0 + lift]);
+    }
+    // `Main.cs:23571-23607`: `DrawNPCDirect`'s type-124 headgear overlay
+    // (Projectile[582], drawn BEFORE the body). The fresh portrait dummy has
+    // `localAI[0] == 0`; `frame.Y` is the row's pixel offset (56 px rows).
+    if net_id == 124 && dummy.local_ai[0] == 0.0 {
+        if let Some(p) = lookups.proj_sheets.get(&582u16) {
+            let frame_y = row as i32 * (fh as i32);
+            let mut num51 = 0i32;
+            if frame_y > 56 {
+                num51 += 4;
+            }
+            num51 += frame_y / 56;
+            if num51 >= 20 {
+                num51 = 0; // `Main.OffsetsPlayerHeadgear.Length`
+            }
+            let headgear = crate::player::offsets_player_headgear_y(num51 as usize);
+            let sd = dummy.sprite_dir as f32;
+            let p_tex_w = p.width as f32;
+            let p_tex_h = p.height as f32;
+            let mut zero_x = -((p.width / 2) as f32) - 3.0 * sd;
+            let mut zero_y = nudge + headgear - ((dummy_h as i32 / 2) as f32) - 1.0;
+            zero_x *= scale;
+            zero_y *= scale;
+            if scale == 2.0 {
+                zero_y -= 6.0;
+            } else if scale == 3.0 {
+                zero_y -= 12.0;
+            }
+            // `position = rCurrentNPC.Bottom + zero3`; origin `(0, texH/2)`.
+            let dst = [
+                pos.x + dummy_w + zero_x,
+                pos.y + dummy_h + zero_y - p_tex_h * 0.5 * scale,
+            ];
+            let mut p_uv = [
+                p.x as f32 / aw,
+                p.y as f32 / ah,
+                (p.x + p.width) as f32 / aw,
+                (p.y + p.height) as f32 / ah,
+            ];
+            if dummy.sprite_dir == 1 {
+                p_uv = crate::render::entities::flip_uv(p_uv, true);
+            }
+            r.push_ui_sprite(dst, [p_tex_w * scale, p_tex_h * scale], p_uv, [1.0; 4]);
+        }
     }
     // `GetAlpha` forces Color.White for `IsABestiaryIconDummy`
     // (`NPC.cs:94691-94694`; `:41480-41481`, `:41512-41513`).

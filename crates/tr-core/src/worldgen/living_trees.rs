@@ -2200,7 +2200,7 @@ fn horizontal_tunnel(
         num3 = if rng.chance(5) {
             rng.range(400, 600)
         } else if !rng.chance(2) {
-            // `WorldGen.cs:28636`: `(Next(2) != 0) ? Next(80, 200) : Next(200, 400)`.
+            // `WorldGen.cs:28926-28936`: `(Next(2) != 0) ? Next(80, 200) : Next(200, 400)`.
             rng.range(80, 200)
         } else {
             rng.range(200, 400)
@@ -2214,7 +2214,7 @@ fn horizontal_tunnel(
     }
     for _k in 0..2 {
         let mut found = false;
-        // `WorldGen.cs:28651-28713`: the right scan.
+        // `WorldGen.cs:28947-29012`: the right scan.
         if num == i && num4 > 0 {
             // `WorldGen.cs:28952` — a potential-dungeon overlap refuses the
             // rightward scan (the C# `Rectangle(i+5, j-7, i+num3, j+7)`).
@@ -2268,7 +2268,7 @@ fn horizontal_tunnel(
             }
             found = num2 != i;
         }
-        // `WorldGen.cs:28715-28775`: the left scan.
+        // `WorldGen.cs:29013-29075`: the left scan.
         if num2 == i && num4 < 0 {
             // `WorldGen.cs:29016` — a potential-dungeon overlap refuses the
             // leftward scan (the C# `Rectangle(i-num3, j-7, i-5, j+7)`).
@@ -2331,7 +2331,7 @@ fn horizontal_tunnel(
     if num == num2 {
         return false;
     }
-    // `WorldGen.cs:28783-28862`: the carve.
+    // `WorldGen.cs:29082-29160`: the carve.
     let mut flag4 = false;
     let mut flag5 = false;
     for yy in (j - 5)..=(j + 1) {
@@ -2391,9 +2391,10 @@ fn horizontal_tunnel(
                 if kind_at(world, xx - 1, yy) == 10 || kind_at(world, xx + 1, yy) == 10 {
                     flag4 = true;
                 } else if rng.chance(3) {
-                    // `:29134-29141`: `PlaceTile(..., 10, ..., style)` then the
-                    // landed flag only when the door really took the cell.
-                    if place_door(world, rng, xx, yy, style) {
+                    // `:29134-29141`: `PlaceTile(..., 10, ..., style)`; flag4
+                    // latches on the post-call cell type (`type == 10`).
+                    place_door(world, rng, xx, yy, style);
+                    if kind_at(world, xx, yy) == 10 {
                         flag4 = true;
                     }
                 }
@@ -2402,8 +2403,9 @@ fn horizontal_tunnel(
                 if kind_at(world, xx - 1, yy) == 10 || kind_at(world, xx + 1, yy) == 10 {
                     flag5 = true;
                 } else if rng.chance(3) {
-                    // `:29151-29158`: the mirrored call.
-                    if place_door(world, rng, xx, yy, style) {
+                    // `:29151-29158`: the mirrored call, same post-call type test.
+                    place_door(world, rng, xx, yy, style);
+                    if kind_at(world, xx, yy) == 10 {
                         flag5 = true;
                     }
                 }
@@ -2416,23 +2418,23 @@ fn horizontal_tunnel(
 // --- Wood Tree Walls (W4-g36 A4) ----------------------------------------------
 
 /// The Wood Tree Walls pass (`GenPassNameID.LivingTreeWalls`,
-/// `WorldGen.cs:15717-15749`): the living-wood wall fill — every surface
+/// `WorldGen.cs:15803-15835`): the living-wood wall fill — every surface
 /// cell in `[25, maxTilesX - 25) × [25, worldSurface)` whose 5-cell cross
 /// touches a living-wood tile (191) gets wall 244 when all four DIAGONAL
 /// neighbours are living wood or already wall 244. RNG-free (the C# body
 /// draws nothing — the `progress.Set` fractions are bookkeeping). The
-/// `Skyblock.denyAllGeneration` gate (`:15719`) is the caller's.
+/// `Skyblock.denyAllGeneration` gate (`:15805`) is the caller's.
 ///
-/// The diagonal gate is the C#'s `k != i && l != j` (`:15735`) — BOTH
+/// The diagonal gate is the C#'s `k != i && l != j` (`:15821`) — BOTH
 /// offsets non-zero, i.e. the four corners only (the edge-adjacent cells
 /// are exempt). The cross test reads `.type` WITHOUT an active gate
-/// (`:15728`), the corner test WITH one (`:15735`) — both verbatim.
+/// (`:15814`), the corner test WITH one (`:15821`) — both verbatim.
 pub(crate) fn wood_tree_walls(world: &mut World, world_surface: f64) {
     let kind_at = |world: &World, x: i32, y: i32| world.tile(x, y).map_or(0, |t| t.kind);
     for i in 25..world.width - 25 {
         let mut j = 25i32;
         while (j as f64) < world_surface {
-            // The 5-cell cross (`:15728`).
+            // The 5-cell cross (`:15814`).
             if kind_at(world, i, j) == TILE_LIVING_WOOD
                 || kind_at(world, i, j - 1) == TILE_LIVING_WOOD
                 || kind_at(world, i - 1, j) == TILE_LIVING_WOOD
@@ -2470,7 +2472,7 @@ mod tests {
 
     /// W4-g36 A4: a living-wood cross with four wood corners gets wall
     /// 244; a missing corner refuses; the edge-adjacent cells are exempt
-    /// from the corner gate (`WorldGen.cs:15735`).
+    /// from the corner gate (`WorldGen.cs:15821`).
     #[test]
     fn a4_the_wall_fill_needs_four_wood_corners() {
         let mut w = World::new("wtw".into(), 80, 80);
@@ -2500,7 +2502,7 @@ mod tests {
     }
 
     /// W4-g36 A4: an existing wall-244 corner counts as wood for the gate
-    /// (`:15735`'s `wall != 244` disjunct), and the pass is RNG-free
+    /// (`:15821`'s `wall != 244` disjunct), and the pass is RNG-free
     /// (two runs are tile-identical).
     #[test]
     fn a4_wall_244_corners_count_and_the_pass_is_rng_free() {
@@ -2552,7 +2554,7 @@ mod tests {
 
     #[test]
     fn the_drunk_count_ladder_adds_two_per_world_unit() {
-        // `WorldGen.cs:15504-15507`: `num4 += (int)(2.0 * num3)` — the
+        // `WorldGen.cs:15590-15593`: `num4 += (int)(2.0 * num3)` — the
         // 4200-wide vanilla world (num3 = 1.0) grows exactly two more trees.
         let classic = World::new("lt".into(), 4200, 1200);
         let mut drunk = World::new("lt".into(), 4200, 1200);
@@ -2578,7 +2580,7 @@ mod tests {
 
     #[test]
     fn the_drunk_patch_ladder_adds_two_to_four_attempts() {
-        // `WorldGen.cs:15628-15631`: `num8 += genRand.Next(2, 5)` on top of
+        // `WorldGen.cs:15714-15717`: `num8 += genRand.Next(2, 5)` on top of
         // the `Next(4)` per-side count.
         let classic = World::new("lt".into(), 4200, 1200);
         let mut drunk = World::new("lt".into(), 4200, 1200);
@@ -2595,8 +2597,8 @@ mod tests {
 
     #[test]
     fn the_tenth_bees_remix_and_error_ladders_add_their_own_arms() {
-        // The remaining arms of both ladders (`WorldGen.cs:15500-15515` count,
-        // `:15624-15639` patch): bees + tenth-anniversary, tenth-anniversary,
+        // The remaining arms of both ladders (`WorldGen.cs:15576-15601` count,
+        // `:15705-15725` patch): bees + tenth-anniversary, tenth-anniversary,
         // remix and the `error` micro seed. The `error` seed draws no count
         // arm — the count ladder has four arms, not five.
         let classic = World::new("lt".into(), 4200, 1200);
@@ -2723,7 +2725,7 @@ mod tests {
 
     #[test]
     fn the_extra_living_trees_count_ladder_adds_thirty_per_world_unit() {
-        // `WorldGen.cs:15494-15499`: `num4 += (int)(30.0 * num3)` when
+        // `WorldGen.cs:15580-15585`: `num4 += (int)(30.0 * num3)` when
         // `!Variations.extraLivingTreesReducedAmount`. A lone
         // `extraLivingTrees` world has count 1 (< 6), and the port's noSurface
         // bit is clear, so the variation is FALSE — the 30 arm.
@@ -2753,7 +2755,7 @@ mod tests {
 
     #[test]
     fn the_extra_living_trees_patch_ladder_adds_five_to_ten() {
-        // `WorldGen.cs:15620-15623`: `num8 += genRand.Next(5, 11)` on top of
+        // `WorldGen.cs:15706-15709`: `num8 += genRand.Next(5, 11)` on top of
         // the `Next(4)` per-side count.
         let classic = World::new("lt".into(), 4200, 1200);
         let extra = extra_trees_world();
@@ -2769,10 +2771,14 @@ mod tests {
 
     #[test]
     fn the_extra_living_trees_exclusion_band_narrows_to_150() {
-        // `WorldGen.cs:15482` / `:15496`: `num = 200` → `num = 150`. The band
+        // `WorldGen.cs:15568` / `:15583`: `num = 200` → `num = 150`. The band
         // gate itself, read directly (the classic world is the control), plus
         // the pass-level effect: a canopy can hang 50 tiles over the band, so
-        // no living wood may appear inside `half - (exclusion - 50)`.
+        // the invariant window is `half - (exclusion - 50)` — columns
+        // 2000..2200 for the flagged 150 band and 1950..2250 for the classic
+        // 200 band. The assertions below check the inner core of each window
+        // (flagged 2050..2150 above the surface, classic 2000..2200 over all
+        // rows), keeping a further 50-column margin from that edge.
         let classic = World::new("lt".into(), 4200, 1200);
         let extra = extra_trees_world();
         assert_eq!(living_tree_exclusion(&classic), 200);
@@ -3086,7 +3092,7 @@ mod tests {
             "the classic passage stops at the Underworld line"
         );
         // Skyblock keeps going to height - 19 = 381: row 300 is carved.
-        // The passage drifts left/right every six rows (`WorldGen.cs:29010-29066`),
+        // The passage drifts left/right every six rows (`WorldGen.cs:29311-29353`),
         // so the 3-wide interior at row 300 is not pinned to the entry columns
         // 38..=42; witness the carved wall-244 air cells somewhere on the row.
         let carved = (0..80)

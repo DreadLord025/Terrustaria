@@ -95,7 +95,7 @@ pub fn stellar_tune_gore(
 
 /// Site 53 — `Kill()`'s 664/666/668/706 DD2 gore loop (`Projectile.cs:
 /// 73144-73158`): `count` = num127 (4, or 8 with setApprenticeT3 — the
-/// caller's, the box resize at `:73097-73098` precedes the dust loops).
+/// caller's, the box resize at `:73097-73099` precedes the dust loops).
 /// Per gore: the fire-explosion argument row (Next(100) pair + Next(61,64)
 /// + kicks), post `position = Center + UnitY.RotatedByRandom(PI) *
 /// NextDouble * w/2` (three doubles), `position -= (16,16)`, the `Next(2)`

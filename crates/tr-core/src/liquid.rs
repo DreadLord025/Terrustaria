@@ -268,6 +268,41 @@ pub struct LiquidSystem {
 /// at `x * 16 + 8, y * 16 + 8` — `count` is the default 1).
 pub type LiquidMergeEvent = (TileChangeType, i32, i32);
 
+/// The liquid pass's inline side-effect sink (audit c25290): in C# every
+/// `WorldGen.KillTile` the 30 Hz pass runs — `AddWater`'s submerged-death kill
+/// (`Liquid.cs:1210`), `LiquidCheck`'s cut-plant kill (`:1289`),
+/// `CreateLiquidMergeTile`'s replacement kill (`:1374`) and `DelWater`'s
+/// `CheckAlch`/`CheckLilyPad` tail (`:1591-1609`) — resolves its drops INLINE
+/// under the `Main.SwapRandom("UpdateLiquid")` swap (`WorldGen.cs:72297`),
+/// interleaved with the pass's own `Next(30)` draw (`Liquid.cs:899`). The
+/// pure tr-core pass owns no item/audio store, so each kill is handed to this
+/// sink at the producing cell together with the live world, the pass stream
+/// and the running [`LiquidSystem`] (the app resolves it at that point; the
+/// receiver swaps the live state in so nested `Liquid.AddWater` wakes hit the
+/// real active list). The `Vec<TileKill>` impl keeps the old record-queue for
+/// the pure-world tests.
+pub trait LiquidSink {
+    fn kill(
+        &mut self,
+        liquids: &mut LiquidSystem,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        kill: crate::edit::TileKill,
+    );
+}
+
+impl LiquidSink for Vec<crate::edit::TileKill> {
+    fn kill(
+        &mut self,
+        _liquids: &mut LiquidSystem,
+        _world: &mut World,
+        _rng: &mut crate::UnifiedRandom,
+        kill: crate::edit::TileKill,
+    ) {
+        self.push(kill);
+    }
+}
+
 impl LiquidSystem {
     /// `Liquid.maxLiquid` (`Liquid.cs:17`) — the active-list capacity the
     /// quality pass scales `curMaxLiquid` against.
@@ -626,12 +661,35 @@ impl LiquidSystem {
     /// the port's `generating` field models that flag for both the load
     /// settle and a generation pass. A record produced there must not reach
     /// the app's drop/RNG resolver (c3080).
-    fn queue_edit_kill(&mut self, kill: Option<crate::edit::TileKill>) {
+    fn queue_edit_kill(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        kill: Option<crate::edit::TileKill>,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
+        if let Some(kill) = kill {
+            self.emit_edit_kill(world, rng, kill, sink);
+        }
+    }
+
+    /// Deliver one `KillTile` record: to the caller's inline sink at the
+    /// producing cell when one is attached (the app's runtime pass, c25290),
+    /// else onto the `edit_kills` queue drained after the pass (the pure-world
+    /// tests + the load/gen settle, where the kills are discarded).
+    fn emit_edit_kill(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        kill: crate::edit::TileKill,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         if self.generating {
             return;
         }
-        if let Some(kill) = kill {
-            self.edit_kills.push(kill);
+        match sink.as_deref_mut() {
+            Some(sink) => sink.kill(&mut *self, world, rng, kill),
+            None => self.edit_kills.push(kill),
         }
     }
 
@@ -686,6 +744,17 @@ impl LiquidSystem {
     /// (W4-g45 round 2 `daa1cdb0`, carried per research/252 step 5 with the
     /// `edit_kills` loot upgrade — g45b's inline kill discarded the record.)
     pub fn add_water(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, x: i32, y: i32) {
+        self.add_water_with_sink(world, rng, x, y, &mut None);
+    }
+
+    fn add_water_with_sink(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        x: i32,
+        y: i32,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         if x < 0 || y < 0 || x >= self.width || y >= self.height || self.is_checking(x, y) {
             return;
         }
@@ -752,7 +821,7 @@ impl LiquidSystem {
         if dies {
             let no_item = self.generating;
             let kill = crate::edit::kill_tile(world, x, y, no_item, rng);
-            self.queue_edit_kill(kill);
+            self.queue_edit_kill(world, rng, kill, sink);
             // The cell keeps its liquid (`remove_tile` preserves it), so
             // the queued entry settles on as the C#'s does.
         }
@@ -763,7 +832,7 @@ impl LiquidSystem {
     pub fn wake_around(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, cx: i32, cy: i32, r: i32) {
         for y in (cy - r).max(0)..=(cy + r).min(self.height - 1) {
             for x in (cx - r).max(0)..=(cx + r).min(self.width - 1) {
-                self.add_water(world, rng, x, y);
+                self.add_water_with_sink(world, rng, x, y, &mut None);
             }
         }
     }
@@ -784,6 +853,18 @@ impl LiquidSystem {
     /// caller's own — the port's frame loop never runs under generation
     /// (worldgen completes before the loop starts).
     pub fn update_world_tick(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) -> bool {
+        self.update_world_tick_sink(world, rng, &mut None)
+    }
+
+    /// [`Self::update_world_tick`] with the pass's inline kill sink (c25290):
+    /// the runtime tick hands a [`LiquidSink`] so each pass `KillTile` resolves
+    /// its drops under the `UpdateLiquid` swap at the cell that produced it.
+    pub fn update_world_tick_sink(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) -> bool {
         // `Main.cs:18079`: every 60 Hz tick re-arms `Main.tileSolid[379] =
         // true` after `UpdateWorld_Time` and before
         // `UpdateWorld_WorldGenAndInvasion`, so vanilla's whole entity half
@@ -796,7 +877,7 @@ impl LiquidSystem {
         self.bubble_solid = true;
         self.skip_count += 1;
         if self.skip_count > 1 {
-            self.update(world, rng);
+            self.update_sink(world, rng, sink);
             self.skip_count = 0;
             true
         } else {
@@ -811,6 +892,15 @@ impl LiquidSystem {
     /// `RngKey::UpdateLiquid`): the merge-tile `KillTile`'s framing dispatch
     /// (W4-g83 contract §2) draws its seaweed tip re-rolls on it.
     pub fn update(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
+        self.update_sink(world, rng, &mut None);
+    }
+
+    fn update_sink(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         // `Liquid.UpdateLiquid`'s scope (`Liquid.cs:992`/`:1166`): the grate
         // and the boulders lose solidity for the whole pass and are restored
         // at the tail; mirrored onto `world.ignore_solids` so the entity/
@@ -856,14 +946,14 @@ impl LiquidSystem {
                 let mut rows = 0;
                 while self.panic_y >= 3 && rows < 5 {
                     rows += 1;
-                    self.quick_water(world, rng, self.panic_y, self.panic_y);
+                    self.quick_water_with_sink(world, rng, self.panic_y, self.panic_y, sink);
                     self.panic_y -= 1;
                     if self.panic_y < 3 {
                         // `:1034-1037` — the settle finished: drop the mode
                         // and re-scan the grid (WaterCheck).
                         self.panic_counter = 0;
                         self.panic_mode = false;
-                        self.water_check(world, rng);
+                        self.water_check_with_sink(world, rng, sink);
                     }
                 }
                 // `:1062` — the C# `return;` skips the tail restore at
@@ -914,7 +1004,8 @@ impl LiquidSystem {
             } else {
                 self.active[i].delay
             };
-            let (kill, delay) = self.update_tile(world, x, y, self.active[i].kill, delay, rng);
+            let (kill, delay) =
+                self.update_tile(world, x, y, self.active[i].kill, delay, rng, sink);
             self.active[i].kill = kill;
             self.active[i].delay = delay;
             if self.quick_fall {
@@ -923,7 +1014,7 @@ impl LiquidSystem {
         }
         if self.wet_counter >= self.cycles {
             self.wet_counter = 0;
-            self.end_pass(world, rng);
+            self.end_pass(world, rng, sink);
         }
         if self.dirty {
             world.revision = world.revision.wrapping_add(1);
@@ -940,7 +1031,12 @@ impl LiquidSystem {
     /// `kill >= num` retirement sweep (descending, swap-remove `DelWater`
     /// with the 254→255 promotion at `:1122-1125`), the buffer promotion
     /// counts (`:1129-1139`), then the stuck detection (`:1140-1158`).
-    fn end_pass(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
+    fn end_pass(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         // `Liquid.cs:1118-1128` — the descending retirement walk: a
         // retired cell sitting at 254 promotes to 255 first, then
         // `DelWater`'s own drain rules decide whether it really leaves.
@@ -955,7 +1051,7 @@ impl LiquidSystem {
                     world.mark_chunk(x, y);
                     self.dirty = true;
                 }
-                self.del_water(world, rng, l);
+                self.del_water(world, rng, l, sink);
             }
         }
         // `Liquid.cs:1129-1139` — `num8 = curMaxLiquid - (curMaxLiquid -
@@ -970,7 +1066,7 @@ impl LiquidSystem {
             limit -= 1;
             let (x, y) = self.buffer[0];
             self.set_checking(x, y, false);
-            self.add_water(world, rng, x, y);
+            self.add_water_with_sink(world, rng, x, y, sink);
             let last = self.buffer.len() - 1;
             self.buffer[0] = self.buffer[last];
             self.buffer.pop();
@@ -986,7 +1082,7 @@ impl LiquidSystem {
                 let mut k = self.active.len();
                 while k > 0 {
                     k -= 1;
-                    self.del_water(world, rng, k);
+                    self.del_water(world, rng, k, sink);
                 }
                 self.stuck = false;
                 self.stuck_count = 0;
@@ -1019,7 +1115,13 @@ impl LiquidSystem {
     /// `square_tile_frame_record` loot seam on the grass-ring / lily
     /// reframe arms (g46's `retire_kills` queue dedupes onto `edit_kills`
     /// — one queue, one app drain); the g46c graft keeps THIS body.
-    fn del_water(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, l: usize) {
+    fn del_water(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        l: usize,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         let (x, y) = (self.active[l].x, self.active[l].y);
         let i = world.index(x, y);
         let here = world.tiles[i];
@@ -1046,7 +1148,7 @@ impl LiquidSystem {
                     world.tiles[j].liquid = 0;
                     world.mark_chunk(nx, y);
                 } else {
-                    self.add_water(world, rng, nx, y);
+                    self.add_water_with_sink(world, rng, nx, y, sink);
                 }
             }
         } else if here.liquid < 20 {

@@ -10434,6 +10434,8 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), 174, "no duplicate kinds");
         assert_eq!(sorted, PROJ_HOSTILE, "the table is ascending");
+        assert_eq!(PROJ_COUNT, 1137, "ProjectileID.Count");
+        assert!(proj_data(1136).is_some(), "the TrapBomb 1136 row");
         // The seed-gated kinds read false — the table's whole point.
         for k in [12, 43, 201, 202, 203, 204, 205, 527, 528, 529, 530, 531] {
             assert!(
@@ -10451,7 +10453,7 @@ mod tests {
             assert!(proj_hostile(k), "range-arm kind {k}");
         }
         // The multi-kind arms: the boulder trap family (`:1833`) and the
-        // cannonball pair (`:7925`).
+        // cannonball pair (`:7970`).
         for k in [99, 727, 1013, 1014, 1053, 1054, 1055, 1057, 811, 814] {
             assert!(proj_hostile(k), "multi-kind arm {k}");
         }
@@ -10514,8 +10516,8 @@ mod tests {
         assert_eq!(set_defaults_glow_mask(991), 322);
         assert_eq!(set_defaults_glow_mask(992), 323);
         assert_eq!(set_defaults_glow_mask(993), 324);
-        // The Rainbow phaseblade/phasersaber (the :10006/:10022 shared
-        // boomerang arms' inner type gates).
+        // The Rainbow phaseblade/phasersaber (the :10070-10073/:10086-10089
+        // arms' inner type gates).
         assert_eq!(set_defaults_glow_mask(1101), 372);
         assert_eq!(set_defaults_glow_mask(1102), 373);
         // Their non-glowing arm-mates keep −1.
@@ -11153,10 +11155,10 @@ mod tests {
         assert!(b.tile_collide);
         assert!(b.magic);
         assert!(b.ignore_water);
-        // The aiStyle-73 firework fountains (419-422, `:4986-4994`): 4x4,
+        // The aiStyle-73 firework fountains (419-422, `:4986-4995`): 4x4,
         // the idStatic-3 pair, the stock penetrate 1 / tileCollide true,
-        // timeLeft 600 (the `NewProjectile` seed `:11033-11048`). NO class
-        // flag (`:4986-4994` sets none).
+        // timeLeft 600 (`:4994`). NO class
+        // flag (`:4986-4995` sets none).
         for k in FIREWORK_FOUNTAINS {
             let d = proj_data(k).unwrap();
             assert_eq!((d.w, d.h), (4.0, 4.0), "kind {k}");

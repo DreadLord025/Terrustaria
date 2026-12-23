@@ -172,21 +172,19 @@ pub(crate) fn auto_actuate_after_place(
             if !solid {
                 continue;
             }
-            // `:40657-40666` — `FindItem(849)` (`Player.cs:55972-55982`: the
-            // first inventory slot holding one; the port's 50-slot grid —
-            // the coin/ammo rows never hold actuators), `PlaceActuator`,
-            // net 17 number 8, then burn one (empty → SetDefaults(0)).
-            let Some(slot) = app
-                .inventory
-                .iter()
-                .position(|s| s.kind == ACTUATOR_ITEM && s.count > 0)
-            else {
+            // `:41054-41063` — `FindItem(849)` (`Player.cs:56699-56709`: the
+            // first of the 58 slots holding one — grid 0..49, coin rows
+            // 50..53, ammo rows 54..57, since `FitsAmmoSlot` permits 849),
+            // `PlaceActuator`, net 17 number 8, then burn one (empty →
+            // SetDefaults(0)).
+            let Some((row, slot)) = find_actuator_slot(app) else {
                 continue;
             };
             if !edit::place_actuator(&mut app.world, x, y) {
                 continue;
             }
-            // `WorldGen.PlaceActuator`'s sound 0 (`WorldGen.cs:58015`) — the
+            // `WorldGen.PlaceActuator`'s sound 0 (`WorldGen.cs:58600-58606`,
+            // sound at `:58604`) — the
             // shared wiring feedback seam. Then the `17` kind-8 broadcast
             // (`Player.cs:41057` `NetMessage.SendData(17, -1, -1, null, 8,
             // num5, num6)`): the port's `C2s::Edit` kind 8 encodes the same
@@ -196,12 +194,32 @@ pub(crate) fn auto_actuate_after_place(
             // `client_tile_edit`). c2754.
             wire_placed_feedback(app, x, y);
             app.request_edit(x, y, 8, 0);
-            app.inventory[slot].count -= 1;
-            if app.inventory[slot].count == 0 {
-                app.inventory[slot] = crate::item::EMPTY_SLOT;
+            let cell = match row {
+                0 => &mut app.inventory[slot],
+                1 => &mut app.equip.coins[slot],
+                _ => &mut app.equip.ammo[slot],
+            };
+            cell.count -= 1;
+            if cell.count == 0 {
+                *cell = crate::item::EMPTY_SLOT;
             }
         }
     }
+}
+
+/// `Player.FindItem(849)` (`Player.cs:56699-56709`): the first slot in the
+/// C# 58-slot walk — the 50-slot grid (0..49), the four coin rows (50..53),
+/// then the four ammo rows (54..57) — that holds an actuator. Item 849 is
+/// allowed into the ammo rows (`Item.FitsAmmoSlot`, `Item.cs:1364-1371`).
+/// Returns `(row, index)` with 0 = grid, 1 = coins, 2 = ammo.
+fn find_actuator_slot(app: &App) -> Option<(u8, usize)> {
+    let holds = |s: &crate::item::ItemSlot| s.kind == ACTUATOR_ITEM && s.count > 0;
+    app.inventory
+        .iter()
+        .position(holds)
+        .map(|i| (0u8, i))
+        .or_else(|| app.equip.coins.iter().position(holds).map(|i| (1, i)))
+        .or_else(|| app.equip.ammo.iter().position(holds).map(|i| (2, i)))
 }
 
 #[cfg(test)]
@@ -227,7 +245,7 @@ mod tests {
     }
 
     /// The build pass marks the freshly placed block and burns one actuator
-    /// (`Player.cs:40657-40665`), through the real `place_tile` route.
+    /// (`Player.cs:41054-41063`), through the real `place_tile` route.
     #[test]
     fn the_auto_actuator_pass_marks_the_placed_block_and_burns_one() {
         let mut app = builder_app(3);
@@ -283,7 +301,7 @@ mod tests {
     }
 
     /// The AutoActuate builder toggle off (`builderAccStatus[2] != 0`,
-    /// `:40636`) skips the whole pass.
+    /// `:41033`) skips the whole pass.
     #[test]
     fn the_toggle_off_skips_the_pass() {
         let mut app = builder_app(3);
@@ -294,7 +312,7 @@ mod tests {
     }
 
     /// No actuator in the inventory → the block places, the bit stays off
-    /// (`FindItem(849) == -1`, `:40657-40658`).
+    /// (`FindItem(849) == -1`, `:41054-41055`).
     #[test]
     fn the_empty_inventory_places_no_actuator() {
         let mut app = builder_app(0);
@@ -302,12 +320,29 @@ mod tests {
         assert!(app.world.tile(10, 19).unwrap().flags & tr_core::tile::FLAG_ACTUATOR == 0);
     }
 
-    /// The last actuator empties the slot (`SetDefaults(0)`, `:40662-40665`).
+    /// The last actuator empties the slot (`SetDefaults(0)`, `:41059-41062`).
     #[test]
     fn the_last_actuator_empties_the_slot() {
         let mut app = builder_app(1);
         assert!(super::super::place_tile(&mut app, 10, 19, 1));
         assert_eq!(app.inventory[5], crate::item::EMPTY_SLOT);
+    }
+
+    /// `FindItem(849)` walks all 58 slots (`Player.cs:56699-56709`) and item
+    /// 849 fits the ammo rows (`Item.FitsAmmoSlot`, `Item.cs:1364-1371`):
+    /// an actuator kept only in `equip.ammo[0]` (C# slot 54) is found and
+    /// burned.
+    #[test]
+    fn an_actuator_in_an_ammo_row_is_found_and_burned() {
+        let mut app = builder_app(0);
+        app.equip.ammo[0] = slot(ACTUATOR_ITEM, 2);
+        assert!(super::super::place_tile(&mut app, 10, 19, 1));
+        let t = app.world.tile(10, 19).unwrap();
+        assert!(
+            t.flags & tr_core::tile::FLAG_ACTUATOR != 0,
+            "the placed block is actuated from the ammo row"
+        );
+        assert_eq!(app.equip.ammo[0].count, 1, "one actuator burned from ammo[0]");
     }
 
     /// c2754 — the actuator placement broadcasts the C# `17` kind 8
@@ -337,13 +372,13 @@ mod tests {
 
     /// The snapshot keeps the pre-placement state: active cells carry
     /// (kind, frameX, frameY), inactive cells (-1, -1, -1)
-    /// (`Player.cs:40475-40482`).
+    /// (`Player.cs:40872-40879`).
     #[test]
     fn the_cache_snapshots_the_pre_placement_cell() {
         let mut app = builder_app(0);
         let i = app.world.index(10, 19);
         app.world.tiles[i].kind = 1;
-        // The C# snapshot tests `Tile.active()` (`Player.cs:40475`) — the RAW
+        // The C# snapshot tests `Tile.active()` (`Player.cs:40872`) — the RAW
         // active flag, NOT `nactive()`: an ACTIVE|INACTIVE cell still
         // snapshots its kind. The witness's empty cell therefore carries no
         // ACTIVE bit at all.
@@ -355,16 +390,16 @@ mod tests {
         app.world.tiles[i].flags |= FLAG_ACTIVE;
         assert_eq!(cache[5][5].kind, -1);
         // An ACTIVE|INACTIVE cell keeps its kind: `active()` is raw
-        // (`Player.cs:40475`), so the framed-off flag does not blank it.
+        // (`Player.cs:40872`), so the framed-off flag does not blank it.
         app.world.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
         assert_eq!(auto_accessory_cache(&app.world, 10, 19)[5][5].kind, 1);
     }
 
-    /// The platform-pair quirk (`:40607/:40628`): an UNCHANGED platform cell
+    /// The platform-pair quirk (`:41004/:41025`): an UNCHANGED platform cell
     /// is never skipped — flag3 true / flag2 false fires neither disjunct —
     /// so the auto pass re-acts it (platforms are tileSolid, not in the
     /// exception set). The platform target also shrinks the window to the
-    /// single cell (`:40608-40612`).
+    /// single cell (`:41005-41009`).
     #[test]
     fn the_platform_pair_never_skips_the_unchanged_cell() {
         let mut app = builder_app(2);
@@ -379,12 +414,12 @@ mod tests {
         );
         assert_eq!(app.inventory[5].count, 1);
         // A second pass refuses: PlaceActuator returns false on the bit
-        // already set (`WorldGen.cs:58013`), so nothing burns.
+        // already set (`WorldGen.cs:58602`), so nothing burns.
         auto_actuate_after_place(&mut app, 10, 19, 19, &cache);
         assert_eq!(app.inventory[5].count, 1, "the set bit blocks a second burn");
     }
 
-    /// The DeActive exception kinds never auto-actuate (`:40641-40652`):
+    /// The DeActive exception kinds never auto-actuate (`:41038-41049`):
     /// a minecart track (314) is tileSolid but in the forced-false set.
     #[test]
     fn the_exception_kinds_stay_actuator_free() {

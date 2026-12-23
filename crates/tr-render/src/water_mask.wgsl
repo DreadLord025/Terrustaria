@@ -2,8 +2,8 @@
 // drew (`LiquidRenderer` records) rasterised as 1 into an R8 target, same
 // world -> screen mapping as the sprite pass (`sprite.wgsl`). Vanilla renders
 // the liquid layer into `Main.waterTarget` (`Main.cs:56723-56734,57285`) and
-// the WaterDistortion pass reads its coverage (`WaterShaderData.Apply`,
-// `WaterShaderData.cs:371`); this is the coverage-only equivalent.
+// the WaterDistortion pass samples it as image 2 (`WaterShaderData.Apply`,
+// `WaterShaderData.cs:372`); this is the coverage-only equivalent.
 
 struct Globals {
     screen: vec2<f32>,

@@ -20015,6 +20015,450 @@ impl Projectile {
         (x + off.x, y + off.y)
     }
 
+    /// `Main.cs:30352-30360` — `DrawProjDirect`'s default `projectileColor`:
+    /// the hitbox-centre tile, `usesOwnerLight` (the player's `mountedCenter`
+    /// tile; C# `Projectile.SetDefaults` kinds 439/445/460/535/536/591/600/
+    /// 611/615/630/697/699/707/708/714/1040/1135), then type 14 White.
+    fn projectile_color_light(
+        &self,
+        light: &LightMap,
+        owner_hand: Option<(f32, f32)>,
+    ) -> [f32; 3] {
+        let mut c = light.get(
+            ((self.pos.x + self.w * 0.5) as i32) / TILE_PX as i32,
+            ((self.pos.y + self.h * 0.5) / TILE_PX) as i32,
+        );
+        if matches!(
+            self.kind,
+            439 | 445 | 460 | 535 | 536 | 591 | 600 | 611 | 615 | 630 | 697 | 699 | 707
+                | 708 | 714 | 1040 | 1135
+        ) {
+            if let Some((hx, hy)) = owner_hand {
+                c = light.get((hx as i32) / TILE_PX as i32, (hy / TILE_PX) as i32);
+            }
+        }
+        if self.kind == 14 {
+            c = [1.0; 3];
+        }
+        c
+    }
+
+    /// `Main.cs:30361-30812` — the per-kind `num151`/`num152` anchor/origin
+    /// offset ladder (plus the 397 `num153--`): `(num151, num152, num153_delta)`.
+    fn proj_emit_offsets(&self) -> (f32, f32, f32) {
+        if crate::projectile::BOBBER_KINDS.contains(&self.kind) {
+            return (8.0, 0.0, 0.0);
+        }
+        let dir = self.direction as f32;
+        let sdir = self.sprite_direction as f32;
+        match self.kind {
+            1022 => (1.0, 0.0, 0.0),
+            175 => (10.0, 0.0, 0.0),
+            392 => (-2.0, 4.0 * dir, 0.0),
+            1036 => (-4.0, 0.0, 0.0),
+            1025 => (22.0, 0.0, 0.0),
+            499 => (12.0, 0.0, 0.0),
+            765 => (22.0, -16.0, 0.0),
+            966 => (-26.0, -6.0, 0.0),
+            519 => (6.0, -6.0, 0.0),
+            520 => (12.0, 0.0, 0.0),
+            492 => (5.0, -4.0, 0.0),
+            498 => (6.0, 0.0, 0.0),
+            489 => (-2.0, 0.0, 0.0),
+            486 => (-6.0, 0.0, 0.0),
+            525 => (5.0, 0.0, 0.0),
+            488 => (0.0, -8.0, 0.0),
+            373 => (6.0, -10.0, 0.0),
+            375 => (12.0, -11.0, 0.0),
+            423 => (0.0, -5.0, 0.0),
+            346 => (4.0, 0.0, 0.0),
+            331 => (0.0, -4.0, 0.0),
+            254 => (3.0, 0.0, 0.0),
+            273 => (0.0, 2.0, 0.0),
+            335 => (6.0, 0.0, 0.0),
+            162 => (1.0, 1.0, 0.0),
+            377 => (-6.0, 0.0, 0.0),
+            353 => (36.0, -12.0, 0.0),
+            324 => (22.0, -6.0, 0.0),
+            266 => (6.0, -13.0, 0.0),
+            319 => (10.0, -12.0, 0.0),
+            315 => (-13.0, -6.0, 0.0),
+            313 if self.h != 54.0 => (20.0, -12.0, 0.0),
+            314 => (0.0, -8.0, 0.0),
+            269 => (18.0, -14.0, 0.0),
+            268 => (22.0, -2.0, 0.0),
+            18 => (3.0, 3.0, 0.0),
+            16 => (6.0, 0.0, 0.0),
+            17 | 31 => (2.0, 0.0, 0.0),
+            25 | 26 | 35 | 63 | 154 => (6.0, -6.0, 0.0),
+            947 | 948 => (4.0, -4.0, 0.0),
+            28 | 1136 | 37 | 75 | 1077 => (8.0, 0.0, 0.0),
+            29 | 470 | 637 => (11.0, 0.0, 0.0),
+            43 => (4.0, 0.0, 0.0),
+            208 => (2.0, -12.0, 0.0),
+            209 => (4.0, -8.0, 0.0),
+            210 => (2.0, -22.0, 0.0),
+            251 => (18.0, -10.0, 0.0),
+            163 | 310 | 1008 | 1009 | 1010 | 1011 => (10.0, 0.0, 0.0),
+            69 | 70 => (4.0, 4.0, 0.0),
+            50 | 53 | 515 | 870 => (0.0, -8.0, 0.0),
+            473 => (2.0, -6.0, 0.0),
+            72 | 86 | 87 => (8.0, -16.0, 0.0),
+            74 => (0.0, -6.0, 0.0),
+            99 | 727 | 1013 | 1014 | 1047 | 1048 | 1053 | 1054 | 1055 | 1057 | 655 => {
+                (1.0, 0.0, 0.0)
+            }
+            111 => (18.0, -16.0, 0.0),
+            875 => (16.0, -16.0, 0.0),
+            881 => (14.0, -8.0, 0.0),
+            934 => (14.0, -20.0, 0.0),
+            884 => (16.0, -12.0, 0.0),
+            890 => (26.0, -9.0, 0.0),
+            891 => (30.0, -12.0, 0.0),
+            897 => (38.0, -13.0, 0.0),
+            899 => (28.0, -12.0, 0.0),
+            900 => (54.0, -30.0, 0.0),
+            334 => (8.0, -18.0, 0.0),
+            816 => (6.0, -19.0, 0.0),
+            821 => (6.0, -10.0, 0.0),
+            825 => (14.0, -19.0, 0.0),
+            854 => (10.0, -14.0, 0.0),
+            858 => (16.0, -8.0, 0.0),
+            859 => (8.0, -8.0, 0.0),
+            860 => (34.0, -8.0, 0.0),
+            958 => (48.0, -20.0, 0.0),
+            960 => (24.0, -14.0, 0.0),
+            956 => (16.0, -12.0, 0.0),
+            959 | 1095 | 1096 => (
+                40.0,
+                -14.0 - if self.sprite_direction == -1 { 8.0 } else { 0.0 },
+                0.0,
+            ),
+            994 => (18.0, -10.0, 0.0),
+            998 => (14.0, -10.0, 0.0),
+            1003 => (
+                22.0,
+                -18.0 + if self.sprite_direction == 1 { 8.0 } else { 0.0 },
+                0.0,
+            ),
+            1004 => (
+                26.0,
+                -18.0 + if self.sprite_direction == 1 { 6.0 } else { 0.0 },
+                0.0,
+            ),
+            1027 => (4.0, -6.0, 0.0),
+            200 => (12.0, -12.0, 0.0),
+            211 => (14.0, 0.0, 0.0),
+            236 => (30.0, -14.0, 0.0),
+            191..=194 => (26.0, if self.direction != 1 { -22.0 } else { -10.0 }, 0.0),
+            390..=391 => (0.0, 4.0 * dir, 0.0),
+            112 => (14.0, -8.0 + 4.0 * sdir, 0.0),
+            517 | 681 | 516 => (6.0, 0.0, 0.0),
+            127 => (8.0, 0.0, 0.0),
+            155 => (3.0, 3.0, 0.0),
+            397 => (-2.0, -2.0, -1.0),
+            _ => (0.0, 0.0, 0.0),
+        }
+    }
+
+    /// `Main.DrawProjDirect`'s `dir` (`Main.cs:30813-30821`): FlipHorizontally
+    /// when `spriteDirection == -1`, toggled for type 681 flying +X.
+    fn sprite_flip(&self) -> bool {
+        (self.sprite_direction != 1) ^ (self.kind == 681 && self.vel.x > 0.0)
+    }
+
+    /// `Projectile.GetAlpha(Color newColor)` (`Projectile.cs:80603-81529`,
+    /// 1.4.6.2) for the kinds the port draws: the constant/formula type arms
+    /// in the C# order, then the `:81511-81528` tail. `light` is the
+    /// `Lighting.GetColor` sample (0..1 RGB, A = 255). Arms that read the
+    /// player / world / rand (`47`, `351/350`, `601/602`, `1099`, `226/227`,
+    /// `79`, `1130/1135`, `1090`, `1055`) fall to the default tail.
+    pub fn get_alpha(&self, light: [f32; 3], string_color: i32) -> [f32; 4] {
+        let a = self.alpha;
+        let inv = (255 - a).clamp(0, 255);
+        let op = inv as f32 / 255.0;
+        let n = |v: f32| (v / 255.0).clamp(0.0, 1.0);
+        let white = [1.0, 1.0, 1.0, 1.0];
+        let lerp_w = |t: f32| {
+            [
+                light[0] + (1.0 - light[0]) * t,
+                light[1] + (1.0 - light[1]) * t,
+                light[2] + (1.0 - light[2]) * t,
+                1.0,
+            ]
+        };
+        let fade_all = [op, op, op, op];
+        match self.kind {
+            // `:80621` — phaseblade White.
+            // `:80625-80628`.
+            920 | 921 | 926 => {
+                let c = lerp_w(0.4);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            // `:80696-80721`.
+            75 => {
+                let c = lerp_w(0.66);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            1021 | 1006 | 981 | 948 | 490 | 492 | 491 | 488 | 1047 | 473 | 332 | 764 | 856
+            | 857 | 864 | 35 | 19 | 44 | 45 => white,
+            967 | 933 | 1001 | 1100 | 873 | 872 | 931 | 913 | 34 | 1039 | 895 | 623 | 625
+            | 626 | 627 | 628 | 710 | 567 | 568 | 573 | 578 | 579 | 617 | 641 | 707 | 813
+            | 538 | 493 | 494 | 1024 | 467 | 671 | 454 | 452 | 464 | 444 | 676 | 964 | 965
+            | 150 | 151 | 152 => fade_all,
+            // `:80734-80741`.
+            837 => {
+                if a > 0 {
+                    [0.0; 4]
+                } else {
+                    [1.0, 1.0, 1.0, n(200.0)]
+                }
+            }
+            // `:80742-80769`.
+            180 | 345 | 346 | 347 | 325 | 755 => lerp_w(0.75),
+            756 | 961 => [light[0] * 0.75, light[1] * 0.75, light[2] * 0.75, 1.0],
+            // `:80769-80788`.
+            1041 => {
+                if a == 255 {
+                    [0.0; 4]
+                } else {
+                    white
+                }
+            }
+            893 | 907 => [1.0, 1.0, 1.0, n(150.0)],
+            833 | 834 | 835 | 912 => lerp_w(0.25),
+            // `:80826-80845`.
+            604 | 631 => [op, op, op, 0.0],
+            342 => {
+                let c = lerp_w(0.75);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            636 => [op, op, op, n((64 - a / 4) as f32)],
+            673 | 706 => [op, op, op, n((180 - a / 2 - a / 4) as f32)],
+            603 | 633 | 611 | 485 | 502 | 459 | 709 | 447 | 221 | 729 | 977 | 182 => {
+                [1.0, 1.0, 1.0, n(200.0)]
+            }
+            645 | 643 => [op, op, op, n((127 - a / 2) as f32)],
+            640 | 644 | 658 => [op, op, op, 0.0],
+            612 | 953 => [1.0, 1.0, 1.0, n(127.0)],
+            978 => [op, op, op, n(127.0) * op],
+            // `:80874-80927`.
+            554 => [n(200.0), n(200.0), n(200.0), n(200.0)],
+            585 => lerp_w(0.5),
+            714 => lerp_w(0.8),
+            546 => [1.0, n(200.0), 1.0, n(200.0)],
+            553 => [1.0, 1.0, n(200.0), n(200.0)],
+            540 => [op, op, op, 0.0],
+            // `:80928-80974`.
+            498 => [1.0, n(100.0), n(20.0), n(200.0)],
+            518 => [
+                n(200.0 * op),
+                n(200.0 * op),
+                n(200.0 * op),
+                n(100.0 * op),
+            ],
+            595 | 735 => {
+                let c = lerp_w(0.85);
+                [c[0] * op, c[1] * op, c[2] * op, n(128.0) * op]
+            }
+            536 | 607 | 591 => [op, op, op, n((63 - a / 4) as f32)],
+            477 | 478 | 479 => {
+                if a == 0 {
+                    [1.0, 1.0, 1.0, n(200.0)]
+                } else {
+                    [0.0; 4]
+                }
+            }
+            50 | 53 | 515 | 870 | 92 | 16 | 76 | 77 | 78 | 211 | 5 => [1.0, 1.0, 1.0, 0.0],
+            91 => [n(200.0), n(200.0), n(200.0), 0.0],
+            // `:81015-81089`.
+            15 | 93 | 1114 | 94 | 95 | 96 | 253 | 258 => {
+                [n(200.0), n(200.0), n(200.0), n(25.0)]
+            }
+            102 if a < 255 => [n(200.0), n(200.0), n(200.0), n(25.0)],
+            723 | 724 | 725 | 726 | 728 | 9 | 1133 | 465 => [op, op, op, 0.0],
+            694 | 695 | 696 | 634 | 635 => [op, op, op, n(127.0) * op],
+            664 | 666 | 668 => {
+                let c = lerp_w(0.5);
+                [c[0] * op, c[1] * op, c[2] * op, n(200.0) * op]
+            }
+            451 | 684 | 1045 => [op, op, op, n(200.0) * op],
+            450 => [n(200.0), n(200.0), n(200.0), n(inv as f32)],
+            446 => {
+                let c = lerp_w(0.8);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            691 | 692 | 693 => {
+                let c = lerp_w(0.4);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            646 | 647 | 648 | 649 => {
+                let c = lerp_w(0.8);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            445 | 443 | 675 | 686 | 711 | 1097 | 1110 | 438 | 592 | 462 => {
+                [op, op, op, n(128.0) * op]
+            }
+            437 | 700 => [op, op, op, 0.0],
+            352 => {
+                let c = lerp_w(0.5);
+                [c[0], c[1], c[2], n(a as f32)]
+            }
+            // `:81141-81188`.
+            435 | 732 | 731 | 436 => {
+                let c = lerp_w(0.8);
+                [c[0], c[1], c[2], n(25.0)]
+            }
+            682 => {
+                let c = lerp_w(0.8);
+                [c[0], c[1], c[2], n(127.0)]
+            }
+            409 => [n(250.0), n(250.0), n(250.0), n(200.0)],
+            348 | 349 => [n(200.0), n(200.0), n(200.0), n(a as f32)],
+            337 => [n(250.0), n(250.0), n(250.0), n(150.0)],
+            424 | 425 | 426 => [
+                light[0].max(n(150.0)),
+                light[1].max(n(150.0)),
+                light[2].max(n(150.0)),
+                1.0,
+            ],
+            431 | 432 => [n(250.0), n(250.0), n(250.0), n(inv as f32)],
+            343 | 344 => [
+                n(250.0 * op),
+                n(250.0 * op),
+                n(250.0 * op),
+                n(100.0 * op),
+            ],
+            329 => [n(200.0), n(200.0), n(200.0), n(50.0)],
+            326 | 327 | 328 | 400 | 401 | 402 | 1107 | 1108 | 1109 | 250 => [0.0; 4],
+            324 if (6..=9).contains(&self.frame) => white,
+            // `:81214-81352`.
+            321 => [n(200.0), n(200.0), n(200.0), 0.0],
+            308 => [n(200.0), n(200.0), 1.0, n(125.0)],
+            263 => {
+                if self.time_left < 255 {
+                    [1.0, 1.0, 1.0, n(self.time_left.max(0) as f32)]
+                } else {
+                    white
+                }
+            }
+            274 => {
+                if self.time_left < 85 {
+                    let b3 = (self.time_left * 3).clamp(0, 255);
+                    let a3 = (100.0 * (b3 as f32 / 255.0)) as i32;
+                    [
+                        n(b3 as f32),
+                        n(b3 as f32),
+                        n(b3 as f32),
+                        n(a3 as f32),
+                    ]
+                } else {
+                    [1.0, 1.0, 1.0, n(100.0)]
+                }
+            }
+            300 => [n(250.0), n(250.0), n(250.0), n(50.0)],
+            301 => {
+                if self.ai[0] == 1.0 || self.ai[0] == -1000.0 {
+                    [light[0], light[1], light[2], 1.0]
+                } else {
+                    [n(250.0), n(250.0), n(250.0), n(50.0)]
+                }
+            }
+            712 => {
+                let c = lerp_w(0.4);
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            304 => [op, op, op, n(inv as f32 / 3.0)],
+            254 => [op, op, op, 0.0],
+            265 | 355 => {
+                if a > 0 {
+                    [0.0; 4]
+                } else {
+                    [1.0, 1.0, 1.0, 0.0]
+                }
+            }
+            257 | 259 => {
+                if a > 200 {
+                    [0.0; 4]
+                } else {
+                    [op, op, op, 0.0]
+                }
+            }
+            251 | 131 => [op, op, op, 0.0],
+            229 => [1.0, 1.0, 1.0, n(50.0)],
+            // `:81360-81483`.
+            20 => {
+                if a <= 150 {
+                    [1.0, 1.0, 1.0, 0.0]
+                } else {
+                    [0.0; 4]
+                }
+            }
+            242 => {
+                if a < 140 {
+                    [1.0, 1.0, 1.0, n(100.0)]
+                } else {
+                    [0.0; 4]
+                }
+            }
+            638 => [op, op, op, n(100.0) * op],
+            660 => [n(150.0) * op, op, op, 0.0],
+            130 => [1.0, 1.0, 1.0, n(175.0)],
+            83 | 88 | 89 | 90 | 1134 | 100 | 104 | 279 | 283 | 284 | 285 | 286 | 287 | 876 => {
+                if a < 200 {
+                    [op, op, op, 0.0]
+                } else {
+                    [0.0; 4]
+                }
+            }
+            18 => [1.0, 1.0, 1.0, n(130.0)],
+            12 | 72 | 86 | 87 | 955 => [1.0, 1.0, 1.0, n(inv as f32)],
+            // `:80722-80725` — 855's newColor lerp toward (255,200,60), tail.
+            855 => {
+                let c = [
+                    light[0] + (1.0 - light[0]) * 0.5,
+                    light[1] + (n(200.0) - light[1]) * 0.5,
+                    light[2] + (n(60.0) - light[2]) * 0.5,
+                ];
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            // `:80802-80819` — 650's RGB × 1.5, tail.
+            650 => {
+                let c = [
+                    (light[0] * 1.5).min(1.0),
+                    (light[1] * 1.5).min(1.0),
+                    (light[2] * 1.5).min(1.0),
+                ];
+                [c[0] * op, c[1] * op, c[2] * op, op]
+            }
+            // `:80665-80672` — the A-damp fall-throughs, then the tail.
+            937 => [
+                light[0] * op,
+                light[1] * op,
+                light[2] * op,
+                n((191 - a) as f32),
+            ],
+            880 | 929 => [
+                light[0] * op,
+                light[1] * op,
+                light[2] * op,
+                n((127 - a) as f32),
+            ],
+            _ => {
+                // `:81511-81514` — the aiStyle-99 rainbow-string White.
+                if proj_data(self.kind).is_some_and(|d| d.ai_style == 99)
+                    && string_color == 29
+                    && a == 0
+                {
+                    return white;
+                }
+                // `:81515-81528` — the default tail: RGB × Opacity,
+                // A = newColor.A − alpha clamped.
+                [light[0] * op, light[1] * op, light[2] * op, op]
+            }
+        }
+    }
+
     /// The M4-PROJ-4c yoyo path: the string segments from the owner's hand
     /// to the projectile (`Main.DrawProjDirect`, `Main.cs:28615+`) then
     /// the sprite quad. `owner_hand` is the `yoyo_hand_anchor` point
@@ -20146,29 +20590,18 @@ impl Projectile {
             return;
         };
         let atlas = (sheet.width.max(1), sheet.height.max(1));
-        let uv = assets::uv_rect(&sheet, atlas, 0, 0, sheet.width, sheet.height);
-        // `Main.cs:30352`: the generic projectile light is sampled at the box
-        // centre, not the top-left tile.
-        let c = world_light(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        // `Projectile.GetAlpha` (`:79744-79757`): the light colour scales by
-        // `(255 - alpha)/255` (RGB AND alpha) — NOT `alpha/255`, which inverted
-        // the fade (normal yoyos alpha 0 drew fully transparent, the -3 ghost
-        // opaque).
-        let fade = (1.0 - self.alpha as f32 / 255.0).clamp(0.0, 1.0);
-        // `Projectile.GetAlpha`'s per-kind constant arms ahead of the default:
-        // 603/633 (`:80842-80845`), 554 (`:80874-80877`), 546 (`:80920-80923`),
-        // 553 (`:80924-80927`); then the aiStyle-99 rainbow White
-        // (`:81511-81514`) which bypasses the light × fade tint.
-        let tint = match self.kind {
-            603 | 633 => [1.0, 1.0, 1.0, 200.0 / 255.0],
-            554 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0],
-            546 => [1.0, 200.0 / 255.0, 1.0, 200.0 / 255.0],
-            553 => [1.0, 1.0, 200.0 / 255.0, 200.0 / 255.0],
-            _ if self.ai_style_is_yoyo() && string_color == 29 && self.alpha == 0 => {
-                [1.0, 1.0, 1.0, 1.0]
-            }
-            _ => [c[0] * fade, c[1] * fade, c[2] * fade, fade],
-        };
+        // p00514 c15000 — `Main.cs:30813-30821` `dir` FlipHorizontally.
+        let uv = crate::render::player_layers::flip_uv(
+            assets::uv_rect(&sheet, atlas, 0, 0, sheet.width, sheet.height),
+            self.sprite_flip(),
+        );
+        // `Main.cs:30352-30360`: hitbox-centre tile, usesOwnerLight, type 14 White.
+        let c = self.projectile_color_light(light, owner_hand);
+        // p00514 c14989/c14990 — `Projectile.GetAlpha` (`Projectile.cs:80603-
+        // 81529`): the per-kind arms (603/633, 554, 546, 553, …) plus the
+        // aiStyle-99 rainbow-string White (`:81511-81514`), then the
+        // light × (255 − alpha)/255 default tail.
+        let tint = self.get_alpha(c, string_color);
         // `Main.cs:35811`: `position = (pos.X + texW/2, pos.Y + height/2 +
         // gfxOffY)`, `origin = (texW/2, height/2)`, `scale = proj.scale`, in
         // the screen-pixel ui range (re-tagged into fx by the pass).
@@ -20362,6 +20795,61 @@ impl Projectile {
                 }
             }
         }
+        // F042 c1594 / p00515 c15010 — `Main.cs:32891-33011`: the 633 Last
+        // Prism holder has its own branch (returns before the generic emit):
+        // trunc'd box-centre + gfxOffY anchor (`vector62`), full frame height
+        // (`num279`), origin `(W/2, num279/2)`, constant GetAlpha
+        // `(255,255,255,200)` (`Projectile.cs:80842-80845`), then four copies
+        // at `vector62 + UnitY.RotatedBy(m·2π/4)·num283` tinted white * 0.03
+        // with A=0 (`:32999-33010`).
+        if self.kind == LAST_PRISM {
+            let Some((uv, sprite_w, sprite_h)) =
+                lookups.proj_frame(self.kind, self.frame.max(0) as u32)
+            else {
+                return;
+            };
+            let draw_scale = self.scale.max(0.0) * zoom;
+            let anchor = [
+                (self.pos.x + self.w * 0.5 - camera.x).trunc() * zoom + screen.x * 0.5,
+                (self.pos.y + self.h * 0.5 + self.gfx_off_y - camera.y).trunc() * zoom
+                    + screen.y * 0.5,
+            ];
+            let origin = [
+                sprite_w * 0.5 * draw_scale,
+                sprite_h * 0.5 * draw_scale,
+            ];
+            let (sr, cr) = self.rot.sin_cos();
+            let tl_at = |at: [f32; 2]| [
+                at[0] - (origin[0] * cr - origin[1] * sr),
+                at[1] - (origin[0] * sr + origin[1] * cr),
+            ];
+            r.push_ui_sprite_rot(
+                tl_at(anchor),
+                [sprite_w * draw_scale, sprite_h * draw_scale],
+                uv,
+                [1.0, 1.0, 1.0, 200.0 / 255.0],
+                self.rot,
+            );
+            let num283 = if self.ai[0] > 120.0 {
+                4.0
+            } else {
+                (std::f32::consts::TAU * (self.ai[0] / 30.0)).cos() * 2.0 + 2.0
+            };
+            for m in 0..4u32 {
+                let (s, co) = (m as f32 * std::f32::consts::TAU / 4.0).sin_cos();
+                // `Vector2.UnitY.RotatedBy(angle)` = (−sin, cos)·num283.
+                let off = [-s * num283, co * num283];
+                let at = [anchor[0] + off[0] * zoom, anchor[1] + off[1] * zoom];
+                r.push_ui_sprite_rot(
+                    tl_at(at),
+                    [sprite_w * draw_scale, sprite_h * draw_scale],
+                    uv,
+                    [0.03, 0.03, 0.03, 0.0],
+                    self.rot,
+                );
+            }
+            return;
+        }
         // `Main.DrawProj`'s sprite: the kind's own sheet at
         // `Frame(1, projFrames[type], 0, frame)` with the generic emit's
         // `num474 - 1` source height (`Main.cs:34385-34387`, `:34480`), or the
@@ -20378,16 +20866,7 @@ impl Projectile {
                 Some(uv) => (uv, SIZE, SIZE),
                 None => return,
             },        };
-        let tx = (self.pos.x / TILE_PX) as i32;
-        let ty = (self.pos.y / TILE_PX) as i32;
-        let c = if light.w > 0 && light.h > 0 {
-            light.get(
-                tx.clamp(light.x0, light.x0 + light.w - 1),
-                ty.clamp(light.y0, light.y0 + light.h - 1),
-            )
-        } else {
-            [1.0; 3]
-        };
+        let c = self.projectile_color_light(light, owner_hand);
         // fix15 sentry — the exact `Main.DrawProjDirect` emit anchor
         // (`Main.cs:30136`): `position = proj.position + (num153 + num152 -
         // num157, proj.height/2 + gfxOffY - num158)` with
@@ -20399,12 +20878,18 @@ impl Projectile {
         // turret's `scale = Opacity` fade and spin shrink about the C#
         // origin instead of drifting to the top-left.
         let draw_scale = self.scale.max(0.0) * zoom;
-        let origin = [sprite_w * 0.5, self.h * 0.5];
+        // `Main.cs:30361-30812` ladder + `:35351`/`:35366`: num152 shifts the
+        // anchor X, num151 shifts ONLY the origin Y (`height/2 + num151`);
+        // the anchor Y stays `height/2 + gfxOffY`.
+        let (num151, num152, num153_delta) = self.proj_emit_offsets();
+        let origin = [sprite_w * 0.5 + num153_delta, self.h * 0.5 + num151];
         let p = [
-            (self.pos.x - camera.x) * zoom + screen.x * 0.5 + origin[0] * zoom,
+            (self.pos.x - camera.x) * zoom
+                + screen.x * 0.5
+                + (origin[0] + num152) * zoom,
             (self.pos.y - camera.y) * zoom
                 + screen.y * 0.5
-                + origin[1] * zoom
+                + self.h * 0.5 * zoom
                 + self.gfx_off_y * zoom,
         ];
         let (sr, cr) = self.rot.sin_cos();
@@ -20444,37 +20929,6 @@ impl Projectile {
             disco_u8,
             global_time,
         );
-        // F042 c1594 — `Main.cs:32999-33010`: the 633 Last Prism holder's four
-        // glow copies (`num283 = cos(2π·ai[0]/30)·2 + 2`, pinned 4 past 120),
-        // each at `vector62 + UnitY.RotatedBy(m·2π/4)·num283`, tint
-        // `GetAlpha(projectileColor).MultiplyRGBA(Color(255,255,255,0)) * 0.03f`
-        // (`Utils.cs:2108-2111`: rgb × 0.03, alpha 0). Anchored on the same
-        // screen centre `p` as the generic emit above.
-        if self.kind == LAST_PRISM {
-            let num283 = if self.ai[0] > 120.0 {
-                4.0
-            } else {
-                (std::f32::consts::TAU * (self.ai[0] / 30.0)).cos() * 2.0 + 2.0
-            };
-            let glow = [c[0] * fade * 0.03, c[1] * fade * 0.03, c[2] * fade * 0.03, 0.0];
-            for m in 0..4u32 {
-                let (s, co) = (m as f32 * std::f32::consts::TAU / 4.0).sin_cos();
-                // `Vector2.UnitY.RotatedBy(angle)` = (−sin, cos)·num283.
-                let off = [-s * num283, co * num283];
-                let anchor = [p[0] + off[0] * zoom, p[1] + off[1] * zoom];
-                let tl = [
-                    anchor[0] - (os[0] * cr - os[1] * sr),
-                    anchor[1] - (os[0] * sr + os[1] * cr),
-                ];
-                r.push_ui_sprite_rot(
-                    tl,
-                    [sprite_w * draw_scale, sprite_h * draw_scale],
-                    uv,
-                    glow,
-                    self.rot,
-                );
-            }
-        }
         // W4-d13 вЂ” `Main.cs:34007-34027`: the 650's spelunker pointer draws
         // AFTER the generic sprite (`:33674`'s common push), on the
         // `TextureAssets.Extra[66]` sheet with its OWN origin
@@ -20683,11 +21137,11 @@ impl Projectile {
         laser(r, &sheet, atlas, start, end, scale * 0.5, c2);
     }
 
-    /// W4-d16 вЂ” `Main.DrawKite` (`Main.cs:37134-37569`), the aiStyle-160
+    /// W4-d16 вЂ” `Main.DrawKite` (`Main.cs:38135-38590`), the aiStyle-160
     /// arm of `DrawProjDirect` (`:28054-28058`): the FishingLine string
     /// from the owner's arm to the kite (`kite_string_walk`), the per-kind
     /// tail ribbons over the history ring (`kite_tail_chains`) and the
-    /// kite sprite itself (`:37568`). The geometry lives in
+    /// kite sprite itself (`:38589`). The geometry lives in
     /// `crate::kite_string` (the pure-math half); this is the emission.
     /// `owner_hand` is the `GetArmPosition() + netOffset` stand-in (the
     /// yoyo-string precedent вЂ” the player centre + gfxOffY); a `None`
@@ -20708,11 +21162,27 @@ impl Projectile {
         let Some(p) = crate::kite_string::kite_tail_params(self.kind) else {
             return;
         };
-        let Some((kite_uv, frame_w, frame_h)) =
-            lookups.proj_frame(self.kind, self.frame.max(0) as u32)
-        else {
+        // `Main.cs:38344` — `value.Frame(projFrames[proj.type], 1, proj.frame)`
+        // (`Utils.Frame(horizontalFrames, verticalFrames, frameX, frameY)`,
+        // `Utils.cs:1381-1386`): the kite sheet's frames are HORIZONTAL columns
+        // (`x = frame * W/frames`, full height), not the vertical rows
+        // `Lookups::proj_frame` slices for `DrawProjDirect`.
+        let Some(sheet) = lookups.proj_sheets.get(&self.kind).copied() else {
             return;
         };
+        let kite_frames = proj_frames(self.kind).max(1);
+        let fw = (sheet.width / kite_frames).max(1);
+        let frame_w = fw as f32;
+        let frame_h = sheet.height as f32;
+        let kite_frame = (self.frame.max(0) as u32).min(kite_frames - 1);
+        let kite_uv = assets::uv_rect(
+            &sheet,
+            lookups.atlas_size,
+            (kite_frame * fw) as i32,
+            0,
+            fw,
+            sheet.height,
+        );
         let world_light = |x: f32, y: f32| -> [f32; 3] {
             let tx = (x / TILE_PX) as i32;
             let ty = (y / TILE_PX) as i32;
@@ -20727,21 +21197,20 @@ impl Projectile {
         };
         let (cx, cy) = self.center();
         let center = Vec2::new(cx, cy);
-        // `GetAlpha(Lighting.GetColor(Center))` (`:37346`) вЂ” the kite
+        // `GetAlpha(Lighting.GetColor(Center))` (`:38347-38348`) вЂ” the kite
         // kinds carry no per-type arm, so the generic tail
         // (`Projectile.cs:79744-79757`): RGB Г— (255в€’alpha)/255, A в€’ alpha.
         let lc = world_light(cx, cy);
         let op = (255 - self.alpha).max(0) as f32 / 255.0;
         let alpha_c = [lc[0] * op, lc[1] * op, lc[2] * op, op];
         let dir = self.sprite_direction;
-        let flip = dir != 1; // `:37342` вЂ” FlipHorizontally on dir != 1
+        let flip = dir != 1; // `:38343` вЂ” FlipHorizontally on dir != 1
         let scale = self.scale.max(0.0) * zoom;
         let snapped = |x: f32, y: f32| {
             crate::render::entities::snap_to_screen_pub([x, y], camera, zoom, screen)
         };
         let line = lookups.fishing_line;
-        let line_atlas = line.map(|l| (1u32.max(l.width), 1u32.max(l.height)));
-        // The string walk (`:37356-37453`) вЂ” the anchor is the arm.
+        // The string walk (`:38357-38467`) вЂ” the anchor is the arm.
         let (segs, string_end) = if let (Some(hand), Some(_)) = (owner_hand, line) {
             crate::kite_string::kite_string_walk(
                 center,
@@ -20751,15 +21220,22 @@ impl Projectile {
         } else {
             (Vec::new(), Vec2::new(0.0, 5.0))
         };
-        if let (Some(line), Some(atlas)) = (line, line_atlas) {
+        if let Some(line) = line {
             let lw = line.width as f32;
             let lh = line.height as f32;
             for seg in &segs {
-                // `:37450-37452` вЂ” the final segment slices `(int)num24`
+                // `:38457-38459` вЂ” the final segment slices `(int)num25`
                 // rows; the rest take the full sheet. Scale (0.8, 1),
                 // origin (width/2, 2), colour light Г— 109/255 Г— shade.
-                let h = if seg.height > 0.0 { seg.height.min(lh) } else { lh };
-                let uv = assets::uv_rect(&line, atlas, 0, 0, line.width, h as u32);
+                // The quad keeps the full segment length (the C# writes
+                // `value4.Height = (int)num25`, up to 16 > the 12-px sheet);
+                // only the source rect saturates at the sheet height (XNA
+                // clamps at the texture edge).
+                let h_full = if seg.height > 0.0 { seg.height } else { lh };
+                let h_uv = h_full.min(lh);
+                let uv = assets::uv_rect(
+                    &line, lookups.atlas_size, 0, 0, line.width, h_uv as u32,
+                );
                 let shade = 109.0 / 255.0 * seg.shade;
                 // c32250: C# `EntitySpriteDraw(position: vector - screenPosition,
                 // origin: (W/2, 2))` anchors the origin at `vector` — pass
@@ -21151,7 +21627,7 @@ impl Projectile {
             self.ai[1] = rng.next_range(80, 121) as f32 / 100.0;
         }
         self.scale = self.ai[1];
-        // `HandleMovement`'s type-405 arm (`:18317-18335`): a blocked move
+        // `HandleMovement`'s type-405 arm (`:18333-18351`): a blocked move
         // bounces (reflects the changed axes) once and only the second
         // blocked move `Kill()`s -- the `bubble_bounce` machine, not the
         // terminal kill-on-block default.
@@ -25642,7 +26118,7 @@ impl Projectile {
         self.pos += self.vel;
     }
 
-    /// `AI()`'s aiStyle-17 arm (`Projectile.cs:25316-25366`) — the falling
+    /// `AI()`'s aiStyle-17 arm (`Projectile.cs:25575-25625`) — the falling
     /// gravestone (43 / 201-205 / 527-531): the grounded X friction, the spin,
     /// the 0.2 gravity, the For-The-Worthy rest disarm, the local-owner
     /// tile-85 landing (`TileObject.CanPlace`/`Place` through the shared
@@ -26681,7 +27157,7 @@ impl Projectile {
     /// `HandleMovement`'s half for the Flairon Bubble (405, W4-d7 F5): the
     /// `Collision.TileCollision` pass (`flag6 = true`) over the full 14×14 box
     /// (`GetCollisionParams` default), the type-405 blocked arm
-    /// ([`crate::projectile_ai_style69::bubble_bounce`], `:18317-18335` — the
+    /// ([`crate::projectile_ai_style69::bubble_bounce`], `:18333-18351` — the
     /// first bounce reflects both changed axes, the second `Kill()`s), then
     /// `UpdatePosition` (`:19858`/`:20445`). c1616: the `else if (wet)` arm
     /// (`:17626-17669`) scales `wetVelocity = velocity * factor` (shimmer
@@ -26724,7 +27200,7 @@ impl Projectile {
         } else {
             None
         };
-        // `:17896-17898` + `:18317-18335` — a blocked move bounces (or dies).
+        // `:17896-17898` + `:18333-18351` — a blocked move bounces (or dies).
         // The `HandleMovement` head's grass-cut roll (`:17964`, leftmost
         // operand) rides the blocked arm exactly like the bobber's.
         if self.vel != last_velocity {
@@ -27292,12 +27768,12 @@ impl Projectile {
             .get(&self.kind)
             .map(|s| (s.width as f32, s.height as f32))
             .unwrap_or((self.w, self.h));
-        let num153 = proj_w * 0.5;
+        let (num151, num152, num153_delta) = self.proj_emit_offsets();
+        let num153 = proj_w * 0.5 + num153_delta;
         let bobber = crate::projectile::BOBBER_KINDS.contains(&self.kind);
-        let num151 = if bobber { 8.0 } else { 0.0 };
         let scale = self.scale.max(0.0) * zoom;
         let anchor = [
-            (self.pos.x + num153 - camera.x) * zoom + screen.x * 0.5,
+            (self.pos.x + num153 + num152 - camera.x) * zoom + screen.x * 0.5,
             (self.pos.y + self.h * 0.5 + self.gfx_off_y - camera.y) * zoom + screen.y * 0.5,
         ];
         let origin = [num153 * scale, (self.h * 0.5 + num151) * scale];
@@ -27374,13 +27850,20 @@ impl Projectile {
     /// the dry collision pass (`Collision.TileCollision`, `flag6 = true` —
     /// 404 is not `projPet` and sets no `decidesManualFallThrough`), the
     /// blocked-move aiStyle-3/13/69/109 group's 69 half ([`flairon_tile_hit`],
-    /// `:19512-19571` — the `ai[0] = 1` recall latch + netUpdate + sound 0,
-    /// NO velocity flip), then `UpdatePosition`'s `position += velocity`
+    /// `:19531-19592` — the `Collision.HitTiles` dust (`:19568`), the
+    /// `ai[0] = 1` recall latch + netUpdate + sound 0, NO velocity flip),
+    /// then `UpdatePosition`'s `position += velocity`
     /// (`:19858`/`:20445`, 69 is not in the `:20456` skip list). The recall
-    /// clears `tileCollide` (`:30280`), so a recalling head integrates freely.
-    /// SKIPPED (ANALYSIS, the `pirate_movement` precedent): the slope passes,
-    /// the `SwitchTiles` plate presses, the `HitTiles` dust (`:19548`).
-    fn flairon_head_movement(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    /// clears `tileCollide` (`:30711`), so a recalling head integrates
+    /// freely. SKIPPED (ANALYSIS, the `pirate_movement` precedent): the
+    /// slope passes, the `SwitchTiles` plate presses.
+    fn flairon_head_movement(
+        &mut self,
+        world: &mut World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         if !self.tile_collide {
             // `:17490`'s gate — the recall's free integrate (`:20460-20467`:
             // wet the `:16775` pre-AI capture, dry `self.vel`).
@@ -27399,12 +27882,22 @@ impl Projectile {
             true,
         );
         self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-        // `:17896-17898` + `:19512-19571` — a blocked move latches the recall.
+        // `:17896-17898` + `:19531-19592` — a blocked move runs
+        // `Collision.HitTiles`'s dust then latches the recall.
         // The `HandleMovement` head's grass-cut roll (`:17964`, leftmost
         // operand) rides the blocked arm exactly like the bobber's.
         if self.vel != last_velocity {
             let _ = rng.next_range(0, 3);
-            crate::projectile_ai_style69::flairon_tile_hit(self);
+            let mut gen_rng = world.frame_rng.clone();
+            crate::projectile_ai_style69::flairon_tile_hit(
+                self,
+                &*world,
+                rng,
+                &mut gen_rng,
+                dust,
+                dust_ctx,
+            );
+            world.frame_rng = gen_rng;
         }
         // `UpdatePosition` (`:20445`) — the dry integrate.
         self.pos += self.vel;
@@ -52638,14 +53131,18 @@ fn colliding_special_arm(
                         // precedent — the X-block arm kills BEFORE the
                         // burst, so `GetNextSlot` must skip the dying slot).
                         25 => {
-                            // The PreventSpam precompute rides the 1047 alone
-                            // (the sibling-scan pattern — only the rainbow
-                            // arms read it; the other kinds pass the unused
-                            // `true`, no 1000-slot scan).
-                            let spam = self.slots[i].kind != RAINBOW_BOULDER
-                                || crate::projectile_ai_boulder::rainbow_spam_survives(
+                            // `RainbowBoulder_PreventSpam` (`Projectile.cs:20044-20068`)
+                            // reads `Center` at each call (`:20048`): the
+                            // siblings are snapshotted here and the live scan
+                            // (`rainbow_spam_survives_live`) runs inside each
+                            // smart bounce (AI gates + CheckBounce post-move).
+                            // Only the 1047 scans; the other kinds pass the
+                            // unused `true`, no sibling snapshot.
+                            if self.slots[i].kind == RAINBOW_BOULDER {
+                                crate::projectile_ai_boulder::snapshot_spam_siblings(
                                     &self.slots, i,
                                 );
+                            }
                             let spikes = crate::projectile_ai_boulder::boulder_step(
                                 &mut self.slots[i],
                                 world,
@@ -52654,7 +53151,7 @@ fn colliding_special_arm(
                                 rng,
                                 local_owner,
                                 self.tile_frame_665,
-                                spam,
+                                true,
                                 dust,
                                 dust_ctx,
                             );
@@ -53005,12 +53502,13 @@ fn colliding_special_arm(
                             );
                         }
                         // W4-d7 wiring — the aiStyle-69 Flairon recall head
-                        // (404) (`Projectile.cs:30240-30303`): the owner-facing
+                        // (404) (`Projectile.cs:30671-30737`): the owner-facing
                         // rotation, the dead-owner kill, the player writes
                         // (ChangeDir/itemRotation/SetDummyItemTime), the
                         // 400/600/1500 recall ladder and the every-4th-tick
-                        // 405 bubble spawn. The blocked-move arm latches the
-                        // recall (`flairon_tile_hit`, `:19512-19571`'s 69 half).
+                        // 405 bubble spawn. The blocked-move arm runs the
+                        // `Collision.HitTiles` dust (`:19568`) and latches the
+                        // recall (`flairon_tile_hit`, `:19531-19592`'s 69 half).
                         69 => {
                             let owner_snap = crate::projectile_ai_style69::FlaironOwner {
                                 center: owner
@@ -53027,7 +53525,7 @@ fn colliding_special_arm(
                                 local_owner,
                                 rng,
                             );
-                            // The player writes (`:30249-30262`) — the
+                            // The player writes (`:30680-30694`) — the
                             // `FlailTick.facing`/`item_rotation` + golf
                             // `dummy_item_time` precedents.
                             if let Some(w) = tick.writes {
@@ -53037,7 +53535,7 @@ fn colliding_special_arm(
                                 }
                                 self.pending_spear_hold = Some(w.dummy_item_time);
                             }
-                            // The 405 bubble spawn (`:30301`) — the flail
+                            // The 405 bubble spawn (`:30735`) — the flail
                             // helper-spawn pattern; `ai0 = -10f`, the row's
                             // `alpha = 255` already rides `proj_data`.
                             if let Some(s) = tick.spawn {
@@ -53061,7 +53559,7 @@ fn colliding_special_arm(
                             // the head integrates freely; outbound it rides the
                             // tile pass + the recall-latch blocked arm.
                             if self.slots[i].active {
-                                self.slots[i].flairon_head_movement(world, rng);
+                                self.slots[i].flairon_head_movement(world, rng, dust, dust_ctx);
                             }
                         }
                         // The aiStyle-133 Dark Mage raise marker
@@ -59100,7 +59598,7 @@ fn colliding_special_arm(
                 // `Projectile.cs:77084-77098`); do NOT draw it again here
                 // (that would double the stream).
                 // W4-d8 DOC-SWEEP (2) — `Kill()`'s Bubble-family pop
-                // (`Projectile.cs:72849-72873` the 405 Flairon bubble,
+                // (`Projectile.cs:74201-74225` the 405 Flairon bubble,
                 // `:72919-72943` the 410 Bubble Gun bubble): the Item54
                 // cue + the dust-212 ring's hue-draw census. The C# body
                 // order puts both arms ABOVE the 444 Xenopopper arm
@@ -59315,7 +59813,7 @@ fn colliding_special_arm(
                 // W4-d7 wiring (F4) — `Kill()`'s Ale arm
                 // (`Projectile.cs:71952-71985`): the sound 13 + dust census +
                 // Resize(144) + Tipsy grants + the Damage() box walk. C# body
-                // order: the 669 arm (:71952) precedes the 405 bubble (:72849).
+                // order: the 669 arm (:71952) precedes the 405 bubble (:74201).
                 let dolls = doll_flags(player.as_deref());
                 self.ale_death(
                     i,
@@ -59326,10 +59824,10 @@ fn colliding_special_arm(
                     luck,
                 );
                 // W4-d7 wiring (F5) — `Kill()`'s type-405 arm
-                // (`Projectile.cs:72849-72873`): sound Item54 + 20× dust 212,
+                // (`Projectile.cs:74201-74225`): sound Item54 + 20× dust 212,
                 // each ONE NextDouble hue draw (the num286<30 branch always
                 // taken, the Next(45,91) else dead). C# body order: the 405
-                // arm (:72849) follows the 669 (:71952).
+                // arm (:74201) follows the 669 (:71952).
                 // The 405 FLAIRON_BUBBLE death already runs through the
                 // `FLAIRON_BUBBLE | BUBBLE` family arm below (one Item54 cue +
                 // 20 next_double, Projectile.cs:74201-74225); the duplicate
@@ -104851,8 +105349,9 @@ mod w4_g16_batch3_kill_gore_tests_extra {
     /// `AI_197_HandleTileCollision` runs ONLY from the blocked-move arm
     /// (`:18637-18643`), so the burst rides `sentry_turret_step`'s blocked
     /// latch (`vel != before && ai[0] == 0`) + the `type == 1025` gate
-    /// (`:40252`). Three iterations × three gores = 9. The 30-dust loop before
-    /// is the dust lane's skip. The exact draw ORDER is pinned by the site-fn
+    /// (`:40252`). Three iterations × three gores = 9; the 30-body type-2
+    /// dust burst BEFORE the gores runs inline (p00505 c14897/c14898,
+    /// `:40932-40947`), the exact draw ORDER is pinned by the site-fn
     /// witness in `projectile_gore_b.rs`; here we pin the COUNT + the latch +
     /// the one-shot gate + the no-burst-when-unblocked arm.
     #[test]

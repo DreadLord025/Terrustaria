@@ -1940,9 +1940,9 @@ pub struct Layout {
     /// `[705, 461, 90, 0]` (x = 650 + 55, y = 421 + 50 - 10). Carries the
     /// element rect; the bar/hit/knob derive through [`voice_pitch_rects`].
     pub voice_pitch: [f32; 4],
-    /// (550, 509, 240, 50) — Back (`MakeBackAndCreatebuttons`, `:1177-1184`).
+    /// (550, 509, 240, 50) — Back (`MakeBackAndCreatebuttons`, `:1204-1216`).
     pub back: [f32; 4],
-    /// (810, 509, 240, 50) — Create (`:1190-1197`; HAlign 1 of the 500 root).
+    /// (810, 509, 240, 50) — Create (`:1217-1229`; HAlign 1 of the 500 root).
     pub create: [f32; 4],
 }
 
@@ -1959,7 +1959,7 @@ pub fn hair_button(grid: [f32; 4], i: usize) -> [f32; 4] {
 
 /// The hair `UIList`'s live `UIScrollbar._viewSize` (`UIScrollbar.cs:43-47`):
 /// `UIList.UpdateScrollbar` passes `GetInnerDimensions().Height`
-/// (`UIList.cs:129-136`), i.e. the list rect minus its 4 px padding
+/// (`UIList.cs:132-138`), i.e. the list rect minus its 4 px padding
 /// (`MakeHairstylesMenu`, `UICharacterCreation.cs:271-273`).
 pub fn hair_scroll_view(l: &Layout) -> f32 {
     uistate::inner(l.hair_list, HAIR_LIST_PADDING)[3]
@@ -3198,12 +3198,15 @@ pub fn preview_voice(draft: &NewPlayerDraft) -> Option<crate::player::HurtVoice>
 }
 
 /// W4-e10 — the pitch bar's draw-side drag (`UIColoredSlider.DrawSelf`,
-/// `UIColoredSlider.cs:46-102` over the creation screen's `SetPitchSlider_
-/// Keyboard`/`PitchSliderUpdate`): while held, the bar latches on hover and
-/// re-writes `voicePitchOffset` every frame (the one-Menu_Tick-per-grab
-/// `_soundedUsage` latch, `:83-92`); the hover edge plays one Menu_Tick
+/// `UIColoredSlider.cs:46-112` over the creation screen's `SetPitchSlider_
+/// Keyboard`/`PitchSliderUpdate`): an aimed frame with the lock free latches
+/// `CurrentLockedSlider` (`:104-107`, even with the button up — the hover
+/// pre-lock the press frame writes on), while held the bar re-writes
+/// `voicePitchOffset` every frame (the one-Menu_Tick-per-grab `_soundedUsage`
+/// latch, `:83-92`); the hover edge plays one Menu_Tick
 /// (`_alreadyHovered`, `:134-143`); a change arms the 3-tick preview debounce
-/// (`PitchChanged`, `:658-662`) that `PitchSliderUpdate` (`:649-656`) drains.
+/// (`PitchChanged`, `:658-662`) that `PitchSliderUpdate` (`:649-656`) drains
+/// (Update-before-DrawSelf: ticked before this pass's write).
 /// Returns the cues to play. Only live over the ClothStyles menu (the voice
 /// row's home); the HSL bars own the lock elsewhere (`GetUsageLevel`).
 pub fn voice_pitch_update(
@@ -3225,12 +3228,20 @@ pub fn voice_pitch_update(
     }
     let (_, hit) = voice_pitch_rects(l.voice_pitch);
     let in_bar = in_rect(mouse, hit);
-    // The C# order is `Update` (the `PitchSliderUpdate` countdown) before
-    // `DrawSelf` (the drag that re-arms the 3-tick cooldown, `:691`). This
-    // pass folds both, so a frame that rewrites the slider must not also
-    // tick the countdown — otherwise the change frame is consumed and the
-    // preview fires one update early.
-    let mut rewrote_pitch = false;
+    // `PitchSliderUpdate` (`UICharacterCreation.cs:650-656`) runs in `Update`,
+    // BEFORE `DrawSelf`'s write (`SetPitchSlider_Keyboard`, `:687-697`, re-arms
+    // the 3-tick cooldown at `:692`/`:662`). Tick the pre-write state first:
+    // a frame entered with `cooldown == 1` fires the pending preview and only
+    // then re-arms the cooldown.
+    if state.pitch_changed {
+        state.pitch_changed_cooldown -= 1;
+        if state.pitch_changed_cooldown <= 0 {
+            state.pitch_changed = false;
+            if play_voice_preview(state) {
+                cues.preview = true;
+            }
+        }
+    }
     if !mouse_down {
         // `if (!Main.mouseLeft) CurrentLockedSlider = null;` (`:49-52`).
         state.pitch_grab = false;
@@ -3239,14 +3250,13 @@ pub fn voice_pitch_update(
     // lock captured BEFORE this pass's latch (`:104-107`).
     let was_locked = state.pitch_grab;
     let aimed = in_bar || was_locked;
-    if aimed && mouse_down {
-        if was_locked {
+    if aimed {
+        if mouse_down && was_locked {
             // `_slideKeyboardAction(obj)` (`:90`) — `SetPitchSlider_Keyboard`.
             // The write (and the usage tick) needs the lock held from a
             // PREVIOUS pass; the latch frame below writes nothing.
             let amount = hsl_slider_value(hit, mouse.x);
             set_pitch_slider(state, amount);
-            rewrote_pitch = true;
             // The usage cue is gated only by `_soundedUsage`, never by whether
             // the value moved (`:93-97`): pressing exactly on the knob still
             // plays its one Menu_Tick. The change instead arms the preview
@@ -3256,13 +3266,15 @@ pub fn voice_pitch_update(
             }
             state.pitch_sounded_usage = true; // `:97`
         } else {
-            // The aimed-but-unlocked frame (`:99-102`): reset `_soundedUsage`
-            // and latch at `:104-107`, AFTER the write test.
+            // The aimed-but-unlocked / button-up frame (`:99-102`).
             state.pitch_sounded_usage = false;
-            state.pitch_grab = true;
         }
-    } else {
-        state.pitch_sounded_usage = false; // `:101`
+    }
+    // `:104-107` — the end-of-DrawSelf transfer: an aimed frame with the lock
+    // free (a hover frame, button up or down) latches `CurrentLockedSlider`,
+    // so a press over the hovered bar takes the locked write branch at once.
+    if aimed && !was_locked {
+        state.pitch_grab = true;
     }
     // The hover-edge Menu_Tick (`DrawValueBar`, `:131-143`): the highlight
     // draws while aimed; the FIRST aimed frame plays one 12.
@@ -3273,18 +3285,6 @@ pub fn voice_pitch_update(
         state.pitch_already_hovered = true;
     } else {
         state.pitch_already_hovered = false;
-    }
-    // `PitchSliderUpdate` (`:649-656`): the debounce counts down, then the
-    // preview plays once. Do not tick on a frame the drag just re-armed the
-    // cooldown (`SetPitchSlider_Keyboard` runs in the later Draw pass, `:691`).
-    if state.pitch_changed && !rewrote_pitch {
-        state.pitch_changed_cooldown -= 1;
-        if state.pitch_changed_cooldown <= 0 {
-            state.pitch_changed = false;
-            if play_voice_preview(state) {
-                cues.preview = true;
-            }
-        }
     }
     cues
 }
@@ -3364,14 +3364,14 @@ fn set_male(skin_variant: &mut i32, male: bool) {
     }
 }
 
-/// `GetRandomColorVector` (`:1789-1792`): `(NextFloat, NextFloat, NextFloat)`.
+/// `GetRandomColorVector` (`:1814-1817`): `(NextFloat, NextFloat, NextFloat)`.
 pub fn random_color_vector(rng: &mut UnifiedRandom) -> [f32; 3] {
     [rng.next_float(), rng.next_float(), rng.next_float()]
 }
 
-/// `Click_RandomizeSingleColor` (`:1779-1787`): the random colour the HSL
+/// `Click_RandomizeSingleColor` (`:1804-1812`): the random colour the HSL
 /// menu's Randomize button lands in the active category, plus the raw vector
-/// the C# parks in `_currentColorHSL` (`:1784`) — the bars must read the raw
+/// the C# parks in `_currentColorHSL` (`:1809`) — the bars must read the raw
 /// components, not the RGB round-trip.
 pub fn randomize_single_color(rng: &mut UnifiedRandom) -> ([u8; 4], [f32; 3]) {
     let vector = random_color_vector(rng);
@@ -3379,7 +3379,7 @@ pub fn randomize_single_color(rng: &mut UnifiedRandom) -> ([u8; 4], [f32; 3]) {
 }
 
 /// The `switch (player.hair + 1)` females of `Click_RandomizePlayer`
-/// (`:1576-1652`) — every listed case forces `Male = false`.
+/// (`:1598-1674`) — every listed case forces `Male = false`.
 const FEMALE_HAIR_CASES: [i32; 69] = [
     5, 6, 7, 10, 12, 19, 22, 23, 26, 27, 30, 33, 34, 35, 37, 38, 39, 40, 41, 44, 45, 46, 47, 48,
     49, 51, 56, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 79, 80, 81, 82, 84, 85, 86, 87, 88, 90,
@@ -3387,12 +3387,12 @@ const FEMALE_HAIR_CASES: [i32; 69] = [
     163, 165,
 ];
 
-/// `Click_RandomizePlayer` (`:1545-1657`): the cloth menu's Randomize button,
+/// `Click_RandomizePlayer` (`:1567-1679`): the cloth menu's Randomize button,
 /// over the draft. The preview armour assignments stay the screen's
 /// documented no-item-icon deviation: the `Main.rand` draws are still
 /// consumed in the source's order so the stream stays 1:1. W4-e10 lands the
-/// voice pair (`:1571-1575`) and the trailing `UpdateSelectedGender`
-/// (`:1655`); the preview itself plays through the caller's audio seam.
+/// voice pair (`:1593-1597`) and the trailing `UpdateSelectedGender`
+/// (`:1677`); the preview itself plays through the caller's audio seam.
 pub fn randomize_player(rng: &mut UnifiedRandom, draft: &mut NewPlayerDraft, hair_picked: &mut bool) {
     // `int index = Main.rand.Next(AvailableHairstyles.Count);`
     // `player.hair = AvailableHairstyles[index]; this._lastSelectedHairstyle = player.hair;`
@@ -3417,7 +3417,7 @@ pub fn randomize_player(rng: &mut UnifiedRandom, draft: &mut NewPlayerDraft, hai
     draft.skin_color[1] = (rng.next_range(110, 140) as f32 * num) as u8;
     draft.skin_color[2] = (rng.next_range(75, 110) as f32 * num) as u8;
 
-    // The five `ScaledHslToRgb(GetRandomColorVector())` colours (`:1565-1569`).
+    // The five `ScaledHslToRgb(GetRandomColorVector())` colours (`:1587-1591`).
     draft.hair_color = hsl_to_rgb_scaled(random_color_vector(rng));
     draft.shirt_color = hsl_to_rgb_scaled(random_color_vector(rng));
     draft.undershirt_color = hsl_to_rgb_scaled(random_color_vector(rng));
@@ -3429,21 +3429,21 @@ pub fn randomize_player(rng: &mut UnifiedRandom, draft: &mut NewPlayerDraft, hai
         VALID_CLOTH_STYLES[rng.next_max(VALID_CLOTH_STYLES.len() as i32) as usize];
 
     // `player.voiceVariant = (player.Male ? 1 : 2); if (Main.rand.Next(2) == 0)
-    // voiceVariant = 3;` (`:1571-1575`) — the draw lands the field now (W4-e10).
+    // voiceVariant = 3;` (`:1593-1597`) — the draw lands the field now (W4-e10).
     draft.voice_variant = if is_male(draft.skin_variant) { 1 } else { 2 };
     if rng.next_max(2) == 0 {
         draft.voice_variant = 3;
     }
 
-    // `switch (player.hair + 1)`: the hair forces the gender (`:1576-1652`),
+    // `switch (player.hair + 1)`: the hair forces the gender (`:1598-1674`),
     // and the `Male` setter remaps `skinVariant` to the other variant.
     let male = !FEMALE_HAIR_CASES.contains(&(draft.hair + 1));
     set_male(&mut draft.skin_variant, male);
 }
 
-/// W4-e10 — `Click_RandomizePlayer`'s tail (`:1653-1656`): the armor reset is
+/// W4-e10 — `Click_RandomizePlayer`'s tail (`:1675-1678`): the armor reset is
 /// the no-item-icon deviation, then `Click_CharClothStyle`'s
-/// `UpdateSelectedGender` (`:1290`) runs — the gender auto-switch + the voice
+/// `UpdateSelectedGender` (`:1317`) runs — the gender auto-switch + the voice
 /// preview request. Returns whether a preview should play (always true, the
 /// `update_selected_gender` contract); the caller drains it through the audio
 /// seam. Kept separate from [`randomize_player`] so the pure draw-order
@@ -3452,18 +3452,20 @@ pub fn randomize_player_voice_tail(state: &mut CreationState) -> bool {
     update_selected_gender(&mut state.draft, &mut state.old_male_for_voice)
 }
 
-/// `GetHexColor` (`:1764-1777`): a `#`-prefixed (or bare) `≤6`-digit hex string
+/// `GetHexColor` (`:1786-1802`): a `#`-prefixed (or bare) `≤6`-digit hex string
 /// to the scaled-HSL triple — `RgbToScaledHsl(new Color(r, g, b))`. `None` when
 /// the string is empty, longer than six characters, or not all hex digits
 /// (`uint.TryParse(NumberStyles.HexNumber)`). `HexNumber` allows leading and
 /// trailing whitespace, but the C# length test runs on the untrimmed string
-/// (`:1770`), so a 7-character value with a pad is still rejected.
+/// (`:1792`), so a 7-character value with a pad is still rejected. .NET's
+/// `AllowLeadingWhite`/`AllowTrailingWhite` skip only ASCII white
+/// (`'\t'..'\r'` and `' '`), never Unicode spaces, so the trim is ASCII-only.
 pub fn parse_hex_color(hex: &str) -> Option<[f32; 3]> {
     let hex = hex.strip_prefix('#').unwrap_or(hex);
     if hex.len() > 6 {
         return None;
     }
-    let hex = hex.trim();
+    let hex = hex.trim_matches(|c: char| matches!(c, ' ' | '\t'..='\r'));
     if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -3538,9 +3540,10 @@ pub fn player_template(draft: &NewPlayerDraft) -> String {
         .replace('\n', "\r\n")
 }
 
-/// The `(int)(long)value2` reads of `Click_PastePlayerTemplate` (`:1443`,
-/// `:1447`, `:1456`, `:1464`): only a JSON integer unboxes to `long` (a float,
-/// string or bool throws `InvalidCastException` and aborts the paste).
+/// The `(int)(long)value2` reads of `Click_PastePlayerTemplate` (`:1469`,
+/// `:1478`, `:1486`, plus `(long)value2` at `:1465`): only a JSON integer
+/// unboxes to `long` (a float, string or bool throws `InvalidCastException`
+/// and aborts the paste).
 fn template_int(v: &serde_json::Value) -> Option<i32> {
     v.as_i64().map(|n| n as i32)
 }
@@ -7387,5 +7390,32 @@ mod tests {
             "the next frame paints 1.0"
         );
         assert_ne!(knob_painted, get_pitch_slider(&s.draft));
+    }
+
+    #[test]
+    fn audit4_pitch_hover_prelocks_and_debounce_ticks_before_write() {
+        // `UIColoredSlider.cs:104-107` latches `CurrentLockedSlider` on an
+        // aimed frame even with the button up; the next press frame still has
+        // the lock (`:49-52` only clears while `!mouseLeft`), so
+        // `_slideKeyboardAction` + `PlaySound(12)` run on that press frame.
+        let l = layout(SCREEN, 0.0);
+        let mut s = CreationState::new();
+        s.category = 1; // ClothStyles
+        let (_, hit) = voice_pitch_rects(l.voice_pitch);
+        let mid = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        let far = Vec2::new(hit[0] + hit[2] + 40.0, hit[1] + 1.0);
+        let hover = voice_pitch_update(&l, &mut s, mid, false);
+        assert!(s.pitch_grab, "the hover frame pre-locks the slider");
+        assert!(hover.menu_tick, "the hover edge plays its 12");
+        let press = voice_pitch_update(&l, &mut s, far, true);
+        assert_eq!(s.draft.voice_pitch_offset, 1.0, "the press frame writes");
+        assert!(press.menu_tick, "the press frame plays the usage tick");
+        // `PitchSliderUpdate` (`UICharacterCreation.cs:650-656`) ticks in
+        // Update before DrawSelf's write re-arms cooldown=3 (`:692`/`:662`).
+        s.pitch_changed = true;
+        s.pitch_changed_cooldown = 1;
+        let c = voice_pitch_update(&l, &mut s, far, true);
+        assert!(c.preview, "cooldown 1 fires the pending preview on the write frame");
+        assert_eq!(s.pitch_changed_cooldown, 3, "the write re-arms the cooldown");
     }
 }

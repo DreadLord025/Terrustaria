@@ -37,8 +37,9 @@ pub struct BackColors {
 pub struct BackColorInputs {
     pub time: f64,
     pub day: bool,
-    /// `Main.moonPhase` (0 = full, `Enums/MoonPhase.cs`).
-    pub moon_phase: u8,
+    /// `Main.moonPhase` (0 = full, `Enums/MoonPhase.cs`); the C# field is an
+    /// `int` (`WorldFile.cs:2100`), so the snapshot carries the raw int.
+    pub moon_phase: i32,
     /// `info.BloodMoonActive` = `Main.bloodMoon || SceneMetrics.BloodMoonMonolith
     /// || LocalPlayer.bloodMoonMonolithShader` (`Main.cs:63683`).
     /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
@@ -142,7 +143,7 @@ fn b(v: f32) -> u8 {
 /// `minimalLight = 15` before the `switch` and has no `default` arm, so any
 /// out-of-range phase keeps 15 (the port must NOT mask with `& 7`, which would
 /// fold e.g. 8 onto Full's 19).
-fn minimal_light(moon_phase: u8) -> u8 {
+fn minimal_light(moon_phase: i32) -> u8 {
     match moon_phase {
         0 => 19,
         1 | 7 => 17,
@@ -158,7 +159,7 @@ fn minimal_light(moon_phase: u8) -> u8 {
 /// the caller's seed 15 (the `switch` has no `default`, `Main.cs:65510`), and
 /// `Main.bloodMoon` lifts to 35. The phase test is the raw
 /// `Main.GetMoonPhase() == MoonPhase.Full` (0), not a masked value.
-fn dont_starve_minimal_light(moon_phase: u8, main_blood_moon: bool) -> u8 {
+fn dont_starve_minimal_light(moon_phase: i32, main_blood_moon: bool) -> u8 {
     let m = match moon_phase {
         0 => 45,
         1..=7 => 1,
@@ -170,7 +171,7 @@ fn dont_starve_minimal_light(moon_phase: u8, main_blood_moon: bool) -> u8 {
 /// `DontStarveSeed.ModifyNightColor` (`DontStarveSeed.cs:9-20`): off the full
 /// moon the night darkens to black at midnight and back — a double
 /// `Utils.Remap` lerp over the night fraction.
-fn dont_starve_night(bg: [u8; 3], moon_phase: u8, time: f64) -> [u8; 3] {
+fn dont_starve_night(bg: [u8; 3], moon_phase: i32, time: f64) -> [u8; 3] {
     // `Main.GetMoonPhase() != MoonPhase.Full` (`DontStarveSeed.cs:11`): the raw
     // cast, so only phase 0 skips the darkening.
     if moon_phase == 0 {
@@ -434,7 +435,7 @@ pub fn aurora_modify_tile_color(
     tile: [u8; 3],
     last_sky_color: [u8; 3],
     opacity: f32,
-    moon_phase: u8,
+    moon_phase: i32,
     intensity: f32,
 ) -> [u8; 3] {
     if opacity <= 0.0 || moon_phase == 3 {

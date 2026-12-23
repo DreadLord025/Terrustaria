@@ -102,7 +102,7 @@
 //! `npc_findframe_extra7k` (`FindFrameExtra7kKind::QueenSlimeBoss`), which
 //! the FindFrame dispatch calls (a04-s063-4: the local `queen_find_frame`
 //! duplicate was removed with this pass).
-#![allow(dead_code)] // persist across the parity suite (the 121 dispatch is live — see the header)
+#![allow(dead_code)] // parity helpers exercised by tests; the 121 dispatch is live (see the header)
 
 use crate::bow_launch::safe_normalize;
 use crate::npc::Npc;

@@ -4391,7 +4391,7 @@ mod tests {
             .find(|l| l.part == PlayerPart::TorsoSkin)
             .expect("the torso skin layer");
         assert_eq!(skin.dye, tr_render::sprite::DYE_TILE_PAINT | 5);
-        assert_eq!(&skin.color[0..3], &[1.0, 1.0, 1.0], "fullbright White");
+        assert_eq!(skin.color[0..3], [1.0, 1.0, 1.0], "fullbright White");
     }
 
     #[test]

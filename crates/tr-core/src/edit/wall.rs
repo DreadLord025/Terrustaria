@@ -672,9 +672,9 @@ pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
 /// `WorldGen.ReplaceWall` (`WorldGen.cs:63139-63165`): swaps an existing wall
 /// for `target` (the unsafe→safe conversion the placement route uses). Refuses
 /// `target >= WallID.Count`, an empty cell, `target == 0`, the unbreakable 350
-/// and the `KillWall_CheckFailure` progression walls; on success it writes the
-/// new wall, clears the old paint/coating (`:63162`) and re-frames. Returns the
-/// OLD wall id so the caller can play its break sound and drop its item
+/// and the `KillWall_CheckFailure` progression walls; on success clears the
+/// old paint/coating (`:63162`) and re-frames. Returns the OLD wall id so the
+/// caller can play its break sound and drop its item
 /// (`KillWall_PlaySounds`/`KillWall_DropItems`, `:63159-63160`); the 10-dust
 /// burst is app-side. `None` = refused.
 ///
@@ -684,20 +684,23 @@ pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
 /// (`:63163`). `KillWall_MakeWallDust`'s ladder draws `WorldGen.genRand`
 /// (`:62050-62052` for wall 3/246 etc.) and `genRand == Main.rand` (`:4349`)
 /// — the same stream as `WallFrame`'s reset roll (`framing.rs`, the port's
-/// `world.frame_rng`). The one-shot wrapper below keeps the reframe in-line;
+/// `world.frame_rng`). The one-shot wrapper below keeps the commit in-line;
 /// a caller that runs the ten-body dust burst must use
-/// [`replace_wall_deferred`] → 10 dust bodies → [`reframe_replaced_wall`].
+/// [`replace_wall_deferred`] (validate only, no mutation) → 10 dust bodies →
+/// [`commit_replaced_wall`] (write + clear + `SquareWallFrame`).
 pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u16> {
     let old = replace_wall_deferred(world, x, y, target)?;
-    reframe_replaced_wall(world, x, y);
+    commit_replaced_wall(world, x, y, target);
     Some(old)
 }
 
-/// The `WorldGen.ReplaceWall` write head (`WorldGen.cs:63141-63162`) WITHOUT
-/// the `SquareWallFrame(x, y)` variant roll (`:63163`): the guards, the
-/// `tile.wall = targetWall` write and `ClearWallPaintAndCoating`. Returns
-/// the OLD wall id; draws nothing from `world.frame_rng`. See
-/// [`replace_wall`] / [`reframe_replaced_wall`] for the c3015 order.
+/// The `WorldGen.ReplaceWall` validation head (`WorldGen.cs:63141-63153`)
+/// WITHOUT the wall write (`:63161`), `ClearWallPaintAndCoating` (`:63162`) or
+/// the `SquareWallFrame(x, y)` variant roll (`:63163`): the guards only,
+/// returning the OLD wall id and leaving the cell (old wall + paint/coating)
+/// untouched through the ten `KillWall_MakeWallDust` bodies, which read the
+/// old wall. Draws nothing from `world.frame_rng`. See [`replace_wall`] /
+/// [`commit_replaced_wall`] for the c3015 order.
 pub fn replace_wall_deferred(world: &mut World, x: i32, y: i32, target: u16) -> Option<u16> {
     if target >= WALL_COUNT {
         return None;
@@ -709,11 +712,21 @@ pub fn replace_wall_deferred(world: &mut World, x: i32, y: i32, target: u16) -> 
     if kill_wall_check_failure(world, t.wall) {
         return None;
     }
-    let old = t.wall;
+    Some(t.wall)
+}
+
+/// The deferred `WorldGen.ReplaceWall` write (`WorldGen.cs:63161`), the
+/// `ClearWallPaintAndCoating` (`:63162`) and the `SquareWallFrame(x, y)`
+/// (`:63163`) 3×3 tail with the centre reset roll. Runs AFTER the ten
+/// `KillWall_MakeWallDust` bodies — see [`replace_wall_deferred`].
+pub fn commit_replaced_wall(world: &mut World, x: i32, y: i32, target: u16) {
+    if world.tile(x, y).is_none() {
+        return;
+    }
     let i = world.index(x, y);
     world.tiles[i].wall = target;
     clear_wall_paint_and_coating(world, x, y);
-    Some(old)
+    reframe_replaced_wall(world, x, y);
 }
 
 /// The deferred `WorldGen.ReplaceWall` tail (`WorldGen.cs:63163`): the 3×3
@@ -742,9 +755,13 @@ fn after_wall_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::Torch
     // C# removes it through `TileFrame` -> `CheckTorch` (`:61001-61003`, torch
     // 4 is in `TileID.Sets.FramesOnKillWall`); keep that one-cell check
     // so its item still spawns (ED-06). `wall == 0` scopes it to the break.
-    let lost_support = world
-        .tile(x, y)
-        .is_some_and(|t| t.wall == 0 && t.active() && crate::tiledata::SET_TORCHES.has(t.kind));
+    // `TileFrame`'s five-tile edge guard (`:82839-82842`) returns before the
+    // `CheckTorch` dispatch, so the outer ring is never torch-checked (c27879).
+    let tile_edge = x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5;
+    let lost_support = !tile_edge
+        && world
+            .tile(x, y)
+            .is_some_and(|t| t.wall == 0 && t.active() && crate::tiledata::SET_TORCHES.has(t.kind));
     if lost_support {
         if let Some(kill) = crate::torch::check_torch(world, x, y) {
             return vec![kill];
@@ -1194,7 +1211,7 @@ mod tests {
     /// (`WorldGen.cs:60983-60995`): three `KillWall_MakeWallDust` calls
     /// (`:60988-60991`) run BEFORE the fail-arm `SquareWallFrame(i, j)`
     /// (`:60994`). `KillWall_MakeWallDust` draws `WorldGen.genRand`
-    /// (`:61453-61456` etc.) and `genRand == Main.rand` (`:4349`) — the same
+    /// (`:62050-62052` etc.) and `genRand == Main.rand` (`:4349`) — the same
     /// stream as `WallFrame`'s reset roll — so the roll must follow the dust
     /// draws. The new seam splits the fail arm so the app can order them.
     #[test]
@@ -1202,7 +1219,7 @@ mod tests {
         let mut w = ground_world();
         let i = w.index(10, 10);
         // Wall 3: the dust ladder's `3 | 246` arm draws `genRand.Next(2)`
-        // once per dust body (`:61453-61456`).
+        // once per dust body (`:62050-62052`).
         w.tiles[i].wall = 3;
         w.frame_rng = crate::UnifiedRandom::new(123);
         let mut expected = crate::UnifiedRandom::new(123);
@@ -1228,7 +1245,8 @@ mod tests {
     /// (`:62050-62052` for wall 3/246: `genRand.Next(2)` once per body) and
     /// `genRand == Main.rand` (`:4349`) — the same stream as `WallFrame`'s
     /// reset roll (`world.frame_rng`) — so the roll must follow the ten dust
-    /// draws. The new seam splits the write so the app can order them.
+    /// draws. The seam splits validation ([`replace_wall_deferred`]) from the
+    /// write/clear/reframe ([`commit_replaced_wall`]) so the app can order them.
     #[test]
     fn c3015_replace_wall_frame_roll_follows_the_ten_dust_draws() {
         let mut w = ground_world();
@@ -1239,18 +1257,51 @@ mod tests {
         w.set_wall_paint(10, 10, 7);
         w.frame_rng = crate::UnifiedRandom::new(123);
         let mut expected = crate::UnifiedRandom::new(123);
-        // The deferred head writes the new wall and clears the paint, no draw.
+        // The deferred head validates only: the old wall and its paint stay
+        // and nothing is drawn (C# leaves `tile.wall` untouched through the
+        // ten `KillWall_MakeWallDust` bodies, `:63154-63161`).
         assert_eq!(replace_wall_deferred(&mut w, 10, 10, 16), Some(3));
-        assert_eq!(w.frame_rng, expected, "the deferred write draws nothing");
-        assert_eq!(w.tile(10, 10).unwrap().wall, 16);
-        assert_eq!(w.wall_paint(10, 10), 0, "the paint cleared");
+        assert_eq!(w.frame_rng, expected, "the deferred head draws nothing");
+        assert_eq!(w.tile(10, 10).unwrap().wall, 3, "the old wall stays for the dust");
+        assert_eq!(w.wall_paint(10, 10), 7, "the paint stays for the dust");
         // The ten `KillWall_MakeWallDust` bodies draw before the roll.
         for _ in 0..10 {
             assert_eq!(w.frame_rng.next_max(2), expected.next_max(2));
         }
         let rolled = expected.next_range(0, 3) as u8;
-        reframe_replaced_wall(&mut w, 10, 10);
+        // The commit writes the new wall, clears the paint and reframes.
+        commit_replaced_wall(&mut w, 10, 10, 16);
+        assert_eq!(w.tile(10, 10).unwrap().wall, 16);
+        assert_eq!(w.wall_paint(10, 10), 0, "the paint cleared");
         assert_eq!(w.frame_rng, expected, "the reset roll follows the dust draws");
         assert_eq!(w.wall_frame_number(w.index(10, 10)), rolled);
+    }
+
+    /// c27879 — a wall edit reaches `CheckTorch` only through
+    /// `WorldGen.TileFrame` (`:61001-61004`), which returns inside the
+    /// five-tile edge band (`:82839-82842`): a torch at `x <= 5` / `y <= 5`
+    /// / `x >= w-5` / `y >= h-5` keeps standing. Away from the edge the same
+    /// unsupported torch is removed.
+    #[test]
+    fn c27879_wall_edit_skips_check_torch_in_the_five_tile_edge() {
+        let mut w = ground_world();
+        let edge = w.index(5, 10);
+        w.tiles[edge].kind = 4;
+        w.tiles[edge].flags |= crate::tile::FLAG_ACTIVE;
+        w.tiles[edge].wall = 4;
+        assert_eq!(break_wall(&mut w, 5, 10), Some(4));
+        assert!(
+            w.tile(5, 10).unwrap().active(),
+            "the edge-band torch is not CheckTorch-ed"
+        );
+        let inner = w.index(10, 10);
+        w.tiles[inner].kind = 4;
+        w.tiles[inner].flags |= crate::tile::FLAG_ACTIVE;
+        w.tiles[inner].wall = 4;
+        assert_eq!(break_wall(&mut w, 10, 10), Some(4));
+        assert!(
+            !w.tile(10, 10).unwrap().active(),
+            "the unsupported inner torch is removed"
+        );
     }
 }

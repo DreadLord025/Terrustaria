@@ -39,6 +39,11 @@ pub(crate) struct SelectionState {
     /// `overridden` (`Player.cs:410`): the slot to restore after an
     /// override (smart-select / mouse item), -1 = none.
     pub overridden: i32,
+    /// `selected == 58` (`Player.cs:17513-17517`): the cursor stack
+    /// (`Main.mouseItem`) owns the live slot while non-empty. `App.selected`
+    /// keeps the underlying normal slot (C#'s `overridden`), because every
+    /// Rust held-item reader indexes the 50-slot grid.
+    pub cursor_selected: bool,
 }
 
 impl SelectionState {
@@ -47,6 +52,7 @@ impl SelectionState {
             hotbar: 0,
             buffered: -1,
             overridden: -1,
+            cursor_selected: false,
         }
     }
 
@@ -103,7 +109,10 @@ impl SelectionState {
         if item >= 10 && item_is_air {
             return false;
         }
-        if selected != item {
+        // C# `selected == 58` while the cursor stack is the live slot, so
+        // every explicit hotbar selection differs from it and buffers
+        // (`:470-502`); it never re-selects the current slot.
+        if self.cursor_selected || selected != item {
             let play = item as i32 != self.overridden && item as i32 != self.buffered;
             self.buffered = item as i32;
             play
@@ -131,16 +140,53 @@ impl SelectionState {
         inv: &[ItemSlot; INV],
         override_slot: Option<usize>,
     ) -> Option<(usize, bool)> {
+        self.update_with_mouse_item(selected, can_change, inv, override_slot, false)
+    }
+
+    /// [`Self::update`] plus the `PickItemSelectionOverride` mouse-item arm
+    /// (`Player.cs:17513-17517`): a non-empty `Main.mouseItem` short-circuits
+    /// to slot 58 BEFORE `SmartSelectLookup`/the afk auto-kite arm. The
+    /// caller passes `mouse_item_present = !app.mouse_item.is_air()` and
+    /// skips computing `override_slot` when it is true. While the cursor
+    /// stack owns the live slot, `selected` stays the underlying normal slot
+    /// (the C# `overridden` restore target); `cursor_selected` is the port's
+    /// `selected == 58`.
+    pub(crate) fn update_with_mouse_item(
+        &mut self,
+        selected: usize,
+        can_change: bool,
+        inv: &[ItemSlot; INV],
+        override_slot: Option<usize>,
+        mouse_item_present: bool,
+    ) -> Option<(usize, bool)> {
         if !can_change {
             return None;
         }
         let old = selected;
         let had_buffered = self.has_buffered_change();
+        let was_cursor = self.cursor_selected;
         // `Player.cs:508-523`: buffered/overridden + the air-hold fallback run
         // BEFORE `PickItemSelectionOverride` (`:524`).
         let mut sel = self.candidate_selected(selected, inv);
         self.buffered = -1;
         self.overridden = -1;
+        if mouse_item_present {
+            // `:17513-17517`: `selectedSlot = 58; return true;` — the
+            // `OverrideSelection(58)` (`:448-468`) stores the current slot
+            // once and makes the cursor stack the live item.
+            if self.overridden == -1 {
+                self.overridden = sel as i32;
+            }
+            self.cursor_selected = true;
+            // The C# compares the final `selected` (58) with the prior
+            // `selected`; already on slot 58 leaves `OnSelectionChanged`
+            // untouched (:528-531).
+            if was_cursor {
+                return None;
+            }
+            return Some((sel, had_buffered && !self.has_active_override()));
+        }
+        self.cursor_selected = false;
         // `:524-527` -> `OverrideSelection` (`:448-468`): the override
         // re-arms `overridden` with the CURRENT selection (post-buffer /
         // post-air-fallback `sel` — the C# reads `this.selected` at this
@@ -163,10 +209,11 @@ impl SelectionState {
             sel = self.hotbar;
         }
         debug_assert!(sel < INV);
-        if sel != old {
+        if was_cursor || sel != old {
             // `:528-531`: `OnSelectionChanged(hasBufferedChange &&
             // !HasActiveOverride)` — the override state is read AFTER the
-            // override arm above.
+            // override arm above. A cursor-slot release always changes the
+            // visible `selected` (58 -> normal slot).
             Some((sel, had_buffered && !self.has_active_override()))
         } else {
             None
@@ -215,20 +262,27 @@ pub(crate) struct SmartSelectCtx<'a> {
     /// `player::WIDTH`).
     pub player_pos: (f32, f32),
     pub player_h: f32,
+    /// `Player.tileRangeX/Y` — the LIVE ranges (`Player::tile_range_x/y`:
+    /// default 5/3 plus accessories / Far Placement / Toolbox).
+    pub tile_range_x: i32,
+    pub tile_range_y: i32,
     /// `base.wet`.
     pub wet: bool,
 }
 
 impl SmartSelectCtx<'_> {
     /// `IsInTileInteractionRange(tX, tY, TileReachCheckSettings.Simple, TB)`
-    /// (`Player.cs:32320-32324`): the Simple reach rect grown by the tool's
-    /// `tileBoost` (`tr_core::smart_cursor::reachable_rect` is the same
-    /// `GetTileRegion` port), then `Collision.InTileBounds`.
+    /// (`Player.cs:32320-32324`): the Simple reach rect from the live
+    /// `Player.tileRangeX/Y`, grown by the tool's `tileBoost`
+    /// (`tr_core::smart_cursor::reachable_rect` is the same `GetTileRegion`
+    /// port), then `Collision.InTileBounds`.
     fn in_range(&self, tx: i32, ty: i32, tile_boost: i32) -> bool {
         let (lx, ly, hx, hy) = tr_core::smart_cursor::reachable_rect(
             self.player_pos,
             crate::player::WIDTH as i32,
             self.player_h as i32,
+            self.tile_range_x,
+            self.tile_range_y,
             tile_boost,
         );
         tx >= lx && tx <= hx && ty >= ly && ty <= hy
@@ -651,6 +705,8 @@ mod tests {
             // are inside the Simple reach (X 5 / Y 3 around the box).
             player_pos: (160.0, 160.0),
             player_h: 42.0,
+            tile_range_x: 5,
+            tile_range_y: 3,
             wet,
         }
     }

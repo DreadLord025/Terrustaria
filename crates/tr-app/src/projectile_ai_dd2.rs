@@ -1213,9 +1213,9 @@ pub(crate) fn ai_book_staff_storm(
 
 /// One `Gore.NewGoreDirect(TopLeft + NextVector2Square(0,1)*Size,
 /// (vel.x*1.5, −NextFloat()*16), SelectRandom(rand, 1007, 1008, 1008))`
-/// row (`Projectile.cs:71538`/`:71548`/`:71557`): the position pair
+/// row (`Projectile.cs:71537`/`:71547`/`:71556`): the position pair
 /// (2 `NextDouble`, `Utils.cs:1278-1281`), the velocity float, the
-/// `SelectRandom` `Next(3)` (`Utils.cs:2620-2623`), then the `NewGore`
+/// `SelectRandom` `Next(3)` (`Utils.cs:2619-2622`), then the `NewGore`
 /// body: the internal kicks — Y first `Next(10,31)`, X `Next(-20,21)`
 /// (`Gore.cs:1401-1402`) — then the `GoreID.Sets.SpecialAI[Type] == 3`
 /// arm (`GoreID.cs:9`: 1007 and 1008 are both 3): the velocity pair

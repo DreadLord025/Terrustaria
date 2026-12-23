@@ -820,12 +820,16 @@ fn accumulate(dst: &mut TileDrawStats, src: &TileDrawStats) {
     dst.dark_cells += src.dark_cells;
     dst.dark_rects += src.dark_rects;
     dst.chunks_skipped += src.chunks_skipped;
+    dst.lit_tiles += src.lit_tiles;
     dst.quads += src.quads;
     dst.foliage += src.foliage;
     dst.liquids += src.liquids;
     dst.waterfalls += src.waterfalls;
     dst.items += src.items;
+    dst.light_ms += src.light_ms;
+    dst.draw_ms += src.draw_ms;
     dst.instances += src.instances;
+    dst.world_reused |= src.world_reused;
 }
 
 /// a13-090 — `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`

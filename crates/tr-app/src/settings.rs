@@ -153,8 +153,10 @@ pub struct Settings {
     /// `Main.graphics.PreferredBackBufferWidth`, persisted as `"DisplayWidth"`
     /// (`Put` `Main.cs:4115/4128`, `Get` `:4316-4318` into
     /// `Main.LastLoadedResolution`). The C# seeds the local from the live
-    /// backbuffer before the `Get`, so a missing key keeps the window size; the
-    /// port's boot window is 1600x900 (`app/loop.rs`).
+    /// backbuffer before the `Get`, so a missing key keeps the window size;
+    /// the port's headless default is 1600x900 and `app/loop.rs::resumed`
+    /// calls `ui::ingame_options::sync_display` once the window exists so the
+    /// live bounds replace it (c2279).
     pub display_width: i32,
     /// `Main.graphics.PreferredBackBufferHeight` — `"DisplayHeight"` (`Put`
     /// `Main.cs:4129`, `Get` `:4317-4319`).
@@ -911,8 +913,8 @@ impl Settings {
     /// missing keys keep their default.
     ///
     /// Two spellings are accepted for the eleven keys this port renamed during the
-    /// parity pass (`HidePassword`→`HidePasswords` `Main.cs:4144` plus the ten
-    /// `SaveSettings` renames `:4096-4157`). The arm order does **not** set a
+    /// parity pass (`HidePassword`→`HidePasswords` `Main.cs:4416` plus the ten
+    /// `SaveSettings` renames `:4366-4470`). The arm order does **not** set a
     /// priority: like every other first-wins key here, whichever line appears
     /// later in the file wins, and the writer emits only the vanilla spelling.
     /// None of the eleven legacy spellings exists in the decompiled source
@@ -1721,10 +1723,74 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_json())
+        // `Preferences.cs:129-132` — `File.SetAttributes(_path, FileAttributes.Normal)`
+        // before writing, so a read-only `config.json` is still overwritten.
+        if let Ok(metadata) = std::fs::metadata(path) {
+            let mut permissions = metadata.permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(path, permissions)?;
+        }
+        // `Main.SaveSettings` (`Main.cs:4360-4472`) writes the whole vanilla key
+        // set; the port models only a subset, so re-emit the unmodelled vanilla
+        // keys of the file being replaced instead of dropping them.
+        const UNMODELLED: [&str; 19] = [
+            "UPnPEnabled",
+            "UnlockMusicSwap",
+            "UseExperimentalFeatures",
+            "ClientUUID",
+            "SmartCursorHoldCanReleaseMidUse",
+            "AllowUnfocusedInputOnGamepad",
+            "InvisibleCursorForGamepad",
+            "SettingsUnlock_WorldEvil",
+            "SettingBlockGamepadsEntirely",
+            "SettingDontScaleMainMenuUp",
+            "Support4K",
+            "QuickLaunch",
+            "AssetFileWatcherEnabled",
+            "FlashIconForEvents",
+            "Display",
+            "DisplayScreen",
+            "UnpinFromCore0",
+            "CraftingControlMode",
+            "WaterfallDrawLimit",
+        ];
+        let mut text = self.to_json();
+        if let Ok(existing) = std::fs::read_to_string(path) {
+            let existing = existing.strip_prefix('\u{feff}').unwrap_or(&existing);
+            if let (Ok(serde_json::Value::Object(old)), Ok(serde_json::Value::Object(emitted))) = (
+                serde_json::from_str::<serde_json::Value>(existing),
+                serde_json::from_str::<serde_json::Value>(&text),
+            ) {
+                if text.ends_with("\n}\n") {
+                    let mut extra = String::new();
+                    for key in UNMODELLED {
+                        if emitted.contains_key(key) {
+                            continue;
+                        }
+                        if let Some(value) = old.get(key) {
+                            if let (Ok(k), Ok(v)) =
+                                (serde_json::to_string(key), serde_json::to_string(value))
+                            {
+                                extra.push_str(&format!(",\n  {k}: {v}"));
+                            }
+                        }
+                    }
+                    if !extra.is_empty() {
+                        text.truncate(text.len() - "\n}\n".len());
+                        text.push_str(&extra);
+                        text.push_str("\n}\n");
+                    }
+                }
+            }
+        }
+        std::fs::write(path, text)?;
+        // `Preferences.cs:141` — `File.SetAttributes(_path, FileAttributes.Normal)`.
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions)
     }
 
-    /// `Main.SaveSettings` (`Main.cs:4350-4473`): the C# `Clear()` + `Put` set
+    /// `Main.SaveSettings` (`Main.cs:4360-4478`): the C# `Clear()` + `Put` set
     /// on the port's key list, in this port's long-standing write order.
     ///
     /// `ResetDefaultUIScale` stays the literal `false` the C# writes (`:4364`)
@@ -1859,8 +1925,8 @@ impl Settings {
             // (`Main.cs:4421`): the persisted Title Music style.
             self.title_music_style.as_str(),
             // The Task 5 keys, written under the vanilla names (`Main.cs:4417`,
-            // `:4413`, `:4414`, `:4467`; `BigProgressBarSystem.cs:231`;
-            // `Main.cs:4442`; `PlayerResourceSetsManager.cs:37`).
+            // `:4413`, `:4414`, `:4471`, `:4467`, `:4427`, `:4470`;
+            // `BigProgressBarSystem.cs:231`; `PlayerResourceSetsManager.cs:37`).
             self.reversed_armor_bonuses,
             self.disable_left_shift_trash,
             self.quick_trash,
@@ -2436,42 +2502,60 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
     normalise_secret_seeds(&raw)
 }
 
-/// One R/G/B/A token of a colour dict as a `byte`. Json.NET deserialises the
-/// whole value as `Dictionary<string, byte>` (`Main.cs:4704-4735`,
-/// `IO/Preferences.cs:205-207`): a JSON number must fit a `byte` (`-1`, `300`
-/// and `1e3` overflow and reject the dict) while a quoted numeric string goes
-/// through `Convert.ChangeType` (`"10"` → 10). Anything else is invalid.
+/// Converts one entry of a colour `Dictionary<string, byte>`
+/// (`Main.cs:4704-4735`, `IO/Preferences.cs:205-207`) the way Json.NET's
+/// `Convert.ChangeType` does: an in-range JSON number (integer, float or
+/// exponent — `Convert.ToByte(double)` rounds half-to-even and throws outside
+/// `0..=255`) or bool (`true` → 1, `false` → 0), or a quoted integer string
+/// parsed by `Byte.Parse`. `None` when the conversion throws — Json.NET then
+/// rejects the whole dictionary.
+fn color_dict_byte(value: &serde_json::Value) -> Option<u8> {
+    match value {
+        serde_json::Value::Number(n) => pref_u8_opt(&n.to_string()),
+        serde_json::Value::String(s) => {
+            let v: i32 = s.trim().parse().ok()?;
+            u8::try_from(v).ok()
+        }
+        serde_json::Value::Bool(b) => Some(u8::from(*b)),
+        _ => None,
+    }
+}
+
+/// One R/G/B/A token of an indented colour dict as a `byte` (the one-line
+/// form goes through [`dict_channels`]). Parses the token as a JSON value so
+/// numbers, quoted strings and bools follow [`color_dict_byte`].
 fn dict_channel_byte(token: &str) -> Option<u8> {
     let t = token.trim().trim_end_matches('}').trim();
-    let t = json_bare_string(t);
-    let value: i64 = t.trim().parse().ok()?;
-    u8::try_from(value).ok()
+    let value: serde_json::Value = serde_json::from_str(t).ok()?;
+    color_dict_byte(&value)
 }
 
 /// The present R/G/B/A channels of a one-line colour dict
-/// (`"MouseColor": {"R": 255, ...}`). `None` when any present channel is not a
-/// valid byte or the entry is malformed: Json.NET throws for the whole
-/// `Dictionary<string, byte>` and `Preferences.Get` catches, returning the
-/// empty default dict, so `LoadSettings` applies none of the channels
-/// (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`). A partial dict still
-/// keeps the untouched channels (`TryGetValue`, `:4706-4735`).
+/// (`"MouseColor": {"R": 255, ...}`). Json.NET deserialises the whole value
+/// as `Dictionary<string, byte>` (`Main.cs:4704-4735`,
+/// `IO/Preferences.cs:205-207`): every entry, including an unknown key, must
+/// convert to a `byte` (see [`color_dict_byte`]) or the whole dict is
+/// rejected — `Preferences.Get` catches and returns the empty default dict,
+/// so `LoadSettings` applies none of the channels (`:205-222`) — and a later
+/// duplicate key overwrites the earlier one. A partial dict still keeps the
+/// untouched channels (`TryGetValue`, `:4706-4735`).
 fn dict_channels(dict: &str) -> Option<[Option<u8>; 4]> {
     let dict = dict.trim();
     if !dict.starts_with('{') || !dict.ends_with('}') {
         return None;
     }
+    let parsed: serde_json::Value = serde_json::from_str(dict).ok()?;
+    let map = parsed.as_object()?;
     let mut channels = [None; 4];
-    for (slot, key) in ["R", "G", "B", "A"].into_iter().enumerate() {
-        let needle = format!("\"{key}\"");
-        let Some((_, rest)) = dict.split_once(&needle) else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix(':') else {
-            return None;
-        };
-        let token = rest.split([',', '}']).next()?;
-        channels[slot] = Some(dict_channel_byte(token)?);
+    for (key, value) in map {
+        let byte = color_dict_byte(value)?;
+        match key.as_str() {
+            "R" => channels[0] = Some(byte),
+            "G" => channels[1] = Some(byte),
+            "B" => channels[2] = Some(byte),
+            "A" => channels[3] = Some(byte),
+            _ => {}
+        }
     }
     Some(channels)
 }
@@ -2546,7 +2630,7 @@ mod tests {
         assert_eq!(s.light_mode, 0);
         assert_eq!(s.quality, 0);
         // `Main.Setting_UseReducedMaxLiquids = false` (`Main.cs:67008`) —
-        // launch-flag-only, no config key.
+        // dedicated-server-config-only, no config key.
         assert!(!s.reduced_max_liquids);
         assert!(s.background);
         assert!(s.blood);
@@ -3313,6 +3397,35 @@ mod tests {
              \"B\": 26,\n    \"A\": 300\n  }\n}\n",
         );
         assert_eq!(s.mouse_border_color, [64, 64, 64, 64]);
+    }
+
+    /// c21171-c21179: Json.NET deserialises the colour value as
+    /// `Dictionary<string, byte>`: in-range float/exponent numbers round
+    /// half-to-even (`Convert.ToByte(double)`), bools map to 1/0, every entry
+    /// (even an unknown key) must convert or the whole dict is rejected, and a
+    /// duplicate key keeps the last value (`Main.cs:4704-4735`,
+    /// `IO/Preferences.cs:205-207`).
+    #[test]
+    fn colour_dicts_follow_json_net_byte_conversion() {
+        let s = Settings::parse(
+            "{\n \"MouseBorderColor\": {\"R\": 10.0, \"G\": 1e2, \"B\": 127.5, \"A\": true}\n}",
+        );
+        assert_eq!(s.mouse_border_color, [10, 100, 128, 1]);
+        let s = Settings::parse("{\n \"MouseBorderColor\": {\"R\": 5, \"R\": 20}\n}");
+        assert_eq!(s.mouse_border_color, [20, 64, 64, 64]);
+        // An unknown key with an unconvertible value rejects the whole dict ...
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": 10, \"X\": 300}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": 10, \"X\": -1}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": 10, \"X\": \"bogus\"}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        // ... but a convertible unknown key is accepted (`Dictionary<string, byte>`).
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": 10, \"X\": 1}\n}");
+        assert_eq!(s.mouse_color, [10, 50, 95, 255]);
+        // Quoted non-integer strings stay invalid (`Byte.Parse`).
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": \"10.5\", \"G\": 20, \"B\": 30}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
     }
 
     /// The Json.NET-indented form `Preferences.Save` actually writes

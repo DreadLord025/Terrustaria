@@ -2,9 +2,10 @@
 //! hanging-object bucket (W4-g84 follow-up, the general-roster census). C#
 //! never draws these cells through `DrawSingleTile`: the draw-area switch
 //! registers the object's top-left cell as a `TileCounterType.MultiTileVine`
-//! special point (`TileDrawing.cs:549-599`), and `PostDrawTiles` draws the
-//! object (`DrawMultiTileVines` `:8829-8888`, the size arm `:8845-8884`;
-//! `DrawMultiTileVinesInWind` `:9238-9603`) about its TOP-centre anchor.
+//! special point (`TileDrawing.cs:539-604`, the MultiTileVine cases
+//! `:554-604`), and `PostDrawTiles` draws the object (`DrawMultiTileVines`
+//! `:9016-9075`, the size arm `:9032-9071`; `DrawMultiTileVinesInWind`
+//! `:9434-9807`) about its TOP-centre anchor.
 //!
 //! The roster (the registration census vs the port's prior kind arms):
 //! 34 chandeliers, 95/126/444 Chinese lanterns / disco ball / bee hive,
@@ -22,29 +23,30 @@
 //! transform — a16-mv1-1. The object's top-left
 //! is reconstructed from the frame grid (`col = frameX/18 % sizeX`,
 //! `row = frameY/18 % sizeY` — the `CheckChand`/`Check2xX`/`CheckSuper`
-//! pattern, `WorldGen.cs:52808-52842`/`:38001-38028`/`:48140-48141`).
+//! pattern, `WorldGen.CheckChand :53333`/`Check2xX :38418`/`CheckSuper :48577`).
 //!
 //! Deviations (ANALYSIS "The MultiTileVines roster (W4-g84 follow-up)"):
 //! - the bucket replays in the walk's row-major order, not the C# bucket's
 //!   x-outer / y-inner order (same cells, same transforms);
 //! - the `DrawAnimatedTile_AdjustForVisionChangers` /
-//!   `DrawTiles_GetLightOverride` chain (`:9487-9488`) is the d56 unwired
+//!   `DrawTiles_GetLightOverride` chain (`:9686-9687`) is the d56 unwired
 //!   lane — identity outside the unported vision potions + Glow coating;
-//! - the `_rand.Next(4)` flag5 roll + dust (`:9485-9492`) are the d60
-//!   unwired lane — adding the roll would change the `_rand` stream order;
-//! - the shared flame seed (`:9457`/`:9590-9594`) latches the object's
+//! - the `_rand.Next(4)` flag5 roll + dust (`:9684-9691`) runs per cell in
+//!   the walk's row-major order rather than the C# bucket's x-outer /
+//!   y-inner order;
+//! - the shared flame seed (`:9656`/`:9794-9798`) latches the object's
 //!   first VISIBLE cell with a non-zero seed in the C#'s x-outer/y-inner
 //!   walk; the recording pass scans the same cells at the walk's seed base
 //!   and replays the value (`render/tiles.rs`);
 //! - the 698 item icon's `ItemSlot.DrawItemIcon` colour chain
-//!   (`GetItemLight`/`GetAlpha`/glowMask, `:9580`) is the d57 furniture
+//!   (`GetItemLight`/`GetAlpha`/glowMask, `:9784`) is the d57 furniture
 //!   lane — the icon draws with the environment light tint only.
 
 use tr_core::tiledata as td;
 use tr_core::wind::Wind;
 use tr_core::World;
 
-/// `DrawMultiTileVines`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:8845-8884`).
+/// `DrawMultiTileVines`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:9032-9071`).
 pub(crate) fn multi_tile_vine_size(kind: u16) -> (i32, i32) {
     match kind {
         34 => (3, 3),
@@ -59,7 +61,7 @@ pub(crate) fn multi_tile_vine_size(kind: u16) -> (i32, i32) {
 }
 
 /// Whether `kind` registers a MultiTileVine special point
-/// (`TileDrawing.cs:549-599`). The 549 seaweed is a ReverseVine (bucket 7),
+/// (`TileDrawing.cs:539-604`). The 549 seaweed is a ReverseVine (bucket 7),
 /// NOT this bucket, and the VineThreads (52/62/115/205/382/528/636/638) are
 /// the strip pass (`render/vines.rs`).
 pub(crate) fn is_multi_tile_vine(kind: u16) -> bool {
@@ -99,8 +101,8 @@ pub(crate) fn multi_tile_vine_origin(kind: u16, frame_x: i16, frame_y: i16) -> b
 
 /// The object's top-left reconstructed from the cell's frame grid:
 /// `col = frameX/18 % sizeX`, `row = frameY/18 % sizeY`
-/// (`WorldGen.CheckChand :52808-52842`, `Check2xX :38001-38028`,
-/// `CheckSuper :48140-48141`). Returns `(topLeftX, topLeftY, sizeX, sizeY)`.
+/// (`WorldGen.CheckChand :53333`, `Check2xX :38418`,
+/// `CheckSuper :48577`). Returns `(topLeftX, topLeftY, sizeX, sizeY)`.
 pub(crate) fn vine_top_left(
     kind: u16,
     tx: i32,
@@ -114,7 +116,7 @@ pub(crate) fn vine_top_left(
     (tx - col, ty - row, sx, sy)
 }
 
-/// `WorldGen.IsBelowANonHammeredPlatform` (`WorldGen.cs:38289-38301`): the
+/// `WorldGen.IsBelowANonHammeredPlatform` (`WorldGen.cs:38724-38736`): the
 /// cell above is an active, un-hammered (no half-brick, no slope) platform.
 pub(crate) fn is_below_a_non_hammered_platform(world: &World, x: i32, y: i32) -> bool {
     if y < 1 {
@@ -126,7 +128,7 @@ pub(crate) fn is_below_a_non_hammered_platform(world: &World, x: i32, y: i32) ->
     tile.active() && td::SET_PLATFORMS.has(tile.kind) && !tile.half_brick() && tile.slope() == 0
 }
 
-/// The 34/126 hanging-planter style override (`TileDrawing.cs:9269-9349`):
+/// The 34/126 hanging-planter style override (`TileDrawing.cs:9468-9548`):
 /// `tile.frameY / 54 + tile.frameX / 108 * 37` selects a `(num3, num5, flag2,
 /// num2-mult)` tuple. `num3 = None` means the per-row height fraction is
 /// replaced by `num5`'s constant. Returns `(Option<f32>, f32, bool, f32)`.
@@ -151,7 +153,7 @@ pub(crate) fn planter_style(frame_x: i16, frame_y: i16) -> (Option<f32>, f32, bo
     }
 }
 
-/// The 42 hanging-bottle style override (`TileDrawing.cs:9354-9417`):
+/// The 42 hanging-bottle style override (`TileDrawing.cs:9553-9616`):
 /// `tile.frameY / 36` selects the tuple (same shape as [`planter_style`]).
 pub(crate) fn bottle_style(frame_y: i16) -> (Option<f32>, f32, bool, f32) {
     match frame_y as i32 / 36 {
@@ -163,7 +165,7 @@ pub(crate) fn bottle_style(frame_y: i16) -> (Option<f32>, f32, bool, f32) {
         35 => (Some(0.0), 0.0, false, 1.0),
         38 => (None, -1.0, false, 1.0),
         39 => (None, -1.0, true, 1.0),
-        // `:9400-9408`: `num3 = 0f; num3 = null;` — the second write wins.
+        // `:9599-9607`: `num3 = 0f; num3 = null;` — the second write wins.
         40 | 41 | 42 | 43 => (None, -1.0, true, 1.0),
         54 | 55 | 60 | 65 | 67 | 70 => (Some(0.0), 0.0, false, 1.0),
         _ => (Some(1.0), 0.0, false, 1.0),
@@ -171,29 +173,29 @@ pub(crate) fn bottle_style(frame_y: i16) -> (Option<f32>, f32, bool, f32) {
 }
 
 /// One hanging-object cell's wind transform — the `Draw` call's position,
-/// rotation and pivot (`TileDrawing.cs:9493-9512`). Pure world/wind state,
+/// rotation and pivot (`TileDrawing.cs:9692-9711`). Pure world/wind state,
 /// so the maths is unit-testable without a GPU (the `BulbSway` shape).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VineSway {
     /// The unrotated sprite top-left (`vector3 + (0, vector4.Y)`,
-    /// `:9493-9502`): the cell's `vector3 = (i*16, j*16 + tileTop) +
+    /// `:9692-9701`): the cell's `vector3 = (i*16, j*16 + tileTop) +
     /// vector2` shifted by the vertical sway. The pivot lands at
     /// `pos + origin = vector5` (the anchor + vertical sway).
     pub pos: [f32; 2],
-    /// `num8 = windCycle * num2 * num7` (`:9504`) — the rotation about the
+    /// `num8 = windCycle * num2 * num7` (`:9703`) — the rotation about the
     /// top-centre anchor.
     pub rot: f32,
-    /// `origin = vector - vector3` (`:9496`) — the rotation pivot relative
+    /// `origin = vector - vector3` (`:9695`) — the rotation pivot relative
     /// to the cell sprite's top-left.
     pub origin: [f32; 2],
     /// The 592 suspended brazier draws `GlowMask[294]` over the cell
-    /// (`:9437-9438`, `:9585-9588`).
+    /// (`:9636-9637`, `:9789-9792`).
     pub glow_592: bool,
     /// The 660 shimmerfly jar's bottom row draws the `Extra_260` white +
-    /// HSL glow pair (`:9505-9519`).
+    /// HSL glow pair (`:9704-9721`).
     pub fairy_660: bool,
     /// The 698 dead-cells jar draws its two lid rows + the item icon
-    /// (`:9520-9584`).
+    /// (`:9722-9788`).
     pub jar_698: bool,
 }
 
@@ -201,7 +203,7 @@ pub(crate) struct VineSway {
 /// object's top-left is `(tlx, tly)` with size `(sx, sy)`. Reads the anchor
 /// tile for the style switch; `tile_top` is the cell's `GetTileDrawData`
 /// `tileTop`. The anchor `vector` sits at the object's top-centre minus 2
-/// (`:9243-9248`), lifted 8 px under a non-hammered platform (`:9250-9254`).
+/// (`:9442-9447`), lifted 8 px under a non-hammered platform (`:9449-9453`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vine_sway(
     wind: &Wind,

@@ -1,6 +1,6 @@
 //! The classic cleanup passes — W4-d106 lane 6:
 //!
-//! - [`tile_cleanup`] — `Tile Cleanup` (`WorldGen.cs:21520-21942`): the
+//! - [`tile_cleanup`] — `Tile Cleanup` (`WorldGen.cs:21699-22129`): the
 //!   whole-world slope clear, the 40-margin tidy sweep (the half-brick
 //!   conversions, the water-death kills, the drip placement under shelves
 //!   and over pools, the wall-13/14/87 liquid strips) and the multi-tile
@@ -8,10 +8,10 @@
 //!   orb, the heart, the mana crystal, the chests, the pots, the demon
 //!   altar, the Lihzahrd altar over spikes).
 //! - [`remove_broken_traps`] — `Remove Broken Traps`
-//!   (`WorldGen.cs:22121-22140`): the 50-margin red-wire sweep that clears
+//!   (`WorldGen.cs:22314-22334`): the 50-margin red-wire sweep that clears
 //!   every broken trap circuit (the two-list BFS, the working-circuit veto,
 //!   the wire/actuator strip).
-//! - [`final_cleanup`] — `Final Cleanup` (`WorldGen.cs:22141-22490`): the
+//! - [`final_cleanup`] — `Final Cleanup` (`WorldGen.cs:22335-22620`): the
 //!   wall-hole fill, the surface-desert gate, the whole-world sweep (the
 //!   sand-family fall columns, the boulder normalisation, the dungeon-wall
 //!   liquid strip, the minecart liquid strip, the painting wall
@@ -34,9 +34,11 @@
 //!   hook (`app/worldgen_job.rs` / `app/mod.rs`), so the override fires
 //!   there; without a hook the frame-derived style stands.
 //! - `Main.tileSolid[379]` is `false` for the whole Tile Cleanup pass
-//!   (`:21524`, restored `:21940`); the local [`solid_tile`] reads the
+//!   (`:21703`, restored `:22127`); the local [`solid_tile`] reads the
 //!   bubble as non-solid accordingly (the stock table has it solid,
-//!   `Main.cs:9468`).
+//!   `Main.cs:9468`). `Main.tileSolid[484]` is likewise already `false`
+//!   from the `SettleLiquidsPart2` tail (`:21484`), so the live
+//!   `World::tile_solid_484` slot makes 484 non-solid in the same reads.
 //! - Final Cleanup (`:22337`) pokes `Main.tileSolid[484] = false` (the
 //!   rolling cactus non-solid for the sweep); the port models it with the
 //!   pass-local [`fc_solid`] / [`fc_solid_not_top`] tests the sweep's
@@ -54,7 +56,7 @@
 //!   / NPC-angler tails are flag-absent or no-port-state stand-ins
 //!   (documented at the dispatch site).
 
-use crate::edit::{kill_tile, kill_tile_legacy};
+use crate::edit::kill_tile;
 #[cfg(test)]
 use crate::liquid::LiquidSystem;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
@@ -83,17 +85,19 @@ fn wall_to_terrain_tile(wall: u16) -> u16 {
 }
 
 /// `WorldGen.SolidTile` with the pass's `tileSolid[379] = false` window
-/// (`WorldGen.cs:21524`): the bubble is non-solid; everything else is the
-/// stock nactive-solid test. An out-of-bounds tile reads solid (the C#
-/// null→true rule, the `biome_detail::solid_tile` precedent).
+/// (`WorldGen.cs:21703`): the bubble is non-solid; everything else is the
+/// stock nactive-solid test. An out-of-bounds tile reads non-solid (the C#
+/// index throw is caught and falls through to `return false`, the
+/// `biome_detail::solid_tile` precedent).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && t.kind != 379
         && !(t.kind == 190 && !world.tile_solid_190)
         && !(t.kind == 192 && !world.tile_solid_192)
+        && !(t.kind == 484 && !world.tile_solid_484)
         && !(t.kind == 659 && !world.tile_solid_659)
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
@@ -102,7 +106,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3133-3147`): skyblock with
+/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3086-3100`): skyblock with
 /// NONE of the nine surface/world secret seeds enabled.
 fn deny_some_generation(opts: &GenOptions) -> bool {
     if !opts.flags.contains(SeedFlags::SKYBLOCK) {
@@ -120,21 +124,21 @@ fn deny_some_generation(opts: &GenOptions) -> bool {
     !opts.micro_flags.intersects(surface_seeds)
 }
 
-/// `Tile Cleanup` (`GenPassNameID.TileCleanup`, `WorldGen.cs:21520-21942`)
+/// `Tile Cleanup` (`GenPassNameID.TileCleanup`, `WorldGen.cs:21699-22129`)
 /// — W4-d106 R3. Draws, in C# order on the pass's own stream, only inside
-/// the drip block (`:21551-21626`): one `Next(3)` per candidate cell, then
+/// the drip block (`:21730-21808`): one `Next(3)` per candidate cell, then
 /// (when it passes) `Next(15, 21)`, one `Next(l - num2)` per ≥128-liquid
 /// candidate above, `Next(3, 11)` + one `Next((m - l) * 3)` per ≥200-liquid
 /// candidate below when the upward scan placed nothing, and a closing
 /// `Next(4)` for the sand-drip arm.
 pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
-    // `:21522` — `!Skyblock.denySomeGeneration`.
+    // `:21701` — `!Skyblock.denySomeGeneration`.
     if deny_some_generation(opts) {
         return;
     }
-    // `:21524` — `Main.tileSolid[379] = false` for the pass (the local
-    // `solid_tile` reads it; restored conceptually at `:21940`).
-    // `:21526-21536` — the whole-world slope clear: every cell that is not
+    // `:21703` — `Main.tileSolid[379] = false` for the pass (the local
+    // `solid_tile` reads it; restored conceptually at `:22127`).
+    // `:21705-21715` — the whole-world slope clear: every cell that is not
     // an active SaveSlopes kind loses its slope AND half-brick. The set is
     // the runtime-filled `tile_runner::save_slopes` (the generated bitset
     // is empty — `TileID.cs:468-471` fills it in PostSetupContent).
@@ -147,10 +151,10 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
     let (width, height) = (world.width, world.height);
     let drunk = opts.flags.contains(SeedFlags::DRUNK);
     let extra_liquid = opts.micro_flags.contains(MicroSeedFlags::EXTRA_LIQUID);
-    // `:21537-21939` — the 40-margin tidy sweep, k-outer / l-inner.
+    // `:21716-22126` — the 40-margin tidy sweep, k-outer / l-inner.
     for k in 40..width - 40 {
         for l in 40..height - 40 {
-            // `:21542-21546` — a top slope beside a half-brick becomes a
+            // `:21721-21725` — a top slope beside a half-brick becomes a
             // half-brick itself.
             let convert = world.tile(k, l).is_some_and(|t| {
                 t.active()
@@ -168,20 +172,22 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
                     t.flags |= FLAG_HALF_BRICK;
                 }
             }
-            // `:21547-21550` — a slowly-dies-in-water object in liquid dies.
+            // `:21726-21729` — a slowly-dies-in-water object in liquid dies.
             let dies = world.tile(k, l).is_some_and(|t| {
                 t.active() && t.liquid > 0 && td::SET_SLOWLY_DIES_IN_WATER.has(t.kind)
             });
             if dies {
-                kill_tile_legacy(world, k, l, true);
+                // The C# `KillTile(k, l)` runs on the shared `genRand`
+                // (`:21728`): its `SquareTileFrame` can draw from the stream.
+                kill_tile(world, k, l, true, &mut rng.0);
             }
-            // `:21551-21627` — the drip block: an air cell under a solid
+            // `:21730-21808` — the drip block: an air cell under a solid
             // shelf, 2/3 of the time.
             let drip_gate = world.tile(k, l).is_some_and(|t| !t.active() && t.liquid == 0)
                 && rng.range(0, 3) != 0
                 && solid_tile(world, k, l - 1);
             if drip_gate {
-                // `:21553-21584` — the upward scan: a ≥128 liquid cell above
+                // `:21732-21764` — the upward scan: a ≥128 liquid cell above
                 // (not shimmer) drips down at 1-in-(distance).
                 let num = rng.range(15, 21);
                 let mut num2 = l - 2;
@@ -212,7 +218,7 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
                     }
                     num2 -= 1;
                 }
-                // `:21585-21615` — the downward scan when nothing placed.
+                // `:21765-21796` — the downward scan when nothing placed.
                 if world.tile(k, l).is_some_and(|t| !t.active()) {
                     let num = rng.range(3, 11);
                     for m in (l + 1)..=(l + num) {
@@ -238,7 +244,7 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
                         }
                     }
                 }
-                // `:21616-21626` — the sand-drip arm: 1/4, over sandstone /
+                // `:21797-21807` — the sand-drip arm: 1/4, over sandstone /
                 // hardened sand.
                 if world.tile(k, l).is_some_and(|t| !t.active()) && rng.range(0, 4) == 0 {
                     let above_kind = world.tile(k, l - 1).map_or(0, |t| t.kind);
@@ -254,14 +260,14 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
                     }
                 }
             }
-            // `:21628-21631` — the hellstone/obsidian brick walls hold no
+            // `:21809-21812` — the hellstone/obsidian brick walls hold no
             // liquid.
             if world.tile(k, l).is_some_and(|t| matches!(t.wall, 13 | 14)) {
                 if let Some(t) = world.tile_mut(k, l) {
                     t.liquid = 0;
                 }
             }
-            // `:21632-21649` — the hive wall: extraLiquid re-types to water
+            // `:21813-21830` — the hive wall: extraLiquid re-types to water
             // and the non-water drips to water drips; otherwise no liquid.
             if world.tile(k, l).is_some_and(|t| t.wall == 87) {
                 if extra_liquid {
@@ -276,18 +282,18 @@ pub(crate) fn tile_cleanup(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
                     t.liquid = 0;
                 }
             }
-            // `:21650-21937` — the active-tile object family.
+            // `:21831-22124` — the active-tile object family.
             if world.tile(k, l).is_some_and(|t| t.active()) {
                 object_cleanup(world, k, l, opts, drunk);
             }
         }
     }
-    // `:21940` — `Main.tileSolid[379] = true` (the stock table already has
+    // `:22127` — `Main.tileSolid[379] = true` (the stock table already has
     // it; the pass-local read was the local `solid_tile`).
 }
 
 /// The active-tile object family of the Tile Cleanup sweep
-/// (`WorldGen.cs:21650-21937`): the per-kind frame normalisation. Each arm
+/// (`WorldGen.cs:21831-22124`): the per-kind frame normalisation. Each arm
 /// re-reads the cell (the C# re-reads `Main.tile[k, l]` per `if`).
 fn object_cleanup(world: &mut World, k: i32, l: i32, opts: &GenOptions, drunk: bool) {
     let kind = world.tile(k, l).map_or(0, |t| t.kind);
@@ -558,13 +564,14 @@ fn normalize_2x2_with_floor(world: &mut World, k: i32, l: i32, kind: u16) {
     }
 }
 
-/// The object seat floor (`WorldGen.cs:21730-21736` and the altar variant
-/// `:21902-21912`): an empty seat activates as the wall's terrain tile; the
+/// The object seat floor (`WorldGen.cs:21915-21921` and the altar variant
+/// `:22089-22099`): an empty seat activates as the wall's terrain tile; the
 /// altar variant also re-types a non-solid (and non-platform) seat. Either
 /// way the seat loses its slope and half-brick.
 fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
     let solid_190 = world.tile_solid_190;
     let solid_192 = world.tile_solid_192;
+    let solid_484 = world.tile_solid_484;
     let solid_659 = world.tile_solid_659;
     let Some(t) = world.tile_mut(x, y) else {
         return;
@@ -574,14 +581,16 @@ fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
         t.kind = wall_to_terrain_tile(t.wall);
     }
     if altar {
-        // `:21907-21910` — `(!tileSolid[type] || tileSolidTop[type]) &&
+        // `:22094` — `(!tileSolid[type] || tileSolidTop[type]) &&
         // !Platforms[type]` re-types the seat to the wall's terrain tile.
         // `Main.tileSolid[379] = false` for the whole Tile Cleanup pass
-        // (`:21524`, restored `:22127`), so a bubble seat is non-solid here.
+        // (`:21703`, restored `:22127`), so a bubble seat is non-solid here.
+        // `Main.tileSolid[484]` is also false (`:21484`, SettleLiquidsPart2).
         let solid_seat = td::TILE_SOLID.has(t.kind)
             && t.kind != 379
             && !(t.kind == 190 && !solid_190)
             && !(t.kind == 192 && !solid_192)
+            && !(t.kind == 484 && !solid_484)
             && !(t.kind == 659 && !solid_659)
             && !td::TILE_SOLID_TOP.has(t.kind);
         if !solid_seat && !td::SET_PLATFORMS.has(t.kind) {
@@ -594,7 +603,7 @@ fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
 
 // --- W4-d106 R5: Remove Broken Traps ------------------------------------------
 
-/// `WorldGen.IsItATrap` (`WorldGen.cs:26788-26803`): an active actuator, or
+/// `WorldGen.IsItATrap` (`WorldGen.cs:27063-27078`): an active actuator, or
 /// a mechanism that is not on the ignore-when-validating list.
 fn is_it_a_trap(t: &Tile) -> bool {
     if !t.active() {
@@ -609,7 +618,7 @@ fn is_it_a_trap(t: &Tile) -> bool {
     false
 }
 
-/// `WorldGen.IsItATrigger` (`WorldGen.cs:26805-26823`): an active trigger
+/// `WorldGen.IsItATrigger` (`WorldGen.cs:27080-27098`): an active trigger
 /// kind, the golden-chest style-4 pressure plate (467 frameX/36 == 4), or a
 /// minecart-track pressure plate (314 frameX 20/21, `Minecart.IsPressurePlate`
 /// `Minecart.cs:549-560`).
@@ -644,16 +653,23 @@ fn reset_to_type(t: &mut Tile, kind: u16) {
     t.kind = kind;
 }
 
-/// `WorldGen.ClearBrokenTraps` (`WorldGen.cs:26840-26958`): flood-fill the
+/// `WorldGen.ClearBrokenTraps` (`WorldGen.cs:27115-27233`): flood-fill the
 /// red-wire network from `start`, bounded by the two 2000 counters; if the
 /// network carries BOTH a trap and a trigger it is a working circuit and is
 /// left alone, otherwise every visited cell loses its wire (and actuator —
 /// with the boulder-above reset) and its trap/trigger tile dies (the 314
 /// track keeps its frame, set to 1). `visited` is the pass-wide
-/// already-went-over set (the C# `pointsWeAlreadyWentOver`).
-fn clear_broken_traps(world: &mut World, start: (i32, i32), visited: &mut Vec<(i32, i32)>) {
-    // `:26848`/`:26857` — both C# counters are 2000.
-    clear_broken_traps_capped(world, start, visited, 2000, 2000);
+/// already-went-over set (the C# `pointsWeAlreadyWentOver`). The trap/trigger
+/// `KillTile`s run on the shared `genRand` (`:27219`, `:27229`) via the passed
+/// pass stream `rng`.
+fn clear_broken_traps(
+    world: &mut World,
+    start: (i32, i32),
+    visited: &mut Vec<(i32, i32)>,
+    rng: &mut Rng,
+) {
+    // `:27123`/`:27132` — both C# counters are 2000.
+    clear_broken_traps_capped(world, start, visited, 2000, 2000, rng);
 }
 
 /// [`clear_broken_traps`] with the two BFS caps exposed — a test-only seam
@@ -666,6 +682,7 @@ fn clear_broken_traps_capped(
     visited: &mut Vec<(i32, i32)>,
     outer_waves: i32,
     inner_pops: i32,
+    rng: &mut Rng,
 ) {
     // The C#'s two-list swap BFS (`t`/`t2`), each bounded by 2000.
     let mut t: Vec<(i32, i32)> = Vec::new();
@@ -780,26 +797,27 @@ fn clear_broken_traps_capped(
         // VERIFIED; receipt in research-312 §3).
         let tile = world.tile(x, y).copied().unwrap_or_default();
         if is_it_a_trap(&tile) && tile.kind != 105 {
-            kill_tile_legacy(world, x, y, true);
+            kill_tile(world, x, y, true, &mut rng.0);
         } else if is_it_a_trigger(&tile) {
             if tile.kind == 314 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.frame_x = 1;
                 }
             } else {
-                kill_tile_legacy(world, x, y, true);
+                kill_tile(world, x, y, true, &mut rng.0);
             }
         }
     }
 }
 
 /// `Remove Broken Traps` (`GenPassNameID.BrokenTrapCleanup`,
-/// `WorldGen.cs:22121-22140`) — W4-d106 R5. The 50-margin sweep finds every
+/// `WorldGen.cs:22314-22334`) — W4-d106 R5. The 50-margin sweep finds every
 /// red-wired cell not already visited and clears its broken network. The
 /// gate `!noTrapsWorldGen || tenthAnniversaryWorldGen || notTheBees` runs the
-/// sweep on a classic world (noTraps off). Draws no RNG.
-pub(crate) fn remove_broken_traps(world: &mut World, opts: &GenOptions) {
-    // `:22123` — the gate.
+/// sweep on a classic world (noTraps off). The pass itself draws no RNG; the
+/// stream is threaded for the trap/trigger `KillTile` framing cascades.
+pub(crate) fn remove_broken_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+    // `:22316` — the gate.
     let no_traps = opts.flags.contains(SeedFlags::NO_TRAPS);
     let anniversary = opts.flags.contains(SeedFlags::TENTH_ANNIVERSARY);
     let not_the_bees = opts.flags.contains(SeedFlags::NOT_THE_BEES);
@@ -810,9 +828,9 @@ pub(crate) fn remove_broken_traps(world: &mut World, opts: &GenOptions) {
     let num = 50;
     for i in num..world.width - num {
         for j in 50..world.height - 50 {
-            // `:22133` — `Main.tile[i, j].wire()`: red only (`Tile.cs:623-626`).
+            // `:22327` — `Main.tile[i, j].wire()`: red only (`Tile.cs:623-626`).
             if world.wires.get(i, j, crate::wiring::WireColor::Red) && !visited.contains(&(i, j)) {
-                clear_broken_traps(world, (i, j), &mut visited);
+                clear_broken_traps(world, (i, j), &mut visited, rng);
             }
         }
     }
@@ -1589,7 +1607,7 @@ mod tests {
         w.tiles[i] = Tile { kind: 137, flags: FLAG_ACTIVE, ..Default::default() };
         w.wires.set(100, 100, crate::wiring::WireColor::Red, true);
         w.wires.set(101, 100, crate::wiring::WireColor::Red, true);
-        remove_broken_traps(&mut w, &opts());
+        remove_broken_traps(&mut w, &mut Rng(42), &opts());
         assert!(!w.wires.get(100, 100, crate::wiring::WireColor::Red), "the broken wire was stripped");
         assert!(!w.wires.get(101, 100, crate::wiring::WireColor::Red), "the whole network was stripped");
         assert!(
@@ -1610,7 +1628,7 @@ mod tests {
         for x in 100..=102 {
             w.wires.set(x, 100, crate::wiring::WireColor::Red, true);
         }
-        remove_broken_traps(&mut w, &opts());
+        remove_broken_traps(&mut w, &mut Rng(42), &opts());
         assert!(w.wires.get(100, 100, crate::wiring::WireColor::Red), "the working wire survived");
         assert!(
             w.tile(100, 100).is_some_and(|t| t.active() && t.kind == 137),
@@ -1630,8 +1648,8 @@ mod tests {
         };
         let mut a = build();
         let mut b = build();
-        remove_broken_traps(&mut a, &opts());
-        remove_broken_traps(&mut b, &opts());
+        remove_broken_traps(&mut a, &mut Rng(42), &opts());
+        remove_broken_traps(&mut b, &mut Rng(42), &opts());
         assert_eq!(a.tiles, b.tiles, "a == b");
         assert_eq!(a.wires.get(100, 100, crate::wiring::WireColor::Red), b.wires.get(100, 100, crate::wiring::WireColor::Red));
         // noTraps (without anniversary/notTheBees) skips the sweep.
@@ -1640,7 +1658,7 @@ mod tests {
             flags: SeedFlags::from(SeedFlags::NO_TRAPS),
             ..opts()
         };
-        remove_broken_traps(&mut nt, &nt_opts);
+        remove_broken_traps(&mut nt, &mut Rng(42), &nt_opts);
         assert!(nt.wires.get(100, 100, crate::wiring::WireColor::Red), "noTraps skips the sweep");
     }
 
@@ -1663,7 +1681,7 @@ mod tests {
             w.wires.set(x, y, crate::wiring::WireColor::Red, true);
         }
         let mut visited = Vec::new();
-        clear_broken_traps_capped(&mut w, (100, 100), &mut visited, 2000, 2);
+        clear_broken_traps_capped(&mut w, (100, 100), &mut visited, 2000, 2, &mut Rng(42));
         for (x, y) in plus {
             assert!(!w.wires.get(x, y, crate::wiring::WireColor::Red), "the leftover cell ({x},{y}) was stripped");
             assert!(visited.contains(&(x, y)), "({x},{y}) was visited");
@@ -1681,7 +1699,7 @@ mod tests {
             w.wires.set(x, y, crate::wiring::WireColor::Red, true);
         }
         let mut visited = Vec::new();
-        clear_broken_traps_capped(&mut w, (100, 100), &mut visited, 2, 2000);
+        clear_broken_traps_capped(&mut w, (100, 100), &mut visited, 2, 2000, &mut Rng(42));
         assert!(!w.wires.get(100, 100, crate::wiring::WireColor::Red), "the start was stripped");
         assert!(w.wires.get(101, 100, crate::wiring::WireColor::Red), "the queued neighbour kept its wire");
         assert_eq!(visited, vec![(100, 100)]);

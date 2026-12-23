@@ -60,7 +60,7 @@ pub struct TileDrawData {
     /// renderer scales the shaded tile light (1.0 = untouched).
     pub light_scale: f32,
     /// `case 129`'s `new Color(255, 255, 255, 100)` / `Color.Transparent`
-    /// (`:1089-1092`): the source alpha of the flat draw (1.0 = opaque).
+    /// (`:1101-1118`): the source alpha of the flat draw (1.0 = opaque).
     pub src_alpha: f32,
     /// `case 129` (`TileDrawing.cs:1103`): the final RGB is fixed white,
     /// independent of the cell light. `None` = shade the light normally.
@@ -635,27 +635,27 @@ pub fn draw_data(
             data.top = 2;
         }
         // `case 28`-group — Pots / Statues / DisplayDoll / HatRack / CatBast
-        // and friends: top 2 (TileDrawing.cs:5258-5275).
+        // and friends: top 2 (TileDrawing.cs:5349-5366).
         28 | 105 | 470 | 475 | 506 | 547 | 548 | 552 | 560 | 597 | 613 | 621 | 622 | 623 | 653
         | 699 => {
             data.top = 2;
         }
         // `case 617` — MasterTrophyBase: top 2, frames fold into the 54x144
-        // block (TileDrawing.cs:5276-5280).
+        // block (TileDrawing.cs:5367-5371).
         617 => {
             data.top = 2;
             data.frame_y_override = Some((fy % 144) as i16);
             data.frame_x_override = Some((fx % 54) as i16);
         }
         // `case 614` — PottedLavaPlantTendrils: the animation row is addFrX
-        // here, addFrY is cleared (TileDrawing.cs:5281-5285).
+        // here, addFrY is cleared (TileDrawing.cs:5372-5376).
         614 => {
             data.add_fr_x = (tile_frame * 54) as i16;
             data.add_fr_y = 0;
             data.top = 2;
         }
         // `case 81` — Coral: 24x26, raised 8 px, flip on even columns
-        // (TileDrawing.cs:5286-5294).
+        // (TileDrawing.cs:5377-5385).
         81 => {
             data.top -= 8;
             data.height = 26;
@@ -663,74 +663,75 @@ pub fn draw_data(
             data.flip = flip_x;
         }
         // `case 272` — Cog: clears the animation row; `DrawSingleTile` adds
-        // the parity shift `*90` on top (TileDrawing.cs:5295-5297 and
-        // 1125-1131) — applied by `apply_world_corrections`.
+        // the parity shift `*90` on top (TileDrawing.cs:5386-5388 and
+        // 1137-1149) — applied by `apply_world_corrections`.
         272 => {
             data.add_fr_y = 0;
         }
-        // `case 106` — Sawmill: animation row * 54 (TileDrawing.cs:5298-5300).
+        // `case 106` — Sawmill: animation row * 54 (TileDrawing.cs:5389-5391).
         106 => {
             data.add_fr_y = (tile_frame * 54) as i16;
         }
         // `case 300-308 / 354 / 355 / 499` — crafting stations (BoneWelder …
         // HoneyDispenser) / BewitchingTable / AlchemyTable / LesionStation:
-        // animation row * 54, top 2 (TileDrawing.cs:5301-5315).
+        // animation row * 54, top 2 (TileDrawing.cs:5392-5406).
         300..=308 | 354 | 355 | 499 => {
             data.add_fr_y = (tile_frame * 54) as i16;
             data.top = 2;
         }
         // `case 377` — SharpeningStation: animation row * 38, top 2
-        // (TileDrawing.cs:5316-5319).
+        // (TileDrawing.cs:5407-5410).
         377 => {
             data.add_fr_y = (tile_frame * 38) as i16;
             data.top = 2;
         }
         // `case 463 / 464` — DefendersForge family: animation row * 72, top 2
-        // (TileDrawing.cs:5320-5324).
+        // (TileDrawing.cs:5411-5415).
         463 | 464 => {
             data.add_fr_y = (tile_frame * 72) as i16;
             data.top = 2;
         }
-        // `case 491` — VoidVault: top 2, addFrX 54 (TileDrawing.cs:5325-5328).
+        // `case 491` — VoidVault: top 2, addFrX 54 (TileDrawing.cs:5416-5419).
         491 => {
             data.top = 2;
             data.add_fr_x = 54;
         }
-        // `case 379` — Bubble: animation row * 90 (TileDrawing.cs:5329-5331).
+        // `case 379` — Bubble: animation row * 90 (TileDrawing.cs:5420-5422).
         379 => {
             data.add_fr_y = (tile_frame * 90) as i16;
         }
-        // `case 349` — MushroomStatue: top 2; the `tileFrameX` rewrite needs
-        // `Animation.GetTemporaryFrame` (5332-5341) — documented deviation.
+        // `case 349` — MushroomStatue: top 2; the `tileFrameX` rewrite
+        // (`Animation.GetTemporaryFrame`, 5423-5433) is applied live by
+        // `drawdata_cases_b` through the ticked `App::temporary_animations`.
         349 => {
             data.top = 2;
         }
         // `case 441 / 468` — FakeContainers: 18 px tall on the
         // `tileFrameY == 18` row; the `tileFrameY` rewrite
-        // (`Animation.GetTemporaryFrame`, 5342-5356) is scaffolded in
-        // `drawdata_cases_b` (W4-g34, d63/d64 R13) — behaviour-neutral while
-        // the registry is empty.
+        // (`Animation.GetTemporaryFrame`, 5434-5448) is applied live by
+        // `drawdata_cases_b` (W4-g34, d63/d64 R13) through the ticked
+        // `App::temporary_animations` registry.
         441 | 468 => {
             if fy == 18 {
                 data.height = 18;
             }
         }
-        // `case 390` — LavaLamp: animation row * 36 (TileDrawing.cs:5357-5359).
+        // `case 390` — LavaLamp: animation row * 36 (TileDrawing.cs:5449-5451).
         390 => {
             data.add_fr_y = (tile_frame * 36) as i16;
         }
         // `case 412` — LunarCraftingStation: clears the animation row, top 2
-        // (TileDrawing.cs:5360-5363).
+        // (TileDrawing.cs:5452-5455).
         412 => {
             data.add_fr_y = 0;
             data.top = 2;
         }
-        // `case 36` — Presents: top 2 (TileDrawing.cs:5364-5366).
+        // `case 36` — Presents: top 2 (TileDrawing.cs:5456-5458).
         36 => {
             data.top = 2;
         }
         // `case 406` — Chimney: 18 px tall on the lower frame rows; the
-        // animation row folds per frame band (TileDrawing.cs:5367-5386).
+        // animation row folds per frame band (TileDrawing.cs:5459-5478).
         406 => {
             data.height = 16;
             if fy % 54 >= 36 {
@@ -745,7 +746,7 @@ pub fn draw_data(
             data.add_fr_y = (n39 * 56 + fy / 54 * 2) as i16;
         }
         // `case 452` — SillyBalloonMachine: animation row * 54, dropped on
-        // later frame columns (TileDrawing.cs:5387-5396).
+        // later frame columns (TileDrawing.cs:5479-5488).
         452 => {
             let mut n34 = tile_frame;
             if fx >= 54 {
@@ -754,7 +755,7 @@ pub fn draw_data(
             data.add_fr_y = (n34 * 54) as i16;
         }
         // `case 455` — PartyMonolith: addFrY 0, top 2; the extra row applies
-        // only while `BirthdayParty.PartyIsUp` (5397-5408). The static table
+        // only while `BirthdayParty.PartyIsUp` (5489-5500). The static table
         // carries the party-down state; the live `drawdata_cases_b` arm feeds
         // the real flag (W4-g34 doc-sweep: the old "always false" comment
         // described the pre-wiring behaviour).
@@ -762,16 +763,16 @@ pub fn draw_data(
             data.add_fr_y = 0;
             data.top = 2;
         }
-        // `case 454` — Pigronata: animation row * 54 (TileDrawing.cs:5409-5411).
+        // `case 454` — Pigronata: animation row * 54 (TileDrawing.cs:5501-5503).
         454 => {
             data.add_fr_y = (tile_frame * 54) as i16;
         }
         // `case 453 / 456` (SillyBalloonTile / PartyBundleOfBalloonTile) drive
-        // off `Main.tileFrameCounter` (5412-5417): no static part — default
+        // off `Main.tileFrameCounter` (5504-5524): no static part — default
         // 16x16 (documented deviations).
         // `case 405` — Fireplace: 16 px tall default, 18 on framed rows; the
         // animation row drops on later frame columns
-        // (TileDrawing.cs:5418-5432).
+        // (TileDrawing.cs:5525-5539).
         405 => {
             data.height = 16;
             if fy > 0 {
@@ -785,19 +786,20 @@ pub fn draw_data(
         }
         // `case 12`-group — Heart / ShadowOrbs / CookingPots / ManaCrystal /
         // LifeCrystalBoulder / ShadowOrbsReplica: animation row * 36
-        // (TileDrawing.cs:5433-5440).
+        // (TileDrawing.cs:5540-5547).
         12 | 31 | 96 | 639 | 665 | 696 => {
             data.add_fr_y = (tile_frame * 36) as i16;
         }
         // `case 238` — Plantera bulb: top 2, animation row * 36
-        // (TileDrawing.cs:5441-5444).
+        // (TileDrawing.cs:5548-5551).
         238 => {
             data.top = 2;
             data.add_fr_y = (tile_frame * 36) as i16;
         }
         // `case 593` — VolcanoSmall: addFrX -18 on later columns, top 2; the
-        // animated addFrY needs `Animation.GetTemporaryFrame`, the static
-        // fallback is `tileFrame * 18` below 18 and 0 otherwise (5445-5465).
+        // animated addFrY needs `Animation.GetTemporaryFrame` (applied live
+        // by `drawdata_cases_b`), the static fallback is `tileFrame * 18`
+        // below 18 and 0 otherwise (5552-5572).
         593 => {
             if fx >= 18 {
                 data.add_fr_x = -18;
@@ -806,7 +808,7 @@ pub fn draw_data(
             data.add_fr_y = if fx < 18 { (tile_frame * 18) as i16 } else { 0 };
         }
         // `case 594` — VolcanoLarge: addFrX -36 on later columns, top 2; same
-        // fallback shape with 36 (5466-5487).
+        // fallback shape with 36 (5573-5595).
         594 => {
             if fx >= 36 {
                 data.add_fr_x = -36;
@@ -815,42 +817,42 @@ pub fn draw_data(
             data.add_fr_y = if fx < 36 { (tile_frame * 36) as i16 } else { 0 };
         }
         // `case 592` — BrazierSuspended: animation row * 54
-        // (TileDrawing.cs:5488-5490).
+        // (TileDrawing.cs:5596-5598).
         592 => {
             data.add_fr_y = (tile_frame * 54) as i16;
         }
         // `case 228 / 231 / 243 / 247` — DyeVat / Larva / ImbuingStation /
-        // Autohammer: top 2, animation row * 54 (TileDrawing.cs:5491-5497).
+        // Autohammer: top 2, animation row * 54 (TileDrawing.cs:5599-5605).
         228 | 231 | 243 | 247 => {
             data.top = 2;
             data.add_fr_y = (tile_frame * 54) as i16;
         }
         // `case 244` — BubbleMachine: top 2, animation row * 36 only on the
-        // first frame column (TileDrawing.cs:5498-5508).
+        // first frame column (TileDrawing.cs:5606-5616).
         244 => {
             data.top = 2;
             data.add_fr_y = if fx < 54 { (tile_frame * 36) as i16 } else { 0 };
         }
         // `case 565` — FogMachine: top 2, animation row * 36 only on the
-        // first frame column (TileDrawing.cs:5509-5519).
+        // first frame column (TileDrawing.cs:5617-5627).
         565 => {
             data.top = 2;
             data.add_fr_y = if fx < 36 { (tile_frame * 36) as i16 } else { 0 };
         }
-        // `case 235` — Teleporter: animation row * 18 (TileDrawing.cs:5520-5522).
+        // `case 235` — Teleporter: animation row * 18 (TileDrawing.cs:5628-5630).
         235 => {
             data.add_fr_y = (tile_frame * 18) as i16;
         }
         // `case 217 / 218` — Blendometer / MeatGrinder: animation row * 36,
-        // top 2 (TileDrawing.cs:5523-5528).
+        // top 2 (TileDrawing.cs:5631-5636).
         217 | 218 => {
             data.add_fr_y = (tile_frame * 36) as i16;
             data.top = 2;
         }
-        // `case 564` — PlasmaLamp: shares the 217/218 arm in C# (5523-5528):
+        // `case 564` — PlasmaLamp: shares the 217/218 arm in C# (5631-5636):
         // `addFrY = tileFrame * 36`, top 2. The glow switch's unconditional
-        // `addFrY = 0` (6112) is applied by `drawdata_cases_a` AFTER it reads
-        // the pre-clear row for the glow rect (6109) — W4-g34 deviation fix
+        // `addFrY = 0` (6223) is applied by `drawdata_cases_a` AFTER it reads
+        // the pre-clear row for the glow rect (6220) — W4-g34 deviation fix
         // (d63 batch 4 / d64 R15): the clear must not ride here, or the rect
         // loses the animation row.
         564 => {
@@ -858,14 +860,14 @@ pub fn draw_data(
             data.top = 2;
         }
         // `case 219 / 220 / 642` — Extractinator family: animation row * 54,
-        // top 2 (TileDrawing.cs:5529-5534).
+        // top 2 (TileDrawing.cs:5637-5642).
         219 | 220 | 642 => {
             data.add_fr_y = (tile_frame * 54) as i16;
             data.top = 2;
         }
         // `case 270 / 271 / 581` — Firefly / Lavafly-in-a-Bottle and friends:
         // parity chains mod 6 give the frame column, addFrY cleared, flip on
-        // even columns (TileDrawing.cs:5535-5563).
+        // even columns (TileDrawing.cs:5643-5671).
         270 | 271 | 581 => {
             let mut n14 = tile_frame + x % 6;
             if x % 2 == 0 {
@@ -885,7 +887,7 @@ pub fn draw_data(
             data.flip = flip_x;
         }
         // `case 660` — ShimmerflyinaBottle: parity chain mod 5
-        // (TileDrawing.cs:5564-5590).
+        // (TileDrawing.cs:5672-5698).
         660 => {
             let mut n11 = tile_frame + x % 5;
             if x % 2 == 0 {
@@ -905,7 +907,7 @@ pub fn draw_data(
             data.flip = flip_x;
         }
         // `case 572` — SoulBottles: parity chain mod 4
-        // (TileDrawing.cs:5591-5604).
+        // (TileDrawing.cs:5699-5712).
         572 => {
             let mut n10 = tile_frame + x % 4;
             while n10 > 3 {
@@ -919,13 +921,13 @@ pub fn draw_data(
         // `PressurePlateHelper.PressurePlatesPressed` adds addFrX 18 — the
         // static table carries the not-pressed state; the live
         // `drawdata_cases_b` arm feeds the real pressed flag
-        // (TileDrawing.cs:5605-5611; W4-g34 doc-sweep: the old "not pressed"
+        // (TileDrawing.cs:5713-5719; W4-g34 doc-sweep: the old "not pressed"
         // comment described the pre-wiring behaviour).
         428 => {
             data.top += 4;
         }
         // `case 442` — ProjectilePressurePad: 20x20 (24 wide on the second
-        // variant), top by frame column / 22 (TileDrawing.cs:5612-5628).
+        // variant), top by frame column / 22 (TileDrawing.cs:5720-5736).
         442 => {
             data.width = 20;
             data.height = 20;
@@ -996,7 +998,7 @@ pub fn draw_data(
             data.top = 2;
         }
         // Jellyfish cage group: top 2; the live cage rewrite
-        // (`Main.jellyfishCageFrame`, TileDrawing.cs:6007-6013) comes from
+        // (`Main.jellyfishCageFrame`, TileDrawing.cs:6007-6017) comes from
         // `drawdata_furniture::cage_draw_data`.
         316 | 317 | 318 => {
             data.top = 2;
@@ -1022,7 +1024,7 @@ pub fn draw_data(
             }
         }
         // `case 410` — LunarMonolith: 18 px tall on frame row 36; the
-        // animation row * 56 applies only from row 56 (TileDrawing.cs:5930-5944).
+        // animation row * 56 applies only from row 56 (TileDrawing.cs:6040-6054).
         410 => {
             if fy == 36 {
                 data.height = 18;
@@ -1035,7 +1037,7 @@ pub fn draw_data(
         }
         // `case 480`-group — BloodMoon / Void / Echo / CRT / Retro / Noir
         // Monoliths: top 2; animation row * 54 only from row 54
-        // (TileDrawing.cs:5945-5961).
+        // (TileDrawing.cs:6055-6071).
         480 | 509 | 657 | 720 | 721 | 725 => {
             data.top = 2;
             if fy >= 54 {
@@ -1045,7 +1047,7 @@ pub fn draw_data(
             }
         }
         // `case 658` — ShimmerMonolith: top 2; the animation row * 54 plus a
-        // per-band constant by `tileFrameY / 54` (TileDrawing.cs:5962-5981).
+        // per-band constant by `tileFrameY / 54` (TileDrawing.cs:6072-6091).
         658 => {
             data.top = 2;
             data.add_fr_y = match fy / 54 {
@@ -1056,7 +1058,7 @@ pub fn draw_data(
         }
         // `case 733` — RadioThingMonolith: top 2; addFrX 54 below row 54,
         // frames fold into the 54x54 block afterwards
-        // (TileDrawing.cs:5982-5990).
+        // (TileDrawing.cs:6092-6100).
         733 => {
             data.top = 2;
             if fy < 54 {
@@ -1067,23 +1069,23 @@ pub fn draw_data(
         }
         // `case 326`-group — fall blocks (Waterfall / Sandfall / Snowfall /
         // Honeyfall / ChimneySmoke / Shimmerfall) and conveyor belts:
-        // animation row * 90 (TileDrawing.cs:5991-6003).
+        // animation row * 90 (TileDrawing.cs:6101-6113).
         326 | 327 | 328 | 329 | 345 | 351 | 421 | 422 | 458 | 459 | 708 => {
             data.add_fr_y = (tile_frame * 90) as i16;
         }
-        // `case 541` (EchoBlock, invisible blocks, 6004-6006) and
-        // `case 507 / 508` (StarryGlassBlocks, tileFrameCounter, 6007-6013):
+        // `case 541` (EchoBlock, invisible blocks, 6114-6116) and
+        // `case 507 / 508` (StarryGlassBlocks, tileFrameCounter, 6117-6124):
         // no static part here. The live behaviour lives in the render unit
         // (`crates/tr-app/src/drawdata_cases_b.rs`: 507/508 twinkle
         // `add_fr_y`, 541 the `90/0` `show_invisible_blocks` pair). B1-8.
         // `case 336`-group — LivingFire family: animation row * 90, top 2
-        // (TileDrawing.cs:6014-6022).
+        // (TileDrawing.cs:6125-6133).
         336 | 340 | 341 | 342 | 343 | 344 => {
             data.add_fr_y = (tile_frame * 90) as i16;
             data.top = 2;
         }
         // `case 89 / 102 / 753` — Benches / Thrones / GiantTiki: top 2
-        // (TileDrawing.cs:6023-6031).
+        // (TileDrawing.cs:6134-6142).
         89 | 102 | 753 => {
             data.top = 2;
         }
@@ -1093,8 +1095,8 @@ pub fn draw_data(
     }
 
     // Campfire epilogue: `TileID.Sets.Campfires = CreateBoolSet(215)`
-    // (TileID.cs:616) — runs after the switch, overriding the animation row
-    // (TileDrawing.cs:6033-6044).
+    // (TileID.cs:407) — runs after the switch, overriding the animation row
+    // (TileDrawing.cs:6144-6155).
     if kind == 215 {
         data.add_fr_y = if frame_y < 36 {
             (tile_frame * 36) as i16
@@ -1103,8 +1105,8 @@ pub fn draw_data(
         };
         data.top = 2;
     }
-    // The halfBrick epilogue (TileDrawing.cs:6045-6048) and the glow switch
-    // (6049-, including 564's addFrY reset, which rides drawdata_cases_a's
+    // The halfBrick epilogue (TileDrawing.cs:6156-6159) and the glow switch
+    // (6160-, including 564's addFrY reset, which rides drawdata_cases_a's
     // delta after the rect reads the pre-clear row — W4-g34) live in the tile
     // pass / TILE-DRAW-2 respectively.
 
@@ -1161,7 +1163,7 @@ fn palm_tree_variant(world: &World, x: i32, y: i32) -> i32 {
 }
 
 /// The palm frame row: `tileFrameY = 22 * GetPalmTreeBiome(x, y)`
-/// (TileDrawing.cs:4670).
+/// (TileDrawing.cs:4726).
 pub fn palm_frame_y(biome: i32) -> i32 {
     22 * biome
 }
@@ -1241,9 +1243,9 @@ pub fn tree_biome(world: &World, x: i32, y: i32, frame_x: i16, frame_y: i16) -> 
 }
 
 /// The trunk sheet section: `tileFrameX += 176 * (GetTreeBiome(...) + 1)`
-/// (`GetTileDrawData` case 5, TileDrawing.cs:4648). Forest (-1) keeps offset
+/// (`GetTileDrawData` case 5, TileDrawing.cs:4701). Forest (-1) keeps offset
 /// 0. Only kind 5 shifts — the variant trunks 583-589/596/616/634 have their
-/// own sheets and no biome shift (TileDrawing.cs:4650-4662).
+/// own sheets and no biome shift (TileDrawing.cs:4704-4716).
 pub fn tree_frame_x_offset(world: &World, x: i32, y: i32, frame_x: i16, frame_y: i16) -> i32 {
     176 * (tree_biome(world, x, y, frame_x, frame_y) + 1)
 }
@@ -1265,7 +1267,7 @@ pub fn cactus_type(
     let mut good = false;
     let mut crimson = false;
     // Side arms of the cactus sprite shift the probe column
-    // (WorldGen.cs:47694-47701).
+    // (WorldGen.cs:48159-48170).
     let mut px = x;
     if frame_x == 36 {
         px -= 1;
@@ -1276,7 +1278,7 @@ pub fn cactus_type(
     if frame_x == 108 {
         px = if frame_y != 18 { px + 1 } else { px - 1 };
     }
-    // `WorldGen.InWorld(x, y, fluff: 2)` (WorldGen.cs:9688-9695).
+    // `WorldGen.InWorld(x, y, fluff: 2)` (WorldGen.cs:9640-9647).
     let in_world =
         |px: i32, py: i32| px >= 2 && px < world.width - 2 && py >= 2 && py < world.height - 2;
     let mut py = y;
@@ -1285,7 +1287,7 @@ pub fn cactus_type(
     }
     let mut seen_cactus = false;
     // C# reads the start tile after the InWorld check and bails on null
-    // (WorldGen.cs:47706-47712); `world.tile` is `None` only out of bounds.
+    // (WorldGen.cs:48177-48181); `world.tile` is `None` only out of bounds.
     let mut tile = match world.tile(px, py) {
         Some(t) => *t,
         None => return (evil, good, crimson),
@@ -1327,29 +1329,29 @@ pub fn cactus_type(
 }
 
 /// Dye-plant frame rewrite: `tileFrameX += 238 (good) / +204 (evil) / +272
-/// (crimson)` (TileDrawing.cs:5066-5077). Three independent `if`s — the flags
+/// (crimson)` (TileDrawing.cs:5148-5163). Three independent `if`s — the flags
 /// are mutually exclusive by construction, the sum is the literal form.
 pub fn dye_frame_x_offset(evil: bool, good: bool, crimson: bool) -> i32 {
     204 * evil as i32 + 238 * good as i32 + 272 * crimson as i32
 }
 
 /// `DrawSingleTile` cactus shift: `rectangle.Y += 54 (evil) / +108 (good) /
-/// +162 (crimson)` (TileDrawing.cs:1132-1147). The switch case is `80:` only —
+/// +162 (crimson)` (TileDrawing.cs:1150-1166). The switch case is `80:` only —
 /// 142/143 are pumps sharing just the `tileTop = 2` arm.
 pub fn cactus_source_y_offset(evil: bool, good: bool, crimson: bool) -> i32 {
     54 * evil as i32 + 108 * good as i32 + 162 * crimson as i32
 }
 
 /// `DrawSingleTile` cog parity: `(Main.tileFrame[type] + x%2 + y%2 + x%3 +
-/// y%3) % 2 * 90` (TileDrawing.cs:1125-1131).
+/// y%3) % 2 * 90` (TileDrawing.cs:1137-1149).
 pub fn cog_source_y_offset(x: i32, y: i32, tile_frame: i32) -> i32 {
     (tile_frame + x % 2 + y % 2 + x % 3 + y % 3) % 2 * 90
 }
 
 /// `Main.ConvertPaintIdToTileShaderIndex` (`Main.cs:60311-60330`): the paint
 /// id → `Main.tileShader` pass index every baked paint render target selects
-/// (`TilePaintSystemV2.cs:77`, the wall settings carry
-/// `UseWallShaderHacks = true`, `TreePaintSystemData.cs:220-224`; the player
+/// (`TilePaintSystemV2.cs:78`, the wall settings carry
+/// `UseWallShaderHacks = true`, `TreePaintSystemData.cs:10-14`; the player
 /// display dolls call it with both flags false, `PlayerDrawHelper.cs:55`).
 /// Illuminant (31) is pass 0 — drawn UNPAINTED, its glow rides the light
 /// path; negative (30) takes pass 43 on WALLS but pass 42 on tiles (the
@@ -1401,29 +1403,29 @@ impl TileDrawData {
     ) {
         match kind {
             // `case 5`: `tileFrameX += 176 * (GetTreeBiome(x, y, fx, fy) + 1)`
-            // — the trunk's biome sheet section (TileDrawing.cs:4645-4649).
+            // — the trunk's biome sheet section (TileDrawing.cs:4696-4703).
             5 => {
                 self.frame_x_override =
                     Some((frame_x as i32 + tree_frame_x_offset(world, x, y, frame_x, frame_y)) as i16);
             }
             // `case 323`: `tileFrameY = 22 * GetPalmTreeBiome(x, y)` — a
-            // replacement of the stored frame row (TileDrawing.cs:4670).
+            // replacement of the stored frame row (TileDrawing.cs:4726).
             323 => {
                 self.frame_y_override = Some(palm_frame_y(palm_tree_biome(world, x, y)) as i16);
             }
             // `case 227`: only the `tileFrameX == 204` column is rewritten per
             // `GetCactusType`; every other column keeps the stored frame
-            // (TileDrawing.cs:5063-5078).
+            // (TileDrawing.cs:5148-5163).
             227 if frame_x == 204 => {
                 let (evil, good, crimson) = cactus_type(world, x, y, frame_x, frame_y);
                 self.frame_x_override =
                     Some((frame_x as i32 + dye_frame_x_offset(evil, good, crimson)) as i16);
             }
             // `DrawSingleTile` `case 80`: source-Y shift by the ground sand
-            // (TileDrawing.cs:1132-1147). Only kind 80 — 142/143 are pumps.
-            // The shift lands on the C#'s local `rectangle` (`:1007`), which
+            // (TileDrawing.cs:1150-1166). Only kind 80 — 142/143 are pumps.
+            // The shift lands on the C#'s local `rectangle` (`:1016`), which
             // only the plain flat arm draws (`DrawBasicTile`'s
-            // `normalTileRect`, `:1523`) — the port keeps it off `add_fr_y`
+            // `normalTileRect`, `:1741`) — the port keeps it off `add_fr_y`
             // (whose consumers rebuild their rects like the C# does) and the
             // renderer folds it into the flat draw's source rect.
             80 => {
@@ -1433,13 +1435,13 @@ impl TileDrawData {
             // `DrawSingleTile` `case 272`: parity shift; C# adds it to both
             // `addFrY` and the built rectangle, the port's source rectangle is
             // `frameY + add_fr_y`, so one addition lands the same pixels
-            // (TileDrawing.cs:1125-1131).
+            // (TileDrawing.cs:1137-1149).
             272 => {
                 self.add_fr_y += cog_source_y_offset(x, y, tile_frame) as i16;
             }
-            // `DrawSingleTile` `case 83` (TileDrawing.cs:1149-1151): the draw
+            // `DrawSingleTile` `case 83` (TileDrawing.cs:1167-1169): the draw
             // texture is re-picked through `GetTileDrawTexture(tile, x, y)`
-            // (:1434-1458), whose `case 83` arm (:1450-1455) swaps
+            // (:1454-1478), whose `case 83` arm (:1470-1475) swaps
             // `key.TileType` to 84 while `WorldGen.IsAlchemyPlantHarvestable
             // (tile.frameX / 18, tileY)` holds — the mature (blooming) herb
             // sprite. The frame itself is untouched: only the sheet moves.
@@ -1455,7 +1457,7 @@ impl TileDrawData {
             }
             _ => {}
         }
-        // The `DrawSingleTile` switch (`TileDrawing.cs:1020-1159`) — C# revises
+        // The `DrawSingleTile` switch (`TileDrawing.cs:1029-1183`) — C# revises
         // the draw-local `vector`, the source rectangle's height and the final
         // colour per type. Every arm below is ported verbatim; the disco arms
         // (160/692, W4-g80 — the `disco_override` flag, the renderer feeds the
@@ -1475,7 +1477,7 @@ impl TileDrawData {
         match kind {
             // `case 751`/`case 752`: only the (0, 0) frame draws; the sleeping
             // digtoise is nudged (+11, -8), the egg +8 right
-            // (`TileDrawing.cs:1022-1039`).
+            // (`TileDrawing.cs:1031-1045`).
             751 => {
                 if frame_x != 0 || frame_y != 0 {
                     self.skip_draw = true;
@@ -1491,15 +1493,15 @@ impl TileDrawData {
                     self.draw_dx += 8;
                 }
             }
-            // `case 136` (`:1040-1052`): the frame column shifts the sprite.
+            // `case 136` (`:1046-1056`): the frame column shifts the sprite.
             136 => match frame_x / 18 {
                 1 => self.draw_dx -= 2,
                 2 => self.draw_dx += 2,
                 _ => {}
             },
-            // `case 442` (`:1053-1058`): the third 22-px column sits 2 px right.
+            // `case 442` (`:1057-1065`): the third 22-px column sits 2 px right.
             442 if frame_x / 22 == 3 => self.draw_dx += 2,
-            // `case 726` — CannonBall (`:1059-1077`): -2 left, then the
+            // `case 726` — CannonBall (`:1066-1085`): -2 left, then the
             // half-brick/slope arm adds 6 to the side the block leans to and 2
             // down except for the flat halves.
             726 => {
@@ -1518,12 +1520,12 @@ impl TileDrawData {
                     _ => {}
                 }
             }
-            // `case 51`/`case 697` — cobwebs (`:1078-1080`): half light.
+            // `case 51`/`case 697` — cobwebs (`:1086-1089`): half light.
             51 | 697 => {
                 self.light_scale = 0.5;
             }
             // `case 160`/`case 692` — RainbowBrick/RainbowMossBlock
-            // (`:1078-1088`, W4-g80): the final colour becomes the
+            // (`:1090-1100`, W4-g80): the final colour becomes the
             // `Main.DiscoR/G/B` cycle (alpha 255), NOT the light; an
             // actuated cell ghosts that colour through `Tile.actColor`
             // (the `Color` overload, `Tile.cs:272-280` — a **double** 0.4
@@ -1536,7 +1538,7 @@ impl TileDrawData {
             160 | 692 => {
                 self.disco_override = true;
             }
-            // `case 129` — crystal shards (`:1088-1107`): 100/255 alpha, none
+            // `case 129` — crystal shards (`:1101-1118`): 100/255 alpha, none
             // for the `frameX >= 324` columns (the big shards), and the 2 px
             // nudge away from the shard's cell.
             129 => {
@@ -1552,7 +1554,7 @@ impl TileDrawData {
                     self.draw_dx += if frame_y == 36 { num6 } else { -num6 };
                 }
             }
-            // `case 723`/`case 724` — the kite/critter anchors (`:1108-1125`):
+            // `case 723`/`case 724` — the kite/critter anchors (`:1119-1136`):
             // the frame column picks the 2 px nudge per side.
             723 | 724 => match frame_x / 18 {
                 0 => self.draw_dy += 2,
@@ -1561,9 +1563,9 @@ impl TileDrawData {
                 3 => self.draw_dx += 2,
                 _ => {}
             },
-            // `case 323` — the palm (`:1152-1158`): the frond columns 88..=132
+            // `case 323` — the palm (`:1170-1176`): the frond columns 88..=132
             // `return` (the canopy comes from the tree pass,
-            // `TileDrawing.cs:8254-8297`); every other row shifts right by its
+            // `TileDrawing.cs:8434-8479`); every other row shifts right by its
             // own `frameY`.
             323 => {
                 if (88..=132).contains(&frame_x) {
@@ -1572,7 +1574,7 @@ impl TileDrawData {
                     self.draw_dx += frame_y;
                 }
             }
-            // `case 114` (`:1157-1162`): the source rectangle grows 2 px when
+            // `case 114` (`:1177-1182`): the source rectangle grows 2 px when
             // the tile is not on its first row.
             114 => {
                 if frame_y > 0 {
@@ -1581,7 +1583,7 @@ impl TileDrawData {
             }
             // `TileID.Sets.DoNotAdjustDrawPositionBasedOnTileWidth` — the
             // rainbow boulder hangs from the cell's left edge
-            // (`TileDrawing.cs:1010-1015`).
+            // (`TileDrawing.cs:1018-1021`).
             711 => {
                 self.no_width_adjust = true;
             }
@@ -1788,8 +1790,8 @@ mod tests {
 
     /// W4-g84: the bulb's animation rows — case 238 replaces the generic
     /// `tileFrame * 38` default with `tileFrame * 36`
-    /// (`TileDrawing.cs:5441-5444`), top 2 on every row; the four rows of
-    /// the `Main.cs:18709-18718` animator map to sheet Y 0/36/72/108.
+    /// (`TileDrawing.cs:5548-5551`), top 2 on every row; the four rows of
+    /// the `Main.cs:18989-18996` animator map to sheet Y 0/36/72/108.
     #[test]
     fn w4_g84_plantera_bulb_animation_rows() {
         for row in 0..4 {

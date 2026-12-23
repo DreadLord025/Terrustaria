@@ -22,20 +22,20 @@
 //! rounds - `Math.Sqrt` computes in double then casts to float, which
 //! equals the correctly-rounded f32 sqrt, so `f32::sqrt` agrees).
 //!
-//! **AUDIT 3 c2942 (a17-037) status - PARTIAL:** this file is a REFERENCE
+//! **AUDIT 3 c2942 (a17-037) / AUDIT 4 c27158-c27165:** this file is a REFERENCE
 //! mirror only. It cannot call the production port:
 //! `tile_lights::christmas_hook_chain_lights` is `pub(crate)` inside the
 //! `tr-app` binary crate and integration tests cannot import it. The
 //! behavioural oracle replaying [`ORACLE_FIXTURES`] against the production fn
-//! must be a `#[cfg(test)]` unit test inside
-//! `crates/tr-app/src/tile_lights.rs` (cross-file, not owned by F305). Keep
-//! these fixtures unchanged - they are the reference that unit test must
-//! consume.
+//! is the `#[cfg(test)]` unit test inside
+//! `crates/tr-app/src/tile_lights.rs` (`w4_g18_production_*`). Keep
+//! these fixtures unchanged - they are the reference that unit test
+//! consumes.
 //!
-//! **Merger obligation:** replay e8's `christmas_hook_chain_lights`
-//! against [`ORACLE_FIXTURES`] below (same inputs, same
-//! `(tile_x, tile_y, [r, g, b])` sequence). The mirror here is the
-//! reference, not the port.
+//! **Merger obligation (fulfilled):** e8's `christmas_hook_chain_lights` is
+//! replayed against [`ORACLE_FIXTURES`] (same inputs, same
+//! `(tile_x, tile_y, [r, g, b])` sequence) in the `tile_lights.rs` unit
+//! tests. The mirror here is the reference, not the port.
 //!
 //! RNG: the 332 light walk draws NOTHING (the two `EntitySpriteDraw`
 //! calls at `:29776-29777` are draw-only and dropped) - stream-neutral
@@ -187,8 +187,9 @@ fn w4_g18_the_diagonal_walk_pins_the_f32_boundary_links() {
             (15, 20), (16, 21), (16, 22), (17, 23),
         ]
     );
-    // The colours cycle 0,1,2,3 for all 30 links (30 % 4 == 2: the
-    // last two links are rows 2 then 3).
+    // The colours cycle 0,1,2,3 for all 30 links (30 = 7 full 4-row
+    // cycles + rows 0,1: link i uses row i % 4, so the last two links
+    // i=28,29 are rows 0 then 1).
     let rows = [
         [0.0f32, 0.2, 0.2],
         [0.1, 0.2, 0.0],

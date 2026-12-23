@@ -1864,11 +1864,14 @@ pub fn draw(
             .and_then(|s| s.as_ref())
             .map(|s| (s.width as f32, s.height as f32))
             .unwrap_or((30.0, 30.0));
-        // `Main.cs:41842`: the hover (and its `DoStatefulTickSound` edge) is
-        // gated on `!Main.LocalPlayerHasPendingInventoryActions()` - an armed
-        // banner-claim `FakeCursorItem` only (`Main.cs:43731-43738`); a held
-        // `Main.mouseItem` does not gate it (c0743).
-        let stack_hover = !pending_inventory_actions && quick_stack_button_hit(mouse, stack_size);
+        // `Main.cs:42939`: the hover (and its `DoStatefulTickSound` edge) is
+        // gated on `!PlayerInput.IgnoreMouseInterface &&
+        // !Main.LocalPlayerHasPendingInventoryActions()` — the latter is an
+        // armed banner-claim `FakeCursorItem` only (`Main.cs:43731-43738`); a
+        // held `Main.mouseItem` does not gate it (c0743).
+        let stack_hover = !pending_inventory_actions
+            && !ignore_mouse_interface
+            && quick_stack_button_hit(mouse, stack_size);
         let frame = (if stack_hover { 1 } else { 0 }) + (stack_to_chests_mode as usize) * 2;
         if let Some(rect) = lookups.chest_stack.get(frame).and_then(|s| s.as_ref()) {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
@@ -1884,9 +1887,11 @@ pub fn draw(
                 hit.hover_ticks += 1; // `:3244`
             }
         }
-        // The sort button (`:41869-41897`): `InventorySort[hover ? 1 : 0]`.
-        // `Main.cs:41878`: the same pending-action gate as the quick-stack row.
-        let sort_hover = !pending_inventory_actions && sort_button_hit(mouse);
+        // The sort button (`Main.cs:42967-42995`): `InventorySort[hover ? 1 : 0]`.
+        // `Main.cs:42976`: the same (`!IgnoreMouseInterface`,
+        // `!LocalPlayerHasPendingInventoryActions()`) gate as quick-stack.
+        let sort_hover =
+            !pending_inventory_actions && !ignore_mouse_interface && sort_button_hit(mouse);
         if let Some(rect) = lookups.inventory_sort[if sort_hover { 1 } else { 0 }].as_ref() {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
             r.push_ui_sprite([534.0, 244.0], [w, h], uv, [1.0; 4]);

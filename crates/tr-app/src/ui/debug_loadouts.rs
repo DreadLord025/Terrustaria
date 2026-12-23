@@ -9,10 +9,10 @@
 //! Opened by `/loadouts` (`ToolkitDebugCommands.cs:884-889`). A row click
 //! closes the overlay, applies the loadout to the player and appends the
 //! yellow "Loadout {name} set!" notice (`UIDebugLoadoutItem.LeftClick`,
-//! `:143-148`).
+//! `:149-154`).
 //!
 //! Deviations (docs/ANALYSIS.md "Debug lists (W4-d85)"): the hover tooltip
-//! (`MouseOver`'s hardcoded "test" wrap, `:132-133`) is not drawn; the
+//! (`MouseOver`'s hardcoded "test" wrap, `:137`) is not drawn; the
 //! minion respawn half of `Apply` is deferred (see `loadout.rs`).
 
 use glam::Vec2;
@@ -139,7 +139,7 @@ pub fn row_hovered(list: &[f32; 4], shifted: &[f32; 4], mouse: Vec2) -> bool {
     in_rect(mouse, *list) && in_rect(mouse, *shifted)
 }
 
-/// The four `PositionItems` groups (`UIDebugLoadoutItem.cs:88-91`):
+/// The four `PositionItems` groups (`UIDebugLoadoutItem.cs:92-95`):
 /// `(horizontalStart, horizontalEnd, vertical)` per group — hotbar
 /// (0..5), ammo (54..58), armor head/body/legs (0..3), accessories (3..10).
 /// The single source is `crate::ui::debug_items::LOADOUT_BANDS` (a12-s31-2);
@@ -218,7 +218,7 @@ pub enum Click {
     Search,
     /// The cancel cross (`searchCancelButton_OnClick`).
     SearchCancel,
-    /// A loadout row (`UIDebugLoadoutItem.LeftClick`, `:143-148`) — the
+    /// A loadout row (`UIDebugLoadoutItem.LeftClick`, `:149-154`) — the
     /// index into the entries vector.
     Row(usize),
     /// The attached `UIScrollbar`'s press (`UIScrollbar.LeftMouseDown`,
@@ -335,7 +335,7 @@ const SEARCH_BG: [u8; 4] = [35, 40, 83, 255];
 /// (`UIDebugLoadoutItem.cs:38-39`, XNA byte truncation).
 const ROW_BG: [u8; 4] = [15, 18, 29, 51];
 const ROW_BORDER: [u8; 4] = [10, 12, 17, 51];
-/// The row hover pair (`MouseOver`, `:129-130`).
+/// The row hover pair (`MouseOver`, `:134-135`).
 const ROW_HOVER_BG: [u8; 4] = [76, 90, 149, 255];
 const ROW_HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
 /// The magnifier button's width (`Button_Search` / `Button_Search_2`, 22x22
@@ -533,7 +533,7 @@ fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4], mo
     uistate::draw_text_panel(r, lookups, rect, &style, &label, w, in_rect(mouse, rect));
 }
 
-/// One `UIDebugLoadoutItem` (`DrawSelf`, `:114-124` + the ctor's icon
+/// One `UIDebugLoadoutItem` (`DrawSelf`, `:118-129` + the ctor's icon
 /// groups): the tinted panel, the name at inner + (12, -2) scale 1.1, and
 /// the four `UIItemIcon` groups (`ItemSlot.DrawItemIcon`, ctx 31, size 32).
 fn draw_row(
@@ -629,8 +629,8 @@ mod tests {
         assert_eq!(content_height(4), 300.0);
     }
 
-    /// `PositionItems`' group geometry (`UIDebugLoadoutItem.cs:88-91`,
-    /// `:102-109`): a lone icon centres (HAlign 0.5), two icons ride the
+    /// `PositionItems`' group geometry (`UIDebugLoadoutItem.cs:92-95`,
+    /// `:106-113`): a lone icon centres (HAlign 0.5), two icons ride the
     /// group's edges.
     #[test]
     fn the_icon_groups_follow_position_items() {

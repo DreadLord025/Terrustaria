@@ -25,21 +25,20 @@
 //! relative to each other; the sort is stable, so an unlayered range is
 //! byte-identical to the pre-S1-G-11 output (the frozen default).
 //!
-//! Two documented deviations from the C# mechanism:
+//! One documented deviation from the C# mechanism:
 //!
-//! 1. **Texture ids.** The vanilla id is the runtime first-use ordinal of a
-//!    `Texture2D` reference (load-order dependent, and the painted variants go
-//!    through `TilePaintSystemV2`'s render-target cache). The port assigns
-//!    stable per-sheet ids ([`crate::sprite::SpriteRenderer::sheet_batch_id`])
-//!    so the sort is deterministic across runs and atlas repacks — the
-//!    ordering *between layers* is exact, the ordering between two different
-//!    sheets inside one layer follows the port's stable id order instead of
-//!    the vanilla load order (ANALYSIS "The atlas composite order (S1-G-11)").
-//! 2. **`LayerBatchKey.Equals` ignores `Texture`** (`TileBatch.cs:75-78`) while
-//!    `GetHashCode` includes it (`:80-83`): same-layer different-texture draws
-//!    merge into one bucket only when the two references' hash codes collide
-//!    — nondeterministic in the vanilla itself. The port keys by
-//!    `(LayerStack, Texture)` always, the collision-free reading.
+//! **`LayerBatchKey.Equals` ignores `Texture`** (`TileBatch.cs:75-78`) while
+//! `GetHashCode` includes it (`:80-83`): same-layer different-texture draws
+//! merge into one bucket only when the two references' hash codes collide
+//! — nondeterministic in the vanilla itself. The port keys by
+//! `(LayerStack, Texture)` always, the collision-free reading.
+//!
+//! The texture id itself matches C#: the low 16 bits of the sort key are the
+//! sheet's first-use ordinal within the pass (`TileBatch.cs:513-521`, reset
+//! in `FlushLayered` `:723-724`), assigned on first push in
+//! [`crate::sprite::SpriteRenderer`]'s tile-batch state from the stable
+//! per-sheet id ([`crate::sprite::SpriteRenderer::sheet_batch_id`]), which is
+//! kept only as the batch identity.
 
 /// `TileDrawing`'s layer constants (`TileDrawing.cs:797-800`).
 pub const LAYER_LIQUID_BEHIND_TILES: u32 = 0;
@@ -68,8 +67,10 @@ pub fn layer_stack(layer: u32, stack: u8) -> u32 {
 /// port's stable per-sheet ids are `u32`, so an id above `u16::MAX` is
 /// rejected instead of spilling into the layer bits.
 ///
-/// `texture_id` is the batch texture's 1-based stable sheet id (see
-/// deviation 1 above and [`crate::sprite::SpriteRenderer::sheet_batch_id`]).
+/// `texture_id` is the batch texture's first-use ordinal within the pass
+/// (`TileBatch.cs:513-521`), 0-based like C# `_passTextureCount` (see
+/// [`crate::sprite::SpriteRenderer::sheet_batch_id`] for the stable sheet id
+/// that serves as the batch identity).
 ///
 /// # Panics
 /// Panics when `texture_id > u16::MAX`.
@@ -106,7 +107,8 @@ impl BatchCursor {
         let layer = if let Some(armed) = self.next_layer.take() {
             armed
         } else if self.current_texture != Some(texture) {
-            self.current_layer + 1
+            // TileBatch.cs:435 — unchecked uint addition wraps at u32::MAX.
+            self.current_layer.wrapping_add(1)
         } else {
             self.current_layer
         };
@@ -234,6 +236,17 @@ mod tests {
         // Back to the previous texture without arming bumps again — the
         // C# compares against the CURRENT batch only, not a history.
         assert_eq!(c.take_layer(10), 0x201);
+    }
+
+    #[test]
+    fn texture_change_wraps_the_max_layer_like_the_csharp_uint() {
+        // TileBatch.cs:435 — unchecked uint `_currentBatchKey.LayerStack + 1`
+        // wraps u32::MAX to 0 instead of panicking under overflow checks.
+        let mut c = BatchCursor::default();
+        c.set_layer(u32::MAX);
+        assert_eq!(c.take_layer(10), u32::MAX);
+        assert_eq!(c.take_layer(11), 0);
+        assert_eq!(c.take_layer(12), 1);
     }
 
     #[test]

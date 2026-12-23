@@ -275,7 +275,7 @@ pub fn matches_search(pass_name: &str, search_text: &str) -> bool {
 /// take the first char of each scalar's `char::to_lowercase` instead. Residual
 /// divergence: .NET's invariant table leaves the special-cased U+0130/U+1E9E/
 /// U+212A unchanged, while this 1:1 map still lowercases them.
-fn lower_invariant(s: &str) -> String {
+pub(crate) fn lower_invariant(s: &str) -> String {
     s.chars()
         .map(|c| c.to_lowercase().next().unwrap_or(c))
         .collect()

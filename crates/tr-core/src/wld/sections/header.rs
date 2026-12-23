@@ -71,8 +71,9 @@ pub fn write_world_head(w: &mut Writer, world: &World) {
     w.bytes(&world.unique_id);
     // `Main.ActiveWorldFileData.WorldId` (`WorldFile.cs:1244`).
     w.i32(world.world_id);
-    // The world bounds (`WorldFile.cs:1245-1248`): the C# writes back the
-    // floats it read from the header (`:1997-2000`). A generated world has
+    // The world bounds (`WorldFile.cs:1245-1248`): the C# writes `(int)` casts
+    // of `Main.leftWorld/rightWorld/topWorld/bottomWorld` and reads them back
+    // as Int32 (`:1997-2000`), matching `w.i32`. A generated world has
     // no stored bounds — `WorldGen.setWorldSize` derives `right =
     // maxTilesX * 16` and `bottom = maxTilesY * 16` from the dims with
     // left/top `0` (`WorldGen.cs:6497-6503`), the same fallback.

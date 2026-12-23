@@ -1170,4 +1170,59 @@ mod tests {
         let batch = player_lights_b(&p, 0, 0.0, 0.0);
         assert!(batch.contains(&(10, 12, [0.4, 0.25, 0.1])), "the trio rides the batch");
     }
+
+    #[test]
+    fn swing_placement_reads_the_live_player_width() {
+        // `Player.cs:51450`/`:51481`/`:51537` read the live `width * 0.5f`;
+        // mount 55 (Rat) / 61 (Pixie) shrink it to 14 / 8
+        // (`Mount.cs:6328-6329`). Middle third, frame 24x28: x = 160 + width/2
+        // + (12 - 10).
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_anim_max = 20.0 / 60.0;
+        p.frame_inputs.swing_anim = 6.9999 / 60.0;
+        assert_eq!(
+            swing_placement(&p, 4, 24.0, 28.0).map(|v| (v.x, v.y)),
+            Some((172.0, 186.0)),
+            "width 20 (live default)"
+        );
+        p.width = 14.0; // Rat (mount 55) override
+        assert_eq!(
+            swing_placement(&p, 4, 24.0, 28.0).map(|v| (v.x, v.y)),
+            Some((169.0, 186.0)),
+            "live width 14, not the WIDTH constant"
+        );
+        p.width = 8.0; // Pixie (mount 61) override
+        assert_eq!(
+            swing_placement(&p, 4, 24.0, 28.0).map(|v| v.x),
+            Some(166.0),
+            "live width 8"
+        );
+    }
+
+    #[test]
+    fn swing_lights_gate_on_just_dropped_and_allowed_to_hold() {
+        // `Player.cs:43257-43265`: ItemCheck_OwnerOnlyCode (and the
+        // use-visual lights inside it) runs only under
+        // `!JustDroppedAnItem && IsAllowedToHoldItems`; mounts 55/56/61 clear
+        // `IsAllowedToHoldItems` (`Mount.cs:5201-5209`).
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_active = true;
+        p.frame_inputs.swing_anim = 10.0 / 60.0;
+        p.frame_inputs.swing_anim_max = 20.0 / 60.0;
+        assert!(p.set_mount(62, false));
+        assert!(chillet_swing_light(&p, 4, 0, 32.0, 32.0).is_some());
+        assert!(phase_blade_light(&p, 198, 40.0, 40.0).is_some());
+        p.just_dropped_an_item = true;
+        assert!(chillet_swing_light(&p, 4, 0, 32.0, 32.0).is_none(), "drop tick");
+        assert!(phase_blade_light(&p, 198, 40.0, 40.0).is_none(), "drop tick");
+        p.just_dropped_an_item = false;
+        assert!(p.set_mount(61, false), "the Pixie mounts");
+        assert!(phase_blade_light(&p, 198, 40.0, 40.0).is_none(), "mount 61 holds nothing");
+    }
 }

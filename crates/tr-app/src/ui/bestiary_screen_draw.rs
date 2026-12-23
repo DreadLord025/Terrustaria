@@ -18,27 +18,24 @@ use crate::ui::{color, elements::GroupOptionButtonState, in_rect, panel, push_wh
 use super::bestiary as layout;
 use super::bestiary_screen::{self as screen, BestiaryUi, OptionsGrid};
 
-std::thread_local! {
-    /// `UITextBox._frameCount` (`UITextBox.cs:13,99-100`): advanced only while
-    /// `ShowInputTicker` is on (`UISearchBar.ToggleTakingText` mirrors
-    /// `IsWritingText` into it, `UISearchBar.cs:172`); `% 40 <= 20` draws the
-    /// caret.
-    static SEARCH_CARET_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// `UITextBox._frameCount % 40 <= 20` (`UITextBox.cs:99-100`).
+/// `UITextBox._frameCount % 40 <= 20` (`UITextBox.cs:99-100`). The counter
+/// itself is the per-bar `SearchBar::caret_frames` field (`UITextBox._frameCount`,
+/// `UITextBox.cs:13`) — one per search bar instance as in C#, not a shared
+/// static.
 fn caret_visible(frame: u32) -> bool {
     frame % 40 <= 20
 }
 
-/// `UITextBox.DrawSelf`'s caret seat (`UITextBox.cs:107-108`): the box's text
-/// origin plus the measured drawn prefix (`Font.MeasureString(text) *
-/// TextScale`) plus `6f - (IsLarge ? 8f : 4f) * TextScale` with
-/// `IsLarge = false`, `TextScale = 0.8`.
+/// `UITextBox.DrawSelf`'s caret seat (`UITextBox.cs:92,107-108`): the
+/// `UITextPanel.TextDrawPosition` (`UITextPanel.cs:96-106`: inner origin with
+/// the panel's 12 px padding minus `2f * TextScale` → `box.y + 12 - 1.6`)
+/// plus the measured drawn prefix (`Font.MeasureString(text) * TextScale`)
+/// plus `6f - (IsLarge ? 8f : 4f) * TextScale` with `IsLarge = false`,
+/// `TextScale = 0.8`.
 fn search_caret_pos(box_rect: [f32; 4], text_w: f32) -> [f32; 2] {
     [
         box_rect[0] + 12.0 + text_w + 6.0 - 4.0 * 0.8,
-        box_rect[1] + 4.0,
+        box_rect[1] + 12.0 - 2.0 * 0.8,
     ]
 }
 
@@ -172,22 +169,16 @@ fn draw_search_bar(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, color::tint(ui.search.border_color));
     // The inner bar's text (`UISearchBar.DrawSelf` → the UITextBox):
     // Gray placeholder / White contents (`SearchBar::text_color`), the
-    // box's 12 px left padding + the 4 px vertical pin (the crafting bar's
-    // `search_text_pos` form, `UITextPanel.cs:92-109`).
+    // box's 12 px inner padding minus `2f * TextScale` (`UITextPanel.cs:92-106`),
+    // so the text origin is `(box.x + 12, box.y + 12 - 1.6)`.
     let tc = color::tint(ui.search.bar.text_color());
     // `SetContents` always ends with `TrimDisplayIfOverElementDimensions(0)`
-    // (`UISearchBar.cs:83`, body `:91-114`): the DISPLAYED string is clipped to
-    // the field's `box.width - 24` (the 12 px panel padding on both sides, see
-    // `trim_search_display`), while `actualContents` keeps the untrimmed query
-    // the filter reads (`:86` passes the raw `contents` on).
-    let shown = super::crafting::trim_search_display(
-        &ui.search.bar.display_text,
-        (box_rect[2] - 24.0).max(0.0),
-        r,
-        lookups,
-        0.8,
-    );
-    ui_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &shown);
+    // (`UISearchBar.cs:83`, body `:91-114`), which writes the surviving prefix
+    // back into `actualContents`/`display_text` (`:111`; the bestiary input
+    // path routes through `WrappedSearchBar::set_contents_trimmed`), so the
+    // stored display text is already the trimmed string drawn here.
+    let shown = &ui.search.bar.display_text;
+    ui_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 12.0 - 2.0 * 0.8, 0.8, tc, shown);
     // `UISearchBar.ToggleTakingText` mirrors `IsWritingText` into the inner
     // box's `ShowInputTicker` (`UISearchBar.cs:172`); `UITextBox.DrawSelf`
     // (`UITextBox.cs:88-114`) advances `_frameCount` each draw while the
@@ -196,13 +187,9 @@ fn draw_search_bar(
     // `_cursor = Text.Length`, plus `6f - 4f * TextScale`, `:107-108`; on an
     // empty query `Text` IS the grey placeholder, `UISearchBar.cs:72-75`).
     if ui.search.bar.is_writing_text {
-        let frame = SEARCH_CARET_FRAMES.with(|c| {
-            let f = (c.get() + 1) % 40;
-            c.set(f);
-            f
-        });
+        let frame = ui.search.bar.advance_caret_frame();
         if caret_visible(frame) {
-            let w = text::hud_text_width(r, lookups, &shown, 0.8);
+            let w = text::hud_text_width(r, lookups, shown, 0.8);
             let pos = search_caret_pos(box_rect, w);
             ui_text(r, lookups, pos[0], pos[1], 0.8, tc, "|");
         }
@@ -218,25 +205,13 @@ fn draw_search_bar(
     }
 }
 
-/// The attached option grid over the bestiary space.
-pub fn draw_option_grid(
-    r: &mut SpriteRenderer,
-    lookups: &Lookups,
-    scr: Vec2,
-    tracker: &WorldBestiary,
-    ui: &BestiaryUi,
-    mouse: Vec2,
-) {
-    draw_option_grid_pulsed(r, lookups, scr, tracker, ui, mouse, super::UiPulse::default());
-}
-
-/// [`draw_option_grid`] with the frame's live `UiPulse` (c2423): the filter
-/// button tooltip is `ShowButtonName` → `MouseText` → `MouseTextInner`
+/// The attached option grid over the bestiary space with the frame's live
+/// `UiPulse` (c2423): the filter button tooltip is `ShowButtonName` →
+/// `MouseText` → `MouseTextInner`
 /// (`UIBestiaryFilteringOptionsGrid.cs:218-225`, `Main.cs:20536-20537`), whose
 /// base colour is the pulsing `Main.mouseTextColor` and whose offset reads
-/// `Main.ThickMouse` (`:20489`). The bestiary screen caller must forward the
-/// HUD pulse here; [`draw_option_grid`] keeps the old call-site shape until
-/// `ui/mod.rs` + `ui/bestiary.rs` are wired (cross-file seam, outside F539).
+/// `Main.ThickMouse` (`:20489`). `ui/bestiary.rs` (`draw_screen_pulsed`)
+/// forwards the HUD pulse here.
 pub fn draw_option_grid_pulsed(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -487,13 +462,13 @@ mod tests {
         assert!(!caret_visible(39));
         assert!(caret_visible(40));
         assert!(caret_visible(0));
-        // `UITextBox.cs:107-108`: after the measured prefix `* TextScale` plus
-        // `6f - 4f * 0.8` (IsLarge false, TextScale 0.8), at the box's text
-        // origin `(box.x + 12, box.y + 4)`.
+        // `UITextBox.cs:92,107-108`: after the measured prefix `* TextScale`
+        // plus `6f - 4f * 0.8` (IsLarge false, TextScale 0.8), at the box's
+        // text origin `(box.x + 12, box.y + 12 - 2 * 0.8)` (`UITextPanel.cs:96-106`).
         let box_rect = [873.0, 188.0, 205.0, 24.0];
         let pos = search_caret_pos(box_rect, 40.0);
         assert!((pos[0] - (873.0 + 12.0 + 40.0 + 6.0 - 3.2)).abs() < 1e-3);
-        assert_eq!(pos[1], 192.0);
+        assert!((pos[1] - 198.4).abs() < 1e-3, "188 + 12 - 1.6");
         // The empty-query placeholder ("Name:"): the caret still rides the
         // placeholder's measured width (`_text.Text` IS the placeholder then).
         let pos = search_caret_pos(box_rect, 0.0);
@@ -578,8 +553,12 @@ mod tests {
         // c2419 — availability is the UpdateAvailability snapshot, not live.
         assert!(body.contains("ui.filter_available(i)"));
         assert!(!body.contains("bf::filter_available"));
-        // The pulsed entry point exists for the cross-file wiring; the old
-        // `draw_option_grid` shape stays for the unmigrated call site.
+        // c22076 — the only production caller (`ui/bestiary.rs`) already calls
+        // the pulsed entry point with the live pulse; the old
+        // `draw_option_grid` wrapper is gone.
         assert!(src.contains("pub fn draw_option_grid_pulsed("));
+        assert!(!src.contains("fn draw_option_grid("));
+        assert!(include_str!("bestiary.rs")
+            .contains("super::bestiary_screen_draw::draw_option_grid_pulsed("));
     }
 }

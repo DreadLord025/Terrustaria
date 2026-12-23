@@ -600,7 +600,7 @@ mod tests {
         t.flags |= FLAG_ACTIVE;
     }
 
-    // Projectile.cs:77572-77615 — the refund ladder (g82's witness,
+    // Projectile.cs:79311-79354 — the refund ladder (g82's witness,
     // re-homed at the union). WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_d4_union_the_death_refund_ladder() {
@@ -619,7 +619,7 @@ mod tests {
         assert!(!is_coil(214) && !is_coil(155));
     }
 
-    // Main.cs:28501-28547 — the reverse draw order + the ramps.
+    // Main.cs:29222-29272 — the reverse draw order + the ramps.
     #[test]
     fn w4_d4_union_the_chain_walks_backward_in_reverse_draw_order() {
         let mut p = proj(171);
@@ -651,8 +651,8 @@ mod tests {
         assert_eq!(coil_chain_segments(&p).len(), 14);
     }
 
-    // The SetDefaults rows + the rope-kind map (Projectile.cs:2570-2578,
-    // :5496-5504, :27227-27239). WRITTEN NOT RUN (code-only).
+    // The SetDefaults rows + the rope-kind map (Projectile.cs:2604-2612,
+    // :5534-5542, :27557-27569). WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g82_the_four_rows_and_rope_kinds() {
         for k in [171u16, 475, 505, 506] {
@@ -873,7 +873,7 @@ mod tests {
         );
     }
 
-    // Main.cs:28504-28547 — the chain geometry: count ramp, sag, reverse
+    // Main.cs:29224-29268 — the chain geometry: count ramp, sag, reverse
     // order, the 5.6 normalize. Hand-derived for vel (0, 14), ai0 = 30:
     // count 30, sag_step 0.4; link k's dy = -14 + 0.4*(k+1) stays negative
     // through k=29 (-2), so every link normalizes to 5.6 UP the -vel axis
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(coil_chain_segments(&p).len(), 14);
     }
 
-    // Main.cs:28592-28607/:28653-28667 — the sheet alternation counts the
+    // Main.cs:29313-29328/:29374-29388 — the sheet alternation counts the
     // DRAW index (0 at the far end), not the walk index.
     #[test]
     fn w4_d4_union_the_sheet_alternation_counts_the_draw_index() {
@@ -930,7 +930,7 @@ mod tests {
         assert_eq!(links[29].sheet, 1, "draw index 29 odd → Chain39");
         assert_eq!(coil_chain_sheets(505), &["Chains_4", "Chains_5"]);
         assert_eq!(coil_chain_sheets(506), &["Chains_6", "Chains_7"]);
-        // 506's num79 = 6 + i%2 (Main.cs:28660-28665) — the same parity.
+        // 506's num79 = 6 + i%2 (Main.cs:29381-29386) — the same parity.
         let mut q = proj(506);
         q.pos = Vec2::new(100.0, 100.0);
         q.vel = Vec2::new(0.0, 14.0);
@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(links[29].sheet, 1, "draw index 29 odd → Chain39");
         assert_eq!(coil_chain_sheets(505), &["Chains_4", "Chains_5"]);
         assert_eq!(coil_chain_sheets(506), &["Chains_6", "Chains_7"]);
-        // 506's num79 = 6 + i%2 (Main.cs:28660-28665) — the same parity.
+        // 506's num79 = 6 + i%2 (Main.cs:29381-29386) — the same parity.
         let mut q = proj(506);
         q.pos = Vec2::new(100.0, 100.0);
         q.vel = Vec2::new(0.0, 14.0);
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!((lq[0].sheet, lq[1].sheet), (0, 1));
     }
 
-    // Main.cs:28522-28528 — the manhattan-<1 shrink quirk incl. the kept
+    // Main.cs:29243-29249 — the manhattan-<1 shrink quirk incl. the kept
     // 0/0 NaN pin: when -velocity exactly cancels the first sag step
     // (vel = (0, 0.4) at ai[0] >= 30), dx = dy = 0 → step 5.6*0 = 0,
     // len 0 → k = 0/0 NaN propagates through every later link (the C#
@@ -974,7 +974,7 @@ mod tests {
         let links = coil_chain_segments(&p);
         assert_eq!(links.len(), 30);
         // The near link (walk index 0) records the pre-advance centre, but
-        // its rotation is computed AFTER the 0/0 normalize (`:28528-28531`)
+        // its rotation is computed AFTER the 0/0 normalize (`:29251-29254`)
         // — atan2(NaN, NaN) - 1.57 is already NaN on the first link.
         let near = links[29];
         assert!((near.pos[0] - 107.0).abs() < 1e-3);
@@ -983,9 +983,9 @@ mod tests {
         // Every later link's CENTRE walked through the first link's NaN
         // advance (positions NaN, the C# array carries the same). The
         // rotations do NOT stay NaN: the per-iteration reset
-        // (`:28537-28540`) rewrites dx/dy from the velocity BEFORE the next
+        // (`:29258-29261`) rewrites dx/dy from the velocity BEFORE the next
         // atan2, so walk 29 reads (0, 11.6) → atan2(11.6, +0.0) = π/2 and
-        // `rot = π/2 - 1.57` (`:28531`).
+        // `rot = π/2 - 1.57` (`:29254`).
         assert!(links[0].pos[0].is_nan(), "the far end walked through 0/0");
         let pi_half = std::f32::consts::FRAC_PI_2;
         assert!(
@@ -995,7 +995,7 @@ mod tests {
         );
     }
 
-    // Projectile.cs:77572-77615 — the refund ladder.
+    // Projectile.cs:79311-79354 — the refund ladder.
     #[test]
     fn w4_g82_the_death_refund_ladder() {
         assert_eq!(coil_death_drop(171, 0.0), Some((985, 1)));
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(coil_death_drop(172, 0.0), None);
     }
 
-    // Player.cs:41506-41545 — the usability walk.
+    // Player.cs:41905-41945 — the usability walk.
     #[test]
     fn w4_g82_the_usability_walk_descends_the_rope_column() {
         let mut w = world();
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(check_rope_usability(&w2, 213, true, 20, 20), (true, 20));
     }
 
-    // :41515-41523 — the 5-platform cap and the lava gate (chain exempt).
+    // :41914-41922 — the 5-platform cap and the lava gate (chain exempt).
     #[test]
     fn w4_g82_the_platform_cap_and_the_lava_gate() {
         let mut w = world();
@@ -1118,8 +1118,8 @@ mod tests {
     // `SpriteRenderer` needs a GPU handle, so the emit is pinned from the
     // SOURCE TEXT (the `projectile.rs` dispatch-census precedent): the
     // call must sit in `draw_with_hand`, gated on `is_coil`, AHEAD of the
-    // generic sprite emit (`Main.cs:28499-28669` draws the chain, then the
-    // generic emit at `:30136` still runs — the C# arm never returns).
+    // generic sprite emit (`Main.cs:29222-29394` draws the chain, then the
+    // generic emit at `:30890` still runs — the C# arm never returns).
     #[test]
     fn f7_1_draw_with_hand_calls_the_coil_chain() {
         let src = include_str!("projectile.rs").replace("\r\n", "\n");
@@ -1155,7 +1155,7 @@ mod tests {
 
     // a18-p1-1 — the rope-coil lane never needs the entity half of
     // `Collision.EmptyTile`: every kind the placement walk writes
-    // (213/353/365/366, `Projectile.cs:27227-27239` / `:27557-27569`) is
+    // (213/353/365/366, `Projectile.cs:27557-27569`) is
     // NON-SOLID, so the `!Main.tileSolid[num]` disjunct (`WorldGen.cs:59970`)
     // short-circuits the occupancy gate (`place.rs:100-103`) and a player/NPC
     // overlap can never flip the result. `place_tile`'s `entity_free = true`

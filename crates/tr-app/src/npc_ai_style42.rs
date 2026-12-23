@@ -9,10 +9,11 @@
 //! `NPC.cs:11550`).
 //!
 //! **WIRED.** `NpcKind::LostGirl` carries `ai_style() == 42` (the
-//! `npc/data.rs` rows) and `update_rng`'s `42 =>` arm (`npc.rs:8652-8659`)
-//! runs [`lost_girl_ai`] every tick; on the transform tick the arm swaps
-//! the kind via `Npc::transform_to_kind(NpcKind::Nymph)` (`npc.rs:8657`),
-//! which also resets `frame_counter` (`npc.rs:13096`). [`transform_to`]
+//! `npc/data.rs` rows) and `update_rng`'s `42 =>` arm (`npc.rs:9872-9878`)
+//! runs [`lost_girl_ai`] every tick (`npc.rs:9876`); on the transform tick
+//! the arm swaps the kind via `Npc::transform_to_kind(NpcKind::Nymph)`
+//! (`npc.rs:9877`), which also resets `frame_counter` (`npc.rs:16305`,
+//! inside `fn transform_to_kind` at `npc.rs:16251`). [`transform_to`]
 //! with [`NYMPH`] applies the `Transform(196)` maths (`NPC.cs:30413`)
 //! inside the lost-girl step.
 //!
@@ -42,7 +43,7 @@
 //! * `frameCounter = 0.0` (`SetDefaults`, `NPC.cs:8569`) is written by
 //!   [`transform_to`] into the public `Npc::frame_counter` beside the
 //!   `frame` reset (the `transform_to_kind` / `update_stardust_cell`
-//!   convention, `npc.rs:13096`).
+//!   convention, `npc.rs:16305`).
 //! * The stat swap (damage 10→35, defense 30→16, kb 0.5→0.4, rarity 2,
 //!   value 2 gold both) rides the kind tables — [`LOST_GIRL`]/[`NYMPH`]
 //!   carry the cited rows for the wiring step; only `lifeMax` (the
@@ -124,7 +125,7 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// default arguments the arm passes (`Transform(196)`: ai0..3 = 0,
 /// `withReposition = true`), on the host path (`Main.netMode != 1`,
 /// `:82066`). The kind/stat-table swap is `Npc::transform_to_kind`
-/// (`npc.rs:8657`, the arm's caller); this applies the generic Transform
+/// (`npc.rs:9877`, the arm's caller); this applies the generic Transform
 /// maths the C# runs around `SetDefaults`.
 pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDefaults) {
     // `:82068-82071` — the value-zero flag and the life share inputs.
@@ -144,14 +145,19 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
     // the `SetDefaults` head's scale 1 / alpha 0 / netUpdate true
     // (`NPC.cs:8565`/`:8570`/`:8576`), the ai/localAI zero loops
     // (`:8604-8611`), `ClearTarget()`'s 255 + `oldTarget` latch
-    // (`:8579-8580`) and the frame + frameCounter resets
-    // (`:8569`, the `transform_to_kind` convention, `npc.rs:13096`).
+    // (`:8579-8580`), the frameCounter reset (`:8569`) and `frame = 0`
+    // (`:17826-17831` SetDefaults tail: `frame = new Rectangle(0, 0, ...)`,
+    // i.e. row 0).
     //
     // The rest of the `SetDefaults` head must run too, or the Nymph
     // inherits the Lost Girl's state: `timeLeft = activeTime`
     // (`NPC.cs:8582` — otherwise a nearly-expired despawn countdown
     // carries over), `rotation = 0f` (`:8563`), the collision latches
-    // (`:8567-8568`) and `dontTakeDamage = false` (`:8547`).
+    // (`:8567-8568`), `dontTakeDamage = false` (`:8547`), `justHit = false`
+    // (`:8546`), `lifeRegenCount = 0` (`:8516`), the debuff flag latches
+    // (`:8521-8545`: `soulDrain`/`confused` are the port's stored ones —
+    // the per-tick buff flags are re-derived from `buffType`), `wetCount = 0`
+    // (`:8552`), `color = default` (`:8566`) and `GivenName = ""` (`:8574`).
     npc.size_override = Some((new.width, new.height));
     npc.max_hp = new.life_max;
     npc.scale = 1.0;
@@ -162,6 +168,13 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
     npc.collide_x = false;
     npc.collide_y = false;
     npc.dont_take_damage = false;
+    npc.just_hit = false;
+    npc.soul_drain = false;
+    npc.confused = false;
+    npc.buffs.life_regen_count = 0;
+    npc.wet_count = 0;
+    npc.color = [0; 4];
+    npc.given_name.clear();
     npc.ai = [0.0; 4];
     npc.local_ai = [0.0; 4];
     npc.target = 255;
@@ -198,7 +211,7 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
 /// One fixed step of the aiStyle-42 arm (`NPC.cs:30386-30416`). Returns
 /// `true` on the tick `Transform(196)` fires (`:30413`) — the transform
 /// maths is applied via [`transform_to`] with [`NYMPH`]; the arm's caller
-/// (`npc.rs:8656-8658`) then swaps `npc.kind` via
+/// (`npc.rs:9876-9878`) then swaps `npc.kind` via
 /// `Npc::transform_to_kind(NpcKind::Nymph)`. No RNG parameter: the arm is
 /// draw-free by construction (see the module doc).
 pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
@@ -456,6 +469,15 @@ mod tests {
         let y0 = n.y;
         n.hp = 125;
         n.ai = [21.0, 3.0, 4.0, 5.0];
+        // The pre-transform Lost Girl state the SetDefaults head must clear
+        // (`NPC.cs:8546`/`8516`/`8526`/`8539`/`8552`/`8566`/`8574`).
+        n.just_hit = true;
+        n.soul_drain = true;
+        n.confused = true;
+        n.wet_count = 5;
+        n.color = [1, 2, 3, 4];
+        n.given_name = "Girl".to_string();
+        n.buffs.life_regen_count = 7;
         transform_to(&mut n, &w, &p, &NYMPH);
         assert_eq!(n.y, y0, "18x40 → 18x40: the reposition nets zero");
         assert_eq!(n.hp, 150, "125 * 300 / 250 = 150 (int maths)");
@@ -463,6 +485,13 @@ mod tests {
         assert_eq!(n.local_ai, [0.0; 4]);
         assert_eq!(n.target, 0, "the post-defaults TargetClosest (:82081)");
         assert!(n.net_update, "SetDefaults arms netUpdate (:8570)");
+        assert!(!n.just_hit, "SetDefaults clears justHit (:8546)");
+        assert!(!n.soul_drain && !n.confused, "debuff flag latches clear (:8526/:8539)");
+        assert_eq!(n.buffs.life_regen_count, 0, "lifeRegenCount = 0 (:8516)");
+        assert_eq!(n.wet_count, 0, "wetCount = 0 (:8552)");
+        assert_eq!(n.color, [0; 4], "color = default (:8566)");
+        assert!(n.given_name.is_empty(), "GivenName = \"\" (:8574)");
+        assert_eq!(n.frame_counter, 0.0, "frameCounter = 0.0 (:8569)");
         // The floor: 1 * 300 / 250 = 1 (already >= 1); a 0-life input
         // would floor to 1 (`:82087-82090`).
         let mut n2 = girl(100.0 * TILE_PX, 40.0 * TILE_PX);
@@ -488,32 +517,35 @@ mod tests {
         assert_eq!(n.ai[0], 7.0);
     }
 
-    /// RNG witness (written, NOT run — code-only mode): the arm
-    /// (`NPC.cs:30386-30416`), `TargetClosest` (`:78605-78737`) and the
-    /// 195→196 `Transform` path (`:82064-82125`, no TransformVisuals arm,
-    /// no rand in `SetDefaults` case 196 `:11546-11559`) contain no
-    /// `Main.rand.Next`. The functions take no RNG parameter, so the
-    /// `UpdateNPCs` stream cannot advance: two identically seeded
-    /// streams, one carried alongside 600 machine ticks, must yield the
-    /// same draw sequence.
+    /// RNG witness: the arm (`NPC.cs:30386-30416`), `TargetClosest`
+    /// (`:78605-78737`) and the 195→196 `Transform` path (`:82064-82125`,
+    /// no TransformVisuals arm, no rand in `SetDefaults` case 196
+    /// `:11546-11559`) contain no `Main.rand.Next`. Witnessed at the real
+    /// dispatch seam: 600 live `Npc::update_rng` ticks of a `LostGirl`
+    /// (the `42 =>` arm, the `UpdateNPC` preamble/tails and `FindFrame`)
+    /// on the caller's stream must leave the `UnifiedRandom` state
+    /// untouched (it derives `PartialEq` over its whole 56-word state).
     #[test]
     fn s1_d_3_s42_the_machine_never_draws_from_the_stream() {
         let w = air();
-        let p = player_at(100.0 * TILE_PX + 150.0, 40.0 * TILE_PX);
-        let mut carried = UnifiedRandom::new(123);
-        let mut control = UnifiedRandom::new(123);
-        let mut n = girl(100.0 * TILE_PX, 40.0 * TILE_PX);
+        let mut p = player_at(100.0 * TILE_PX + 500.0, 40.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(123);
+        let before = rng.clone();
+        let mut n = Npc::new(NpcKind::LostGirl, 100.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        n.size_override = Some((LOST_GIRL.width, LOST_GIRL.height));
+        n.hp = n.max_hp;
         for tick in 0..600 {
-            lost_girl_ai(&mut n, &w, &p);
-            if tick % 100 == 99 {
-                // Re-arm the calm state so both branches keep running.
-                n.ai[0] = 0.0;
-                n.hp = n.max_hp;
-            }
+            // Hold the calm arm (the post-AI gravity tail would otherwise
+            // trip the vy > 2 disturbance and the transform at tick 21).
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.ai[0] = 0.0;
+            n.hp = n.max_hp;
+            n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+            assert_eq!(n.ai[0], 0.0, "tick {tick}: the 42 arm stayed calm");
+            assert_eq!(n.kind, NpcKind::LostGirl);
         }
-        for _ in 0..8 {
-            assert_eq!(carried.next_max(1000), control.next_max(1000));
-        }
+        assert_eq!(rng, before, "the aiStyle-42 dispatch seam consumed Main.rand");
     }
 
     /// The cited `SetDefaults` rows (`NPC.cs:11532-11559`) — the wiring

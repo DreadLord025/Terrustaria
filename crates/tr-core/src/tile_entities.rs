@@ -684,12 +684,45 @@ pub struct TileEntities {
     by_id: Vec<TileEntity>,
     by_position: HashMap<(i16, i16), u32>,
     next_id: u32,
+    /// The C# `Dictionary<int, TileEntity> ByID` entry-array slots: slot
+    /// index -> id (`None` = a freed slot awaiting reuse).
+    slots: Vec<Option<u32>>,
+    /// `ByID`'s LIFO free list (last = most recently freed slot, reused first).
+    free_slots: Vec<usize>,
+    /// Live id -> its entry slot in `slots`.
+    slot_of: HashMap<u32, usize>,
 }
 
 impl TileEntities {
-    /// The placed entities in id order (the update walks). Tombstoned slots
-    /// are skipped, matching the C# books: `TileEntity.Remove` deletes the
-    /// entry from `ByID` (`TileEntity.cs:126`) and the pylon list walks
+    /// `TileEntity.Add`'s `ByID[ent.ID] = ent` slot allocation
+    /// (`TileEntity.cs:82`): a new id reuses the head of the dictionary's
+    /// free list (the most recently removed slot) or appends a new entry.
+    fn alloc_slot(&mut self, id: u32) {
+        let slot = match self.free_slots.pop() {
+            Some(slot) => {
+                self.slots[slot] = Some(id);
+                slot
+            }
+            None => {
+                self.slots.push(Some(id));
+                self.slots.len() - 1
+            }
+        };
+        self.slot_of.insert(id, slot);
+    }
+
+    /// `ByID.Remove(entity.ID)`'s slot release (`TileEntity.cs:126`): the
+    /// slot joins the free list so the next new id reuses it in place.
+    fn free_slot(&mut self, id: u32) {
+        if let Some(slot) = self.slot_of.remove(&id) {
+            self.slots[slot] = None;
+            self.free_slots.push(slot);
+        }
+    }
+
+    /// The placed entities in `ByID` slot order (the update walks). Tombstoned
+    /// slots are skipped, matching the C# books: `TileEntity.Remove` deletes
+    /// the entry from `ByID` (`TileEntity.cs:126`) and the pylon list walks
     /// `ByPosition.Values` (`TeleportPylonsSystem.cs:64-75`), so no reader
     /// ever sees a removed entity.
     pub fn entities(&self) -> impl Iterator<Item = &TileEntity> {
@@ -769,24 +802,22 @@ impl TileEntities {
             data,
         });
         self.by_position.insert((x, y), id);
+        self.alloc_slot(id);
         id
     }
 
-    /// The live entities in ascending id-slot order (the port's id book is a
-    /// dense `Vec`; the C# `TileEntity.ByID` is a `Dictionary<int,
-    /// TileEntity>` and `SaveTileEntities:3369-3372`
+    /// The live entities in `ByID` dictionary-slot order — the order the C#
     /// `foreach (KeyValuePair<int, TileEntity> item in TileEntity.ByID)`
-    /// iterates its slot order). Insertion-only histories agree exactly; after
-    /// a `Remove` + re-add the dictionary reuses a freed slot, while the port
-    /// still emits ascending ids — the documented approximation. An id slot
-    /// whose position book no longer points at it is a
-    /// tombstone (`remove_at`), which the C# `Remove` also drops from `ByID`;
-    /// the filter is what keeps the two books' membership identical, so the
-    /// writer's count and record set never claim an entity that is not placed.
+    /// (`SaveTileEntities:3369-3372`, `WorldFile.cs:3415-3418`) enumerates:
+    /// a `Remove` frees an entry slot and the next `Add` reuses it
+    /// (`TileEntity.cs:82`, `:118-133`), which `slots`/`free_slots` mirror.
+    /// The membership filter keeps the two books identical, so the writer's
+    /// count and record set never claim an entity that is not placed.
     pub fn live_entities(&self) -> impl Iterator<Item = &TileEntity> {
-        self.by_id
-            .iter()
-            .filter(|e| matches!(self.by_position.get(&(e.x, e.y)), Some(&id) if id == e.id))
+        self.slots.iter().flatten().filter_map(move |&id| {
+            let e = &self.by_id[id as usize];
+            (self.by_position.get(&(e.x, e.y)) == Some(&id)).then_some(e)
+        })
     }
 
     /// The next free id slot — the C# `TileEntitiesNextID` counter
@@ -820,6 +851,7 @@ impl TileEntities {
             data,
         });
         self.by_position.insert((x, y), id);
+        self.alloc_slot(id);
         id
     }
 
@@ -907,6 +939,7 @@ impl TileEntities {
             data,
         });
         self.by_position.insert((x, y), id);
+        self.alloc_slot(id);
         Some(id)
     }
 
@@ -917,6 +950,7 @@ impl TileEntities {
         let entity = &self.by_id[id as usize];
         let out = (entity.kind, entity.data.clone());
         self.by_id[id as usize].data = TeData::None;
+        self.free_slot(id);
         Some(out)
     }
 
@@ -936,6 +970,7 @@ impl TileEntities {
         let out = (entity.kind, entity.data.clone());
         self.by_position.remove(&(x, y));
         self.by_id[id as usize].data = TeData::None;
+        self.free_slot(id);
         Some(out)
     }
 
@@ -971,6 +1006,9 @@ impl TileEntities {
             });
         }
         let (new_x, new_y) = (entity.x, entity.y);
+        // `ByID[ent.ID] = ent`: a replace keeps the existing entry slot, a
+        // new id takes a free slot (or appends) like the dictionary `Add`.
+        let was_live = self.slot_of.contains_key(&id);
         // `TileEntity.Add`'s `ByPosition[ent.Position] = ent` overwrite: the
         // port keys the position book by id, so an overwritten slot whose old
         // record was at a different cell must drop that stale cell — otherwise
@@ -991,6 +1029,9 @@ impl TileEntities {
         // `TileEntitiesNextID`.
         self.next_id = self.next_id.max(id + 1);
         self.by_position.insert((new_x, new_y), id);
+        if !was_live {
+            self.alloc_slot(id);
+        }
         true
     }
 
@@ -1018,21 +1059,16 @@ impl TileEntities {
     }
 
     /// `SaveTileEntities` (`WorldFile.cs:3302-3313`): the entity count, then a
-    /// record per entity — the port's `by_id` is the `ByID` walk and already
-    /// holds them in id order.
+    /// record per entity in the `ByID` dictionary-slot order
+    /// ([`TileEntities::live_entities`]; the C# walks `TileEntity.ByID`).
     ///
-    /// `remove_at` leaves a cleared slot in `by_id` (the C# `ByID.Remove`
-    /// deletes the entry outright), so the walk skips the slots `by_position`
-    /// no longer maps to their id: otherwise a removal would come back from
-    /// the save as a payload-less entity still holding the cell. The same
-    /// filter also skips a duplicated cell's earlier half even though its
-    /// payload is tombstoned (see [`TileEntities::read_all`]).
+    /// `remove_at` tombstones the dense `by_id` slot (the C# `ByID.Remove`
+    /// drops the entry from the dictionary), so the walk yields only the
+    /// live entries: a removal never comes back from the save as a
+    /// payload-less entity still holding the cell, and a duplicated cell's
+    /// superseded half is skipped (see [`TileEntities::read_all`]).
     pub fn write_all(&self, w: &mut Writer) {
-        let records: Vec<&TileEntity> = self
-            .by_id
-            .iter()
-            .filter(|e| self.by_position.get(&(e.x, e.y)) == Some(&e.id))
-            .collect();
+        let records: Vec<&TileEntity> = self.live_entities().collect();
         w.u32(records.len() as u32);
         for e in records {
             e.write(w);
@@ -1077,30 +1113,46 @@ impl TileEntities {
             // cell. The port's id book cannot shrink, so the earlier slot is
             // tombstoned in `remove_at`'s shape (payload cleared, cell taken
             // by the new id).
-            if let Some(&prev) = out.by_position.get(&(rec.x, rec.y)) {
+            let dup = out.by_position.get(&(rec.x, rec.y)).copied();
+            if let Some(prev) = dup {
                 if let Some(p) = out.by_id.get_mut(prev as usize) {
                     p.data = TeData::None;
                 }
+                // `TileEntity.Remove` drops the earlier entity from both
+                // books (`TileEntity.cs:126`), freeing its `ByID` slot for
+                // the new record's `Add` below (`WorldFile.cs:3386-3390`).
+                out.by_position.remove(&(rec.x, rec.y));
+                out.free_slot(prev);
             }
             // The re-validation pass (`WorldFile.cs:3393-3414`).
+            let cell = (rec.x, rec.y);
             let (x, y) = (rec.x as i32, rec.y as i32);
             // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3396` →
             // `WorldGen.cs:9640-9647`): the one-tile border ring is outside
             // the loadable world, unlike `World::in_bounds`'s fluff 0.
             let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
-            if in_world && rec.kind.is_tile_valid(world, x, y) {
+            let keep = in_world && rec.kind.is_tile_valid(world, x, y);
+            if keep {
                 // The `.trwld` section is a character-file trust boundary like
                 // the `.wld` load, so the item holders get the same
                 // `FixAgainstExploit` pass `on_world_loaded` runs
                 // (`WorldFile.cs:1890-1902`).
                 fix_loaded_data(&mut rec.data);
-                out.by_position.insert((rec.x, rec.y), id);
             } else {
                 // Dropped: the id keeps its slot with the payload emptied —
                 // `remove_at`'s shape.
                 rec = cleared_slot(id);
             }
             out.by_id.push(rec);
+            // `TileEntity.Add` allocates an entry slot for every record; a
+            // dropped one is removed by the validation pass, so its slot
+            // joins the free list (reused by the next add).
+            out.alloc_slot(id);
+            if keep {
+                out.by_position.insert(cell, id);
+            } else {
+                out.free_slot(id);
+            }
         }
         // `TileEntitiesNextID = num` (`WorldFile.cs:3392`).
         out.next_id = count;
@@ -2532,14 +2584,16 @@ mod tests {
             })))
         );
         assert_eq!(loaded.next_id, 6);
-        // A re-save drops the tombstoned half (write_all's filter) and the
-        // load renumbers the survivors sequentially (C# `LoadTileEntities`).
+        // A re-save walks `ByID` in dictionary-slot order: id 5 reuses the
+        // freed slot of id 1, so it is written second (C# `SaveTileEntities`
+        // enumerates the dictionary entries) and the reload renumbers the
+        // survivors sequentially (C# `LoadTileEntities`).
         let mut again = Writer::new();
         loaded.write_all(&mut again);
         let resaved = again.into_inner();
         let mut r2 = Reader::new(&resaved);
         let reloaded = TileEntities::read_all(&mut r2, &w).expect("the records parse");
-        assert_eq!(reloaded.get_at(10, 10).map(|e| e.id), Some(4));
+        assert_eq!(reloaded.get_at(10, 10).map(|e| e.id), Some(1));
         assert_eq!(reloaded.next_id, 5);
     }
 

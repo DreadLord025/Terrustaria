@@ -126,7 +126,8 @@ impl Color {
 /// port has no draw-time shader chain. `customData` (`Dust.cs:50`) is carried
 /// only for the tag kinds the follower arms read: a `Color`
 /// ([`Dust::custom_color`]), an NPC slot ([`Dust::custom_npc`]), a follower
-/// point ([`Dust::custom_vec`]) and an int tag ([`Dust::custom_int`]).
+/// point ([`Dust::custom_vec`]), an int tag ([`Dust::custom_int`]) and a
+/// float tag ([`Dust::custom_float`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dust {
     /// The slot's own index, written once at pool init (`Main.cs:6686-6689`).
@@ -168,6 +169,11 @@ pub struct Dust {
     /// tag read by the 259/6/158/135 solid-contact damp (`Dust.cs:609-628`).
     /// Cleared on spawn (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_int: Option<i32>,
+    /// C# `Dust.customData` when it holds a `float` (`Dust.cs:50`) — the
+    /// type-75 CursedTorch light scale (`Dust.cs:940-943`) and the type-31
+    /// velocity sink (`Dust.cs:1347-1350`). Cleared on spawn (`Dust.cs:184`)
+    /// and copied by `CloneDust` (`:291`).
+    pub custom_float: Option<f32>,
     /// C# `Dust.customData` when it holds a `Player` (`Dust.cs:50`) — the
     /// type-228/229/279 follower that translates by `player.position -
     /// player.oldPosition` (`Dust.cs:908-912`). Cleared on spawn
@@ -770,6 +776,7 @@ impl DustPool {
                 d.custom_npc = None;
                 d.custom_vec = None;
                 d.custom_int = None;
+                d.custom_float = None;
                 d.custom_player = false;
                 d.no_light_emittance = false;
                 d.full_bright = false;
@@ -1007,6 +1014,7 @@ impl DustPool {
                 obj.custom_npc = rf.custom_npc;
                 obj.custom_vec = rf.custom_vec;
                 obj.custom_int = rf.custom_int;
+                obj.custom_float = rf.custom_float;
                 obj.custom_player = rf.custom_player;
                 // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.

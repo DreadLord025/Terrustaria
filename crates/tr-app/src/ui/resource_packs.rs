@@ -195,7 +195,7 @@ mod tests {
     }
 }
 // `UIResourcePackSelectionMenu` (`GameContent/UI/States/
-// UIResourcePackSelectionMenu.cs:17-591`) — the two-list resource-pack
+// UIResourcePackSelectionMenu.cs:17-595`) — the two-list resource-pack
 // screen: available packs on the left, enabled packs (with the priority
 // arrows) on the right, Back + Open Folder below. W4-d84 row 5;
 // `FrontScreen::ResourcePackSelection`.
@@ -206,17 +206,17 @@ mod tests {
 // after every toggle/offset, exactly as the C# rebuilds the element lists.
 //
 // Deviations (docs/ANALYSIS.md "The Workshop/ResourcePack screens"):
-// - `ApplyListChanges` (`:272-275`) feeds `AssetSourceController.
+// - `ApplyListChanges` (`:275-278`) feeds `AssetSourceController.
 //   UseResourcePacks` — the port has no content-source pipeline, so the
 //   Back tail stores the enabled-only list in `Settings.resource_packs`
-//   (`Main.SaveSettings`, `:480`) and saves; the asset reload is the
+//   (`Main.SaveSettings`, `:484`) and saves; the asset reload is the
 //   documented no-op.
-// - `Main.instance.ResetAllContentBasedRenderTargets()` (`:162/:204`) has
+// - `Main.instance.ResetAllContentBasedRenderTargets()` (`:163/:206`) has
 //   no port seam (no content render targets) — dropped with the same note.
-// - The hover `MouseText` (`DisplayMouseTextIfHovered`, `:528-535`) rides
+// - The hover `MouseText` (`DisplayMouseTextIfHovered`, `:532-539`) rides
 //   the port's `front_hint` notice channel (the world-select rejection's
 //   convention), not a cursor-following tooltip.
-// - The gamepad snap points (`:543-590`) are out of scope (§J.3).
+// - The gamepad snap points (`:547-594`) are out of scope (§J.3).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -244,13 +244,13 @@ pub(crate) struct PackSelectionState {
     /// The enabled list's `UIScrollbar.ViewPosition`.
     pub enabled_scroll: f32,
     /// `_uiStateToGoBackTo` (`:31`) — `None` is the null target (Back runs
-    /// `menuMode = 0`, `:486`); `Some` parks the exact screen (the hub).
+    /// `menuMode = 0`, `:490`); `Some` parks the exact screen (the hub).
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
-    /// The Back panel's `FadedMouseOut` latch (`:497-500`): false keeps the
+    /// The Back panel's `FadedMouseOut` latch (`:501-505`): false keeps the
     /// ctor 0.7 until the pointer first enters, then the panel settles at
     /// the C#-persistent 0.8.
     pub back_faded: bool,
-    /// The Open Folder panel's `FadedMouseOut` latch (`:497-500`).
+    /// The Open Folder panel's `FadedMouseOut` latch (`:501-505`).
     pub open_folder_faded: bool,
     /// Set on the parked copy `UIResourcePackInfoMenu.GoBackClick`
     /// (`:170-173`, `Main.MenuUI.SetState(this._resourceMenu)`) hands back.
@@ -289,51 +289,51 @@ impl PackSelectionState {
     }
 }
 
-/// Every static rect of the screen (`BuildPage`, `:287-420`). The two lists
+/// Every static rect of the screen (`BuildPage`, `:290-424`). The two lists
 /// keep their own scroll offsets; `available_w`/`enabled_w` carry the
 /// `(-25, 1)` widths (the scrollbars are always children here — the C#
-/// appends them unconditionally, `:379-386`/`:412-418`, no `Recalculate`
+/// appends them unconditionally, `:382-389`/`:416-422`, no `Recalculate`
 /// detach branch on this screen).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
-    /// The 80%-wide, 800-max/600-min root (`:290-297`).
+    /// The 80%-wide, 800-max/600-min root (`:293-299`).
     pub root: [f32; 4],
     /// The container panel, `Height (-110, 1)`, `PaddingLeft/Right 0`
-    /// (`:298-306`).
+    /// (`:301-309`).
     pub panel: [f32; 4],
-    /// The left column element — `Width (-20, 0.5)`, `Left 10` (`:318-325`).
+    /// The left column element — `Width (-20, 0.5)`, `Left 10` (`:321-327`).
     pub left_col: [f32; 4],
     /// The right column element — `Width (-20, 0.5)`, `Left -10`,
-    /// `HAlign 1` (`:326-334`).
+    /// `HAlign 1` (`:329-336`).
     pub right_col: [f32; 4],
     /// `_availablePacksList` — `Width (-25, 1)`, `HAlign 1` of the left
-    /// column (`:335-343`).
+    /// column (`:338-346`).
     pub available_list: [f32; 4],
     /// `_enabledPacksList` — `Width (-25, 1)`, `HAlign 0` of the right
-    /// column (`:344-353`).
+    /// column (`:347-356`).
     pub enabled_list: [f32; 4],
     /// The available list's scrollbar — `HAlign 0` of the left column
-    /// (`:379-386`).
+    /// (`:382-389`).
     pub available_bar: [f32; 4],
     /// The enabled list's scrollbar — `HAlign 1` of the right column
-    /// (`:412-418`).
+    /// (`:416-422`).
     pub enabled_bar: [f32; 4],
-    /// The two column titles (`:354-369`): the `UIText` element boxes —
+    /// The two column titles (`:357-372`): the `UIText` element boxes —
     /// `Top 10`, `Width (-25, 0.5)`, `Left 25` / `-25` with `HAlign 0`/`1`.
     /// The text itself is centred in its box (`UIText.cs:84/93/154`):
     /// `[P+25, 0.5W-25]` and `[P+0.5W, 0.5W-25]`. K9-2.
     pub available_title: [f32; 4],
     pub enabled_title: [f32; 4],
-    /// The `UI.ResourcePacks` header panel (`:370-378`): 1.0 large,
+    /// The `UI.ResourcePacks` header panel (`:373-381`): 1.0 large,
     /// `Top -44`, `SetPadding(13)`, bg `TITLE_BG`.
     pub header: [f32; 4],
-    /// The vertical separator (`:387-393`): `HAlign 0.5`, `VAlign 1`,
+    /// The vertical separator (`:390-397`): `HAlign 0.5`, `VAlign 1`,
     /// `Height (-12, 1)`, 1 px wide (`UIVerticalSeparator.cs:20`).
     pub separator: [f32; 4],
-    /// The Back panel (`:436-448`): `Width (-8, 0.5)`, `Height 50`,
+    /// The Back panel (`:440-452`): `Width (-8, 0.5)`, `Height 50`,
     /// `VAlign 1`, `HAlign 0`, `Top -45`.
     pub back: [f32; 4],
-    /// The Open Folder panel (`:449-461`): the Back twin, `HAlign 1`.
+    /// The Open Folder panel (`:453-465`): the Back twin, `HAlign 1`.
     pub open_folder: [f32; 4],
 }
 
@@ -355,7 +355,7 @@ pub(crate) fn fat_button_min(label_w: f32) -> (f32, f32) {
     )
 }
 
-/// The screen's layout (`BuildPage`, `:287-420`). `header_w` is the measured
+/// The screen's layout (`BuildPage`, `:290-424`). `header_w` is the measured
 /// `UI.ResourcePacks` Death-font width. Without label measurements the fat
 /// buttons carry `SetText`'s bare padding minimums, which never bind (the
 /// root's 600 px floor keeps `0.5 * 600 - 8 = 292` above any label).
@@ -374,7 +374,7 @@ fn layout_with_button_labels(
     back_label_w: f32,
     open_folder_label_w: f32,
 ) -> Layout {
-    // `:290-297` — Width (0, 0.8), MaxWidth 800, MinWidth 600, Top 240,
+    // `:293-299` — Width (0, 0.8), MaxWidth 800, MinWidth 600, Top 240,
     // Height (-240, 1), HAlign 0.5.
     let root = uistate::resolve(
         [0.0, 0.0, screen.x, screen.y],
@@ -389,7 +389,7 @@ fn layout_with_button_labels(
         800.0,
         [0.0; 4],
     );
-    // `:298-306` — Width Fill, Height (-110, 1), PaddingLeft/Right 0 (the
+    // `:301-309` — Width Fill, Height (-110, 1), PaddingLeft/Right 0 (the
     // top/bottom keep UIPanel's 12).
     let panel = uistate::resolve(
         root,
@@ -405,7 +405,7 @@ fn layout_with_button_labels(
         [0.0; 4],
     );
     let panel_inner = uistate::inner(panel, [0.0, 12.0, 0.0, 12.0]);
-    // `:307-317` — the bottom block: Height (-(30+4+5), 1) = -39, VAlign 1,
+    // `:313-320` — the bottom block: Height (-(30+4+5), 1) = -39, VAlign 1,
     // padding 0.
     let block = uistate::resolve(
         panel_inner,
@@ -420,7 +420,7 @@ fn layout_with_button_labels(
         panel_inner[2],
         [0.0; 4],
     );
-    // `:318-325` — the left column: Width (-20, 0.5), Height (0, 1), Left 10.
+    // `:321-327` — the left column: Width (-20, 0.5), Height (0, 1), Left 10.
     let left_col = uistate::resolve(
         block,
         Style::px(10.0),
@@ -434,7 +434,7 @@ fn layout_with_button_labels(
         block[2],
         [0.0; 4],
     );
-    // `:326-334` — the right column: Width (-20, 0.5), Left -10, HAlign 1.
+    // `:329-336` — the right column: Width (-20, 0.5), Left -10, HAlign 1.
     let right_col = uistate::resolve(
         block,
         Style::px(-10.0),
@@ -448,7 +448,7 @@ fn layout_with_button_labels(
         block[2],
         [0.0; 4],
     );
-    // `:335-343` — the available list: Width (-25, 1), Height (0, 1),
+    // `:338-346` — the available list: Width (-25, 1), Height (0, 1),
     // HAlign 1 of the left column.
     let available_list = uistate::resolve(
         left_col,
@@ -463,7 +463,7 @@ fn layout_with_button_labels(
         left_col[2],
         [0.0; 4],
     );
-    // `:344-353` — the enabled list: Width (-25, 1), HAlign 0, Left 0.
+    // `:347-356` — the enabled list: Width (-25, 1), HAlign 0, Left 0.
     let enabled_list = uistate::resolve(
         right_col,
         Style::px(0.0),
@@ -477,7 +477,7 @@ fn layout_with_button_labels(
         right_col[2],
         [0.0; 4],
     );
-    // `:379-386` — the available scrollbar: Height (0, 1), HAlign 0, Left 0.
+    // `:382-389` — the available scrollbar: Height (0, 1), HAlign 0, Left 0.
     let available_bar = uistate::resolve(
         left_col,
         Style::px(0.0),
@@ -491,7 +491,7 @@ fn layout_with_button_labels(
         20.0,
         [0.0; 4],
     );
-    // `:412-418` — the enabled scrollbar: Height (0, 1), HAlign 1.
+    // `:416-422` — the enabled scrollbar: Height (0, 1), HAlign 1.
     let enabled_bar = uistate::resolve(
         right_col,
         Style::px(0.0),
@@ -505,7 +505,7 @@ fn layout_with_button_labels(
         20.0,
         [0.0; 4],
     );
-    // `:354-369` — the titles: Top 10, Width (-25, 0.5), Left 25 / -25
+    // `:357-372` — the titles: Top 10, Width (-25, 0.5), Left 25 / -25
     // (HAlign 0 / 1). The element box's left edge is the aligned position
     // (`UIElement.cs:319`), so HAlign 1 + Left -25 lands the enabled box at
     // the panel centre, not at the right edge. The text is then centred in
@@ -513,7 +513,7 @@ fn layout_with_button_labels(
     let title_w = panel_inner[2] * 0.5 - 25.0;
     let available_title = [panel_inner[0] + 25.0, panel_inner[1] + 10.0, title_w, 16.0];
     let enabled_title = [panel_inner[0] + panel_inner[2] * 0.5, panel_inner[1] + 10.0, title_w, 16.0];
-    // `:370-378` — the header: 1.0 large, HAlign 0.5, Top -44, padding 13.
+    // `:373-381` — the header: 1.0 large, HAlign 0.5, Top -44, padding 13.
     let header = uistate::resolve(
         root,
         Style::px(0.0),
@@ -527,7 +527,7 @@ fn layout_with_button_labels(
         root[2],
         [0.0; 4],
     );
-    // `:387-393` — the vertical separator: HAlign 0.5, VAlign 1,
+    // `:390-397` — the vertical separator: HAlign 0.5, VAlign 1,
     // Height (-12, 1), 1 px wide (OnePixel).
     let separator = uistate::resolve(
         panel_inner,
@@ -542,7 +542,7 @@ fn layout_with_button_labels(
         1.0,
         [0.0; 4],
     );
-    // `:436-448` — Back: Width (-8, 0.5), Height 50, VAlign 1, HAlign 0,
+    // `:440-452` — Back: Width (-8, 0.5), Height 50, VAlign 1, HAlign 0,
     // Top -45 (of the ROOT); `MinWidth`/`MinHeight` from `SetText`.
     let (back_min_w, back_min_h) = fat_button_min(back_label_w);
     let back = uistate::resolve(
@@ -558,7 +558,7 @@ fn layout_with_button_labels(
         root[2],
         [0.0; 4],
     );
-    // `:449-461` — Open Folder: the Back twin, HAlign 1.
+    // `:453-465` — Open Folder: the Back twin, HAlign 1.
     let (open_folder_min_w, open_folder_min_h) = fat_button_min(open_folder_label_w);
     let open_folder = uistate::resolve(
         root,
@@ -597,9 +597,9 @@ fn layout_with_button_labels(
 /// (`PopulatePackList`, `:68-119`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RowButtons {
-    /// The enable/disable toggle (`CreatePackToggleButton`, `:176-207`).
+    /// The enable/disable toggle (`CreatePackToggleButton`, `:177-209`).
     pub toggle: [f32; 4],
-    /// The info button (`CreatePackInfoButton`, `:242-261`).
+    /// The info button (`CreatePackInfoButton`, `:244-264`).
     pub info: [f32; 4],
     /// The order-up arrow (enabled rows only, `CreateOffsetButton(-1)`,
     /// `:106-110`): `Left 2/3`, `Width 1/6`.
@@ -624,7 +624,7 @@ pub(crate) fn content_buttons(c: [f32; 4], enabled_row: bool) -> RowButtons {
         }
     } else {
         // `:74-81` — the toggle keeps the ctor's Left 0.5 Width 0.5
-        // (`:180-181`); the info keeps Width 0.5 (`:245`), Left unset (0).
+        // (`:181-182`); the info keeps Width 0.5 (`:247`), Left unset (0).
         RowButtons {
             toggle: [c[0] + c[2] * 0.5, c[1], c[2] * 0.5, c[3]],
             info: [c[0], c[1], c[2] * 0.5, c[3]],
@@ -651,19 +651,19 @@ pub(crate) fn row_buttons(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Click {
     None,
-    /// `GoBackClick` (`:471-474`).
+    /// `GoBackClick` (`:475-478`).
     Back,
-    /// `OpenFoldersClick` (`:464-469`).
+    /// `OpenFoldersClick` (`:468-473`).
     OpenFolder,
     /// The toggle on available row `i` (`EnablePackUpdate`'s button, `:75`).
     Enable(usize),
     /// The toggle on enabled row `i` (`DisablePackUpdate`'s button, `:97`).
     Disable(usize),
-    /// The info button on row `i` of either list (`Click_Info`, `:263-270`).
+    /// The info button on row `i` of either list (`Click_Info`, `:266-273`).
     Info(usize),
-    /// The order-up arrow on enabled row `i` (`OffsetBackwardUpdate`, `:171`).
+    /// The order-up arrow on enabled row `i` (`OffsetBackwardUpdate`, `:172`).
     OrderUp(usize),
-    /// The order-down arrow on enabled row `i` (`OffsetFrontwardUpdate`, `:167`).
+    /// The order-down arrow on enabled row `i` (`OffsetFrontwardUpdate`, `:168`).
     OrderDown(usize),
 }
 
@@ -687,7 +687,7 @@ pub(crate) fn click_at(
     if crate::ui::in_rect(mouse, l.open_folder) {
         return Click::OpenFolder;
     }
-    // The available list: the viewport filter (UIList.cs:59's OverflowHidden)
+    // The available list: the viewport filter (UIList.cs:61's OverflowHidden)
     // then the row's two buttons.
     let avail_rect = [
         l.available_list[0],
@@ -732,7 +732,7 @@ pub(crate) fn click_at(
     Click::None
 }
 
-/// The hover notice key (`DisplayMouseTextIfHovered`, `:503-535`) — the
+/// The hover notice key (`DisplayMouseTextIfHovered`, `:507-539`) — the
 /// `OnUpdate` handlers' `MouseText` over the button under the pointer.
 pub(crate) fn hover_text_key(
     l: &Layout,
@@ -747,7 +747,7 @@ pub(crate) fn hover_text_key(
         Click::Enable(_) => Some("UI.EnableTexturePack"),
         Click::Disable(_) => Some("UI.DisableTexturePack"),
         Click::Info(_) => Some("UI.SeeTexturePackInfo"),
-        // `OffsetBackwardUpdate`/`OffsetFrontwardUpdate` (`:503-511`): the
+        // `OffsetBackwardUpdate`/`OffsetFrontwardUpdate` (`:507-515`): the
         // up arrow shows "Down" (move backwards), the down arrow "Up" —
         // the C# keys are swapped relative to the visual direction.
         Click::OrderUp(_) => Some("UI.OffsetTexturePackPriorityDown"),
@@ -756,7 +756,7 @@ pub(crate) fn hover_text_key(
     }
 }
 
-/// The two column titles (`UpdateTitles`, `:422-432`):
+/// The two column titles (`UpdateTitles`, `:426-436`):
 /// `UI.AvailableResourcePacksTitle`/`UI.EnabledResourcePacksTitle` with the
 /// `{Amount}` substitution.
 pub(crate) fn titles(available: usize, enabled: usize) -> (String, String) {
@@ -807,7 +807,7 @@ pub(crate) fn clamp_scrolls(state: &mut PackSelectionState, l: &Layout) {
 // --- Utils.OpenFolder -------------------------------------------------------
 
 /// The OS shell-open invocation for `path` — the `Process.Start(folderPath)`
-/// branch of `Utils.OpenFolder` (`Utils.cs:1160-1179`): Windows opens the
+/// branch of `Utils.OpenFolder` (`Utils.cs:1187-1206`): Windows opens the
 /// folder with Explorer's shell association, macOS with `open`, Linux with
 /// `xdg-open` (the C# uses the custom `open-folder` helper there; the port's
 /// fallback chain keeps the same "open it in the file manager" behaviour).
@@ -895,6 +895,26 @@ pub(crate) fn open_resource_packs_folder() -> std::io::Result<()> {
     open_folder(&dir)
 }
 
+/// `FancyErrorPrinter.ShowDirectoryCreationFailError`
+/// (`Terraria/UI/FancyErrorPrinter.cs:80-112`): the C# boxes only the
+/// UnauthorizedAccess/FileNotFound/DirectoryNotFound exceptions and the
+/// first line names the folder with `/` rewritten to `\`. Rust's
+/// `create_dir_all` reports those as `PermissionDenied`/`NotFound`; the port
+/// surfaces the line through the `front_hint` notice channel instead of a
+/// modal box. `None` when the error is not a creation failure the C# would
+/// box (or the folder exists — the shell launch failed instead).
+pub(crate) fn directory_creation_fail_message(
+    err: &std::io::Error,
+    folder: &std::path::Path,
+) -> Option<String> {
+    use std::io::ErrorKind;
+    if !matches!(err.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound) || folder.is_dir() {
+        return None;
+    }
+    let shown = folder.display().to_string().replace('/', "\\");
+    Some(format!("Failed to create the folder: \"{shown}\"!"))
+}
+
 // --- The draw (UIResourcePackSelectionMenu.Draw -> the element tree) --------
 
 /// `FontAssets.DeathText.MeasureString(text).X` at scale 1 when the retail
@@ -938,7 +958,7 @@ fn scrollbar_handle_alpha(
     }
 }
 
-/// `Draw` (`:537-541` → `base.Draw`): the panel, the two lists of
+/// `Draw` (`:541-545` → `base.Draw`): the panel, the two lists of
 /// `UIResourcePack` cards, the titles, the header, the separator and the two
 /// fat buttons. `mouse` drives the hover colours + the card hover. Returns
 /// the per-button MouseText key over the pointer (`DisplayMouseTextIfHovered`
@@ -980,7 +1000,7 @@ pub(crate) fn draw(
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
 
-    // The vertical separator (`:387-393`): (89,116,213)*0.9, 1 px wide —
+    // The vertical separator (`:390-397`): (89,116,213)*0.9, 1 px wide —
     // the OnePixel sheet's solid quad (UIVerticalSeparator.cs:19-27), the
     // white-uv convention the achievements/bestiary bars use. `DrawSelf`
     // draws `dimensions.ToRectangle()` (`UIVerticalSeparator.cs:26-27`), so
@@ -1016,7 +1036,7 @@ pub(crate) fn draw(
         scroll_drag && scroll_drag_enabled,
     );
 
-    // The titles (`:354-369`, `UpdateTitles`): UIText scale 1, both centred
+    // The titles (`:357-372`, `UpdateTitles`): UIText scale 1, both centred
     // in their half-column boxes (the ctor TextOriginX 0.5, `UIText.cs:84`).
     let (avail_title, en_title) = titles(available.len(), enabled.len());
     let avail_w = text::hud_text_width(r, lookups, &avail_title, 1.0);
@@ -1038,7 +1058,7 @@ pub(crate) fn draw(
         &en_title,
     );
 
-    // The header (`:370-378`): 1.0 large, padding 13, TITLE_BG.
+    // The header (`:373-381`): 1.0 large, padding 13, TITLE_BG.
     uistate::draw_text_panel(
         r, lookups, l.header,
         &uistate::TextPanelStyle {
@@ -1051,9 +1071,9 @@ pub(crate) fn draw(
         &header_text, header_w, false,
     );
 
-    // The two fat buttons (`AddBackAndFolderButtons`, `:434-462`): 0.7
+    // The two fat buttons (`AddBackAndFolderButtons`, `:438-466`): 0.7
     // large, FadedMouseOver/Out. The C# panels start at the ctor 0.7 and
-    // settle at 0.8 after the first mouse-out (`:497-500`), so each keeps
+    // settle at 0.8 after the first mouse-out (`:501-505`), so each keeps
     // its own latch.
     draw_fat_button(r, lookups, l.back, "UI.Back", &mut state.back_faded, mouse);
     draw_fat_button(
@@ -1065,7 +1085,7 @@ pub(crate) fn draw(
         mouse,
     );
 
-    // The six `OnUpdate` hooks' `DisplayMouseTextIfHovered` (`:503-535`):
+    // The six `OnUpdate` hooks' `DisplayMouseTextIfHovered` (`:532-539`):
     // the same hit table as the click, so the hint matches what a press
     // would do.
     hover_text_key(
@@ -1132,13 +1152,13 @@ fn draw_list(
     };
     let content_h = kit::pack_content_height(view.len());
     let row_rect = [list[0], list[1] - scroll, list[2], list[3]];
-    // `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
+    // `UIList`'s `OverflowHidden` scissor (`UIList.cs:56-63`,
     // `UIElement.cs:222-237`): the rows clip at the list's outer rect, so a
     // straddling card cannot paint over the column title above it. K9-3.
     r.push_clip(list);
     for (row, &store) in view.iter().enumerate() {
         let card = kit::pack_card(row_rect, row, divider_h);
-        // The viewport filter (UIList.cs:59's OverflowHidden).
+        // The viewport filter (UIList.cs:61's OverflowHidden).
         if card.card[1] + card.card[3] <= list[1] || card.card[1] >= list[1] + list[3] {
             continue;
         }
@@ -1155,7 +1175,7 @@ fn draw_list(
         );
     }
     r.pop_clip();
-    // The scrollbar (always a child on this screen, `:379-386`/`:412-418`;
+    // The scrollbar (always a child on this screen, `:382-389`/`:416-422`;
     // AutoHide is false — the ctor never sets it, `UIScrollbar.cs:29`).
     // Both bars are `new UIScrollbar { ... }` with no theme argument
     // (`:382-387`, `:416-420`), so the ctor default **Blue** theme applies —
@@ -1269,9 +1289,9 @@ fn draw_pack_card(
     }
     // The button strip — the content panel's fractions over the card.
     let b = content_buttons(card.content, enabled_row);
-    // The toggle (`CreatePackToggleButton`, `:176-207`): LightGreen when
-    // enabled, PaleVioletRed when not, both at 0.7 (`:183`); the icon frame
-    // is row 1 of TexturePackButtons, col 0 enabled / col 1 disabled (`:188`).
+    // The toggle (`CreatePackToggleButton`, `:177-209`): LightGreen when
+    // enabled, PaleVioletRed when not, both at 0.7 (`:184`); the icon frame
+    // is row 1 of TexturePackButtons, col 0 enabled / col 1 disabled (`:189`).
     let toggle_color = if pack.is_enabled {
         color::tint(color::mul([144, 238, 144, 255], 0.7)) // Color.LightGreen
     } else {
@@ -1279,7 +1299,7 @@ fn draw_pack_card(
     };
     draw_group_button(r, lookups, b.toggle, toggle_color, in_list(b.toggle));
     draw_button_frame(r, lookups, b.toggle, if pack.is_enabled { 0 } else { 1 }, 1);
-    // The info button (`CreatePackInfoButton`, `:242-261`): the
+    // The info button (`CreatePackInfoButton`, `:244-264`): the
     // UIResourcePackInfoButton's PanelGrayscale at Lerp(Black, _color, 0.8)*0.5
     // (`UIResourcePackInfoButton.cs:43`). `_color` is the `UITextPanel`
     // `TextColor`, which this screen never assigns, so it stays White
@@ -1323,10 +1343,10 @@ fn draw_pack_card(
         let iy = b.info[1] + (b.info[3] - info.height as f32) * 0.5;
         crate::ui::push_whole(r, lookups, &info, [ix, iy, info.width as f32, info.height as f32], [1.0; 4]);
     }
-    // The offset arrows (enabled rows only, `CreateOffsetButton`, `:123-174`):
+    // The offset arrows (enabled rows only, `CreateOffsetButton`, `:123-175`):
     // LightCyan at 0.7 both states (`:132-133`), the TexturePackButtons row-0
     // frames; the dead-end gate (`:131`) greys nothing — the click just plays
-    // 12 without moving (`:148-154`), so the draw is identical.
+    // 12 without moving (`:149-155`), so the draw is identical.
     if let (Some(up), Some(down)) = (b.order_up, b.order_down) {
         let cyan = color::tint(color::mul([224, 255, 255, 255], 0.7)); // Color.LightCyan
         let _ = (row, count); // the gate is click-side (`:131`), not draw-side
@@ -1357,7 +1377,7 @@ fn draw_group_button(
     }
 }
 
-/// The `UIImageFramed` icon centred in the button (`:137-142`/`:188-193`):
+/// The `UIImageFramed` icon centred in the button (`:137-142`/`:189-194`):
 /// `asset.Frame(2, 2, col, row)` — the 2x2 TexturePackButtons sheet's quarter.
 fn draw_button_frame(
     r: &mut SpriteRenderer,
@@ -1408,7 +1428,7 @@ mod selection_menu_tests {
         s
     }
 
-    /// `BuildPage` (`:290-297`): the root is 80% wide, 800 max / 600 min,
+    /// `BuildPage` (`:293-299`): the root is 80% wide, 800 max / 600 min,
     /// Top 240, centred.
     #[test]
     fn the_root_follows_the_buildpage_dimensions() {
@@ -1448,7 +1468,7 @@ mod selection_menu_tests {
     }
 
     /// The offset arrows swap with the clamped neighbour
-    /// (`OffsetResourcePackPriority`, `:226-240`).
+    /// (`OffsetResourcePackPriority`, `:228-242`).
     #[test]
     fn the_offset_arrows_swap_the_clamped_neighbour() {
         let mut s = state();
@@ -1498,7 +1518,7 @@ mod selection_menu_tests {
         assert_eq!(click_at(&l, &avail, &en, 0.0, 0.0, 4.0, centre(eb.order_down.unwrap())), Click::OrderDown(0));
     }
 
-    /// The hover keys (`:503-535`) — the offset arrows' swapped wording.
+    /// The hover keys (`:507-539`) — the offset arrows' swapped wording.
     #[test]
     fn the_hover_keys_match_the_onupdate_handlers() {
         let l = layout(Vec2::new(1600.0, 900.0), 200.0);
@@ -1516,7 +1536,7 @@ mod selection_menu_tests {
         );
     }
 
-    /// `Utils.OpenFolder` (`Utils.cs:1160-1179`): the platform launcher gets
+    /// `Utils.OpenFolder` (`Utils.cs:1187-1206`): the platform launcher gets
     /// the folder path as its single argument (Windows: `explorer.exe`).
     #[test]
     fn the_open_folder_command_is_the_os_shell() {
@@ -1531,7 +1551,7 @@ mod selection_menu_tests {
         assert_eq!(program, std::ffi::OsString::from("xdg-open"));
     }
 
-    /// `UpdateTitles` (`:422-432`): the {Amount} substitution.
+    /// `UpdateTitles` (`:426-436`): the {Amount} substitution.
     #[test]
     fn the_titles_carry_the_amounts() {
         crate::lang::init(tr_core::localization::GameCulture::English);
@@ -1540,7 +1560,7 @@ mod selection_menu_tests {
         assert_eq!(e, "Enabled Packs (2)");
     }
 
-    /// K9-2: the title `UIText` boxes (`:354-369`) are the half-column boxes
+    /// K9-2: the title `UIText` boxes (`:357-372`) are the half-column boxes
     /// `[P+25, 0.5W-25]` and `[P+0.5W, 0.5W-25]` (the enabled `HAlign 1 +
     /// Left -25` resolves to the centre, not the right edge), and
     /// `TextOriginX = 0.5` centres the text in them (`UIText.cs:84/93/154`).
@@ -1614,6 +1634,25 @@ mod selection_menu_tests {
             try_create_directory(&file).is_err(),
             "a file path cannot be created as a directory"
         );
+    }
+
+    /// c23032: `FancyErrorPrinter.ShowDirectoryCreationFailError`
+    /// (`FancyErrorPrinter.cs:80-112`): only the permission/not-found
+    /// exceptions pop the box, naming the folder with `\` separators.
+    #[test]
+    fn the_directory_creation_failure_names_the_folder_like_fancy_error_printer() {
+        let missing = std::path::Path::new(r"C:\Users\test\Terrustaria\ResourcePacks");
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert_eq!(
+            directory_creation_fail_message(&denied, missing).as_deref(),
+            Some(r#"Failed to create the folder: "C:\Users\test\Terrustaria\ResourcePacks"!"#)
+        );
+        let other = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "exists");
+        assert_eq!(directory_creation_fail_message(&other, missing), None);
+        // The manifest dir exists: a later shell-launch error is not a
+        // folder-creation failure.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(directory_creation_fail_message(&denied, dir), None);
     }
 
     /// c2566: `UIScrollbar.DrawSelf` (`UIScrollbar.cs:114-123`) recomputes

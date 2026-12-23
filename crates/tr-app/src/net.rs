@@ -4492,8 +4492,10 @@ pub struct NpcBuffRemovalRequest {
 /// relays to the others (`MessageBuffer.cs:4516-4522`); the damage lands on
 /// `realLife` when set, the immortal gate skips the subtraction, and a
 /// life ≤ 0 is floored to 1 + a 9999 `StrikeNPCNoInteraction`
-/// (`NPC.cs:91864-91888`). Host-sent only (the electric-eel pulse,
-/// `NPC.cs:91853-91860`), so it is `S2c`-only like `97`/`98`.
+/// (`NPC.cs:93126-93150`). Vanilla send sites are host-side only (the
+/// electric-eel pulse, `NPC.cs:93115`/`:93119-93122`), but the reader consumes
+/// the body in every netMode (`MessageBuffer.cs:4514-4523`), so the codec
+/// carries both directions (a client-sent 153 is applied + relayed by the host).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NpcDebuffDamage {
     pub npc: u8,
@@ -4984,7 +4986,7 @@ pub enum C2s {
     PlayerDeathV2(PlayerDeathV2),
     /// `120 Emoji` — this client sent an emote (`MakeLocalPlayerEmote`'s
     /// `netMode != 0` arm, `EmoteBubble.cs:289`); the host validates + bubbles
-    /// it (`MessageBuffer.cs:3905-3919`; W4-g50).
+    /// it (`MessageBuffer.cs:4008-4022`; W4-g50).
     Emoji(Emoji),
     /// `85 QuickStackChests` — this client's quick-stack ask
     /// (`QuickStacking.SendQuickStackToNearbyChests`, `QuickStacking.cs:287-297`);
@@ -13995,7 +13997,7 @@ mod tests {
             other => panic!("expected 65, got {:?}", other.msg_id()),
         }
         // Kind 2 (player-to-player, `Player.cs:42766`) → bit1 only; the
-        // host broadcast (`MessageBuffer.cs:3008`) with a portal color.
+        // host broadcast (`MessageBuffer.cs:3090`) with a portal color.
         let p2p = TeleportEntity {
             entity: 1,
             x: 100.0,
@@ -14019,7 +14021,7 @@ mod tests {
             other => panic!("expected 65, got {:?}", other.msg_id()),
         }
         // Kind 1 (NPC teleport, `NPC.cs:82036`) → bit0; kind 3 (the client
-        // ack, `MessageBuffer.cs:2993`) → bits 0+1.
+        // ack, `MessageBuffer.cs:3111-3114`) → bits 0+1.
         for (kind, flags) in [(1u8, 0b0001u8), (3, 0b0011)] {
             let t = TeleportEntity {
                 entity: 7,
@@ -14124,7 +14126,7 @@ mod tests {
             C2s::UniqueTownNpcInfo(d) => assert_eq!(d, req),
             other => panic!("expected 56, got {:?}", other.msg_id()),
         }
-        // The host answer (`MessageBuffer.cs:2694-2710` reads string + int).
+        // The host answer (`MessageBuffer.cs:2694-2712` reads string + int).
         let ans = UniqueTownNpcInfo {
             npc: 17,
             info: Some(("Andrew".into(), 1)),
@@ -14144,7 +14146,7 @@ mod tests {
         // Truncated before the variation int must not decode.
         assert!(S2c::decode(56, &mut NetReader::new(&body[..12])).is_none());
         // The bare-slot request must not decode on the S2c side (the client
-        // arm always reads the string + int, `MessageBuffer.cs:2694-2710`).
+        // arm always reads the string + int, `MessageBuffer.cs:2694-2712`).
         assert!(S2c::decode(56, &mut NetReader::new(&[17, 0])).is_none());
     }
 
@@ -14256,7 +14258,7 @@ mod tests {
         // (animationType), (ushort)number2 (tileType), (short)number3 (x),
         // (short)number4 (y) — `SendTemporaryAnimation`'s argument order
         // (`:2594`); the reader feeds Animation.NewTemporaryAnimation
-        // (`MessageBuffer.cs:3269-3275`). Server→client, one addressee.
+        // (`MessageBuffer.cs:3269-3277`). Server→client, one addressee.
         let a = TemporaryAnimation {
             animation_type: 3,
             tile_type: 593, // the campfire toggle (`Wiring.cs:1704`)
@@ -14447,7 +14449,7 @@ mod tests {
 
     #[test]
     fn w4_g49_instrument_sound_round_trips_both_directions() {
-        // `NetMessage.cs:1059-1062`: (byte)number + raw float number2 (no
+        // `NetMessage.cs:1069-1072`: (byte)number + raw float number2 (no
         // cast — the pitch rides as a full float, `Player.cs:46544`'s num6).
         let b = InstrumentSound {
             player_id: 4,
@@ -14486,7 +14488,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_d94_tower_shields_round_trips() {
-        // `NetMessage.cs:1371-1376`: four ushorts in the written order —
+        // `NetMessage.cs:1401-1406`: four ushorts in the written order —
         // Solar, Vortex, Nebula, Stardust (`NPC.ShieldStrengthTower*`).
         let t = TowerShields {
             solar: 100,
@@ -14623,7 +14625,7 @@ mod tests {
     /// from W4-f21 batch 3 (`w4_f21_liquid_update_round_trips_both_directions`).
     #[test]
     fn w4_g49_liquid_update_round_trips_both_directions() {
-        // `NetMessage.cs:987-995`: (short)x + (short)y + tile.liquid byte +
+        // `NetMessage.cs:996-1004`: (short)x + (short)y + tile.liquid byte +
         // tile.liquidType() byte (`Tile.cs:235-238`: (bTileHeader & 0x60)
         // >> 5 — 0 water / 1 lava / 2 honey / 3 shimmer).
         let b = LiquidUpdate {
@@ -14652,7 +14654,7 @@ mod tests {
             S2c::LiquidUpdate(d) => assert_eq!(d, b),
             other => panic!("expected 48, got {:?}", other.msg_id()),
         }
-        // The drained-tile shape (`MessageBuffer.cs:2439-2442` re-pushes it).
+        // The drained-tile shape (`MessageBuffer.cs:2514-2516` re-pushes it).
         let drained = LiquidUpdate {
             x: 5,
             y: 6,
@@ -14667,7 +14669,7 @@ mod tests {
 
     #[test]
     fn w4_d97_player_death_v2_byte_pin() {
-        // `NetMessage.cs:1447-1453`: (byte)number, the reason block,
+        // `NetMessage.cs:1477-1483`: (byte)number, the reason block,
         // (short)damage, (byte)(direction + 1), the pvp-only BitsByte
         // (`SendPlayerDeath`, `:2610-2612`) — no cooldown sbyte tail.
         let d = PlayerDeathV2 {
@@ -14692,7 +14694,7 @@ mod tests {
             C2s::PlayerDeathV2(got) => assert_eq!(got, d),
             other => panic!("expected 118, got {:?}", other.msg_id()),
         }
-        // The host relay carries the same bytes (`MessageBuffer.cs:3901`).
+        // The host relay carries the same bytes (`MessageBuffer.cs:4004`).
         let s = S2c::PlayerDeathV2(d.clone()).encode();
         assert_eq!(s[2], 118);
         assert_eq!(&s[3..], &body);
@@ -14701,7 +14703,7 @@ mod tests {
             other => panic!("expected 118, got {:?}", other.msg_id()),
         }
         // The empty-reason PvE death: bare 0 flag byte, direction -1 rides
-        // as 0, pvp bit clear (`MessageBuffer.cs:3896-3897` reads both back).
+        // as 0, pvp bit clear (`MessageBuffer.cs:3999-4000` reads both back).
         let d2 = PlayerDeathV2 {
             player_id: 0,
             reason: PlayerDeathReason::default(),
@@ -14722,7 +14724,7 @@ mod tests {
 
     #[test]
     fn w4_d99_special_fx_round_trips() {
-        // `NetMessage.cs:1424-1431` (case 112), verbatim: (byte)number
+        // `NetMessage.cs:1454-1461` (case 112), verbatim: (byte)number
         // (effect), (int)number2 (x), (int)number3 (y), (byte)number4,
         // (short)number5, (byte)number6. Kind 1 = the shaken-tree send
         // (`WorldGen.cs:63412`: height 1, passStyle, shake flag 1); kind 2
@@ -14764,7 +14766,7 @@ mod tests {
 
     #[test]
     fn w4_d99_crystal_invasion_start_round_trips() {
-        // `NetMessage.cs:1432-1435` (case 113), verbatim: (short)number (x)
+        // `NetMessage.cs:1462-1465` (case 113), verbatim: (short)number (x)
         // + (short)number2 (y) — the SummonCrystal tile coords
         // (`DD2Event.cs:576`). Negative coords pin the sign.
         let c = CrystalInvasionStart { x: -120, y: 450 };
@@ -14783,7 +14785,7 @@ mod tests {
     #[test]
     fn w4_d99_crystal_invasion_wipe_is_bodyless() {
         // No `case 114` writer arm and the reader consumes nothing
-        // (`MessageBuffer.cs:3855-3860` DD2Event.WipeEntities; the send is
+        // (`MessageBuffer.cs:3957-3962` DD2Event.WipeEntities; the send is
         // `SendData(114)` with no args, `DD2Event.cs:636`): [len=3][114].
         let f = S2c::CrystalInvasionWipe.encode();
         assert_eq!(f, vec![3, 0, 114]);
@@ -14797,10 +14799,10 @@ mod tests {
 
     #[test]
     fn w4_d99_crystal_invasion_wait_round_trips() {
-        // `NetMessage.cs:1436-1438` (case 116), verbatim: the raw
+        // `NetMessage.cs:1466-1468` (case 116), verbatim: the raw
         // (int)number — `_timeLeftUntilSpawningBegins`
         // (`DD2Event.cs:949`); the client stores TimeLeftBetweenWaves
-        // (`MessageBuffer.cs:3864`).
+        // (`MessageBuffer.cs:3966`).
         let t = CrystalInvasionWait { time_left: 1800 };
         let f = S2c::CrystalInvasionWait(t).encode();
         assert_eq!(f[2], 116);
@@ -14813,9 +14815,9 @@ mod tests {
 
     #[test]
     fn w4_d99_remove_revenge_marker_round_trips() {
-        // `NetMessage.cs:1518-1520` (case 127), verbatim: the raw
+        // `NetMessage.cs:1548-1550` (case 127), verbatim: the raw
         // (int)number — the marker UniqueID (`CoinLossRevengeSystem.cs:451`);
-        // the client destroys it (`MessageBuffer.cs:4051-4054`). Matches
+        // the client destroys it (`MessageBuffer.cs:4152-4158`). Matches
         // the 126 marker body's leading unique_id field.
         let m = RemoveRevengeMarker { unique_id: 42 };
         let f = S2c::RemoveRevengeMarker(m).encode();
@@ -14828,9 +14830,9 @@ mod tests {
     }
     #[test]
     fn w4_d97_emoji_byte_pin() {
-        // `NetMessage.cs:1454-1457`: (byte)number, (byte)number2 — two raw
+        // `NetMessage.cs:1484-1487`: (byte)number, (byte)number2 — two raw
         // bytes, no flags. 150 is the last valid emote (`EmoteID.Count` 151,
-        // `UI/EmoteID.cs:317`; the gate is `MessageBuffer.cs:3913`'s host arm).
+        // `UI/EmoteID.cs:317`; the gate is `MessageBuffer.cs:4016`'s host arm).
         let e = Emoji {
             player_id: 2,
             emote_id: 150,
@@ -14843,14 +14845,19 @@ mod tests {
             C2s::Emoji(got) => assert_eq!(got, e),
             other => panic!("expected 120, got {:?}", other.msg_id()),
         }
-        // 120 is host-consumed only (`MessageBuffer.cs:3905-3918` has no
-        // relay): the client decoder must not accept it.
-        assert!(S2c::decode(120, &mut NetReader::new(&body)).is_none());
+        // The C# reader consumes both bytes in every netMode
+        // (`MessageBuffer.cs:4008-4022`) and only creates the bubble on the
+        // host (`Main.netMode == 2`), so an S2c frame decodes as a no-op.
+        match S2c::decode(120, &mut NetReader::new(&body)).expect("decode") {
+            S2c::Emoji(got) => assert_eq!(got, e),
+            other => panic!("expected 120, got {:?}", other.msg_id()),
+        }
+        assert!(S2c::decode(120, &mut NetReader::new(&[2])).is_none());
     }
 
     #[test]
     fn w4_d97_update_player_luck_factors_byte_pin() {
-        // `NetMessage.cs:1555-1567`: (byte)number, then ladyBugLuckTimeLeft
+        // `NetMessage.cs:1588-1600`: (byte)number, then ladyBugLuckTimeLeft
         // (int), torchLuck (float), luckPotion (byte), HasGardenGnomeNearby
         // (bool), brokenMirrorBadLuck (bool), equipmentBasedLuckBonus
         // (float), coinLuck (float), kiteLuckLevel (byte).
@@ -14882,7 +14889,7 @@ mod tests {
             other => panic!("expected 134, got {:?}", other.msg_id()),
         }
         // The host relay re-reads the fields off the player
-        // (`MessageBuffer.cs:4191` re-sends 134) — same body bytes.
+        // (`MessageBuffer.cs:4297` re-sends 134) — same body bytes.
         let s = S2c::UpdatePlayerLuckFactors(l).encode();
         assert_eq!(s[2], 134);
         assert_eq!(&s[3..], &body);
@@ -14894,12 +14901,12 @@ mod tests {
 
     /// W4-g49 F21-TAIL `52 LockAndUnlock` — byte-pin transplanted from
     /// W4-f21 batch 3 (`w4_f21_lock_and_unlock_round_trips`), extended with
-    /// the S2c direction the host relay (`MessageBuffer.cs:2541`) needs.
+    /// the S2c direction the host relay (`MessageBuffer.cs:2613-2644`) needs.
     #[test]
     fn w4_g49_lock_and_unlock_round_trips_both_directions() {
-        // `NetMessage.cs:1014-1018`: (byte)number2 + (short)number3 +
+        // `NetMessage.cs:1023-1027`: (byte)number2 + (short)number3 +
         // (short)number4 — the player id `number` is NOT on the wire (the
-        // host relay re-sends it as 0, `MessageBuffer.cs:2541`).
+        // host relay re-sends it as 0, `MessageBuffer.cs:2623`).
         for action in [1u8, 2, 3, 0, 255] {
             let b = LockAndUnlock {
                 action,
@@ -14933,7 +14940,7 @@ mod tests {
     }
 
     /// W4-g49 F21-TAIL `44 Unknown44` / `67 Unknown67` — the reader ignore
-    /// group (`MessageBuffer.cs:4483-4490`): no writer arm, no body, bare
+    /// group (`MessageBuffer.cs:4643-4650`): no writer arm, no body, bare
     /// frames accepted and dropped. Transplanted from W4-f21's
     /// `w4_f21_deprecated_ignore_group_26_44_67_83_are_bare_frames` (the
     /// 26/83 twins are g48/g50's, keep-one at union).
@@ -14948,9 +14955,13 @@ mod tests {
             assert_eq!(d.msg_id(), expect_id);
             assert_eq!(r.remaining(), 0);
         }
-        // No C2s variant — the ids have no writer arm (client send sites).
-        assert!(C2s::decode(44, &mut NetReader::new(&[])).is_none());
-        assert!(C2s::decode(67, &mut NetReader::new(&[])).is_none());
+        // The ids are in the shared C# reader ignore group
+        // (`MessageBuffer.cs:4643-4650`), so a bare C2s frame is accepted and
+        // dropped on the host too.
+        for (id, want) in [(44u8, 44u8), (67, 67)] {
+            let d = C2s::decode(id, &mut NetReader::new(&[])).expect("decode");
+            assert_eq!(d.msg_id(), want);
+        }
     }
 
 
@@ -14961,7 +14972,7 @@ mod tests {
 
     #[test]
     fn w4_d97_spectate_player_byte_pin() {
-        // `NetMessage.cs:1639-1642`: (byte)number, (short)number2.
+        // `NetMessage.cs:1675-1678`: (byte)number, (short)number2.
         let s = SpectatePlayer {
             player_id: 255,
             target: 6,
@@ -14975,7 +14986,7 @@ mod tests {
             C2s::SpectatePlayer(d) => assert_eq!(d, s),
             other => panic!("expected 150, got {:?}", other.msg_id()),
         }
-        // The stop target -1 (`MessageBuffer.cs:4377-4378` clears
+        // The stop target -1 (`MessageBuffer.cs:4483-4484` clears
         // `spectating` and relays) rides as the two's-complement short.
         let stop = SpectatePlayer {
             player_id: 3,
@@ -14992,12 +15003,12 @@ mod tests {
 
     #[test]
     fn w4_d99_lucy_popup_round_trips() {
-        // `NetMessage.cs:1595-1602` (case 141), verbatim: (byte)number
+        // `NetMessage.cs:1631-1638` (case 141), verbatim: (byte)number
         // (source), (byte)number2 (variation), number3/number4 (the
         // velocity floats) THEN number5/number6 (the position ints) —
         // deliberately different magnitudes so a swapped pair cannot
         // pass. Both directions (`LucyAxeMessage.cs:133` client send,
-        // `MessageBuffer.cs:4274` relay).
+        // `MessageBuffer.cs:4378-4380` relay).
         let l = LucyPopup {
             source: 2,
             variation: 7,
@@ -15030,7 +15041,7 @@ mod tests {
     #[test]
     fn w4_d99_crystal_invasion_skip_is_bodyless() {
         // No `case 143` writer arm and the reader consumes nothing
-        // (`MessageBuffer.cs:4298-4303` AttemptToSkipWaitTime on the host;
+        // (`MessageBuffer.cs:4404-4409` AttemptToSkipWaitTime on the host;
         // the send is `SendData(143)` with no args, `DD2Event.cs:1790`):
         // [len=3][143].
         let f = C2s::CrystalInvasionSkip.encode();
@@ -15047,12 +15058,12 @@ mod tests {
 
     #[test]
     fn s1_i_1b_fish_out_npc_round_trips() {
-        // `NetMessage.cs:1528-1532`: (ushort)x, (ushort)y, (short)type —
+        // `NetMessage.cs:1558-1562`: (ushort)x, (ushort)y, (short)type —
         // TILE coordinates (the sender divides by 16, `Player.cs:52425`).
         let f = FishOutNpc {
             tile_x: 260,
             tile_y: 340,
-            npc_type: 682, // the Red Slime unlock type (`MessageBuffer.cs:4095`)
+            npc_type: 682, // the Red Slime unlock type (`MessageBuffer.cs:4198-4222`)
         };
         let c = C2s::FishOutNpc(f).encode();
         assert_eq!(c[2], 130);
@@ -15065,7 +15076,7 @@ mod tests {
             C2s::FishOutNpc(d) => assert_eq!(d, f),
             other => panic!("expected 130, got {:?}", other.msg_id()),
         }
-        // Host-only read arm (`MessageBuffer.cs:4088` netMode == 2 gate):
+        // Host-only read arm (`MessageBuffer.cs:4191` netMode == 2 gate):
         // the S2c side has no 130 body.
         assert!(S2c::decode(130, &mut NetReader::new(&body)).is_none());
         // Truncated (5 of 6 bytes) must not decode.
@@ -15074,7 +15085,7 @@ mod tests {
 
     #[test]
     fn s1_i_1b_tamper_with_npc_round_trips() {
-        // `NetMessage.cs:1533-1541`: (ushort)npc, (byte)kind; kind 1 appends
+        // `NetMessage.cs:1563-1574`: (ushort)npc, (byte)kind; kind 1 appends
         // (int)time + (short)fromWho. The one send site is the 485
         // statue-break 582 spawn's GetImmuneTime(-1, 20)
         // (`WorldGen.cs:48373-48376`).
@@ -15095,7 +15106,7 @@ mod tests {
             S2c::TamperWithNpc(d) => assert_eq!(d, t),
             other => panic!("expected 131, got {:?}", other.msg_id()),
         }
-        // A non-1 kind writes NO tail (`NetMessage.cs:1536` gate).
+        // A non-1 kind writes NO tail (`NetMessage.cs:1568` gate).
         let bare = TamperWithNpc {
             npc: 3,
             kind: 0,
@@ -15114,9 +15125,9 @@ mod tests {
 
     #[test]
     fn s1_i_1b_cavern_monster_types_round_trips() {
-        // `NetMessage.cs:1572-1582`: the 2×3 grid row-major, six (ushort)s
+        // `NetMessage.cs:1605-1615`: the 2×3 grid row-major, six (ushort)s
         // (`NPC.cavernMonsterType`, `NPC.cs:6585`/`:95268`); the reader
-        // loops i<2 then j<3 (`MessageBuffer.cs:4210-4216`).
+        // loops i<2 then j<3 (`MessageBuffer.cs:4316-4322`).
         let c = CavernMonsterTypes {
             types: [[494, 496, 498], [495, 497, 506]],
         };
@@ -15138,8 +15149,8 @@ mod tests {
 
     #[test]
     fn s1_i_1b_npc_buff_removal_request_round_trips() {
-        // `NetMessage.cs:1583-1586`: (short)npc + (ushort)buff type; the
-        // host gates the slot to 0..maxNPCs (`MessageBuffer.cs:4224`).
+        // `NetMessage.cs:1616-1619`: (short)npc + (ushort)buff type; the
+        // host gates the slot to 0..maxNPCs (`MessageBuffer.cs:4326`).
         let q = NpcBuffRemovalRequest {
             npc: 42,
             buff_type: 24, // Poisoned — a CanBeRemovedByNetMessage buff
@@ -15154,7 +15165,7 @@ mod tests {
             C2s::NpcBuffRemovalRequest(d) => assert_eq!(d, q),
             other => panic!("expected 137, got {:?}", other.msg_id()),
         }
-        // Host-only read arm (`MessageBuffer.cs:4220` netMode == 2 gate).
+        // Host-only read arm (`MessageBuffer.cs:4326` netMode == 2 gate).
         assert!(S2c::decode(137, &mut NetReader::new(&body)).is_none());
         assert!(C2s::decode(137, &mut NetReader::new(&body[..3])).is_none());
     }
@@ -15162,7 +15173,7 @@ mod tests {
     #[test]
     fn s1_i_1b_npc_debuff_damage_round_trips() {
         // `NetMessage.cs:1682-1685`: (byte)npc + (short)damage; both sides
-        // apply GetHurtByDebuff, the host relays (`MessageBuffer.cs:4410-4416`).
+        // apply GetHurtByDebuff, the host relays (`MessageBuffer.cs:4514-4523`).
         let d = NpcDebuffDamage { npc: 7, damage: 50 };
         let f = S2c::NpcDebuffDamage(d).encode();
         assert_eq!(f[2], 153);
@@ -15173,9 +15184,16 @@ mod tests {
             S2c::NpcDebuffDamage(x) => assert_eq!(x, d),
             other => panic!("expected 153, got {:?}", other.msg_id()),
         }
-        // Host-sent only (the electric-eel pulse, `NPC.cs:91853-91860`):
-        // no C2s body, like 97/98.
-        assert!(C2s::decode(153, &mut NetReader::new(&body)).is_none());
+        // The reader consumes the body in every netMode (`MessageBuffer.cs:
+        // 4514-4522`): a client-sent 153 decodes and the host applies + relays
+        // it (vanilla clients never send it — `NPC.cs:93115`).
+        let c = C2s::NpcDebuffDamage(d).encode();
+        assert_eq!(c, f);
+        match C2s::decode(c[2], &mut NetReader::new(&c[3..])).expect("decode") {
+            C2s::NpcDebuffDamage(x) => assert_eq!(x, d),
+            other => panic!("expected 153, got {:?}", other.msg_id()),
+        }
+        assert!(C2s::decode(153, &mut NetReader::new(&body[..2])).is_none());
         assert!(S2c::decode(153, &mut NetReader::new(&body[..2])).is_none());
     }
 
@@ -15194,7 +15212,7 @@ mod tests {
             C2s::UniqueTownNpcInfo(d) => assert_eq!(d, req),
             other => panic!("expected 56, got {:?}", other.msg_id()),
         }
-        // The host answer (`MessageBuffer.cs:2694-2710` reads string + int).
+        // The host answer (`MessageBuffer.cs:2694-2712` reads string + int).
         let ans = UniqueTownNpcInfo {
             npc: 17,
             info: Some(("Andrew".into(), 1)),
@@ -15214,15 +15232,15 @@ mod tests {
         // Truncated before the variation int must not decode.
         assert!(S2c::decode(56, &mut NetReader::new(&body[..12])).is_none());
         // The bare-slot request must not decode on the S2c side (the client
-        // arm always reads the string + int, `MessageBuffer.cs:2694-2710`).
+        // arm always reads the string + int, `MessageBuffer.cs:2694-2712`).
         assert!(S2c::decode(56, &mut NetReader::new(&[17, 0])).is_none());
     }
 
     #[test]
     fn s1_i_1b_npc_extra_value_round_trips() {
-        // `NetMessage.cs:1321-1326`: (short)npc, (int)value, float x, y —
+        // `NetMessage.cs:1351-1356`: (short)npc, (int)value, float x, y —
         // number3/number4 are floats (WorldItem.cs:1193 passes position.X/Y;
-        // the reader ReadSingles them, `MessageBuffer.cs:3446-3447`).
+        // the reader ReadSingles them, `MessageBuffer.cs:3535-3540`).
         let e = NpcExtraValue {
             npc: 5,
             value: 1250, // a delta on the C2s leg, the total on the S2c leg
@@ -15244,7 +15262,7 @@ mod tests {
             other => panic!("expected 92, got {:?}", other.msg_id()),
         }
         // The host's relay of the accumulated total
-        // (`MessageBuffer.cs:3458`).
+        // (`MessageBuffer.cs:3551`).
         let f = S2c::NpcExtraValue(e).encode();
         assert_eq!(f[2], 92);
         assert_eq!(&f[3..], &body);
@@ -19629,9 +19647,9 @@ mod tests {
 
     #[test]
     fn w4_f21_release_item_ownership_round_trips_both_directions() {
-        // `NetMessage.cs:948-951`: (short)number + (number2 != 0f) bool.
-        // `WorldItem.cs:256` sends force=true/false from the client;
-        // `:264`'s host notice carries the default false.
+        // `NetMessage.cs:956-959`: (short)number + (number2 != 0f) bool.
+        // `WorldItem.cs:265` sends force=true/false from the client;
+        // `:273`'s host notice carries the default false.
         for force in [false, true] {
             let b = ReleaseItemOwnership {
                 slot: 399,
@@ -19668,7 +19686,7 @@ mod tests {
 
     #[test]
     fn w4_f21_liquid_update_round_trips_both_directions() {
-        // `NetMessage.cs:987-995`: (short)x + (short)y + tile.liquid byte +
+        // `NetMessage.cs:996-1004`: (short)x + (short)y + tile.liquid byte +
         // tile.liquidType() byte (`Tile.cs:235-238`: (bTileHeader & 0x60)
         // >> 5 — 0 water / 1 lava / 2 honey / 3 shimmer).
         let b = LiquidUpdate {
@@ -19697,7 +19715,7 @@ mod tests {
             S2c::LiquidUpdate(d) => assert_eq!(d, b),
             other => panic!("expected 48, got {:?}", other.msg_id()),
         }
-        // The drained-tile shape (`MessageBuffer.cs:2439-2442` re-pushes it).
+        // The drained-tile shape (`MessageBuffer.cs:2514-2517` re-pushes it).
         let drained = LiquidUpdate {
             x: 5,
             y: 6,
@@ -20496,7 +20514,7 @@ mod tests {
     fn w4_f21_toggle_party_is_a_bodyless_client_ask() {
         // `111` has NO writer case — `SendData(111)` (BirthdayParty.cs:154)
         // writes only the frame header; the host reader reads nothing
-        // (`MessageBuffer.cs:3809-3814`).
+        // (`MessageBuffer.cs:3911-3916`).
         let f = C2s::ToggleParty.encode();
         assert_eq!(f[2], 111);
         assert_eq!(f.len(), 3);
@@ -20957,7 +20975,7 @@ mod tests {
             other => panic!("expected 152, got {:?}", other.msg_id()),
         }
         assert_eq!(r.remaining(), 0);
-        // The host's relay of the peer's use (`MessageBuffer.cs:4386-4407`).
+        // The host's relay of the peer's use (`MessageBuffer.cs:4492-4513`).
         let f = S2c::ItemUseSound { player_id: 5 }.encode();
         assert_eq!(f[2], 152);
         assert_eq!(&f[3..], &[5]);
@@ -21091,7 +21109,7 @@ mod tests {
         // `26 Unused26` (`MessageID.cs:62-63`), `44 Unknown44`
         // (`MessageID.cs:99-100`), `67 Unknown67` (`MessageID.cs:147`) and
         // `83 Unused83` (`MessageID.cs:179-180`) share the reader's ignore
-        // group with 15/25/93 (`MessageBuffer.cs:4483-4490`): no writer arm,
+        // group with 15/25/93 (`MessageBuffer.cs:4643-4650`): no writer arm,
         // no body, accepted and dropped.
         for (msg, expect_id) in [
             (S2c::Unused26, 26u8),
@@ -21327,8 +21345,12 @@ mod tests {
         // (ushort)number (npc slot), (short)number4 (color index), number2
         // (x), number3 (y), WriteVector2(nPC2.velocity) — the velocity is
         // the NPC's live one, deliberately different from the destination
-        // so a swapped pair cannot pass. Server→client only
-        // (`PortalHelper.cs:200-203`, host side).
+        // so a swapped pair cannot pass. Vanilla sends it only from the host
+        // (`PortalHelper.cs:200-203`). C#'s reader has no direction gate
+        // (`MessageBuffer.cs:3692-3704`), so a host would apply a
+        // client-sent 100 too; the port keeps 100 S2c-only and drops it on
+        // the C2s path — a documented port-only hardening (ANALYSIS.md,
+        // "TeleportNPCThroughPortal (100) is S2c-only").
         let p = NpcPortalTeleport {
             npc: 300,
             color_index: 5, // owner 2 * 2 + ai[1] 1 (`PortalHelper.cs:181`)
@@ -21351,6 +21373,8 @@ mod tests {
             S2c::NpcPortalTeleport(d) => assert_eq!(d, p),
             other => panic!("expected 100, got {:?}", other.msg_id()),
         }
+        // Port-only direction gate (see the header note): the host path
+        // rejects 100 instead of applying the C# reader's ungated teleport.
         assert!(C2s::decode(100, &mut NetReader::new(&body)).is_none());
     }
 

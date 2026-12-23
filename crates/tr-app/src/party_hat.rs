@@ -80,7 +80,7 @@ pub(crate) fn uses_party_hat(n: &Npc, party_is_up: bool) -> bool {
 pub(crate) fn party_hat_color(
     name: &str,
     who_am_i: i32,
-    moon_phase: u8,
+    moon_phase: i32,
     day_time: bool,
 ) -> PartyHatColor {
     if name.is_empty() {
@@ -93,7 +93,7 @@ pub(crate) fn party_hat_color(
     let first_unit = name.encode_utf16().next().unwrap_or(0) as i32;
     let unit_len = name.encode_utf16().count() as i32;
     let mut num = unit_len + first_unit;
-    let mut num2 = moon_phase as i32;
+    let mut num2 = moon_phase;
     if day_time {
         num2 -= 1;
     }
@@ -448,7 +448,7 @@ mod tests {
     fn w4_c39_the_hat_colour_hash_lands_in_one_to_five() {
         // A spread of names/slots/phases — every result is a real colour.
         for (name, slot, phase, day) in [
-            ("Andrew", 0, 0u8, true),
+            ("Andrew", 0, 0, true),
             ("Merchant", 1, 3, false),
             ("Zoologist", 2, 7, true),
             ("A", 255, 4, false),

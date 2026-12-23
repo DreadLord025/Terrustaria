@@ -4628,7 +4628,7 @@ mod tests_union_b {
         assert_eq!(dust.slots(), dust_b.slots());
     }
 
-    /// `NPC.cs:85527-85531` — the Pixie (75): 50 type-55 puffs, alpha
+    /// `NPC.cs:86647-86665` — the Pixie (75): 50 type-55 puffs, alpha
     /// 200, velocity×2 (dust-only; the twin pool pins the ×2 write).
     #[test]
     fn w4_g59_the_pixie_death_draws_fifty_type_fifty_fives() {
@@ -4655,7 +4655,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 55 && d.alpha == 200));
     }
 
-    /// `NPC.cs:89560-89563` / `:88537-88540` — the goblin scout (73)
+    /// `NPC.cs:90818-90821` / `:89685-89688` — the goblin scout (73)
     /// 50×5 and the skeleton pair (77/110) 20×26 ride the batch-3 shapes.
     #[test]
     fn w4_g59_the_goblin_scout_and_skeleton_pair_counts() {
@@ -4671,7 +4671,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:88768-88788` — the Mimic (85): the ai[3] selector picks
+    /// `NPC.cs:89921-89953` — the Mimic (85): the ai[3] selector picks
     /// the dust type (2→10, 3→37, else 7); 20 puffs, default args.
     #[test]
     fn w4_g59_the_mimic_death_reads_the_ai3_selector() {
@@ -4688,7 +4688,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:87616-87619` / `:87583-87586` / `:87512-87515` — the
+    /// `NPC.cs:88762-88765` / `:88729-88732` / `:88658-88661` — the
     /// digger trio (95/96/97) 10×5 at 2.5×dir, the seeker trio
     /// (98/99/100) + Corruptor (94) 50×18 at dir/-2 reading the live
     /// alpha/scale; the unicorn (86) 50×5 and the giant bat (93) 15×5
@@ -4730,7 +4730,7 @@ mod tests_union_b {
     }
 
 
-    /// `NPC.cs:87547-87550` — the Clinger (101): 50 type-18 puffs at
+    /// `NPC.cs:88693-88696` — the Clinger (101): 50 type-18 puffs at
     /// dir/-2 reading the live alpha/scale (the EoSouls arm).
     #[test]
     fn w4_g59_the_clinger_death_reads_alpha_and_scale() {
@@ -4750,7 +4750,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:85509-85513` — the Gastropod (122): 50 type-72 puffs,
+    /// `NPC.cs:86639-86644` — the Gastropod (122): 50 type-72 puffs,
     /// alpha 200, velocity×1.5 (dust-only; the twin pool pins the ×1.5).
     #[test]
     fn w4_g59_the_gastropod_death_draws_fifty_type_seventy_twos() {
@@ -4777,7 +4777,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 72 && d.alpha == 200));
     }
 
-    /// `NPC.cs:89085-89090` — the Possessed Armor (140): 20 type-54
+    /// `NPC.cs:90284-90290` — the Possessed Armor (140): 20 type-54
     /// puffs, alpha 50, scale 1.5, velocity×2 + noGravity (the death-only
     /// `life <= 0` gate, the wraith's shape).
     #[test]
@@ -4797,7 +4797,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:85554-85557` — the Green Jellyfish (103): 25 type-4 puffs
+    /// `NPC.cs:86686-86689` — the Green Jellyfish (103): 25 type-4 puffs
     /// at 2×dir/-2, alpha 0, tinted (70,225,140,100) — the shared arm's
     /// 103 color row (63/64 stay row-gated).
     #[test]
@@ -4822,7 +4822,7 @@ mod tests_union_b {
     // batches-8-10 precedent — `death_dust` matches on the type argument,
     // the shell only supplies the box/alpha/scale reads).
 
-    /// `NPC.cs:88537-88540` — Angry Bones (31) rides the big skeleton
+    /// `NPC.cs:89685-89688` — Angry Bones (31) rides the big skeleton
     /// arm's 20×26 census exactly (the d34 hand row; its gore path falls
     /// to the generic constant tail — zero argument draws).
     #[test]
@@ -4842,7 +4842,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 26));
     }
 
-    /// `NPC.cs:89132-89141` — the Cursed Skull (34): 15 × (15 + 26) pairs
+    /// `NPC.cs:90318-90350` — the Cursed Skull (34): 15 × (15 + 26) pairs
     /// at -velocity×0.2, the 15s noGravity/noLight alpha 100 scale 1.8,
     /// the 26s noLight scale 0.9, both velocity×1.3 — the twin pool pins
     /// the exact writes (dust-only, zero gore, zero argument draws).
@@ -4887,7 +4887,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:88232-88235` / `:89109-89112` — the Old Man (37) 50×5 at
+    /// `NPC.cs:89380-89383` / `:90312-90315` — the Old Man (37) 50×5 at
     /// 2.5×dir/-2.5 and the Bone Serpent head (39) 20×26 at 2.5×dir/-2.5;
     /// the 40/41 Hide-fold segments reach the feed as the head's cs_id 39
     /// (d34's fold) — the same burst, verified by driving 39 thrice.
@@ -4905,7 +4905,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:89752-89755` — the Man Eater (43) / Snatcher (56): 50
+    /// `NPC.cs:91002-91018` — the Man Eater (43) / Snatcher (56): 50
     /// type-40 puffs at dir/-2 reading the live alpha, scale 1.2 (the
     /// pool's ±0.2 jitter over 1.2); both ids draw the same census.
     #[test]
@@ -4930,7 +4930,7 @@ mod tests_union_b {
         assert_eq!(states[0], states[1], "43 and 56 share the census");
     }
 
-    /// `NPC.cs:86381-86384` / `:89786-89789` — the Corrupt Bunny (47)
+    /// `NPC.cs:87516-87519` / `:91046-91049` — the Corrupt Bunny (47)
     /// 10×5 at 2×dir/-2 (the piranha arm) and the Harpy (48) 50×5 (its
     /// own arm); both gore tails are constant types.
     #[test]
@@ -4951,7 +4951,7 @@ mod tests_union_b {
     // The witnesses drive the RAW C# ids over a stand-in corpse shell
     // (the batches-8-11 precedent).
 
-    /// `NPC.cs:86381-86384` / `:86617-86620` / `:89803-89806` — the
+    /// `NPC.cs:87516-87519` / `:87752-87755` / `:91063-91066` — the
     /// Corrupt Goldfish (57) 10×5 (the piranha arm), the Vulture (61)
     /// 50×5 and the Demon (62) 50×5 (the voodoo arm); all gore tails
     /// constant types.
@@ -4969,7 +4969,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:85554-85557` — the Blue Jellyfish (63): 25 type-4 puffs
+    /// `NPC.cs:86686-86689` — the Blue Jellyfish (63): 25 type-4 puffs
     /// at 2×dir/-2, alpha 0, tinted (50,120,255,100) — the shared arm's
     /// DEFAULT color row (64 stays row-gated; 103's tint wired batch 10).
     #[test]
@@ -4988,7 +4988,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:86514-86517` / `:89769-89772` — the Arapaima (157) 50×5
+    /// `NPC.cs:87649-87652` / `:91029-91032` — the Arapaima (157) 50×5
     /// at 2×dir/-2 and the Angry Trapper (175) 50×40 at dir/-2 reading
     /// the live alpha, scale 1.2 (the man-eater shape, its own arm).
     #[test]
@@ -5014,7 +5014,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:87462-87465` / `:85807-85810` — the beetle trio
+    /// `NPC.cs:88608-88611` / `:86940-86943` — the beetle trio
     /// (217/218/219) 50×18 at dir/-2 reading the live alpha/scale, and
     /// the Flying Snake (226) 15×5 (the bat arm); all gore tails
     /// constant types + `this.scale`.
@@ -5049,8 +5049,8 @@ mod tests_union_b {
 
     // ---- batch 13 (the d37 tail: the sea pair + the pirate).
 
-    /// `NPC.cs:88513-88516` — the Sea Snail (220) / Squid (221): 20
-    /// type-151 puffs at 2.5×dir/-2.5, scale 0.7 (the pool's ±0.2 jitter
+    /// `NPC.cs:89661-89664` — the Sea Snail (220) / Squid (221): 20
+    /// type-151 puffs at 2.5×dir/-2.5, scale 0.7 (the pool's ×[0.8,1.2] jitter
     /// over 0.7); both ids share the census.
     #[test]
     fn w4_g59_the_sea_snail_and_squid_share_one_census() {
@@ -5066,14 +5066,14 @@ mod tests_union_b {
             for d in &live {
                 assert_eq!(d.dust_type, 151);
                 assert_eq!(d.alpha, 0);
-                assert!(d.scale >= 0.5 - 1e-6 && d.scale <= 0.9 + 1e-6);
+                assert!(d.scale >= 0.7 * 0.8 - 1e-6 && d.scale <= 0.7 * 1.2 + 1e-6, "0.7 x [0.8,1.2]");
             }
             states.push(rng.peek());
         }
         assert_eq!(states[0], states[1]);
     }
 
-    /// `NPC.cs:88129-88143` — the Pirate (229): the plain death draws
+    /// `NPC.cs:89266-89300` — the Pirate (229): the plain death draws
     /// 50×5 at 2.5×dir/-2.5; the shimmer death (variation_index == 1,
     /// the ShimmerTownTransform[229] set member) draws 50×180 at the
     /// corpse's velocity, vel×2 + noGravity + scale = 1.4 — the twin
@@ -5115,7 +5115,7 @@ mod tests_union_b {
 
     // ---- batch 14 (the g8/d120/f42 row-gated activations, part 1).
 
-    /// `NPC.cs:86562-86565` — the Antlion (69): 50 type-250 sand puffs
+    /// `NPC.cs:87697-87700` — the Antlion (69): 50 type-250 sand puffs
     /// at 2×dir/-2 (the shared arm's num514=50 default; the 97/98 gore
     /// pair is constant types — the dust loop is the whole census).
     #[test]
@@ -5143,7 +5143,7 @@ mod tests_union_b {
         assert_eq!(rng, twin, "the antlion death spends exactly 50×6 draws");
     }
 
-    /// `NPC.cs:88163-88166` / `:88186-88189` — the Santa Claus (142) /
+    /// `NPC.cs:89311-89314` / `:89334-89337` — the Santa Claus (142) /
     /// Steampunker (178): 50 type-5 puffs at 2.5×dir/-2.5 (the town
     /// shape, d120's rows); both share the census exactly (the shimmer
     /// gore gates are field reads).
@@ -5164,7 +5164,7 @@ mod tests_union_b {
         assert_eq!(states[0], states[1], "142 and 178 share the census");
     }
 
-    /// `NPC.cs:85807-85810` — the Ice Bat (150) / Giant Flying Fox (152)
+    /// `NPC.cs:86940-86943` — the Ice Bat (150) / Giant Flying Fox (152)
     /// ride the bat arm: 15 type-5 puffs, census-equal to 49/51/226.
     #[test]
     fn w4_g59_the_ice_bat_and_flying_fox_ride_the_bat_arm() {
@@ -5183,7 +5183,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:87783-87786` — the Wall Creeper pair (164/165): 50
+    /// `NPC.cs:88929-88932` — the Wall Creeper pair (164/165): 50
     /// type-18 puffs at 2.5×dir/-2.5 (the spider shape; the 207/208×4
     /// gore tail is constant types — zero argument draws).
     #[test]
@@ -5205,7 +5205,7 @@ mod tests_union_b {
 
     // ---- batch 15 (the g8/d120 row-gated activations, part 2).
 
-    /// `NPC.cs:88272-88275` / `:88438-88441` — the Truffle (160) 50×26
+    /// `NPC.cs:89420-89423` / `:89586-89589` — the Truffle (160) 50×26
     /// (the mushroom spore) / Cyborg (209) 50×5, both at 2.5×dir/-2.5
     /// (the town shape, d120's rows); the shimmer gore ladders are
     /// field reads — zero argument draws.
@@ -5223,9 +5223,9 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:86419-86422` — the Herpling (174) / Floaty Gross (182):
+    /// `NPC.cs:87554-87557` — the Herpling (174) / Floaty Gross (182):
     /// 50 type-5 puffs reading the LIVE `this.alpha` (the shared
-    /// `:86409` arm); both ids share the census exactly.
+    /// `:87544` arm); both ids share the census exactly.
     #[test]
     fn w4_g59_the_herpling_and_floaty_gross_read_the_live_alpha() {
         let w = air();
@@ -5247,7 +5247,7 @@ mod tests_union_b {
         assert_eq!(states[0], states[1], "174 and 182 share the census");
     }
 
-    /// `NPC.cs:85733-85736` / `:88830-88836` — the Derpling (177) 15×5
+    /// `NPC.cs:86867-86870` / `:89992-89999` — the Derpling (177) 15×5
     /// and the Ice Elemental (169) 100×92 (scale = 1.5 post-write
     /// OVERRIDES the jitter, vel×2 + noGravity; dust-only).
     #[test]
@@ -5274,7 +5274,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:86797-86800` / `:88971-88976` / `:87152-87163` — the
+    /// `NPC.cs:87932-87935` / `:90153-90159` / `:88287-88293` — the
     /// Lost Girl (195) / Nymph (196) 75×5 pair, the Vampire Bat (158)
     /// riding the 82 wraith census, and the Crimson Axe (179) riding
     /// the 83 cursed dust census (20×6 draws; the gore argument pairs
@@ -5328,7 +5328,7 @@ mod tests_union_b {
 
     // ---- batch 16 (the 15-base-fold head-wiring check).
 
-    /// `NPC.cs:87870-87891` — the Bound Goblin (105) rides the
+    /// `NPC.cs:89016-89047` — the Bound Goblin (105) rides the
     /// 106/107/108 arm: 50 type-5 puffs at 2.5×dir/-2.5; the raw id
     /// 105 and the folded feed id 107 (the port's `entry_for_npc`
     /// fold) share the census exactly.
@@ -5336,10 +5336,11 @@ mod tests_union_b {
     fn w4_g59_the_bound_goblin_rides_the_tinkerer_arm() {
         let w = air();
         let n = corpse(NpcKind::BoundGoblin);
-        // NOTE: `NpcKind::BoundGoblin.cs_id()` is still unrowed in
-        // npc/data.rs (returns u16::MAX; the C# NPCID is 105). The
-        // death arm only reads size/alpha, so the census below is the
-        // witness; the SetDefaults cs_id row is the data owner's.
+        assert_eq!(n.kind.cs_id(), 105, "the Bound Goblin's vanilla type");
+        // `NpcKind::BoundGoblin.cs_id()` is rowed in npc/data.rs (105; the
+        // C# `NPCID.BoundGoblin` is 105, `NPCID.cs:11281`). The death arm
+        // only reads size/alpha, so the census below is the witness; the
+        // raw id 105 and the cs_id share one arm.
         let mut dust_a = DustPool::new();
         let mut rng_a = UnifiedRandom::new(293);
         assert!(death_dust(&n, 105, &mut dust_a, &ctx(), &mut rng_a, &w));
@@ -5356,9 +5357,9 @@ mod tests_union_b {
     /// The base-fold head-wiring census: every folded segment's cs_id
     /// resolves to its WIRED head — the feed fires the head's arm.
     /// 8/9→7, 11/12→10, 14/15→13, 88-92→87, 118/119→117 (the
-    /// `entry_for_npc` folds; the 134 head stays UNWIRED — 139's
-    /// cs_id folds to 134 and `death_dust(134)` returns false, f5's
-    /// keep-one).
+    /// `entry_for_npc` folds; the 134 head stays UNWIRED — the Probe's
+    /// cs_id is 139 (not folded; only TheDestroyerBody/Tail fold onto
+    /// 134) and `death_dust(134)` returns false, f5's keep-one).
     #[test]
     fn w4_g59_the_worm_folds_resolve_to_wired_heads() {
         let w = air();
@@ -5384,7 +5385,7 @@ mod tests_union_b {
             );
         }
         // The Destroyer head arm (134) is NOT wired in this lane (f5's
-        // keep-one). The Probe is vanilla type 139 (`NPCID.cs:10955`); its
+        // keep-one). The Probe is vanilla type 139 (`NPCID.cs:11349`); its
         // cs_id is the raw type, not a folded head.
         let n = corpse(NpcKind::Probe);
         assert_eq!(n.kind.cs_id(), 139, "the Probe's vanilla type");

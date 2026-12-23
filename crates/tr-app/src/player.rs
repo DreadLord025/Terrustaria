@@ -1836,6 +1836,12 @@ pub struct Player {
     /// `Player::tank_pet_decay`, called inside both fixed-step branches
     /// of `world_sim::player::update_player` (S1-P-i56).
     pub tank_pet_reset: bool,
+    /// Runtime cache of `Main.projectile[tankPet]`'s box (`pos.X/Y`, `width`,
+    /// `height`) read by `NPC.TryTrackingTarget`'s tank-pet steal
+    /// (`NPC.cs:78654-78663`: the C# re-reads the projectile live). Stamped
+    /// once per tick by `world_sim::npcs::update_npcs` from `App.projectiles`
+    /// (`npc_target::tank_pet_box`); `None` while `tank_pet < 0` or absent.
+    pub tank_pet_box: Option<(f32, f32, i32, i32)>,
     /// `Player.numberOfDeathsPVE` (`Player.cs:820`, `:39223`): the PVE death
     /// counter `/death` reads (`DeathCommand`); a raw `int` on load
     /// (`Deserialize:55997`) — negatives are kept, no clamp (C# `int`).
@@ -6324,6 +6330,7 @@ impl Player {
             npc_type_no_aggro: vec![false; crate::npc::NpcKind::CS_ID_COUNT],
             tank_pet: -1,
             tank_pet_reset: false,
+            tank_pet_box: None,
             composite_front: crate::player::CompositeArmState::DISABLED,
             composite_back: crate::player::CompositeArmState::DISABLED,
             deaths_pve: 0,
@@ -10827,7 +10834,7 @@ impl Player {
     /// audit3 c1402).
     fn do_mystic_sash_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
-        self.pending_dodge_gores = Some((
+        self.pending_dodge_gores.push((
             5,
             crate::player_gore_c::DodgeGoreState {
                 x: self.x,
@@ -10847,7 +10854,7 @@ impl Player {
     /// (`apply_net_dodge`) both re-send (W4-c27/W4-d115, audit3 c1402).
     fn ninja_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
-        self.pending_dodge_gores = Some((
+        self.pending_dodge_gores.push((
             1,
             crate::player_gore_c::DodgeGoreState {
                 x: self.x,
@@ -11774,7 +11781,7 @@ impl Player {
         // "Player Hit" id 1, 2 = the female id 20, 3 = the default trackable)
         // — the port has no voice setting, so the default variant 1 stands
         // (`Player.cs:56772`).
-        self.pending_hurt_sound = Some("Player_Hit_0");
+        self.pending_hurt_sound.push("Player_Hit_0");
         // `Player.cs:38905`: `eyeHelper.BlinkBecausePlayerGotHurt()`.
         self.blink_because_player_got_hurt();
         // The knockback gate (`Player.cs:38898`): `!noKnockback &&
@@ -11811,7 +11818,15 @@ impl Player {
             // F2-5 — the queue carries the C# `double num2` (`:38908`), not
             // the `(int)num2` that pays the hp; the drain divides by the
             // EFFECTIVE `statLifeMax2`.
-            self.pending_hurt_dust = Some((hit_dir, num2));
+            self.pending_hurt_dust
+                .push(crate::hurt_modifiers::HurtDustRequest {
+                    hit_dir,
+                    num2,
+                    x: self.x,
+                    y: self.y,
+                    width: self.width,
+                    height: self.height,
+                });
         }
         true
     }
@@ -33302,7 +33317,7 @@ mod tests {
             );
             assert_eq!(p.solar_shields, 3, "lane {lane} never spends a charge");
             assert_eq!(p.hp, 50, "lane {lane} takes the full hit");
-            assert!(p.pending_solar_blast.is_none(), "lane {lane} queues no blast");
+            assert!(p.pending_solar_blast.is_empty(), "lane {lane} queues no blast");
         }
         for lane in [
             crate::id_tables::IMMUNITY_GENERAL,
@@ -33330,7 +33345,7 @@ mod tests {
             );
             assert_eq!(p.solar_shields, 2, "lane {lane} spends one charge");
             assert_eq!(p.hp, 60, "lane {lane} takes the ×0.8 cut");
-            assert!(p.pending_solar_blast.is_some(), "lane {lane} queues the 150 blast");
+            assert!(!p.pending_solar_blast.is_empty(), "lane {lane} queues the 150 blast");
         }
     }
 
@@ -34927,6 +34942,29 @@ mod tests {
         p.revive();
         assert!(!p.dead);
         assert_eq!(p.respawn_timer, 0);
+    }
+
+    /// p01923 — `Player.cs:17130-17141` ragdoll: one dead tick integrates the
+    /// `KillMe` kick (`:39275-39280`), and `Spawn` (`:37930-37935`) zeroes the
+    /// pose on revive.
+    #[test]
+    fn p01923_update_dead_integrates_the_ragdoll_and_spawn_resets_it() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.start_death(&w, false, false);
+        p.body_velocity = [3.0, -4.0];
+        p.head_velocity = [-1.0, 0.0];
+        p.update_dead(false, false, false, false, false);
+        assert!((p.body_position[0] - 3.0).abs() < 1e-6);
+        assert!((p.body_position[1] + 4.0).abs() < 1e-6);
+        assert!((p.body_rotation - 0.3).abs() < 1e-6);
+        assert!((p.body_velocity[1] + 3.9).abs() < 1e-5);
+        assert!((p.body_velocity[0] - 2.97).abs() < 1e-5);
+        assert!((p.head_rotation + 0.1).abs() < 1e-6);
+        p.revive();
+        assert_eq!(p.body_position, [0.0; 2]);
+        assert_eq!(p.body_rotation, 0.0);
+        assert_eq!(p.head_rotation, 0.0);
     }
 
     #[test]
@@ -37354,6 +37392,24 @@ mod tests {
         );
     }
 
+    /// c21699-c21709 — `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`):
+    /// `LimitActiveEffects` -> `Deactivate` -> `ClearBuff(PlayerBuffId)` clears the
+    /// evicted tag's buff on the local player during the tick that drains the queue.
+    #[test]
+    fn the_evicted_tag_buff_is_cleared_on_the_player_tick() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.buffs.add_buff(308, 600); // SwordWhip 4678's PlayerBuffId
+        p.tag_effects.try_apply_tag_to_npc(4678, 0, crate::npc::NpcKind::Zombie);
+        // The default cap is 1: ThornWhip 4913 evicts the SwordWhip effect.
+        p.tag_effects.try_apply_tag_to_npc(4913, 0, crate::npc::NpcKind::Zombie);
+        p.update(&w, PlayerInput::default());
+        assert!(
+            p.buffs.find_buff_index(308).is_none(),
+            "the evicted tag effect's buff is cleared (ClearBuff(308))"
+        );
+    }
+
     #[test]
     fn the_snake_band_cooldown_resets_the_swing_counter() {
         // `Update_SnakeBand` (`Player.cs:28627-28633`): the reset cooldown
@@ -38733,10 +38789,10 @@ mod tests {
         p.immune = false;
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
         assert_eq!(p.take_hurt_text(), Some((10, false)), "the text queues num2");
-        let (hit_dir, num2) = p.take_hurt_dust().expect("the dust queues");
-        assert_eq!(num2, 10.0);
+        let dust = p.take_hurt_dust().expect("the dust queues");
+        assert_eq!(dust.num2, 10.0);
         // The player's center < from_x (p.x + 100) → hit_dir = -1.
-        assert_eq!(hit_dir, -1);
+        assert_eq!(dust.hit_dir, -1);
         assert!(p.take_hurt_text().is_none(), "the text is a one-shot");
         assert!(p.take_hurt_dust().is_none(), "the dust is a one-shot");
         // A killing hit queues the text but no dust.
@@ -38779,7 +38835,7 @@ mod tests {
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(p.vx, -4.5, "NPC contact tie pushes left (hitDirection -1)");
-        assert_eq!(p.take_hurt_dust().map(|(d, _)| d), Some(-1), "dust dir -1");
+        assert_eq!(p.take_hurt_dust().map(|r| r.hit_dir), Some(-1), "dust dir -1");
         // Projectile tie: hitDirection = +1.
         let mut q = Player::spawn(&w);
         q.immune = false;
@@ -38796,7 +38852,7 @@ mod tests {
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(q.vx, 4.5, "projectile tie pushes right (hitDirection +1)");
-        assert_eq!(q.take_hurt_dust().map(|(d, _)| d), Some(1), "dust dir +1");
+        assert_eq!(q.take_hurt_dust().map(|r| r.hit_dir), Some(1), "dust dir +1");
         // The killing blow latches the SAME sign in `death_hit_dir`
         // (`KillMe`'s hitDirection) — no 0 on equality.
         let mut k = Player::spawn(&w);
@@ -38834,7 +38890,68 @@ mod tests {
             crate::id_tables::IMMUNITY_LAVA,
         ));
         assert_eq!(z.vx, 0.0, "hitDirection 0: no knockback");
-        assert_eq!(z.take_hurt_dust().map(|(d, _)| d), Some(0), "dust dir 0");
+        assert_eq!(z.take_hurt_dust().map(|r| r.hit_dir), Some(0), "dust dir 0");
+    }
+
+    /// audit-4 c26577 — two accepted hits with different cooldown counters in
+    /// one tick (General + BossNoCheese, `Player.cs:38560`) queue BOTH hits'
+    /// effects; the pending slots are FIFO queues, not single Options, so the
+    /// first hit's mana text, solar blast, hurt text, retaliate, sound and
+    /// dust survive the per-tick drain.
+    #[test]
+    fn audit4_c26577_two_accepted_hurts_in_one_tick_keep_both_effects() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.magic_cuffs = true;
+        p.mana_max = 200;
+        p.mana = 0;
+        p.set_solar = true;
+        p.solar_shields = 2;
+        p.star_cloak = true;
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        p.hurt_cooldowns = [0; crate::id_tables::IMMUNITY_COOLDOWN_COUNT as usize];
+        let (hit_x, hit_y) = (p.x, p.y);
+        assert!(p.hurt_inner(
+            10,
+            p.x + 100.0,
+            true,
+            &mut tr_core::UnifiedRandom::default(),
+            true,
+            false,
+            HurtSource::Other,
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert!(p.hurt_inner(
+            20,
+            p.x + 100.0,
+            true,
+            &mut tr_core::UnifiedRandom::default(),
+            true,
+            false,
+            HurtSource::Other,
+            crate::id_tables::IMMUNITY_BOSS_NO_CHEESE,
+        ));
+        assert_eq!(p.take_mana_effect(), Some(10), "first hit mana text");
+        assert_eq!(p.take_mana_effect(), Some(20), "second hit mana text");
+        assert!(p.take_mana_effect().is_none());
+        assert_eq!(p.take_solar_blast().map(|(_, d)| d), Some(150), "first blast");
+        assert_eq!(p.take_solar_blast().map(|(_, d)| d), Some(150), "second blast");
+        assert!(p.take_solar_blast().is_none());
+        assert_eq!(p.take_hurt_text().map(|(a, _)| a), Some(8), "first hurt text");
+        assert_eq!(p.take_hurt_text().map(|(a, _)| a), Some(16), "second hurt text");
+        assert!(p.take_hurt_text().is_none());
+        assert_eq!(p.take_retaliate().map(|r| r.damage), Some(8));
+        assert_eq!(p.take_retaliate().map(|r| r.damage), Some(16));
+        assert!(p.take_retaliate().is_none());
+        assert_eq!(p.take_hurt_sound(), Some("Player_Hit_0"));
+        assert_eq!(p.take_hurt_sound(), Some("Player_Hit_0"));
+        assert!(p.take_hurt_sound().is_none());
+        let d1 = p.take_hurt_dust().expect("first dust");
+        let d2 = p.take_hurt_dust().expect("second dust");
+        assert_eq!((d1.x, d1.y), (hit_x, hit_y), "hit-moment box snapshot");
+        assert_eq!((d2.x, d2.y), (hit_x, hit_y));
+        assert!(p.take_hurt_dust().is_none());
     }
 
     #[test]

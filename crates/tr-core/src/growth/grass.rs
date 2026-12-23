@@ -128,8 +128,8 @@ pub fn update_world_grass_growth(
             }
         }
     }
-    // The 3x3 soil scan (:74381-74404). The `color` cache is the growth
-    // cell's `BlockColorAndCoating()` (`:74380`), captured once.
+    // The 3x3 soil scan (`:75213-75240`). The `color` cache is the growth
+    // cell's `BlockColorAndCoating()` (`:75212`), captured once.
     if soil != -1 {
         let color = block_color_at(world, i, j);
         for k in min_i..max_i {
@@ -168,10 +168,10 @@ pub fn update_world_grass_growth(
             }
         }
     }
-    // The tail switch (`:74414-74507`, [`super::underground_tail`]). Case 60
+    // The tail switch (`:75246-75340`, [`super::underground_tail`]). Case 60
     // (jungle grass) was the entirely missing arm: the `Next(25)` plant roll
     // and the Plantera bulb 238 / life fruit 236 / jungle rose 233 ladder.
-    // `underground_grass_tail` implements it; `flag` is its `:74418` gate.
+    // `underground_grass_tail` implements it; `flag` is its `:75250` gate.
     if kind == 60 {
         super::underground_tail::underground_grass_tail(
             world,
@@ -183,12 +183,12 @@ pub fn update_world_grass_growth(
             rng,
         );
     } else if kind == 70 {
-        // `:74497-74501` — the liquid-above cattail, BEFORE the `Next(250)`
+        // `:75330-75333` - the liquid-above cattail, BEFORE the `Next(250)`
         // tree roll. The tree arm stays inline because it feeds `fx`.
         if world.tile(i, j - 1).is_some_and(|t| t.liquid > 0) {
             let _ = super::underground_tail::place_cat_tail_with_rng(world, i, j - 1, rng);
         }
-        // W4-g17 wiring — the mushroom-grass tree arm (`:74499-74507`): the
+        // W4-g17 wiring - the mushroom-grass tree arm (`:75334-75338`): the
         // `genRand.Next(250) == 0 && TryGrowingTreeByType(5, i, j) &&
         // PlayerLOS(i, j)` chain queues the `TreeGrowFXCheck(i, j - 1)`.
         if rng.next_max(250) == 0 {
@@ -274,10 +274,25 @@ fn rainbow_sand_walls() -> bool {
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
     // The C# default `repeat: true` and the generation-time flag: the two
     // worldgen callers (`not_the_bees.rs`, `spider_gem_moss.rs`) recurse.
-    // The worldgen entries carry no live `genRand` stream, so this one passes
-    // the seed-derived stand-in; the runtime path threads the caller's stream.
-    let mut grass_spread = 0i32;
+    // Fixture/legacy entry: the seed-derived stand-in stream; the worldgen
+    // passes thread their live `genRand` via [`spread_grass_rng`].
     let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    spread_grass_rng(world, i, j, dirt, grass, &mut rng);
+}
+
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76089`) with the caller's live
+/// `genRand` stream threaded (`Convert` `:76042`/`:76046`/`:76050`, the
+/// tree-kill `:76054`, the recursive `SpreadGrass` `:76076` and the plain
+/// write's `SquareTileFrame` `:76056` all draw from the shared `genRand`).
+pub fn spread_grass_rng(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    dirt: u16,
+    grass: u16,
+    rng: &mut crate::UnifiedRandom,
+) {
+    let mut grass_spread = 0i32;
     spread_grass_impl(
         world,
         i,
@@ -289,7 +304,7 @@ pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
         true,
         true,
         &mut grass_spread,
-        &mut rng,
+        rng,
         true,
     );
 }
@@ -306,8 +321,22 @@ pub fn spread_grass_bubble(
     grass: u16,
     bubble_solid: bool,
 ) {
-    let mut grass_spread = 0i32;
     let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    spread_grass_bubble_rng(world, i, j, dirt, grass, bubble_solid, &mut rng);
+}
+
+/// [`spread_grass_bubble`] with the caller's live `genRand` stream threaded
+/// (the `FinishNotTheBees` pass's `Rng`).
+pub fn spread_grass_bubble_rng(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    dirt: u16,
+    grass: u16,
+    bubble_solid: bool,
+    rng: &mut crate::UnifiedRandom,
+) {
+    let mut grass_spread = 0i32;
     spread_grass_impl(
         world,
         i,
@@ -318,7 +347,7 @@ pub fn spread_grass_bubble(
         true,
         true,
         &mut grass_spread,
-        &mut rng,
+        rng,
         bubble_solid,
     );
 }
@@ -1337,8 +1366,9 @@ pub fn spread_desert_walls(
     world.tiles[idx].wall = new;
     // `Convert_ActuallyConvertWall`'s `WorldGen.SquareWallFrame(x, y)`
     // (`WorldGen.cs:56894`), via `Convert(..., tiles: false)` — `resetFrame`
-    // defaults true (`:81707-81718`), and the tiles are untouched.
-    crate::framing::reframe_walls_area(world, x, y, 1, true);
+    // defaults true (`:81707-81718`), the variant rolls on the caller `rng`
+    // (C# `WorldGen.genRand`, c28234), and the tiles are untouched.
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
 }
 
 #[cfg(test)]
@@ -1348,14 +1378,14 @@ mod tests {
     use crate::growth::tests::set_wall;
     use crate::tile::Tile;
 
-    /// `SpreadGrass`'s enclosure gate (`WorldGen.cs:75186-75201`): the C#'s
+    /// `SpreadGrass`'s enclosure gate (`WorldGen.cs:76018-76037`): the C#'s
     /// `flag` starts true, any non-solid 3x3 tile clears it, and lava re-arms
     /// it. The spread proceeds when the box is OPEN (some non-solid tile) and
     /// refuses when it is fully solid — the earlier slice had this inverted.
     #[test]
     fn spread_grass_proceeds_on_an_open_box_and_refuses_when_enclosed() {
         // An open box: the dirt cell has air above it. The surface rule
-        // (:75162) keeps dirt-0 below `worldSurface`, so the fixtures sit the
+        // (:75994) keeps dirt-0 below `worldSurface`, so the fixtures sit the
         // cell under it.
         let mut w = World::new("t".into(), 40, 40);
         w.world_surface = 35.0;
@@ -1450,7 +1480,7 @@ mod tests {
     }
 
     /// `SpreadGrass`'s surface rule + enclosure gate together pin the spread
-    /// DIRECTION (`WorldGen.cs:75162`, `:75186-75201`): a buried soil cell
+    /// DIRECTION (`WorldGen.cs:75994`, `:76018-76037`): a buried soil cell
     /// whose whole 3×3 box is solid never converts, whichever grass touches
     /// it — grass grows along exposed surfaces (including exposed cliff faces,
     /// which the C# allows: there is no "cell above must be empty" rule), not
@@ -1512,10 +1542,10 @@ mod tests {
         assert_eq!(w.tile(99, 101).unwrap().kind, 0, "the buried cell refuses");
     }
 
-    /// The growth-tick 3×3 scan (`UpdateWorld_GrassGrowth` `:74381-74404` →
+    /// The growth-tick 3×3 scan (`UpdateWorld_GrassGrowth` `:75209-75240` →
     /// `SpreadGrass`) never converts enclosed subsoil, and the pass consumes
     /// the same RNG draws whether a neighbour converts or not — the plant
-    /// roll (`:74356`) fires before the scan and `SpreadGrass` itself draws
+    /// roll (`:75188`) fires before the scan and `SpreadGrass` itself draws
     /// nothing, so the draw count/order is independent of the eligibility
     /// outcome.
     #[test]
@@ -1573,42 +1603,44 @@ mod tests {
         }
     }
 
-    /// The surface rule's infection exemption (`WorldGen.cs:75162`): the
+    /// The surface rule's infection exemption (`WorldGen.cs:75994`): the
     /// `j >= worldSurface && dirt == 0` refusal fires only for the
     /// non-infection grasses — the corrupt/crimson grasses (23/199/661/662)
     /// convert dirt at any depth (the enclosure gate still applies), while
     /// plain grass 2 refuses below the surface line.
     #[test]
     fn the_surface_rule_exempts_the_infection_grasses() {
-        let mut w = World::new("t".into(), 200, 200);
+        // Width >= 761 and x = 400 so the generation-time centre-band/beach
+        // refusal (`:75986-75993`, unconditional in the C#) passes.
+        let mut w = World::new("t".into(), 1000, 200);
         w.world_surface = 105.0; // the cells sit BELOW the surface line
-        let i = w.index(100, 120);
+        let i = w.index(400, 120);
         w.tiles[i] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
-        spread_grass(&mut w, 100, 120, 0, 2);
-        assert_eq!(w.tile(100, 120).unwrap().kind, 0, "plain grass refuses below the surface");
-        spread_grass(&mut w, 100, 120, 0, 23);
-        assert_eq!(w.tile(100, 120).unwrap().kind, 23, "the corruption converts at depth");
-        let i = w.index(102, 120);
+        spread_grass(&mut w, 400, 120, 0, 2);
+        assert_eq!(w.tile(400, 120).unwrap().kind, 0, "plain grass refuses below the surface");
+        spread_grass(&mut w, 400, 120, 0, 23);
+        assert_eq!(w.tile(400, 120).unwrap().kind, 23, "the corruption converts at depth");
+        let i = w.index(402, 120);
         w.tiles[i] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
-        spread_grass(&mut w, 102, 120, 0, 199);
-        assert_eq!(w.tile(102, 120).unwrap().kind, 199, "the crimson converts at depth");
+        spread_grass(&mut w, 402, 120, 0, 199);
+        assert_eq!(w.tile(402, 120).unwrap().kind, 199, "the crimson converts at depth");
         // The enclosure gate still binds the infections: a fully solid box
         // refuses even the corruption.
-        let mut w = World::new("t".into(), 200, 200);
+        let mut w = World::new("t".into(), 1000, 200);
         w.world_surface = 105.0;
         for dx in -1i32..=1 {
             for dy in -1i32..=1 {
-                let i = w.index(100 + dx, 120 + dy);
+                let i = w.index(400 + dx, 120 + dy);
                 w.tiles[i] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
             }
         }
-        spread_grass(&mut w, 100, 120, 0, 23);
-        assert_eq!(w.tile(100, 120).unwrap().kind, 0, "the enclosed corruption refuses");
+        spread_grass(&mut w, 400, 120, 0, 23);
+        assert_eq!(w.tile(400, 120).unwrap().kind, 0, "the enclosed corruption refuses");
     }
 
     #[test]
     fn the_wall_arms_convert_the_neighbour_walls() {
-        // `SpreadGrassWalls`/`SpreadDesertWalls` (`:74884`/`:74984`): an evil
+        // `SpreadGrassWalls`/`SpreadDesertWalls` (`:75716`/`:75816`): an evil
         // cell with its source in the wallDist box converts a neighbouring
         // natural wall through Convert's wall chain; the gated arms stand
         // down without the source or with a wrong neighbour family.
@@ -1623,7 +1655,6 @@ mod tests {
         }
         // The corrupt grass in the box (a `SpreadsCorruption` tile).
         put(&mut w, 102, 203, 23, 0);
-        let mut rng = UnifiedRandom::new(3);
         // The evil cell: the wall itself is a corruption-spreading wall (69)
         // at the source cell, so the arm fires from (102, 203).
         set_wall(&mut w, 102, 203, 69);
@@ -1671,8 +1702,8 @@ mod tests {
     #[test]
     fn the_spread_stop_flag_freezes_the_infection_rows() {
         // The journey `StopBiomeSpreadPower` clears
-        // `WorldGen.AllowedToSpreadInfections` (`WorldGen.cs:71502-71507`);
-        // the grass-growth infection rows sit behind it (`:74293-74329`).
+        // `WorldGen.AllowedToSpreadInfections` (`WorldGen.cs:72270-72275`);
+        // the grass-growth infection rows sit behind it (`:75125-75164`).
         let mut w = world();
         w.world_surface = 250.0;
         put(&mut w, 100, 200, 23, 0); // the corrupt-grass source
@@ -1698,7 +1729,7 @@ mod tests {
         );
     }
 
-    /// W4-g42 GROWTH FINAL: `SpreadGrass`'s plain write (`:75223`) is a
+    /// W4-g42 GROWTH FINAL: `SpreadGrass`'s plain write (`:76055`) is a
     /// FIELD write — `Main.tile[i, j].type = grass` — so the converted
     /// cell's wall and liquid survive (the old whole-Tile replacement
     /// zeroed them).
@@ -1718,7 +1749,7 @@ mod tests {
         assert_eq!(t.liquid, 120, "the liquid survives");
     }
 
-    /// DW-2.8: the SpreadGrass conversion dispatch (WorldGen.cs:75207-75221):
+    /// DW-2.8: the SpreadGrass conversion dispatch (WorldGen.cs:76038-76057):
     /// a conversion-grass dirt (the Conversion.Grass set) spreads through the
     /// flavor's map, a plain write otherwise, and the tree-invalidity kill
     /// rides the plain arm.
@@ -1732,7 +1763,7 @@ mod tests {
         w.tiles[tree_idx] = Tile { kind: 5, flags: FLAG_ACTIVE, ..Default::default() };
         // Jungle grass over the wood grass: 60 is not a dispatch target
         // (23/661/199/662/109), so the plain write runs; a forest trunk over
-        // a grass side survives (`:54846-54848`).
+        // a grass side survives (`:55356-55398`).
         spread_grass(&mut w, 10, 20, 2, 60);
         assert_eq!(w.tile(10, 20).unwrap().kind, 60);
         assert!(w.tile(10, 19).is_some_and(|t| t.active()), "jungle keeps the tree");
@@ -1747,7 +1778,7 @@ mod tests {
         assert_eq!(w2.tile(10, 20).unwrap().kind, 112);
         // The C# `!flag` switch cross-converts a forest trunk over sand to
         // the ebonwood trunk 323 (`case 5:` → `ConvertTreeAndGround(…, 323)`,
-        // `WorldGen.cs:54873-54884`) instead of killing it.
+        // `WorldGen.cs:55427-55438`) instead of killing it.
         assert_eq!(
             w2.tile(10, 19).map(|t| t.kind),
             Some(323),
@@ -1761,31 +1792,33 @@ mod tests {
     /// alone (the SpreadGrass call passes walls: false).
     #[test]
     fn spread_grass_2_the_conversion_arm_converts_through_the_flavor() {
-        let mut w = World::new("t".into(), 64, 64);
+        // Width >= 761 and x = 400 to clear the unconditional generation-time
+        // centre-band/beach refusal (`:75986-75993`).
+        let mut w = World::new("t".into(), 1000, 64);
         w.world_surface = 30.0;
-        let idx = w.index(10, 20);
+        let idx = w.index(400, 20);
         w.tiles[idx] = Tile { kind: 2, flags: FLAG_ACTIVE, ..Default::default() };
-        spread_grass(&mut w, 10, 20, 2, 23);
-        assert_eq!(w.tile(10, 20).unwrap().kind, 23, "the corruption map lands");
-        // The `walls: false` half needs a cell that CONVERTS: (10, 20) is now
+        spread_grass(&mut w, 400, 20, 2, 23);
+        assert_eq!(w.tile(400, 20).unwrap().kind, 23, "the corruption map lands");
+        // The `walls: false` half needs a cell that CONVERTS: (400, 20) is now
         // 23, so re-entering `spread_grass` on it returns at the dirt gate and
         // asserts nothing. Re-seed a fresh dirt cell that carries its own wall
         // and check the type converts while the wall survives
         // (`Convert(i, j, 1, tiles: true, walls: false)`, `:76042`).
-        let mut w2 = World::new("t".into(), 64, 64);
+        let mut w2 = World::new("t".into(), 1000, 64);
         w2.world_surface = 30.0;
-        let walled = w2.index(10, 20);
+        let walled = w2.index(400, 20);
         w2.tiles[walled] = Tile { kind: 2, flags: FLAG_ACTIVE, wall: 1, ..Default::default() };
-        spread_grass(&mut w2, 10, 20, 2, 23);
-        assert_eq!(w2.tile(10, 20).unwrap().kind, 23, "the conversion ran");
+        spread_grass(&mut w2, 400, 20, 2, 23);
+        assert_eq!(w2.tile(400, 20).unwrap().kind, 23, "the conversion ran");
         assert_eq!(
-            w2.tile(10, 20).unwrap().wall,
+            w2.tile(400, 20).unwrap().wall,
             1,
             "the walls stay (walls: false)"
         );
     }
 
-    /// W4-f25 wiring: the hallow dispatch (`:75216-75219`) rides the C3
+    /// W4-f25 wiring: the hallow dispatch (`:76048-76050`) rides the C3
     /// type-2 cell tiles-only — the grass 2 → 109, the stone 1 neighbour is
     /// NOT touched (the single-cell overload converts only (i, j)), and the
     /// walls stay (`walls: false`). WRITTEN NOT RUN (code-only round).
@@ -1803,9 +1836,10 @@ mod tests {
         assert_eq!(w.tile(10, 20).unwrap().wall, 1, "the wall stays (walls: false)");
         assert_eq!(w.tile(11, 20).unwrap().kind, 1, "the neighbour is untouched");
         // The torch → style 20 row (`Convert(i, j, 2)`'s `type == 4` arm,
-        // `:55216-55218`) is NOT reachable through SpreadGrass: the entry
-        // gate (`:75150`) requires the cell's own type to equal `dirt`, and
-        // `flag2` (`:75206`) requires `Conversion.Grass[dirt]` — a torch 4
+        // `:56841-56864`, the `newStyle * 22` write at `:56855`) is NOT
+        // reachable through SpreadGrass: the entry gate (`:75982`) requires the
+        // cell's own type to equal `dirt`, and `flag2` (`:76038`) requires
+        // `Conversion.Grass[dirt]` — a torch 4
         // is neither, so `SpreadGrass(i, j, 4, 109)` takes the plain-write
         // else arm. The row lives in the C3 Convert cell itself, so drive
         // that seam directly: a style-0 torch converts to style 20
@@ -1826,7 +1860,7 @@ mod tests {
         assert_eq!(w2.tile(10, 20).unwrap().frame_y, 20 * 22, "the torch → style 20");
     }
 
-    /// DW-2.9: `MossConversion`'s map (`WorldGen.cs:71457-71503`) — the
+    /// DW-2.9: `MossConversion`'s map (`WorldGen.cs:72225-72261`) — the
     /// moss-brick guard over the pearlstone, the moss guard over the dirt, the
     /// family pairs and the 0 for an unmapped kind.
     #[test]
@@ -1843,11 +1877,13 @@ mod tests {
         assert_eq!(moss_conversion(381, 38), 517);
         assert_eq!(moss_conversion(183, 38), 516);
         assert_eq!(moss_conversion(515, 38), 515, "the brick guard beats the map");
-        // An unmapped kind returns 0 (the caller skips it).
+        // An unmapped kind returns 0; the caller still passes it to SpreadGrass
+        // (WorldGen.cs:73190-73191 / :74531-74532), whose plain write (`:76055`)
+        // turns the neighbour into dirt 0 rather than skipping it.
         assert_eq!(moss_conversion(5, 1), 0);
     }
 
-    /// DW-2.9: the moss spread arm (`WorldGen.cs:72371-72424`) — a moss tile
+    /// DW-2.9: the moss spread arm (`WorldGen.cs:73176-73235`) — a moss tile
     /// converts the dirt neighbours in its box through the map; the
     /// conversion re-frames the cell.
     #[test]
@@ -1900,7 +1936,7 @@ mod tests {
     }
 
     /// W4-g42 D1: the kind-2 row is NOT in the C# underground table
-    /// (`TileID.Sets.SpreadUnderground`, `TileID.cs:622`) — the slice
+    /// (`TileID.Sets.SpreadUnderground`, `ID/TileID.cs:419`) — the slice
     /// returns without a draw for a plain-grass cell (the overworld kind 2
     /// rides `overworld::overworld_grass_growth` instead).
     #[test]

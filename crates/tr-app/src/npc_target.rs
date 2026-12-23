@@ -83,15 +83,12 @@ pub const NO_TARGET: TargetCandidate = TargetCandidate {
 
 /// The single session player as a slot-0 [`TargetCandidate`] — the
 /// S1-D-3p wiring convention shared by the aiStyle machines that call
-/// `TargetClosest` (the zombie's inline candidate, `npc.rs`, the
-/// aiStyle-42 arm, `npc_ai_style42.rs`, and the migrated walker batch,
-/// `npc_ai.rs::walker_step_fighter`): the player's live `aggro` /
-/// `npcTypeNoAggro` fields (stock 0 / all-false until the stealth / calm
-/// systems land), `itemAnimation > 0` from `FrameInputs::swing_active`, and the
-/// tank-pet slot when a pet system fills it (stock -1 → `None`; the
-/// projectile box lookup lands with that system — ANALYSIS). WIRED by
-/// S1-D-3 W-2 (the Creeper's aiStyle-55 seam,
-/// `npc.rs::ai_055_creeper_family`).
+/// `TargetClosest`: the player's live `aggro` / `itemAnimation >
+/// 0` from `FrameInputs::swing_active`, the per-type `npcTypeNoAggro`
+/// flag ([`session_candidate_for`] resolves it from the caller's
+/// [`crate::npc::NpcKind`]; this raw seam leaves it false for tests and
+/// kind-agnostic slot vectors), and the live tank-pet box stamped on
+/// [`crate::player::Player::tank_pet_box`] (`NPC.cs:78654-78663`).
 pub fn session_candidate(player: &crate::player::Player) -> TargetCandidate {
     TargetCandidate {
         active: true,
@@ -117,19 +114,62 @@ pub fn session_candidate(player: &crate::player::Player) -> TargetCandidate {
         item_animation: player.frame_inputs.swing_active as i32,
         // `Player.npcTypeNoAggro[this.type]` (`Player.cs:2978`) — the
         // per-type flag for THIS npc is resolved by the caller that knows
-        // the kind (`session_candidate_for`); the plain seam keeps the
-        // stock false (every flag is false until the calm writers land).
+        // the kind (`session_candidate_for`; the Royal Gel writer rides
+        // `player.rs`'s `apply_equip_functional`, `Player.cs:14777-14802`).
+        // The raw seam leaves it false for kind-agnostic callers.
         npc_type_no_aggro: false,
-        // `Player.tankPet` (`Player.cs:856`) — the slot landed, but the
-        // port has no projectile table to read the pet's box from; the
-        // steal stays inert (None) until the pet system lands.
-        tank_pet: None,
+        // `Player.tankPet` (`Player.cs:856`, `NPC.cs:78654-78663`): the
+        // live projectile box cached by the world sim
+        // (`Player::tank_pet_box`, stamped from `Main.projectile[tankPet]`
+        // in `world_sim::npcs::update_npcs`); `None` while `tankPet < 0`.
+        tank_pet: if player.tank_pet >= 0 {
+            player.tank_pet_box.map(|(x, y, width, height)| TankPet {
+                index: player.tank_pet,
+                x,
+                y,
+                width,
+                height,
+            })
+        } else {
+            None
+        },
     }
+}
+
+/// `Main.projectile[tankPet]`'s box (`NPC.cs:78656-78662`): the projectile's
+/// position and C# rect extents. `None` when `Player.tankPet` is negative or
+/// the pool has no such slot.
+pub fn tank_pet_box(
+    tank_pet: i32,
+    projectiles: &crate::projectile::ProjectilePool,
+) -> Option<(f32, f32, i32, i32)> {
+    if tank_pet < 0 {
+        return None;
+    }
+    let p = projectiles.slots().get(tank_pet as usize)?;
+    Some((p.pos.x, p.pos.y, p.w as i32, p.h as i32))
+}
+
+/// [`tank_pet_box`] as a [`TankPet`] candidate arm (`Player::tank_pet` +
+/// the live projectile slot).
+pub fn tank_pet_candidate(
+    player: &crate::player::Player,
+    projectiles: &crate::projectile::ProjectilePool,
+) -> Option<TankPet> {
+    let (x, y, width, height) = tank_pet_box(player.tank_pet, projectiles)?;
+    Some(TankPet {
+        index: player.tank_pet,
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 /// [`session_candidate`] with the per-kind `npcTypeNoAggro` flag resolved
 /// (`NPC.cs:78642`/`:78654`/`:78694` index `Main.player[j].npcTypeNoAggro
-/// [this.type]`): the migrated walker callers pass their `NpcKind::cs_id`.
+/// [this.type]`): every live `TargetClosest` caller passes its
+/// `NpcKind::cs_id`.
 pub fn session_candidate_for(
     player: &crate::player::Player,
     kind: crate::npc::NpcKind,
@@ -324,8 +364,12 @@ fn set_target_tracking_values(
     }
     // `:78728-78731` — the Confused debuff (31) flips the facing. The C#
     // latches `this.confused` from `buffType[i] == 31` in the buff scan
-    // (`NPC.cs:93291-93294`); the port reads the buff engine directly.
-    if npc.buffs.find_buff_index(31).is_some() {
+    // (`NPC.cs:93291-93294`, after the decrement and BEFORE ClearExpiredBuffs
+    // `:93152-93171`), so the expiry tick (buffTime 1 → 0) still flips; the
+    // port reads the tick's latched `Npc::confused` (copied from
+    // `NpcBuffFlags::confused` in `update_preamble_with`) with the direct
+    // buff-engine read as the standalone-caller fallback.
+    if npc.confused || npc.buffs.find_buff_index(31).is_some() {
         npc.facing *= -1;
     }
     // `:78732-78735` — the net-sync change flag, gated on the collision
@@ -508,6 +552,29 @@ mod tests {
         let p = cand(1200.0, 1000.0 - 21.0);
         target_closest(&mut n, &w, &[p], true, 3, 0);
         assert_eq!(n.facing, -1, "the confused flip mirrors the aim");
+    }
+
+    /// `NPC.cs:93239-93294` + `:93152-93171` — the Confused latch survives
+    /// the buff's expiry tick: the buff scan decrements buffTime 1 → 0 and
+    /// still sets `confused`, the sweep only deletes the slot, and
+    /// `SetTargetTrackingValues` (`:78728-78731`) still flips on that tick.
+    #[test]
+    fn confused_flips_on_the_buff_expiry_tick() {
+        let w = air();
+        let mut n = zombie(1000.0, 1000.0);
+        n.buffs.add_buff(31, 1);
+        let mut hp = n.hp;
+        let max_hp = n.max_hp;
+        let flags = n.buffs.update_buffs_tick(&mut hp, max_hp);
+        n.confused = flags.confused;
+        assert!(
+            n.buffs.find_buff_index(31).is_none(),
+            "the sweep removed the zero-time slot"
+        );
+        assert!(n.confused, "the C# latched confused before the sweep");
+        let p = cand(1200.0, 1000.0 - 21.0);
+        target_closest(&mut n, &w, &[p], true, 3, 0);
+        assert_eq!(n.facing, -1, "the expiry tick still flips the facing");
     }
 
     /// `NPC.cs:78654-78662`, `:78669-78681` — the tank pet steals the

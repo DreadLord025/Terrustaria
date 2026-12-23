@@ -60,7 +60,10 @@ pub(crate) fn feed_gore_lights(
     // (`LiquidRenderer.GetShimmerBaseColor`, `LiquidRenderer.cs:762-765`).
     // The caller passes the same `(anim_time * 60) % 216000` form the tile
     // scanner and the liquid pass use (`app/frame/draw.rs:1106`).
-    time_for_visuals: f32,
+    // c5550: the C# `Main.timeForVisualEffects` is a `double` (`Main.cs:1280`)
+    // and `GetShimmerWave` divides it in double; keep the f64 tick count (the
+    // `shimmer_base_color` helper takes `impl Into<f64>` for this reason).
+    time_for_visuals: f64,
 ) {
     // `Lighting.AddLight(int, int, float, float, float)` (`Lighting.cs:161-167`)
     // drops every source while `Main.gamePaused`; the port mirrors the C#
@@ -75,7 +78,10 @@ pub(crate) fn feed_gore_lights(
         // amount is the alpha ramp `(255 - alpha) / 255 * scale` and the
         // anchor is `position + Width/2, Height/2` (the FRAMED cell, scaled -
         // unlike the tail's whole-sheet `Width()`).
-        if gore.active && tr_core::gore_id::special_ai_checked(gore.gore_type) == 7 {
+        if gore.active
+            && gore.updated
+            && tr_core::gore_id::special_ai_checked(gore.gore_type) == 7
+        {
             let num = (255.0 - gore.alpha as f32) / 255.0 * gore.scale;
             // `Gore.cs:257-261`: the C# adds the light at `position` BEFORE
             // the `position += velocity` at `:261`. `emit_position` is that
@@ -95,8 +101,15 @@ pub(crate) fn feed_gore_lights(
         // tick's pre-move `position` (`emit_position`, captured in the sim —
         // a18-gl1-8; the old `position - velocity` was off by the tick's own
         // velocity writes, e.g. the fall frames' `velocity.y += 0.175`).
-        if gore.active && tr_core::gore_id::is_drip(gore.gore_type as usize) {
-            if gore.gore_type == 716 || gore.gore_type == 1383 {
+        // c5553/c5554: `Gore.cs:931-1013` runs after the drip animation set
+        // `active = false` on its death tick (`:405`/`:468`/`:531`, no
+        // return), so the light is keyed on the sim's per-tick snapshot
+        // `drip_light_row` (written in `update_slot` after the animation and
+        // BEFORE the collision pass can bump `frame` to 10), not on the
+        // post-tick `active` nor the post-collision `frame.current_row`.
+        if tr_core::gore_id::is_drip(gore.gore_type as usize) {
+            // Only 716/1383 ever get a snapshot (`update_slot`).
+            if let Some(row) = gore.drip_light_row {
                 // `Gore.cs:939-953`: the base colour — 716 is the constant
                 // `1 / 0.5 / 0.1` with `num33 = 0.6`; 1383 is
                 // `LiquidRenderer.GetShimmerBaseColor(tile)` (`:948-952`)
@@ -120,7 +133,7 @@ pub(crate) fn feed_gore_lights(
                 // `Gore.cs:955-1009`: the ladder on `frame` (the C# `frame`
                 // field; the pool's `SpriteFrame.current_row` — the same
                 // mapping the 716 arm has always used). frame >= 15 reads 0.
-                let ladder: f32 = match gore.frame.current_row {
+                let ladder: f32 = match row {
                     0 => 0.1,
                     1 => 0.2,
                     2 => 0.3,
@@ -150,10 +163,22 @@ pub(crate) fn feed_gore_lights(
                         base_rgb[2] * num33,
                     ],
                 );
+                if !gore.active {
+                    // One-shot: the slot died this tick, the C# never runs
+                    // its `Update` light block again.
+                    pool.slot_mut(i).drip_light_row = None;
+                }
             }
             continue;
         }
         if gore.light <= 0.0 {
+            continue;
+        }
+        // c5551: `Gore.cs:1059-1082` runs inside `Gore.Update` only — a gore
+        // spawned after `UpdateWorld_Gores` (16/17 from the item phase, 1225
+        // from the projectile phase) has not been updated and emits nothing
+        // on its spawn tick.
+        if !gore.updated {
             continue;
         }
         // `Gore.cs:1128-1131` deactivates BEFORE the light block; a slot
@@ -208,6 +233,7 @@ mod tests {
         {
             let g = slot(&mut pool, 0);
             g.active = true;
+            g.updated = true;
             g.gore_type = 16;
             g.light = 1.0;
             g.scale = 1.0;
@@ -233,6 +259,7 @@ mod tests {
         {
             let g = slot(&mut pool, 0);
             g.active = true;
+            g.updated = true;
             g.gore_type = 17;
             g.light = 1.0;
             g.scale = 1.0;
@@ -256,6 +283,7 @@ mod tests {
         {
             let g = slot(&mut pool, 0);
             g.active = true;
+            g.updated = true;
             g.gore_type = 16;
             g.light = 0.5;
             g.scale = 2.0;
@@ -284,6 +312,7 @@ mod tests {
         {
             let g = slot(&mut pool, 0);
             g.active = false;
+            g.updated = true;
             g.alpha = 255;
             g.gore_type = 16;
             g.light = 1.0;
@@ -340,6 +369,7 @@ mod tests {
         {
             let g = slot(&mut pool, 0);
             g.active = true;
+            g.updated = true;
             g.gore_type = 1225; // SpecialAI 7 (`GoreID.cs:20`)
             g.light = 0.0;
             g.scale = 1.0;
@@ -385,8 +415,10 @@ mod tests {
     }
 
     /// The `IsDrip` type 716 (`Gore.cs:931-1013`): a frame-ladder light from
-    /// `(position + 8, 8)`, emitted although `light` is 0, with the C#'s
-    /// pre-move anchor recovered as `position - velocity`.
+    /// `(position + 8, 8)`, emitted although `light` is 0, anchored at the
+    /// sim-captured pre-move `emit_position` (the C#'s `AddLight` runs before
+    /// `position += velocity` at `:1126`; earlier described wrongly as
+    /// `position - velocity`).
     #[test]
     fn drip_716_emits_the_frame_ladder_light() {
         let mut pool = GorePool::new();
@@ -398,6 +430,8 @@ mod tests {
             g.scale = 1.0;
             g.position = Vec2::new(40.0, 40.0);
             g.emit_position = Vec2::new(40.0, 40.0);
+            // The sim's per-tick snapshot (`update_slot`), frame 0.
+            g.drip_light_row = Some(0);
         }
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, 0.0);
@@ -413,14 +447,14 @@ mod tests {
         assert!((got[0].rgb[2] - 0.006).abs() < 1e-6);
 
         // frame 4 -> 0.5 (`Gore.cs:969-972`).
-        pool.slot_mut(0).frame.current_row = 4;
+        pool.slot_mut(0).drip_light_row = Some(4);
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, 0.0);
         lights.end_frame();
         assert!((lights.visible()[0].rgb[0] - 0.3).abs() < 1e-6, "0.6 * 0.5");
 
         // frame 15+ -> 0 (`Gore.cs:1001-1004`); the C# still calls AddLight.
-        pool.slot_mut(0).frame.current_row = 15;
+        pool.slot_mut(0).drip_light_row = Some(15);
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, 0.0);
         lights.end_frame();
@@ -435,7 +469,7 @@ mod tests {
     fn drip_1383_emits_the_shimmer_base_light() {
         let mut pool = GorePool::new();
         let (tx, ty) = (2i32, 2i32);
-        let clock = 1234.0f32;
+        let clock = 1234.0f64;
         {
             let g = slot(&mut pool, 0);
             g.active = true;
@@ -445,6 +479,7 @@ mod tests {
             // `(2*16, 2*16)` puts the anchor tile at (2, 2).
             g.position = Vec2::new(32.0, 32.0);
             g.emit_position = Vec2::new(32.0, 32.0);
+            g.drip_light_row = Some(0);
         }
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, clock);
@@ -461,7 +496,7 @@ mod tests {
             );
         }
         // frame 15+ -> 0 (`Gore.cs:1001-1004`).
-        pool.slot_mut(0).frame.current_row = 15;
+        pool.slot_mut(0).drip_light_row = Some(15);
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, clock);
         lights.end_frame();
@@ -476,7 +511,7 @@ mod tests {
     #[test]
     fn c0635_drip_1383_samples_the_arithmetic_shift_tile() {
         let mut pool = GorePool::new();
-        let clock = 1234.0f32;
+        let clock = 1234.0f64;
         {
             let g = slot(&mut pool, 0);
             g.active = true;
@@ -485,6 +520,7 @@ mod tests {
             g.scale = 1.0;
             g.position = Vec2::new(-8.0, -8.0);
             g.emit_position = Vec2::new(-8.0, -8.0);
+            g.drip_light_row = Some(0);
         }
         let mut lights = EntityLights::default();
         feed_gore_lights(&mut pool, &mut lights, clock);
@@ -506,5 +542,75 @@ mod tests {
         }
         // `Gore.cs:1013` `AddLight(position + (8,8))` -> (0,0) / 16 = 0.
         assert_eq!((got[0].x, got[0].y), (0, 0));
+    }
+
+    /// c5551 — a gore spawned after `UpdateWorld_Gores` (1225 from the
+    /// projectile phase, 16/17 from the item phase) has not run `Gore.Update`
+    /// yet and emits nothing on its spawn tick; its first Update tick emits.
+    #[test]
+    fn c5551_unupdated_spawn_emits_nothing_until_its_first_update() {
+        let mut pool = GorePool::new();
+        {
+            let g = slot(&mut pool, 0);
+            g.active = true;
+            g.updated = false;
+            g.gore_type = 1225; // SpecialAI 7
+            g.light = 0.0;
+            g.scale = 1.0;
+            g.alpha = 0;
+            g.position = Vec2::new(32.0, 32.0);
+            g.emit_position = Vec2::new(32.0, 32.0);
+            g.texture_size = None;
+        }
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights, 0.0);
+        lights.end_frame();
+        assert!(
+            lights.visible().is_empty(),
+            "spawn tick: no Gore.Update ran, so no AddLight"
+        );
+        // The first Update tick (`update_slot` sets `updated = true`).
+        pool.slot_mut(0).updated = true;
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights, 0.0);
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 1);
+    }
+
+    /// c5553/c5554 — the drip 716 death tick: the animation flips
+    /// `active = false` at frame 7 without returning (`Gore.cs:466-469`), so
+    /// the same Update still reaches the IsDrip light arm (`:931-1013`) and
+    /// emits the frame-7 ladder (`* 0.5`). The feed replays the sim snapshot
+    /// once even though `active` is now false.
+    #[test]
+    fn c5553_drip_716_death_tick_emits_once() {
+        let mut pool = GorePool::new();
+        {
+            let g = slot(&mut pool, 0);
+            g.active = false;
+            g.updated = true;
+            g.gore_type = 716;
+            g.light = 0.0;
+            g.scale = 1.0;
+            g.position = Vec2::new(40.0, 40.0);
+            g.emit_position = Vec2::new(40.0, 40.0);
+            g.frame.current_row = 7;
+            g.drip_light_row = Some(7);
+        }
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights, 0.0);
+        lights.end_frame();
+        let got = lights.visible();
+        assert_eq!(got.len(), 1, "the death tick's IsDrip light");
+        assert_eq!((got[0].x, got[0].y), (3, 3));
+        // 716 base 1 / 0.5 / 0.1, num33 = 0.6 * 0.5 (frame <= 9).
+        assert!((got[0].rgb[0] - 0.3).abs() < 1e-6);
+        assert!((got[0].rgb[1] - 0.15).abs() < 1e-6);
+        assert!((got[0].rgb[2] - 0.03).abs() < 1e-6);
+        assert_eq!(pool.slot(0).drip_light_row, None, "consumed: one-shot");
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights, 0.0);
+        lights.end_frame();
+        assert!(lights.visible().is_empty(), "no repeat on later frames");
     }
 }

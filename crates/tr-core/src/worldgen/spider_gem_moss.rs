@@ -124,7 +124,7 @@ use super::structures::place_chest;
 use super::{
     Rng, TILE_DIRT, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
 };
-use crate::growth::spread_grass;
+use crate::growth::spread_grass_rng;
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::tiledata as td;
 use crate::tiledata::{SET_BOULDERS, TILE_MOSS, TILE_SOLID, TILE_SOLID_TOP};
@@ -1768,7 +1768,7 @@ fn neon_moss_biome(
                 {
                     // `:9866` — the seed is the tile to the LEFT of the
                     // qualifying tile.
-                    spread_grass(world, k - 1, l, TILE_STONE, neon_moss_type);
+                    spread_grass_rng(world, k - 1, l, TILE_STONE, neon_moss_type, &mut rng.0);
                 }
             }
         }
@@ -2327,7 +2327,7 @@ pub(crate) fn pass_moss(
             };
             if active && crate::tiledata::TILE_MOSS.has(kind) {
                 for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                    spread_grass(world, x + dx, y + dy, TILE_STONE, kind);
+                    spread_grass_rng(world, x + dx, y + dy, TILE_STONE, kind, &mut rng.0);
                 }
             }
         }

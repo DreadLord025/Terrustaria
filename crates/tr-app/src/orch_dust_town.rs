@@ -616,7 +616,7 @@ mod tests {
         let mut dust = DustPool::new();
         let mut gore = GorePool::new();
         for i in 0..100 {
-            digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
+            digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0, None, Some(&mut gore));
             let n = probe.next_max(4);
             for _ in 0..3 + n {
                 block(&mut probe, 216, 3, 6);
@@ -801,7 +801,7 @@ mod tests {
         let ky = probe.next_range(10, 31);
         let kx = probe.next_range(-20, 21);
         let mut dust = DustPool::new();
-        digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
+        digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0, None, Some(&mut gore));
         assert_eq!(rng.peek(), probe.peek(), "digestion gore stream");
         let g = gore.slot(0);
         assert!(g.active, "the gore spawned into the pool");

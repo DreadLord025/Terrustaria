@@ -3204,11 +3204,26 @@ pub fn generate_dungeon_with_setup(
         setup,
         &vars,
         stock,
+        None,
     )
+}
+
+/// `DungeonUtils.UpdateDungeonProgress` (`DungeonUtils.cs:1650-1665`,
+/// `DungeonCrawler.cs:365-527`): a mid-step `progress.Message` +
+/// `progress.Set(percentile)` while `MakeDungeon` advances.
+fn emit_dungeon_progress(
+    progress: &mut Option<&mut dyn super::pipeline::GenProgressHook>,
+    key: &'static str,
+    fraction: f64,
+) {
+    if let Some(h) = progress.as_mut() {
+        h.mid_step_progress(super::progress::PassMessage::Key(key), Some(fraction));
+    }
 }
 
 /// [`generate_dungeon_with_setup`] with the per-dungeon
 /// `SetupDungeonDataVariables` products already rolled (`vars`).
+#[allow(clippy::too_many_arguments)]
 pub fn generate_dungeon_with_data_variables(
     world: &mut World,
     _x0: i32,
@@ -3218,6 +3233,7 @@ pub fn generate_dungeon_with_data_variables(
     setup: &DungeonGenVarSetup,
     vars: &DungeonDataVariables,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    mut progress: Option<&mut dyn super::pipeline::GenProgressHook>,
 ) -> (i32, i32, i32) {
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let no_surface = world
@@ -3343,6 +3359,11 @@ pub fn generate_dungeon_with_data_variables(
         dual,
         drunk,
         no_surface,
+    );
+    emit_dungeon_progress(
+        &mut progress,
+        "WorldGeneration.DungeonEntranceHallway",
+        0.65,
     );
     let mut current = (gen_x as f64, gen_y as f64);
     // `genVars.generatingDungeonPositionX/Y`: the int pair the C# writes in
@@ -3581,6 +3602,11 @@ pub fn generate_dungeon_with_data_variables(
     // entrance's own record (`GenerateEntrance` at `:474`,
     // `LegacyDungeonEntrance.cs:313-347`), then the rooms (:480-487) and the
     // halls (:488-495) appended by `CalculatePlatformsAndDoors`.
+    emit_dungeon_progress(
+        &mut progress,
+        "WorldGeneration.DungeonFindingDoorsAndPlatforms",
+        0.675,
+    );
     let (doors, room_hall_platforms) =
         calculate_platforms_and_doors(world, &rooms, &halls, dual);
     let mut platforms = entrance_platforms;
@@ -3671,6 +3697,7 @@ pub fn generate_dungeon_with_data_variables(
         color.window_closed_glass_wall(),
         color.window_edge_wall(),
     );
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonEarly", 0.7);
     let trap_bounds: Vec<(i32, i32, i32, i32)> = if let Some(fp) = fp {
         early_dual_features(
             world,
@@ -3706,6 +3733,7 @@ pub fn generate_dungeon_with_data_variables(
     };
     let spike_sets =
         super::dungeon_room_content::DungeonTileSets::build(&spike_style_list, dual);
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonSpikes", 0.75);
     // `:499` — Spikes. a02-DF1-2: the `DungeonData.CanGenerateFeatureAt`
     // entrance term (`DungeonData.cs:134-137`, Dome/Tower refuse
     // `DungeonGlobalSpikes` inside their box) is live; the LivingWood/Beehive
@@ -3733,7 +3761,7 @@ pub fn generate_dungeon_with_data_variables(
             r,
         );
     }
-    // `:501` — Doors.
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonDoors", 0.8);
     place_doors(
         world,
         &doors,
@@ -3741,6 +3769,11 @@ pub fn generate_dungeon_with_data_variables(
         brick,
         wall,
         r,
+    );
+    emit_dungeon_progress(
+        &mut progress,
+        "WorldGeneration.DungeonWallVariants",
+        0.825,
     );
     if let Some(fp) = fp {
         // `:503` — Wall variants.
@@ -3753,9 +3786,14 @@ pub fn generate_dungeon_with_data_variables(
             r,
         );
     }
-    // `:505` — Platforms.
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonPlatforms", 0.85);
     place_platforms(world, &platforms, colour_platform_style(color), r);
     if let Some(fp) = fp {
+        emit_dungeon_progress(
+            &mut progress,
+            "WorldGeneration.DungeonBiomeChests",
+            0.875,
+        );
         // `:507` — Biome chests (`DungeonGlobalBiomeChests.cs:15-28`: a
         // `DualDungeon` runs `BiomeChests_DualDungeons`, the rest
         // `BiomeChests`).
@@ -3812,6 +3850,7 @@ pub fn generate_dungeon_with_data_variables(
             vec![style0]
         };
         let style_list: &[super::dungeon_room_content::RoomStyle] = &style_quad;
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonBookshelves", 0.9);
         {
             let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
             bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
@@ -3833,6 +3872,7 @@ pub fn generate_dungeon_with_data_variables(
             };
             super::dungeon_room_content::bookshelves(world, r, &data);
         }
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonChests", 0.92);
         // `:510-511` — Basic chests.
         place_basic_chests(
             world,
@@ -3843,9 +3883,11 @@ pub fn generate_dungeon_with_data_variables(
             entrance_type,
             stock.as_deref_mut(),
         );
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonArea", 0.935);
         // `:513-514` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
         // Ground/Paintings/Banners; those passes sample the inflated box.
         let fp_light = inflate_bounds(fp, world.width, world.height);
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonLights", 0.94);
         // `:516` — Lights. `DungeonGlobalLights` reads
         // `data.CanGenerateFeatureAt(this, x, y)` (the generated pit/drop-trap
         // bounds veto it) and `genVars.dungeonGenerationStyles` through
@@ -3863,6 +3905,7 @@ pub fn generate_dungeon_with_data_variables(
             },
             r,
         );
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonTraps", 0.95);
         // `:518` — Traps. The dual arm reads `IsConsideredDungeonWall` over
         // the per-dungeon style sets plus `CanGenerateFeatureAt` and the
         // Temple wall guard, and ends with the mayan-trap pass over the
@@ -3879,6 +3922,7 @@ pub fn generate_dungeon_with_data_variables(
             global_feature_scalar,
             r,
         );
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonFurniture", 0.96);
         // `:520` — Ground furniture: the classic `GroundFurniture` pass
         // (the `dungeon_room_content` selection + placement tail) and the
         // `GroundFurniture_DualDungeons` arm on a dual world.
@@ -3908,6 +3952,7 @@ pub fn generate_dungeon_with_data_variables(
             let inner = rng.0;
             r.restore_inner(inner);
         }
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonPictures", 0.97);
         // `:522` — Paintings. `data.globalFeatureScalar` is 1.0 on a
         // legacy dungeon and `max(1, rooms/20)` under DualDungeon
         // (`DungeonCrawler.cs:383/:389`).
@@ -3934,6 +3979,7 @@ pub fn generate_dungeon_with_data_variables(
         // `style_list` (the dual quad), `trap_bounds` and the outer hitboxes
         // of the generated rooms whose `style` is `BiomeRugged`
         // (`BiomeRuggedDungeonRoom.cs:45-52`, `DungeonData.cs:157-164`).
+        emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonBanners", 0.98);
         const BANNER_STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
         let rugged_room_bounds: Vec<(i32, i32, i32, i32)> = rooms
             .iter()

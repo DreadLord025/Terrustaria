@@ -1127,7 +1127,7 @@ fn write_world_at(
     w.write_all(&world.rock_layer.to_le_bytes())?;
     w.write_all(&world.time.to_le_bytes())?;
     w.write_all(&[u8::from(world.day_time)])?;
-    w.write_all(&[world.moon_type, world.moon_phase])?;
+    w.write_all(&[world.moon_type, world.moon_phase as u8])?;
     // `Main.tileFrameImportant` (`Main.cs:1429`): `SaveFileFormatHeader`
     // writes the compiled static table (`WorldFile.cs:1187-1203`), and the
     // v24 tile writer (`wld::sections::tiles::write`, `SaveWorldTiles:1482`)
@@ -1433,7 +1433,11 @@ fn write_world_at(
     for &s in &world.cave_back_style {
         w.write_all(&s.to_le_bytes())?; // [28..44]
     }
-    w.write_all(&[world.ice_back_style, world.jungle_back_style, world.hell_back_style])?; // [44..47]
+    w.write_all(&[
+        world.ice_back_style as u8,
+        world.jungle_back_style as u8,
+        world.hell_back_style as u8,
+    ])?; // [44..47] (.trwld seats one byte each)
     w.write_all(&[
         world.snow_bg_style,
         world.desert_bg_style,
@@ -2069,7 +2073,7 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     world.day_time = r.u8()? != 0;
     if version >= 2 {
         world.moon_type = r.u8()?;
-        world.moon_phase = r.u8()?;
+        world.moon_phase = i32::from(r.u8()?);
     }
     let imp_len = r.u32()? as usize;
     if imp_len > 1 << 16 {
@@ -2337,9 +2341,9 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         for slot in world.cave_back_style.iter_mut() {
             *slot = r.i32()?; // [28..44]
         }
-        world.ice_back_style = r.u8()?; // [44]
-        world.jungle_back_style = r.u8()?; // [45]
-        world.hell_back_style = r.u8()?; // [46]
+        world.ice_back_style = i32::from(r.u8()?); // [44]
+        world.jungle_back_style = i32::from(r.u8()?); // [45]
+        world.hell_back_style = i32::from(r.u8()?); // [46]
         world.snow_bg_style = r.u8()?; // [47]
         world.desert_bg_style = r.u8()?; // [48]
         world.ocean_bg_style = r.u8()?; // [49]

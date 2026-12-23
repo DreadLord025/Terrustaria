@@ -3283,13 +3283,15 @@ impl App {
         // `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:33-91`): the
         // live projectile slots feed the container-bank arm (Money Trough /
         // Chester -> -2, Void Lens -> -5), c0585.
-        let in_range = craft::chests_in_range_with_projectiles(
+        let open_chests = self.open_chest_indices();
+        let in_range = craft::chests_in_range_with_projectiles_open(
             &self.world,
             player,
             &self.world_chests,
             self.projectiles.slots(),
             self.settings.craft_from_nearby_chests,
             crate::chest::use_void_bag(self),
+            &open_chests,
         );
         // `:42250`'s `Main.availableRecipe[recipeIndex]` indexes the RAW list, so
         // the grid narrows only what is shown (`NewCraftingUI.cs:596-611`).
@@ -9136,7 +9138,7 @@ impl App {
         // `QuickStacking.cs:263` passes `player.position` (the hitbox
         // TOP-LEFT), not the centre (B9/F11).
         let player_pos = self.player.as_ref().map(|p| (p.x, p.y));
-        let open_chest = self.open_container();
+        let open_chests = self.open_chest_indices();
         // The range + locked scan first (immutable borrows), then the mutable
         // slot borrows — the two cannot overlap.
         let mut in_range: Vec<(usize, bool, (f32, f32))> = Vec::new();
@@ -9152,7 +9154,12 @@ impl App {
                 if dx * dx + dy * dy > crate::craft::CHEST_RANGE_PX * crate::craft::CHEST_RANGE_PX {
                     continue;
                 }
-                let locked = crate::chest::is_locked_or_in_use(&self.world_chests, &self.world, idx, open_chest);
+                let locked = crate::chest::is_locked_or_in_use_any(
+                    &self.world_chests,
+                    &self.world,
+                    idx,
+                    &open_chests,
+                );
                 in_range.push((idx, locked, (cx, cy)));
             }
         }

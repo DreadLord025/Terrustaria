@@ -9855,6 +9855,30 @@ mod tests {
         assert_eq!(m.new_music, 93, "the event over, the ladder resumes");
     }
 
+    /// AUDIT-4 c3991/c3992: credits-roll 89 and Torch God 101 are else-if arms,
+    /// so the moon-event tail (`Main.cs:13247-13254`) still overrides them.
+    #[test]
+    fn c3991_moon_tail_overrides_credits_and_torch_god() {
+        for credits in [false, true] {
+            let mut m = system();
+            let mut e = env(false);
+            e.credits_roll = credits;
+            e.in_torch_god_minigame = !credits;
+            e.moon_tail_band = true;
+            e.pumpkin_moon = true;
+            m.decide_new_music(e.clone());
+            assert_eq!(m.new_music, 30, "pumpkin moon overrides 89/101");
+            e.snow_moon = true;
+            m.decide_new_music(e);
+            assert_eq!(m.new_music, 32, "snow moon wins last");
+        }
+        let mut m = system();
+        let mut e = env(false);
+        e.credits_roll = true;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 89, "no moon event keeps 89");
+    }
+
     #[test]
     fn the_surface_tail_blood_rain_and_wind() {
         // Night: blood moon 2 over rain 19 over night 3 (`:13232-13240`).

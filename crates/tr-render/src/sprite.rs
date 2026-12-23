@@ -107,7 +107,7 @@ pub struct SpriteInstance {
     /// The scissor rect in force when the instance was pushed, as
     /// `[x, y, w, h]` in framebuffer pixels ([`crate::clip::NO_CLIP`] when
     /// unclipped). `UIElement.Draw`'s `OverflowHidden` path
-    /// (`UIElement.cs:222-237`) is a device scissor in the C#; the port bakes
+    /// (`UIElement.cs:226-241`) is a device scissor in the C#; the port bakes
     /// the rect into the instance and the fragment shader discards outside it.
     pub clip: [f32; 4],
     /// The blend batch this instance rides ([`BlendMode`]): the C# ends and
@@ -116,12 +116,12 @@ pub struct SpriteInstance {
     /// each range into contiguous blend runs in `draw_ranges` (S1-G-3).
     pub blend: u32,
     /// Per-corner vertex colours in `[r, g, b, a]` order — TL, TR, BL, BR
-    /// (`Lighting.VertexColors`, `Lighting.cs:287-365`). The vertex shader picks
+    /// (`Lighting.VertexColors`, `Lighting.cs:297-382`). The vertex shader picks
     /// one colour per quad corner (the same corner the position/uv uses) and
     /// the rasteriser interpolates it across the two triangles — exactly XNA's
     /// `SpriteBatch.Draw(..., VertexColors, ...)` path (`Main.tileBatch`).
-    /// J5-11: `WallDrawing.cs:139` (`Lighting.GetCornerColors`) and the
-    /// underground dirt backdrop (`Main.cs:53463`) feed four distinct corners.
+    /// J5-11: `WallDrawing.cs:141` (`Lighting.GetCornerColors`) and the
+    /// underground dirt backdrop (`Main.cs:54925-54928`) feed four distinct corners.
     ///
     /// Flat sprites set all four to [`Self::color`], so the pre-J5-11
     /// single-tint pipeline is byte-identical. This field sits after `blend`
@@ -145,7 +145,7 @@ pub struct SpriteInstance {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum BlendMode {
-    /// `BlendState.AlphaBlend` (`Main.cs:22193`, `:28182`) — the default
+    /// `BlendState.AlphaBlend` (`Main.cs:28182`, `:22612`) — the default
     /// batch; the premultiplied-source convention documented at the pipeline
     /// (`sprite.rs`'s alpha factors, research/41 D-2).
     ///
@@ -298,11 +298,16 @@ pub const PASS_BUFFERS: usize = 6;
 /// the u64 sort key (bits 48..63; [`crate::batch::sort_key`] uses bits
 /// 0..47): pass N's keys sort after every pass < N's, preserving the End
 /// boundaries while the epoch-0 first pass keeps the exact old keys.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Debug)]
 struct TileBatchState {
     cursor: Option<crate::batch::BatchCursor>,
     epoch: u16,
     queued: usize,
+    /// `_textureIdLookup` (`TileBatch.cs:131`): stable sheet id -> 0-based
+    /// first-use ordinal within the current pass.
+    texture_ordinals: std::collections::HashMap<u32, u16>,
+    /// `_passTextureCount` (`TileBatch.cs:129`): next first-use ordinal.
+    next_texture_ordinal: u16,
 }
 
 impl TileBatchState {
@@ -331,10 +336,24 @@ impl TileBatchState {
     fn next_key(&mut self, tex: u32) -> u64 {
         self.queued = self.queued.saturating_add(1);
         let epoch = (self.epoch as u64) << 48;
-        match self.cursor.as_mut() {
-            Some(cursor) => crate::batch::sort_key(cursor.take_layer(tex), tex) | epoch,
-            None => epoch,
+        let Some(cursor) = self.cursor.as_mut() else {
+            return epoch;
+        };
+        let layer = cursor.take_layer(tex);
+        let texture_id = self.texture_id(tex);
+        crate::batch::sort_key(layer, texture_id) | epoch
+    }
+
+    /// `CreateBatch`'s texture id (`TileBatch.cs:513-521`): the next 0-based
+    /// ordinal on a sheet's first use in the pass, cached in `_textureIdLookup`.
+    fn texture_id(&mut self, tex: u32) -> u32 {
+        if let Some(&id) = self.texture_ordinals.get(&tex) {
+            return id as u32;
         }
+        let id = self.next_texture_ordinal;
+        self.next_texture_ordinal = self.next_texture_ordinal.wrapping_add(1);
+        self.texture_ordinals.insert(tex, id);
+        id as u32
     }
 
     /// `TileBatch.End` (`TileBatch.cs:538-555`, `:717-725`): close the
@@ -343,6 +362,9 @@ impl TileBatchState {
     fn end_batch(&mut self) {
         self.cursor = None;
         self.queued = 0;
+        // FlushLayered: _passTextureCount = 0; _textureIdLookup.Clear().
+        self.texture_ordinals.clear();
+        self.next_texture_ordinal = 0;
         self.epoch = self.epoch.saturating_add(1);
     }
 
@@ -461,11 +483,11 @@ pub struct SpriteRenderer {
     pub map: Vec<SpriteInstance>,
     pub ui: Vec<SpriteInstance>,
     pub sheets: HashMap<String, [f32; 4]>,
-    /// S1-G-11: stable per-sheet texture ids for the `TileBatch` sort —
-    /// sheet names in lexicographic order, 1-based (0 stays "no sheet").
-    /// The vanilla id is the pass-local first-use ordinal
-    /// (`TileBatch.cs:513-521`); the port's stable ids keep the sort
-    /// deterministic across runs and atlas repacks (batch.rs deviation 1).
+    /// S1-G-11: stable per-sheet batch-identity ids for the `TileBatch`
+    /// sort — sheet names in lexicographic order, 1-based (0 stays "no
+    /// sheet"). Only the batch identity: the sort key's texture field is the
+    /// pass-local first-use ordinal (`TileBatch.cs:513-521`) assigned in
+    /// `TileBatchState::texture_id`.
     sheet_ids: HashMap<String, u32>,
     /// Reverse-lookup cache for [`Self::sheet_id_at`]: the last resolved
     /// `(normalized rect, id)`. Consecutive tile draws ride the same sheet,
@@ -1430,11 +1452,11 @@ impl SpriteRenderer {
         decode_page_uv(uv, self.page_grid, self.atlas_size, self.page_size)
     }
 
-    /// S1-G-11: the stable texture id of a sheet for the `TileBatch` sort.
-    /// The vanilla id is the texture's first-use ordinal within the pass
-    /// (`TileBatch.cs:513-521`); the port assigns lexicographic 1-based ids
-    /// so the order is deterministic across runs and atlas repacks
-    /// (batch.rs deviation 1). 0 = unknown sheet.
+    /// S1-G-11: the stable batch-identity id of a sheet for the `TileBatch`
+    /// sort (deterministic across runs and atlas repacks). The sort key's
+    /// texture field is the pass-local first-use ordinal
+    /// (`TileBatch.cs:513-521`), assigned in `TileBatchState::texture_id`.
+    /// 0 = unknown sheet.
     pub fn sheet_batch_id(&self, sheet: &str) -> u32 {
         self.sheet_ids.get(sheet).copied().unwrap_or(0)
     }
@@ -1507,8 +1529,8 @@ impl SpriteRenderer {
     /// The sort key a world push lands on (`GetNextSpriteIndex`,
     /// `TileBatch.cs:421-439`): unlayered ranges stay 0 in pass 0;
     /// otherwise the cursor resolves the armed layer / texture-change
-    /// auto-increment and the key composes with the sheet's stable id and
-    /// the pass epoch.
+    /// auto-increment and the key composes with the sheet's pass-local
+    /// first-use ordinal and the pass epoch.
     fn world_sort(&mut self, uv: [f32; 4]) -> [u32; 2] {
         let tex = if self.tile_batch.cursor.is_some() {
             self.sheet_id_at(Self::uv_lookup_origin(uv))
@@ -3973,6 +3995,27 @@ mod tests {
         tb.end_batch();
         let unlayered = tb.next_key(0);
         assert!(unlayered > p1_a);
+    }
+
+    /// c32157 — the sort key's texture field is the pass-local first-use
+    /// ordinal (`TileBatch.cs:513-521`), not the sheet's stable id: the sheet
+    /// used first gets ordinal 0 even when its stable id is larger.
+    #[test]
+    fn c32157_texture_ids_are_first_use_ordinals_within_the_pass() {
+        let mut tb = TileBatchState::default();
+        tb.set_layer(2, 0);
+        let first = tb.next_key(900);
+        tb.set_layer(2, 0);
+        let second = tb.next_key(5);
+        tb.set_layer(2, 0);
+        let first_again = tb.next_key(900);
+        assert_eq!(first, 0x0200_0000);
+        assert_eq!(second, 0x0200_0001);
+        assert_eq!(first_again, 0x0200_0000);
+        // End()/FlushLayered resets the ordinal map for the next pass.
+        tb.end_batch();
+        tb.set_layer(2, 0);
+        assert_eq!(tb.next_key(5), (1u64 << 48) | 0x0200_0000);
     }
 
     /// F479 c3446 — `SetLayer` (`TileBatch.cs:237-240`) rejects

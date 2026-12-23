@@ -48,7 +48,7 @@
 //! cleanly.
 //!
 //! DISPATCH: every one of the seven kinds is gated to this module at
-//! `projectile.rs:50519` (`if crate::projectile_frost_shots::handles(...)`,
+//! `projectile.rs` (`if crate::projectile_frost_shots::handles(...)`,
 //! ahead of the `match data.ai_style`), so these are
 //! the live arms — `projectile_ai_frostmoon::step`/`ornament`/`spike_pulse`/
 //! `present` never run (dead code; the two copies have already diverged).
@@ -180,7 +180,7 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
 fn needle(p: &mut Projectile, world: &World) {
     // `:58082-58086` — the first-tick latch + SoundID.Item1 (S1-E-21h d76,
     // `:58085`; every frost kind is gated to this module at
-    // `projectile.rs:50519`, so this is the live arm — the
+    // `projectile.rs`, so this is the live arm — the
     // `projectile_ai_frostmoon` copies are dead code).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
@@ -208,7 +208,7 @@ fn needle(p: &mut Projectile, world: &World) {
 fn wave(p: &mut Projectile, world: &World) {
     // `:57211-57215` — the `localAI[1]` latch + SoundID.Item8 (S1-E-21h
     // d76, `:57214`; every frost kind is gated to this module at
-    // `projectile.rs:50519` — the `projectile_ai_frostmoon` copies are dead).
+    // `projectile.rs` — the `projectile_ai_frostmoon` copies are dead).
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -276,7 +276,7 @@ fn missile(
     // `:56086` — the light plot (skipped, no light layer).
     // `:56107-56111` — the `ai[1]` latch + SoundID.Item42 (S1-E-21h d76,
     // `:56110`; a legacy id-2 style, `SoundID.cs:498`). Every frost kind
-    // is gated to this module at `projectile.rs:50519`; the
+    // is gated to this module at `projectile.rs`; the
     // `projectile_ai_frostmoon` copies are dead code.
     // `:56087-56106` — W4-g63: the two dust rolls at `alpha == 0`
     // RE-ARMED (the Next(3)/Next(10)/Next(4)/Next(5) draws ride the
@@ -322,7 +322,7 @@ fn spear_core(p: &mut Projectile, world: &World) {
     p.rot += p.vel.x * 0.1;
     // `Projectile.cs:25562-25565` — the aiStyle-14 arm's tail clamp:
     // `if (velocity.Y > 16f) velocity.Y = 16f` (in AI, before the movement
-    // pass; `projectile.rs:7149-7151` has the same clamp).
+    // pass; `projectile.rs`'s `ai_spear_dust_player` has the same clamp).
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
@@ -815,5 +815,40 @@ mod tests {
         p.pos = Vec2::new(144.0, 150.0);
         frost_shot_step(&mut p, &w);
         assert!((p.vel.x - -2.0).abs() < 1e-6, "the active tile blocks");
+    }
+
+    /// c19137 / c19138 — the slide zeroing compares the f32 slot widened to
+    /// double (`:25396`) and raises `netUpdate = true` (`:25399`).
+    /// 0.010309278f32 * 0.97f32 rounds to exactly 0.01f32 (0.009999999776 in
+    /// double, which is `< 0.01`), so the V is zeroed and flagged for sync.
+    #[test]
+    fn c19137_spear_core_zeroes_small_slide_and_sets_net_update() {
+        let w = world();
+        let mut p = proj(ORNAMENT_HOSTILE, 0.010309278, 0.0);
+        p.ai[0] = 5.0;
+        p.net_update = false;
+        frost_shot_step(&mut p, &w);
+        assert_eq!(p.vel.x, 0.0, "0.01f32 < 0.01 double (`:25396`)");
+        assert!(p.net_update, "netUpdate = true (`:25399`)");
+    }
+
+    /// c19139 — wet aiStyle-14 ricochet: `wetVelocity` comes from the single
+    /// pre-ricochet `TileCollision` (`:17626-17669`) and is what
+    /// `UpdatePosition` integrates (`:20460-20463`); the ricochet
+    /// (`:19756-19763`) edits `velocity` only.
+    #[test]
+    fn c19139_wet_spear_core_integrates_pre_ricochet_wet_velocity() {
+        let mut w = world();
+        put(&mut w, 11, 10, 127);
+        let mut p = proj(ORNAMENT_HOSTILE, 4.0, 0.0);
+        p.pos = Vec2::new(156.0, 160.0);
+        p.wet = true;
+        p.wet_capture = Some(p.vel);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.x - -2.0).abs() < 1e-6, "ricochet on velocity: 4 * -0.5");
+        assert!(
+            (p.pos.x - 158.0).abs() < 1e-4,
+            "wetVelocity.x = the blocked axis restored to 2 (not -1)"
+        );
     }
 }

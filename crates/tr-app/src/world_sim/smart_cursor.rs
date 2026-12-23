@@ -185,6 +185,35 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         } else {
             (0, 0)
         };
+    let hitbox = |x: f32, y: f32, w: f32, h: f32| smart_cursor::PlayerHitbox {
+        position: (x, y),
+        width: w as i32,
+        height: h as i32,
+    };
+    let mut player_hitboxes = Vec::new();
+    if !player.dead && !player.ghost {
+        player_hitboxes.push(hitbox(player.x, player.y, player.width, player.height));
+    }
+    for peer in app.remote_players.values() {
+        // `Peer.hp == 0`/`dead` is the port's death marker; no ghost field.
+        if !peer.dead {
+            player_hitboxes.push(hitbox(
+                peer.x,
+                peer.y,
+                crate::player::WIDTH,
+                crate::player::HEIGHT,
+            ));
+        }
+    }
+    let npc_hitboxes: Vec<smart_cursor::PlayerHitbox> = app
+        .npcs
+        .iter()
+        .filter(|n| n.hp > 0)
+        .map(|n| {
+            let (w, h) = n.size();
+            hitbox(n.x, n.y, w, h)
+        })
+        .collect();
     let lookup = Lookup {
         grapple_targets,
         item: item_port(app),
@@ -237,6 +266,14 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         // `Main.netMode == 1` — the port is singleplayer.
         is_mp_client: false,
         mp_miners: Default::default(),
+        // `Collision.EmptyTile` (`Collision.cs:1368-1381`) and `Step_Boulders`
+        // (`SmartCursorHelper.cs:941-949`): the `Main.player[0..255)` boxes
+        // (`active && !dead && !ghost`) and the `Main.npc[0..maxNPCs)` boxes
+        // (`active`). The local player qualifies unless dead/ghost; a remote
+        // peer is active while in `remote_players` and not `dead`.
+        player_hitboxes,
+        // `Main.npc[0..maxNPCs)` — every active NPC (`n.hp > 0`).
+        npc_hitboxes,
         player_position: (player.x, player.y),
         // `Step_Pickaxe_MineSolids` takes the LIVE `player.width` in C#
         // (`SmartCursorHelper.cs:124`), not the 20 px default.

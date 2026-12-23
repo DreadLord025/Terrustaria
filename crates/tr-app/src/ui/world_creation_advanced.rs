@@ -947,7 +947,10 @@ fn draw_seed_button(
     }
 }
 
-/// The wrapped description body — the bestiary's greedy word wrap.
+/// The wrapped description body — the bestiary's greedy word wrap. Explicit
+/// `'\n'` hard breaks (the joined secret-seed lines from
+/// `GetJoinedSecretSeedString`) are preserved: each hard line wraps on its
+/// own, like C# `ChatManager.CreateWrappedText` (`ChatManager.cs:153-174`).
 fn wrap_lines(
     r: &SpriteRenderer,
     lookups: &Lookups,
@@ -955,23 +958,33 @@ fn wrap_lines(
     scale: f32,
     max_w: f32,
 ) -> Vec<String> {
+    wrap_hard_lines(text_in, |s| text::hud_text_width(r, lookups, s, scale), max_w)
+}
+
+/// [`wrap_lines`]'s greedy wrap over the `'\n'`-separated hard lines: a blank
+/// segment keeps an empty line instead of being collapsed into the neighbours.
+fn wrap_hard_lines(text_in: &str, measure: impl Fn(&str) -> f32, max_w: f32) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text_in.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        } else {
-            current = candidate;
+    for segment in text_in.split('\n') {
+        let mut current = String::new();
+        for word in segment.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if !current.is_empty() && measure(&candidate) > max_w {
+                lines.push(std::mem::take(&mut current));
+                current = word.to_string();
+            } else {
+                current = candidate;
+            }
         }
-    }
-    if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
+        if !current.is_empty() {
+            lines.push(current);
+        } else if segment.trim().is_empty() {
+            lines.push(String::new());
+        }
     }
     lines
 }

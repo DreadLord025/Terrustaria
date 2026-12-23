@@ -251,6 +251,11 @@ pub struct LightParams {
     pub demon_torch: f32,
     /// `Main.DiscoR/G/B`: the rainbow cycle shared with waterfalls and gemspark.
     pub disco: [u8; 3],
+    /// `Main.masterColor` (0..=1): the master-rarity pulse oscillator
+    /// (`Main.cs:1334`, stepped in `Main.cs:18505-18515`; the `App.master_color`
+    /// field). Read by the 698 dead-cells jar lid colour (`TileDrawing.cs:9757`);
+    /// not part of the light cache key.
+    pub master_color: f32,
     /// `Main.GlobalTimeWrappedHourly` (wall-clock seconds mod 3600).
     pub global_time: f32,
     /// `Main.timeForVisualEffects` (ticks since start). C# declares it
@@ -325,6 +330,7 @@ impl Default for LightParams {
             mouse_text_color: 225,
             demon_torch: 1.0,
             disco: [255, 0, 0],
+            master_color: 1.0, // `Main.cs:1334`: `masterColor = 1f`.
             global_time: 0.0,
             time_for_visuals: 0.0,
             time: 54000.0,

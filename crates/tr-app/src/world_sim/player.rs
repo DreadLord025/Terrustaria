@@ -778,6 +778,53 @@ fn myplayer_tail(
 
 macro_rules! drain_hurt_tail {
     ($app:ident, $p:ident, $spawn_ctx:ident, $npc_buff_drain:ident) => {{
+                    // F2-6 / W4-g17 — the dodge visual bursts (`Player.cs:
+                    // 38566-38588`, `player_gore_c`): the sash (`kind 5`) and ninja
+                    // (`kind 1`) handlers queued the kind + hit-moment state. The
+                    // C# emits them at the top of `Hurt` (before the early return
+                    // and before every other hurt effect).
+                    while let Some((kind, state)) = $p.take_dodge_gores() {
+                        match kind {
+                            5 => crate::player_gore_c::mystic_sash_dodge_gores(
+                                &state,
+                                &mut $app.gore,
+                                &mut $app.dust,
+                                &$spawn_ctx,
+                                $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                                &$app.world,
+                            ),
+                            1 => crate::player_gore_c::ninja_dodge_gores(
+                                &state,
+                                &mut $app.gore,
+                                &mut $app.dust,
+                                &$spawn_ctx,
+                                $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                                &$app.world,
+                            ),
+                            _ => {}
+                        }
+                    }
+                    // W4-f50 — the football return + golf-club despawn (`Player.cs:
+                    // 38607-38632`): the C# runs both at the HEAD of the local Hurt
+                    // block, BEFORE the magic cuffs ManaEffect (`:38654`), the Solar
+                    // blast (`:38658`), the hurt text (`:38738`) and the retaliate
+                    // block (`:38769`). The queued football request carries the
+                    // hit-moment center so the drain does not read the post-move
+                    // player.
+                    crate::hurt_modifiers::drain_football(
+                        $p,
+                        &mut $app.projectiles,
+                        &mut $app.inventory,
+                        &mut $app.mouse_item,
+                        $app.local_id as u8,
+                    );
+                    let held = $app.inventory[$app.selected].kind;
+                    crate::hurt_modifiers::drain_golf_club_kill(
+                        $p,
+                        &mut $app.projectiles,
+                        held,
+                        $app.local_id as u8,
+                    );
                     // `Player.ManaEffect` (`Player.cs:4520-4527`): the cuffs' restore
                     // spawns `CombatText.NewText(playerRect, HealMana, amount)` at the
                     // hurt position (`:4522`); the NetMessage 43 send (`:4523-4526`)
@@ -789,11 +836,14 @@ macro_rules! drain_hurt_tail {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
+                        // C# `new Rectangle((int)position.X, (int)position.Y,
+                        // width, height)` (`Player.cs:4522`) — the origin and
+                        // box truncate to int (c26578/c26579).
                         let location = crate::combat_text::Rect {
-                            x: $p.x,
-                            y: $p.y,
-                            width: $p.width,
-                            height: $p.height,
+                            x: ($p.x as i32) as f32,
+                            y: ($p.y as i32) as f32,
+                            width: ($p.width as i32) as f32,
+                            height: ($p.height as i32) as f32,
                         };
                         let rng = $app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         crate::combat_text::spawn_amount(
@@ -815,7 +865,7 @@ macro_rules! drain_hurt_tail {
                     // `ConsumeSolarFlare` → `NewProjectile(608)` → `Kill()` (the
                     // projectile's dust draws) runs BEFORE the hurt combat text
                     // (`:38738`) and the retaliate block (`:38769`).
-                    if let Some((center, damage)) = $p.take_solar_blast() {
+                    while let Some((center, damage)) = $p.take_solar_blast() {
                         let dolls = $p.doll_flags();
                         let luck = $p.luck();
                         $app.projectiles.solar_flare_blast(
@@ -837,7 +887,7 @@ macro_rules! drain_hurt_tail {
                     // drain spawns it ahead of the retaliate rolls on the
                     // `UpdatePlayers` stream (the mana text above, `:38654`,
                     // already drew first).
-                    if let Some((amount, crit)) = $p.take_hurt_text() {
+                    while let Some((amount, crit)) = $p.take_hurt_text() {
                         let text = amount.to_string();
                         // `FontAssets.CombatText[dramatic ? 1 : 0].MeasureString`
                         // (`CombatText.cs:71-76`): `Player.Hurt` passes `Crit`
@@ -852,11 +902,14 @@ macro_rules! drain_hurt_tail {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
+                        // C# `new Rectangle((int)position.X, (int)position.Y,
+                        // width, height)` (`Player.cs:38738`) — truncate like
+                        // the C# (int) casts (c26578/c26579).
                         let location = crate::combat_text::Rect {
-                            x: $p.x,
-                            y: $p.y,
-                            width: $p.width,
-                            height: $p.height,
+                            x: ($p.x as i32) as f32,
+                            y: ($p.y as i32) as f32,
+                            width: ($p.width as i32) as f32,
+                            height: ($p.height as i32) as f32,
                         };
                         let color = crate::combat_text::damage_text_color(crit, true, false);
                         crate::combat_text::spawn_amount(
@@ -872,7 +925,7 @@ macro_rules! drain_hurt_tail {
                             $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                     }
-                    if let Some(req) = $p.take_retaliate() {
+                    while let Some(req) = $p.take_retaliate() {
                         // S1-C-7 wave B — the retaliate block
                         // (`Player.cs:38769-38896`): the fall/petrify lane's hit
                         // runs inside `Player.Update` under the `UpdatePlayers`
@@ -893,30 +946,6 @@ macro_rules! drain_hurt_tail {
                         // intent (`NPC.cs:91190-91198`) — drain here.
                         $npc_buff_drain = true;
                     }
-                    // F2-6 / W4-g17 — the dodge visual bursts (`Player.cs:
-                    // 38566-38588`, `player_gore_c`): the sash (`kind 5`) and ninja
-                    // (`kind 1`) handlers queued the kind + hit-moment state.
-                    if let Some((kind, state)) = $p.take_dodge_gores() {
-                        match kind {
-                            5 => crate::player_gore_c::mystic_sash_dodge_gores(
-                                &state,
-                                &mut $app.gore,
-                                &mut $app.dust,
-                                &$spawn_ctx,
-                                $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                                &$app.world,
-                            ),
-                            1 => crate::player_gore_c::ninja_dodge_gores(
-                                &state,
-                                &mut $app.gore,
-                                &mut $app.dust,
-                                &$spawn_ctx,
-                                $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                                &$app.world,
-                            ),
-                            _ => {}
-                        }
-                    }
                     // `Player.PlayHurtSound` (`Player.cs:38904`): the hurt cue plays
                     // BEFORE the hit-dust loop (`:38906-38931`) — the C# call order
                     // `PlayHurtSound(); ...; if (statLife > 0) { ... Dust.NewDust ... }`.
@@ -924,7 +953,7 @@ macro_rules! drain_hurt_tail {
                     // (`Player.cs:38951-38954`). Every gameplay draw rides the
                     // `UpdatePlayers` stream (`Player.Hurt` runs under the
                     // `Main.cs:18034` swap).
-                    if $p.take_hurt_sound().is_some() {
+                    while $p.take_hurt_sound().is_some() {
                         let dont_starve = $app
                             .world
                             .seeds
@@ -967,20 +996,6 @@ macro_rules! drain_hurt_tail {
                         &$spawn_ctx,
                         &$app.world,
                         $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                    crate::hurt_modifiers::drain_football(
-                        $p,
-                        &mut $app.projectiles,
-                        &mut $app.inventory,
-                        &mut $app.mouse_item,
-                        $app.local_id as u8,
-                    );
-                    let held = $app.inventory[$app.selected].kind;
-                    crate::hurt_modifiers::drain_golf_club_kill(
-                        $p,
-                        &mut $app.projectiles,
-                        held,
-                        $app.local_id as u8,
                     );
                     if let Some(cue) = $p.take_death_sound() {
                         // W4-e10 — `Player.PlayDeathSound`'s decision tree
@@ -1237,6 +1252,29 @@ pub(crate) fn update_player_frames(app: &mut App) {
     }
 }
 
+/// c14012 — re-snap the `frame_inputs` swing fields from the post-`ItemCheck`
+/// `app.swing`/`app.swing_max`. [`update_player_body`] snapshots them at the
+/// tick head, BEFORE `update_editing` (the ItemCheck port) runs the C#'s
+/// `itemAnimation--` (`Player.cs:43218-43224`); `ItemCheck_ApplyUseStyle` /
+/// `ItemCheck_EmitUseVisuals` (`:43256`/`:44063`, lights `:45385`/`:45504`)
+/// and `PlayerFrame` read the decremented integer in the same tick. Called
+/// from `frame/world.rs::players_phase` right after `update_editing`.
+pub(crate) fn resync_frame_inputs_swing(app: &mut App) {
+    let swing = app.swing;
+    let swing_max = app.swing_max;
+    let swinging = super::editing::ticks_of(swing) > 0;
+    if let Some(p) = app.player.as_mut() {
+        p.frame_inputs.swing_active = swinging;
+        p.frame_inputs.swing_anim = swing;
+        p.frame_inputs.swing_anim_max = swing_max;
+        p.frame_inputs.swing_remaining = if swinging {
+            swing / swing_max.max(f32::EPSILON)
+        } else {
+            0.0
+        };
+    }
+}
+
 /// The single-tick player entry (`Player.Update` body + `PlayerFrame`), kept
 /// for the direct test rigs / callers. The world frame splits the pair around
 /// ItemCheck ([`update_player_body`] -> `update_editing` ->
@@ -1427,8 +1465,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         if buff_key {
             crate::potions::quick_buff(app);
         }
-        let heal_key = !text_input
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickHeal, app.keys.iter(), mouse_held(app));
+        // C# `Player.cs:24946`: the whole quick-use latch block sits inside
+        // `if (!drawingPlayerChat && !editSign && !editChest && !blockInput)`,
+        // so a text-input tick SKIPS the block and leaves `releaseQuickHeal`/
+        // `releaseQuickMana` frozen (c26585).
+        if !text_input {
+        let heal_key = crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickHeal, app.keys.iter(), mouse_held(app));
         let heal_edge = heal_key && !app.quick_heal_prev;
         app.quick_heal_prev = heal_key;
         if heal_edge {
@@ -1444,12 +1486,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // edge on the App like `mine_prev_down`. The C# runs it AFTER
         // QuickHeal (`:25000-25011`) and QuickBuff (`:24948`) — the
         // Buff -> Heal -> Mana order.
-        let mana_key = !text_input
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickMana, app.keys.iter(), mouse_held(app));
+        let mana_key = crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickMana, app.keys.iter(), mouse_held(app));
         let mana_edge = mana_key && !app.quick_mana_prev;
         app.quick_mana_prev = mana_key;
         if mana_edge {
             crate::potions::quick_mana(app);
+        }
         }
     }
     // `TriggersSet.cs:837-843` — snapshot `p.mouseInterface` BEFORE the
@@ -1471,10 +1513,20 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         middle: app.mouse_middle_held,
         forward: app.mouse_forward_held,
     };
-    let mount_key = !text_input
-        && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Mount, app.keys.iter(), mouse);
-    let mount_edge = mount_key && !app.mount_prev;
-    app.mount_prev = mount_key;
+    // c26586 — C# `Player.cs:24946`/`:24983`/`:25064-25075`: `releaseMount` is
+    // updated only inside the live, non-text control block (dead/ghost early
+    // return `:24922-24933`, text gate `:24946` freeze it); under
+    // `mapFullscreen` the `controlMount = false` write (`:24983`) makes
+    // `releaseMount = true` (`:25074`, the inverse of the `mount_prev` latch),
+    // so closing the map with R held fires QuickMount.
+    let (mount_edge, mount_prev_next) = if live_player && !text_input {
+        let key = !map_open
+            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Mount, app.keys.iter(), mouse);
+        (key && !app.mount_prev, key)
+    } else {
+        (false, app.mount_prev)
+    };
+    app.mount_prev = mount_prev_next;
     // c13347 — `Player.cs:24906`: `UpdateFailedDismount()` runs at the tick
     // head BEFORE the `controlMount` block's `QuickMount()` (`:25064-25068`).
     // The in-tick call inside `update_with_grapple_pooled` runs after this
@@ -1682,10 +1734,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             }
         }
         // `PickItemSelectionOverride` (`Player.cs:17511-17533`): the
-        // mouse-item arm (`:17513-17517`, slot 58) has no port (the live
-        // slot indexes the 50-grid); the smart-select arm is the override,
-        // then the afk auto-kite arm (`:17522-17530`, W4-d16 residual 8 —
-        // the 3600-tick gate + the holdStyle-0 use-button force).
+        // mouse-item arm (`:17513-17517`, slot 58) short-circuits BEFORE the
+        // smart-select arm (then the afk auto-kite arm `:17522-17530`), so a
+        // non-empty cursor stack suppresses both and owns the live slot
+        // (`SelectionState::cursor_selected`).
         // `controlTorch` = the LeftShift auto-select key (`Main.cTorch`).
         // `TriggersSet.CopyInto` (`:24946`) is skipped while a text field
         // owns the keyboard, and the map-fullscreen block zeroes
@@ -1711,24 +1763,20 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 p.afk_counter_for_kiting = 0;
             }
         }
-        // W4-d16 residual 8 — `UpdateEquips`' `RefreshAutoKitingFromItemTypeAndSlot`
-        // scan (`Player.cs:12981`/`:12988`): the C# `ResetEffects` clears
-        // `selectedKite = -1` (`:18634`) AFTER the `:25397`
-        // selection update reads it, so the override sees LAST tick's
-        // `UpdateEquips` pin (`:25814`). The port's `update_with_grapple`
-        // ResetEffects clear runs later in this pass; re-pinning here
-        // (pre-override, against this tick's inventory) gives the gate a
-        // live slot — the one-tick-early deviation is observation-identical
-        // for a stable inventory (the pin only changes when the kite moves
-        // slots, and the C# would catch up the next tick).
-        super::editing::kites::refresh_selected_kite(app);
+        // c26598 — `Player.cs:25397` (`selectedItemState.Update`) runs BEFORE
+        // `ResetEffects` clears `selectedKite` (`:18634`) and `UpdateEquips`
+        // re-pins it (`:12981`/`:12988`, called at `:25814`), so the afk
+        // auto-kite gate reads the PREVIOUS tick's pin. The pin now happens
+        // at the `UpdateEquips` slot (`player.rs::update_with_grapple_pooled`);
+        // do not re-scan the current inventory here.
         // a4 p00992 c26599/c26600 — `Player.cs:508-524`: `selectedItemState.Update`
         // applies buffered/overridden + the air-hold fallback BEFORE
         // `PickItemSelectionOverride` -> `SmartSelectLookup`, whose
         // `PickToolForStrategy` baseline is that post-update `selectedItem`
         // (`:17575`). Feed the candidate slot (not the pre-update `app.selected`).
+        let mouse_item_present = !app.mouse_item.is_air();
         let candidate = app.selection.candidate_selected(app.selected, &app.inventory);
-        let override_slot = if can_change {
+        let override_slot = if can_change && !mouse_item_present {
             let smart = app.player.as_ref().and_then(|p| {
                 let (sw, sh) = app.screen_size();
                 let mw = app.mouse_world(Vec2::new(sw, sh));
@@ -1741,6 +1789,8 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     mouse,
                     player_pos: (p.x, p.y),
                     player_h: p.height,
+                    tile_range_x: p.tile_range_x() as i32,
+                    tile_range_y: p.tile_range_y() as i32,
                     wet: p.wet,
                 };
                 crate::hotbar::smart_select_lookup(&ctx, control_torch, candidate)
@@ -1751,10 +1801,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         } else {
             None
         };
-        if let Some((new_sel, continue_auto_reuse)) =
-            app.selection
-                .update(app.selected, can_change, &app.inventory, override_slot)
-        {
+        if let Some((new_sel, continue_auto_reuse)) = app.selection.update_with_mouse_item(
+            app.selected,
+            can_change,
+            &app.inventory,
+            override_slot,
+            mouse_item_present,
+        ) {
             app.selected = new_sel;
             // `OnSelectionChanged` (`Player.cs:535-551`):
             // `itemTime = itemTimeMax = 0` (`:537`). The switch only
@@ -3390,6 +3443,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     &app.world,
                     &b,
+                    crate::bug_net::role_net_mode(&app.net) as i32,
                 );
             }
             // audit-4 c26672/c26673 — `QuickMount`'s no-space tink +
@@ -3423,11 +3477,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 );
             }
             // `drain_hurt_tail!` replays the queued `Player.Hurt` draws in the
-            // source's statement order: magicCuffs ManaEffect (`Player.cs:38654`)
-            // -> Solar Flare 608 (`:38658-38674`) -> hurt combat text (`:38738`)
-            // -> retaliate (`:38769`) -> dodge gores (`:38435-38508`) -> hurt
-            // sound (`:38904`) -> hit dust (`:38906-38931`) -> football/golf
-            // (`:38607-38632`) -> death cue (`:39247`). Defined here so the
+            // source's statement order: dodge gores (`:38435-38508`, the dodge
+            // early return) -> football/golf (`:38607-38632`) -> magicCuffs
+            // ManaEffect (`:38654`) -> Solar Flare 608 (`:38658-38674`) -> hurt
+            // combat text (`:38738`) -> retaliate (`:38769`) -> hurt sound
+            // (`:38904`) -> hit dust (`:38906-38931`) -> death cue (`:39247`).
+            // Defined here so the
             // fall/petrify lane (`:25403`/`:25533`/`:25551`, before
             // Yoraiz0rEye `:25670`) and the late touch/lava lane (`:27807`/
             // `:27902`, after the movement drains) both drain it.
@@ -3612,6 +3667,8 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         &app.world,
                         Vec2::new(mcx, mcy),
                         movement.x,
+                        Some(&mut app.audio),
+                        Some(&mut app.gore),
                     );
                 }
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);

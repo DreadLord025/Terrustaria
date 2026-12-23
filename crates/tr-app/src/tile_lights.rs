@@ -690,4 +690,126 @@ mod tests {
         assert_eq!(cells, vec![(5, 5), (5, 6), (6, 5)]);
         assert!(out.iter().all(|&(_, _, c)| c == [0.3, 0.6, 0.9]));
     }
+
+    // ---- W4-g18: the full hand-derived oracle replayed against the PRODUCTION
+    // `christmas_hook_chain_lights` (the integration mirror in
+    // `tests/main_addlight_batch1.rs` cannot import this binary crate's module). ----
+
+    /// Hand-derived f32-exact fixtures: (centre, mount, expected lights).
+    /// The tile sequence for the diagonal case pins the f32 rounding at
+    /// the near-boundary links (e.g. link 10 sits at x=95.99999 -> tile 5,
+    /// NOT 96 -> tile 6; link 15 at y=192.00003 -> tile 12).
+    const ORACLE_FIXTURES: &[(Vec2, Vec2, &[(i32, i32, [f32; 3])])] = &[
+        // A: the straight 160 px drop - 9 links, colours wrap 0..3,0..3,0;
+        // exit at remaining 16 < 30.
+        (
+            Vec2::new(160.0, 160.0),
+            Vec2::new(160.0, 320.0),
+            &[
+                (10, 10, [0.0, 0.2, 0.2]),
+                (10, 11, [0.1, 0.2, 0.0]),
+                (10, 12, [0.2, 0.1, 0.0]),
+                (10, 13, [0.2, 0.0, 0.2]),
+                (10, 14, [0.0, 0.2, 0.2]),
+                (10, 15, [0.1, 0.2, 0.0]),
+                (10, 16, [0.2, 0.1, 0.0]),
+                (10, 17, [0.2, 0.0, 0.2]),
+                (10, 18, [0.0, 0.2, 0.2]),
+            ],
+        ),
+        // B: a hook closer than 30 px never lights (`:29740` exit first).
+        (Vec2::new(160.0, 300.0), Vec2::new(160.0, 320.0), &[]),
+        // C: 150 px - 8 links (the 9th gate reads 22 < 30 after the step).
+        (
+            Vec2::new(160.0, 160.0),
+            Vec2::new(160.0, 310.0),
+            &[
+                (10, 10, [0.0, 0.2, 0.2]),
+                (10, 11, [0.1, 0.2, 0.0]),
+                (10, 12, [0.2, 0.1, 0.0]),
+                (10, 13, [0.2, 0.0, 0.2]),
+                (10, 14, [0.0, 0.2, 0.2]),
+                (10, 15, [0.1, 0.2, 0.0]),
+                (10, 16, [0.2, 0.1, 0.0]),
+                (10, 17, [0.2, 0.0, 0.2]),
+            ],
+        ),
+        // D: negative x - the truncate-first anchor reads -165 -> -10
+        // (NOT -11: `>> 4` would floor; the source form is `(int)v / 16`).
+        (
+            Vec2::new(-165.0, 0.0),
+            Vec2::new(-165.0, 160.0),
+            &[
+                (-10, 0, [0.0, 0.2, 0.2]),
+                (-10, 1, [0.1, 0.2, 0.0]),
+                (-10, 2, [0.2, 0.1, 0.0]),
+                (-10, 3, [0.2, 0.0, 0.2]),
+                (-10, 4, [0.0, 0.2, 0.2]),
+                (-10, 5, [0.1, 0.2, 0.0]),
+                (-10, 6, [0.2, 0.1, 0.0]),
+                (-10, 7, [0.2, 0.0, 0.2]),
+                (-10, 8, [0.0, 0.2, 0.2]),
+            ],
+        ),
+    ];
+
+    #[test]
+    fn w4_g18_production_332_walk_replays_the_hand_derived_fixtures() {
+        for (center, mount, expected) in ORACLE_FIXTURES {
+            let mut out = Vec::new();
+            christmas_hook_chain_lights(*center, *mount, &mut out);
+            assert_eq!(out.as_slice(), *expected, "centre {center:?} mount {mount:?}");
+        }
+    }
+
+    #[test]
+    fn w4_g18_production_diagonal_walk_pins_the_f32_boundary_links() {
+        // (0,0) -> (300,400): the 500 px diagonal, 16 px strides - 30 links.
+        let mut out = Vec::new();
+        christmas_hook_chain_lights(Vec2::ZERO, Vec2::new(300.0, 400.0), &mut out);
+        let tiles: Vec<(i32, i32)> = out.iter().map(|&(x, y, _)| (x, y)).collect();
+        assert_eq!(
+            tiles,
+            vec![
+                (0, 0), (0, 0), (1, 1), (1, 2), (2, 3), (3, 4), (3, 4),
+                (4, 5), (4, 6), (5, 7), (5, 8), (6, 8), (7, 9), (7, 10),
+                (8, 11), (9, 12), (9, 12), (10, 13), (10, 14), (11, 15),
+                (12, 16), (12, 16), (13, 17), (13, 18), (14, 19), (15, 19),
+                (15, 20), (16, 21), (16, 22), (17, 23),
+            ]
+        );
+        // The colours cycle 0,1,2,3 for all 30 links (30 = 7 full 4-row
+        // cycles + rows 0,1: link i uses row i % 4, so the last two links
+        // i=28,29 are rows 0 then 1).
+        let rows = [
+            [0.0f32, 0.2, 0.2],
+            [0.1, 0.2, 0.0],
+            [0.2, 0.1, 0.0],
+            [0.2, 0.0, 0.2],
+        ];
+        assert_eq!(out.len(), 30);
+        for (i, &(_, _, c)) in out.iter().enumerate() {
+            assert_eq!(c, rows[i % 4], "link {i}");
+        }
+    }
+
+    #[test]
+    fn w4_g18_production_nan_hook_stays_dark_and_colours_are_verbatim() {
+        // `:29745-29749` - a NaN distance exits before any light.
+        let mut nan_out = Vec::new();
+        christmas_hook_chain_lights(
+            Vec2::new(f32::NAN, f32::NAN),
+            Vec2::new(160.0, 320.0),
+            &mut nan_out,
+        );
+        assert!(nan_out.is_empty());
+        // The rows as written at Main.cs:29754/29758/29762/29766, and the
+        // FIRST light rides the pre-step position (`:29750` before `:29768`).
+        let mut out = Vec::new();
+        christmas_hook_chain_lights(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0), &mut out);
+        assert_eq!(out[0], (10, 10, [0.0, 0.2, 0.2])); // `0f, 0.2f, 0.2f`
+        assert_eq!(out[1].2, [0.1, 0.2, 0.0]); // `0.1f, 0.2f, 0f`
+        assert_eq!(out[2].2, [0.2, 0.1, 0.0]); // `0.2f, 0.1f, 0f`
+        assert_eq!(out[3].2, [0.2, 0.0, 0.2]); // `0.2f, 0f, 0.2f`
+    }
 }

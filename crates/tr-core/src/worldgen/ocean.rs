@@ -876,9 +876,12 @@ pub(crate) fn ocean_caves(
     gv: &mut GenVars,
     layers: &Layers,
     rng: &mut Rng,
-) {
+) -> bool {
     // `GenVars.CurrentDungeonGenVars.dungeonSide` — the Reset coin.
     let side_left = gv.dungeon_side_left;
+    // True when a side took the `:15250` branch and the C# wrote
+    // `progress.Message = Lang.gen[90].Value` (`:15252`).
+    let mut wrote_message = false;
     // `maxValue = 3` (remix 2).
     for i in 0..2 {
         // `:15250`: `i != 0 || dungeonSide < Right` and
@@ -903,6 +906,7 @@ pub(crate) fn ocean_caves(
         if !(roll || drunk || tenth) {
             continue;
         }
+        wrote_message = true;
         // `WorldGen.cs:15253-15257`: the `Next(55,95)` is drawn FIRST (even on
         // the right side, where the second draw overwrites it).
         let mut num = rng.range(55, 95);
@@ -916,6 +920,7 @@ pub(crate) fn ocean_caves(
         }
         ocean_cave(world, gv, layers, num, j, rng);
     }
+    wrote_message
 }
 
 // --- Remove Water From Sand / Shell Piles / Water Plants ----------------------

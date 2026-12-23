@@ -340,21 +340,15 @@ fn factor_acceleration(vel: Vec2, time: f32, descend: Vec2, lenience: i32) -> Ve
     vel - descend * (num * num) / 2.0 / time
 }
 
-/// `RainbowBoulder_PreventSpam` (`Projectile.cs:20044-20068`): the pool
-/// precomputes the count (the sibling-scan pattern — the count cannot
-/// change inside this slot's sub-step: only THIS slot dies, and it is
-/// excluded). `>= 7` same-owner same-kind boulders inside the 6000×6000
-/// centre box kills the shot. Returns `true` when the slot survives.
-///
-/// BLOCKED-CROSSFILE (c1911/a07-073): the C# reads `Center` at each call
-/// (`Projectile.cs:20048`) — from the AI's smart-bounce gates and from
-/// `RainbowBoulder_CheckBounce` after `HandleMovement`'s collision
-/// (`:19099`/`:20134`). The pool precomputes this bool at the tick head
-/// (before `boulder_step`), so a 1047 that moved/collided this tick boxes
-/// the siblings around the pre-move centre (boundary-only difference).
-/// Recomputing at call time needs the sibling slots inside the arm or a
-/// post-movement pool call — both in `projectile.rs`, outside this job's
-/// file.
+/// `RainbowBoulder_PreventSpam` (`Projectile.cs:20044-20068`): `>= 7`
+/// same-owner same-kind boulders inside the 6000×6000 centre box kills the
+/// shot. Returns `true` when the slot survives (`i == me` excluded). The
+/// production path is [`rainbow_spam_survives_live`]: the pool snapshots the
+/// sibling slots at the tick head and the box centre is read at CALL time
+/// (`Projectile.cs:20048`), matching C#'s per-call `Center` from the AI gates
+/// (`:26389`/`:26394`) and from `RainbowBoulder_CheckBounce` after
+/// `HandleMovement`'s collision (`:19099`/`:20128`/`:20134`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rainbow_spam_survives(siblings: &[Projectile], me: usize) -> bool {
     let p = &siblings[me];
     let (l, t, r, b) = centered_rect(center(p), Vec2::new(6000.0, 6000.0));
@@ -373,6 +367,80 @@ pub(crate) fn rainbow_spam_survives(siblings: &[Projectile], me: usize) -> bool 
         }
     }
     count < 7
+}
+
+/// One sibling slot's `RainbowBoulder_PreventSpam` inputs, copied by the pool
+/// at the tick head ([`snapshot_spam_siblings`]). Sibling slots do NOT move
+/// during THIS slot's sub-step (C# `Main.projectile[0..1000]` is walked
+/// sequentially), so the snapshot is the live sibling state; only the box
+/// CENTRE must be the slot's current `Center` (`:20048`).
+#[derive(Clone, Copy)]
+struct SpamSibling {
+    active: bool,
+    owner: u8,
+    kind: u16,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+thread_local! {
+    /// ponytail: per-tick sibling snapshot for the deep `rainbow_smart_bounce`
+    /// calls; replace with an explicit `&[Projectile]` view if `boulder_step`
+    /// is ever driven outside the pool tick.
+    static SPAM_SIBLINGS: std::cell::RefCell<Vec<SpamSibling>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
+/// Snapshot the sibling slots for [`rainbow_spam_survives_live`] (the pool
+/// calls this before `boulder_step` for a 1047; `me` is excluded like the C#
+/// `i != whoAmI` at `:20055`).
+pub(crate) fn snapshot_spam_siblings(slots: &[Projectile], me: usize) {
+    SPAM_SIBLINGS.with(|cell| {
+        let mut out = cell.borrow_mut();
+        out.clear();
+        for (i, q) in slots.iter().enumerate() {
+            if i == me {
+                continue;
+            }
+            out.push(SpamSibling {
+                active: q.active,
+                owner: q.owner,
+                kind: q.kind,
+                x: q.pos.x,
+                y: q.pos.y,
+                w: q.w,
+                h: q.h,
+            });
+        }
+    });
+}
+
+/// `RainbowBoulder_PreventSpam` at call time (`Projectile.cs:20044-20068`):
+/// the 6000×6000 box is built around the slot's CURRENT `center(p)` (`:20048`
+/// — `Center` at each call, so the post-move/post-collision centre from
+/// `CheckBounce` `:20128`/`:20134` is used), scanned over the tick's sibling
+/// snapshot. Returns `true` when the slot survives.
+pub(crate) fn rainbow_spam_survives_live(p: &Projectile) -> bool {
+    let (l, t, r, b) = centered_rect(center(p), Vec2::new(6000.0, 6000.0));
+    SPAM_SIBLINGS.with(|cell| {
+        let siblings = cell.borrow();
+        let mut count = 0;
+        for q in siblings.iter() {
+            if count >= 7 {
+                break;
+            }
+            if q.active
+                && q.owner == p.owner
+                && q.kind == p.kind
+                && rect_hits_box((l, t, r, b), q.x, q.y, q.w, q.h)
+            {
+                count += 1;
+            }
+        }
+        count < 7
+    })
 }
 
 /// `RainbowBoulder_HighlightNearbyTreasure` (`Projectile.cs:20164-20191`):
@@ -530,10 +598,12 @@ fn rainbow_smart_bounce(
     player: Option<&Player>,
     rng: &mut dyn DropRng,
     local_owner: u8,
-    spam_survives: bool,
+    _spam_survives: bool,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
+    // `Projectile.cs:20044-20068` — PreventSpam recomputed at call time
+    // (`Center` is read at each call, `:20048`).
     // `:20114-20118` — PreventSpam kills and the `!active` return. The C#
     // `PreventSpam()` calls `Kill()` inline, so the 1047 death arm's draws
     // (`:72382-72407`) land HERE, ahead of the caller's remaining tick draws
@@ -541,7 +611,7 @@ fn rainbow_smart_bounce(
     // `boulder_kill`. `Kill()`'s `!active` head (`:70644-70648`) makes a
     // second gate's PreventSpam a no-op; the `ai[2]` latch suppresses the
     // pool arm's duplicate body.
-    if !spam_survives {
+    if !rainbow_spam_survives_live(p) {
         if p.active {
             rainbow_boulder_death(p, rng, dust, dust_ctx, world);
             p.ai[2] = RAINBOW_DEATH_CONSUMED;
@@ -2419,10 +2489,13 @@ fn spread_tile_dust(
 /// `WorldGen.SlopeTile(i, j, slope: 0)` (`WorldGen.cs:82277-82312`) at the
 /// `SpreadTile` tail (`DelegateMethods.cs:531-544`): the `CanPoundTile` gate,
 /// the `KillTile(fail: true, effectOnly: true)` fail-dust loop
-/// (`WorldGen.cs:82286-82289` → `:64328-64336`), then the flatten
+/// (`WorldGen.cs:82286-82289` → `:64328-64336`) behind `KillTile`'s
+/// `CheckTileBreakability == 2` head gate (`:64165-64173`), then the flatten
 /// (`halfBrick(false); slope(0)`) + `SquareTileFrame(i, j)`. The Dig 0 sound
-/// (the arm holds no `&mut Projectile`) and the player push (`:82294-82305`)
-/// stay app-side; the reframe's object drops are discarded (the port's
+/// (`:82291`) and the `slope == 0` player push (`:82294-82305`) stay app-side:
+/// each successful `slope_tile` call is reported in `sloped` as
+/// `(x, y, final_slope == 0)` so the caller can play the cue and lift the
+/// player. The reframe's object drops are discarded (the port's
 /// `hammer::slope_tile` convention).
 #[allow(clippy::too_many_arguments)]
 fn spread_slope_flatten(
@@ -2433,15 +2506,27 @@ fn spread_slope_flatten(
     gen_rng: &mut tr_core::UnifiedRandom,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
+    sloped: &mut Vec<(i32, i32, bool)>,
 ) {
     if !tr_core::edit::can_pound_tile(world, x, y, false, |_, _| false) {
         return;
     }
-    let tile = world.tile(x, y).copied();
-    if let Some(tile) = tile {
-        kill_tile_dust(x, y, &tile, true, rng, gen_rng, dust, dust_ctx, &*world);
+    // c17953 — `KillTile`'s `CheckTileBreakability(i, j) == 2` head
+    // (`WorldGen.cs:64165-64173`) returns before the dust loop (locked door
+    // below / refusing object above); the flatten + reframe still run.
+    if tr_core::edit::check_tile_breakability(world, x, y) != 2 {
+        let tile = world.tile(x, y).copied();
+        if let Some(tile) = tile {
+            kill_tile_dust(x, y, &tile, true, rng, gen_rng, dust, dust_ctx, &*world);
+        }
     }
-    let _ = tr_core::edit::slope_tile(world, x, y, 0, false, |_, _| false, gen_rng);
+    if tr_core::edit::slope_tile(world, x, y, 0, false, |_, _| false, gen_rng) {
+        // `:82293-82305` — the slope re-read after the reframe; a 0 is the
+        // flatten push cell (`SoundEngine.PlaySound(0, i*16, j*16)` runs for
+        // every successful call).
+        let flat = world.tile(x, y).map_or(true, |t| t.slope() == 0);
+        sloped.push((x, y, flat));
+    }
 }
 
 /// The shared `FloodFillTile` BFS behind [`poulder_spread`] /
@@ -2463,12 +2548,21 @@ fn poulder_spread_cells<F>(
     dust_ctx: &SpawnCtx,
     entity_free: &dyn Fn(i32, i32) -> bool,
     mut on_placed: F,
+    drops: &mut Vec<tr_core::edit::TileKill>,
+    sloped: &mut Vec<(i32, i32, bool)>,
 ) where
     F: FnMut(&World, i32, i32, &mut dyn DropRng, &mut DustPool, &SpawnCtx),
 {
     let c = center(p);
-    let mut px = (c.x / 16.0) as i32;
-    let mut py = (c.y / 16.0) as i32;
+    // c17955 — `Center.ToTileCoordinates()` (`Utils.cs:1891-1893`) is
+    // `((int)X >> 4, (int)Y >> 4)` (int truncation then floor) and
+    // `Utils.FloodFillTile` (`Utils.cs:2542-2545`) returns immediately when
+    // the start point is not `WorldGen.InWorld(point)`.
+    let (px0, py0) = ((c.x as i32) >> 4, (c.y as i32) >> 4);
+    if !world.in_bounds(px0, py0) {
+        return;
+    }
+    let (mut px, mut py) = (px0, py0);
     // `:70524-70531` — the half-brick push-up.
     let half = world
         .tile(px, py)
@@ -2507,13 +2601,18 @@ fn poulder_spread_cells<F>(
             continue;
         }
         // `TryKillingReplaceableTile` + `PlaceTile(666)`.
-        let replaceable = world.tile(x, y).is_some_and(|t| {
-            t.active()
-                && (tr_core::tileobject::tile_cut(t.kind)
-                    || td::SET_BREAKABLE_WHEN_PLACING.has(t.kind)
-                    || td::SET_IS_A_DRIP_TILE.has(t.kind))
-                && t.kind != 666
-        });
+        // c17956/c17957/c17959 — `WorldGen.TryKillingReplaceableTile`'s
+        // `InWorld(x, y, 2)` head (`WorldGen.cs:59911-59914`): the 2-tile
+        // world border is never cut.
+        let in_world_2 = x >= 2 && y >= 2 && x < world.width - 2 && y < world.height - 2;
+        let replaceable = in_world_2
+            && world.tile(x, y).is_some_and(|t| {
+                t.active()
+                    && (tr_core::tileobject::tile_cut(t.kind)
+                        || td::SET_BREAKABLE_WHEN_PLACING.has(t.kind)
+                        || td::SET_IS_A_DRIP_TILE.has(t.kind))
+                    && t.kind != 666
+            });
         if replaceable {
             let below_ok = world
                 .tile(x, y + 1)
@@ -2529,17 +2628,39 @@ fn poulder_spread_cells<F>(
                         &*world,
                     );
                 }
-                // BLOCKED-CROSSFILE (c1916/a07-057): the replaceable cell's
-                // item drop (`KillTile_DropItems`, `WorldGen.cs:64489-64493`)
-                // rides the app's `break_drop_events` / item pool, which this
-                // module cannot reach (`boulder_kill` hands it `&Projectile`);
-                // the `TileKill` record is captured here but its drops stay
-                // undrained until the pool threads an item-intent channel.
-                let _kill = if let Some(ur) = rng.as_unified_random() {
+                // c17958 — the replaceable cell's item drop
+                // (`KillTile_DropItems`, `WorldGen.cs:64489-64493`) rides the
+                // pool's `pending_cut_kills` -> `resolve_projectile_cut_kills`
+                // (`break_drop_events`): park the kill record with the hit cell
+                // as a `CellKillEvent` ahead of the cascade's nested cells (the
+                // `KillTile_DropItems`-before-`SquareTileFrame` order; the
+                // `hit_cells` vector stays empty so the already-run dust/sounds
+                // are not replayed by the resolver).
+                let kill = if let Some(ur) = rng.as_unified_random() {
                     tr_core::edit::kill_tile(world, x, y, false, ur)
                 } else {
                     tr_core::edit::kill_tile_legacy(world, x, y, false)
                 };
+                if let Some(kill) = kill {
+                    let mut cell_kills = Vec::with_capacity(kill.cell_kills.len() + 1);
+                    if !kill.survived {
+                        if let Some(t) = tile {
+                            cell_kills.push(tr_core::edit::CellKillEvent {
+                                x,
+                                y,
+                                kind: t.kind,
+                                frame_x: t.frame_x,
+                                frame_y: t.frame_y,
+                            });
+                        }
+                    }
+                    cell_kills.extend(kill.cell_kills);
+                    drops.push(tr_core::edit::TileKill {
+                        object_drops: kill.object_drops,
+                        cell_kills,
+                        ..Default::default()
+                    });
+                }
             }
         }
         // `DelegateMethods.cs:501-530` — the dust body sits inside the

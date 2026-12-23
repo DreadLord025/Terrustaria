@@ -2038,21 +2038,16 @@ is the identity, so the G6-kept world range re-uploads safely. The
 `WorldFrameKey` is untouched — the keys are resolved at push time and ride
 the cached instances.
 
-**Deviations (batch.rs documents both):**
+**Deviation (batch.rs documents it):**
 
-1. **Texture ids are stable, not first-use.** The vanilla id is the runtime
-   first-use ordinal of a `Texture2D` reference — load-order dependent, and
-   painted variants go through `TilePaintSystemV2`'s render-target cache.
-   The port assigns lexicographic 1-based per-sheet ids
-   (`SpriteRenderer::sheet_batch_id`), deterministic across runs and atlas
-   repacks. The ordering *between layers* is exact; between two sheets
-   inside one layer the port follows its stable id order instead of the
-   vanilla load order.
-2. **`LayerBatchKey.Equals` ignores `Texture`** (`TileBatch.cs:75-78`) while
+1. **`LayerBatchKey.Equals` ignores `Texture`** (`TileBatch.cs:75-78`) while
    `GetHashCode` includes it (`:80-83`) — same-layer different-texture draws
    merge only on a hash collision, nondeterministic in the vanilla itself.
    The port keys by `(LayerStack, Texture)` always, the collision-free
-   reading.
+   reading. The sort key's texture field matches C#: the per-pass first-use
+   ordinal (`TileBatch.cs:513-521`, reset in `FlushLayered` `:723-724`),
+   mapped in `TileBatchState::texture_id` from the stable per-sheet id
+   (`SpriteRenderer::sheet_batch_id`), which is only the batch identity.
 
 Tests (WRITTEN NOT RUN — code-only mode, no cargo in this pass):
 `batch.rs` — the composition pins, the arming/auto-increment sequence
@@ -2888,7 +2883,9 @@ the sheet edge (`SamplerState.PointClamp`, `Main.cs:2774`) and the port clamps t
 source offset instead вЂ” the quad-UV pipeline cannot smear per pixel, which only affects
 the last 16 px column of each 128 px rock block. The draw pad `Main.offScreenRange` (the
 padded render target of `WorldSceneLayerTarget`) cancels out of the draw positions in the
-port's unpadded viewport and survives only as the dirt sheet's visibility padding.
+port's unpadded viewport and survives in the dirt sheet's visibility padding plus the
+tiling phase/`bgLoops` (`pass_prologue` takes the effective range: `0` under
+`drawToScreen`, else `InitTargets`' 192 clamp, `live_offscreen_range`).
 
 The hell parallax stack (`Main.DrawUnderworldBackground`/`DrawUnderworldBackgroundLayer`,
 `Main.cs:52665-52796` — the five-layer `TextureAssets.Underworld` stack `DrawBG` runs after
@@ -3599,6 +3596,27 @@ MoveTowards `:472-491`). Deviations:
   noise terms internally consistent. Effect: absolute world-anchored noise
   phase differs from vanilla by the 192 px shift (0.75 of the 256 px noise
   tile) and subpixel rounding is omitted; distance-based terms cancel.
+- WaterDistortion input (`water_mask.rs` / `water_mask.wgsl` vs
+  `WaterShaderData.Apply`, `WaterShaderData.cs:371-374`): the port feeds pass 9
+  a binary R8Unorm coverage mask rasterised from the visible liquid records
+  (`liquids.rs::water_mask_rects`: 255 inside each full liquid rect, 0
+  outside), not the rendered liquid layer. Vanilla samples image 2 =
+  `Main.waterTarget.Texture` (`:372`, an offscreen-padded layer target filled by
+  `Main.RenderWater`/`DrawWaters` with actual liquid sprites — surface
+  shapes/slopes, per-style tint/alpha, animated frames) with a
+  `UseTargetPosition(... - Main.waterTarget.Position)` offset (`:373`), and
+  image 1 = `_distortionTarget` (`:371`, only when `DrawRipples`, the
+  `StepLiquids` wave/ripple ping-pong built with the
+  `SetWaveMaskData`/viscosity filter chain, `:164-182`). Deliberate delta: the
+  mask has no liquid-surface shape or alpha (water distorts the full cell
+  rectangle), no `DrawRipples` gate (every visible liquid, including lava,
+  honey and shimmer, distorts), no viscosity/wave input (image 1 is the neutral
+  `_noDistortionTexture`, `filters.rs` `target_pos = 0`), and no
+  `waterTarget.Position` offset (the mask is view-aligned). Closing it needs
+  the liquid sprite pass rendered into an offscreen water-layer target plus the
+  StepLiquids wave/ripple buffer chain (research/111 §3b). Witnesses pin the
+  binary rect coverage: `water_mask.rs::test_DW_4_2_water_mask_filled_over_liquid_rects`,
+  `test_water_mask_respects_zoom`, `test_water_mask_offscreen_and_empty_are_all_zero`.
 
 ## Player (M2 first pass)
 
@@ -5470,6 +5488,12 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
     `Formatting.Indented`, `Preferences.cs:47-53`), which the port's line-based
     parser cannot read; the port writes one-line dicts itself, so its own
     round-trips work and a vanilla file's colours fall back to their defaults.
+  - **Legacy `config.dat` not imported (deliberate deviation).** Vanilla
+    `LoadSettings` checks for a pre-1.4 `config.dat` first (`Main.cs:4526-4534`),
+    migrates it through `OpenLegacySettings` (`Main.cs:4902-5030`), saves
+    `config.json` and deletes `config.dat`. The port's `Settings::load`/
+    `load_from` read only `config.json` and leave `config.dat` untouched; a
+    user carrying only the legacy binary file starts from defaults.
   - **Kept port-wide behaviour:** a malformed boolean coerces to `false`
     rather than vanilla's `Preferences.Get` keeping the field default
     (`Preferences.cs:176-190`); changing that is a parser-wide change, not a
@@ -13444,14 +13468,14 @@ Deviations:
   `CheckValidTile`/`InWorld` drop pass and `OnWorldLoaded`); the port's own `.trwld`
   still carries no TE section, so its worlds lose the entities on reload вЂ” the
   M6-SAVE-1b follow-up.
-- **Tile-entity save order is ascending id, not `ByID` slot order**:
-  `SaveTileEntities:3369-3372` walks `Dictionary<int, TileEntity> ByID` in
-  slot order (a `Remove` frees a slot the next `Add` reuses,
-  `TileEntity.cs:82`, `:118-133`), while the port's dense `by_id` `Vec`
-  (`live_entities`) writes ascending ids after a remove + re-place. Accepted
-  deviation: the ids are reassigned by file order on load
-  (`WorldFile.cs:3385`); pinned by
-  `from_world_emits_ascending_ids_not_dictionary_slot_order`
+- **Tile-entity save order follows `ByID` dictionary-slot order** (p02356,
+  c29867-c29872; was a documented deviation): `SaveTileEntities:3369-3372`
+  walks `Dictionary<int, TileEntity> ByID` in slot order (a `Remove` frees a
+  slot the next `Add` reuses, `TileEntity.cs:82`, `:126`). `TileEntities`
+  (`tile_entities.rs`) now mirrors the entry slots + LIFO free list
+  (`alloc_slot`/`free_slot`), and `live_entities`/`write_all` enumerate them,
+  so a remove + re-place writes the reused slot in its freed position
+  ([2, 1]); pinned by `from_world_emits_byid_dictionary_slot_order`
   (`wld/sections/tile_entities.rs`).
 - **`MaxEntitiesPerChunk = 1000`** (`TileEntity.cs:14`) is not enforced вЂ” the
   per-chunk cap exists for the C#'s save-section packing; the port's books
@@ -96120,15 +96144,16 @@ passes 0). Three C# arms are deliberately NOT modelled:
 
 ## Audit 4 wld tile-entities deviations (p02354: c29843, c29844, c29845, c29846, c29847, c29849, c29850, c29852)
 
-- **Save order is ascending id, not `ByID` dictionary-slot order (c29843).**
-  C# `SaveTileEntities` (`WorldFile.cs:3369-3372`) enumerates
+- **Save order is `ByID` dictionary-slot order (c29843; fixed in p02356
+  c29867-c29872).** C# `SaveTileEntities` (`WorldFile.cs:3369-3372`) enumerates
   `Dictionary<int, TileEntity> ByID`, where `Remove` (`TileEntity.cs:126`) frees
-  a slot that the next `Add` reuses, so after a remove + re-place the write
-  order is not ascending id. The port's `by_id` is a dense `Vec` with no free
-  list (`tile_entities.rs::TileEntities::live_entities`), so `from_world`
-  emits ascending ids; the loader reassigns ids sequentially in file order
-  (`WorldFile.cs:3382-3391`) and matches. Pinned by
-  `from_world_emits_ascending_ids_not_dictionary_slot_order`.
+  a slot that the next `Add` reuses, so after a remove + re-place the reused
+  slot is written in its freed position (not ascending id). `TileEntities`
+  (`tile_entities.rs`) now mirrors the dictionary entry slots + LIFO free list
+  (`alloc_slot`/`free_slot`), and `live_entities`/`write_all`/`from_world`
+  enumerate that order; the loader reassigns ids sequentially in file order
+  (`WorldFile.cs:3382-3391`). Pinned by
+  `from_world_emits_byid_dictionary_slot_order`.
 - **A negative tile-entity count leaves `next_id` at 0 (c29844, c29845,
   c29846, c29847).** For a negative `i32` count both sides run zero record
   iterations (`WorldFile.cs:3382`), but C# then stores the raw count in
@@ -96162,3 +96187,12 @@ passes 0). Three C# arms are deliberately NOT modelled:
 - **`WorldGen.InWorld` citation corrected (c29853).** The load's one-tile
   margin uses `WorldGen.InWorld(x, y, fluff: 1)`, declared at
   `WorldGen.cs:9640-9647` (the old `:9688-9695` anchor pointed at `randGem`).
+- **`TeleportNPCThroughPortal` (100) is S2c-only (c7226).** C#'s reader
+  (`MessageBuffer.cs:3692-3704`) has no `Main.netMode` gate: a host reading a
+  client-sent 100 applies the teleport/velocity/`netOffset` writes exactly
+  like a client. The port's `NpcPortalTeleport` variant exists only in `S2c`
+  (`net.rs`), so the host's `C2s::decode(100)` path drops the frame. Vanilla
+  1.4.6.2 sends 100 only from the host (`PortalHelper.cs:200-203`), so normal
+  traffic is unaffected; the gate is deliberate port-only hardening for a
+  non-vanilla client. Pinned by
+  `s1_i_1_d94_npc_portal_teleport_round_trips` in `crates/tr-app/src/net.rs`.

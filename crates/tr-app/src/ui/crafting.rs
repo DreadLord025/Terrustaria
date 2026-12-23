@@ -1023,6 +1023,12 @@ pub fn draw(
     // flag (`NewCraftingUI.cs:469-480`, K2-1).
     craft_owned: &std::collections::HashMap<u16, u32>,
     guide_mode: bool,
+    // `Main.guideItem` (`NewCraftingUI.cs:441-448`): the guide-mode slot's item
+    // and its label source.
+    guide_item: &ItemSlot,
+    // `WorldGen.crimson` (`Recipe.cs:16738-16749`): `GetRequiredTileStyle`'s
+    // tile-26 style split for the guide requirements line.
+    world_crimson: bool,
     difficulty_3_and_creative_unblocked: bool,
     filter_flags: [bool; 11],
     // W4-g35: the item-slot glow clocks (`ItemSlot.cs:2891-2929`).
@@ -1310,6 +1316,8 @@ pub fn draw(
         lookups,
         &l,
         guide_mode,
+        guide_item,
+        world_crimson,
         pulse,
         detail_entry,
         craft_owned,
@@ -1516,10 +1524,9 @@ pub(crate) fn material_hover(
 
 /// `DrawChildren`'s guide-mode label (`NewCraftingUI.cs:447`):
 /// `Main.guideItem.IsAir ? Lang.inter[24] : Lang.inter[21] + " " +
-/// Main.guideItem.Name`. The port has no `Main.guideItem` twin yet
-/// (`ui/mod.rs` passes `guide_mode = false`; F499/c0075 guide slot), so
-/// `None` (air) is the live arm and `Some(name)` is the non-air guide item's
-/// `Item.Name`.
+/// Main.guideItem.Name`. The draw pass threads the live `App.guide_item`
+/// (`Main.guideItem`), so `None` is the air arm and `Some(name)` is the
+/// non-air guide item's `Item.Name`.
 pub(crate) fn guide_label(guide_item_name: Option<&str>) -> String {
     match guide_item_name {
         None => crate::lang::inter(24),
@@ -1596,6 +1603,8 @@ fn draw_detail_area(
     lookups: &assets::Lookups,
     l: &Layout,
     guide_mode: bool,
+    guide_item: &ItemSlot,
+    world_crimson: bool,
     pulse: super::UiPulse,
     detail_entry: Option<super::crafting_grid::RecipeEntry>,
     craft_owned: &std::collections::HashMap<u16, u32>,
@@ -1611,7 +1620,7 @@ fn draw_detail_area(
         slot::draw_slot(
             r,
             lookups,
-            &empty_slot(),
+            guide_item,
             dx,
             dy + 58.0,
             7,
@@ -1628,10 +1637,15 @@ fn draw_detail_area(
         // `NewCraftingUI.cs:447-448`: `Main.guideItem.IsAir ? Lang.inter[24] :
         // Lang.inter[21] + " " + Main.guideItem.Name`, drawn at
         // `vector + (52, 73)` — immediately right of the guide slot — in
-        // `Color.White`, scale `One`, spread `1f` (`:448`). The port has no
-        // `Main.guideItem` twin yet (ui/mod.rs passes `guide_mode = false`),
-        // so the air arm `inter[24]` is the live label.
-        let place_label = guide_label(None);
+        // `Color.White`, scale `One`, spread `1f` (`:448`).
+        let guide_name = (!guide_item.is_air()).then(|| {
+            if guide_item.name.is_empty() {
+                crate::registry::name(guide_item.kind)
+            } else {
+                guide_item.name
+            }
+        });
+        let place_label = guide_label(guide_name);
         let (lx, ly) = guide_label_pos([dx, dy]);
         hud_text_shadowed(
             r,
@@ -1658,11 +1672,11 @@ fn draw_detail_area(
     // `NewCraftingUI.cs:455-459`: in the guide menu the selected recipe's
     // requirements line (`Main.GetRecipeRequirementsText(recipe, explicitNone:
     // false)`) draws at `vector + (52, 36)`, white, scale `One`, spread `1f`.
-    // The world-evil flag is not threaded into the draw path (style 0, the same
-    // limitation `title_text_for` records).
+    // `crimson` is the live `WorldGen.crimson` for `GetRequiredTileStyle`'s
+    // tile-26 split.
     if guide_mode {
         let (rx, ry) = guide_requirements_pos([dx, dy]);
-        let requirements = recipe_requirements_text(recipe, false, false);
+        let requirements = recipe_requirements_text(recipe, false, world_crimson);
         hud_text_shadowed(
             r,
             lookups,

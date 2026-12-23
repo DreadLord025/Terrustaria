@@ -214,7 +214,7 @@ pub(crate) fn capture_npc_ctx<'a>(
     player: Option<&crate::player::Player>,
 ) -> (
     Option<crate::render::entities::EmpressDrawCtx>,
-    Option<(bool, u8, bool, &'a crate::assets::Lookups)>,
+    Option<(bool, i32, bool, &'a crate::assets::Lookups)>,
     f32,
 ) {
     let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
@@ -698,6 +698,8 @@ pub(crate) fn draw_capture_proj_layer(
             disco,
             cw.style,
             cw.anim_time,
+            cw.mouse_text_color,
+            &mut *cw.main_rand,
         );
     }
     if renderer.ui.len() > projectile_ui_start {

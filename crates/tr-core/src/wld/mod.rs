@@ -584,10 +584,10 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         for slot in &mut world.cave_back_style {
             *slot = r.i32()?;
         }
-        world.ice_back_style = r.i32()? as u8;
+        world.ice_back_style = r.i32()?;
         if version >= 61 {
-            world.jungle_back_style = r.i32()? as u8;
-            world.hell_back_style = r.i32()? as u8;
+            world.jungle_back_style = r.i32()?;
+            world.hell_back_style = r.i32()?;
         }
     } else {
         let rolled = crate::worldgen::cave_bg::randomize_cave_backgrounds(
@@ -597,9 +597,9 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         );
         world.cave_back_x = rolled.cave_back_x;
         world.cave_back_style = rolled.cave_back_style;
-        world.ice_back_style = rolled.ice_back_style;
-        world.jungle_back_style = rolled.jungle_back_style;
-        world.hell_back_style = rolled.hell_back_style;
+        world.ice_back_style = i32::from(rolled.ice_back_style);
+        world.jungle_back_style = i32::from(rolled.jungle_back_style);
+        world.hell_back_style = i32::from(rolled.hell_back_style);
     }
 
     // `:3548-3560`: spawn/layers/time/moon snapshot; eclipse from 70.
@@ -609,7 +609,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     world.rock_layer = r.f64()?;
     world.time = r.f64()?;
     world.day_time = r.bool()?;
-    world.moon_phase = r.i32()? as u8;
+    world.moon_phase = r.i32()?;
     world.blood_moon = r.bool()?;
     if version >= 70 {
         world.eclipse = r.bool()?;
@@ -2513,7 +2513,13 @@ mod tests {
             z(&mut b, 4); // the legacy u32 (`:2514`)
         }
         if version >= 299 {
-            z(&mut b, 1); // WorldGen.Manifest — the empty .NET string
+            // WorldGen.Manifest (`WorldFile.cs:1447`, `WorldManifest.cs:50-53`):
+            // the serialized default JSON as a .NET string — a 7-bit length
+            // prefix (70) plus the 70 UTF-8 bytes, never an empty string.
+            b.push(70);
+            b.extend_from_slice(
+                b"{\"GenPassResults\":[],\"Version\":null,\"GitSHA\":null,\"FinalHash\":null}",
+            );
         }
         b
     }
@@ -3376,12 +3382,12 @@ mod tests {
         // Hand-computed from the C# 1.4.6.2 table (all-default world, seed
         // text "0"): 70-byte prologue + 97 (u16 754 + the 95-byte importance
         // bitmap) + 66 (world head: name 12 + seed 2 + generator 8 + GUID 16
-        // + world id 4 + bounds 16 + maxTilesY 4 + maxTilesX 4) + 2201 (the
-        // flags block, including the 1.4.6 `noSpidersSeed` byte at
-        // `SaveWorldFlags:1446`) + 16 tiles (8 columns x one air record
-        // [0x40, 5]) + 35 (the eight stub sections: 2+2+6+4+4+4+12+1) +
-        // footer (1 + 12 + 4).
-        assert_eq!(buf.len(), 2502);
+        // + world id 4 + bounds 16 + maxTilesY 4 + maxTilesX 4) + 2271 (the
+        // flags block: 2201 + the 70-byte default manifest JSON, including the
+        // 1.4.6 `noSpidersSeed` byte at `SaveWorldFlags:1446`) + 16 tiles
+        // (8 columns x one air record [0x40, 5]) + 35 (the eight stub
+        // sections: 2+2+6+4+4+4+12+1) + footer (1 + 12 + 4).
+        assert_eq!(buf.len(), 2572);
         // Prologue: i32 329 (`SaveFileFormatHeader:1191`), 20-byte metadata,
         // i16 11, 11 x i32.
         assert_eq!(&buf[0..4], &329i32.to_le_bytes());
@@ -3394,10 +3400,10 @@ mod tests {
         assert_eq!(&buf[16..24], &[0u8; 8], "favorite bit clear");
         assert_eq!(&buf[24..26], &11i16.to_le_bytes(), "section count");
         // Pointers are the section END offsets: the bitmap ends at 167, the
-        // header+flags at 2434, the tiles at 2450 (each tile record is
+        // header+flags at 2504, the tiles at 2520 (each tile record is
         // [0x40, 5] — air, RLE 1-byte run of 5), then the eight stubs.
         let want: [i32; 11] = [
-            167, 2434, 2450, 2452, 2454, 2460, 2464, 2468, 2472, 2484, 2485,
+            167, 2504, 2520, 2522, 2524, 2530, 2534, 2538, 2542, 2554, 2555,
         ];
         for (i, p) in want.iter().enumerate() {
             let at = 26 + 4 * i;
@@ -3435,9 +3441,9 @@ mod tests {
         assert_eq!(&buf[246..254], &[0u8; 8], "CreationTime");
         assert_eq!(&buf[254..262], &[0u8; 8], "LastPlayed");
         // The tile section: one [0x40, 5] record per column (b with the 1-byte
-        // RLE bit, run 5). `pointers[1] = 2434` is the section's end, and the
-        // header it ends is 66 + 2201 bytes, so the tiles start at 167 + that.
-        let tiles_at = 2434;
+        // RLE bit, run 5). `pointers[1] = 2504` is the section's end, and the
+        // header it ends is 66 + 2271 bytes, so the tiles start at 167 + that.
+        let tiles_at = 2504;
         for col in 0..8 {
             assert_eq!(
                 &buf[tiles_at + 2 * col..tiles_at + 2 * col + 2],
@@ -3446,19 +3452,19 @@ mod tests {
             );
         }
         // The empty section encodings themselves.
-        assert_eq!(&buf[2450..2452], &[0, 0], "chests count");
-        assert_eq!(&buf[2452..2454], &[0, 0], "signs count");
-        assert_eq!(&buf[2454..2458], &0i32.to_le_bytes(), "shimmered count");
-        assert_eq!(&buf[2458..2459], &[0], "town terminator");
-        assert_eq!(&buf[2459..2460], &[0], "tower terminator");
-        assert_eq!(&buf[2460..2472], &[0u8; 12], "te + plates + rooms counts");
-        assert_eq!(&buf[2472..2484], &[0u8; 12], "bestiary 3 counts");
-        assert_eq!(&buf[2484..2485], &[0], "creative terminator");
+        assert_eq!(&buf[2520..2522], &[0, 0], "chests count");
+        assert_eq!(&buf[2522..2524], &[0, 0], "signs count");
+        assert_eq!(&buf[2524..2528], &0i32.to_le_bytes(), "shimmered count");
+        assert_eq!(&buf[2528..2529], &[0], "town terminator");
+        assert_eq!(&buf[2529..2530], &[0], "tower terminator");
+        assert_eq!(&buf[2530..2542], &[0u8; 12], "te + plates + rooms counts");
+        assert_eq!(&buf[2542..2554], &[0u8; 12], "bestiary 3 counts");
+        assert_eq!(&buf[2554..2555], &[0], "creative terminator");
         // The footer triple `(true, worldName, worldId)`.
-        assert_eq!(&buf[2485..2486], &[1]);
-        assert_eq!(buf[2486], 11, "name length prefix");
-        assert_eq!(&buf[2487..2498], b"SaveFixture");
-        assert_eq!(&buf[2498..2502], &0i32.to_le_bytes());
+        assert_eq!(&buf[2555..2556], &[1]);
+        assert_eq!(buf[2556], 11, "name length prefix");
+        assert_eq!(&buf[2557..2568], b"SaveFixture");
+        assert_eq!(&buf[2568..2572], &0i32.to_le_bytes());
     }
 
     #[test]
@@ -4810,11 +4816,12 @@ mod tests {
         }
         tail.splice(2061 + d..2061 + d, spawn_bytes);
         // `SaveWorldFlags:1446` writes `Main.noSpidersSeed` after the seed
-        // bytes and before the manifest (`:1447`): the tail's second-to-last
-        // byte (the empty manifest is the last). The extra-spawn splice above
-        // shifts it by `4 * nspawn`, so address it from the end.
+        // bytes and before the manifest (`:1447`): the byte right before the
+        // tail's trailing manifest .NET string (length byte 70 + 70 JSON
+        // bytes = 71). The extra-spawn splice above shifts it by `4 * nspawn`,
+        // so address it from the end.
         let tail_len = tail.len();
-        tail[tail_len - 2] = u8::from(world.no_spiders_seed);
+        tail[tail_len - 72] = u8::from(world.no_spiders_seed);
         b.extend(tail);
         b
     }
@@ -4840,16 +4847,16 @@ mod tests {
         for s in world.cave_back_style {
             b.extend_from_slice(&s.to_le_bytes()); // caveBackStyle
         }
-        b.extend_from_slice(&(world.ice_back_style as i32).to_le_bytes());
-        b.extend_from_slice(&(world.jungle_back_style as i32).to_le_bytes());
-        b.extend_from_slice(&(world.hell_back_style as i32).to_le_bytes());
+        b.extend_from_slice(&world.ice_back_style.to_le_bytes());
+        b.extend_from_slice(&world.jungle_back_style.to_le_bytes());
+        b.extend_from_slice(&world.hell_back_style.to_le_bytes());
         b.extend_from_slice(&world.spawn_x.to_le_bytes());
         b.extend_from_slice(&world.spawn_y.to_le_bytes());
         b.extend_from_slice(&world.world_surface.to_le_bytes());
         b.extend_from_slice(&world.rock_layer.to_le_bytes());
         b.extend_from_slice(&world.time.to_le_bytes());
         b.push(u8::from(world.day_time));
-        b.extend_from_slice(&(world.moon_phase as i32).to_le_bytes());
+        b.extend_from_slice(&world.moon_phase.to_le_bytes());
         b
     }
 
@@ -4869,7 +4876,7 @@ mod tests {
         let head = (1 + 8) + 2 + 8 + 16 + 4 + 16 + 4 + 4;
         let flags_at = ptr0 + head;
         let want = expected_flags_block(&world);
-        assert_eq!(want.len(), 2201, "the v329 flags block's size");
+        assert_eq!(want.len(), 2271, "the v329 flags block's size");
         assert_eq!(flags_at + want.len(), ptr1, "the block fills pointer 1");
         assert_eq!(
             &buf[flags_at..ptr1],
@@ -7155,17 +7162,17 @@ mod tests {
         // manifest (both present from 299; the u32 only through 312).
         let mut data = synthetic_file(304, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 304);
-        data[tail_at + flags_tail(304).len() - 6] = 1;
+        data[tail_at + flags_tail(304).len() - 76] = 1;
         let w = parse(&data).expect("v304 loads");
         assert!(w.micro_seeds.contains(MS::DUAL_DUNGEONS), "reads from 304");
         assert!(!w.micro_seeds.contains(MS::MORE_LIGHTNING), "below 323");
         // v323: the lightning pair is last (the manifest needs 299 — present;
-        // the pair sits before the manifest's single byte).
+        // the pair sits before the manifest's 71-byte JSON .NET string).
         let mut data = synthetic_file(323, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 323);
         let n = flags_tail(323).len();
-        data[tail_at + n - 3] = 1; // moreLightningSeed (2 before the manifest byte)
-        data[tail_at + n - 2] = 1; // noLightningSeed
+        data[tail_at + n - 73] = 1; // moreLightningSeed (72 before the tail's end)
+        data[tail_at + n - 72] = 1; // noLightningSeed
         let w = parse(&data).expect("v323 loads");
         assert!(w.micro_seeds.contains(MS::MORE_LIGHTNING), "reads from 323");
         assert!(w.micro_seeds.contains(MS::NO_LIGHTNING));
@@ -7848,8 +7855,8 @@ mod tests {
         let mut data = synthetic_file(329, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 329);
         let n = flags_tail(329).len();
-        assert_eq!(data[tail_at + n - 1], 0, "the empty manifest string ends the tail");
-        data[tail_at + n - 2] = 1; // noSpidersSeed
+        assert_eq!(data[tail_at + n - 1], b'}', "the manifest JSON closes the tail");
+        data[tail_at + n - 72] = 1; // noSpidersSeed
         let w = parse(&data).expect("the v329 synthetic fixture loads");
         assert!(w.no_spiders_seed, "v329 reads the noSpidersSeed byte");
 
@@ -7869,19 +7876,20 @@ mod tests {
         // the u32 + manifest are the tail's last five bytes.
         let data = synthetic_file(299, &[2, 144], 160, 11);
         assert!(parse(&data).is_ok(), "v299 walks the u32 + manifest");
-        // v312: the window's last version — the dual byte sits 6 from the end
-        // (dual 1 + u32 4 + manifest 1).
+        // v312: the window's last version — the dual byte sits 76 from the end
+        // (dual 1 + u32 4 + the 71-byte manifest string).
         let mut data = synthetic_file(312, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 312);
-        data[tail_at + flags_tail(312).len() - 6] = 1; // dualDungeonsSeed
+        data[tail_at + flags_tail(312).len() - 76] = 1; // dualDungeonsSeed
         let w = parse(&data).expect("v312 loads");
-        assert!(w.micro_seeds.contains(MS::DUAL_DUNGEONS), "the dual byte at len-6");
-        // v313: the u32 is gone — the dual byte sits 2 from the end.
+        assert!(w.micro_seeds.contains(MS::DUAL_DUNGEONS), "the dual byte at len-76");
+        // v313: the u32 is gone — the dual byte sits 72 from the end
+        // (dual 1 + the 71-byte manifest string).
         let mut data = synthetic_file(313, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 313);
-        data[tail_at + flags_tail(313).len() - 2] = 1; // dualDungeonsSeed
+        data[tail_at + flags_tail(313).len() - 72] = 1; // dualDungeonsSeed
         let w = parse(&data).expect("v313 loads");
-        assert!(w.micro_seeds.contains(MS::DUAL_DUNGEONS), "the dual byte at len-2");
+        assert!(w.micro_seeds.contains(MS::DUAL_DUNGEONS), "the dual byte at len-72");
         assert!(!w.micro_seeds.contains(MS::MORE_LIGHTNING), "below 323");
     }
 

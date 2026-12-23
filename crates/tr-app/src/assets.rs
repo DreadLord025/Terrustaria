@@ -1950,6 +1950,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Creative/Research_Spark",
         "UI/Bestiary/Button_Search",
         "Text_Back",
+        // `TextureAssets.TextGlyph[0]` (`AssetInitializer.cs:584-586`,
+        // `Images/UI/Glyphs_0`): the `25 x 3` controller-glyph frame grid the
+        // chat `[g:N]` snippet draws (`GlyphTagHandler.cs:140-141`).
+        "UI/Glyphs_0",
         // W4-f28: the yoyo tooltip's OneDropLogo (`TextureAssets.OneDropLogo`,
         // `AssetInitializer.cs:615` — `Images/OneDropLogo`): the 5-copy
         // shadow + tinted logo the tooltip draws over the yoyo row's " "
@@ -3638,6 +3642,12 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     if let Ok(img) = load_png(dir, "UI/BuilderIcons", SheetLayout::Raw) {
         images.push(img);
     }
+    // `TextureAssets.SmartCursorArrow` (`AssetInitializer.cs:557`, `Images/
+    // UI/SmartCursorArrow`): the locked-direction smart-cursor arrow sheet
+    // (`Main.cs:47889-47895`, `Frame(8, 1, num2)` — eight 16-px frames).
+    if let Ok(img) = load_png(dir, "UI/SmartCursorArrow", SheetLayout::Raw) {
+        images.push(img);
+    }
     // `TextureAssets.HighlightMask[type]` (`AssetInitializer.cs:661-667`):
     // the smart-cursor selection-outline sheets, one per `HasOutlines` id
     // (`TileID.cs:551`, 95 ids), loaded from `Images/Misc/TileOutlines/
@@ -5139,6 +5149,10 @@ pub struct Lookups {
     pub ach_categories: Option<tr_render::SheetRect>,
     /// `Images/Text_Back`: the chat input strip (`Main.cs:40947-40976`).
     pub ui_text_back: Option<tr_render::SheetRect>,
+    /// `Images/UI/Glyphs_0` (`TextureAssets.TextGlyph[0]`,
+    /// `AssetInitializer.cs:584-586`): the `25 x 3` chat glyph grid
+    /// (`GlyphTagHandler.cs:140-141`).
+    pub ui_glyph_sheet: Option<tr_render::SheetRect>,
     /// `Images/Chat` (`TextureAssets.Chat`, `AssetInitializer.cs:868`):
     /// the town-NPC hover bubble (`Main.DrawNPCChatBubble`,
     /// `Main.cs:43135-43161`).
@@ -5791,6 +5805,7 @@ impl Lookups {
             ach_inner_bottom_large: atlas.sheet("UI/Achievement_InnerPanelBottom_Large").copied(),
             ach_categories: atlas.sheet("UI/Achievement_Categories").copied(),
             ui_text_back: atlas.sheet("Text_Back").copied(),
+            ui_glyph_sheet: atlas.sheet("UI/Glyphs_0").copied(),
             ui_chat_bubble: atlas.sheet("Chat").copied(),
             ui_chat_back: atlas.sheet("Chat_Back").copied(),
             ui_sign_bubble: atlas.sheet("Chat2").copied(),

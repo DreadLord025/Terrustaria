@@ -244,7 +244,7 @@ pub(crate) fn pylon_sprites(
     }
     let value3 = lerp_bytes(c, [255, 255, 255], 0.8);
     let mut out = Vec::with_capacity(8);
-    // `:8680`: the crystal at `value3 * 0.7f`, alpha 255.
+    // `:8867`: the crystal at `value3 * 0.7f`, alpha 255.
     out.push(SpecialSprite {
         pos: [center[0] - fw / 2.0, center[1] - fh / 2.0],
         size: [fw, fh],
@@ -253,7 +253,7 @@ pub(crate) fn pylon_sprites(
         color: tint(scale_bytes([value3[0], value3[1], value3[2], 255], 0.7)),
         flip: false,
     });
-    // `:8681-8686`: the glow ring — `new Color(255,255,255,0) * 0.1f * num6`
+    // `:8868-8873`: the glow ring — `new Color(255,255,255,0) * 0.1f * num6`
     // (two truncating byte multiplies), six copies at `2πk/6`, radius
     // `6 + bob*2`. Alpha 0 = additive in the premultiplied pipeline.
     let num6 = (env.global_time * (std::f32::consts::PI * 2.0) / 1.0).sin() * 0.2 + 0.8;
@@ -275,7 +275,7 @@ pub(crate) fn pylon_sprites(
         });
         k += 1.0 / 6.0;
     }
-    // `:8687-8704`: the smart-cursor selection glow (`value2`, column 2).
+    // `:8874-8891`: the smart-cursor selection glow (`value2`, column 2).
     if selection_mode != 0 {
         let avg = (value3[0] as i32 + value3[1] as i32 + value3[2] as i32) / 3;
         if avg > 10 {
@@ -292,7 +292,7 @@ pub(crate) fn pylon_sprites(
     out
 }
 
-/// `DrawMasterTrophies` (`TileDrawing.cs:8597-8637`), one trophy.
+/// `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`), one trophy.
 pub(crate) fn trophy_sprites(
     world: &World,
     light_at: impl Fn(i32, i32) -> [f32; 3],
@@ -312,17 +312,17 @@ pub(crate) fn trophy_sprites(
     if !is_visible(world, x + 1, y + 1, tile2, env.show_invisible) {
         return Vec::new();
     }
-    // `:8613-8615`: `frameY = tile.frameX / 54` on the 1×28 sheet; the flip
+    // `:8797-8801`: `frameY = tile.frameX / 54` on the 1×28 sheet; the flip
     // is `tile.frameY / 72 != 0` (the mirrored mount rows).
     let frame_y = tile.frame_x as i32 / 54;
     let flip = tile.frame_y as i32 / 72 != 0;
     let (fw, fh) = (sizes.trophy[0], sizes.trophy[1]);
     let src = [0.0, frame_y as f32 * fh, fw, (frame_y as f32 + 1.0) * fh];
-    // `:8617-8619`: the same `(24, 64) + (0, -40) + (0, sin*4)` anchor.
+    // `:8803-8805`: the same `(24, 64) + (0, -40) + (0, sin*4)` anchor.
     let bob = (env.global_time * (std::f32::consts::PI * 2.0) / 5.0).sin();
     let base = to_world(x, y, 24.0, 64.0);
     let center = [base[0], base[1] - 40.0 + bob * 4.0];
-    // `:8620-8624`: the tile light, white under a Glow-coated anchor.
+    // `:8806-8810`: the tile light, white under a Glow-coated anchor.
     let mut c = color_bytes(style.shade(light_at(x, y), x, y, anim_time));
     if tile2.fullbright_block() {
         c = [255, 255, 255];
@@ -336,7 +336,7 @@ pub(crate) fn trophy_sprites(
         color: tint([c[0], c[1], c[2], 255]),
         flip,
     });
-    // `:8627-8634`: the ring — `color2.A = 0; color2 * 0.1f * num4`, six
+    // `:8813-8820`: the ring — `color2.A = 0; color2 * 0.1f * num4`, six
     // copies at radius `6 + bob*2`. Unlike the pylon's fixed white, the
     // trophy ring carries the tile light colour.
     let num4 = (env.global_time * (std::f32::consts::PI * 2.0) / 2.0).sin() * 0.3 + 0.7;
@@ -361,10 +361,11 @@ pub(crate) fn trophy_sprites(
     out
 }
 
-/// `VoidLensHelper.DrawToDrawData` (`VoidLensHelper.cs:77-104`), one lens.
+/// `VoidLensHelper.DrawToDrawData` (`VoidLensHelper.cs:77-107`), one lens.
 /// The tile pass builds the helper with `opacity = 1f`
-/// (`TileDrawing.cs:8716`); the dust/`AddLight` half of `Update`
-/// (`:34-38`) is the hook's job (light) or skipped (dust).
+/// (`TileDrawing.cs:8903`); the dust/`AddLight` half of `Update`
+/// (`:34-38`) is wired in `draw_pylons_trophies_void` (`void_lens_light`
+/// + `void_lens_dust`), not here.
 pub(crate) fn void_lens_sprites(
     light_at: impl Fn(i32, i32) -> [f32; 3],
     style: &LightStyle,
@@ -395,7 +396,7 @@ pub(crate) fn void_lens_sprites(
 /// W4-g56 — the projectile-side `VoidLensHelper(Projectile)` ctor
 /// (`VoidLensHelper.cs:19-24`): position = `proj.Center`, opacity =
 /// `proj.Opacity`, frame = `proj.frame` (AI_154's 5-tick machine), drawn by
-/// `Main.DrawProjDirect`'s type-734 arm (`Main.cs:27920-27931`). Shares the
+/// `Main.DrawProjDirect`'s type-734 arm (`Main.cs:28628-28641`). Shares the
 /// tile lens's `DrawToDrawData` body 1:1 — only the ctor inputs differ.
 pub(crate) fn void_lens_projectile_sprites(
     light_at: impl Fn(i32, i32) -> [f32; 3],
@@ -421,7 +422,7 @@ pub(crate) fn void_lens_projectile_sprites(
     )
 }
 
-/// The shared `DrawToDrawData` body (`VoidLensHelper.cs:77-104`) both ctors
+/// The shared `DrawToDrawData` body (`VoidLensHelper.cs:77-107`) both ctors
 /// feed: the base sprite, the 3-copy purple ring at the 0.34f cadence and
 /// the `Extra_93` selection glow.
 #[allow(clippy::too_many_arguments)]
@@ -458,7 +459,7 @@ fn void_lens_sprites_at(
         color: tint(color),
         flip: false,
     });
-    // `:86-95`: the purple ring — `for (num = 0; num < 1; num += 0.34f)`
+    // `:87-96`: the purple ring — `for (num = 0; num < 1; num += 0.34f)`
     // (three copies at f32 cadence), scale 1.1, colour
     // `(127, 50, 127, 0) * opacity * (x*0.1 + 0.3)` where
     // `x = cos(GlobalTimeWrappedHourly / 5 * 2π)`; the offset vector rotates
@@ -483,7 +484,7 @@ fn void_lens_sprites_at(
         });
         num += 0.34;
     }
-    // `:96-103`: the selection glow on `Extra_93` (the highlight mask).
+    // `:97-106`: the selection glow on `Extra_93` (the highlight mask).
     if selection_mode != 0 {
         let avg = (color[0] as i32 + color[1] as i32 + color[2] as i32) / 3;
         if avg > 10 {
@@ -503,11 +504,13 @@ fn void_lens_sprites_at(
 /// W4-g56 — the projectile-side `VoidLensHelper(Projectile)` ctor
 /// (`VoidLensHelper.cs:19-24`): position = `proj.Center`, opacity =
 /// `proj.Opacity`, frame = `proj.frame` (AI_154's 5-tick machine), drawn by
-/// `Main.DrawProjDirect`'s type-734 arm (`Main.cs:27920-27931`). Shares the
+/// `Main.DrawProjDirect`'s type-734 arm (`Main.cs:28628-28641`). Shares the
 /// tile lens's `DrawToDrawData` body 1:1 — only the ctor inputs differ.
 /// The pass runs inside the projectile draw loop (the C# draws the lens
-/// with the projectiles, `Main.cs:62251`), pushing the same world-effect
-/// quads the tile pass uses. Returns the quad count.
+/// inline with the projectiles, `Main.cs:28628-28641`), pushing into the
+/// screen-space `push_ui_*` range so the post-loop re-tag moves the quads
+/// into `fx` in projectile-slot order (same as every other projectile).
+/// Returns the quad count.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_void_lens_projectile(
     r: &mut SpriteRenderer,
@@ -553,7 +556,7 @@ pub(crate) fn draw_void_lens_projectile(
         ) else {
             continue;
         };
-        r.push_fx_sprite_rot(
+        r.push_ui_sprite_rot(
             [
                 (s.pos[0] - camera.x) * zoom + screen.x * 0.5,
                 (s.pos[1] - camera.y) * zoom + screen.y * 0.5,
@@ -580,10 +583,10 @@ pub(crate) fn void_lens_light(x: i32, y: i32) -> (i32, i32, [f32; 3]) {
     )
 }
 
-/// W4-f6 wiring — the pylon crystal's dust box (`TileDrawing.cs:8657-8672`):
+/// W4-f6 wiring — the pylon crystal's dust box (`TileDrawing.cs:8843-8860`):
 /// the same visibility gate + bobbing anchor `pylon_sprites` uses, returning
 /// `(tileStyle, dustBox.TopLeft(), Width, Height)` for
-/// `Utils.CenteredRectangle(vector2, rectangle.Size())` (`:8672`). `None`
+/// `Utils.CenteredRectangle(vector2, rectangle.Size())` (`:8858`). `None`
 /// when the pylon is invisible (the C# `continue`s before the dust gate).
 fn pylon_dust_box(
     world: &World,
@@ -597,9 +600,9 @@ fn pylon_dust_box(
     if !is_visible(world, x + 1, y + 1, tile2, env.show_invisible) {
         return None;
     }
-    let style = tile.frame_x as i32 / 54; // `:8657` — num3
+    let style = tile.frame_x as i32 / 54; // `:8843` — num3
     let (fw, fh) = (sizes.pylon[0], sizes.pylon[1]);
-    // `:8666-8668` — the bobbing crystal anchor.
+    // `:8852-8854` — the bobbing crystal anchor.
     let bob = (env.global_time * (std::f32::consts::PI * 2.0) / 5.0).sin();
     let base = to_world(x, y, 24.0, 64.0);
     let center = Vec2::new(base[0], base[1] - 40.0 + bob * 4.0);
@@ -614,21 +617,21 @@ fn pylon_dust_box(
 /// The pass hook: scan the view rect (the `draw_tiles`/`draw_wires` shape),
 /// collect the three families in row-major order per family (the
 /// `_specialsCount[6]/[8]/[9]` fill order) and draw them in the C# order —
-/// void lenses, pylons, trophies (`PostDrawTiles`, `TileDrawing.cs:423-425`) —
+/// void lenses, pylons, trophies (`PostDrawTiles`, `TileDrawing.cs:428-430`) —
 /// pushing into the always-rebuilt world-effect range (screen space, like the
 /// leaf gores) so the G6-cached world range is untouched. Returns the quad count.
 ///
 /// W4-f6 wiring: the dust rolls now fire — the pylon crystal's
-/// `_rand.Next(4)`/`Next(10)` gates (`TileDrawing.cs:8669-8673`, site 390)
+/// `_rand.Next(4)`/`Next(10)` gates (`TileDrawing.cs:8855-8860`, site 390)
 /// on the PRIVATE `tile_rand` stream, the void lens's `SpawnVoidLensDust`
 /// (`VoidLensHelper.cs:40-75`, sites 48/63) on the bare `Main.rand`
 /// (`global_rand`). The void-lens `Update` gates on `!game_paused`
-/// (`TileDrawing.cs:8717`); the pylon dust gates on `emit_effects`, the
+/// (`TileDrawing.cs:8904`); the pylon dust gates on `emit_effects`, the
 /// `_isActiveAndNotPaused` = `!WorldUpdateStepper.DrawnThisUpdate` flag
-/// (`FocusHelper.cs:27`, `TileDrawing.cs:469,8670`). `dust`/`ctx` are the
+/// (`FocusHelper.cs:27`, `TileDrawing.cs:474,8856`). `dust`/`ctx` are the
 /// pool + spawn context. `area` is the smart-interact highlight state — the
 /// pylon/void-lens selection glow reads `selection_mode` off it
-/// (`TileDrawing.cs:8687-8695` / `:8721-8729`), the W4-g86
+/// (`TileDrawing.cs:8874-8891` / `:8908-8916`), the W4-g86
 /// `selection_mode = 0` follow-up.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_pylons_trophies_void(
@@ -672,10 +675,17 @@ pub(crate) fn draw_pylons_trophies_void(
         trophy: [trophy_sheet[0], (trophy_sheet[1] as u32 / 28) as f32],
         lens: [lens_sheet[0], (lens_sheet[1] as u32 / 8) as f32],
     };
-    // R-35(a): `GetScreenDrawArea` + the Draw loop's padding
-    // (`TileDrawing.cs:504-506`/`:6549-6573`).
+    // R-35(a): `GetScreenDrawArea(!Main.drawToScreen, ...)` (`TileDrawing.cs:501`,
+    // `:6672-6680`) + the Draw loop's `lastTileY + 4` padding (`:509`). The
+    // 192 px offscreen pad is off in Retro/Trippy (`Main.drawToScreen =
+    // Lighting.UpdateEveryFrame`, `Main.cs:63436-63443`), the same predicate
+    // the tile pass uses (`tiles.rs`).
+    let draw_to_screen = matches!(
+        style.mode,
+        tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+    );
     let area_rect = crate::render::tile_pass::get_screen_draw_area(
-        true,
+        !draw_to_screen,
         // B01: the view top-left (`Main.Camera.ScaledPosition`), not the centre.
         crate::render::tile_pass::screen_draw_origin(
             [camera.x, camera.y],
@@ -697,7 +707,7 @@ pub(crate) fn draw_pylons_trophies_void(
 
     // The C# fills `_specialPositions[6]/[8]/[9]` during the tile scan, then
     // `PostDrawTiles` draws the families in order: all void lenses, all pylons,
-    // all trophies (`TileDrawing.cs:423-425`). Collect each family in the same
+    // all trophies (`TileDrawing.cs:428-430`). Collect each family in the same
     // row-major scan order first, so the family-major draw order matches while
     // the dust side effects also run per family (the C# order).
     let mut lens_cells = Vec::new();
@@ -718,9 +728,9 @@ pub(crate) fn draw_pylons_trophies_void(
     }
 
     let mut sprites = Vec::new();
-    // `DrawVoidLenses` (`TileDrawing.cs:8708-8736`).
+    // `DrawVoidLenses` (`TileDrawing.cs:8895-8923`).
     for (tx, ty) in lens_cells {
-        // `TileDrawing.cs:8717-8720`: `Update` (the light half +
+        // `TileDrawing.cs:8904-8907`: `Update` (the light half +
         // `SpawnVoidLensDust`) runs only when `!Main.gamePaused`;
         // the source lands in the current list and the engine
         // reads it one frame late, exactly like the item/NPC feeds.
@@ -752,17 +762,17 @@ pub(crate) fn draw_pylons_trophies_void(
             crate::render::tile_outlines::selection_mode(area, tx, ty),
         ));
     }
-    // `DrawTeleportationPylons` (`TileDrawing.cs:8639-8706`).
+    // `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`).
     for (tx, ty) in pylon_cells {
         // W4-f6 wiring — the pylon crystal's dust gate
-        // (`TileDrawing.cs:8669-8673`, site 390): `_rand.Next(4)`
+        // (`TileDrawing.cs:8855-8860`, site 390): `_rand.Next(4)`
         // draws EVERY visible pylon, then `(_isActiveAndNotPaused &
         // flag) && _rand.Next(10)` (the second draws only when the
         // world updated this frame AND the first draw passed). The box
         // is the centered crystal rect at the bobbing anchor.
         let pylon_dust = pylon_dust_box(world, env, &sizes, tx, ty);
         if let Some((style_id, top_left, w, h)) = pylon_dust {
-            let flag = tile_rand.next_max(4) == 0; // `:8669`
+            let flag = tile_rand.next_max(4) == 0; // `:8855`
             if emit_effects && flag && tile_rand.next_max(10) == 0 {
                 crate::world_dust::pylon_spawn_dust(
                     style_id, top_left, w, h, global_rand, dust, ctx, world,
@@ -781,7 +791,7 @@ pub(crate) fn draw_pylons_trophies_void(
             crate::render::tile_outlines::selection_mode(area, tx, ty),
         ));
     }
-    // `DrawMasterTrophies` (`TileDrawing.cs:8597-8637`).
+    // `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`).
     for (tx, ty) in trophy_cells {
         sprites.extend(trophy_sprites(
             world,
@@ -1001,7 +1011,7 @@ mod tests {
         assert!(!s3[0].flip);
     }
 
-    /// `VoidLensHelper` (`VoidLensHelper.cs:26-32`, `:77-95`): the -2px
+    /// `VoidLensHelper` (`VoidLensHelper.cs:26-32`, `:77-96`): the -2px
     /// anchor, the float-mod frame, the 0.5-white lerp and the THREE-copy
     /// 1.1-scale purple ring at the 0.34f cadence.
     #[test]

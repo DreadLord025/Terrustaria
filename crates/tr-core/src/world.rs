@@ -210,9 +210,12 @@ pub struct World {
     pub moon_mod_y: i16,
     /// `Main.moonType` (0..8): which `Images/Moon_*` sheet is drawn.
     pub moon_type: u8,
-    /// `Main.moonPhase` (0..7): the current-moon row in the sheet; advances one
-    /// step each time night turns into day (`Main.cs:19982`).
-    pub moon_phase: u8,
+    /// `Main.moonPhase` (`0..=7` at runtime): the current-moon row in the
+    /// sheet; advances one step each night turns into day (`Main.cs:19982`).
+    /// The `.wld` stores it as a full `Int32` with no range check
+    /// (`WorldFile.cs:2100`/`:1293`), so the field is `i32` (not `u8`) and any
+    /// stored int round-trips unchanged (audit c29790-c29797).
+    pub moon_phase: i32,
     /// `Main.sundialCooldown` (`Main.cs:2161`): ticks down once per dawn until
     /// the sundial may fast-forward again (0..=8). Saved in TRWLD v4.
     pub sundial_cooldown: u8,
@@ -235,8 +238,9 @@ pub struct World {
     /// overwrites the boot roll, not vice versa; research/64 §2 corrected).
     /// The `.wld` DOES persist it (`WorldFile.cs:1269` write / `:2067` read —
     /// the old "not part of the format" note here was wrong); loaded worlds
-    /// keep the stored value.
-    pub hell_back_style: u8,
+    /// keep the stored value. C# keeps the full `Int32` (`:2093`/`:1286`), so
+    /// the field is `i32` (audit c29790-c29797).
+    pub hell_back_style: i32,
     /// `Main.caveBackX[0..4]` (`Main.cs:595`, `new int[4]` `Main.cs:66696`): the
     /// tile-x dividers between the four cave background bands, rolled by
     /// `RandomizeCaveBackgrounds` (`WorldGen.cs:8192-8249`) and consumed by g72's
@@ -251,9 +255,10 @@ pub struct World {
     pub cave_back_style: [i32; 4],
     /// `Main.iceBackStyle` (`Main.cs:599`, `Next(4)` `WorldGen.cs:8246`) and
     /// `Main.jungleBackStyle` (`Main.cs:603`, `Next(2)` `:8248`): the ice/jungle
-    /// cavern back styles. Persisted (`WorldFile.cs:1267-1268`).
-    pub ice_back_style: u8,
-    pub jungle_back_style: u8,
+    /// cavern back styles. Persisted (`WorldFile.cs:1267-1268`), full `Int32`
+    /// in the C# (`:2091-2092`/`:1284-1285`).
+    pub ice_back_style: i32,
+    pub jungle_back_style: i32,
     /// `Main.treeX[0..3]` (`Main.cs:591`): the tile-x dividers between the four
     /// forest sets, rolled by `RandomizeTreeStyle` (`WorldGen.cs:8117-8190`) and
     /// consumed by `GetPreferredBGStyleForPlayer` (`Main.cs:64247-64254`) and the

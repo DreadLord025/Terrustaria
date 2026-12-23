@@ -32,6 +32,16 @@ pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
     app.wiring.set_entity_boxes(boxes);
     stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
+    // The `NPC.MechSpawn` NPC snapshot for the core style-28 cap
+    // (`Wiring.cs:2427`): `(x, y, cs_id)` of the active NPCs, stamped at the
+    // same entry as the collision boxes so the `SelectRandom` roll draws
+    // inline in the flood.
+    let npcs: Vec<(f32, f32, u16)> = app
+        .npcs
+        .iter()
+        .map(|n| (n.x, n.y, n.kind.cs_id()))
+        .collect();
+    app.wiring.set_npc_mech_snapshot(npcs);
 }
 
 /// c29497 — the projectile-pool stamp (the C# `HitWireSingle` cases 137/338
@@ -312,6 +322,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // against the `wiring_step` borrow.
         let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
         app.wiring.set_entity_boxes(boxes);
+        let npcs: Vec<(f32, f32, u16)> = app
+            .npcs
+            .iter()
+            .map(|n| (n.x, n.y, n.kind.cs_id()))
+            .collect();
+        app.wiring.set_npc_mech_snapshot(npcs);
         stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
         // `BirthdayParty.PartyIsUp` at the `HitWireSingle` site
         // (`Wiring.cs:2376-2388`): the statue style-9 arm reads the live
@@ -394,45 +410,58 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.npcs.push(npc);
                     }
                 }
-                tr_core::wiring::StatueSpawn::NpcSelect {
-                    x,
-                    y,
-                    choices,
-                    cap_ids,
+                tr_core::wiring::StatueSpawn::BlockedPoof {
                     cap_x,
                     cap_y,
+                    npc_id,
+                    cap_ids,
                 } => {
-                    // `Wiring.cs:2351-2355`: `CheckMech(30)` (engine) →
-                    // `NPC.MechSpawn(num140,num141,74)` (here) →
-                    // `Utils.SelectRandom` (here). The cap measures from the
-                    // body anchor, NOT the `-12` spawn point. The engine
-                    // defers the roll, so a blocked cap consumes no
-                    // wiring-stream draw.
+                    // `Wiring.cs:2347-2352` (styles 64/71), `:2403-2405` (style 16)
+                    // and `:2471-2473` (style 50): `NPC.MechSpawn(num142, num143,
+                    // num145)` passes, the body gate blocks → `Vector2 position =
+                    // new Vector2(num142 - 4, num143 - 22) - new Vector2(10f)` →
+                    // `Utils.PoofOfSmoke(position)` + `NetMessage.SendData(106,
+                    // -1, -1, null, (int)position.X, position.Y)`. The cap ran
+                    // BEFORE the body gate in the C# condition, so it gates the
+                    // poof too.
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
-                    let request_id = choices.first().copied().unwrap_or(0).max(0) as u16;
                     if !crate::wiring_stub::npc_mech_spawn(
                         app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
-                        request_id,
+                        npc_id as u16,
                         cap_x as f32,
                         cap_y as f32,
                     ) {
                         continue;
                     }
-                    // F-12: `Wiring.UpdateMech` runs inside
-                    // `Main.SwapRandom("UpdateWorldGen")` (`Main.cs:17802`), so
-                    // the statue pick is an `UpdateWorldGen` draw, not the
-                    // private engine stream.
-                    let npc_id = {
-                        let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
-                        choices[rng.next_max(choices.len() as i32) as usize]
+                    // `(num142 - 4, num143 - 22) - (10, 10)` = `(cap_x - 14, cap_y - 32)`.
+                    let poof_at = Vec2::new((cap_x - 14) as f32, (cap_y - 32) as f32);
+                    // `HitWireSingle` runs inside `Wiring.UpdateMech`'s
+                    // `Main.SwapRandom("UpdateWorldGen")` (`Main.cs:18082-18085`),
+                    // so the host's inline `Utils.PoofOfSmoke` draws ride the
+                    // UpdateWorldGen stream (the client replay of the `106`
+                    // packet draws at message time on the bare stream).
+                    let ctx = app.spawn_ctx();
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+                    let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
+                        world: &app.world,
+                        dust: &mut app.dust,
+                        dust_ctx: &ctx,
+                        gore: &mut app.gore,
+                        rng,
+                        play_sound: &mut |_, _, _, _, _| {},
                     };
-                    if let Some(mut npc) = statue_npc(app, npc_id, x, y) {
-                        npc.value_override = Some(0.0);
-                        npc.npc_slots = 0.0;
-                        npc.spawned_from_statue = true;
-                        npc.can_be_replaced_by_other_npcs = true;
-                        app.npcs.push(npc);
+                    crate::npc_spawn_visuals::poof_of_smoke(&mut env, poof_at);
+                    // `NetMessage.SendData(106, -1, ...)`: the host broadcasts the
+                    // same packed `HalfVector2` the message carries (the `int
+                    // number` truncates X toward zero).
+                    if let crate::app::NetRole::Host(server) = &app.net {
+                        server.broadcast(&crate::net::S2c::PoofOfSmoke(crate::net::PoofOfSmoke {
+                            packed: crate::net::pack_half_vector2(
+                                poof_at.x as i32 as f32,
+                                poof_at.y,
+                            ),
+                        }));
                     }
                 }
                 tr_core::wiring::StatueSpawn::Item {
@@ -769,6 +798,26 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         tile_square_echoes.extend(app.wiring.take_tile_square_echoes());
         hit_switch_echoes.extend(app.wiring.take_hit_switch_echoes());
     });
+    // c29515 — the burnt-out logic gates' smoke poofs (`Wiring.cs:824-826`):
+    // `Utils.PoofOfSmoke` at `(lampX, i) * 16 - (10, 10)` on the
+    // `UpdateWorldGen` stream (the wiring tick's swap) plus the host `106`
+    // broadcast (`SendData(106, -1, -1, null, (int)x, y)`).
+    let poof_ctx = app.spawn_ctx();
+    for (px, py) in app.wiring.take_logic_poofs() {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+        {
+            let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
+                world: &app.world,
+                dust: &mut app.dust,
+                dust_ctx: &poof_ctx,
+                gore: &mut app.gore,
+                rng,
+                play_sound: &mut |_, _, _, _, _| {},
+            };
+            crate::npc_spawn_visuals::poof_of_smoke(&mut env, Vec2::new(px, py));
+        }
+        app.send_poof_of_smoke(px, py);
+    }
     // `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the local
     // queue plus the host-only msg-77 relay; 593/594 carry the site's extra
     // `NetMessage.SendTemporaryAnimation` (`Wiring.cs:1708`/`:1742`, `relay`).
@@ -1350,11 +1399,11 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     if !app.wiring.check_mech(ax, ay, 60) || crate::chest::is_locked(&app.world, ax, ay) {
         return;
     }
-    let open = app.player.as_ref().map_or(-1, |p| p.chest);
+    let open = app.open_chest_indices();
     let Some(idx) = crate::chest::find_chest(&app.world_chests, ax, ay) else {
         return;
     };
-    if crate::chest::using_chest(&app.world_chests, idx, open) {
+    if crate::chest::using_chest_any(&app.world_chests, idx, &open) {
         return;
     }
     // `:2741`: the 192×192 grab box centred on `(ax*16+16, ay*16+16)`
@@ -1476,11 +1525,11 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
     if !app.wiring.check_mech(ax, ay, 60) {
         return;
     }
-    let open = app.player.as_ref().map_or(-1, |p| p.chest);
+    let open = app.open_chest_indices();
     let Some(idx) = find_chest_for_extractinator(app, ax, ay) else {
         return;
     };
-    if crate::chest::using_chest(&app.world_chests, idx, open) {
+    if crate::chest::using_chest_any(&app.world_chests, idx, &open) {
         return;
     }
     // `:2567-2583`: the last non-air slot rolls; a positive output consumes one

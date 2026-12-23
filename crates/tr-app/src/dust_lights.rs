@@ -41,11 +41,13 @@
 //!   before `:658`), 309 recovers the PRE-shrink (`/ 0.97`, the light
 //!   precedes `:497`), 261 additionally undoes the drift (`:726-735`:
 //!   -0.0025, the fadeIn-gated +0.0025).
-//! * **`customData` is dropped** (`particles.rs`'s `Dust` record): the 75
-//!   (CursedTorch) arm's `customData is float` branch (`:940-943`,
-//!   `num30 * (float)customData`) cannot fire, so the arm always takes its
-//!   `else` (`:946`). The follower halves (325/86-92/263/264/182/261/230's
-//!   `position += owner delta`) are position mutations, not lights — S1-E-3.
+//! * **`customData` is carried per tag kind** on the `Dust` record
+//!   (`custom_color`/`custom_npc`/`custom_vec`/`custom_int`/`custom_float`/
+//!   `custom_player` in `particles.rs`): the 75 (CursedTorch) arm's
+//!   `customData is float` branch (`:940-943`, `num60 * (float)customData`)
+//!   reads [`Dust::custom_float`]; `None` takes the `else` (`:946`). The
+//!   follower halves (325/86-92/263/264/182/261/230's `position += owner
+//!   delta`) are position mutations, not lights — S1-E-3.
 //! * **The second chain's lights (`Dust.cs:1128-2389`, 52 sites)** — the
 //!   147/156-family glow sticks, the moon-lord/boss dusts, the 213/260
 //!   fadeIn ramp's neighbours — interleave their `AddLight` with
@@ -61,12 +63,11 @@
 //! `i < maxDustToDraw` branch it does NOT: the C# body has no `continue`
 //! after its in-body kills (`:449-452` `scale > 10`, `:453` ChildSafety,
 //! `:2420-2423` below the screen, `:2465-2468` the `num117` floor), so a dust
-//! that dies during the tick still runs its light arm once. The post-update
-//! record carries no pre-kill flag — an inference from `!active` +
-//! scale/position would re-light long-dead slots every tick — so this feed
-//! cannot reproduce that final-tick light (LOW, cosmetic: one frame less
-//! light for a dying dust). Doing so needs a `lit`/was-active scratch
-//! written by `particles.rs`'s `update_dust`, not a change here.
+//! that dies during the tick still runs its light arm once. The feed
+//! therefore keys on the per-tick [`Dust::lit`] flag `particles.rs`'s
+//! `update_dust` writes (true when the slot ran the `UpdateDust` body this
+//! tick, cleared on dead slots and on recycled spawns), reproducing that
+//! final-tick light.
 
 use tr_core::lighting::LightParams;
 use tr_core::particles::{DUST_SENTINEL, Dust, DustPool};
@@ -142,12 +143,16 @@ fn torch_family_light(d: &Dust, pre: f32, p: &LightParams) -> Option<[f32; 3]> {
             num30 = cap(num30, 1.0);
             [num30 * 0.1, num30 * 0.4, num30]
         }
-        // `:934-948` — CursedTorch: cap 1, torch id 8. The `customData is
-        // float` branch (`:940-943`) is dropped with the field (module docs);
-        // the `else` (`:946`) always runs.
+        // `:934-948` — CursedTorch: cap 1, torch id 8. A float `customData`
+        // (`Dust::custom_float`) multiplies the amount (`:940-943`); the
+        // `else` (`:946`) uses `num30` unscaled.
         75 => {
             num30 = cap(num30, 1.0);
-            torch_rgb(8, num30, p)
+            let amount = match d.custom_float {
+                Some(cd) => num30 * cd,
+                None => num30,
+            };
+            torch_rgb(8, amount, p)
         }
         // `:949-956` — IchorTorch: torch id 11.
         169 => {
@@ -558,7 +563,11 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
 /// draws around it).
 pub(crate) fn feed_dust_lights(pool: &DustPool, p: &LightParams, lights: &mut EntityLights) {
     for d in pool.slots().iter().take(DUST_SENTINEL) {
-        if !d.active {
+        // `lit` is the per-tick "ran the UpdateDust body" flag
+        // (`particles.rs::update_dust`): a dust the body deactivated (below
+        // the screen, `scale > 10`, ChildSafety, the floor) still lit in C#
+        // — the AddLight arms precede the kills and there is no `continue`.
+        if !d.lit {
             continue;
         }
         if let Some((x, y, rgb)) = dust_light(d, p) {
@@ -836,7 +845,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,

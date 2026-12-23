@@ -1,4 +1,4 @@
-//! The emote draw — `EmoteBubble.Draw` (`:209-251`) and the
+//! The emote draw — `EmoteBubble.Draw` (`:161-186`) and the
 //! `UIEmotesMenu` wheel: the seven `EmotesGroupListItem` category lists
 //! (`UIEmotesMenu.InitializePage` `:90-97`) stacked in the `UIList` with
 //! `ListPadding 14` (`:67`), the pixel `UIScrollbar` (`:70-77`) and the
@@ -78,13 +78,17 @@ pub fn container_inner(panel: &[f32; 4]) -> [f32; 4] {
     uistate::inner(container_rect(panel), [12.0, 0.0, 12.0, 12.0])
 }
 
-/// The `UIList` (`UIEmotesMenu.cs:62-69`): `Width (-25, 1)` while the
-/// scrollbar is attached, `(0, 1)` otherwise (`Recalculate` `:285-303`),
+/// The `UIList` (`UIEmotesMenu.cs:62-69`): `InitializePage` sets
+/// `Width (-25, 1)` unconditionally (`:63`); `Width (0, 1)` is set ONLY by
+/// `Recalculate`'s detach branch (`:289-294`), i.e. after an attached
+/// scrollbar stops being scrollable. A page that fits never attaches
+/// (`SetView` clamps `viewSize` to `maxViewSize`, so `CanScroll` is false on
+/// the first `Recalculate`), so `scrollbar_attached == false` keeps `-25`.
 /// `Height (-50, 1)`, `Top 50`, `HAlign 0.5` — resolved against the
 /// container's INNER rect.
-pub fn list_rect(panel: &[f32; 4], scrollbar_attached: bool) -> [f32; 4] {
+pub fn list_rect(panel: &[f32; 4], _scrollbar_attached: bool) -> [f32; 4] {
     let inner = container_inner(panel);
-    let width = Style::new(if scrollbar_attached { -25.0 } else { 0.0 }, 1.0);
+    let width = Style::new(-25.0, 1.0);
     uistate::resolve(
         inner,
         Style::px(0.0),
@@ -319,9 +323,11 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
 /// `(entity.Top.X, VisualPosition.Y) + (-direction*width*0.75, 2)` in world
 /// px — `Top.X` is the hitbox's horizontal centre. Returns the anchor and
 /// the `SpriteEffects.FlipHorizontally` flag (`direction != -1`, `:193`).
-/// The port anchors the local player only; `VisualPosition`'s net/gfx
-/// offsets are not modelled for the local player, and the reverse-gravity
-/// arm (`:207-212`) stays out with the unported gravity flip.
+/// `VisualPosition.Y` (`position.Y + gfxOffY`, `Player.cs:3362`) is passed
+/// in by the caller (`draw` adds `p.gfx_off_y` for the local player);
+/// `VisualPosition`'s net offset stays out (PlayerNet carries no gfxOffY),
+/// and the reverse-gravity arm (`:170-175`) stays out with the unported
+/// gravity flip (`gravDir` is always 1).
 pub fn bubble_anchor(
     player_x: f32,
     player_y: f32,
@@ -365,14 +371,14 @@ pub fn draw(
     npcs: &[crate::npc::Npc],
     projectiles: &crate::projectile::ProjectilePool,
 ) {
-    // The bubbles (`EmoteBubble.Draw`, `EmoteBubble.cs:199-241`).
+    // The bubbles (`EmoteBubble.Draw`, `EmoteBubble.cs:161-186`).
     if let Some(sheet) = lookups.ui_emote_sheet {
         let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
         // `value.Frame(8, EMOTE_SHEET_VERTICAL_FRAMES, …)` — integer division
         // (`Utils.Frame`): 272/8 = 34 wide, 1092/39 = 28 tall.
         let sw = (sheet.width / 8) as f32;
         let sh = (sheet.height / crate::emotes::SHEET_ROWS as u32) as f32;
-        // `origin = (frame.Width/2, frame.Height)` (`:206`): the bubble
+        // `origin = (frame.Width/2, frame.Height)` (`:169`): the bubble
         // hangs from its bottom centre.
         let mut draw_frame = |col: i32, row: i32, anchor: [f32; 2], flip: bool| {
             let x0 = sheet.x as f32 + sw * col as f32;
@@ -394,7 +400,9 @@ pub fn draw(
             // entity reference would be null — the port skips it).
             let resolved: Option<(f32, f32, f32, i32)> = match b.anchor_kind {
                 1 if b.anchor_index == local_id => {
-                    player.map(|p| (p.x, p.y, crate::player::WIDTH, p.facing))
+                    // `Player.VisualPosition.Y = position.Y + gfxOffY`
+                    // (`Player.cs:3362`): the bubble rides the step lift.
+                    player.map(|p| (p.x, p.y + p.gfx_off_y, crate::player::WIDTH, p.facing))
                 }
                 1 => remote_players
                     .get(&b.anchor_index)
@@ -403,10 +411,11 @@ pub fn draw(
                     let (w, _) = n.size();
                     (n.x, n.y, w, n.facing)
                 }),
-                // The projectile pool carries no per-kind width table (the
-                // draw reads the sheet frame); the 16 px hitbox stand-in is
-                // the port's recorded convention (`projectile.rs:10318`).
-                // The facing is `Projectile.direction` (`EmoteBubble.cs:248-249`
+                // The live `anchor.entity.width` is `Projectile.w` (the
+                // per-kind box from the base row, `projectile.rs:1486`): it
+                // feeds both `Top.X`'s centre and the `-direction*w*0.75`
+                // shift, so no 16 px stand-in is needed.
+                // The facing is `Projectile.direction` (`EmoteBubble.cs:193-194`
                 // reads `anchor.entity.direction`), not a velocity sign: 0
                 // keeps the 0.75*w shift at zero and still flips (`0 != -1`).
                 // The anchor is the full 32-bit `ProjectileKey`: resolve it like
@@ -416,7 +425,7 @@ pub fn draw(
                 2 => projectiles
                     .resolve_active_key(b.anchor_index as i32)
                     .and_then(|slot| projectiles.slots().get(slot))
-                    .map(|p| (p.pos.x, p.pos.y, 16.0, p.direction)),
+                    .map(|p| (p.pos.x, p.pos.y, p.w, p.direction)),
                 _ => None,
             };
             let Some((ex, ey, ew, ef)) = resolved else {
@@ -782,9 +791,9 @@ mod tests {
 
     #[test]
     fn g54_the_scrollbar_attach_machine_and_pixel_range() {
-        // At 1280x720: container inner (357, 120, 566, 478); the unattached
-        // list is (357, 170, 566, 428); 696 > 428 → the scrollbar attaches
-        // and the list narrows to 541, centred: x = 369.5.
+        // At 1280x720: container inner (357, 120, 566, 478); 696 > 428 →
+        // the scrollbar attaches and the list `Width(-25, 1)` is 541 wide,
+        // centred: x = 369.5.
         let screen = Vec2::new(1280.0, 720.0);
         let panel = panel_rect(screen, true);
         let groups = fresh_groups();
@@ -797,10 +806,12 @@ mod tests {
         // (`UIEmotesMenu.cs:72-75`): x = 357 + 566 - 20 = 903,
         // y = 120 + 478 - 5 - 458 = 135, h = 478 - 20 = 458.
         assert_eq!(scrollbar_rect(&panel), [903.0, 135.0, 20.0, 458.0]);
-        // A page that fits keeps the full-width list and no scrollbar.
+        // A page that fits never attaches and keeps `InitializePage`'s
+        // Width(-25, 1) = 541 at x = 369.5 (`UIEmotesMenu.cs:63`): the
+        // Width(0, 1) is only the attach->detach branch (`:289-294`).
         let one = vec![groups[1].clone()]; // RPS, 66 tall
         assert!(!scrollbar_attaches(&one, &panel));
-        assert_eq!(list_rect(&panel, false), [357.0, 170.0, 566.0, 428.0]);
+        assert_eq!(list_rect(&panel, false), [369.5, 170.0, 541.0, 428.0]);
         assert_eq!(max_scroll(&one, &list_rect(&panel, false)), 0.0);
     }
 

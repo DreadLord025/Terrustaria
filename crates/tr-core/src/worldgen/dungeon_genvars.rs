@@ -3,7 +3,7 @@
 //! reads: the per-dungeon colour/brick roll + drunk wall re-roll
 //! (`DungeonCrawler.SetupDungeonGenVarVariables`, `DungeonCrawler.cs:54-108`),
 //! the potential-dungeon bounds (`DungeonUtils.CreatePotentialDungeonBounds`,
-//! `DungeonUtils.cs:2067-2087`), and the `dungeonGenerationStyles` dual quads
+//! `DungeonUtils.cs:2113-2133`), and the `dungeonGenerationStyles` dual quads
 //! (`DungeonCrawler.cs:111-128`).
 //!
 //! W4-f24 lane B. The style rows here carry ONLY the fields the snake's
@@ -13,7 +13,7 @@
 //! content; this slice ports the paint-relevant fields of the four statics
 //! c32 deferred (Cavern/Corruption/Jungle/Temple) plus the second quad's
 //! Snow/Desert/Hallow and the colour-derived style-0 wrapper
-//! (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:95-135`). The
+//! (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`). The
 //! merger may dedupe the overlapping rows onto c32's tables.
 //!
 //! UNWIRED until B6: the setup draws only under
@@ -39,60 +39,60 @@ mod wall_tiers {
     pub const TEMPLE: i32 = 5;
 }
 
-/// `DungeonGenerationStyles.Cavern` (`DungeonGenerationStyles.cs:307-351`)
+/// `DungeonGenerationStyles.Cavern` (`DungeonGenerationStyles.cs:186-225`)
 /// — the paint fields: brick 38, wall 349, EarlyGame tier, EdgeDither true.
 pub(crate) fn style_cavern() -> SnakeStyle {
     SnakeStyle { brick_tile: 38, brick_wall: 349, unbreakable_tier: wall_tiers::EARLY_GAME, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Corruption` (`:434-473`) — brick 25, wall 3,
+/// `DungeonGenerationStyles.Corruption` (`:311-350`) — brick 25, wall 3,
 /// EvilBoss tier, EdgeDither true.
 pub(crate) fn style_corruption() -> SnakeStyle {
     SnakeStyle { brick_tile: 25, brick_wall: 3, unbreakable_tier: wall_tiers::EVIL_BOSS, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Crimson` (`:474-513`) — brick 203, wall 83,
+/// `DungeonGenerationStyles.Crimson` (`:352-391`) — brick 203, wall 83,
 /// EvilBoss tier, EdgeDither true.
 pub(crate) fn style_crimson() -> SnakeStyle {
     SnakeStyle { brick_tile: 203, brick_wall: 83, unbreakable_tier: wall_tiers::EVIL_BOSS, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Jungle` (`:714-759`) — brick 59, wall 64,
+/// `DungeonGenerationStyles.Jungle` (`:598-639`) — brick 59, wall 64,
 /// JungleBoss tier, EdgeDither true.
 pub(crate) fn style_jungle() -> SnakeStyle {
     SnakeStyle { brick_tile: 59, brick_wall: 64, unbreakable_tier: wall_tiers::JUNGLE_BOSS, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Snow` (`:352-392`) — brick 161, wall 71,
+/// `DungeonGenerationStyles.Snow` (`:227-267`) — brick 161, wall 71,
 /// EarlyGame tier, EdgeDither true.
 pub(crate) fn style_snow() -> SnakeStyle {
     SnakeStyle { brick_tile: 161, brick_wall: 71, unbreakable_tier: wall_tiers::EARLY_GAME, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Desert` (`:393-433`) — brick 396, wall 187,
-/// EarlyGame tier, EdgeDither FALSE (`:431`).
+/// `DungeonGenerationStyles.Desert` (`:269-309`) — brick 396, wall 187,
+/// EarlyGame tier, EdgeDither FALSE (`:307`).
 pub(crate) fn style_desert() -> SnakeStyle {
     SnakeStyle { brick_tile: 396, brick_wall: 187, unbreakable_tier: wall_tiers::EARLY_GAME, edge_dither: false }
 }
 
-/// `DungeonGenerationStyles.Hallow` (`:553-593`) — brick 117, wall 28,
+/// `DungeonGenerationStyles.Hallow` (`:433-473`) — brick 117, wall 28,
 /// Hallow tier, EdgeDither true.
 pub(crate) fn style_hallow() -> SnakeStyle {
     SnakeStyle { brick_tile: 117, brick_wall: 28, unbreakable_tier: wall_tiers::HALLOW, edge_dither: true }
 }
 
-/// `DungeonGenerationStyles.Temple` (`:760-797`, a `TempleStyleData` whose
+/// `DungeonGenerationStyles.Temple` (`:641-678`, a `TempleStyleData` whose
 /// override only gates features) — brick 226, wall 87, the default −1 tier
-/// (no `UnbreakableWallProgressionTier` set), EdgeDither FALSE (`:795`).
+/// (no `UnbreakableWallProgressionTier` set), EdgeDither FALSE (`:676`).
 pub(crate) fn style_temple() -> SnakeStyle {
     SnakeStyle { brick_tile: 226, brick_wall: 87, unbreakable_tier: -1, edge_dither: false }
 }
 
 /// `DungeonGenerationStyles.GetCurrentDungeonStyle`
-/// (`DungeonGenerationStyles.cs:95-135`) — the style-0 wrapper over the
-/// rolled colour's brick triple; Dungeon tier (`:99`), EdgeDither false
-/// (`:132`). `brick_wall` is the drunk-rolled wall when there is one
-/// (`:102` copies `CurrentDungeonGenVars.brickWallType`), else the colour's.
+/// (`DungeonGenerationStyles.cs:680-720`) — the style-0 wrapper over the
+/// rolled colour's brick triple; Dungeon tier (`:684`), EdgeDither false
+/// (`:717`). `brick_wall` is the drunk-rolled wall when there is one
+/// (`:687` copies `CurrentDungeonGenVars.brickWallType`), else the colour's.
 pub(crate) fn style_current_dungeon(color: DungeonColor, brick_wall: u16) -> SnakeStyle {
     SnakeStyle {
         brick_tile: color.brick_tile(),
@@ -138,7 +138,7 @@ pub(crate) fn roll_dungeon_color(
 }
 
 /// `DungeonUtils.CreatePotentialDungeonBounds`
-/// (`DungeonUtils.cs:2067-2087`) — the inner/outer potential-dungeon rects.
+/// (`DungeonUtils.cs:2113-2133`) — the inner/outer potential-dungeon rects.
 /// The snake's caller passes `percentInMiddle = 0.1`, `percentOnEdges =
 /// 0.05` (`DungeonCrawler.cs:109`); `percentOnTop`/`Bottom` default to the
 /// surface/underworld fractions. `dungeon_entrance_is_underground` is
@@ -156,7 +156,7 @@ pub(crate) fn create_potential_dungeon_bounds(
 ) -> (DungeonBounds, DungeonBounds) {
     let percent_in_middle = 0.10000000149011612;
     let percent_on_edges = 0.05000000074505806;
-    // `:2069-2076`: the top/bottom fractions (the -1 sentinels resolve to
+    // `:2115-2122`: the top/bottom fractions (the -1 sentinels resolve to
     // the surface/underworld bands).
     let percent_on_top = if !dungeon_entrance_is_underground {
         (world_surface + 10.0) / max_y as f64
@@ -165,7 +165,7 @@ pub(crate) fn create_potential_dungeon_bounds(
     };
     let percent_on_bottom = (underworld_layer as f64 - 10.0) / max_y as f64;
     let num = percent_in_middle / 2.0;
-    // `:2079-2082`: the left/right band per dungeon side.
+    // `:2125-2128`: the left/right band per dungeon side.
     let num2 = if left_dungeon {
         (max_x as f64 * percent_on_edges) as i32
     } else {
@@ -199,7 +199,7 @@ pub(crate) fn dual_dungeon_styles(
 }
 
 /// [`dual_dungeon_styles`] with the drunk-rolled wall carried into the
-/// style-0 band (`:102`; `DungeonCrawler.cs:94-108`).
+/// style-0 band (`:687`; `DungeonCrawler.cs:94-108`).
 pub(crate) fn dual_dungeon_styles_with_wall(
     crimson: bool,
     color: DungeonColor,

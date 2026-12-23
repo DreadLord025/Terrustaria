@@ -67,8 +67,12 @@
 //!   host path; the `netMode != 1` spawn gates (`:30858`, `:30963`)
 //!   always fire on the host.
 //! * The sounds (`SoundEngine.PlaySound(29, ..., 125)` `:30593`,
-//!   `(3, ...)` `:30857`, `SoundID.Item17` `:30962`) are skipped — no
-//!   tracked sound layer for this kind yet.
+//!   `(3, ...)` `:30857`, `SoundID.Item17` `:30962`) are queued on
+//!   `npc.wants_sound` (`NpcSoundCue::FighterMoan(125)`, `NpcHit(1)`,
+//!   `Item17`) at the C# sites; the sim's drain (`play_npc_sound_request`,
+//!   after the machine's draws, the style41 precedent) plays them and
+//!   spends the LegacySoundPlayer pitch draws (`Next(-10, 11)` case 29/3,
+//!   `Next(-6, 7)` case 2) on the UpdateNPCs stream.
 //! * The bee's `CanBeReplacedByOtherNPCs = true` (`:30866`) has no port
 //!   field — dropped; `localAI[0] = 60` (`:30867`) rides the spawn
 //!   payload into the sim drain (S1-D-3 W-3).
@@ -82,7 +86,7 @@
 //!   num646/num650` (`:31047`) are computed-then-unread in the C# —
 //!   dropped with this note (no side effects).
 
-use crate::npc::Npc;
+use crate::npc::{Npc, NpcSoundCue, NpcSoundRequest};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
@@ -180,26 +184,14 @@ pub struct QueenBeeOut {
 
 /// `NPC.TargetClosest()` through the shared selection
 /// (`npc_target.rs`, `NPC.cs:78605`) — the single session player
-/// as slot 0 with the stock aggro/no-aggro/tank values (the zombie's
-/// inline candidate, `npc.rs`'s `update_zombie`, S1-D-3p convention).
+/// as slot 0 via `session_candidate_for` (the live `aggro`,
+/// `swing_active` as `itemAnimation > 0`, and `npcTypeNoAggro[222]`;
+/// `tank_pet` stays `None` until the pet system lands). `ticker` is
+/// `Main.EverLastingTicker` for the `targetSetFrame` stamp (`:78736`).
 /// RNG-free (`:78605` has no `Next`).
-fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: player.width as i32,
-        height: player.height as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
-    // The `EverLastingTicker` stamp's only reader is the unported
-    // target-line fade — 0 until the caller migration (S1-D-3p).
-    crate::npc_target::target_closest(npc, world, &[cand], true, 43, 0);
+fn target_closest(npc: &mut Npc, world: &World, player: &Player, ticker: u64) {
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
+    crate::npc_target::target_closest(npc, world, &[cand], true, 43, ticker);
 }
 
 /// The enrage term `num619` (`NPC.cs:30429-30441`): +1 above the world
@@ -252,39 +244,56 @@ pub fn queen_bee_ai(
     expert: bool,
     rng: &mut UnifiedRandom,
 ) -> QueenBeeOut {
+    queen_bee_ai_with_ticker(npc, world, player, zone_jungle, expert, 0, rng)
+}
+
+/// [`queen_bee_ai`] with the live `Main.EverLastingTicker` (`ticker`) for
+/// the `TargetClosest` `targetSetFrame` stamp (`NPC.cs:78736`): the npc.rs
+/// axis arm passes its `ticker`; `0` is the test stand-in (the S1-D-3p
+/// convention).
+pub fn queen_bee_ai_with_ticker(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    zone_jungle: bool,
+    expert: bool,
+    ticker: u64,
+    rng: &mut UnifiedRandom,
+) -> QueenBeeOut {
     let mut out = QueenBeeOut::default();
     let (w, h) = npc.size();
-    // `:30192-30196` — the expert defense ramp over `defDefense` (8):
+    // `:30419-30423` — the expert defense ramp over `defDefense` (8):
     // `(int)(20f * (1f - life / lifeMax))`, f32 divide, truncation.
     if expert {
         let num618 = (20.0 * (1.0 - npc.hp as f32 / npc.max_hp as f32)) as i32;
         npc.defense_override = Some(QUEEN_BEE.defense + num618);
     }
-    // `:30197-30200` — re-pick when the target is unset/dead/inactive;
+    // `:30424-30427` — re-pick when the target is unset/dead/inactive;
     // the port's single session player is slot 0 and always active (the
     // `!active` term folds open).
     if npc.target < 0 || npc.target == 255 || player.dead {
-        target_closest(npc, world, player);
+        target_closest(npc, world, player, ticker);
     }
-    // `:30201` — dead4 latches AFTER the re-pick.
+    // `:30428` — dead4 latches AFTER the re-pick.
     let dead4 = player.dead;
     // `Main.getGoodWorld` (the live seed flag, `variants.rs` convention):
     // arms the `num619 += 0.5f` enrage term and the `NewNPC` `Next(3)`.
     let get_good = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    // `:30202-30214` — the enrage term.
+    // `:30429-30441` — the enrage term.
     let num619 = enrage_term(npc.y, world.world_surface, zone_jungle, get_good);
-    // `:30215` — `Vector2.Distance(base.Center, player.Center)`: the
+    // `:30442` — `Vector2.Distance(base.Center, player.Center)`: the
     // float-half centres (`Entity.cs:50-55`), sqrt of the squared sum.
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
     let num620 = ((cx - pcx) * (cx - pcx) + (cy - pcy) * (cy - pcy)).sqrt();
-    // `:30216-30227` — outside the flee state: the timeLeft floor and
+    // `:30443-30454` — outside the flee state: the timeLeft floor and
     // the 3000-px leash. The C# `timeLeft < 60 → 60` is verbatim (the
-    // port's -1 "never despawn" default becomes 60 here exactly as the
-    // C#'s default 600 would clamp — the sim's `tick_despawn` pass owns
-    // the survival semantics, S1-D-3 W-3).
+    // port's -1 "never despawn" default becomes 60 here; the C#
+    // SetDefaults default is `timeLeft = activeTime` = 750,
+    // `NPC.cs:6195`/`:8582`, which also never clamps — the sim's
+    // `tick_despawn` pass owns the survival semantics, S1-D-3 W-3).
     if npc.ai[0] != 5.0 {
         if npc.despawn_timer < 60 {
             npc.despawn_timer = 60;
@@ -294,7 +303,7 @@ pub fn queen_bee_ai(
             npc.net_update = true;
         }
     }
-    // `:30228-30232` — a dead target overrides into the flee.
+    // `:30455-30459` — a dead target overrides into the flee.
     if dead4 {
         npc.ai[0] = 5.0;
         npc.net_update = true;
@@ -311,14 +320,14 @@ pub fn queen_bee_ai(
     let p_half_w = (player.width as i32 / 2) as f32;
     let p_half_h = (player.height as i32 / 2) as f32;
     if npc.ai[0] == 5.0 {
-        // `:30233-30270` — the flee: Y damps ×0.98, the X drifts toward
+        // `:30460-30497` — the flee: Y damps ×0.98, the X drifts toward
         // the nearer world edge (the half-world split is
         // `maxTilesX * 8` — INTEGER px, half of `maxTilesX * 16`).
         npc.vy *= 0.98;
         npc.facing = if npc.vx < 0.0 { -1 } else { 1 };
         npc.sprite_dir = npc.facing;
         if npc.x < (world.width * 8) as f32 {
-            // `:30245-30256`.
+            // `:30472-30483`.
             if npc.vx > 0.0 {
                 npc.vx *= 0.98;
             } else {
@@ -326,7 +335,7 @@ pub fn queen_bee_ai(
             }
             npc.vx -= 0.08;
         } else {
-            // `:30257-30268`.
+            // `:30484-30495`.
             if npc.vx < 0.0 {
                 npc.vx *= 0.98;
             } else {
@@ -334,13 +343,13 @@ pub fn queen_bee_ai(
             }
             npc.vx += 0.08;
         }
-        // `:30269` — EncourageDespawn(10) (only ever lowers).
+        // `:30496` — EncourageDespawn(10) (only ever lowers).
         npc.encourage_despawn(10);
     } else if npc.ai[0] == -1.0 {
-        // `:30271-30297` — the re-pick: `Next(3)` mapped 1→2, 2→3
+        // `:30498-30524` — the re-pick: `Next(3)` mapped 1→2, 2→3
         // (so the picks are {0, 2, 3}), redrawn while equal to the
         // previous state in `ai[1]`. The `netMode == 1` early return
-        // (`:30273-30276`) folds to the host path.
+        // (`:30500-30503`) folds to the host path.
         let num621 = npc.ai[1];
         let mut num622;
         loop {
@@ -359,8 +368,8 @@ pub fn queen_bee_ai(
         npc.ai[2] = 0.0;
         npc.net_update = true;
     } else if npc.ai[0] == 0.0 {
-        // `:30298-30522` — the hover/charge cycle.
-        // `:30300-30315` — the charge count: 2, +1 per expert HP
+        // `:30525-30753` — the hover/charge cycle.
+        // `:30527-30542` — the charge count: 2, +1 per expert HP
         // third (INTEGER lifeMax/2, /3, /5 divides).
         let mut num623 = 2;
         if expert {
@@ -374,7 +383,7 @@ pub fn queen_bee_ai(
                 num623 += 1;
             }
         }
-        // `:30316-30323` — the cycle end: ai[1] past
+        // `:30543-30551` — the cycle end: ai[1] past
         // `2 * (num623 + (int)(1f * num619))` on an EVEN tick → re-pick.
         if npc.ai[1] > (2 * (num623 + (1.0 * num619) as i32)) as f32 && npc.ai[1] % 2.0 == 0.0 {
             npc.ai[0] = -1.0;
@@ -384,13 +393,14 @@ pub fn queen_bee_ai(
             return out;
         }
         if npc.ai[1] % 2.0 == 0.0 {
-            // `:30324-30431` — the even half: re-aim, then either the
+            // `:30552-30662` — the even half: re-aim, then either the
             // level charge or the vertical hover.
-            target_closest(npc, world, player);
+            target_closest(npc, world, player, ticker);
             if (cy - pcy).abs() < 20.0 + 20.0 * num619 {
-                // `:30327-30364` — the level charge: localAI[0] = 1
+                // `:30555-30594` — the level charge: localAI[0] = 1
                 // (the charging sprite half), ai[1]++, the normalized
-                // ×num624 velocity. Sound 29/125 skipped.
+                // ×num624 velocity. Sound 29/125 (`NpcSoundCue::FighterMoan(125)`)
+                // queued on `wants_sound`.
                 npc.local_ai[0] = 1.0;
                 npc.ai[1] += 1.0;
                 npc.ai[2] = 0.0;
@@ -398,7 +408,7 @@ pub fn queen_bee_ai(
                 let mut num624 = 12.0f32;
                 if expert {
                     num624 = 16.0;
-                    // `:30337-30352` — the four f64 HP fractions.
+                    // `:30567-30582` — the four f64 HP fractions.
                     if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
                         num624 += 2.0;
                     }
@@ -413,7 +423,7 @@ pub fn queen_bee_ai(
                     }
                 }
                 num624 += 7.0 * num619;
-                // `:30355-30360` — vector75 float halves, the aim
+                // `:30585-30591` — vector75 float halves, the aim
                 // deltas INTEGER halves, sqrt-normalized.
                 let num625 = player.x + p_half_w - (npc.x + w * 0.5);
                 let num626 = player.y + p_half_h - (npc.y + h * 0.5);
@@ -421,16 +431,25 @@ pub fn queen_bee_ai(
                 npc.vx = num625 * num627;
                 npc.vy = num626 * num627;
                 npc.sprite_dir = npc.facing;
+                // `:30593` — `SoundEngine.PlaySound(29, (int)position.X,
+                // (int)position.Y, 125)`: the level-charge moan, queued for
+                // the sim drain (`FighterMoan(125)` → case 29, one
+                // `Next(-10, 11)` pitch on the UpdateNPCs stream).
+                npc.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::FighterMoan(125),
+                    x: npc.x,
+                    y: npc.y,
+                });
                 return out;
             }
-            // `:30365-30430` — the hover: localAI[0] = 0, the vertical
+            // `:30596-30662` — the hover: localAI[0] = 0, the vertical
             // approach (num629 accel, ±num628 cap) and the X band
             // (>600 approach, <300 retreat, else ×0.8 damp; ±16 cap).
             npc.local_ai[0] = 0.0;
             let mut num628 = 12.0f32;
             let mut num629 = 0.15f32;
             if expert {
-                // `:30370-30389` — the f64 HP ladder (note the +2/+2
+                // `:30601-30621` — the f64 HP ladder (note the +2/+2
                 // jumps and the 0.1 accel step at the last tier).
                 if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
                     num628 += 1.0;
@@ -451,7 +470,7 @@ pub fn queen_bee_ai(
             }
             num628 += 3.0 * num619;
             num629 += 0.5 * num619;
-            // `:30393-30400` — INTEGER half-height comparison.
+            // `:30624-30631` — INTEGER half-height comparison.
             if npc.y + half_h < player.y + p_half_h {
                 npc.vy += num629;
             } else {
@@ -463,7 +482,7 @@ pub fn queen_bee_ai(
             if npc.vy > num628 {
                 npc.vy = num628;
             }
-            // `:30409-30420` — the X band (INTEGER halves both sides).
+            // `:30640-30651` — the X band (INTEGER halves both sides).
             let dx = (npc.x + half_w - (player.x + p_half_w)).abs();
             if dx > 600.0 {
                 npc.vx += 0.15 * npc.facing as f32;
@@ -481,7 +500,7 @@ pub fn queen_bee_ai(
             npc.sprite_dir = npc.facing;
             return out;
         }
-        // `:30432-30521` — the odd half: the turn-around. The facing
+        // `:30663-30752` — the odd half: the turn-around. The facing
         // follows the velocity sign; num630 is the turn distance
         // (600, the expert HP ladder 300/450/500/550, minus
         // `(int)(100f * num619)`).
@@ -489,7 +508,7 @@ pub fn queen_bee_ai(
         npc.sprite_dir = npc.facing;
         let mut num630 = 600;
         if expert {
-            // `:30444-30459` — the f64 ladder, ascending thresholds.
+            // `:30675-30691` — the f64 ladder, ascending thresholds.
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.1 {
                 num630 = 300;
             } else if (npc.hp as f64) < (npc.max_hp as f64) * 0.25 {
@@ -500,7 +519,7 @@ pub fn queen_bee_ai(
                 num630 = 550;
             }
         }
-        // `:30461-30465` — num631: -1 when the player is to the RIGHT
+        // `:30692-30697` — num631: -1 when the player is to the RIGHT
         // (the "facing away" test), INTEGER halves.
         let mut num631 = 1;
         if npc.x + half_w < player.x + p_half_w {
@@ -508,7 +527,7 @@ pub fn queen_bee_ai(
         }
         num630 -= (100.0 * num619) as i32;
         let mut flag50 = false;
-        // `:30467-30477` — facing away past num630, or vertically past
+        // `:30699-30708` — facing away past num630, or vertically past
         // num630 * 1.5f (a FLOAT multiply of the int distance).
         if npc.facing == num631 && (cx - pcx).abs() > num630 as f32 {
             npc.ai[2] = 1.0;
@@ -518,17 +537,17 @@ pub fn queen_bee_ai(
             npc.ai[2] = 1.0;
             flag50 = true;
         }
-        // `:30478-30481` — the enrage brake fires only on the turn
+        // `:30709-30712` — the enrage brake fires only on the turn
         // tick (`&` — non-short-circuit in the C#, same result).
         if (num619 > 0.0) & flag50 {
             npc.vx *= 0.5;
             npc.vy *= 0.5;
         }
         if npc.ai[2] == 1.0 {
-            // `:30482-30517` — the decel: re-aim, ×0.9 (expert extra
+            // `:30713-30747` — the decel: re-aim, ×0.9 (expert extra
             // ×0.9 per INTEGER HP third), enrage ×0.7, and the
             // |vx|+|vy| < num632 hand-off to the next even tick.
-            target_closest(npc, world, player);
+            target_closest(npc, world, player, ticker);
             npc.sprite_dir = npc.facing;
             npc.local_ai[0] = 0.0;
             npc.vx *= 0.9;
@@ -561,35 +580,35 @@ pub fn queen_bee_ai(
                 npc.net_update = true;
             }
         } else {
-            // `:30518-30521` — still flying straight: the charge sprite.
+            // `:30749-30752` — still flying straight: the charge sprite.
             npc.local_ai[0] = 1.0;
         }
     } else if npc.ai[0] == 2.0 {
-        // `:30523-30577` — the climb to 200 px above the player.
-        target_closest(npc, world, player);
+        // `:30754-30808` — the climb to 200 px above the player.
+        target_closest(npc, world, player, ticker);
         npc.sprite_dir = npc.facing;
-        // `:30527` — num633 = 12f feeds only the dead store at
-        // `:30544` — kept for the citation, never read.
+        // `:30758` — num633 = 12f feeds only the dead store at
+        // `:30775` — kept for the citation, never read.
         let _num633 = 12.0f32;
         let mut num634 = 0.07f32;
         if expert {
             num634 = 0.1;
         }
-        // `:30533-30536` — vector76 float halves, INTEGER aim halves,
+        // `:30764-30767` — vector76 float halves, INTEGER aim halves,
         // the -200f Y offset BEFORE the sqrt.
         let num635 = player.x + p_half_w - (npc.x + w * 0.5);
         let num636 = player.y + p_half_h - 200.0 - (npc.y + h * 0.5);
         let num637 = (num635 * num635 + num636 * num636).sqrt();
         if num637 < 200.0 {
-            // `:30537-30543` — close enough: into the bee volley.
+            // `:30768-30774` — close enough: into the bee volley.
             npc.ai[0] = 1.0;
             npc.ai[1] = 0.0;
             npc.net_update = true;
             return out;
         }
-        // `:30544` — `num637 = num633 / num637` is a dead store in the
+        // `:30775` — `num637 = num633 / num637` is a dead store in the
         // C# (never read) — dropped.
-        // `:30545-30576` — the ±num634 approach with the sign-reversal
+        // `:30776-30807` — the ±num634 approach with the sign-reversal
         // double-add on both axes.
         if npc.vx < num635 {
             npc.vx += num634;
@@ -614,21 +633,21 @@ pub fn queen_bee_ai(
             }
         }
     } else if npc.ai[0] == 1.0 {
-        // `:30578-30689` — the bee volley.
+        // `:30809-30924` — the bee volley.
         npc.local_ai[0] = 0.0;
-        target_closest(npc, world, player);
-        // `:30582` — vector77: the spawn point, INTEGER half-width +
+        target_closest(npc, world, player, ticker);
+        // `:30813` — vector77: the spawn point, INTEGER half-width +
         // `Next(20) * direction` (the FIRST rand draw of the tick),
         // height × 0.8f.
         let v77x = npc.x + half_w + (rng.next_max(20) * npc.facing) as f32;
         let v77y = npc.y + h * 0.8;
-        // `:30583-30586` — vector78 float centre, INTEGER aim halves.
+        // `:30814-30816` — vector78 float centre, INTEGER aim halves.
         let mut num638 = player.x + p_half_w - (npc.x + w * 0.5);
         let mut num639 = player.y + p_half_h - (npc.y + h * 0.5);
         let num640 = (num638 * num638 + num639 * num639).sqrt();
         npc.ai[1] += 1.0;
         if expert {
-            // `:30590-30598` — the live-player count within 1000 px;
+            // `:30819-30829` — the live-player count within 1000 px;
             // the port's one session player makes `num641 / 2` = 0
             // (INTEGER divide) — kept verbatim.
             let mut num641 = 0;
@@ -636,7 +655,7 @@ pub fn queen_bee_ai(
                 num641 += 1;
             }
             npc.ai[1] += (num641 / 2) as f32;
-            // `:30599-30614` — the four f64 HP fractions, +0.25f each.
+            // `:30830-30846` — the four f64 HP fractions, +0.25f each.
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
                 npc.ai[1] += 0.25;
             }
@@ -650,7 +669,7 @@ pub fn queen_bee_ai(
                 npc.ai[1] += 0.25;
             }
         }
-        // `:30616-30622` — the volley tick: ai[1] past
+        // `:30847-30854` — the volley tick: ai[1] past
         // `(int)(40f - 18f * num619)` → reset, ai[2]++.
         let mut flag51 = false;
         if npc.ai[1] > (40.0 - 18.0 * num619) as i32 as f32 {
@@ -658,8 +677,9 @@ pub fn queen_bee_ai(
             npc.ai[2] += 1.0;
             flag51 = true;
         }
-        // `:30623-30636` — the spawn: CanHit from vector77 AND the
-        // volley tick. Sound 3 skipped; the host gate folds open.
+        // `:30855-30870` — the spawn: CanHit from vector77 AND the
+        // volley tick. Sound 3 (`NpcSoundCue::NpcHit(1)`) queued; the host
+        // gate folds open.
         if crate::projectile::can_hit(
             world,
             v77x,
@@ -672,7 +692,16 @@ pub fn queen_bee_ai(
             player.height,
         ) && flag51
         {
-            // `:30628-30634` — the type draw (the SECOND rand draw of
+            // `:30857` — `SoundEngine.PlaySound(3, (int)position.X,
+            // (int)position.Y)`: the bee-spawn hit cue (default Style 1),
+            // queued before the type draw for the sim drain (`NpcHit(1)` →
+            // case 3, one `Next(-10, 11)` pitch on the UpdateNPCs stream).
+            npc.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::NpcHit(1),
+                x: npc.x,
+                y: npc.y,
+            });
+            // `:30860-30868` — the type draw (the SECOND rand draw of
             // a spawn tick), the (int) truncation, the normalized ×5
             // velocity from the NPC centre to the player centre.
             let kind = rng.next_range(BEE, BEE_SMALL + 1);
@@ -790,7 +819,7 @@ pub fn queen_bee_ai(
         num651 -= (5.0 * num619) as i32;
         // `:30960-30996` — the fire tick: `ai[1] % num693 == num693-1`,
         // the NPC's BOTTOM above the player's TOP (`position.Y`, not
-        // the centre), and CanHit from vector79. Sound Item17 skipped.
+        // the centre), and CanHit from vector79. Sound Item17 queued.
         if npc.ai[1] % num651 as f32 == ((num651 - 1) as f32)
             && npc.y + h < player.y
             && crate::projectile::can_hit(
@@ -805,6 +834,15 @@ pub fn queen_bee_ai(
                 player.height,
             )
         {
+            // `:30962` — `SoundEngine.PlaySound(SoundID.Item17, position)`:
+            // the stinger cue at the NPC position (not vector79), queued for
+            // the sim drain (`Item17` → case 2, one `Next(-6, 7)` pitch on
+            // the UpdateNPCs stream).
+            npc.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::Item17,
+                x: npc.x,
+                y: npc.y,
+            });
             // `:30965-30974` — the shot speed: 8, expert +2, expert
             // below 10% HP +3, +7·enrage.
             let mut num652 = 8.0f32;
@@ -891,7 +929,7 @@ pub fn queen_bee_ai(
                 }
             }
         } else if num650 > 100.0 {
-            target_closest(npc, world, player);
+            target_closest(npc, world, player, ticker);
             npc.sprite_dir = npc.facing;
             // `:31047` — `num692 = num688 / num692` is a dead store in
             // the C# (the comparisons below use num648/num649 only) —
@@ -1843,5 +1881,84 @@ mod tests {
         assert!(out.bee.is_none(), "the wall blocks the spawn");
         assert_eq!(n.ai[1], 0.0, "the volley tick still ran");
         assert_eq!(n.ai[2], 1.0);
+    }
+
+    /// Audit 4 c11036/c11037/c11045 — the three C# `PlaySound` sites of the
+    /// aiStyle-43 arm queue their cues at the exact gates: the level charge
+    /// (`:30593`, `PlaySound(29, ..., 125)`), the bee-spawn volley gate
+    /// (`:30857`, `PlaySound(3, pos)` = `NpcHit(1)`) and the stinger fire tick
+    /// (`:30962`, `SoundID.Item17`). The LegacySoundPlayer pitch draws land in
+    /// the sim's `play_npc_sound_request` drain (case 29/3: `Next(-10, 11)`;
+    /// case 2: `Next(-6, 7)`), not inside the machine.
+    #[test]
+    fn c11036_s43_the_sound_cues_queue_at_the_csharp_sites() {
+        let w = air();
+        let p = player_at(&w, 2200.0, 2400.0);
+        let mut rng = UnifiedRandom::new(1);
+        // State 0 even half, level (|dy| = 12 < 20): the charge cue.
+        let pc = player_at(&w, 2400.0 - 10.0, 2000.0 + 33.0 - 21.0 + 12.0);
+        let mut n = bee(2000.0, 2000.0);
+        queen_bee_ai(&mut n, &w, &pc, true, false, &mut rng);
+        assert_eq!(n.local_ai[0], 1.0, "the level charge branch");
+        assert!(
+            n.wants_sound
+                .iter()
+                .any(|r| matches!(r.cue, NpcSoundCue::FighterMoan(125))),
+            "the level charge queues PlaySound(29, x, y, 125) (`:30593`)"
+        );
+        // State 1 volley tick in the open: the bee-spawn cue.
+        let mut n1 = bee(2000.0, 2000.0);
+        n1.ai[0] = 1.0;
+        n1.ai[1] = 40.0; // ++ = 41 > 40 → the spawn gate.
+        let out = queen_bee_ai(&mut n1, &w, &p, true, false, &mut rng);
+        assert!(out.bee.is_some(), "the volley tick spawns");
+        assert!(
+            n1.wants_sound
+                .iter()
+                .any(|r| matches!(r.cue, NpcSoundCue::NpcHit(1))),
+            "the spawn gate queues PlaySound(3, x, y) (`:30857`)"
+        );
+        // State 3 fire tick (ai[1] 38 → 39 == 40 - 1): the stinger cue.
+        let mut n2 = bee(2000.0, 2000.0);
+        n2.ai[0] = 3.0;
+        n2.ai[1] = 38.0;
+        let out2 = queen_bee_ai(&mut n2, &w, &p, true, false, &mut rng);
+        assert!(out2.stinger.is_some(), "the fire tick fires");
+        assert!(
+            n2.wants_sound
+                .iter()
+                .any(|r| matches!(r.cue, NpcSoundCue::Item17)),
+            "the fire tick queues SoundID.Item17 (`:30962`)"
+        );
+        // The side-effect-free branches queue nothing.
+        let mut n3 = bee(2000.0, 2000.0);
+        let far_above = player_at(&w, 2700.0, 1000.0);
+        queen_bee_ai(&mut n3, &w, &far_above, true, false, &mut rng);
+        assert!(n3.wants_sound.is_empty(), "the hover queues nothing");
+        let mut n4 = bee(2000.0, 2000.0);
+        n4.ai[0] = 3.0;
+        n4.ai[1] = 37.0; // ++ = 38: not the fire tick.
+        queen_bee_ai(&mut n4, &w, &p, true, false, &mut rng);
+        assert!(n4.wants_sound.is_empty(), "a non-fire stinger tick queues nothing");
+    }
+
+    /// Audit 4 c11038 — `TargetClosest` rides the shared candidate
+    /// (`session_candidate_for`: live `aggro` / `swing_active` /
+    /// `npcTypeNoAggro[222]`) and stamps the live `Main.EverLastingTicker`
+    /// on `targetSetFrame` (`NPC.cs:78736`).
+    #[test]
+    fn c11038_s43_target_closest_stamps_the_live_ticker() {
+        let w = air();
+        let p = player_at(&w, 2200.0, 2400.0);
+        let mut n = bee(2000.0, 2000.0);
+        n.ai[0] = 4.0;
+        n.target = 255; // the unset sentinel forces the re-pick.
+        let mut rng = UnifiedRandom::new(1);
+        queen_bee_ai_with_ticker(&mut n, &w, &p, true, false, 7, &mut rng);
+        assert_eq!(n.target, 0, "the single session player is slot 0");
+        assert_eq!(
+            n.target_set_frame, 7,
+            "TargetClosest stamps Main.EverLastingTicker (`:78736`)"
+        );
     }
 }

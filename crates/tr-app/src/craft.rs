@@ -875,6 +875,29 @@ pub(crate) fn chests_in_range_with_projectiles(
     from_nearby: bool,
     use_void_bag: bool,
 ) -> Vec<i32> {
+    chests_in_range_with_projectiles_open(
+        world,
+        player,
+        chests,
+        projectiles,
+        from_nearby,
+        use_void_bag,
+        &[player.chest],
+    )
+}
+
+/// [`chests_in_range_with_projectiles`] over the occupied-chest set of every
+/// player (`Chest.IsLockedOrInUse` → `IsPlayerInChest`, `Chest.cs:267-277` —
+/// the C# 255-player loop; c4652). `open_chests` is `App::open_chest_indices`.
+pub(crate) fn chests_in_range_with_projectiles_open(
+    world: &World,
+    player: &Player,
+    chests: &[WorldChest],
+    projectiles: &[crate::projectile::Projectile],
+    from_nearby: bool,
+    use_void_bag: bool,
+    open_chests: &[i32],
+) -> Vec<i32> {
     let mut out = Vec::new();
     // `Recipe.cs:375-380`: the open container is added unconditionally
     // (`Recipe._recipeChests.Add(player.GetCurrentContainer())`), before and
@@ -1002,7 +1025,7 @@ pub(crate) fn chests_in_range_with_projectiles(
             continue;
         }
         // `Recipe.cs:397`: the locked/in-use chest contributes nothing.
-        if crate::chest::is_locked_or_in_use(chests, world, idx, player.chest) {
+        if crate::chest::is_locked_or_in_use_any(chests, world, idx, open_chests) {
             continue;
         }
         out.push(idx as i32);

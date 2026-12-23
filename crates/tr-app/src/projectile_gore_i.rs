@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave I: sites 86-95 in
-//! source order (`:74605`, `:74812`, `:74898`-`:74910`, `:75030`,
-//! `:75145`, `:75172`, `:75204`, `:75221`). The 1053 lava-boulder four is
+//! source order (`:76105`, `:76337`-`:76342`, `:76405`-`:76451`, `:76519`,
+//! `:76672`, `:76706`, `:76728`, `:76763`). The 1053 lava-boulder four is
 //! a consecutive block kept intact (the wave-E precedent).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
@@ -12,14 +12,14 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 86 | `:74605` | `Kill()` 289 confetti ×15 (the wave-H row) |
-//! | 87 | `:74812` | `Kill()` 191-194 tombstone gore |
-//! | 88-91 | `:74898`-`:74910` | `Kill()` 1053 lava-boulder four |
-//! | 92 | `:75030` | `Kill()` 1078 gores ×3 (the wave-H nebula row) |
-//! | 93 | `:75145` | `Kill()` 728 star gores ×7 |
-//! | 94 | `:75172` | `Kill()` 723 gores ×3 (velocity ×2) |
-//! | 95 | `:75204` | `Kill()` 724/725/726/907/1133 gores ×3 |
-//! | 96 | `:75221` | `Kill()` 91/92 gores ×3 (the :75204 row) |
+//! | 86 | `:76105` | `Kill()` 289 confetti ×15 (the wave-H row) |
+//! | 87 | `:76337` | `Kill()` 191-194 tombstone gore |
+//! | 88-91 | `:76429`-`:76444` | `Kill()` 1053 lava-boulder four |
+//! | 92 | `:76519` | `Kill()` 1078 gores ×3 (the wave-H nebula row) |
+//! | 93 | `:76672` | `Kill()` 728 star gores ×7 |
+//! | 94 | `:76708` | `Kill()` 723 gores ×3 (velocity ×2) |
+//! | 95 | `:76728` | `Kill()` 724/725/726/907/1133 gores ×3 |
+//! | 96 | `:76763` | `Kill()` 91/92 gores ×3 (the :76728 row) |
 //!
 //! (Site 96 rides along: the 91/92 loop is the same row without the 907
 //! flag — one keep-one fn, the delegation keeps the boundary at the row.)
@@ -27,7 +27,7 @@
 //! ## RNG notes specific to this wave
 //!
 //! * The tombstone gore (87) reads INTEGER `width / 2` / `height / 2`
-//!   (`:74812`'s `(float)(base.width / 2)` — the int division truncates
+//!   (`:76339`'s `(float)(base.width / 2)` — the int division truncates
 //!   BEFORE the float cast) and passes `this.scale` as the spawn scale.
 //! * The star gores (93) are screen-gated (NO Next gate): per gore ONE
 //!   `NextFloat` (the CircularEdge unit) + `Next(8)` (the 8-element
@@ -35,11 +35,10 @@
 //!   `velocity.Length()` (the length is read per gore, no draw).
 //! * The 723 gores (94) use `NewGoreDirect(...).velocity *= 2` — the ×2
 //!   lands on the KICKED velocity (the pool's kicks are already in).
-//! * The :75204/:75221 row (95/96) is one keep-one fn with the 907 flag:
+//! * The :76728/:76763 row (95/96) is one keep-one fn with the 907 flag:
 //!   `Next(16, 18)` per gore at velocity ×0.05; 907 halves AFTER.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_h::{confetti_gores, nebula_kill_gores};
@@ -56,8 +55,8 @@ fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// Site 86 — `Kill()`'s 289 confetti (`Projectile.cs:74603-74613`): the
-/// wave-H row at count 15, keep-one.
+/// Site 86 — `Kill()`'s 289 confetti (`Projectile.cs:76105-76133`, gores
+/// `:76120-76132`): the wave-H row at count 15, keep-one.
 pub fn kill289_confetti(
     p: &Projectile,
     gore: &mut GorePool,
@@ -67,8 +66,8 @@ pub fn kill289_confetti(
     confetti_gores(p, 15, gore, rng, world);
 }
 
-/// Site 87 — `Kill()`'s 191-194 tombstone gore (`Projectile.cs:74810-
-/// 74814`): ONE gore at `pos - (width/2, height/2)` (INTEGER division),
+/// Site 87 — `Kill()`'s 191-194 tombstone gore (`Projectile.cs:76337-
+/// 76342`, gore `:76339`): ONE gore at `pos - (width/2, height/2)` (INTEGER division),
 /// velocity ZERO, type `Next(61, 64)`, scale `this.scale`; post
 /// `velocity *= 0.1`.
 pub fn tombstone_kill_gore(
@@ -86,8 +85,8 @@ pub fn tombstone_kill_gore(
     gore.slot_mut(idx).velocity *= 0.1;
 }
 
-/// Sites 88-91 — `Kill()`'s 1053 lava-boulder four (`Projectile.cs:74898-
-/// 74913`): four gores at `pos + (width/2 - 24, height/2 - 24)` (INTEGER
+/// Sites 88-91 — `Kill()`'s 1053 lava-boulder four (`Projectile.cs:76405-
+/// 76451`, gores `:76429-76444`): four gores at `pos + (width/2 - 24, height/2 - 24)` (INTEGER
 /// division; the caller resized to 64×64 first), type `Next(61, 64)`;
 /// post `scale = 1.5`, the sign pairs ±1.5 in order (+,+ / -, + / +, - /
 /// -, -).
@@ -112,7 +111,8 @@ pub fn lava_boulder_gores(
     }
 }
 
-/// Site 92 — `Kill()`'s 1078 gores (`Projectile.cs:75028-75035`): the
+/// Site 92 — `Kill()`'s 1078 gores (`Projectile.cs:76519-76578`, gores
+/// `:76569-76577`): the
 /// wave-H nebula row ×3, keep-one (the caller ran the `(int)(192*scale)`
 /// resize + `Resize(64, 64)` first).
 pub fn kill1078_gores(
@@ -124,7 +124,8 @@ pub fn kill1078_gores(
     nebula_kill_gores(p, 3, gore, rng, world);
 }
 
-/// Site 93 — `Kill()`'s 728 star gores (`Projectile.cs:75140-75147`): the
+/// Site 93 — `Kill()`'s 728 star gores (`Projectile.cs:76672-76695`,
+/// gores `:76687-76694`): the
 /// caller gates on the padded-screen intersect (NO Next gate); 7 gores,
 /// each velocity = `CircularEdge(0.5, 0.5) * velocity.Length()` (ONE
 /// NextFloat), type `SelectRandom(16, 17×7)` = `Next(8)`.
@@ -143,7 +144,8 @@ pub fn star_kill_gores(
     }
 }
 
-/// Site 94 — `Kill()`'s 723 gores (`Projectile.cs:75170-75173`): 3 ×
+/// Site 94 — `Kill()`'s 723 gores (`Projectile.cs:76708-76727`, gores
+/// `:76717-76722`): 3 ×
 /// `NewGoreDirect(pos, velocity*0.05, SelectRandom(16, 17, 17))` then
 /// `.velocity *= 2` on the KICKED velocity.
 pub fn shadow_kill_gores(

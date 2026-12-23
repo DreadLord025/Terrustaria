@@ -186,6 +186,19 @@ impl GenProgressHook for WorkerHook {
     fn should_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
     }
+    fn mid_step_progress(
+        &mut self,
+        message: tr_core::worldgen::progress::PassMessage,
+        fraction: Option<f64>,
+    ) {
+        // `DungeonUtils.UpdateDungeonProgress` (`:1661`/`:1663`) and the
+        // OceanCaves per-side `progress.Message = Lang.gen[90]` (`:15252`).
+        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        p.set_message(&message.resolve(&crate::lang::text));
+        if let Some(fraction) = fraction {
+            p.set(fraction);
+        }
+    }
 }
 
 /// Runs the worker body with the C# task's fault semantics: a panic anywhere

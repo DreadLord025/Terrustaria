@@ -18,7 +18,7 @@
 //! Opened by the `/hh` chat command (`ToolkitDebugCommands.cs:42-47` →
 //! `IngameFancyUI.OpenUIState(new UIDebugCommandsList())`). A row click
 //! closes the overlay and seeds the chat input (`UIDebugCommandItem.LeftClick`,
-//! `:106-112`).
+//! `:107-113`).
 //!
 //! Deviations (docs/ANALYSIS.md "Debug lists (W4-d85)"): the fake-item hover
 //! tooltip (`DrawSelf`'s `Main.DisplayAndGetFakeItem`, `:51-56`) is not drawn;
@@ -35,7 +35,7 @@ use super::{color, in_rect, panel};
 use crate::assets::Lookups;
 use crate::lang;
 
-/// `CommandRequirement` (`Testing/ChatCommands/CommandRequirement.cs:8-16`).
+/// `CommandRequirement` (`Testing/ChatCommands/CommandRequirement.cs:5-16`).
 pub mod req {
     pub const SINGLE_PLAYER: u32 = 1;
     pub const MULTIPLAYER_CLIENT: u32 = 2;
@@ -133,34 +133,70 @@ pub const COMMANDS: &[DebugCommand] = &[
 pub const ROW_H: f32 = 30.0;
 /// `ListPadding = 5f` (`UIDebugCommandsList.cs:59`).
 pub const LIST_PADDING: f32 = 5.0;
-/// The row stride (`UIList.RecalculateChildren`, `UIList.cs:119-127`).
+/// The row stride (`UIList.RecalculateChildren`, `UIList.cs:118-130`).
 pub const ROW_PITCH: f32 = ROW_H + LIST_PADDING;
+
+/// The registry's three fields lowercased once with the 1:1
+/// `ToLowerInvariant` map (the per-frame search no longer allocates 3
+/// strings per command).
+static LOWERED_COMMANDS: std::sync::OnceLock<Vec<[String; 3]>> = std::sync::OnceLock::new();
+
+fn lowered_commands() -> &'static [[String; 3]] {
+    LOWERED_COMMANDS.get_or_init(|| {
+        COMMANDS
+            .iter()
+            .map(|c| {
+                [
+                    super::worldgen_debug_elements::lower_invariant(c.name),
+                    super::worldgen_debug_elements::lower_invariant(c.description),
+                    super::worldgen_debug_elements::lower_invariant(c.help_text),
+                ]
+            })
+            .collect()
+    })
+}
 
 /// `DoesCommandMatchSearch` (`UIDebugCommandsList.cs:104-120`): the
 /// lowercased contents match the name, the description or the help text
-/// (each `ToLowerInvariant().Contains`).
+/// (each `ToLowerInvariant().Contains`, a 1:1 map — not `str::to_lowercase`).
 pub fn command_matches(lower_contents: &str, command: &DebugCommand) -> bool {
-    command.name.to_lowercase().contains(lower_contents)
-        || command.description.to_lowercase().contains(lower_contents)
-        || command.help_text.to_lowercase().contains(lower_contents)
+    if let Some(i) = COMMANDS.iter().position(|c| std::ptr::eq(c, command)) {
+        return lowered_commands()[i]
+            .iter()
+            .any(|field| field.contains(lower_contents));
+    }
+    let lower = super::worldgen_debug_elements::lower_invariant;
+    lower(command.name).contains(lower_contents)
+        || lower(command.description).contains(lower_contents)
+        || lower(command.help_text).contains(lower_contents)
 }
 
 /// `searchbar_OnSearchContentsChanged` (`:86-102`): null → "", lower + trim,
 /// whitespace shows everything, otherwise the filtered registry (in the
-/// sorted display order).
+/// sorted display order). The rows are rebuilt only when the query changes
+/// (the per-frame draw reuses the cached list, like `UIList`'s cached items).
 pub fn visible_commands(search: &str) -> Vec<usize> {
-    let text = search.to_lowercase();
+    static CACHE: std::sync::Mutex<Option<(String, Vec<usize>)>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached, rows)) = cache.as_ref() {
+        if cached == search {
+            return rows.clone();
+        }
+    }
+    let text = super::worldgen_debug_elements::lower_invariant(search);
     let text = text.trim();
     let all = text.is_empty();
-    COMMANDS
+    let rows: Vec<usize> = lowered_commands()
         .iter()
         .enumerate()
-        .filter(|(_, c)| all || command_matches(text, c))
+        .filter(|(_, fields)| all || fields.iter().any(|field| field.contains(text)))
         .map(|(i, _)| i)
-        .collect()
+        .collect();
+    *cache = Some((search.to_string(), rows.clone()));
+    rows
 }
 
-/// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:73-80`): a SinglePlayer-only
+/// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:74-81`): a SinglePlayer-only
 /// command greys out whenever `Main.netMode != 0` — on a client and on a
 /// hosted server alike; only `netMode == 0` (single player) shows it.
 /// Delegates to the ported element body
@@ -209,6 +245,11 @@ fn flags_name(value: u32) -> String {
         (req::MULTIPLAYER_CLIENT, "MultiplayerClient"),
         (req::SINGLE_PLAYER, "SinglePlayer"),
     ];
+    // .NET `Enum.InternalFlagsFormat` renders an unnamed zero value as `"0"`
+    // (the `[Flags]` `ToString` fallback when no member matches).
+    if value == 0 {
+        return value.to_string();
+    }
     let mut rest = value;
     let mut parts: Vec<&str> = Vec::new();
     for (bit, name) in NAMED {
@@ -285,12 +326,12 @@ pub fn scrollbar_rect(panel: &[f32; 4]) -> [f32; 4] {
 }
 
 /// The row rect at `index` (`UIList.RecalculateChildren`'s lattice,
-/// `UIList.cs:119-127`): `Top = index * (30 + 5)`, `Width (0, 1)`.
+/// `UIList.cs:118-130`): `Top = index * (30 + 5)`, `Width (0, 1)`.
 pub fn row_rect(list: &[f32; 4], index: usize) -> [f32; 4] {
     [list[0], list[1] + index as f32 * ROW_PITCH, list[2], ROW_H]
 }
 
-/// The list content height (`UIList.cs:119-127`): N rows = N*(30+5); a
+/// The list content height (`UIList.cs:118-130`): N rows = N*(30+5); a
 /// single row drops the padding; none = 0.
 pub fn content_height(rows: usize) -> f32 {
     match rows {
@@ -333,11 +374,11 @@ pub enum Click {
     /// `GoBackClick` → `IngameFancyUI.Close()` (`:122-125`).
     Back,
     /// The search box / magnifier (`Click_SearchArea`,
-    /// `UIWrappedSearchBar.cs:222-228`) — the port opens the keyboard.
+    /// `UIWrappedSearchBar.cs:223-229`) — the port opens the keyboard.
     Search,
     /// The cancel button (`searchCancelButton_OnClick`, `:153-164`).
     SearchCancel,
-    /// The command row (`UIDebugCommandItem.LeftClick`, `:106-112`) — the
+    /// The command row (`UIDebugCommandItem.LeftClick`, `:107-113`) — the
     /// index into [`COMMANDS`].
     Row(usize),
     /// The attached `UIScrollbar`'s press (`UIScrollbar.LeftMouseDown`,
@@ -360,11 +401,11 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     let search = search_rect(&panel);
     if in_rect(mouse, search) {
         // The box panel: `Width (-buttonW-3, 1)`, `HAlign 1`
-        // (`UIWrappedSearchBar.cs:110-116`).
+        // (`UIWrappedSearchBar.cs:111-117`).
         let box_x = search[0] + SEARCH_BUTTON_W + 3.0;
         let box_w = search[2] - SEARCH_BUTTON_W - 3.0;
         // The cancel button sits at the box's right edge (`HAlign 1`,
-        // `Left -2`, `:142-147`) and is the texture-sized 24x24
+        // `Left -2`, `:143-148`) and is the texture-sized 24x24
         // `UI/SearchCancel` sheet (`:143`, `UIImageButton.cs:30-33`); the rest
         // opens input. The hit rect must match the drawn cross.
         let cancel_w = SEARCH_CANCEL_W;
@@ -751,6 +792,9 @@ mod tests {
         // An exact named value wins over its decomposition.
         assert_eq!(requirement_name(req::CLIENT), "Client");
         assert_eq!(requirement_name(req::ALL), "All");
+        // .NET `[Flags]` `ToString` for the unnamed zero value.
+        assert_eq!(requirement_name(0), "0");
+        assert_eq!(flags_name(0), "0");
         // `showdebug`'s `MultiplayerRPC | LocalServer` has no composite name.
         assert_eq!(requirement_name(12), "MultiplayerRPC, LocalServer");
         assert_eq!(requirement_name(0x10), "16");
@@ -803,7 +847,7 @@ mod tests {
         assert!(visible_commands("zzz-no-such").is_empty());
     }
 
-    /// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:73-80`): only the
+    /// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:74-81`): only the
     /// SinglePlayer-exclusive commands grey out on a client.
     #[test]
     fn only_singleplayer_exclusive_commands_grey_out_on_a_client() {

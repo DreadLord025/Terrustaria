@@ -411,17 +411,25 @@ pub fn place_spikes_scoped(
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
-    // `Next(lo, hi)` with `lo > hi` throws in the C# (`UnifiedRandom.cs:121-126`);
-    // the port bails there. `lo == hi` does NOT bail: the C# still burns one
-    // `Sample()` draw and returns `lo` (`:127-133`, the port's
+    // `DungeonGlobalSpikes.cs:40-41`: the C# consumes the x draw FIRST and then
+    // `Next(surface + 25, Bottom)` throws `ArgumentOutOfRangeException`
+    // (`UnifiedRandom.cs:123-126`, which does not call `Sample()`). The port
+    // keeps the consumed x draw and bails instead of throwing (deviation
+    // recorded in docs/ANALYSIS.md). `lo == hi` does NOT bail: the C# still
+    // burns one `Sample()` draw and returns `lo` (`:127-133`, the port's
     // `unified_random::next_range`), so the equal case falls through and
     // `r.range(surface + 25, bottom)` consumes the draw like the reference.
     if (world_surface as i32) + 25 > fp.bottom {
+        let _ = r.range(fp.left as u32, fp.right as u32);
         return 0;
     }
-    // The redrawn range's own `lo > hi` guard (the C# throws there too; the
-    // equal range is drawn).
+    // `:40-44`: the redrawn range's own `lo > hi` throw comes after BOTH the x
+    // draw and the world-surface y draw; the port consumes those two draws
+    // and then bails (deviation recorded in docs/ANALYSIS.md). The equal range
+    // is drawn.
     if (drunk || no_surface) && gen_pos_y + 25 > fp.bottom {
+        let _ = r.range(fp.left as u32, fp.right as u32);
+        let _ = r.range(world_surface as u32 + 25, fp.bottom as u32);
         return 0;
     }
     let dual = world
@@ -962,10 +970,11 @@ fn tile_opt(world: &World, x: i32, y: i32) -> Option<&Tile> {
 
 /// `TileFrameImportant`'s switch arm (`WorldGen.cs:86500-86568`): the switch's
 /// `frameX` follows its anchor — `0` with a solid floor below, `18` on a left
-/// wall/beam, `36` on a right wall/beam, and `54` on the bare dungeon wall.
-/// `frameY` stays 0 (`PlaceTile`'s case 136 falls to the inner default
-/// `WorldGen.cs:60831-60833`, leaving the fresh tile's `frameY`).
-fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
+/// wall/beam, `36` on a right wall/beam, `54` on a bare dungeon wall
+/// (`wall > 0`), and `None` is the C#'s `KillTile(i, j)` arm (`:86567`) when
+/// the wall is 0. `frameY` stays 0 (`PlaceTile`'s case 136 falls to the inner
+/// default `WorldGen.cs:60831-60833`, leaving the fresh tile's `frameY`).
+fn switch_frame_x(world: &World, x: i32, y: i32) -> Option<i16> {
     // `:86521-86551`: `num` is only taken from an nactive, unsloped,
     // non-half-brick below tile, and it must be a solid, non-solid-top floor.
     if let Some(below) = tile_opt(world, x, y + 1) {
@@ -977,7 +986,7 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
             && !crate::torch::no_attach_pub(below.kind)
             && (below.slope() == 0 || below.bottom_slope())
         {
-            return 0;
+            return Some(0);
         }
     }
     // `:86553-86556`: the left wall (solid, beam, or the tree-trunk triple).
@@ -998,7 +1007,7 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
             && crate::torch::is_tree_type(nactive_kind_at(world, x - 1, y - 1))
             && crate::torch::is_tree_type(nactive_kind_at(world, x - 1, y + 1));
         if solid_left || beam_left || tree_left {
-            return 18;
+            return Some(18);
         }
     }
     // `:86557-86560`: the right wall (solid, beam, or the tree-trunk triple).
@@ -1019,12 +1028,16 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
             && crate::torch::is_tree_type(nactive_kind_at(world, x + 1, y - 1))
             && crate::torch::is_tree_type(nactive_kind_at(world, x + 1, y + 1));
         if solid_right || beam_right || tree_right {
-            return 36;
+            return Some(36);
         }
     }
-    // `:86561-86564`: `wall > 0`, which the caller's dungeon-wall test
-    // guarantees (the C# kills the tile on the `wall == 0` arm instead).
-    54
+    // `:86561-86568`: `wall > 0` frames 54; the `wall == 0` arm kills the tile
+    // (`KillTile(i, j)`), expressed as `None` for the caller.
+    if tile_opt(world, x, y).is_some_and(|t| t.wall > 0) {
+        Some(54)
+    } else {
+        None
+    }
 }
 
 /// `DungeonGlobalLights.Lights_GenerateSwitch` (`DungeonGlobalLights.cs:161-211`):
@@ -1063,13 +1076,20 @@ fn lights_generate_switch(
             // `tile.Clear(Tile|TilePaint|Slope)` before case 136 activates and
             // frames the switch (`:60353-60372`).
             place_tile_clear_inactive(world, sx, sy);
-            let frame_x = switch_frame_x(world, sx, sy);
             let i = world.index(sx, sy);
-            world.tiles[i].kind = SWITCH;
-            world.tiles[i].flags |= FLAG_ACTIVE;
-            world.tiles[i].frame_x = frame_x;
-            world.tiles[i].frame_y = 0;
-            mark_important(world, SWITCH);
+            match switch_frame_x(world, sx, sy) {
+                Some(frame_x) => {
+                    world.tiles[i].kind = SWITCH;
+                    world.tiles[i].flags |= FLAG_ACTIVE;
+                    world.tiles[i].frame_x = frame_x;
+                    world.tiles[i].frame_y = 0;
+                    mark_important(world, SWITCH);
+                }
+                None => {
+                    // `:86567 KillTile(i, j)` — the wall == 0 arm kills the switch.
+                    world.tiles[i].kind = 0;
+                }
+            }
         }
         if !active(world, sx, sy) {
             continue;
@@ -3797,14 +3817,25 @@ mod tests {
         assert_eq!(spike_count(&w), 0);
     }
 
-    /// `world_surface + 25` above the box's bottom: the C# throws for
-    /// `Next(lo, hi)` with `lo > hi` (`UnifiedRandom.cs:121-126`), so the pass
-    /// bails without a draw.
+    /// `world_surface + 25` above the box's bottom: the C# consumes the x
+    /// draw (`DungeonGlobalSpikes.cs:40`) and then throws for `Next(lo, hi)`
+    /// with `lo > hi` (`UnifiedRandom.cs:121-126`) at `:41`. The port mirrors
+    /// the consumed x draw (one draw) and bails with 0 instead of throwing —
+    /// deliberate deviation, recorded in docs/ANALYSIS.md.
     #[test]
     fn a_box_above_the_surface_scan_places_nothing() {
         let (mut w, fp) = room(120, 80);
         let mut r = HallSeed::new(1);
+        let mut oracle = r.clone();
+        let _ = oracle.range(fp.left as u32, fp.right as u32); // `:40` x draw
         assert_eq!(place_spikes(&mut w, &fp, 90.0, 1.0, false, false, false, 90, &mut r), 0);
+        for _ in 0..8 {
+            assert_eq!(
+                r.next(1_000_000),
+                oracle.next(1_000_000),
+                "one x draw consumed before the bail"
+            );
+        }
     }
 
     /// The run budget (`:37-44`): `42 * maxTilesX / 4200`, two halves, each
@@ -3895,22 +3926,30 @@ mod tests {
         }
     }
 
-    /// W4-f24 R3: the redrawn range's `lo > hi` guard burns NO draw (the C#
-    /// throws at `UnifiedRandom.cs:121-126`, so there is nothing to draw) —
-    /// `gen_pos_y + 25 > bottom` returns 0 with the stream untouched. The
-    /// equal range is NOT guarded: it takes the one `Sample()` draw the C#
+    /// W4-f24 R3: the redrawn range's `lo > hi` case comes AFTER the two scan
+    /// draws in the C# (`DungeonGlobalSpikes.cs:40-44`): the x draw and the
+    /// world-surface y draw are consumed, then the redraw `Next` throws at
+    /// `UnifiedRandom.cs:121-126`. The port burns those two draws and bails
+    /// with 0 instead of throwing (deliberate deviation, docs/ANALYSIS.md).
+    /// The equal range is NOT guarded: it takes the one `Sample()` draw the C#
     /// makes (`:127-133`). Written NOT run (code-only).
     #[test]
-    fn w4_f24_r3_the_redraw_empty_range_guard_is_draw_free() {
+    fn w4_f24_r3_the_redraw_empty_range_guard_burns_the_scan_draws() {
         let (mut w, fp) = room(4200, 80);
         let mut r = HallSeed::new(0xB0B);
-        let mut untouched = r.clone();
+        let mut oracle = r.clone();
+        let _ = oracle.range(fp.left as u32, fp.right as u32); // `:40` x draw
+        let _ = oracle.range(40 + 25, fp.bottom as u32); // `:41` worldSurface y draw
         assert_eq!(
             place_spikes(&mut w, &fp, 40.0, 1.0, false, true, false, 60, &mut r),
             0
         );
         for _ in 0..8 {
-            assert_eq!(r.next(1_000_000), untouched.next(1_000_000));
+            assert_eq!(
+                r.next(1_000_000),
+                oracle.next(1_000_000),
+                "two scan draws consumed before the redraw bail"
+            );
         }
     }
 
@@ -4168,14 +4207,25 @@ mod tests {
             assert_eq!(banner.kind, BANNER, "seed {seed:#x}");
             let mut fx = expected * 18;
             let mut wrapped = expected;
+            let mut fy = 0i32;
             while wrapped >= 111 {
                 wrapped -= 111;
                 fx -= 1998;
+                fy += 54;
             }
             assert_eq!(
                 banner.frame_x as i32, fx,
                 "seed {seed:#x}: pick {pick} -> item {} -> style {expected}",
                 items[pick]
+            );
+            assert_eq!(
+                banner.frame_y as i32, fy,
+                "seed {seed:#x}: wrap row offset ((expected / 111) * 54 = 108 for styles 311/312), row 0"
+            );
+            assert_eq!(
+                banner.frame_y as i32,
+                (expected / 111) * 54,
+                "seed {seed:#x}: sheet row 108 for styles 311/312"
             );
         }
         let desert = [DESERT];
@@ -4257,7 +4307,9 @@ mod tests {
     /// neighbours (`tree3` = (x-1, y-1), `tree` = (x-1, y+1); `tree4` =
     /// (x+1, y-1), `tree2` = (x+1, y+1)) are only read when `nactive()`,
     /// defaulting to `-1` otherwise, so an actuated tree-kind neighbour must
-    /// not satisfy `IsTreeType` (`:86553/:86557`).
+    /// not satisfy `IsTreeType` (`:86553/:86557`). The cell itself carries the
+    /// placed SWITCH (136), and the `wall == 0` arm (`:86561-86568`) is the
+    /// `None` / `KillTile` result.
     #[test]
     fn c3255_switch_tree_trunk_neighbours_require_nactive() {
         let (x, y) = (20, 40);
@@ -4268,6 +4320,9 @@ mod tests {
                     w.tile_mut(xx, yy).unwrap().wall = 7;
                 }
             }
+            let sw = w.tile_mut(x, y).unwrap();
+            sw.kind = SWITCH;
+            sw.flags |= FLAG_ACTIVE;
             w
         };
         let set_tree = |w: &mut World, tx: i32, ty: i32| {
@@ -4280,7 +4335,7 @@ mod tests {
         for ty in [y - 1, y, y + 1] {
             set_tree(&mut w, x - 1, ty);
         }
-        assert_eq!(switch_frame_x(&w, x, y), 18, "the full left triple");
+        assert_eq!(switch_frame_x(&w, x, y), Some(18), "the full left triple");
         // Actuating either vertical neighbour turns it into the C# -1 default.
         for ty in [y - 1, y + 1] {
             let mut w2 = make();
@@ -4290,7 +4345,7 @@ mod tests {
             w2.tile_mut(x - 1, ty).unwrap().flags |= crate::tile::FLAG_INACTIVE;
             assert_eq!(
                 switch_frame_x(&w2, x, y),
-                54,
+                Some(54),
                 "inactive left neighbour at row {ty} falls through to the wall"
             );
         }
@@ -4299,13 +4354,17 @@ mod tests {
         for ty in [y - 1, y, y + 1] {
             set_tree(&mut w, x + 1, ty);
         }
-        assert_eq!(switch_frame_x(&w, x, y), 36, "the full right triple");
+        assert_eq!(switch_frame_x(&w, x, y), Some(36), "the full right triple");
         let mut w = make();
         for ty in [y - 1, y, y + 1] {
             set_tree(&mut w, x + 1, ty);
         }
         w.tile_mut(x + 1, y - 1).unwrap().flags |= crate::tile::FLAG_INACTIVE;
-        assert_eq!(switch_frame_x(&w, x, y), 54, "actuated right neighbour");
+        assert_eq!(switch_frame_x(&w, x, y), Some(54), "actuated right neighbour");
+        // `:86561-86568`: with no anchor and wall == 0 the C# calls KillTile.
+        let mut w = make();
+        w.tile_mut(x, y).unwrap().wall = 0;
+        assert_eq!(switch_frame_x(&w, x, y), None, "wall == 0 is the KillTile arm");
     }
 
     /// c3257 — `WorldGen.SolidTile2` (`WorldGen.cs:71261`): the platform arm

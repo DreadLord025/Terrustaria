@@ -76,38 +76,10 @@ pub fn atmosphere_transparency(y: f32, world_surface: f64, max_tiles_x: i32) -> 
     // f32, the division by `worldSurface / 5.0` in f64 (`:64905`), and the
     // result casts back to f32 before the clamps.
     let num = max_tiles_x as f32 / 4200.0;
-    let numer = y / 16.0 - (65.0 + 10.0 * num * num);
+    let num = num * num;
+    let numer = y / 16.0 - (65.0 + 10.0 * num);
     let atmo = (numer as f64 / (world_surface / 5.0)) as f32;
     atmo.clamp(0.0, 1.0)
-}
-
-/// `SetBackColor`'s blood-moon SKY colour (`Main.cs:65221-65223` /
-/// `:65234-65236` — the same constants in both arms, the same ramp
-/// factor split as the moon ramp above), as sRGB bytes. Replaces the
-/// two forest night ramps entirely while `BloodMoonActive`
-/// (`Main.bloodMoon || SceneMetrics.BloodMoonMonolith`,
-/// `Main.cs:63683` — the monolith is unported, the caller passes
-/// `World.blood_moon`).
-///
-/// `SetBackColor`'s sun/moon ramps live in [`crate::sky_color`] (W4-g70
-/// lane 8): the full chain (biome tints, eclipse, blood moon) computes both
-/// colours there; `DrawSunAndMoon` consumes its `out sunColor`/`out moonColor`.
-///
-/// KEPT FOR THE `anchors.txt` CANARY (row 1468 pins
-/// `pub fn blood_moon_sky`) — it has no production or test helper caller any
-/// more: `render/sky.rs::color_of_the_skies` reads
-/// `crate::sky_color::set_back_color(..).bg` instead (audit a17-csky-01-1).
-/// The row may be retired and this fn deleted together.
-pub fn blood_moon_sky(time: f64) -> [u8; 3] {
-    let b = |v: f32| v.clamp(0.0, 255.0) as u8;
-    // `:65217` / `:65227`: the ramp factor per arm (a `float` in the C#).
-    let t = if time < 16200.0 {
-        (1.0 - time / 16200.0) as f32
-    } else {
-        ((time / 32400.0 - 0.5) * 2.0) as f32
-    };
-    // `:65221-65223` / `:65234-65236`.
-    [b(40.0 - t * 40.0 + 35.0), b(t * 20.0 + 15.0), b(t * 20.0 + 15.0)]
 }
 
 #[cfg(test)]
@@ -186,28 +158,6 @@ mod tests {
         i.blood_moon = true;
         assert_eq!(crate::sky_color::set_back_color(&i).moon, [215, 225, 255]);
     }
-
-    /// W4-g12 doc-sweep: the blood-moon SKY colour (`Main.cs:65221-65223` /
-    /// `:65234-65236`) — R runs 75→35 while G/B run 15→35. Kept with the fn
-    /// for the `anchors.txt` row (the live chain is
-    /// `colours_are_white_at_midday_and_blue_at_midnight` above and
-    /// `render/sky.rs`'s `w4_g12_blood_moon_sky_and_the_25_floor`).
-    #[test]
-    fn w4_g12_blood_moon_sky_replaces_the_forest_night_ramps() {
-        // Early night t=1: R = 40-40+35 = 35, G/B = 20+15 = 35.
-        assert_eq!(blood_moon_sky(0.0), [35, 35, 35]);
-        // Midnight t=0: R = 40+35 = 75, G/B = 15.
-        assert_eq!(blood_moon_sky(16200.0), [75, 15, 15]);
-        // Dawn t=1: back to (35, 35, 35).
-        assert_eq!(blood_moon_sky(32400.0), [35, 35, 35]);
-        // The forest night ramp differs: midnight is (5, 5, 5) there
-        // (`:65245-65247`), so the replacement is observable.
-        assert_ne!(blood_moon_sky(16200.0), [5, 5, 5]);
-    }
-
-    // a17-csky-01-1: `color_of_the_skies` (`render/sky.rs`) no longer calls
-    // this ramp — it reads `sky_color::set_back_color(..).bg`; the fn stays
-    // only because `anchors.txt:1468` pins the symbol.
 
     // --- UpdateAtmosphereTransparencyToSkyColor (Main.cs:64901-64917) ---
 

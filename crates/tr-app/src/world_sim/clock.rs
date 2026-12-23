@@ -3572,5 +3572,68 @@ mod tests {
             }),
             "the host broadcasts the wave-1 line"
         );
+        // c23883 — the public `begin_*` entry points: a client only sends the
+        // packet 61 request (-4/-5) and never prints misc[31]/misc[34] or
+        // toggles the moon locally (`Player.cs:44407-44415`/`:44474-44482`).
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            }
+        });
+        let mut client = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        client.net = crate::app::NetRole::Client(crate::net::Client::connect(&addr).unwrap());
+        client.world.blood_moon = true;
+        client.world.total_invasion_points = 210.0;
+        client.world.wave_kills = 60.0;
+        client.world.wave_number = 15;
+        client.invasion_progress = 77;
+        begin_pumpkin_moon(&mut client);
+        assert!(!client.world.pumpkin_moon, "a client starts no local moon");
+        assert!(client.world.blood_moon, "a client clears no local blood moon");
+        assert_eq!(client.invasion_progress, 77, "a client resets no local HUD");
+        assert_eq!(client.world.total_invasion_points, 210.0);
+        assert_eq!(client.world.wave_number, 15);
+        assert!(
+            !client.chat.messages.iter().any(|m| {
+                m.text == crate::lang::misc(31)
+                    || m.text == crate::lang::invasion_wave_text(1, &[305])
+            }),
+            "a client prints neither misc[31] nor the wave-1 line"
+        );
+        begin_snow_moon(&mut client);
+        assert!(!client.world.snow_moon, "a client starts no local snow moon");
+        assert_eq!(client.world.total_invasion_points, 210.0);
+        assert!(
+            !client.chat.messages.iter().any(|m| {
+                m.text == crate::lang::misc(34)
+                    || m.text == crate::lang::invasion_wave_text(1, &[338, 342])
+            }),
+            "a client prints neither misc[34] nor the Frost wave-1 line"
+        );
+        // Host/single-player control through the same public entry points.
+        let mut host = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        host.world.total_invasion_points = 210.0;
+        host.world.wave_kills = 60.0;
+        host.world.wave_number = 15;
+        begin_pumpkin_moon(&mut host);
+        assert!(host.world.pumpkin_moon, "the host starts the Pumpkin Moon");
+        assert_eq!(host.world.total_invasion_points, 0.0);
+        assert!(
+            host.chat.messages.iter().any(|m| {
+                m.text == crate::lang::misc(31) && m.color == crate::chat::COLOR_WORLD
+            }),
+            "the host prints misc[31]"
+        );
+        let mut sp = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        begin_snow_moon(&mut sp);
+        assert!(sp.world.snow_moon, "single-player starts the Frost Moon");
+        assert!(
+            sp.chat.messages.iter().any(|m| {
+                m.text == crate::lang::misc(34) && m.color == crate::chat::COLOR_WORLD
+            }),
+            "single-player prints misc[34]"
+        );
     }
 }

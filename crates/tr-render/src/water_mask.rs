@@ -2,13 +2,22 @@
 //!
 //! Vanilla's `WaterShaderData` binds `Main.waterTarget` — the liquid layer drawn
 //! into its own render target by `Main.RenderWater` — as the distortion pass's
-//! second image (`WaterShaderData.Apply`, `WaterShaderData.cs:371`), and the
+//! second image (`WaterShaderData.Apply`, `WaterShaderData.cs:372`), and the
 //! pass distorts where that target has water. Plan assumption A3 was "the mask
 //! is the liquid pass redirected into a target"; the sprite renderer has no
 //! alternate-list render and its liquid sprites live in the G6-cached world
 //! range with light-tinted alpha, so the fallback applies: a **separate
 //! coverage pass over the same liquid records** (`tr-app` collects the rects
 //! when the world pass builds them — identical cache invalidation).
+//!
+//! Deliberate parity delta (docs/ANALYSIS.md "Screen effects"): the mask is
+//! binary full-rect coverage (255 inside each visible liquid rect, 0 outside),
+//! not the rendered liquid sprite pixels (surface shapes/slopes, per-style
+//! tint/alpha) and not the offscreen-padded `Main.waterTarget` with its
+//! `Position` offset (`WaterShaderData.cs:373`). Image 1 (`_distortionTarget`
+//! from `StepLiquids`, gated by `DrawRipples`, `:371`) and the viscosity
+//! filter chain (`:164-182`) are unported, so the pass treats every rect as
+//! plain water.
 //!
 //! The target (R8, surface-sized, view-aligned) exists only while the
 //! WaterDistortion pass is active and has water in view (plan constraint: "the

@@ -76,7 +76,7 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::projectile::{
     Projectile, alpha_of, can_hit, can_hit_line, chaseable, chaseable_held, csign,
-    get_lerp_value, npc_center, opacity_of, remap, rotate, rotation_vector, safe_normalize,
+    get_lerp_value, npc_center, opacity_of, remap, rotation_vector, safe_normalize,
     solid_tiles, wrap_angle, BUBBLE, DRILL_MOUNT_CROSSHAIR, FLAIRON_BUBBLE,
     SCUTLIX_LASER_CROSSHAIR, SCUTLIX_LASER_FRIENDLY,
 };
@@ -1037,15 +1037,15 @@ pub(crate) fn onyx_bolt_death_draws(rng: &mut dyn DropRng) {
     }
 }
 
-/// The Bubble family's `Kill()` pop (`Projectile.cs:72849-72873` the
-/// Flairon bubble 405, `:72919-72943` the Bubble Gun's bubble 410): the
+/// The Bubble family's `Kill()` pop (`Projectile.cs:74201-74225` the
+/// Flairon bubble 405, `:74274-74298` the Bubble Gun's bubble 410): the
 /// `SoundID.Item54` pop at `base.position` (the legacy style (2, 54),
 /// `SoundID.cs:1437`), then the dust-212 ring census. W4-d8 DOC-SWEEP (2):
 /// the 405 arm is the d7 Flairon lane's pop (the same cue + the 20-dust
 /// ring); the 410 arm is this lane's — 10 dusts on the `(int)(10f * ai[1])`
-/// box (`:72925`), the `num294 < 30` velocity arm ALWAYS taken (the loop
-/// caps at 10, so the `Next(45, 91)` else at `:72936` is dead code), one
-/// `NextDouble` colour-hue draw per dust (`:72938`). The dust BODIES, the
+/// box (`:74280-74281`), the `num305 < 30` velocity arm ALWAYS taken (the loop
+/// caps at 10, so the `Next(45, 91)` else at `:74291` is dead code), one
+/// `NextDouble` colour-hue draw per dust (`:74293`). The dust BODIES, the
 /// hue draw itself and the `Dust.NewDust` internals all go with the dust
 /// pool (the module's RNG note); the cue rides the slot's `wants_sound`
 /// intent (the S1-E-21h pattern — the death hook runs after the sub-step
@@ -1063,7 +1063,7 @@ pub(crate) fn bubble_pop_kill(p: &mut Projectile, _rng: &mut dyn DropRng) {
     if !matches!(p.kind, FLAIRON_BUBBLE | BUBBLE) {
         return;
     }
-    // `:72851`/`:72921` — `SoundEngine.PlaySound(SoundID.Item54,
+    // `:74203`/`:74276` — `SoundEngine.PlaySound(SoundID.Item54,
     // base.position)`: the legacy (2, 54) at the slot's top-left.
     p.wants_sound = Some((2, 54, p.pos.x, p.pos.y, 0.0, 1.0));
 }
@@ -3759,7 +3759,7 @@ fn flint_walkable(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
 }
 
-/// `FindBlockSurface` (`Projectile.cs:52361-52387`) тАФ walk up out of solid
+/// `FindBlockSurface` (`Projectile.cs:53261-53287`) тАФ walk up out of solid
 /// (downMax steps), then down to the first walkable (upmax steps). The
 /// `y < 10` / `y > maxTilesY - 10` bounds break the walks.
 fn find_block_surface(world: &World, x: i32, y: &mut i32, down_max: i32, up_max: i32) {
@@ -3777,7 +3777,7 @@ fn find_block_surface(world: &World, x: i32, y: &mut i32, down_max: i32, up_max:
     }
 }
 
-/// `FindBlockCeiling` (`Projectile.cs:52389-52415`) тАФ the gravity-flip
+/// `FindBlockCeiling` (`Projectile.cs:53289-53315`) тАФ the gravity-flip
 /// mirror: walk down out of solid (upMax), then up to the first walkable
 /// (downMax).
 fn find_block_ceiling(world: &World, x: i32, y: &mut i32, up_max: i32, down_max: i32) {
@@ -3808,7 +3808,7 @@ fn tile_frame_important(world: &World, kind: u16) -> bool {
 }
 
 /// `ParticleOrchestrator.Spawn_DeadCellsFlint`
-/// (`ParticleOrchestrator.cs:1781-1889`) тАФ the charged release's ground
+/// (`ParticleOrchestrator.cs:1786-1895`) тАФ the charged release's ground
 /// particle burst, reached through `RequestParticleSpawn` тЖТ
 /// `SpawnParticlesDirect` (`:52-64`, synchronous). The port keeps the whole
 /// world walk and EVERY `Main.rand` draw тАФ the per-tile
@@ -3916,16 +3916,16 @@ fn dead_cells_flint_particles(
     }
 }
 
-/// `AI_198_Flint_EmitSpikes` (`Projectile.cs:52317-52359`) тАФ the charged
+/// `AI_198_Flint_EmitSpikes` (`Projectile.cs:53217-53259`) тАФ the charged
 /// release's ground-spike wave: up to 13 spikes (num3 = 0..12) stepping 2
 /// tiles along `direction`, each on the first walkable surface/ceiling tile.
 /// The port keeps `gravDir = 1` (flag false тЖТ the surface walk).
 ///
-/// RNG: the leading `ParticleOrchestrator` request (`:52322`, the
+/// RNG: the leading `ParticleOrchestrator` request (`:53222`, the
 /// `DeadCellsFlint` burst тАФ [`dead_cells_flint_particles`]) spends its
 /// world-dependent draws first; then per spawned spike one `NextFloat` (the
-/// ai1 scale, `:52346`) then one `NextFloatDirection` (the velocity
-/// rotation, `:52352`). The returned vec is the `(x, y, vx, vy, ai0, ai1)`
+/// ai1 scale, `:53246`) then one `NextFloatDirection` (the velocity
+/// rotation, `:53252`). The returned vec is the `(x, y, vx, vy, ai0, ai1)`
 /// spike payloads the pool resolves into 1041 spawns.
 fn flint_emit_spikes(
     p: &Projectile,
@@ -3936,7 +3936,7 @@ fn flint_emit_spikes(
 ) -> Vec<(f32, f32, f32, f32, f32, f32)> {
     let mut out = Vec::new();
     let start = start + Vec2::new(direction as f32 * 30.0, 0.0);
-    // `:52322` тАФ the synchronous particle request, BEFORE the surface walk.
+    // `:53222` тАФ the synchronous particle request, BEFORE the surface walk.
     dead_cells_flint_particles(world, start, direction, rng);
     let mut tx = to_tile_coord(start.x);
     let mut ty = to_tile_coord(start.y);
@@ -3952,7 +3952,10 @@ fn flint_emit_spikes(
             let spinningpoint = Vec2::new(direction as f32, -10.0);
             let ai = 1.0 + num3 as f32 * 0.04 + rng.next_float() * 0.2;
             let angle = rng.next_float() * 2.0 - 1.0; // NextFloatDirection
-            let vel = rotate(spinningpoint, angle * std::f32::consts::TAU * 0.025);
+            let vel = crate::bow_launch::rotated_by(
+                spinningpoint,
+                (angle * std::f32::consts::TAU * 0.025) as f64,
+            );
             out.push((vector.x, vector.y, vel.x, vel.y, -(num3 * 2) as f32, ai));
             num3 += 1;
             tx += direction * num2;
@@ -3963,7 +3966,7 @@ fn flint_emit_spikes(
     out
 }
 
-/// `AI_198_Flint` (`Projectile.cs:52238-52315`) тАФ the Dead Cells flint
+/// `AI_198_Flint` (`Projectile.cs:53137-53215`) тАФ the Dead Cells flint
 /// (1040), the channel weapon. While channelling (`ai[0] == 0`) it holds the
 /// player's facing, winds the dummy item time and rolls the charge dust; on
 /// release (`!channel`) it spawns the 1043 slash (damage ├Ч1.78) and тАФ if the
@@ -3974,7 +3977,7 @@ fn flint_emit_spikes(
 /// the raw mouse, the spike walk takes the surface branch). The player-side
 /// writes (`ChangeDir`, `heldProj`, `SetDummyItemTime`, `itemAnimationMax`)
 /// ride the [`FlintTick`] return тЖТ the pool's `GolfEffect::PlayerWrites` seam.
-/// The `itemLocation.Y += Next(2)` jitter (`:52309`) keeps its draw on the
+/// The `itemLocation.Y += Next(2)` jitter (`:53209`) keeps its draw on the
 /// stream; the draw-side item location is unmodelled (the thrust placement
 /// recomputes it each frame тАФ a documented skip).
 ///
@@ -3987,8 +3990,8 @@ fn flint_emit_spikes(
 /// (`Dust.cs:177-182`, `:197`) plus the type-228 redraw `Next(-10, 6)`
 /// (`Dust.cs:221-226`, the port's `DustPool::new_dust` order). The release's
 /// spike wave rides [`flint_emit_spikes`].
-/// The `DeadCellsFlintCharge` cue (`:53205`) is a tracked sound — skipped (no
-/// tracked-sound layer); the 30-tick charge state still gates the spikes.
+/// The `DeadCellsFlintCharge` cue (`:53203-53206`) rides `wants_sound` at
+/// `player.Center` when `ai[1] == 30`.
 pub(crate) fn ai_flint(
     p: &mut Projectile,
     world: &World,
@@ -4067,12 +4070,12 @@ pub(crate) fn ai_flint(
             p.direction = if dx >= 0.0 { 1 } else { -1 };
             tick.facing = Some(p.direction);
         } else {
-            // `:52286-52288` — the owner's `player.ChangeDir(base.direction)`
+            // `:53186-53188` — the owner's `player.ChangeDir(base.direction)`
             // runs inside the block, so its `player.direction` read-back is
             // the value just set; the port defers that facing write to the
             // pool, so an unconditional read would restore the previous
             // tick's direction. A remote owner has no mouse block and takes
-            // the live player direction (`:52288`).
+            // the live player direction (`:53188`).
             p.direction = player.direction;
         }
         tick.writes_held_proj = true;
@@ -4084,8 +4087,17 @@ pub(crate) fn ai_flint(
         if num5 < 2 {
             num5 = 2;
         }
-        // The 30-tick charge cue is a tracked sound тАФ skipped (the state
-        // still gates the spike wave above).
+        // `:53203-53206` — the 30-tick charge cue, at `player.Center`.
+        if p.ai[1] == 30.0 {
+            p.wants_sound = Some((
+                42,
+                296,
+                player.center.x,
+                player.center.y,
+                0.0,
+                1.0,
+            ));
+        }
         tick.item_animation_max = Some(use_animation);
         tick.dummy_item_time = Some(num5);
         // `itemLocation.Y += Next(2)` тАФ the draw stays; the location is
@@ -4111,11 +4123,11 @@ pub(crate) fn ai_flint(
 /// (the `GolfClubTick` shape), the 1043 slash spawn and the 1041 spike wave.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FlintTick {
-    /// `player.ChangeDir(direction)` (`:52271`/`:52286`).
+    /// `player.ChangeDir(direction)` (`:53171`/`:53186`).
     pub facing: Option<i32>,
-    /// `player.heldProj = whoAmI` (`:52272`/`:52289`).
+    /// `player.heldProj = whoAmI` (`:53172`/`:53189`).
     pub writes_held_proj: bool,
-    /// `player.SetDummyItemTime(frames)` (`:52278`/`:52308`).
+    /// `player.SetDummyItemTime(frames)` (`:53178`/`:53208`).
     pub dummy_item_time: Option<i32>,
     /// `player.itemAnimationMax = useAnimation` (`:53207`).
     pub item_animation_max: Option<i32>,
@@ -4492,8 +4504,8 @@ mod tests {
 
     /// W4-g70 lane 8 — the starfall spawner (720) and the natural star (12)
     /// rows: 720 is aiStyle 148 (16×16, alpha 255 invisible, penetrate −1,
-    /// tileCollide false, `Projectile.cs:7617-7625`); 12 is aiStyle 5
-    /// (18×18, alpha 50, light 1, trap, `:924-938`).
+    /// tileCollide false, `Projectile.cs:7661-7669`); 12 is aiStyle 5
+    /// (18×18, alpha 50, light 1, trap, `:939-953`).
     #[test]
     fn w4_g70_the_starfall_rows() {
         let spawner = proj_data(crate::projectile::FALLING_STAR_SPAWNER).unwrap();
@@ -6521,6 +6533,29 @@ mod tests {
         assert_eq!(rng.floats, 4, "Circular pair + velocity + scale");
     }
 
+    /// The 30th charge tick plays `DeadCellsFlintCharge` at `player.Center`
+    /// (`:53203-53206`) through `wants_sound`; the 29th stays silent.
+    #[test]
+    fn w4_d20_the_flint_30th_charge_tick_plays_the_charge_cue() {
+        let w = world();
+        let mut p = proj(1040);
+        p.owner = 0;
+        p.ai[0] = 0.0;
+        p.ai[1] = 28.0;
+        let pl = flint_player(true);
+        let mut rng = census();
+        let _ = ai_flint(&mut p, &w, pl, Vec2::new(1700.0, 800.0), 0, &mut rng);
+        assert_eq!(p.ai[1], 29.0);
+        assert!(p.wants_sound.is_none(), "not yet the 30th tick");
+        let _ = ai_flint(&mut p, &w, pl, Vec2::new(1700.0, 800.0), 0, &mut rng);
+        assert_eq!(p.ai[1], 30.0);
+        assert_eq!(
+            p.wants_sound,
+            Some((42, 296, 1600.0, 800.0, 0.0, 1.0)),
+            "SoundID.DeadCellsFlintCharge at player.Center (`:53205`)"
+        );
+    }
+
     /// The release (`:53145-53160`): !channel while charging spawns the 1043
     /// slash (damage ├Ч1.78) and enters the follow-through. A charge < 30
     /// spawns no spikes.
@@ -6603,6 +6638,7 @@ mod tests {
             mouse_right: false,
             mouse_right_release: false,
             player: flint_player(true),
+            remote_players: Vec::new(),
             tee_reach: (0, 0, 0, 0),
             tee_preferred: 721,
             player_name: String::new(),
@@ -6648,6 +6684,7 @@ mod tests {
             mouse_right: false,
             mouse_right_release: false,
             player: flint_player(false),
+            remote_players: Vec::new(),
             tee_reach: (0, 0, 0, 0),
             tee_preferred: 721,
             player_name: String::new(),
@@ -8198,7 +8235,7 @@ mod w4_d16_159_tests {
     }
 
     /// The recovery-drop ITEM rows census (residual 4): 4343/4344
-    /// (`Item.cs:31387-31396`) ╤В╨Р╨д 22x16, sellPrice(0,0,10) = 5000,
+    /// (`Item.cs:31387-31396`) ╤В╨Р╨д legacy 1.4.5.8 width/height (not a 1.4.6.2 Item shape: WorldItem is 16x16, WorldItem.cs:138), sellPrice(0,0,10) = 5000,
     /// `DefaultToThrownWeapon(761/762, 17, 5f)` (`:40669-40680`:
     /// useStyle 1, useTime/useAnimation 17, shoot, shootSpeed 5,
     /// noMelee, ranged, consumable, autoReuse false) +
@@ -8208,7 +8245,11 @@ mod w4_d16_159_tests {
     fn w4_d16_159_the_recovery_item_rows_match_set_defaults() {
         for (item, shoot) in [(4343u16, 761u16), (4344, 762)] {
             let d = crate::registry::get(item).unwrap_or_else(|| panic!("item {item}"));
-            assert_eq!((d.width, d.height), (22, 16), "item {item}");
+            // `Item.width`/`height` do not exist in 1.4.6.2 and `WorldItem(Item)`
+            // hard-codes a 16x16 world-drop box (`WorldItem.cs:138`); the
+            // `ItemDef.width/height` rows are the port-local legacy 1.4.5.8
+            // fallback fields (`itemdata.rs`), not the 1.4.6.2 drop shape.
+            assert_eq!(crate::item::SIZE, 16.0, "the WorldItem 16x16 drop box (item {item})");
             assert_eq!(d.value, 5000, "sellPrice(0,0,10) тФЬ╨з 5");
             assert_eq!(d.projectile, Some(shoot));
             assert_eq!(d.use_style, 1);
@@ -8505,6 +8546,13 @@ fn vector_length(v: Vec2) -> f32 {
     ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
+/// XNA `Vector2.Distance(a, b)`: `(float)Math.Sqrt(dx * dx + dy * dy)` — the
+/// f32 sum of squares (the difference taken in f32 first), the sqrt in
+/// double, cast back to f32 (the same sequence as [`vector_length`]).
+fn xna_distance(a: Vec2, b: Vec2) -> f32 {
+    vector_length(a - b)
+}
+
 /// `AI_174_MultisegmentPet` (`Projectile.cs:46154-46238`) ╤В╨Р╨д the three
 /// worm-segment pets (883 Eater of Worlds / 887 Destroyer / 893 Lunatic
 /// Cultist). The inactive-owner kill, the per-type keep-alive (death
@@ -8543,7 +8591,7 @@ pub(crate) fn ai_multisegment_pet(
     let (px, py) = player.center();
     let center = Vec2::new(px, py);
     let mut pcenter = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    if pcenter.distance(center) > 2000.0 {
+    if xna_distance(pcenter, center) > 2000.0 {
         pcenter = center;
         p.pos = Vec2::new(pcenter.x - p.w * 0.5, pcenter.y - p.h * 0.5);
         p.vel = Vec2::ZERO;
@@ -8551,15 +8599,18 @@ pub(crate) fn ai_multisegment_pet(
     }
     // `:46202-46204` ╤В╨Р╨д the distance and the speed band. The discarded
     // `base.velocity.Length()` call (`:46204`) has no side effect.
-    let num = (center - pcenter).length();
-    let player_speed = Vec2::new(player.vx, player.vy).length();
+    let num = vector_length(center - pcenter);
+    let player_speed = vector_length(Vec2::new(player.vx, player.vy));
     let num2 = player_speed.max(4.0).min(12.0);
     // `:46205-46214` ╤В╨Р╨д the zero-velocity kick: `velocity.X = 2тФмтХЦdirection`
     // and the `oldPos` ring refills walking BACK from the position.
     if p.vel == Vec2::ZERO {
         p.vel.x = 2.0 * player.facing as f32;
         let mut vector = p.pos;
-        for slot in p.old_pos.iter_mut() {
+        // `:46208-46213` — `i < oldPos.Length` (the live `trail_len`, 10 for
+        // the pets; the C# `new Vector2[10]`), not the 120-slot storage cap.
+        let trail = p.trail_len.min(p.old_pos.len());
+        for slot in p.old_pos[..trail].iter_mut() {
             vector -= p.vel;
             *slot = vector;
         }
@@ -8573,8 +8624,8 @@ pub(crate) fn ai_multisegment_pet(
         p.vel = to_rotation_vector2(turned) * num2;
     }
     // `:46221-46224` ╤В╨Р╨д the speed cap (`SafeNormalize(Zero)`).
-    if p.vel.length() > num2 {
-        p.vel = safe_normalize(p.vel) * num2;
+    if vector_length(p.vel) > num2 {
+        p.vel = crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO) * num2;
     }
     // `:46225-46228` ╤В╨Р╨д the near-horizontal drift.
     if p.vel.y.abs() < 1.0 {
@@ -8606,7 +8657,7 @@ pub(crate) fn ai_multisegment_pet(
 ///
 /// RNG: exactly two draws on the FIRST tick (`frameCounter == 0`), zero
 /// after. The `drawLayer` write (`:46151`, 3 below / 4 above the owner)
-/// is draw-only ╤В╨Р╨д no port field, recorded here.
+/// rides `Projectile.draw_layer`, which the capture buckets honor.
 ///
 /// `has_buff` is the owner's `hasTitaniumStormBuff` (`Player.cs:1166`,
 /// set by buff 306 `:10161-10164`); the dispatch reads the buff slot.
@@ -8661,8 +8712,7 @@ pub(crate) fn ai_titanium_storm_shard(
     let target = player_center + ray * Vec2::new(1.0, 0.05) * num;
     center = center.lerp(target, 0.3);
     p.pos = Vec2::new(center.x - p.w * 0.5, center.y - p.h * 0.5);
-    // `:46150` ╤В╨Р╨д `drawLayer = localAI[0] <= 0 ? 3 : 4` ╤В╨Р╨д draw-only, the
-    // port now carries `draw_layer` (the localAI[0] key survives).
+    // `:46151` — `drawLayer = localAI[0] <= 0 ? 3 : 4` (the localAI[0] key survives).
     p.draw_layer = if p.local_ai[0] <= 0.0 { 3 } else { 4 };
 }
 
@@ -8701,7 +8751,7 @@ pub(crate) fn find_target_within_range(
                 }
             }
         }
-        let num2 = center.distance(crate::projectile::npc_center(n));
+        let num2 = xna_distance(center, crate::projectile::npc_center(n));
         if !(num <= num2) {
             num = num2;
             result = i as i32;
@@ -8754,7 +8804,7 @@ pub(crate) fn ai_edgy_lightning(
         let n = &npcs[num as usize];
         let delta = crate::projectile::npc_center(n) - center;
         if !delta.is_nan() && delta != Vec2::ZERO {
-            let vector = delta.normalize();
+            let vector = crate::bow_launch::safe_normalize(delta, Vec2::ZERO);
             p.vel = vector * 10.0;
             p.rot = to_rotation(p.vel);
         }
@@ -8792,9 +8842,9 @@ pub(crate) fn ai_edgy_lightning(
 /// gate (`:46046-46060`) runs the three `Dust.NewDust*` internals
 /// (`new_dust_draws(width, height)`; type 16 has no per-type redraw) before
 /// each `NextVector2Circular(2,2)` pair: 18 ranges + 6 floats per gated
-/// tick. The sound slot (`localAI[1]`, `:45936-45954`)
-/// has no tracked-sound layer — the slot-id bookkeeping is skipped and
-/// `localAI[1]` stays 0 (recorded here).
+/// tick. The tracked twister loop (`localAI[1]`, `:45936-45954`) rides the
+/// `wants_tracked` queue (`ProjTrackedCue::TrackedFollow`,
+/// `DD2_BookStaffTwisterLoop`, idx 1).
 pub(crate) fn ai_ice_whip_slicer(
     p: &mut Projectile,
     world: &World,
@@ -8827,9 +8877,24 @@ pub(crate) fn ai_ice_whip_slicer(
             }
         }
     }
-    // `:45933-45972` ╤В╨Р╨д the 969 twister lifetime. The tracked-sound block
-    // (`:45936-45954`) has no sound layer ╤В╨Р╨д skipped (module doc).
+    // `:45933-45972` — the 969 twister lifetime.
     if p.kind == crate::projectile::WEATHER_PAIN_SHOT {
+        // `:45936-45954` — the tracked twister loop: `soundDelay == 0`
+        // latches -1 and plays `DD2_BookStaffTwisterLoop` into `localAI[1]`;
+        // every tick sets `Position = Center` and `Volume = 1 - max(ai[1] -
+        // 555, 0)/15` (the PRE-increment ai[1], the C# order), and a dead
+        // handle re-latches `SlotId.Invalid`. The pass tail applies the cue.
+        let play = p.sound_delay == 0;
+        if play {
+            p.sound_delay = -1;
+        }
+        let vol = 1.0 - (p.ai[1] - 555.0).max(0.0) / 15.0;
+        p.wants_tracked = Some(crate::projectile::ProjTrackedCue::TrackedFollow {
+            style: "DD2_BookStaffTwisterLoop",
+            idx: 1,
+            play,
+            vol,
+        });
         p.ai[1] += 1.0;
         if p.ai[1] > 560.0 {
             // `:45958` ╤В╨Р╨д `(int)MathHelper.Lerp(0, 250, (ai[1]╤В╨Ш╨в560)/10)`.
@@ -8883,21 +8948,21 @@ pub(crate) fn ai_ice_whip_slicer(
         // the lerp runs only outside the dead zone with a valid direction.
         let n = &npcs[num2 as usize];
         let nc = crate::projectile::npc_center(n);
-        let num5 = center.distance(nc);
+        let num5 = xna_distance(center, nc);
         if num3 > num5 {
             num3 = num5;
         }
         let delta = nc - center;
         if !delta.is_nan() && delta != Vec2::ZERO && num5 >= num4 {
-            let vector = delta.normalize();
+            let vector = crate::bow_launch::safe_normalize(delta, Vec2::ZERO);
             p.vel = p.vel.lerp(vector * num3, amount);
         }
     } else if p.kind == crate::projectile::WEATHER_PAIN_SHOT {
-        // `:46022-46029` ╤В╨Р╨д the twister's self-direction lerp:
+        // `:46022-46029` — the twister's self-direction lerp:
         // `DirectionTo(Center + velocity)` = the velocity's own heading.
         let delta = p.vel;
         if !delta.is_nan() && delta != Vec2::ZERO {
-            let vector2 = delta.normalize();
+            let vector2 = crate::bow_launch::safe_normalize(delta, Vec2::ZERO);
             p.vel = p.vel.lerp(vector2 * num3, amount);
         }
     } else {
@@ -9187,10 +9252,17 @@ mod w4_d18_174_tests {
         ai_multisegment_pet(&mut p, Some(&mut pl), &w);
         assert_eq!(p.vel.x, 2.0, "2 тФЬ╨з facing 1");
         // entry i = pos ╤В╨Ш╨в (i+1)тФмтХЦvel (the kick's X only, Y drifts ╤В╨Ш╨в0.1).
-        for (i, slot) in p.old_pos.iter().enumerate() {
+        // Only the live `trail_len` (10, the C# `oldPos.Length`) is refilled;
+        // the 120-slot storage tail keeps its default zeros.
+        assert_eq!(p.trail_len, 10, "the pet's oldPos.Length");
+        for (i, slot) in p.old_pos[..p.trail_len].iter().enumerate() {
             let want = Vec2::new(1600.0 - 2.0 * (i as f32 + 1.0), 800.0);
             assert_eq!(*slot, want, "ring entry {i}");
         }
+        assert!(
+            p.old_pos[p.trail_len..].iter().all(|s| *s == Vec2::ZERO),
+            "slots past oldPos.Length stay empty"
+        );
         pl.facing = -1;
         let mut p2 = pet(DESTROYER_PET, 1600.0, 800.0);
         p2.vel = Vec2::ZERO;
@@ -9414,6 +9486,7 @@ mod w4_d18_175_tests {
         // angle 0 ╤В╨Ц╨в ray (1, 0); target = centre + (30, 0); lerp 0.3 from
         // the centre ╤В╨Ц╨в centre + (9, 0).
         assert_eq!(p.local_ai[0], 0.0, "the ray Y at angle 0");
+        assert_eq!(p.draw_layer, 3, "ray Y <= 0 draws behind the owner (:46151)");
         let want_center = Vec2::new(cx + 9.0, cy);
         assert!((p.pos.x + 7.0 - want_center.x).abs() < 1e-3);
         assert!((p.pos.y + 7.0 - want_center.y).abs() < 1e-3);
@@ -9768,6 +9841,45 @@ mod w4_d18_177_tests {
         ai_ice_whip_slicer(&mut p2, &w, &npcs, &immune, None, 0, &mut rng);
         assert_eq!(p2.ai[1], 570.0);
         assert!(!p2.active && p2.time_left == 0, "the 570 kill");
+    }
+
+    /// `:45936-45954` — the 969 tracked loop: `soundDelay == 0` latches -1
+    /// and queues the `DD2_BookStaffTwisterLoop` play into `localAI[1]`; each
+    /// tick follows with `Position = Center`, `Volume = 1 - max(ai[1]-555,0)/15`
+    /// (the PRE-increment `ai[1]`); after the latch `play` is false.
+    #[test]
+    fn w4_d18_177_the_twister_tracked_loop_cue() {
+        use crate::projectile::ProjTrackedCue;
+        let w = world();
+        let npcs: Vec<Npc> = Vec::new();
+        let immune = [0i32; 256];
+        let mut rng = census();
+        let mut p = slicer(WEATHER_PAIN_SHOT, 1600.0, 800.0);
+        p.sound_delay = 0;
+        p.ai[1] = 560.0;
+        ai_ice_whip_slicer(&mut p, &w, &npcs, &immune, None, 0, &mut rng);
+        assert_eq!(p.sound_delay, -1, "the soundDelay latch");
+        match p.wants_tracked {
+            Some(ProjTrackedCue::TrackedFollow { style, idx, play, vol }) => {
+                assert_eq!(style, "DD2_BookStaffTwisterLoop");
+                assert_eq!(idx, 1, "localAI[1]");
+                assert!(play, "the first tick plays");
+                assert!((vol - (1.0 - 5.0 / 15.0)).abs() < 1e-6, "1 - (560-555)/15");
+            }
+            other => panic!("the 969 tracked loop cue: {other:?}"),
+        }
+        // The follow tick: no re-play; the volume reads the pre-increment ai[1].
+        let mut p2 = slicer(WEATHER_PAIN_SHOT, 1600.0, 800.0);
+        p2.sound_delay = -1;
+        p2.ai[1] = 557.0;
+        ai_ice_whip_slicer(&mut p2, &w, &npcs, &immune, None, 0, &mut rng);
+        match p2.wants_tracked {
+            Some(ProjTrackedCue::TrackedFollow { play, vol, .. }) => {
+                assert!(!play, "the latch holds");
+                assert!((vol - (1.0 - 2.0 / 15.0)).abs() < 1e-6, "1 - (557-555)/15");
+            }
+            other => panic!("the 969 follow cue: {other:?}"),
+        }
     }
 
     /// `:45964-45972` ╤В╨Р╨д the sibling sync pins older-living twisters'

@@ -1,7 +1,7 @@
 //! W4-g30 — TileDrawing pass 3: the `Draw` loop's per-cell classification
 //! switch (`TileDrawing.cs:539-728`) and the deferred special-point registry
 //! it feeds (`TileCounterType` `:21-35`, `_specialsCount`/`_specialPositions`
-//! `:78-80`, `AddSpecialPoint` `:183-185`, `ClearSpecialBlockCounts`
+//! `:78-80`, `AddSpecialPoint` `:183-186`, `ClearSpecialBlockCounts`
 //! `:393-407`). Research/09 pass row 4: the port inlines grass/vines/trees and
 //! loses C#'s "collect first, draw after" order — this module ports the
 //! MISSING collect half.
@@ -10,11 +10,11 @@
 //! each cell on `active()` + `IsTileDrawLayerSolid` (`:522`, `:4509-4516`),
 //! then classifies (`:539-728`): most special families register a point and
 //! `continue` (the cell never draws through `DrawSingleTile`); the vine
-//! threads crawl to the strip root first (`:744-782`); 491/597/617 register
+//! threads crawl to the strip root first (`:750-788`); 491/597/617 register
 //! AND fall through to `DrawSingleTile` (`break` arms); 530/705 fall through
 //! only outside their multi-tile frame range; the default arm defers
 //! `ShouldSwayInWind` tiles (`:7855-7870`) as WindyGrass. `PostDrawTiles`
-//! (`:414-442`) later drains the buckets in its own pass order.
+//! (`:419-447`) later drains the buckets in its own pass order.
 //!
 //! UNWIRED (the S1-G-1e pattern): the `draw_tiles` seam is contested by the
 //! in-flight pass siblings (g28/g29 passes 1-2, g31/g32 passes 4-5). Intended
@@ -22,20 +22,20 @@
 //! * `render/tiles.rs:586-640` — the inline vine-root collection becomes
 //!   `collect_special_points`' Vine bucket (same crawl, same dedup);
 //! * `render/pylons.rs::special_kind` (`:172-180`) — its 491/597/617 gates
-//!   duplicate `:695-712`; the passes consume the registry buckets instead;
+//!   duplicate `:700-717`; the passes consume the registry buckets instead;
 //! * `render/tiles.rs:915+` — the inline sunflower draw becomes the
 //!   MultiTileGrass bucket drain (`DrawMultiTileGrass`, pass 5);
 //! * `render/tiles.rs:882-896` — the inline sway gate becomes
 //!   `should_sway_in_wind` (the port currently applies the type-227 frame
-//!   exceptions to EVERY kind; C# `:7712` gates them on `type == 227`).
+//!   exceptions to EVERY kind; C# `:7865` gates them on `type == 227`).
 //!
-//! Deviations: `EmitLiquidDrops` (`:693`, `:6688+`) is the particle battery
+//! Deviations: `EmitLiquidDrops` (`:698`, `:7741+`) is the particle battery
 //! (W4-d60) — the driver records the cells, rolls no RNG (the determinism
-//! rule). The C# null-tile arm (`:509-514`, lazy `new Tile()` + `mapTime +=
+//! rule). The C# null-tile arm (`:514-519`, lazy `new Tile()` + `mapTime +=
 //! 60`) has no port counterpart (the tile array is dense). The fixed 9000
 //! slots per bucket (`:68`, `:194`) grow here instead of throwing
-//! `IndexOutOfRangeException`; the cap drops the excess (unreachable in a
-//! vanilla draw area).
+//! `IndexOutOfRangeException`: the Vec never drops a point, matching C# for
+//! every draw area that does not overflow the fixed array.
 #![allow(dead_code)] // UNWIRED — see the module doc; the wiring is the pass-family merge step.
 
 use crate::render::tile_draw_pass::LegacyCaches;
@@ -71,45 +71,49 @@ pub(crate) enum TileCounterType {
 /// The classification switch's outcome for one cell (`TileDrawing.cs:539-728`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CellClass {
-    /// `DrawSingleTile` (`:724`) — the switch fell through (`break`/default).
+    /// `DrawSingleTile` (`:729`) — the switch fell through (`break`/default).
     SingleTile,
     /// `AddSpecialPoint` + `continue`: the cell never draws inline.
     Deferred(TileCounterType),
     /// `AddSpecialPoint` + `break`: the special registers AND the cell draws
-    /// through `DrawSingleTile` (the 491/597/617 arms, `:695-712`).
+    /// through `DrawSingleTile` (the 491/597/617 arms, `:700-717`).
     DeferredAndSingle(TileCounterType),
     /// `continue` with NO registration — a gated multi-tile cell whose frame
     /// is not the object's anchor (e.g. tile 34 off the `% 54` grid).
     Skip,
-    /// `CrawlToTopOfVineAndAddSpecialPoint` + `continue` (`:544`).
+    /// `CrawlToTopOfVineAndAddSpecialPoint` + `continue` (`:549`).
     VineCrawl,
-    /// `CrawlToBottomOfReverseVineAndAddSpecialPoint` + `continue` (`:547`).
+    /// `CrawlToBottomOfReverseVineAndAddSpecialPoint` + `continue` (`:552`).
     ReverseVineCrawl,
-    /// `EmitLiquidDrops` + `continue` (`:693`) — the drip particles
+    /// `EmitLiquidDrops` + `continue` (`:698`) — the drip particles
     /// (373/374/375/461/709); the driver records the cell for W4-d60.
     LiquidDrops,
 }
 
 /// `_specialsCount`/`_specialPositions` (`TileDrawing.cs:78-80`) plus the two
 /// crawl dedup lists `_vineRootsPositions`/`_reverseVineRootsPositions`
-/// (`:120` area, cleared at `:390-391`). C# clears the counts only before the
-/// NON-solid `Draw` pass (`ClearCachedTileDraws`, `:6592-6601`); the solid
-/// pass's tree points (the trunk kinds are solid-layer) survive into
-/// `PostDrawTiles(false)` (`:414-442`) alongside the non-solid pass's points.
-/// The port drives both layers through the same instance and clears once per
-/// frame, before the solid walk (the `Draw(solid:true)` call site).
+/// (`:120-122`, cleared at `:395-396`). C# clears the counts only in the
+/// NON-solid `Draw` pass (`ClearCachedTileDraws(false)` at `:483` ->
+/// `ClearSpecialBlockCounts`, `:6711-6722`); `PostDrawTiles(false)`
+/// (`:419-439`) drains the buckets between the non-solid and solid passes
+/// (`Main.cs:58570-58601`). Tree trunks (tile 5) are non-solid
+/// (`tileSolid[5] = false`, `Main.cs:8156`), so the Tree points are
+/// registered in the non-solid pass and drained by `PostDrawTiles(false)`
+/// before the solid pass. The port drives both layers through the same
+/// instance and clears once per frame, before the non-solid walk (the
+/// `Draw(solid:false)` call site).
 pub(crate) struct SpecialPoints {
     /// The 11 buckets, indexed by `TileCounterType as usize` (`:185`).
     pub buckets: [Vec<(i32, i32)>; 11],
-    /// `_vineRootsPositions` — the forward-crawl dedup (`:757`).
+    /// `_vineRootsPositions` — the forward-crawl dedup (`:763-765`).
     pub vine_roots_seen: HashSet<(i32, i32)>,
-    /// `_reverseVineRootsPositions` — the reverse-crawl dedup (`:777`).
+    /// `_reverseVineRootsPositions` — the reverse-crawl dedup (`:783-785`).
     pub reverse_vine_roots_seen: HashSet<(i32, i32)>,
-    /// Port-side record of the `EmitLiquidDrops` cells (`:693`) — the
+    /// Port-side record of the `EmitLiquidDrops` cells (`:698`) — the
     /// particle battery (W4-d60) consumes `(x, y, kind)`; no C# counterpart
     /// (C# emits immediately).
     pub liquid_drop_cells: Vec<(i32, i32, u16)>,
-    /// Port-side count of the cells that reached `DrawSingleTile` (`:724`) —
+    /// Port-side count of the cells that reached `DrawSingleTile` (`:729`) —
     /// a wiring witness, no C# counterpart.
     pub single_tiles: u32,
 }
@@ -126,19 +130,17 @@ impl SpecialPoints {
         }
     }
 
-    /// `AddSpecialPoint` (`TileDrawing.cs:183-185`): append, no dedup (only
-    /// the crawls dedup). The C# indexes a fixed `Point[9000]` and would
-    /// throw past the cap; the port drops the excess (see the module doc).
+    /// `AddSpecialPoint` (`TileDrawing.cs:183-186`): append, no dedup (only
+    /// the crawls dedup). The bucket Vec grows: C# indexes a fixed
+    /// `Point[9000]` and throws past the cap; the port never drops a point
+    /// (see the module doc).
     pub fn add_special_point(&mut self, x: i32, y: i32, kind: TileCounterType) {
         let bucket = &mut self.buckets[kind as usize];
-        if bucket.len() >= MAX_SPECIALS {
-            return;
-        }
         bucket.push((x, y));
     }
 
     /// `ClearSpecialBlockCounts` (`TileDrawing.cs:393-407`): the two root
-    /// lists first (`:390-391`), then the counts in the C#'s exact order
+    /// lists first (`:395-396`), then the counts in the C#'s exact order
     /// 3,2,6,4,1,10,0,7,8,9 — index 5 (`BiomeGrass`) is NOT cleared (it is
     /// never written either, so the bucket stays empty in practice). The
     /// port-side records reset with the draw.
@@ -156,7 +158,7 @@ impl SpecialPoints {
 /// `IsTileDrawLayerSolid` (`TileDrawing.cs:4509-4516`): the nullable
 /// `TileID.Sets.DrawTileInSolidLayer` override wins, else `Main.tileSolid`
 /// (`_tileSolid`, `:175`). The generated table encodes the five explicit
-/// `true` ids (11/78/470/475/579, `TileID.cs:516-527`) as 1 and the `null`
+/// `true` ids (11/78/470/475/579, `TileID.cs:219-231`) as 1 and the `null`
 /// default as 0 — the C# set carries no `false` entries, so nonzero ⇔
 /// `HasValue`. An out-of-table kind falls to the solid set (`TileSet::has`
 /// bounds-checks).
@@ -173,7 +175,7 @@ pub(crate) fn is_tile_draw_layer_solid(kind: u16) -> bool {
 /// the exceptions are gated on `type == 227` in C# (the inline port at
 /// `tiles.rs:882-883` applies them to every kind; this is the faithful gate).
 pub(crate) fn should_sway_in_wind(kind: u16, frame_x: i16, sway_enabled: bool) -> bool {
-    // `Main.SettingsEnabled_TilesSwayInWind` (`:7704`) — the port's
+    // `Main.SettingsEnabled_TilesSwayInWind` (`:7857`) — the port's
     // `Wind::sway_enabled` rides the same setting.
     if !sway_enabled {
         return false;
@@ -189,9 +191,9 @@ pub(crate) fn should_sway_in_wind(kind: u16, frame_x: i16, sway_enabled: bool) -
 
 /// The `Draw` classification switch (`TileDrawing.cs:539-728`) for one
 /// active, layer-matched cell. `frame_x`/`frame_y` are the raw `tile.frameX/
-/// frameY` (`:528-529`); C# `%`/`/` truncate toward zero, which Rust's i16
+/// frameY` (`:533-534`); C# `%`/`/` truncate toward zero, which Rust's i16
 /// operators reproduce. `sway_enabled` feeds the default arm's
-/// `ShouldSwayInWind` (`:717`).
+/// `ShouldSwayInWind` (`:722`).
 pub(crate) fn classify_tile(
     kind: u16,
     frame_x: i16,
@@ -203,42 +205,42 @@ pub(crate) fn classify_tile(
     let fx = frame_x as i32;
     let fy = frame_y as i32;
     match kind {
-        // `:536-545` — the VineThreads crawl (the set order differs from
+        // `:541-553` — the VineThreads crawl (the set order differs from
         // `TileID.Sets.IsVine`; the switch lists them explicitly).
         52 | 62 | 115 | 205 | 382 | 528 | 636 | 638 => VineCrawl,
-        // `:546-548`.
+        // `:551-553`.
         549 => ReverseVineCrawl,
-        // `:549-554` — hanging planter boxes (3×3). The `continue` sits
-        // OUTSIDE the gate (`:554`): an off-anchor cell skips, never sways.
+        // `:554-559` — hanging planter boxes (3×3). The `continue` sits
+        // OUTSIDE the gate (`:559`): an off-anchor cell skips, never sways.
         34 if fx % 54 == 0 && fy % 54 == 0 => Deferred(MultiTileVine),
         34 => Skip,
-        // `:555-560` — the 698 hanging pot (1-wide anchor row).
+        // `:560-565` — the 698 hanging pot (1-wide anchor row).
         698 if fx % 18 == 0 && fy == 0 => Deferred(MultiTileVine),
         698 => Skip,
-        // `:561-566` — the 454 hanging chain lantern (4×3).
+        // `:566-571` — the 454 hanging chain lantern (4×3).
         454 if fx % 72 == 0 && fy % 54 == 0 => Deferred(MultiTileVine),
         454 => Skip,
-        // `:567-577` — the 1×2 hanging family.
+        // `:572-582` — the 1×2 hanging family.
         42 | 270 | 271 | 572 | 581 | 660 if fx % 18 == 0 && fy % 36 == 0 => {
             Deferred(MultiTileVine)
         }
         42 | 270 | 271 | 572 | 581 | 660 => Skip,
-        // `:578-583` — the 91 hanging bottle (1×3).
+        // `:583-588` — the 91 hanging bottle (1×3).
         91 if fx % 18 == 0 && fy % 54 == 0 => Deferred(MultiTileVine),
         91 => Skip,
-        // `:584-591` — the 2×2 hanging family.
+        // `:589-596` — the 2×2 hanging family.
         95 | 126 | 444 if fx % 36 == 0 && fy % 36 == 0 => Deferred(MultiTileVine),
         95 | 126 | 444 => Skip,
-        // `:592-599` — the 2×3 hanging family.
+        // `:597-604` — the 2×3 hanging family.
         465 | 591 | 592 if fx % 36 == 0 && fy % 54 == 0 => Deferred(MultiTileVine),
         465 | 591 | 592 => Skip,
-        // `:600-605` — the sunflower (2×4, anchor row 0).
+        // `:605-610` — the sunflower (2×4, anchor row 0).
         27 if fx % 36 == 0 && fy == 0 => Deferred(MultiTileGrass),
         27 => Skip,
-        // `:606-613` — the 2×2 potted plants.
+        // `:611-618` — the 2×2 potted plants.
         236 | 238 | 702 if fx % 36 == 0 && fy == 0 => Deferred(MultiTileGrass),
         236 | 238 | 702 => Skip,
-        // `:614-623` — the 233 jungle plant: TWO independent anchors (the
+        // `:619-628` — the 233 jungle plant: TWO independent anchors (the
         // 3×2 top at frameY 0, the 2×2 bulb at frameY 36).
         233 => {
             if fy == 0 && fx % 54 == 0 {
@@ -249,14 +251,14 @@ pub(crate) fn classify_tile(
             }
             Skip
         }
-        // `:624-629` / `:630-635` — the 652/651 tall grasses (no row gate).
+        // `:629-634` / `:635-640` — the 652/651 tall grasses (no row gate).
         652 if fx % 36 == 0 => Deferred(MultiTileGrass),
         652 => Skip,
         651 if fx % 54 == 0 => Deferred(MultiTileGrass),
         651 => Skip,
-        // `:636-645` — 530 OasisPlants: the multi-tile half lives below
+        // `:641-650` — 530 OasisPlants: the multi-tile half lives below
         // frameX 270; the rest of the sheet `break`s straight to
-        // DrawSingleTile (`:645`) — NO default-arm sway check.
+        // DrawSingleTile (`:650`) — NO default-arm sway check.
         530 if fx < 270 => {
             if fx % 54 == 0 && fy == 0 {
                 return Deferred(MultiTileGrass);
@@ -264,7 +266,7 @@ pub(crate) fn classify_tile(
             Skip
         }
         530 => SingleTile,
-        // `:646-655` — 705 SeaOats: the same split modulo the 486 style block.
+        // `:651-660` — 705 SeaOats: the same split modulo the 486 style block.
         705 if fx % 486 < 270 => {
             if fx % 54 == 0 && fy % 36 == 0 {
                 return Deferred(MultiTileGrass);
@@ -272,49 +274,49 @@ pub(crate) fn classify_tile(
             Skip
         }
         705 => SingleTile,
-        // `:656-663` — the 485/489/490 2×1 wind toys.
+        // `:661-668` — the 485/489/490 2×1 wind toys.
         485 | 489 | 490 if fy == 0 && fx % 36 == 0 => Deferred(MultiTileGrass),
         485 | 489 | 490 => Skip,
-        // `:664-675` — the 521-527 2×1 crystal shards.
+        // `:669-680` — the 521-527 2×1 crystal shards.
         521..=527 if fy == 0 && fx % 36 == 0 => Deferred(MultiTileGrass),
         521..=527 => Skip,
-        // `:676-681` — the 493 golf flag (1-wide, row 0).
+        // `:681-686` — the 493 golf flag (1-wide, row 0).
         493 if fy == 0 && fx % 18 == 0 => Deferred(MultiTileGrass),
         493 => Skip,
-        // `:682-687` — the 519 campfire: columns 0-4 register; the
-        // `continue` (`:687`) is outside the gate, so the high columns skip.
+        // `:687-692` — the 519 campfire: columns 0-4 register; the
+        // `continue` (`:692`) is outside the gate, so the high columns skip.
         519 => {
             if fx / 18 <= 4 {
                 return Deferred(MultiTileGrass);
             }
             Skip
         }
-        // `:688-694` — the drip tiles: EmitLiquidDrops, then continue.
+        // `:693-699` — the drip tiles: EmitLiquidDrops, then continue.
         373 | 374 | 375 | 461 | 709 => LiquidDrops,
-        // `:695-700` — the void lens: the 18/18 sub-cell registers AND draws.
+        // `:700-705` — the void lens: the 18/18 sub-cell registers AND draws.
         491 => {
             if fx == 18 && fy == 18 {
                 return DeferredAndSingle(VoidLens);
             }
             SingleTile
         }
-        // `:701-706` — the pylon anchor (3-wide, row 0), register AND draw.
+        // `:706-711` — the pylon anchor (3-wide, row 0), register AND draw.
         597 => {
             if fx % 54 == 0 && fy == 0 {
                 return DeferredAndSingle(TeleportationPylon);
             }
             SingleTile
         }
-        // `:707-712` — the master trophy anchor (3×4), register AND draw.
+        // `:712-717` — the master trophy anchor (3×4), register AND draw.
         617 => {
             if fx % 54 == 0 && fy % 72 == 0 {
                 return DeferredAndSingle(MasterTrophy);
             }
             SingleTile
         }
-        // `:713-715` — every 184 cell is an AnyDirectionalGrass point.
+        // `:718-720` — every 184 cell is an AnyDirectionalGrass point.
         184 => Deferred(AnyDirectionalGrass),
-        // `:716-722` — the default arm: sway candidates defer as WindyGrass.
+        // `:721-727` — the default arm: sway candidates defer as WindyGrass.
         _ => {
             if should_sway_in_wind(kind, frame_x, sway_enabled) {
                 Deferred(WindyGrass)
@@ -325,12 +327,12 @@ pub(crate) fn classify_tile(
     }
 }
 
-/// `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`TileDrawing.cs:764-782`):
+/// `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`TileDrawing.cs:770-788`):
 /// crawl DOWN from the reverse-vine cell until a tile whose TOP edge accepts
 /// an attachment (or an inactive cell) is found; the root is the row ABOVE it
-/// (`y = k - 1`, `:772`). Unlike the forward crawl the loop starts AT `j`
-/// (`:767`) and runs to `Main.maxTilesY` exclusive. Dedup on
-/// `_reverseVineRootsPositions` (`:777-780`).
+/// (`y = k - 1`, `:778`). Unlike the forward crawl the loop starts AT `j`
+/// (`:773`) and runs to `Main.maxTilesY` exclusive. Dedup on
+/// `_reverseVineRootsPositions` (`:783-786`).
 pub(crate) fn collect_reverse_vine_root(
     world: &World,
     x: i32,
@@ -338,9 +340,9 @@ pub(crate) fn collect_reverse_vine_root(
     reg: &mut SpecialPoints,
 ) {
     let mut y = j;
-    // `for (int k = j; k < Main.maxTilesY; k++)` (`:767`).
+    // `for (int k = j; k < Main.maxTilesY; k++)` (`:773`).
     for k in j..world.height {
-        // `WorldGen.TopEdgeCanBeAttachedTo(i, k) || !tile.active()` (`:770`).
+        // `WorldGen.TopEdgeCanBeAttachedTo(i, k) || !tile.active()` (`:776`).
         let attach = tr_core::torch::top_edge_can_be_attached_to(world, x, k);
         let active = world.tile(x, k).is_some_and(|t| t.active());
         if attach || !active {
@@ -354,9 +356,9 @@ pub(crate) fn collect_reverse_vine_root(
 }
 
 /// Apply one cell's `CellClass` to the registry — the switch body's side
-/// effects (`TileDrawing.cs:544-722`). Returns whether `DrawSingleTile`
-/// runs for the cell (`:724`). The forward crawl delegates to the ported
-/// `vines::collect_vine_root` (S1-G-1a, the same `:744-762` port) and copies
+/// effects (`TileDrawing.cs:549-727`). Returns whether `DrawSingleTile`
+/// runs for the cell (`:729`). The forward crawl delegates to the ported
+/// `vines::collect_vine_root` (S1-G-1a, the same `:750-768` port) and copies
 /// its new roots into the Vine bucket so both views stay in sync.
 pub(crate) fn apply_cell_class(
     world: &World,
@@ -392,7 +394,7 @@ pub(crate) fn apply_cell_class(
             false
         }
         CellClass::LiquidDrops => {
-            // `EmitLiquidDrops(i, j, tile, type)` (`:693`): the particle
+            // `EmitLiquidDrops(i, j, tile, type)` (`:698`): the particle
             // battery owns the rolls; the driver records the cell only.
             reg.liquid_drop_cells.push((x, y, kind));
             false
@@ -400,7 +402,8 @@ pub(crate) fn apply_cell_class(
     }
 }
 
-/// `CacheSpecialDraws_Part1`'s two TE-FREE legacy arms (`TileDrawing.cs:4280-4287`):
+/// `CacheSpecialDraws_Part1`'s two TE-FREE legacy arms (`TileDrawing.cs:4280-4287`,
+/// inside `CacheSpecialDraws_Part1` which starts at `:4184`):
 /// the 620 Empress-butterfly jar registers at draw frame (0, 0) and the 237
 /// `SunOrb` at (18, 0). Both are pure frame tests — no `TileEntityType<T>.Find`
 /// — and both sit ABOVE the `skipDraw` early-out (`:4288-4291`), so they
@@ -438,7 +441,7 @@ pub(crate) fn legacy_point(kind: u16, draw_frame_x: i16, draw_frame_y: i16) -> b
 /// (`:1001`; `flag` is the `IsVisible`-driven draw flag of `:979-996`). The
 /// 323 palm fronds (`88 <= frameX <= 132`) and the trunk-branch cells of the
 /// tree family (`frameY >= 198 && frameX >= 22`) register a Tree point so
-/// `DrawTrees` (`:8052`) draws the canopy/branches there. The `skipDraw`
+/// `DrawTrees` (`:8211`) draws the canopy/branches there. The `skipDraw`
 /// early-out (`:4288-4291`) precedes the switch, so a hidden cell registers
 /// NO Tree point. Of the six legacy arms above that gate (`:4186-4279` —
 /// 395/698/520/471/470/475) every one calls `TileEntityType<T>.Find`, so
@@ -471,18 +474,18 @@ pub(crate) fn cache_tree_point(
     }
 }
 
-/// The `Draw` loop's classification walk (`TileDrawing.cs:504-727`) over the
+/// The `Draw` loop's classification walk (`TileDrawing.cs:509-732`) over the
 /// screen area `[x0..=x1] × [y0..=y1]` for ONE layer. Row-major, y outer /
-/// x inner (`:504-506`). Per cell: inactive or layer-mismatched cells skip
-/// (`:517`), then the switch classifies and the registry collects. The
+/// x inner (`:509-511`). Per cell: inactive or layer-mismatched cells skip
+/// (`:522`), then the switch classifies and the registry collects. The
 /// `solid_layer` flag selects the layer gate — C# calls `Draw` twice per
-/// frame (`Main.cs`'s two `TilesRenderer.Draw` calls), the registry cleared
-/// only before the non-solid pass (`ClearCachedTileDraws`, `:6592-6601`).
+/// frame (`Main.cs:58570-58601`), and the registry is cleared at the start of
+/// the non-solid `Draw` (`ClearCachedTileDraws`, `:483`, `:6711-6722`).
 ///
-/// The C# screen-area margins (`+4` rows below, `-2/+2` columns, `:504-506`)
-/// are the CALLER's concern — `GetScreenDrawArea`'s outputs are the loop
-/// bounds in C#, so the port's caller passes the same padded rect. This
-/// driver walks exactly the rect it is given.
+/// The C# screen-area margins (`+4` rows below, `-2/+2` columns) are applied
+/// inside `Draw` (`:509-511`); `GetScreenDrawArea` (`:6672-6696`) outputs
+/// unpadded bounds. `tile_pass::draw_loop_bounds` applies the same padding,
+/// so the caller passes that loop rect and this driver walks exactly it.
 pub(crate) fn collect_special_points(
     world: &World,
     x0: i32,
@@ -495,14 +498,14 @@ pub(crate) fn collect_special_points(
 ) {
     for y in y0..=y1 {
         for x in x0..=x1 {
-            // `Main.tile[j, i]` (`:508`); the null-tile arm (`:509-514`)
+            // `Main.tile[j, i]` (`:513`); the null-tile arm (`:514-519`)
             // lazily allocates + bumps mapTime — the dense port array has no
             // null cells, an out-of-bounds read is simply skipped.
             let Some(tile) = world.tile(x, y) else {
                 continue;
             };
             // `!tile.active() || IsTileDrawLayerSolid(type) != solidLayer`
-            // (`:517`). The `ShowUnbreakableWall` debug arm (`tile.wall ==
+            // (`:522`). The `ShowUnbreakableWall` debug arm (`tile.wall ==
             // 350`) has no port toggle — skipped like the other DebugOptions.
             if !tile.active() || is_tile_draw_layer_solid(tile.kind) != solid_layer {
                 continue;
@@ -552,8 +555,9 @@ mod tests {
         assert_eq!(TileCounterType::AnyDirectionalGrass as usize, 10);
     }
 
-    /// Witness: `AddSpecialPoint` (`:183-185`) appends without dedup and
-    /// honours the `MAX_SPECIALS` 9000 slot cap (`:68`, `:194`).
+    /// Witness: `AddSpecialPoint` (`:183-186`) appends without dedup and
+    /// never drops a point — the bucket Vec grows past the C# `Point[9000]`
+    /// fixed slot count (`:68`, `:194`).
     #[test]
     fn w4_g30_add_special_point_appends_and_caps_at_9000() {
         let mut reg = SpecialPoints::new();
@@ -563,8 +567,9 @@ mod tests {
         for i in 0..(MAX_SPECIALS + 5) {
             reg.add_special_point(i as i32, 0, TileCounterType::MultiTileGrass);
         }
-        assert_eq!(reg.buckets[2].len(), MAX_SPECIALS);
+        assert_eq!(reg.buckets[2].len(), MAX_SPECIALS + 5);
         assert_eq!(reg.buckets[2][0], (0, 0));
+        assert_eq!(reg.buckets[2][MAX_SPECIALS], (MAX_SPECIALS as i32, 0));
     }
 
     /// Witness: `ClearSpecialBlockCounts` (`:393-407`) clears the two root
@@ -592,7 +597,7 @@ mod tests {
     }
 
     /// Witness: `IsTileDrawLayerSolid` (`:4509-4516`) — the five explicit
-    /// `DrawTileInSolidLayer` overrides (`TileID.cs:516-527`: 11/78/470/475/
+    /// `DrawTileInSolidLayer` overrides (`TileID.cs:219-231`: 11/78/470/475/
     /// 579 all `true`) win over `Main.tileSolid`; everything else falls to
     /// the solid set. 11 (open door) and 470/475 (display doll/hat rack) are
     /// NOT in `tileSolid`, so the override is observable.
@@ -631,7 +636,7 @@ mod tests {
         assert!(should_sway_in_wind(227, 18, true));
     }
 
-    /// Witness: the vine arms (`:536-548`) — all eight VineThreads ids crawl
+    /// Witness: the vine arms (`:541-553`) — all eight VineThreads ids crawl
     /// forward, 549 crawls reverse, regardless of frame.
     #[test]
     fn w4_g30_vine_threads_crawl_and_549_reverses() {
@@ -642,7 +647,7 @@ mod tests {
         assert_eq!(classify_tile(549, 0, 0, true), CellClass::ReverseVineCrawl);
     }
 
-    /// Witness: the MultiTileVine anchor gates (`:549-599`) — each family's
+    /// Witness: the MultiTileVine anchor gates (`:554-604`) — each family's
     /// `%` grid, and the `continue` OUTSIDE the gate: an off-anchor cell
     /// skips, it never falls to the default sway arm.
     #[test]
@@ -674,7 +679,7 @@ mod tests {
         }
     }
 
-    /// Witness: the MultiTileGrass anchors (`:600-687`) — the sunflower 27
+    /// Witness: the MultiTileGrass anchors (`:605-692`) — the sunflower 27
     /// (36×row0), the potted plants, the 233 TWO-anchor jungle plant, the
     /// no-row-gate 652/651, the wind toys, the shards, the golf flag and the
     /// campfire column split.
@@ -713,9 +718,9 @@ mod tests {
         assert_eq!(classify_tile(519, 90, 0, true), Skip); // col 5
     }
 
-    /// Witness: the 530/705 frame-range split (`:636-655`) — below the cut
+    /// Witness: the 530/705 frame-range split (`:641-660`) — below the cut
     /// the multi-tile gate applies (off-anchor skips); at/above the cut the
-    /// `break` goes STRAIGHT to DrawSingleTile (`:645`/`:655`), never through
+    /// `break` goes STRAIGHT to DrawSingleTile (`:650`/`:660`), never through
     /// the default arm.
     #[test]
     fn w4_g30_oasis_and_sea_oats_split_at_the_frame_cut() {
@@ -733,9 +738,9 @@ mod tests {
         assert_eq!(classify_tile(705, 486 + 270, 0, true), SingleTile);
     }
 
-    /// Witness: the `break` arms (`:695-712`) — 491/597/617 register AND
-    /// draw when on-anchor, draw alone otherwise; the drip tiles (`:688-694`)
-    /// emit and skip; 184 (`:713-715`) defers unconditionally.
+    /// Witness: the `break` arms (`:700-717`) — 491/597/617 register AND
+    /// draw when on-anchor, draw alone otherwise; the drip tiles (`:693-699`)
+    /// emit and skip; 184 (`:718-720`) defers unconditionally.
     #[test]
     fn w4_g30_break_arms_register_and_draw_drips_record() {
         use CellClass::*;
@@ -764,7 +769,7 @@ mod tests {
         );
     }
 
-    /// Witness: the default arm (`:716-722`) — sway candidates defer as
+    /// Witness: the default arm (`:721-727`) — sway candidates defer as
     /// WindyGrass, everything else reaches DrawSingleTile; the settings gate
     /// flips the whole arm.
     #[test]
@@ -838,9 +843,9 @@ mod tests {
         w
     }
 
-    /// Witness: `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`:764-782`)
+    /// Witness: `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`:770-788`)
     /// — every cell of one column resolves the SAME root (the row above the
-    /// attachable dirt), deduped once; the loop starts AT j (`:767`), so an
+    /// attachable dirt), deduped once; the loop starts AT j (`:773`), so an
     /// attachable cell at j itself roots at j-1 (the forward crawl starts
     /// at j-1 and would never test j).
     #[test]
@@ -866,8 +871,8 @@ mod tests {
         assert_eq!(reg3.buckets[TileCounterType::ReverseVine as usize], vec![(10, 20)]);
     }
 
-    /// Witness: the driver (`:504-727`) — row-major order, the layer gate
-    /// (`:517`), the vine crawl feeding bucket 4 with the S1-G-1a dedup, and
+    /// Witness: the driver (`:509-732`) — row-major order, the layer gate
+    /// (`:522`), the vine crawl feeding bucket 4 with the S1-G-1a dedup, and
     /// the single-tile count. Fixture: dirt (solid) at (5,5), a torch
     /// (non-solid) at (6,5), a sunflower anchor + sub-cell at (7,5)/(8,5),
     /// and a vine strip hanging from dirt at (12,4).
@@ -888,9 +893,10 @@ mod tests {
         assert_eq!(reg.buckets[2], vec![(7, 5)]); // the sunflower anchor
         assert_eq!(reg.buckets[4], vec![(12, 5)]); // one deduped vine root
         // The solid pass adds BOTH dirt cells to the single count; the
-        // registry keeps the non-solid points (C# clears only before the
-        // non-solid pass, and the port clears once per frame before the
-        // solid walk).
+        // registry keeps the non-solid points (C# clears at the start of the
+        // non-solid Draw and drains via PostDrawTiles(false) before the
+        // solid pass; the port clears once per frame before the non-solid
+        // walk).
         collect_special_points(&w, 0, 0, 39, 39, true, true, &mut reg);
         assert_eq!(reg.single_tiles, 3);
         assert_eq!(reg.buckets[2], vec![(7, 5)]);

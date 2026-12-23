@@ -1,6 +1,6 @@
 //! W4-d54 batch 6 — ParticleOrchestrator dust sites 11-20 (research/67):
-//! `Spawn_PaladinsShieldHit` (`ParticleOrchestrator.cs:902-972`, sites
-//! 932/964), `Spawn_StormLightning`'s tree arms (`:1026-1162`, sites
+//! `Spawn_PaladinsShieldHit` (`ParticleOrchestrator.cs:903-973`, sites
+//! 932/964), `Spawn_StormLightning`'s tree arms (`:1027-1166`, sites
 //! 1084/1091) and `SpawnLightningExplosionDust` (`:1164-1239`, sites
 //! 1168/1181/1196/1209/1220/1231 — the six arms, two CloneDust siblings
 //! riding :1214/:1225).
@@ -9,7 +9,7 @@
 //! before the pool internals. The particle-pool requests are the
 //! documented renderer skip; their ARGUMENT draws are consumed in order.
 //!
-//! StormLightning (`:1026-1162`, c1218): the full arm is
+//! StormLightning (`:1027-1166`, c1218): the full arm is
 //! [`storm_lightning`] — the `Prepare` bolt generation
 //! (`StormLightningParticle.cs:62-77` over `lightning_generator.rs`), the
 //! `EmitSpawnDust` draws (`:78-135`, including its `Main.rand` internals:
@@ -31,9 +31,9 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1697-1700`): TWO NextDouble draws,
+/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`): TWO NextDouble draws,
 /// `NextDouble·max − NextDouble·max`, then the float-cos/sin spin
-/// (`Utils.RotatedBy`, `:1675-1684`, centre zero).
+/// (`Utils.RotatedBy`, `:1744-1775`, centre zero).
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
     let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
     let c = angle.cos() as f32;
@@ -48,7 +48,7 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// `Spawn_PaladinsShieldHit` (`:902-972`, sites 932/964). The C# reads
+/// `Spawn_PaladinsShieldHit` (`:903-973`, sites 932/964). The C# reads
 /// TWO player indices out of the position's truncated components
 /// (`num = (int)X`, `num2 = (int)Y`) and gates each arm on
 /// `Main.player.IndexInRange`. The port is single-player: the caller

@@ -1990,11 +1990,13 @@ impl Rain {
     ) {
         // The splash dust draws through the pool's own `DrawDust` entry
         // (`draw_splashes`, the g67 seam). `Main.DrawRain` itself has no
-        // early-out: the waterfall sparkles are independent `Dust` 43 slots
-        // (`Main.cs:39877-40095`) and must draw with no rain drops. The
-        // lightning flash only lerps the sky colour (`SetBackColor`,
+        // early-out beyond the drop walk: the waterfall sparkles are
+        // independent `Dust` 43 slots (`Main.cs:39877-40095`) drawn by
+        // `Main.DrawDust` after `DrawGore` (`Main.cs:63987`/`:63998`), so they
+        // no longer draw here — [`Self::draw_sparkles`] runs at the DrawDust
+        // point. The lightning flash only lerps the sky colour (`SetBackColor`,
         // `Main.cs:65624-65633`), so it is NOT a reason to draw here.
-        if self.drop_count() == 0 && self.sparkles.is_empty() {
+        if self.drop_count() == 0 {
             return;
         }
         let to_screen = |p: Vec2| {
@@ -2032,17 +2034,61 @@ impl Rain {
         // W4-g11: the snow-flake draw retired with the `Snowflake` vector —
         // the type-76 pool slots draw through the dust lane (`Main.DrawDust`,
         // the d50 draw pass), not here.
-        // `WaterfallManager.TrySparkling`'s `Dust` 43 sparkles: `DrawDust`'s
-        // generic path (`Main.cs:40035-40085`) with `GetAlpha`'s type-43 arm
-        // (`Dust.cs:2762-2765`) and `GetVisualScale`/`GetVisualRotation`
-        // (`Dust.cs:2852-2865`), drawn at the `(4, 4)` origin.
-        for s in &self.sparkles {
+    }
+
+    /// `Main.DrawDust`'s generic path (`Main.cs:39877-40095`) for the
+    /// `WaterfallManager.TrySparkling` `Dust` 43 sparkles: `GetAlpha`'s
+    /// type-43 arm (`Dust.cs:2762-2765`) and
+    /// `GetVisualScale`/`GetVisualRotation` (`Dust.cs:2852-2865`), drawn at
+    /// the `(4, 4)` origin. Runs at the `Main.DrawDust` position after
+    /// `DrawGore` (`Main.cs:63987`/`:63998`) — NOT from `Rain::draw` — with
+    /// the shared cull-rect deactivation (`:39881`/`:39896` +
+    /// `:40087-40090`), the `Main.maxDustToDraw` scan bound (`:39885`) and
+    /// the `Color.Black` kill (`:40082-40085`), exactly like [`draw_splashes`].
+    /// The private `Vec<Sparkle>` lane still orders its entries apart from
+    /// the shared `Main.dust` slots (documented deviation).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sparkles(
+        &mut self,
+        r: &mut SpriteRenderer,
+        lookups: &assets::Lookups,
+        light: &LightMap,
+        brightness: f32,
+        camera: Vec2,
+        zoom: f32,
+        screen: Vec2,
+        max_dust_to_draw: i32,
+    ) {
+        // `:39881`: the cull rect off `Main.screenPosition` (same as
+        // [`draw_splashes`]).
+        let cull = splash_cull_rect(camera - screen * 0.5, screen);
+        // `Main.cs:39885`: the scan is bounded by `Main.maxDustToDraw`.
+        let limit = (max_dust_to_draw.max(0) as usize).min(tr_core::particles::DUST_SENTINEL);
+        let to_screen = |p: Vec2| {
+            [
+                (p.x - camera.x) * zoom + screen.x * 0.5,
+                (p.y - camera.y) * zoom + screen.y * 0.5,
+            ]
+        };
+        let mut idx = 0usize;
+        self.sparkles.retain(|s| {
+            let i = idx;
+            idx += 1;
+            // Past `maxDustToDraw`: outside DrawDust's scan (the C# leaves
+            // those slots untouched — neither drawn nor deactivated).
+            if i >= limit {
+                return true;
+            }
+            // `:39896` + `:40087-40090`: off-rect → deactivate, no draw.
+            if !dust_in_cull_rect(s.pos, cull) {
+                return false;
+            }
             // The spawn row (`Dust.cs:175-182`): `frame.X = 10 * Type` (430 for
             // type 43) and `frame.Y = 10 * Next(3)`, already in SHEET PIXELS —
             // `s.frame_y` stores the `frame.Y` value verbatim, so pass it as-is
             // (the old `* 10` sampled rows 0/100/200 instead of 0/10/20).
             let Some(uv) = lookups.dust_uv(430, s.frame_y as i32, 8, 8) else {
-                continue;
+                return true;
             };
             // `:40035`: `Lighting.GetColor((int)(pos.X + 4) / 16, …)` bytes.
             let raw = light_at(light, s.pos + Vec2::splat(4.0));
@@ -2098,7 +2144,9 @@ impl Rain {
                     r.push_fx_sprite_rot(pos, size, uv, normalise(overlay), s.rotation);
                 }
             }
-        }
+            // `:40082-40085`: `newColor == Color.Black` deactivates.
+            tint_color != tr_core::particles::Color::new(0, 0, 0, 255)
+        });
     }
 }
 
@@ -2410,7 +2458,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::ZERO,
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,

@@ -2288,6 +2288,10 @@ pub(crate) struct FrontLayer {
     /// the int `bgWidthScaled` (`Main.cs:62711-62713` — desert row 0 is the
     /// one surface row that keeps the float width).
     pub float_stride: bool,
+    /// Whether this row opens a `SkyManager.DrawToDepth` boundary — C#'s
+    /// per-chain `bgTexIndexes[i] >= 0` gate (Forest row 0 is unconditional,
+    /// `Main.cs:62986`; Forest rows 1/2 and the other biomes are gated).
+    pub emits_boundary: bool,
 }
 
 /// Build one biome's three rows from its `Main.<biome>BG` texture ids.
@@ -2335,6 +2339,7 @@ pub(crate) fn front_layers(
             frame_step: background_frame_step(ids[i]),
             tint: None,
             float_stride: false,
+            emits_boundary: texs[i].is_some(),
         }
     })
 }
@@ -2411,6 +2416,10 @@ pub(crate) fn forest_layers(
         frame_step: background_frame_step(ids[i]),
         tint: None,
         float_stride: false,
+        // `Main.cs:62986`: Forest row 0's `DrawToDepth` precedes its
+        // `bgTexIndexes[0] >= 0` gate; rows 1/2 sit inside their gates
+        // (`:63070`/`:63082`, `:63132`/`:63141`).
+        emits_boundary: i == 0 || texs[i].is_some(),
     };
     let mut rows = [
         row(0, 1.25, 0.40, 1800.0, 1500.0),
@@ -2806,8 +2815,8 @@ pub(crate) fn background_frame(tex: &BgTex, step: u32, counter: u32) -> BgTex {
 /// The three foreground layers of one biome (`DrawSurfaceBG_*`).
 ///
 /// Every row is tinted by `ColorOfSurfaceBackgroundsBase * alpha`, where
-/// `alpha` is the biome's `Main.bgAlphaFrontLayer` entry. `counter` is
-/// `Main.GameUpdateCount` (`GetBackgroundCounter`, `Main.cs:62946-62953`).
+/// `alpha` is the biome's `Main.bgAlphaFrontLayer` entry. `counter` is the
+/// effective `Main.GetBackgroundCounter` (`background_counter`, `Main.cs:62946-62953`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_front_trees(
     r: &mut SpriteRenderer,
@@ -2830,7 +2839,11 @@ pub(crate) fn draw_front_trees(
         return;
     }
     for l in layers {
-        if let Some(p) = ambience.as_deref_mut() {
+        // Only a row C# actually opens a `DrawToDepth` boundary for emits the
+        // ambience/party/lantern bands (`bgTexIndexes[i] >= 0`; Forest row 0 is
+        // unconditional, `Main.cs:62986`, before its id gate). A missing `-1`
+        // row must not advance the depth tracker.
+        if l.emits_boundary && let Some(p) = ambience.as_deref_mut() {
             draw_sandwich_band(r, p, l.depth);
             // W4-c39: the party balloons' band rides the same boundary.
             draw_party_band_min(r, p, l.depth);
@@ -2890,8 +2903,12 @@ pub(crate) fn draw_front_trees(
         }
     }
     // The Mushroom chain closes with `DrawToDepth(1f)`; the other biomes'
-    // strata wait for the flush.
-    if closes_with_one && let Some(p) = ambience.as_deref_mut() {
+    // strata wait for the flush. A missing row early-returns in C#
+    // (`Main.cs:61736`/`:61798`/`:61858`), skipping the closing boundary too.
+    if closes_with_one
+        && layers.iter().all(|l| l.emits_boundary)
+        && let Some(p) = ambience.as_deref_mut()
+    {
         draw_sandwich_band(r, p, 1.0);
         // W4-c39: the party balloons' band rides the closing boundary too.
         draw_party_band_min(r, p, 1.0);

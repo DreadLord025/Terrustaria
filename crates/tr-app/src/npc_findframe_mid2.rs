@@ -405,7 +405,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
         // `NPCID.cs:10464` — the wrap band stops at row 13 of the
         // 23-row sheet), and the airborne row 1 (178 is NOT in the
         // `:69647` pin list). The town ai[0] pose zones ARE carried
-        // (humanoid_town_pose, B5).
+        // (humanoid_town_pose_full, B5).
         FindFrameMid2Kind::Steampunker => {
             if i.vy == 0.0 {
                 // `:68649-68656`.
@@ -415,17 +415,26 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:68661-68936` + `:68977-69056` — the pose zones sit
-                // between the flip and the walk/idle tail; `num58` =
+                // `NPC.cs:69540-70403` — the pose zones sit between the
+                // flip and the walk/idle tail; `num60` =
                 // npcFrameCount - AttackFrameCount[178] = 23 - 4
-                // (`NPCID.cs:10465`).
-                if let Some((row, counter)) = crate::npc_findframe_mid1::humanoid_town_pose(
-                    i.ai[0],
-                    i.ai[1],
-                    s.row,
-                    s.counter,
-                    count.saturating_sub(4),
-                ) {
+                // (`NPCID.cs:4839`), AttackTime[178] = 24
+                // (`NPCID.cs:4851`), and `ai[2]` drives the state-12
+                // shooting frame (`:70058`).
+                if let Some((row, counter)) =
+                    crate::npc_findframe_mid1::humanoid_town_pose_full(
+                        i.ai[0],
+                        i.ai[1],
+                        i.ai[2],
+                        s.row,
+                        s.counter,
+                        count,
+                        4,
+                        crate::npc_ai_town::attack_time(178),
+                        true,
+                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                    )
+                {
                     s.row = row;
                     s.counter = counter;
                 } else if i.vx == 0.0 {
@@ -516,11 +525,33 @@ mod tests {
         out
     }
 
-    /// The 12 row counts agree entry-by-entry with the port's own
-    /// `Main.npcFrameCount` port (`Main.cs:2065-2067`).
+    /// The 12 row counts agree with the literal `Main.npcFrameCount`
+    /// entries (`Main.cs:2065-2067`) AND with the port's own
+    /// `render/entities.rs::NPC_FRAME_COUNT` table.
     #[test]
     fn w4_d47_the_frame_counts_match_the_vanilla_table() {
-        for kind in ALL {
+        // Transcribed from decompiled Main.cs:2065-2067.
+        let expected: [(FindFrameMid2Kind, u32); 12] = [
+            (FindFrameMid2Kind::SwampThing, 13),
+            (FindFrameMid2Kind::CorruptPenguin, 12),
+            (FindFrameMid2Kind::IceElemental, 4),
+            (FindFrameMid2Kind::PigronCorruption, 14),
+            (FindFrameMid2Kind::PigronHallow, 14),
+            (FindFrameMid2Kind::RuneWizard, 3),
+            (FindFrameMid2Kind::Crimera, 2),
+            (FindFrameMid2Kind::AngryTrapper, 3),
+            (FindFrameMid2Kind::MossHornet, 2),
+            (FindFrameMid2Kind::Steampunker, 23),
+            (FindFrameMid2Kind::CrimsonAxe, 5),
+            (FindFrameMid2Kind::PigronCrimson, 14),
+        ];
+        for (kind, want) in expected {
+            assert_eq!(
+                kind.frame_count(),
+                want,
+                "{} vs Main.npcFrameCount",
+                kind.vanilla_type()
+            );
             assert_eq!(
                 kind.frame_count(),
                 crate::render::entities::npc_rows(kind.vanilla_type() as u16),
@@ -745,5 +776,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The grounded `direction` flip (`NPC.cs:76573-76580`,
+    /// `:76413-76420`, `:77030-77040`, `:69528-69535`): direction ±1
+    /// writes `sprite_dir` for 166/168/172/178 and direction 0 leaves the
+    /// previous value alone.
+    #[test]
+    fn w4_d47_grounded_direction_flips_sprite_dir() {
+        for kind in [
+            FindFrameMid2Kind::SwampThing,
+            FindFrameMid2Kind::CorruptPenguin,
+            FindFrameMid2Kind::RuneWizard,
+            FindFrameMid2Kind::Steampunker,
+        ] {
+            for (dir, want) in [(1i32, 1i32), (-1, -1)] {
+                let i = FrameInput { vx: 0.0, vy: 0.0, direction: dir, ..Default::default() };
+                let mut s = FrameState { sprite_dir: -want, ..Default::default() };
+                find_frame_mid2(kind, &mut s, &i);
+                assert_eq!(s.sprite_dir, want, "{kind:?} dir {dir}");
+            }
+            let zero = FrameInput { vx: 0.0, vy: 0.0, direction: 0, ..Default::default() };
+            for prev in [1i32, -1] {
+                let mut s = FrameState { sprite_dir: prev, ..Default::default() };
+                find_frame_mid2(kind, &mut s, &zero);
+                assert_eq!(s.sprite_dir, prev, "{kind:?} dir 0 keeps {prev}");
+            }
+        }
+    }
+
+    /// `NPC.cs:69540-70403`: the Steampunker's pose-zone delegation uses
+    /// `num60 = npcFrameCount - AttackFrameCount[178] = 23 - 4 = 19`,
+    /// `AttackTime[178] = 24` (`NPCID.cs:4839`/`:4851`) and the real
+    /// `ai[2]`; non-pose `ai[0]` falls through to the walk/idle tail.
+    #[test]
+    fn w4_d47_the_steampunker_pose_zones_use_num60_attack_time_and_ai2() {
+        let tick = |s: &mut FrameState, ai: [f32; 4]| {
+            let i = FrameInput { ai, ..input(0.0, 0.0) };
+            find_frame_mid2(FindFrameMid2Kind::Steampunker, s, &i);
+        };
+        // ai[0] == 23: ticks 1..5 hold num60 - 5 = 14, tick 6 -> 15.
+        let mut s = FrameState::default();
+        for _ in 0..5 {
+            tick(&mut s, [23.0, 30.0, 0.0, 0.0]);
+        }
+        assert_eq!((s.row, s.counter), (14, 5.0), "ai[0] == 23 raise frame 1");
+        tick(&mut s, [23.0, 30.0, 0.0, 0.0]);
+        assert_eq!((s.row, s.counter), (15, 6.0), "ai[0] == 23 raise frame 2");
+        // ai[0] == 2: 40 ticks flip the look-around to last = num60 - 1 = 18.
+        let mut s = FrameState::default();
+        for _ in 0..40 {
+            tick(&mut s, [2.0, 0.0, 0.0, 0.0]);
+        }
+        assert_eq!((s.row, s.counter), (18, 0.0), "ai[0] == 2 last = num60 - 1");
+        // ai[0] == 18: count - 2 = 23 - 2 = 21 (not num60 - 2 = 17).
+        let mut s = FrameState::default();
+        tick(&mut s, [18.0, 0.0, 0.0, 0.0]);
+        assert_eq!((s.row, s.counter), (21, 1.0), "ai[0] == 18 npcFrameCount - 2");
+        // ai[0] == 15: ai[1] / AttackTime[178] = 24 / 24 = 1 -> num60 = 19.
+        let mut s = FrameState::default();
+        tick(&mut s, [15.0, 24.0, 0.0, 0.0]);
+        assert_eq!((s.row, s.counter), (19, 1.0), "ai[0] == 15 divisor 24");
+        // ai[0] == 12: num60 + GetShootingFrame(ai[2]); 0.4 -> 19 + 3 = 22.
+        let mut s = FrameState::default();
+        tick(&mut s, [12.0, 0.0, 0.4, 0.0]);
+        assert_eq!((s.row, s.counter), (22, 1.0), "ai[0] == 12 reads ai[2]");
+        let mut s = FrameState::default();
+        tick(&mut s, [12.0, 0.0, 0.0, 0.0]);
+        assert_eq!((s.row, s.counter), (15, 1.0), "ai[0] == 12 ai[2] == 0 -> num60 - 4");
+        // Non-pose ai[0] falls through: idle snaps to row 0, a walk starts at row 2.
+        let mut s = FrameState { row: 9, counter: 4.0, ..Default::default() };
+        tick(&mut s, [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!((s.row, s.counter), (0, 0.0), "ai[0] == 0 idle");
+        let mut s = FrameState::default();
+        let walk = FrameInput { vx: 1.0, ..input(1.0, 0.0) };
+        find_frame_mid2(FindFrameMid2Kind::Steampunker, &mut s, &walk);
+        assert_eq!(s.row, 2, "ai[0] == 0 walk starts at row 2");
     }
 }

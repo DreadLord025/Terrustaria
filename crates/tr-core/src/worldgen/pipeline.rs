@@ -118,6 +118,11 @@ pub(crate) struct Streams<'a> {
     /// `WorldGen.cs:24547-24550` when `!getGoodWorldGen`.
     pub(crate) tenth_chest_sweep:
         Option<&'a mut super::chest_stock::ChestPrefixSweepHook<'a>>,
+    /// The `Item.rare` lookup `(kind, prefix) -> rare`, built from the app's
+    /// itemdata table — `None` on the no-hook paths (where the chests are
+    /// empty). `do_error_world_finish`'s `errorWorldBalancedChests` gate
+    /// (`WorldGen.cs:1323`) compares the two chest items' `rare`.
+    pub(crate) item_rare: Option<fn(u16, u8) -> i32>,
     /// The worldgen progress/controller hook (S1-E-17) — `None` on the plain
     /// `generate` path (the tr-core tests and every pre-S1-E-17 caller),
     /// `Some` when the app drives the generation through the loading screen
@@ -178,6 +183,18 @@ pub trait GenProgressHook {
     /// (`WorldGenerator.cs:435-439`) — true stops the pipeline before the
     /// next step applies.
     fn should_abort(&self) -> bool;
+    /// A `progress.Message = ...` / `progress.Set(f)` assignment made INSIDE a
+    /// pass body (mid-step), e.g. `DungeonUtils.UpdateDungeonProgress`
+    /// (`DungeonCrawler.cs:365-527`: message + pass-relative fraction) and the
+    /// OceanCaves per-side arm (`WorldGen.cs:15252`: message only). `fraction`
+    /// is `None` for a message-only write. Default no-op so test hooks keep
+    /// compiling.
+    fn mid_step_progress(
+        &mut self,
+        _message: super::progress::PassMessage,
+        _fraction: Option<f64>,
+    ) {
+    }
 }
 
 impl<'a> Streams<'a> {
@@ -186,6 +203,7 @@ impl<'a> Streams<'a> {
             seed,
             chest_stock: None,
             tenth_chest_sweep: None,
+            item_rare: None,
             progress: None,
         }
     }
@@ -202,6 +220,7 @@ impl<'a> Streams<'a> {
             seed: core.seed,
             chest_stock,
             tenth_chest_sweep,
+            item_rare: None,
             progress,
         }
     }
@@ -1865,7 +1884,7 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     step!("dither snake", "Dual Dungeons Dither Snake", step_dither_snake),
     step!("dungeon", "Dungeon", step_dungeon),
     // The vanilla Dungeon tail (`WorldGen.cs:14937-14940`): the Constant's
-    // horizontal two-row lava caver (`LavaLayerCaverer`, `:73950-74060`),
+    // horizontal two-row lava caver (`LavaLayerCaverer`, `:74771-74907`),
     // called from the Dungeon pass when the seed is on — M5-SEED-1.
     step!("constant lava layer", "", step_constant_lava_layer),
     // The vanilla Mountain Caves slot (`WorldGen.cs:14943`): after Dungeon
@@ -2357,7 +2376,7 @@ pub fn executed_steps(micro_flags: crate::seeds::MicroSeedFlags) -> Vec<Executed
 
 // --- the step adapters (the generate() call sites, verbatim) ----------------
 
-/// The vanilla Wavy Caves slot (`WorldGen.cs:12271`): the Don't Starve
+/// The vanilla Wavy Caves slot (`WorldGen.cs:12312`): the Don't Starve
 /// pass (`wavy::wavy_caves`). Classic worlds fall straight through.
 fn step_wavy_caves(
     world: &mut World,
@@ -2373,8 +2392,8 @@ fn step_wavy_caves(
     wavy::wavy_caves(world, gv, streams, opts);
 }
 
-/// The vanilla Dungeon-tail call (`WorldGen.cs:14867`): the Constant's
-/// `LavaLayerCaverer` (`wavy::lava_layer_caverer`).
+/// The vanilla Dungeon-tail call (`WorldGen.cs:14939`): the Constant's
+/// `LavaLayerCaverer` (`wavy::lava_layer_caverer_at`).
 fn step_constant_lava_layer(
     world: &mut World,
     gv: &mut GenVars,
@@ -5219,6 +5238,7 @@ fn step_dungeon(
             &setup,
             vars,
             streams.chest_stock.as_deref_mut(),
+            None,
         ),
         _ => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
     };
@@ -5256,6 +5276,7 @@ fn step_dungeon(
                     &dual.setups[i],
                     vars,
                     streams.chest_stock.as_deref_mut(),
+                    None,
                 ),
                 None => dungeon::generate_dungeon_with_setup(
                     world,
@@ -5306,12 +5327,16 @@ fn step_ocean_caves(
     // change of this phase (the later `drng` consumers shift along their
     // stream — the same class as the M5-BIOME phase-3/6 accepted shifts).
     let layers = *gv.layers();
-    ocean::ocean_caves(
-        world,
-        gv,
-        &layers,
-        &mut streams.pass_rng(),
-    );
+    let mut rng = streams.pass_rng();
+    let wrote_message = ocean::ocean_caves(world, gv, &layers, &mut rng);
+    // `WorldGen.cs:15252`: `progress.Message = Lang.gen[90].Value` is written
+    // only inside the per-side branch (`:15250`); when both sides fail (and not
+    // drunk/tenth) the previous pass's message stays. Emit it mid-step.
+    if wrote_message {
+        if let Some(h) = streams.progress.as_deref_mut() {
+            h.mid_step_progress(super::progress::PassMessage::Gen(90), None);
+        }
+    }
 }
 
 /// The vanilla Shimmer slot (`WorldGen.cs:15267-15319`) - W4-g36 A1: the
@@ -9208,18 +9233,19 @@ fn step_stalac(
     );
 }
 
-/// The vanilla Remove Broken Traps slot (`WorldGen.cs:22121-22140`) —
-/// W4-d106 R5: the wire-network BFS that strips broken trap circuits. Draws
-/// no RNG.
+/// The vanilla Remove Broken Traps slot (`WorldGen.cs:22314-22334`) —
+/// W4-d106 R5: the wire-network BFS that strips broken trap circuits. The
+/// pass itself draws no RNG; the stream feeds the trap/trigger `KillTile`
+/// framing cascades on the shared `genRand` (`:27219`/`:27229`).
 fn step_remove_broken_traps(
     world: &mut World,
     _gv: &mut GenVars,
-    _streams: &mut Streams,
+    streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    cleanup::remove_broken_traps(world, opts);
+    cleanup::remove_broken_traps(world, &mut streams.pass_rng(), opts);
 }
 
 /// The vanilla Final Cleanup slot (`WorldGen.cs:22141-22490`) — W4-d106 R6:
@@ -9283,18 +9309,18 @@ fn step_world_tail(
     // ONE `pass_rng()` stream (tree → cave → surface → moon, `:11365-11368`),
     // not a fresh restarted stream per seat.
     let mut reset_rng = streams.pass_rng();
-    // `RandomizeTreeStyle` (`:8117-8190`, the `:11365` seat): the treeX dividers
+    // `RandomizeTreeStyle` (`:8064-8137`, the `:11365` seat): the treeX dividers
     // + treeStyle variations.
     let (tree_x, tree_style) = gv.reset_tree.unwrap_or_else(|| {
         super::bg_rolls::randomize_tree_style(&mut reset_rng, world.width)
     });
     world.tree_x = tree_x;
     world.tree_style = tree_style;
-    // `RandomizeCaveBackgrounds` (`:8192-8249`, the `:11366` seat) — g72's
+    // `RandomizeCaveBackgrounds` (`:8139-8196`, the `:11366` seat) — g72's
     // canonical `cave_bg` driver on the SHARED `streams.rng`, ahead of the moon
     // draw (its landed seat + order-contract, research/64 §6). The whole block
     // draws here ONCE: bands + distinct styles + the ice/hell/jungle tail (the
-    // hell `Next(3)` `:8247` is folded in — no standalone tail draw). The
+    // hell `Next(3)` `:8194` is folded in — no standalone tail draw). The
     // previous-style carry passes `world.cave_back_style` (the `World::new`
     // zeros; the C# would carry the boot values, but the port's boot roll is a
     // dead store — g72's documented deviation, the un-rolled entries are
@@ -10268,9 +10294,12 @@ pub(crate) fn reset_genvars_for_test(opts: &GenOptions) -> GenVars {
 /// `GenerateWorld`'s TotalWeight (`WorldGenerator.cs:426`) — the sum over the
 /// enabled passes; the port sums the executed steps' weights. Only the C#
 /// `Disable()`d passes (dualDungeons, `WorldGen.cs:22691-22707`) and the
-/// never-registered conditional passes are excluded: the skyblock gates are
-/// pass-body checks (`WorldGen.cs:3084-3100`), so those passes stay Enabled
-/// and bank their weight (c3355).
+/// never-registered conditional passes are excluded: the `Skyblock` pass
+/// (`WorldGen.cs:11539-11550`), the dither snake (`:14823-14826`) and the
+/// classic `Jungle` pass on a skyblock world (`:12506-12509`). The
+/// `Skyblock.denyAllGeneration`/`denySomeGeneration` gates
+/// (`WorldGen.cs:3084-3100`) are pass-body checks, so those passes stay
+/// Enabled and bank their weight (c3355).
 fn total_weight(opts: &GenOptions) -> f64 {
     EXECUTED_PIPELINE
         .iter()
@@ -12567,13 +12596,12 @@ mod tests {
             ]
         );
         // The C# loop can only disable a pass that exists in `_passes`; every
-        // name must therefore be a real chain name тАФ `Larva` is the one slot
-        // the port's chain does not declare yet (research/12's missing-pass
-        // list), so it is allowed to be absent and pruned vacuously.
-        // (`Shimmer` declared its chain row with W4-g36 A1.)
+        // name must therefore be a real chain name: all twelve (including
+        // `Larva`, `GenPassNameID.cs:201`, declared in `VANILLA_CHAIN` and run
+        // by `step_larva`) must be declared.
         for name in DUAL_DUNGEON_DISABLED_PASSES {
             assert!(
-                VANILLA_CHAIN.iter().any(|p| p.name == name) || name == "Larva",
+                VANILLA_CHAIN.iter().any(|p| p.name == name),
                 "'{name}' is not a vanilla chain pass"
             );
         }
@@ -12609,7 +12637,8 @@ mod tests {
     /// execution hook never sees the `jungle` step. Jungle grass is no longer
     /// a witness for the Jungle pass: `Mud Caves To Grass` is NOT in the
     /// prune list and its `SpreadGrass(i, j, 59, 60)` arm
-    /// (`WorldGen.cs:12468-12504`, the call at `:12485`) still converts the
+    /// (`WorldGen.cs:12510-12542`, the call at `:12527`; the `Grass` pass is
+    /// `:12465-12505`) still converts the
     /// `Dirt To Mud` output to jungle grass 60. The rock count shows the rest
     /// still ran.
     #[test]
@@ -12653,14 +12682,14 @@ mod tests {
         );
         assert!(
             ran.0.iter().any(|n| n == "mud caves to grass"),
-            "Mud Caves To Grass stays enabled (`:12468`, absent from the prune list)"
+            "Mud Caves To Grass stays enabled (`:12510`, absent from the prune list)"
         );
         assert!(
             count(&classic, JUNGLE_GRASS) > 0,
             "the control world must place jungle grass"
         );
         // Still present: the enabled Mud Caves To Grass pass converts mud 59
-        // to jungle grass 60 (`:12485`) — not a Jungle-pass witness.
+        // to jungle grass 60 (`:12527`) — not a Jungle-pass witness.
         assert!(
             count(&dual, JUNGLE_GRASS) > 0,
             "Mud Caves To Grass paints jungle grass without the Jungle pass"
@@ -12808,13 +12837,13 @@ mod tests {
         let b = super::super::generate(&dual_opts);
         assert_eq!(world_hash(&a), world_hash(&b), "a == b for the dual world");
         assert_eq!(a.tiles, b.tiles);
-        // The unbreakable-wall band (`DungeonControlLine.cs:152`): wall 350
+        // The unbreakable-wall band (`DungeonControlLine.cs:199`): wall 350
         // only the snake paints. The Dungeon0/Cavern bands span both halves.
         let band = a.tiles.iter().filter(|t| t.wall == 350).count();
         assert!(band > 1000, "the snakes paint the 350 band ({band})");
         // The style bricks: the Snow band's ice-brick 161 + wall-71 pair is
-        // the snake's Snow style signature (`DungeonGenerationStyles.cs:356
-        // -359`) — the terrain snow band carries no wall 71.
+        // the snake's Snow style signature (`DungeonGenerationStyles.cs:227
+        // -240`) — the terrain snow band carries no wall 71.
         let snow_bricks = a.tiles.iter().filter(|t| t.kind == 161 && t.wall == 71 && t.active()).count();
         assert!(snow_bricks > 100, "the Snow band paints ({snow_bricks})");
         // The classic control world has no snake output. Do NOT run a full
@@ -12888,7 +12917,16 @@ mod tests {
         assert_eq!(w.cave_back_x[1], 4200);
         assert_eq!(w.cave_back_x[2], 4200);
         assert!(w.tree_x[0] > 0 && w.tree_x[0] < 4200, "the band is in range");
-        assert_ne!(w.tree_style[0], w.tree_style[1], "distinct styles");
+        // Distinct BEFORE the 0->4 promotion (`WorldGen.cs:8077-8083`); after
+        // the promotion the only possible collision is a promoted 0 meeting an
+        // existing 4, so equal values must both be 4.
+        assert!(
+            w.tree_style[0] != w.tree_style[1]
+                || (w.tree_style[0] == 4 && w.tree_style[1] == 4),
+            "distinct styles, or the legal 0->4 collision ({}, {})",
+            w.tree_style[0],
+            w.tree_style[1]
+        );
         assert!(w.tree_style[0] < 6 && w.tree_style[1] < 6, "Next(6)");
         assert!(w.tree_style[2] == 0 && w.tree_style[3] == 0, "unused styles 0");
         assert_ne!(w.cave_back_style[0], w.cave_back_style[1]);
@@ -12901,7 +12939,12 @@ mod tests {
         w.tree_style = ts;
         assert_eq!(w.tree_x[2], 6400, "medium: treeX[2] stays maxTilesX");
         assert!(w.tree_x[1] < 6400, "the 2nd boundary is a band");
-        assert!(w.tree_style[2] != w.tree_style[0] && w.tree_style[2] != w.tree_style[1]);
+        // Pre-promotion the three are distinct (`WorldGen.cs:8102-8108`); a 0
+        // promoted to 4 can meet the existing 4, so at least 2 stay distinct.
+        let mut med: Vec<i32> = w.tree_style[..3].to_vec();
+        med.sort_unstable();
+        med.dedup();
+        assert!(med.len() >= 2, "distinct tree styles ({})", med.len());
         // Large (8400): 4 zones, every boundary a band, 4 distinct styles.
         let mut w = World::new("t".into(), 8400, 2400);
         let mut rng = Rng::from_seed(7);
@@ -12915,7 +12958,7 @@ mod tests {
         styles.sort_unstable();
         styles.dedup();
         // The rolled styles are distinct BEFORE the 0→4 promotion
-        // (`WorldGen.cs:8133-8139`); the promotion can turn a 0 into an
+        // (`WorldGen.cs:8130-8136`); the promotion can turn a 0 into an
         // existing 4, so at least 3 remain distinct (never fewer).
         assert!(styles.len() >= 3, "distinct tree styles ({})", styles.len());
         let mut caves: Vec<i32> = w.cave_back_style.to_vec();
@@ -13073,7 +13116,7 @@ mod tests {
         let list = marble_statue_list();
         assert_eq!(list.len(), 73, "SetupStatueList length (:4353-4392)");
         assert_eq!(list[0], (105, 0));
-        assert_eq!(list[34], (349, 0), "the jug swap (:4112-4117)");
+        assert_eq!(list[34], (349, 0), "the jug swap (:4360-4361)");
         assert_eq!(list[43], (105, 50));
         assert_eq!(list[44], (105, 63));
         assert_eq!(list[72], (105, 2));
@@ -13340,8 +13383,50 @@ mod tests {
                 feature = 0;
             }
             // `:113-116` runs for the space world (only noSurface skips it);
-            // the world is not chaotic, so the plain offset helper draws.
-            num3 += plain_surface_offset(&mut m, feature);
+            // the world is not chaotic, so `:348-399` — the plain arm of
+            // `GenerateWorldSurfaceOffset` — runs here, inlined so the mirror
+            // does not reuse the production `plain_surface_offset` helper.
+            let mut offset = 0.0f64;
+            match feature {
+                0 => {
+                    while m.range(0, 7) == 0 {
+                        offset += m.range(-1, 2) as f64;
+                    }
+                }
+                1 => {
+                    while m.range(0, 4) == 0 {
+                        offset -= 1.0;
+                    }
+                    while m.range(0, 10) == 0 {
+                        offset += 1.0;
+                    }
+                }
+                2 => {
+                    while m.range(0, 4) == 0 {
+                        offset += 1.0;
+                    }
+                    while m.range(0, 10) == 0 {
+                        offset -= 1.0;
+                    }
+                }
+                3 => {
+                    while m.range(0, 2) == 0 {
+                        offset -= 1.0;
+                    }
+                    while m.range(0, 6) == 0 {
+                        offset += 1.0;
+                    }
+                }
+                _ => {
+                    while m.range(0, 2) == 0 {
+                        offset += 1.0;
+                    }
+                    while m.range(0, 5) == 0 {
+                        offset -= 1.0;
+                    }
+                }
+            }
+            num3 += offset;
             if i < 10 || i > 260 {
                 num3 = num3.clamp(band_lo, num9);
             } else if num3 < band_lo {

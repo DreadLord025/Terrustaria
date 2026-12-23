@@ -58,10 +58,10 @@ fn w4_d129_the_scan_window_census_is_exactly_169_by_124() {
 fn w4_d129_the_scan_is_rng_free_and_repeatable() {
     // The C# scan chain (`Scan` `:326-351`, `ScanTiles` `:353-448`,
     // `AggregateTileCounts` `:579-659`, `CalculateZones` `:661-725`) contains
-    // no randomness — two scans of the same world are field-identical, and
-    // the scan leaves the wind stream untouched (the only RNG the weather
-    // tick owns). `SceneMetrics` derives PartialEq — the whole-struct compare
-    // is the census.
+    // no randomness — two scans of the same world are field-identical, which
+    // is the RNG-free witness: the scan takes only `&World` and any shared
+    // RNG draw would make the repeated calls differ. `SceneMetrics` derives
+    // PartialEq — the whole-struct compare is the census.
     let mut world = fixture_world();
     set_tile(&mut world, 500, 195, 215, 0, 0); // a lit campfire
     set_tile(&mut world, 501, 195, 49, 0, 0); // a water candle
@@ -70,17 +70,16 @@ fn w4_d129_the_scan_is_rng_free_and_repeatable() {
     let a = scan_scene_at(&world, center, true, false, false);
     let b = scan_scene_at(&world, center, true, false, false);
     assert_eq!(a, b, "the scan is deterministic and RNG-free");
-    // The wind walk's stream is not consumed by the scan: a Wind built from
-    // the same seed keeps its counter/target pair across scans.
-    let wind = tr_core::wind::Wind::new(7);
-    let before = (wind.wind_counter(), wind.speed_target.to_bits());
-    let _ = scan_scene_at(&world, center, false, false, false);
-    let _ = scan_scene_at(&world, center, true, true, false);
-    assert_eq!(
-        (wind.wind_counter(), wind.speed_target.to_bits()),
-        before,
-        "the scan never touches the wind stream"
-    );
+    // The scan chain (`Scan`/`ScanTiles`/`AggregateTileCounts`/`CalculateZones`)
+    // calls no `rand` and `scan_scene_at` takes only `&World`: repeating the
+    // remaining flag combinations must stay field-identical (a hidden RNG
+    // state, e.g. a wind/weather stream draw, would make the pair differ).
+    let c = scan_scene_at(&world, center, false, false, false);
+    let d = scan_scene_at(&world, center, false, false, false);
+    assert_eq!(c, d, "the dry/calm scan is deterministic and RNG-free");
+    let e = scan_scene_at(&world, center, true, true, false);
+    let f = scan_scene_at(&world, center, true, true, false);
+    assert_eq!(e, f, "the storm scan is deterministic and RNG-free");
 }
 
 #[test]

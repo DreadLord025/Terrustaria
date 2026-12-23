@@ -6,6 +6,8 @@
 //! The inner `UITextBox` (row 54) and the IME/`Main.GetInputText` plumbing
 //! stay the caller's seams.
 
+use std::cell::Cell;
+
 /// `Utils.TrimUserString` (`Utils.cs:3002-3013`): truncate to `length`
 /// **UTF-16 code units** (C# `string.Length`), backing off one unit when the
 /// cut would leave a dangling high surrogate (`:3008-3011`). Shared by the
@@ -63,6 +65,11 @@ pub struct SearchBar {
     pub max_input_length: usize,
     /// `IsWritingText` (`:25`); `ShowInputTicker` mirrors it (`:172`).
     pub is_writing_text: bool,
+    /// `UITextBox._frameCount` (`UITextBox.cs:13,99-100`) — per instance, 0
+    /// for each new bar (like the fresh `UITextBox` in `UISearchBar`), advanced
+    /// only while `ShowInputTicker` (`is_writing_text`) is on; the caret
+    /// draws at `% 40 <= 20`.
+    pub caret_frames: Cell<u32>,
     /// The ctor's empty-content label (`_textToShowWhenEmpty`, `:13`).
     pub empty_text: String,
     /// `_text.TextColor` (`:74`, `:79`) — assigned once per `SetContents`
@@ -95,9 +102,20 @@ impl SearchBar {
             text_scale: scale,
             max_input_length,
             is_writing_text: false,
+            caret_frames: Cell::new(0), // `:13` — per-UITextBox `_frameCount`
             empty_text: empty_text.to_string(),
             text_color: [128, 128, 128, 255], // `:74` Color.Gray
         }
+    }
+
+    /// `UITextBox.DrawSelf` (`UITextBox.cs:99-100`): `_frameCount++` then
+    /// `_frameCount %= 40`, run each draw while `ShowInputTicker` is on
+    /// (`UISearchBar.cs:172` mirrors `IsWritingText` into it). Returns the new
+    /// wrapped frame count.
+    pub fn advance_caret_frame(&self) -> u32 {
+        let f = (self.caret_frames.get() + 1) % 40;
+        self.caret_frames.set(f);
+        f
     }
 
     /// `HasContents` (`:23`): `!string.IsNullOrWhiteSpace(actualContents)`.
@@ -807,6 +825,22 @@ mod tests {
             |t| t.len() as f32 * 10.0
         ));
         assert_eq!(bar.display_text, "abcdefghij");
+    }
+
+    /// `UITextBox._frameCount` (`UITextBox.cs:13,99-100`) is per instance: a
+    /// new `SearchBar` starts at 0 and the counter wraps at 40.
+    #[test]
+    fn the_caret_frame_counter_is_per_bar_and_wraps_at_forty() {
+        let a = SearchBar::new("", 1.0);
+        let b = SearchBar::new("", 1.0);
+        assert_eq!(a.caret_frames.get(), 0);
+        assert_eq!(a.advance_caret_frame(), 1);
+        assert_eq!(b.advance_caret_frame(), 1, "a new bar starts fresh");
+        for _ in 0..39 {
+            a.advance_caret_frame();
+        }
+        assert_eq!(a.caret_frames.get(), 0, "40 % 40");
+        assert_eq!(a.advance_caret_frame(), 1);
     }
 
     /// The input latch (`:169-196`): toggle flips, deactivate only fires

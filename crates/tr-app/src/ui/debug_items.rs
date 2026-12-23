@@ -27,16 +27,16 @@
 //! fails on the vanished marker — and the docs cells, none of which this
 //! task may touch.)
 
-/// The hover/rest colour pair both rows share (`UIDebugCommandItem.cs:90-91`,
-/// `UIDebugLoadoutItem.cs:129-130`): bg `(76,90,149)`, border `(50,60,86)`.
+/// The hover/rest colour pair both rows share (`UIDebugCommandItem.cs:91-92`,
+/// `UIDebugLoadoutItem.cs:134-135`): bg `(76,90,149)`, border `(50,60,86)`.
 pub const HOVER_BG: [u8; 4] = [76, 90, 149, 255];
 pub const HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
 
 /// The `MouseOver`/`MouseOut` colour swap both rows perform
-/// (`UIDebugCommandItem.cs:87-104`, `UIDebugLoadoutItem.cs:126-141`): hover
+/// (`UIDebugCommandItem.cs:88-105`, `UIDebugLoadoutItem.cs:131-140`): hover
 /// paints the full pair, out restores the rest pair. The command's rest is
-/// transparent (`:33-34`, `:103`); the loadout's rest is the pair × 0.2
-/// (`:38-39`, `:139-140`) — XNA `Color * float` truncation (`ui::color::mul`).
+/// transparent (`:33-34`, `:104`); the loadout's rest is the pair × 0.2
+/// (`:38-39`, `:145-146`) — XNA `Color * float` truncation (`ui::color::mul`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowColors {
     pub background: [u8; 4],
@@ -58,13 +58,13 @@ impl RowColors {
         border: [10, 12, 17, 51],
     };
 
-    /// `MouseOver` (`:90-91` / `:129-130`).
+    /// `MouseOver` (`:91-92` / `:134-135`).
     pub fn mouse_over(&mut self) {
         self.background = HOVER_BG;
         self.border = HOVER_BORDER;
     }
 
-    /// `MouseOut` (`:103` / `:139-140`) — back to the row's rest pair.
+    /// `MouseOut` (`:104` / `:145-146`) — back to the row's rest pair.
     pub fn mouse_out(&mut self, rest: Self) {
         *self = rest;
     }
@@ -95,16 +95,16 @@ pub fn command_can_be_used(requirements: u32, net_mode: i32) -> bool {
     true
 }
 
-/// `UIDebugCommandItem.LeftClick` (`:106-112`): the chat line the click seeds —
-/// `"/" + Command.Name.ToLower() + " "` (`:110`). The C# also closes the fancy
+/// `UIDebugCommandItem.LeftClick` (`:107-113`): the chat line the click seeds —
+/// `"/" + Command.Name.ToLower() + " "` (`:111`). The C# also closes the fancy
 /// UI and sets `drawingPlayerChat`; those are app seams, the string is the
-/// element's own output. The `NewText` confirmation (`:111`) is yellow
+/// element's own output. The `NewText` confirmation (`:112`) is yellow
 /// `(255,255,0)` (`byte.MaxValue, byte.MaxValue, 0`).
 pub fn command_chat_seed(name: &str) -> String {
     format!("/{} ", name.to_lowercase())
 }
 
-/// `UIDebugCommandItem.CompareTo` (`:82-85`): the `Order` int ascending.
+/// `UIDebugCommandItem.CompareTo` (`:83-86`): the `Order` int ascending.
 pub fn command_compare(a_order: i32, b_order: i32) -> std::cmp::Ordering {
     a_order.cmp(&b_order)
 }
@@ -134,17 +134,17 @@ pub fn loadout_compare(a_name: &str, b_name: &str) -> std::cmp::Ordering {
         .then_with(|| a_name.cmp(b_name))
 }
 
-/// `UIDebugLoadoutItem.LeftClick`'s chat line (`:147`): `"Loadout " + Name +
-/// " set!"` in `ChatColors.Command` = `(250,250,0)` (`ChatColors.cs:28`).
+/// `UIDebugLoadoutItem.LeftClick`'s chat line (`:153`): `"Loadout " + Name +
+/// " set!"` in `ChatColors.Command` = `(250,250,0)` (`ChatColors.cs:17`).
 pub fn loadout_chat_line(name: &str) -> String {
     format!("Loadout {name} set!")
 }
 pub const LOADOUT_CHAT_COLOR: [u8; 4] = [250, 250, 0, 255];
 
-/// `UIDebugLoadoutItem.PositionItems` (`:94-112`): one icon group's band. The
+/// `UIDebugLoadoutItem.PositionItems` (`:98-116`): one icon group's band. The
 /// container is `Left = horizontalStart` (percent), `Width = end - start`
 /// (percent), `Top = vertical` (percent), padding 0; each icon's `HAlign` is
-/// `i / (count - 1)` when `count > 1`, else 0.5 (`:105-109`). Returns the
+/// `i / (count - 1)` when `count > 1`, else 0.5 (`:110-113`). Returns the
 /// container's `(left_pct, width_pct, top_pct)` and the per-icon `HAlign`s.
 pub fn position_items(
     count: usize,
@@ -160,23 +160,23 @@ pub fn position_items(
     let aligns = (0..count)
         .map(|i| {
             if count > 1 {
-                i as f32 / (count - 1) as f32 // `:108`
+                i as f32 / (count - 1) as f32 // `:112`
             } else {
-                0.5 // `:105`
+                0.5 // `:109`
             }
         })
         .collect();
     (container, aligns)
 }
 
-/// The four `PositionItems` calls the ctor makes (`:88-91`), in order: the
+/// The four `PositionItems` calls the ctor makes (`:92-95`), in order: the
 /// first-5 inventory band, the ammo band (slots 54-57), the first-3 armor band,
 /// the vanity/accessory band (armor 3-9). Each is `(start, end, vertical)`.
 pub const LOADOUT_BANDS: [[f32; 3]; 4] = [
-    [0.1, 0.3, 0.75],   // `:88` list  (inventory 0-4)
-    [0.35, 0.45, 0.75], // `:89` list2 (inventory 54-57)
-    [0.65, 0.75, 0.25], // `:90` list3 (armor 0-2)
-    [0.6, 0.9, 0.75],   // `:91` list4 (armor 3-9)
+    [0.1, 0.3, 0.75],   // `:92` list  (inventory 0-4)
+    [0.35, 0.45, 0.75], // `:93` list2 (inventory 54-57)
+    [0.65, 0.75, 0.25], // `:94` list3 (armor 0-2)
+    [0.6, 0.9, 0.75],   // `:95` list4 (armor 3-9)
 ];
 
 #[cfg(test)]

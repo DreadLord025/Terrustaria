@@ -57,6 +57,7 @@ fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
 /// rows tall (small is 4200x1200), so every vanilla world takes the C# clamp;
 /// the synthetic worlds of 400 rows or fewer used by collision tests have no
 /// underworld, so they keep the full height for their floors to be scanned.
+/// Recorded in `docs/ANALYSIS.md` ("`scan_bottom` heuristic").
 fn scan_bottom(world: &World) -> i32 {
     if world.height > 400 {
         world.height - 40
@@ -3540,14 +3541,24 @@ mod tests {
     }
 
     /// `scan_bottom` follows the C# `maxTilesY - 40` clamp
-    /// (`Collision.cs:2317-2318`) for every world over 400 rows; the short
-    /// synthetic test worlds keep their full height (documented deviation).
+    /// (`Collision.cs:2317-2318`) for every real world height (> 400 rows).
     #[test]
     fn the_scan_bottom_follows_the_csharp_for_real_world_heights() {
-        let w = world(); // 64 tall synthetic world
-        assert_eq!(scan_bottom(&w), 64, "short synthetic worlds keep full height");
         let tall = World::new("t".into(), 64, 500);
         assert_eq!(scan_bottom(&tall), 460, "the C# maxTilesY - 40 clamp");
+        let real = World::new("t".into(), 64, 1200);
+        assert_eq!(scan_bottom(&real), 1160, "the smallest vanilla world clamps too");
+    }
+
+    /// PORT DEVIATION (not C# parity): a synthetic world of 400 rows or fewer
+    /// keeps its full height instead of clamping to `height - 40`, so the
+    /// 64-row collision fixtures' floors stay inside the scan. Recorded in
+    /// `docs/ANALYSIS.md` ("`scan_bottom` heuristic"); every vanilla world
+    /// (>= 1200 rows) takes the C# clamp, checked by the test above.
+    #[test]
+    fn the_scan_bottom_short_world_deviation_is_ported_only() {
+        let w = world(); // 64 tall synthetic world
+        assert_eq!(scan_bottom(&w), 64, "short synthetic worlds keep full height");
     }
 
     /// `Collision.StepDown` (`Collision.cs:3581-3585`): `vector.Y` is
@@ -3802,7 +3813,7 @@ mod tests {
     /// the 2.5 clamp.
     #[test]
     fn the_conveyor_belt_ramps_the_item_velocity() {
-        let (w, h) = (14i32, 14i32);
+        let (w, h) = (crate::item::SIZE as i32, crate::item::SIZE as i32);
         // The box' bottom sits exactly on the tile's top edge (`y = 320`).
         let rest = |kind: u16| {
             let mut wd = world();
@@ -3874,8 +3885,10 @@ mod tests {
     }
 
     /// `Collision.noSlopeCollision` (`:2038-2138`) vs `Collision.TileCollision`:
-    /// the slope-1 ramp refuses a body sliding into it through the `flag3` gate
-    /// (`:215`-`229` / C# `:4512-4514`), the slope-free variant does not.
+    /// the `flag3` gate skips the slope-1 tile so a body sliding into the ramp
+    /// passes through (`:237-261` / C# `Collision.cs:2361-2387`, slope 1:
+    /// `:2375-2378`, `continue`: `:2384-2387`); without the gate
+    /// `noSlopeCollision` stops the body.
     #[test]
     fn the_slope_free_collision_ignores_the_ramp_gate() {
         let mut w = world();

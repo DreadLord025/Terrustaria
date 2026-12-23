@@ -29,7 +29,7 @@ pub fn transform_to_item(
     item_type: u16,
     create_tile: i16,
     place_style: i32,
-    moon_phase: u8,
+    moon_phase: i32,
 ) -> i32 {
     if let Some(&(_, target)) = super::shimmer_tables::SHIMMER_TRANSFORM_TO_ITEM
         .iter()
@@ -65,7 +65,7 @@ pub fn transform_to_item(
 /// 0=empty/4=full convention (the sky FLOORS table's own stand-in) — the
 /// switch arms now carry the enum's real indices; the `_` default (Empty 4)
 /// is 5406.
-pub fn lunar_brick_for_moon_phase(moon_phase: u8) -> i32 {
+pub fn lunar_brick_for_moon_phase(moon_phase: i32) -> i32 {
     match moon_phase {
         0 => 5408, // Full
         1 => 5401, // ThreeQuartersAtLeft

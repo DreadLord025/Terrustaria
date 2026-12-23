@@ -2037,6 +2037,10 @@ impl App {
                         mouse_text_color: self.mouse_text_color,
                         demon_torch: self.demon_torch,
                         disco: self.disco,
+                        // `Main.masterColor` (the live master-rarity pulse,
+                        // `Main.cs:18505-18515`): read by the 698 jar lid
+                        // (`TileDrawing.cs:9757`), not a light input.
+                        master_color: self.master_color,
                         // `Main.GlobalTimeWrappedHourly = TotalGameTime.TotalSeconds % 3600`.
                         global_time: anim_time % 3600.0,
                         // `Main.timeForVisualEffects`: the per-accepted-Update
@@ -2439,9 +2443,9 @@ impl App {
                     crate::gore_lights::feed_gore_lights(
                         gore,
                         &mut self.entity_lights,
-                        // `Main.timeForVisualEffects` (the tile scanner /
-                        // liquid form, `WorldGen.cs`'s anim convention).
-                        self.time_for_visuals as f32,
+                        // `Main.timeForVisualEffects` (double, `Main.cs:1280`;
+                        // c5550: pass the f64 tick count un-narrowed).
+                        self.time_for_visuals,
                     );
                     // c1574 — `Projectile.ProjLight` (`Projectile.cs:16153-
                     // 16661`) is NOT fed here any more: the C# calls it once per
@@ -4420,8 +4424,8 @@ impl App {
                         settings.miners_wobble,
                     );
                     // W4-g86: the smart-cursor tile-outline overlay
-                    // (`TileDrawing.GetTileOutlineInfo` :4478-4489 + the
-                    // draw tail :1404-1408). Like the crack overlay it
+                    // (`TileDrawing.GetTileOutlineInfo` :4518-4529 + the
+                    // draw tail :1422-1428). Like the crack overlay it
                     // rides the per-frame world-effect range right after
                     // the cached tile pass — the highlight lists track the
                     // mouse every tick, so the outline cannot live inside
@@ -4454,6 +4458,9 @@ impl App {
                         show_invisible,
                         player.as_ref().map(|p| p.center().0),
                         anim_time % 3600.0,
+                        // `SmartCursorHelper.LockedDesiredDirection` (`Main.cs:47882`):
+                        // the locked-direction arrow input (`DrawSmartCursor`).
+                        self.smart_cursor.locked_desired_direction,
                         self.tile_anim.weather_vane_bobframe,
                         &outline_wx,
                         // `Main.DrawSmartCursor`'s `player.dead` refusal
@@ -4633,8 +4640,17 @@ impl App {
                                         pl.item_animation_active as i32,
                                     );
                                     (arm.x, arm.y)
-                                } else {
+                                } else if crate::yoyo_string::is_yoyo_sprite(p.kind) {
+                                    // `Main.cs:28645-28654`: MountedCenter +
+                                    // mount-52 nudge + `ApplyItemPositionOffsetFromMount`.
                                     crate::projectile::Projectile::yoyo_hand_anchor(pl)
+                                } else {
+                                    let (mut x, mut y) = pl.mounted_center();
+                                    if pl.mount.is_active() && pl.mount.kind() == 52 {
+                                        x += pl.facing as f32 * 14.0;
+                                        y -= 10.0;
+                                    }
+                                    (x, y)
                                 };
                                 (
                                     Some((hx, hy)),
@@ -4866,6 +4882,20 @@ impl App {
                     // world-effect range.
                     crate::rain::draw_splashes(
                         dust,
+                        renderer,
+                        lookups,
+                        light,
+                        style.brightness,
+                        draw_cam,
+                        world_zoom,
+                        screen,
+                        self.gfx_quality.max_dust_to_draw,
+                    );
+                    // `WaterfallManager.TrySparkling`'s type-43 sparkles —
+                    // `Main.DrawDust`'s generic path (`Main.cs:39877-40095`)
+                    // at the DrawDust position after `DrawGore`, culled and
+                    // bounded by `maxDustToDraw` like the sibling passes.
+                    rain.draw_sparkles(
                         renderer,
                         lookups,
                         light,
@@ -7770,8 +7800,14 @@ impl App {
                                     (self.mouse_pos.x - screen.x * 0.5) / *zoom + camera.x,
                                     (self.mouse_pos.y - screen.y * 0.5) / *zoom + camera.y,
                                 );
-                                ui::npc_chat::bubble_npc(&npcs[..], player.as_ref(), mouse_world)
-                                    .is_some()
+                                ui::npc_chat::bubble_npc(
+                                    &npcs[..],
+                                    player.as_ref(),
+                                    lookups,
+                                    mouse_world,
+                                    mouse_interface_now,
+                                )
+                                .is_some()
                                     || mouse_interface_now
                                     || (!self.inventory_open
                                         && ui::tooltip::hovered_slot(
@@ -7805,6 +7841,9 @@ impl App {
                             // `Main.CaptureModeDisabled` (`Main.cs:293`): the
                             // page-tab 3 hover label (`Main.cs:42254`).
                             self.capture.capture_mode_disabled,
+                            // `Player.mouseInterface` (`Main.cs:44200`): the
+                            // hover chat-bubble pick's gate (`HoverOverNPCs`).
+                            mouse_interface_now,
                         );
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
                         // `:267-276`): the draw's `CanHoldConversation` false arm

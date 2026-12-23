@@ -550,9 +550,9 @@ fn son_of_lakinater(
                     }
                     let kind = world.tile(k, l).map_or(0, |t| t.kind);
                     if kind == 59 || kind == 60 {
-                        crate::growth::spread_grass(world, k - 1, l, 59, 60);
-                        crate::growth::spread_grass(world, k + 1, l, 59, 60);
-                        crate::growth::spread_grass(world, k, l + 1, 59, 60);
+                        crate::growth::spread_grass_rng(world, k - 1, l, 59, 60, &mut rng.0);
+                        crate::growth::spread_grass_rng(world, k + 1, l, 59, 60, &mut rng.0);
+                        crate::growth::spread_grass_rng(world, k, l + 1, 59, 60, &mut rng.0);
                     }
                 } else if l > j + 1
                     && num10 < num4
@@ -601,9 +601,9 @@ fn son_of_lakinater(
                         }
                         let kind = world.tile(k, l).map_or(0, |t| t.kind);
                         if kind == 59 || kind == 60 {
-                            crate::growth::spread_grass(world, k - 1, l, 59, 60);
-                            crate::growth::spread_grass(world, k + 1, l, 59, 60);
-                            crate::growth::spread_grass(world, k, l + 1, 59, 60);
+                            crate::growth::spread_grass_rng(world, k - 1, l, 59, 60, &mut rng.0);
+                            crate::growth::spread_grass_rng(world, k + 1, l, 59, 60, &mut rng.0);
+                            crate::growth::spread_grass_rng(world, k, l + 1, 59, 60, &mut rng.0);
                         }
                     }
                 }
@@ -742,7 +742,7 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
 // --- the generation settle machinery (W4-d106 R2, re-based onto the f25 core) --
 //
 // `Settle Liquids` (`WorldGen.cs:16132`, f25's `settle_liquids.rs`) and `Settle
-// Liquids Again` (`:21246`, this pass) share ONE body: `QuickWater(3)` drops
+// Liquids Again` (`:21423`, this pass) share ONE body: `QuickWater(3)` drops
 // every liquid cell straight down, `WaterCheck` re-wakes the world, then ten
 // quick-settle rounds run `Liquid.UpdateLiquid` until the active list drains
 // (each round bounded by `numLiquid * 5` updates), `WaterCheck` between rounds,
@@ -758,10 +758,10 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
 //   carries no shimmer until the Shimmer pass lands, so it is `None`-guarded.
 // - `NotTheBees` (`:25107`) is the notTheBees seed's whole-world honey
 //   conversion — flag-gated, g41's `not_the_bees.rs` host owns the body; this
-//   pass invokes it before `QuickWater(3)` (`:21259-21264`).
+//   pass invokes it before `QuickWater(3)` (`:21436-21441`).
 
 /// `Settle Liquids Again` (`GenPassNameID.SettleLiquidsPart2AndNotTheBees`,
-/// `WorldGen.cs:21246-21309`) — W4-d106 R2, re-based onto the f25 settle core.
+/// `WorldGen.cs:21423-21486`) — W4-d106 R2, re-based onto the f25 settle core.
 /// The second settle pass, after the Micro Biomes family; it re-runs the shared
 /// settle body so the liquids the late passes disturbed (the thin ice, the
 /// campsites, the mahogany trees) drain to rest. `Skyblock.denyAllGeneration`
@@ -773,19 +773,19 @@ pub(crate) fn settle_liquids_again(
     gv: &super::pipeline::GenVars,
     opts: &super::GenOptions,
 ) {
-    // `:21248` — `!Skyblock.denyAllGeneration`.
+    // `:21425` — `!Skyblock.denyAllGeneration`.
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return;
     }
-    // `:21250-21253` — the FTW obsidian-solid window (no-op on the stock table).
-    // `:21259-21262` — `NotTheBees()` runs BEFORE `QuickWater(3)`; both ride
+    // `:21427-21430` — the FTW obsidian-solid window (no-op on the stock table).
+    // `:21436-21439` — `NotTheBees()` runs BEFORE `QuickWater(3)`; both ride
     // the pass stream (`WorldGen.genRand`), so the settle sees honey.
     let mut gen_rng = Rng::from_seed(world.seed);
     super::not_the_bees::not_the_bees(world, gv, &mut gen_rng, opts);
     let remix = opts.flags.contains(crate::seeds::SeedFlags::REMIX);
     // The per-pass instance - the C# statics' stand-in (the f25 core).
     let mut sys = LiquidSystem::new(world);
-    // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:21263`).
+    // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:21440`).
     // The C3-4 dedupe: arm the same union generation context the
     // `Settle Liquids` driver uses (the strict `generatingWorld` flag, the
     // remix band, the Terrain water/lava lines, the shimmer position and the
@@ -794,14 +794,19 @@ pub(crate) fn settle_liquids_again(
     sys.set_gen_shimmer_position(gv.shimmer_position);
     sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
     sys.world_gen_tiles_ignore_water(true);
-    // `Liquid.QuickWater(3)` (`:21264`) - the shared f25 sweep, continuing
+    // `Liquid.QuickWater(3)` (`:21441`) - the shared f25 sweep, continuing
     // the pass stream the conversion advanced.
     sys.quick_water(world, &mut gen_rng.0, 3, -1);
-    // `WorldGen.LiquidInteractionsCleanup` (`:21264`, inside QuickWater).
+    // `WorldGen.LiquidInteractionsCleanup` (`:21441`, inside QuickWater).
     super::settle_liquids::liquid_interactions_cleanup(world);
-    // `:21265-21303` - `WaterCheck` + the ten-round quick-settle loop (the
+    // `:21442-21480` - `WaterCheck` + the ten-round quick-settle loop (the
     // union engine owns the budget, `ClearPendingLiquid` and the tail reset).
-    sys.gen_settle_loop(world, &mut gen_rng.0);
+    // `:21452-21458` - Part2's budget break is a bare `break`: no
+    // `extraLiquid` refund (unlike `SettleLiquids`, `:16267-16270`).
+    sys.gen_settle_loop_part2(world, &mut gen_rng.0);
+    // `:21481-21483` — `ClearPendingLiquid`, `quickSettle = false`,
+    // `worldGenTilesIgnoreWater(false)`; the tail's `Main.tileSolid[484] =
+    // false` (`:21484`) rides the shared loop tail (`World::tile_solid_484`).
     sys.world_gen_tiles_ignore_water(false);
 }
 
@@ -1032,7 +1037,7 @@ mod tests {
     }
 
     /// C-2: a Tunnels anchor within 100 tiles refuses the lake (`WorldGen.cs:
-    /// 14607-14614`), so the fixture's flat ground stays uncarved and dry.
+    /// 14676-14683`), so the fixture's flat ground stays uncarved and dry.
     #[test]
     fn c2_a_tunnel_anchor_within_100_tiles_blocks_the_lake() {
         let (mut world, mut map, layers) = lake_carve_fixture();
@@ -1304,7 +1309,7 @@ mod tests {
         assert_eq!(total(&a), before, "the settle conserves liquid");
     }
 
-    /// The pass's skyblock gate (`WorldGen.cs:21248`) skips it tile-for-tile.
+    /// The pass's skyblock gate (`WorldGen.cs:21425`) skips it tile-for-tile.
     #[test]
     fn r2_skyblock_skips_the_pass() {
         let mut w = perched_world();
@@ -1317,8 +1322,9 @@ mod tests {
         assert_eq!(w.tiles, before, "skyblock skips the settle");
     }
 
-    /// A lava cell below `waterLine` re-types to lava as it falls
-    /// (`Liquid.cs:184-187`); a water cell above stays water.
+    /// A falling liquid cell that drops at least one row (`flag4`) and lands
+    /// below `GenVars.waterLine` is retyped to lava (`b = 1`) in non-remix
+    /// worlds (`Liquid.cs:178-187`); a cell that stays above keeps its type.
     #[test]
     fn r2_the_settle_retypes_by_depth() {
         let mut w = World::new("settle".into(), 120, 120);

@@ -762,13 +762,21 @@ mod tests {
                 "{step} surfaceIsDesert"
             );
         }
-        // `!roundLandmasses` (`:15211`) and the OceanCaves arm (`:15241`).
+        // `!roundLandmasses` (`:15211`); OceanCaves has no static row — the
+        // `Lang.gen[90]` write (`:15252`) sits inside the per-side roll
+        // (`:15248-15263`), so the adapter emits it mid-step only when a side
+        // takes the branch (`ocean::ocean_caves`). The table stays silent on
+        // every flag combination; the outer gate is `:15241`.
         assert!(step_message_with_flags("gravitating sand", none, no_micro).is_some());
         assert_eq!(
             step_message_with_flags("gravitating sand", none, m(M::ROUND_LANDMASSES)),
             None
         );
-        assert!(step_message_with_flags("ocean caves", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("ocean caves", none, no_micro),
+            None,
+            "ocean caves emits gen[90] mid-step, not from the static table"
+        );
         assert_eq!(
             step_message_with_flags("ocean caves", none, m(M::ROUND_LANDMASSES)),
             None

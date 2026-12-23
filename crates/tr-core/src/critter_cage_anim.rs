@@ -1,24 +1,24 @@
 //! The critter-cage animator — `Main.AnimateTiles_CritterCages`
-//! (`Main.cs:13511-16596`) plus its two out-of-line helpers
-//! `UpdateOwlCageFrames` (`:16598-16604` → `UpdateOwlCageFrame` `:16617-16666`)
-//! and `UpdateDragonflyJarFrames` (`:16606-16615` → `UpdateDragonflyJarFrame`
-//! `:16668-16727`).
+//! (`Main.cs:13784-16869`) plus its two out-of-line helpers
+//! `UpdateOwlCageFrames` (`:16871-16877` → `UpdateOwlCageFrame` `:16890-16939`)
+//! and `UpdateDragonflyJarFrames` (`:16879-16888` → `UpdateDragonflyJarFrame`
+//! `:16941-17002`).
 //!
 //! C# advances the separate `Main.*CageFrame[]` / `*CageFrameCounter[]`
 //! entity arrays (NOT `Main.tileFrame[]`) once per client update, gated on
-//! `Main.critterCage` (`:13513-13516`). The DRAWN tables — and the G6 cache
+//! `Main.critterCage` (`:13786-13789`). The DRAWN tables — and the G6 cache
 //! key — live in [`crate::drawdata_cages::CritterCageAnimator`]: that is the
 //! animator the tile draw's `cage_draw_data` lookup
-//! (`TileDrawing.cs:5672-5907`) and `frame/draw.rs` read. This module's copy
-//! is ticked on a CLONE of the global stream in lockstep with it, solely to
-//! feed the tile-light `Main.jellyfishCageMode` row
-//! (`frame/draw.rs`'s `cage_mode`); it is the S1-F-9b deferred animator half
-//! that `drawdata_anim.rs`'s module docs flag as "CritterCages still deferred".
+//! (`TileDrawing.cs:5672-5907`) and `frame/draw.rs` read. This module is now a
+//! TEST / REFERENCE ORACLE duplicate of that animator: production has no
+//! `animate` call here (the second cloned-stream `critter_cage_anim` walk was
+//! removed); `drawdata_cages::CritterCageAnimator` owns the draw tables, the
+//! G6 key and the `jellyfish_mode` light feed (`frame/draw.rs`'s `cage_mode`).
 //!
 //! Determinism: every machine draws from the caller's [`UnifiedRandom`] —
 //! the port's exact `Main.rand` Knuth subtractive stream — in C# source
 //! order. The whole function is ported as ONE ordered sequence (the 34
-//! table machines below run top-to-bottom exactly as `:13517-16595`), so a
+//! table machines below run top-to-bottom exactly as `:13790-16868`), so a
 //! later machine's draws land on the same stream position as vanilla. No
 //! other RNG is touched; tile framing (`framing.rs`) is untouched.
 //!
@@ -28,26 +28,25 @@
 //! stream; splitting it would desynchronise every downstream draw.
 //!
 //! The `Main.critterCage` proximity gate is fed by the caller (the tile
-//! draw sets it when a cage cell is drawn, `TileDrawing.cs:5672` etc.; the
-//! non-solid pass clears it at `:474`). The init warm-up
-//! (`Initialize_TileAndNPCData2`, `Main.cs:6800-6807`: 3600 forced ticks)
-//! is WIRED at App construction (research/197 §2.6/§4) via
-//! [`CritterCageAnimator::warm_up`] on a FRESH world-seeded
-//! `UnifiedRandom` clone (f14 semantics) — the live `Main.rand` stand-in
-//! stream is untouched; the exact-stream replay of the ctor draws before
-//! `:6610` (`Next(6)` `:6467` + `RandomizeBackgrounds` `:6594-6601`) is
-//! the recorded residual (docs/ANALYSIS.md, research/197 §4). PROCESS
-//! state: no world-entry reset (the `:8387-8395` zero loop covers
+//! draw sets it when a cage cell is drawn, `TileDrawing.cs:5780` etc.; the
+//! non-solid pass clears it at `:479`). The init warm-up
+//! (`Initialize_TileAndNPCData2`, `Main.cs:7086-7093`: 3600 forced ticks)
+//! is kept for tests via [`CritterCageAnimator::warm_up`] on a FRESH
+//! world-seeded `UnifiedRandom` clone (f14 semantics) — the live `Main.rand`
+//! stand-in stream is untouched; the exact-stream replay of the ctor draws
+//! before `:6895` (`Next(6)` `:6750` + `RandomizeBackgrounds` `:6879-6886`)
+//! is the recorded residual (docs/ANALYSIS.md, research/197 §4). PROCESS
+//! state: no world-entry reset (the `:8673-8681` zero loop covers
 //! `tileFrame` only; the cage arrays live in `static Main()`).
 
 use crate::drawdata_furniture::{CageAnim, CAGE_FRAMES};
 use crate::unified_random::UnifiedRandom;
 
-/// `Main.cageFrames` slot count as an array length (`Main.cs:66901`).
+/// `Main.cageFrames` slot count as an array length (`Main.cs:1544`).
 const N: usize = CAGE_FRAMES as usize;
 
 /// One 1-D `Main.*CageFrame` / `*CageFrameCounter` pair
-/// (`Main.cs:66902-66972`, all `new int[Main.cageFrames]`, zero-initialised).
+/// (`Main.cs:1548-1688`, all `new int[Main.cageFrames]`, zero-initialised).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CageTable {
     pub frame: [i32; N],
@@ -55,7 +54,7 @@ pub struct CageTable {
 }
 
 /// The full `Main.*CageFrame` animator state. Field names follow the C#
-/// fields (`Main.cs:66902-66972`); the 2-D tables carry the C# first index
+/// fields (`Main.cs:1548-1688`); the 2-D tables carry the C# first index
 /// (scorpion 2, slug 3, butterfly 9, dragonfly 7, jellyfish 3). The `mode`
 /// arrays are the C# `byte` mode fields (`fishBowlFrameMode`,
 /// `butterflyCageMode`, `jellyfishCageMode`).
@@ -73,7 +72,7 @@ pub struct CritterCageAnimator {
     pub blue_bird: CageTable,
     pub red_bird: CageTable,
     pub macaw: CageTable,
-    /// `Main.scorpionCageFrame[2, cageFrames]` (`:66929`).
+    /// `Main.scorpionCageFrame[2, cageFrames]` (`:1602`).
     pub scorpion: [[i32; N]; 2],
     pub scorpion_counter: [[i32; N]; 2],
     pub penguin: CageTable,
@@ -87,7 +86,7 @@ pub struct CritterCageAnimator {
     pub frog: CageTable,
     pub mouse: CageTable,
     pub worm: CageTable,
-    /// `Main.slugCageFrame[3, cageFrames]` (`:66965`).
+    /// `Main.slugCageFrame[3, cageFrames]` (`:1674`).
     pub slug: [[i32; N]; 3],
     pub slug_counter: [[i32; N]; 3],
     pub grasshopper: CageTable,
@@ -97,21 +96,21 @@ pub struct CritterCageAnimator {
     pub water_strider: CageTable,
     pub fairy_jar: CageTable,
     pub fish_bowl: CageTable,
-    /// `Main.fishBowlFrameMode` (`byte[cageFrames]`, `:66935`).
+    /// `Main.fishBowlFrameMode` (`byte[cageFrames]`, `:1614`).
     pub fish_bowl_mode: [u8; N],
     pub lava_fish_bowl: CageTable,
-    /// `Main.butterflyCageFrame[9, cageFrames]` (`:66925`).
+    /// `Main.butterflyCageFrame[9, cageFrames]` (`:1594`).
     pub butterfly: [[i32; N]; 9],
     pub butterfly_counter: [[i32; N]; 9],
-    /// `Main.butterflyCageMode` (`byte[9, cageFrames]`, `:66924`).
+    /// `Main.butterflyCageMode` (`byte[9, cageFrames]`, `:1592`).
     pub butterfly_mode: [[u8; N]; 9],
-    /// `Main.dragonflyJarFrame[7, cageFrames]` (`:66928`).
+    /// `Main.dragonflyJarFrame[7, cageFrames]` (`:1600`).
     pub dragonfly: [[i32; N]; 7],
     pub dragonfly_counter: [[i32; N]; 7],
-    /// `Main.jellyfishCageFrame[3, cageFrames]` (`:66949`).
+    /// `Main.jellyfishCageFrame[3, cageFrames]` (`:1642`).
     pub jellyfish: [[i32; N]; 3],
     pub jellyfish_counter: [[i32; N]; 3],
-    /// `Main.jellyfishCageMode` (`byte[3, cageFrames]`, `:66948`).
+    /// `Main.jellyfishCageMode` (`byte[3, cageFrames]`, `:1640`).
     pub jellyfish_mode: [[u8; N]; 3],
 }
 
@@ -120,10 +119,10 @@ impl CritterCageAnimator {
         Self::default()
     }
 
-    /// Back to the bare zero allocation (`Main.cs:66902-66972`). NOT a
+    /// Back to the bare zero allocation (`Main.cs:1548-1688`). NOT a
     /// world-load hook — the cage tables are PROCESS state (research/197
     /// §2.5: the static-ctor allocation runs once per process; the C#
-    /// world-load zero loop `:8387-8395` covers `tileFrame` only). Kept
+    /// world-load zero loop `:8673-8681` covers `tileFrame` only). Kept
     /// for tests that need the vanilla t=0 draw state.
     pub fn reset(&mut self) {
         *self = Self::new();

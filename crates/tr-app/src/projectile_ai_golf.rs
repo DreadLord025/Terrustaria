@@ -134,6 +134,11 @@ pub(crate) struct GolfContext {
     pub mouse_right: bool,
     pub mouse_right_release: bool,
     pub player: GolfClubPlayer,
+    /// The connected peers' `Main.player[owner]` snapshots (`AI_198_Flint`'s
+    /// `player = Main.player[owner]`, `Projectile.cs:53139`): a foreign-owned
+    /// flint reads its owner's synced slot (`active` true, synced facing /
+    /// channel / held item / rotation) instead of the forced-inactive kill.
+    pub remote_players: Vec<(u8, GolfClubPlayer)>,
     /// `TileReachCheckSettings.Simple.GetTileRegion` clamped to
     /// `[10, maxTiles-10]` (`Player.cs:50298-50302`) — the reach box
     /// `TryPlacingAGolfBallNearANearbyTee` tests the nearest tee against.

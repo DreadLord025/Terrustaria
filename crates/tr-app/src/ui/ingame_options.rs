@@ -175,7 +175,7 @@ pub enum RowAct {
     Header,
     /// A `DrawValueBar` row.
     Bar(Bar),
-    /// A cursor/border colour HSL bar (`:1079-1350`): the same `DrawValueBar`
+    /// A cursor/border colour HSL bar (`:1099-1385`): the same `DrawValueBar`
     /// mechanics with a `DelegateMethods.ColorLerp_HSL_*` gradient.
     ColorBar(ColorBar),
     /// An on/off row whose label flips between two keys.
@@ -215,7 +215,7 @@ pub enum Bar {
     Ambient,
     /// `GameUI.GameZoom` + `Main.GameZoomTarget - 1f` (`:510-560`) → `zoom`.
     Zoom,
-    /// `GameUI.UIScale` + `Main.UIScale` (`:561-601`) → `ui_scale` (the wanted
+    /// `GameUI.UIScale` + `Main.UIScale` (`:563-598`) → `ui_scale` (the wanted
     /// scale; the bar's track spans the C# slider's 0.5..2.0 range).
     UiScale,
     /// `Lang.menu[52]` + `Main.bgScroll` (`:937-961`) → `parallax_scroll`.
@@ -226,7 +226,7 @@ pub enum Bar {
     MapScale,
 }
 
-/// The cursor/border colour HSL bars of the Controls page (`:1079-1350`).
+/// The cursor/border colour HSL bars of the Controls page (`:1099-1385`).
 /// Each bar edits one channel of the colour's HSL vector
 /// (`Main.mouseColorSlider` / `Main.mouseBorderColorSlider`,
 /// `ColorSlidersSet.cs:7-13`); the gradient is the matching
@@ -401,12 +401,12 @@ static GENERAL: &[Row] = &[
         label: Label::Text("GameUI.ZoomCategory"),
         act: RowAct::Header,
     },
-    // 6 `GameUI.GameZoom` bar (`:519`).
+    // 6 `GameUI.GameZoom` bar (`:530`).
     Row {
         label: Label::Text("GameUI.GameZoom"),
         act: RowAct::Bar(Bar::Zoom),
     },
-    // 7 `GameUI.UIScale` bar (`:561`).
+    // 7 `GameUI.UIScale` bar (`:572`).
     Row {
         label: Label::Text("GameUI.UIScale"),
         act: RowAct::Bar(Bar::UiScale),
@@ -497,7 +497,7 @@ static INTERFACE: &[Row] = &[
         label: Label::Menu(241),
         act: RowAct::Toggle(Toggle::GamepadInstructions),
     },
-    // 6 `UI.SelectMapBorder` — the map-frame cycle (`:751-758`).
+    // 6 `UI.SelectMapBorder` — the map-frame cycle (`:763-772`).
     Row {
         label: Label::Text("UI.SelectMapBorder"),
         act: RowAct::Cycle(Cycle::MinimapFrame),
@@ -634,7 +634,7 @@ static CONTROLS: &[Row] = &[
         label: Label::Menu(64),
         act: RowAct::Header,
     },
-    // 1-3 the cursor-colour H/S/L bars (`:1079-1186`) — the C# has no alpha
+    // 1-3 the cursor-colour H/S/L bars (`:1099-1220`) — the C# has no alpha
     // bar for the cursor colour (vanilla persists R/G/B only).
     Row {
         label: Label::Blank,
@@ -1954,7 +1954,7 @@ const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
 /// `spread = 1.5f` (`Utils.cs:2506`, `ChatManager.cs:333-344`).
 ///
 /// The long cultures' three scale rows are wrapped to `maxWidth`
-/// (`IngameOptions.cs:515-518`, `:557-560`, `:762-765`), so the label can carry
+/// (`IngameOptions.cs:526-529`, `:568-571`, `:774-778`), so the label can carry
 /// `'\n'` rows: the block is measured as a whole (max line width × row count,
 /// `DynamicSpriteFont.MeasureString`, `DynamicSpriteFont.cs:272-318`) and every
 /// row draws from the block's left edge — XNA's `origin.X = 0.5 * maxWidth`
@@ -2108,7 +2108,7 @@ pub fn bar_center_y(screen: Vec2, category: u8, i: usize) -> f32 {
 }
 
 /// The colour bars' extra left shift: `valuePosition.X -= num2` with
-/// `num2 = 60f` (`:117`, `:1089` etc.) — 126 in the long cultures (`:1071`).
+/// `num2 = 60f` (`:127`, `:1089` etc.) — 126 in the long cultures (`:1098`).
 pub fn color_bar_right_x(screen: Vec2) -> f32 {
     let num2 = if long_label_culture() { 126.0 } else { 60.0 };
     bar_right_x(screen) - num2
@@ -2179,7 +2179,7 @@ pub fn set_bar_value(settings: &mut Settings, bar: Bar, v: f32) {
         // to two decimals (`(float)(int)(x * 100f) / 100f`, `:588-589`); the
         // provisional slider becomes `Main.UIScale` on the drop (`:585`).
         Bar::UiScale => settings.ui_scale = ui_scale_slider(v),
-        // `Main.MapScale = num16 * 0.5f + 0.5f` (`:782`).
+        // `Main.MapScale = num18 * 0.5f + 0.5f` (`:795`).
         Bar::MapScale => settings.map_scale = v * 0.5 + 0.5,
     }
 }
@@ -2753,7 +2753,7 @@ pub fn row_label_live(
             return text;
         }
         // The colour bars draw blank labels — the bars carry the meaning
-        // (`DrawRightSide(sb, "", ...)`, `:1079` etc.).
+        // (`DrawRightSide(sb, "", ...)`, `:1106` etc.).
         RowAct::ColorBar(_) => return String::new(),
         // The live display rows (`:899-934`).
         RowAct::Display(DisplayRow::Fullscreen) => {
@@ -3195,7 +3195,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         app.achievements_back_faded = false;
                         app.achievements_handle_hover = false;
                     }
-                    // `:252-256`: `Close()` + `IngameFancyUI.OpenKeybinds()`
+                    // `:265-273`: `Close()` + `IngameFancyUI.OpenKeybinds()`
                     // (`IngameFancyUI.cs:56-60` → `ManageControlsMenu`, the
                     // `UIManageControls` panel of `ui/manage_controls.rs`).
                     // The port hosts that screen in this window (no retained
@@ -5146,7 +5146,7 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// The left column's eight row anchors: `vector4 + vector5 * (1 + i)`
-    /// (`IngameOptions.cs:180-181`, `:1469`) with `vector5.Y = 380/8 = 47.5`.
+    /// (`IngameOptions.cs:191-192`, `:1496`) with `vector5.Y = 380/8 = 47.5`.
     /// At 1600x900 the panel origin is `(465, 210)`, the anchor
     /// `(465 + 167.5, 210 + 50) = (632.5, 260)`; row 0 sits at 307.5 and the
     /// last row (Save & Exit) at `260 + 8 * 47.5 = 640`, inside the panel's
@@ -5173,7 +5173,7 @@ mod tests {
     }
 
     /// The left hit box is the measured DeathText string centred on the anchor
-    /// (`DrawLeftSide`, `:1470`), not a box starting at the anchor: with the
+    /// (`DrawLeftSide`, `:1497`), not a box starting at the anchor: with the
     /// bitmap fallback's 7 px advance, "General" at scale 0.7 measures
     /// `7 * 7 * 0.7 = 34.3` wide, so the box spans `632.5 ± 17` — the mouse
     /// **left** of the anchor hits the row too.
@@ -5236,7 +5236,7 @@ mod tests {
 
     /// K3-1: a bar row's label is **drawn** at `right_row_anchor`'s 70 px
     /// shifted X, so its hover/click box must be measured at that same
-    /// anchor (`IngameOptions.cs:1492`). Measuring at the un-shifted
+    /// anchor (`IngameOptions.cs:1519`). Measuring at the un-shifted
     /// `right_anchor` left every bar label un-hoverable where it is drawn and
     /// lit/locked the row 70 px to its right.
     #[test]
@@ -5276,14 +5276,14 @@ mod tests {
     }
 
     /// The bar geometry: the track's right edge is
-    /// `vector3.X + vector2.X - num3/2 - 20` (`:416`), the centre is the row
-    /// anchor's Y minus the `valuePosition.Y -= 3f` (`:417`), and the drawn
-    /// rect is the 0.75-scaled ColorBar (`:116`, `:1544-1546`): 133x12 with
+    /// `vector3.X + vector2.X - num4/2 - 20` (`:427`), the centre is the row
+    /// anchor's Y minus the `valuePosition.Y -= 3f` (`:428`), and the drawn
+    /// rect is the 0.75-scaled ColorBar (`:126`, `:1571-1574`): 133x12 with
     /// the int truncations.
     #[test]
     fn the_value_bar_geometry_is_the_c_sharp_scaled_track() {
         // `color_bar_right_x` shifts 60 px in English but 126 in the long
-        // cultures (`:1071`) — the 1045-vs-979 flake. Hold the lang test lock
+        // cultures (`:127`/`:1098`) — the 1045-vs-979 flake. Hold the lang test lock
         // (once) and pin English so a sibling's culture flip cannot race it.
         let _guard = crate::lang::test_lock()
             .lock()
@@ -5308,8 +5308,8 @@ mod tests {
         assert_eq!(color_bar_right_x(screen), 1105.0 - 60.0);
     }
 
-    /// The per-row draw scales: zoom 0.85 (`:519`), UI scale 0.75 (`:561`),
-    /// map scale 0.85 (`:766`), the lock-on/smart rows 0.9 (`:1372-1399`).
+    /// The per-row draw scales: zoom 0.85 (`:530`), UI scale 0.75 (`:572`),
+    /// map scale 0.85 (`:779`), the lock-on/smart rows 0.9 (`:1386-1399`).
     #[test]
     fn the_row_draw_scales_are_the_c_sharp_multipliers() {
         assert_eq!(row_draw_scale(0, 6), 0.85);
@@ -5324,7 +5324,7 @@ mod tests {
 
     /// The Interface page's formerly-parked rows are live: the map-frame
     /// cycle, the map-scale bar, the health-style cycle, the portrait cycle
-    /// and the hover-text-boxes toggle (`:751-840`).
+    /// and the hover-text-boxes toggle (`:763-855`).
     #[test]
     fn the_interface_page_rows_are_wired() {
         let rows = page(1);
@@ -5350,8 +5350,8 @@ mod tests {
     }
 
     /// The map-scale bar rides the C# slider's 0.5..1.0 range
-    /// (`(MapScale - 0.5f) / 0.5f`, `:776`; `MapScale = x * 0.5f + 0.5f`,
-    /// `:782`).
+    /// (`(MapScale - 0.5f) / 0.5f`, `:789`; `MapScale = x * 0.5f + 0.5f`,
+    /// `:795`).
     #[test]
     fn the_map_scale_bar_round_trips() {
         let mut s = Settings::default();
@@ -5365,9 +5365,9 @@ mod tests {
     }
 
     /// The colour bars edit the stored colour's HSL channels and recompose
-    /// through `Main.hslToRgb` (`:1192-1193`, `:1352-1354`); the cursor's
-    /// luminance is floored at 0.15 (`:1170`, `:1188-1191`) and its alpha
-    /// stays 255, the border's alpha rides its own bar (`:1334`).
+    /// through `SetHSL`/`GetColor` (`:1219-1220`, `:1379-1381`); the cursor's
+    /// luminance is floored at 0.15 (`:1189-1190`, `:1215-1217`) and its alpha
+    /// stays 255, the border's alpha rides its own bar (`:1350-1355`).
     #[test]
     fn the_colour_bars_edit_the_hsl_channels() {
         let mut s = Settings::default();
@@ -5443,7 +5443,7 @@ mod tests {
         assert_eq!(color_bar_value(&s, ColorBar::MouseHue), hue);
         assert_eq!(color_bar_value(&s, ColorBar::MouseSat), 0.4);
         // The persisted bytes still move (`GetColor` truncation):
-        // `Main.cs:4164-4197` saves R/G/B only, alpha stays 255.
+        // `Main.cs:4436-4441` saves R/G/B only, alpha stays 255.
         assert_eq!(s.mouse_color[3], 255);
         let (h, sat, _l) = crate::ui::color::rgb_to_hsl(s.mouse_color);
         assert!((h - f64::from(hue)).abs() < 0.02, "bytes track the drag: {h}");
@@ -5504,8 +5504,8 @@ mod tests {
 
     /// The newly-wired cycles walk their C# ladders: the minimap frame and
     /// the resource set run **backwards** through the registration order
-    /// (`SelectionHolder.cs:44-58`), the portrait walks forwards
-    /// (`Main.cs:40297-40315`) and the lock-on mode skips FocusTarget on the
+    /// (`DataStructures/SelectionHolder.cs:49-66`), the portrait walks forwards
+    /// (`Main.cs:41367-41386`) and the lock-on mode skips FocusTarget on the
     /// wrap (`LockOnHelper.cs:103-117`).
     #[test]
     fn the_new_cycles_walk_their_c_sharp_ladders() {
@@ -5555,7 +5555,7 @@ mod tests {
     }
 
     /// The Keybinds row opens the real `UIManageControls` panel
-    /// (`IngameOptions.cs:252-256` → `IngameFancyUI.OpenKeybinds` →
+    /// (`IngameOptions.cs:265-273` → `IngameFancyUI.OpenKeybinds` →
     /// `ManageControlsMenu`). Deliberate deviation (docs/ANALYSIS.md, "The
     /// in-game options window" item 4): the C# closes the options window
     /// first, but the port has no retained `UIState` stack so the options
@@ -5643,10 +5643,10 @@ mod tests {
     // The Video page's live display rows (F16) + the long-culture wrap (F19)
     // -----------------------------------------------------------------------
 
-    /// `IngameOptions.cs:876-884`: the fullscreen row is
+    /// `IngameOptions.cs:902-910`: the fullscreen row is
     /// `Main.graphics.IsFullScreen ? Lang.menu[49] : Lang.menu[50]`, and the
     /// resolution row is `Lang.menu[51] + ": " + PendingResolutionWidth + "x" +
-    /// PendingResolutionHeight` (`:885`).
+    /// PendingResolutionHeight` (`:911`).
     #[test]
     fn the_video_display_rows_name_the_live_window() {
         let _guard = crate::lang::test_lock()
@@ -5675,7 +5675,7 @@ mod tests {
             format!("{}: 1920x1080", crate::lang::menu(51))
         );
         // The borderless backend reads the later Settings menu's keys
-        // (`Main.cs:50198`): `Lang.menu[245]` on, `[246]` off.
+        // (`Main.cs:51567`): `Lang.menu[245]` on, `[246]` off.
         d.borderless = false;
         assert_eq!(
             row_label(
@@ -5793,8 +5793,8 @@ mod tests {
 
     /// The long-label cultures wrap the three scale rows with
     /// `FontAssets.ItemStack.CreateWrappedText(text, maxWidth, culture)`
-    /// (`IngameOptions.cs:515-518` zoom, `:557-560` UI scale, `:762-765` map
-    /// scale; `maxWidth = 300`, 200 Polish — `:118-126`). English is unwrapped
+    /// (`IngameOptions.cs:526-529` zoom, `:568-571` UI scale, `:774-778` map
+    /// scale; `maxWidth = 300`, 200 Polish — `:120-136`). English is unwrapped
     /// because `flag3` is false.
     #[test]
     fn the_scale_rows_wrap_in_the_long_cultures() {
@@ -5838,7 +5838,7 @@ mod tests {
         crate::lang::init(GameCulture::English);
     }
 
-    /// `IngameOptions.cs:911`: the parallax label is `Lang.menu[52].Value`, i.e.
+    /// `IngameOptions.cs:937`: the parallax label is `Lang.menu[52].Value`, i.e.
     /// the active culture's `LegacyMenu.52` — never a hardcoded English word.
     #[test]
     fn the_parallax_label_follows_the_culture() {

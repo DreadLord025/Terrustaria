@@ -4,7 +4,7 @@
 //! midpoint 210 as a stand-in; this ports the exact curve.
 //!
 //! The C# statics start at `invAlpha = 1f`, `invDir = 1f`
-//! (`Main.cs:66846-66847`); every draw-interface pass adds `invDir * 0.2f`
+//! (`Main.cs:1386-1388`); every draw-interface pass adds `invDir * 0.2f`
 //! and clamps into `[180, 240]`, flipping the direction at each rail
 //! (`:46923-46932`). `Main.inventoryBack` is then the byte-truncated
 //! `(invAlpha, invAlpha, invAlpha, invAlpha)` (`:46934`) - the tint
@@ -18,19 +18,19 @@
 //! the same per-frame block as `mouse_text_color` and hands the byte colour
 //! to `draw_hud`.
 
-/// The `(Main.invAlpha, Main.invDir)` pair (`Main.cs:1287-1289`).
+/// The `(Main.invAlpha, Main.invDir)` pair (`Main.cs:1386-1388`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InvPulse {
-    /// `Main.invAlpha` — starts at 1 (`Main.cs:66846`), lives in
+    /// `Main.invAlpha` — starts at 1 (`Main.cs:1386`), lives in
     /// `[180, 240]` after the first tick.
     pub alpha: f32,
-    /// `Main.invDir` — starts at 1 (`Main.cs:66847`), flips at the rails.
+    /// `Main.invDir` — starts at 1 (`Main.cs:1388`), flips at the rails.
     pub dir: f32,
 }
 
 impl Default for InvPulse {
     /// `Main.Initialize`'s `Main.invAlpha = 1f; Main.invDir = 1f`
-    /// (`Main.cs:66846-66847`).
+    /// (`Main.cs:1386-1388`).
     fn default() -> Self {
         Self { alpha: 1.0, dir: 1.0 }
     }
@@ -76,7 +76,7 @@ impl InvPulse {
 mod tests {
     use super::*;
 
-    /// The initial state is the C# statics' init (`Main.cs:66846-66847`),
+    /// The initial state is the C# statics' init (`Main.cs:1386-1388`),
     /// and the FIRST tick clamps 1.2 up to the 180 rail (`:46929-46933`) -
     /// the pulse enters the band immediately, not after 900 ticks.
     #[test]

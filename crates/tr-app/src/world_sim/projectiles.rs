@@ -907,6 +907,46 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             ),
             player_name: app.player_name.clone(),
             golfer_score: p.golfer_score,
+            // The connected peers' `Main.player[owner]` snapshots for a
+            // foreign-owned arm (`AI_198_Flint`, `Projectile.cs:53139`):
+            // presence in `remote_players` is `active`; the synced slot fills
+            // facing/channel/held item/rotation, and the hitbox centre/edge
+            // are `player.Center`/`player.Bottom`.
+            remote_players: app
+                .remote_players
+                .iter()
+                .filter(|(&id, _)| id != app.local_id && id < 255)
+                .map(|(&id, peer)| {
+                    let (x, y, w, h) = peer.hitbox();
+                    let held_slot = (peer.selected as u8).min(58);
+                    let held = peer
+                        .inventory
+                        .get(&(held_slot as i16))
+                        .filter(|it| it.kind > 0 && it.stack > 0)
+                        .map_or(0, |it| it.kind as i32);
+                    let use_animation = if held > 0 {
+                        crate::registry::get(held as u16).map_or(0, |d| d.use_animation as i32)
+                    } else {
+                        0
+                    };
+                    let cx = x as f32 + w as f32 * 0.5;
+                    let cy = y as f32 + h as f32 * 0.5;
+                    (
+                        id as u8,
+                        crate::projectile_ai_golf::GolfClubPlayer {
+                            active: true,
+                            center: Vec2::new(cx, cy),
+                            bottom: Vec2::new(cx, y as f32 + h as f32),
+                            direction: peer.facing,
+                            channel: peer.channel,
+                            use_animation,
+                            held_item_type: held,
+                            mounted_center: Vec2::new(cx, cy),
+                            item_rotation: peer.item_rotation,
+                        },
+                    )
+                })
+                .collect(),
         }
     });
     if let Some(ctx) = golf_ctx {
@@ -1465,7 +1505,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`:38769-38896`), inline under the `UpdateProjectiles` swap
     // (`Main.cs:17775`). The port drains at the pass tail on the same stream
     // in that same C# order (the S1-E-21c batch convention).
-    if let Some((center, damage)) = app.player.as_mut().and_then(|p| p.take_solar_blast()) {
+    while let Some((center, damage)) = app.player.as_mut().and_then(|p| p.take_solar_blast()) {
         let dolls = app.player.as_ref().map_or((false, false), |p| p.doll_flags());
         let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
         let blast_ctx = app.spawn_ctx();
@@ -1488,7 +1528,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // dismount (`:38765-38768`) and the retaliate block (`:38769-38896`), so
     // the drain spawns it ahead of those rolls on the `UpdateProjectiles`
     // stream.
-    if let Some((amount, crit)) = app.player.as_mut().and_then(|p| p.take_hurt_text()) {
+    while let Some((amount, crit)) = app.player.as_mut().and_then(|p| p.take_hurt_text()) {
         let text = amount.to_string();
         // `CombatText.NewText` (`CombatText.cs:71-76`): `FontAssets.CombatText[dramatic ? 1 : 0]`
         // — Player.Hurt passes `Crit` as `dramatic` (`Player.cs:38738`), so
@@ -1503,11 +1543,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
         let p = app.player.as_mut().unwrap();
+        // C# `new Rectangle((int)position.X, (int)position.Y, width, height)`
+        // (`Player.cs:38738`) — truncate like the C# (int) casts.
         let location = crate::combat_text::Rect {
-            x: p.x,
-            y: p.y,
-            width: p.width,
-            height: p.height,
+            x: (p.x as i32) as f32,
+            y: (p.y as i32) as f32,
+            width: (p.width as i32) as f32,
+            height: (p.height as i32) as f32,
         };
         let color = crate::combat_text::damage_text_color(crit, true, false);
         crate::combat_text::spawn_amount(
@@ -1532,7 +1574,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     if let Some(p) = app.player.as_mut() {
         crate::hurt_modifiers::drain_dismount(p, &app.world);
     }
-    if let Some(req) = app.player.as_mut().and_then(|p| p.take_retaliate()) {
+    while let Some(req) = app.player.as_mut().and_then(|p| p.take_retaliate()) {
         let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
         crate::hurt_modifiers::drain_retaliate(
             app.player.as_mut().unwrap(),

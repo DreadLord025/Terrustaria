@@ -260,7 +260,7 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
 /// (85/341/629) and aiStyle 87 hide while `ai[0] == 0`, 694 while
 /// `ai[3] == 3`, and 690/488 never show. The port ships 85
 /// (BrainScrambler) and 341 (PresentMimic); the rest ride the net id.
-fn npc_hover_excluded(n: &Npc) -> bool {
+pub(crate) fn npc_hover_excluded(n: &Npc) -> bool {
     let id = n.kind.net_id();
     if (id == 85 || id == 341 || id == 629 || n.kind.ai_style() == 87) && n.ai[0] == 0.0 {
         return true;

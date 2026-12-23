@@ -1,9 +1,9 @@
-//! `Main.DrawInterface_40_InteractItemIcon` (`Main.cs:45038-45115`), the
+//! `Main.DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46280`), the
 //! cursor item-icon pass (W4-g79 phase 5): the held tool's icon beside the
 //! pointer while a tile-interaction gate arms `Player.cursorItemIconEnabled`
 //! (the paint-tool gates, `world_sim/editing/paint.rs`), plus the paint
 //! preview riding it — `Main.TryGetAmmo`'s brush/roller arm
-//! (`Main.cs:45117-45136`) through `item::paint_tool_preview` (the
+//! (`Main.cs:46282-46309`) through `item::paint_tool_preview` (the
 //! `FindPaintOrCoating` pick at the (22,22)/(28,28) offsets, ×0.8 scale).
 //!
 //! Recorded deviations (ANALYSIS "Tile paint use paths (W4-g79)"):
@@ -83,7 +83,7 @@ pub(crate) fn interact_icon_kind(
     }
 }
 
-/// The `flag` gate (`Main.cs:45061`): `cursorItemIconEnabled && num != 0 &&
+/// The `flag` gate (`Main.cs:46225`): `cursorItemIconEnabled && num != 0 &&
 /// Main.MouseDisplayItem.IsAir`. `MouseDisplayItem` falls back to
 /// `Main.mouseItem` while `FakeCursorItem` is air (`Main.cs:2955-2965`) —
 /// the fake cursor is unported, so the mouse item is the whole read.
@@ -137,8 +137,8 @@ pub(crate) fn layer40_override_id(flag: bool, icon_id: i32, icon_cache: (u16, i3
 
 /// The main icon's centre (`Main.cs:45089-45092`): `(mouseX + num3, mouseY +
 /// num3) + GetDrawHitbox(num).Size() * cursorScale * 0.5`, where `num3 =
-/// 10 + cursorItemIconPush`. The caller applies the push to `mouse` first
-/// (`draw`'s `pushed`), so this helper only adds the constant 10.
+/// 10 + cursorItemIconPush`. The push is applied through
+/// [`icon_center_pushed`], so this helper only adds the constant 10.
 pub(crate) fn icon_center(
     mouse: [f32; 2],
     icon_w: f32,
@@ -440,7 +440,7 @@ mod tests {
         Player::spawn(&tr_core::world::World::new("t".into(), 64, 800))
     }
 
-    /// The gate (`Main.cs:45061`): all three conjuncts — the enable flag,
+    /// The gate (`Main.cs:46225`): all three conjuncts — the enable flag,
     /// a non-zero kind, an air mouse item.
     #[test]
     fn w4_g79_the_icon_gate_needs_flag_kind_and_an_air_cursor() {

@@ -761,11 +761,11 @@ fn draw_interaction(
     let b = (pulse.text * 255.0) as i32;
     let chat_color = [
         b as f32 / 255.0,
-        (b as f64 / 1.1) as i32 as f32 / 255.0, // `:102` тАФ `(int)(b/1.1)`
+        (b as f64 / 1.1) as i32 as f32 / 255.0, // `:102` — `(int)(b/1.1)`
         (b / 2) as f32 / 255.0,
         b as f32 / 255.0,
     ];
-    // `Color.Brown` = (165, 42, 42) тАФ the hovered shadow (`:121`).
+    // `Color.Brown` = (165, 42, 42) — the hovered shadow (`:121`).
     let shadow = if hovered {
         [165.0 / 255.0, 42.0 / 255.0, 42.0 / 255.0, 1.0]
     } else {
@@ -776,17 +776,17 @@ fn draw_interaction(
     let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
     let mut px = rect[0];
     if hovered {
-        // `:125` тАФ `(int)((1.2 тИТ 0.9) ┬╖ rectangle.Width ┬╖ 0.5)`.
+        // `:125` — `(int)((1.2 − 0.9) · rectangle.Width · 0.5)`.
         px -= ((1.2 - 0.9) * rect[2] * 0.5).floor();
     }
-    // `origin = (0, stringSize.Y ┬╖ 0.5)` (`:120`) where stringSize is
-    // measured at 0.9 (`:112`); XNA applies origin ├Ч draw scale, so the
-    // top-left y is centre-Y тИТ h(0.9)┬╖0.5┬╖(scale┬╖shrink).
+    // `origin = (0, stringSize.Y · 0.5)` (`:120`) where stringSize is
+    // measured at 0.9 (`:112`); XNA applies origin × draw scale, so the
+    // top-left y is centre-Y − h(0.9)·0.5·(scale·shrink).
     let lh = text::ui_font_height(lookups, 0.9).unwrap_or(8.0 * 0.9);
     let py = rect[1] + rect[3] * 0.5 - lh * 0.5 * scale * shrink;
     // `ChatManager.DrawColorCodedStringShadow` (`:132`): four passes at
-    // `ShadowDirections ┬╖ spread` тАФ ┬▒X/┬▒Y ├Ч 2 (`ChatManager.cs:200-205`,
-    // `:376-382`) тАФ in Brown hovered / Black idle (`:121`), then the
+    // `ShadowDirections · spread` — ±X/±Y × 2 (`ChatManager.cs:200-205`,
+    // `:376-382`) — in Brown hovered / Black idle (`:121`), then the
     // colour pass (`DrawColorCodedString`, `:133`).
     for [dx, dy] in [[2.0, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]] {
         text::draw_border_string(
@@ -830,16 +830,16 @@ pub(crate) fn ease_out_bounce(x: f64) -> f64 {
     1.0 - (1.0 - x).powi(2) * (x * (4.0 * std::f64::consts::PI)).sin().abs()
 }
 
-/// `Main.DrawNPCPortrait`'s hop lift (`Main.cs:40335-40359`): the frame
-/// counter's `num3 = num % 120`, `num4 = num / 120`; while `num4 == 0`
-/// (the first 120 drawn frames after a `DoNPCPortraitHop` reset) the
-/// portrait centre lifts by `(-56) * 0.25 * (1 − EaseOutBounce(
-/// clamp(num3, 0, 80) / 80))` px (`:40358` — `num2 = 56`, the negative
-/// y is UP). Past frame 119 the lift is 0 and stays 0 (the `num4 == 0`
-/// gate — the hop does NOT repeat every 120 frames). The C# `if (0 != 0)`
-/// wobble (`:40347-40354`) and `flag2 = false` sway (`:40360-40372`) are
-/// dead code — dropped. The portrait DRAW itself is deferred (no portrait
-/// system, S1-E-10b); this is the animation state the draw will consume.
+/// `Main.DrawNPCPortrait`'s hop lift (`Main.cs:41388-41431`): the frame
+/// counter's `num3 = num % 120`, `num4 = num / 120` (`:41411-41412`);
+/// while `num4 == 0` (`:41415`) the portrait centre lifts by `(-56) * 0.25
+/// * (1 − EaseOutBounce(clamp(num3, 0, 80) / 80))` px (`:41429-41430` —
+/// `num2 = 56` `:41406`, the negative y is UP). Past frame 119 the lift is
+/// 0 and stays 0 (the `num4 == 0` gate — the hop does NOT repeat every
+/// 120 frames). The C# `if (0 != 0)` wobble (`:41417-41424`) and
+/// `flag2 = false` sway (`:41432-41444`) are dead code — dropped. The
+/// portrait DRAW itself is deferred (no portrait system, S1-E-10b); this
+/// is the animation state the draw will consume.
 pub(crate) fn portrait_hop_lift(frame_counter: i32) -> f32 {
     let num3 = (frame_counter % 120) as f64;
     let num4 = frame_counter / 120;
@@ -850,9 +850,9 @@ pub(crate) fn portrait_hop_lift(frame_counter: i32) -> f32 {
     (-56.0f64 * 0.25 * (1.0 - ease_out_bounce(t))) as f32
 }
 
-/// `Main.DoNPCPortraitHop` (`Main.cs:40675-40678`): the counter resets to
+/// `Main.DoNPCPortraitHop` (`Main.cs:41755-41758`): the counter resets to
 /// 0 — the next drawn frame starts the hop. Called by the talk open
-/// (`Player.SetTalkNPC`, `Player.cs:4397-4402` — the `NPCPortraits` lookup
+/// (`Player.SetTalkNPC`, `Player.cs:4383-4391` — the `NPCPortraits` lookup
 /// gates it; every ported town kind has a portrait row, `NPCID.cs:5894+`)
 /// and the chat actions (`ReportHappiness.Interact` `NPCInteractions.cs:
 /// 310`, the nurse/tax/angler/guide/dryad/party-girl/tavernkeep texts).
@@ -861,17 +861,26 @@ pub(crate) fn do_npc_portrait_hop(app: &mut crate::app::App) {
 }
 
 /// The hover pick behind `Main.instance.currentNPCShowingChatBubble`
-/// (`Main.cs:43069`, set in `HoverOverNPCs` `:42990-43086`): the first
-/// live town-like NPC whose box the pointer is over AND whose box
-/// intersects the player's `TileReachCheckSettings.Simple` world region
-/// (`:43049`), while the player lives (`:43065`). The C# hit box is the
-/// NPC's frame rect (`:43003`); the port uses its `Npc::contains` box —
-/// a recorded stand-in. The stinky / projectile-651 / mouseInterface
-/// gates (`:43053-43064`) are deferred with the systems they read.
+/// (`Main.cs:44208`, set in `HoverOverNPCs` `:44124-44253`): walk the NPCs
+/// in slot order and skip inactive / shimmer-transparent ones (`:44131`, so
+/// a shimmered town NPC gets no bubble) and the `:44153` type filter
+/// (`world_hover::npc_hover_excluded`). The C# hover box is the feet-anchored
+/// frame rect (`:44138-44150`, `world_hover::npc_hover_rect_with_lookups`
+/// with its 87-92 / 677 / 695-696 overrides). The first hovered NPC that
+/// passes the filter ends the walk (`:44242`/`:44244-44248`) — critters,
+/// non-town NPCs and town NPCs outside the reach region (`:44186-44190`)
+/// stop the scan instead of letting a later NPC win. Its bubble shows only
+/// when it is town-like, its box intersects the player's
+/// `TileReachCheckSettings.Simple` world region (`:44127`) and the
+/// projectile-651 / stinky / mouseInterface gates (`:44192-44203`) are
+/// clear, while the player lives. Type 685 (`:44155-44180`) has no bubble
+/// branch and does not break the walk.
 pub(crate) fn bubble_npc(
     npcs: &[Npc],
     player: Option<&crate::player::Player>,
+    lookups: &Lookups,
     mouse_world: Vec2,
+    mouse_interface: bool,
 ) -> Option<usize> {
     let p = player?;
     if p.hp <= 0 {
@@ -880,30 +889,55 @@ pub(crate) fn bubble_npc(
     // The same ±5/±3-tile region the talk arm reads
     // (`world_sim::npcs::chat_world_region`, `TileReachCheckSettings.cs:76-89`).
     let (lx, ly, hx, hy) = crate::world_sim::npcs::chat_world_region(p);
-    npcs.iter().position(|n| {
-        n.hp > 0
+    // `Main.cs:44192-44203`: projectile 651 / stinky / mouseInterface clear the bubble.
+    let gates_clear = !p.luck_state.stinky
+        && p.owned_projectile_counts.get(651).copied().unwrap_or(0) == 0
+        && !mouse_interface;
+    for (i, n) in npcs.iter().enumerate() {
+        if n.hp <= 0 || n.shimmer_transparency > 0.0 {
+            continue; // `:44131` — `!active || CurrentlyShimmerTransparent()`
+        }
+        if super::world_hover::npc_hover_excluded(n) {
+            continue; // `:44153` — the buried-mimic / 694 / 690 / 488 filter
+        }
+        let owned = n.offset_clone(); // `:44137` — `position += netOffset`
+        let r = super::world_hover::npc_hover_rect_with_lookups(&owned, lookups);
+        let hovered = mouse_world.x >= r[0]
+            && mouse_world.x < r[0] + r[2]
+            && mouse_world.y >= r[1]
+            && mouse_world.y < r[1] + r[3];
+        if !hovered {
+            continue;
+        }
+        if n.kind.net_id() == 685 {
+            continue; // `:44155-44180`: no bubble branch and no break
+        }
+        let bubble = gates_clear
             && n.kind.is_town_npc_like()
-            && n.contains(mouse_world.x, mouse_world.y)
             && {
                 let (w, h) = n.size();
                 n.x < hx && n.x + w > lx && n.y < hy && n.y + h > ly
-            }
-    })
+            };
+        // `:44244-44248`: the first hovered NPC ends the walk either way.
+        return if bubble { Some(i) } else { None };
+    }
+    None
 }
 
-/// `Main.DrawNPCChatBubble` (`Main.cs:43135-43161`), drawn from
-/// `DrawInterface_1_1_DrawEmoteBubblesInWorld` (`:46460-46464`) under the
+/// `Main.DrawNPCChatBubble` (`Main.cs:44274-44300`), drawn from
+/// `DrawInterface_1_1_DrawEmoteBubblesInWorld` (`:47693-47703`) under the
 /// world→UI zoom transform — the same `(world − camera)·zoom + screen/2`
 /// the emote bubbles ride (`ui::emotes::draw`).
 ///
-/// `num = −(width/2 + 8)` (`:43137`, integer division), flipping to
+/// `num = −(width/2 + 8)` (`:44276`, integer division), flipping to
 /// `+(width/2 + 8)` with `SpriteEffects.FlipHorizontally` when
-/// `spriteDirection == −1` (`:43144-43148`); the y is
-/// `npc.y − Chat.Height()` (`:43138`), −18 more for the cat's ai[0]==5
-/// sit (`:43139-43142`, type 637 — no port kind yet, the check rides the
-/// net id). The gravity-flip arm (`:43149-43153`) is unreachable: the
+/// `spriteDirection == −1` (`:44283-44287`); the y is
+/// `npc.y − Chat.Height()` (`:44277`), −18 more for the cat's ai[0]==5
+/// sit (`:44278-44281`, type 637 — no port kind yet, the check rides the
+/// net id). The gravity-flip arm (`:44288-44292`) is unreachable: the
 /// port keeps `gravDir = 1` (player.rs). The tint is
-/// `Color(mouseTextColor ×4)` (`:43158`).
+/// `Color(mouseTextColor ×4)` (`:44297`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bubble(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -914,6 +948,7 @@ pub(crate) fn draw_bubble(
     screen: Vec2,
     mouse: Vec2,
     pulse: UiPulse,
+    mouse_interface: bool,
 ) {
     let Some(sheet) = lookups.ui_chat_bubble else {
         return;
@@ -924,24 +959,24 @@ pub(crate) fn draw_bubble(
         (mouse.x - screen.x * 0.5) / zoom + camera.x,
         (mouse.y - screen.y * 0.5) / zoom + camera.y,
     );
-    let Some(i) = bubble_npc(npcs, player, mouse_world) else {
+    let Some(i) = bubble_npc(npcs, player, lookups, mouse_world, mouse_interface) else {
         return;
     };
     let n = &npcs[i];
     let (w, _h) = n.size();
-    let half_w = (w as i32) / 2; // `:43137`'s integer `width / 2`
+    let half_w = (w as i32) / 2; // `:44276`'s integer `width / 2`
     let chat_w = sheet.width as f32;
     let chat_h = sheet.height as f32;
     let mut num = -(half_w + 8);
     let mut y_world = n.y - chat_h;
     if n.kind.net_id() == 637 && n.ai[0] == 5.0 {
-        y_world -= 18.0; // `:43139-43142`
+        y_world -= 18.0; // `:44278-44281`
     }
     let flip = n.sprite_dir == -1;
     if flip {
-        num = half_w + 8; // `:43147`
+        num = half_w + 8; // `:44286`
     }
-    // `:43154` — `(float)(TextureAssets.Chat.Width() / 2)`, integer division.
+    // `:44293` — `(float)(TextureAssets.Chat.Width() / 2)`, integer division.
     let x_world = n.x + half_w as f32 - (sheet.width / 2) as f32 - num as f32;
     let pos = [
         (x_world - camera.x) * zoom + screen.x * 0.5,
@@ -961,18 +996,19 @@ pub(crate) fn draw_bubble(
     r.push_ui_sprite(pos, [chat_w * zoom, chat_h * zoom], uv, [m; 4]);
 }
 
-/// `Main.DrawInterface_19_SignTileBubble` (`Main.cs:45739-45760`, the
-/// layer at `:44804-44808` — `InterfaceScaleType.Game`, the world zoom
+/// `Main.DrawInterface_19_SignTileBubble` (`Main.cs:46965-46988`, the
+/// layer at `:45970` — `InterfaceScaleType.Game`, the world zoom
 /// matrix): the placed-sign bubble while `Main.signBubble` holds.
-/// `num/num2` are the anchor minus `screenPosition` (`:45743-45744`) —
-/// the port's `(world − camera)·zoom + screen/2` transform, the same one
-/// the NPC bubble rides. The sign sits RIGHT of the player
-/// (`signX > position.X + width`, `:45750`) flips the sheet horizontally
-/// and shifts `−8 − Chat2.Width()` (`:45753`); otherwise `+8` (`:45757`).
+/// `num/num2` are the int-truncated anchor minus `screenPosition`
+/// (`:46969-46970`) scaled by the zoom matrix — the port's
+/// `(world − camera)·zoom + screen/2` transform, the same one the NPC
+/// bubble rides. The sign sits RIGHT of the player
+/// (`signX > position.X + width`, `:46976`) flips the sheet horizontally
+/// and shifts `−8 − Chat2.Width()` (`:46979`); otherwise `+8` (`:46983`).
 /// The draw is at `(num, num2 − 22)` in `Color(mouseTextColor ×4)`
-/// (`:45759`). The `gravDir == −1` mirror (`:45745-45748`) is
+/// (`:46985-46986`). The `gravDir == −1` mirror (`:46971-46974`) is
 /// unreachable: the port keeps `gravDir = 1` (player.rs — the same fold
-/// as [`draw_bubble`]'s `:43149-43153` arm). W4-f22.
+/// as [`draw_bubble`]'s `:44288-44292` arm). W4-f22.
 pub(crate) fn draw_sign_bubble(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -984,7 +1020,7 @@ pub(crate) fn draw_sign_bubble(
     pulse: UiPulse,
 ) {
     let Some((sx, sy)) = anchor else {
-        return; // `if (Main.signBubble)` (`:45741`)
+        return; // `if (Main.signBubble)` (`:46967`)
     };
     let Some(sheet) = lookups.ui_sign_bubble else {
         return;
@@ -992,13 +1028,17 @@ pub(crate) fn draw_sign_bubble(
     let Some(p) = player else {
         return;
     };
-    let mut num = (sx as f32 - camera.x) * zoom + screen.x * 0.5;
-    let num2 = (sy as f32 - camera.y) * zoom + screen.y * 0.5;
-    let flip = sx as f32 > p.x + p.width; // `:45750`
+    // `:46969-46970` — `(int)(signX - screenPosition.X)` truncates BEFORE the
+    // Game-scale zoom matrix multiplies the anchor.
+    let dx = (sx as f32 - camera.x) as i32 as f32;
+    let dy = (sy as f32 - camera.y) as i32 as f32;
+    let mut num = dx * zoom + screen.x * 0.5;
+    let num2 = dy * zoom + screen.y * 0.5;
+    let flip = sx as f32 > p.x + p.width; // `:46976`
     if flip {
-        num += (-8.0 - sheet.width as f32) * zoom; // `:45753`
+        num += (-8.0 - sheet.width as f32) * zoom; // `:46979`
     } else {
-        num += 8.0 * zoom; // `:45757`
+        num += 8.0 * zoom; // `:46983`
     }
     let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
     let mut uv = [
@@ -1012,7 +1052,7 @@ pub(crate) fn draw_sign_bubble(
     }
     let m = pulse.text;
     r.push_ui_sprite(
-        [num, num2 - 22.0 * zoom], // `:45759`
+        [num, num2 - 22.0 * zoom], // `:46985`
         [sheet.width as f32 * zoom, sheet.height as f32 * zoom],
         uv,
         [m; 4],

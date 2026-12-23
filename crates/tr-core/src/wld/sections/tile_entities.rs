@@ -5,16 +5,13 @@
 //! (`TileEntity.cs:173-175`): `byte type`, `i32 ID`, `i16 X`, `i16 Y`, then the
 //! kind's `WriteExtraData`. **The stored ids are discarded on load** and
 //! reassigned sequentially (`WorldFile.cs:3385`), which is why the record
-//! carries an `id` the loader throws away; the writer emits the live book's
-//! ids in ascending slot order. **Documented deviation:** the C# walks `ByID`
-//! dictionary-slot order (`foreach (KeyValuePair<int, TileEntity> item in
-//! TileEntity.ByID)`, `WorldFile.cs:3369-3372`), where `Remove` frees a slot
-//! and the next `Add` reuses it (`TileEntity.cs:82`, `:118-133`). Slot order
-//! equals ascending id order only for insertion-only histories; the port's
-//! `by_id` book is a dense `Vec` with no free list (`tile_entities.rs`'s
-//! `live_entities`), so a remove + re-place still writes ascending ids (see
-//! `from_world_emits_ascending_ids_not_dictionary_slot_order`; recorded in
-//! docs/ANALYSIS.md).
+//! carries an `id` the loader throws away; the writer emits the live book in
+//! the C# `ByID` dictionary-slot order (`foreach (KeyValuePair<int, TileEntity>
+//! item in TileEntity.ByID)`, `WorldFile.cs:3369-3372`), where `Remove` frees
+//! a slot and the next `Add` reuses it (`TileEntity.cs:82`, `:118-133`). The
+//! port's `TileEntities` mirrors that entry-slot free list in `live_entities`
+//! (`tile_entities.rs`), so a remove + re-place writes the reused slot in its
+//! freed position (see `from_world_emits_byid_dictionary_slot_order`).
 //!
 //! The payload shapes (`TEItemFrame.cs:47-53`, `TEHatRack.cs:59-83`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
@@ -557,9 +554,9 @@ fn store_slots<const N: usize>(slots: &[Option<WldTeItem>; N]) -> [Option<TeItem
     out
 }
 
-/// `SaveTileEntities:3369-3372`: the live books in ascending id order (see
-/// `TileEntities::live_entities` for the ordering note), each entity's
-/// payload mapped back to its wire form.
+/// `SaveTileEntities:3369-3372`: the live books in `ByID` dictionary-slot
+/// order (see `TileEntities::live_entities` for the ordering note), each
+/// entity's payload mapped back to its wire form.
 pub fn from_world(world: &World) -> Vec<WldTileEntity> {
     world
         .tile_entities
@@ -1227,16 +1224,14 @@ mod tests {
         assert_eq!(pos, bytes.len());
     }
 
-    /// Documented deviation: `SaveTileEntities:3369-3372` walks
-    /// `Dictionary<int, TileEntity> ByID` in slot order; a `Remove` frees a
-    /// slot and the next `Add` reuses it (`TileEntity.cs:82`, `:118-133`).
-    /// The port's `by_id` is a dense `Vec` indexed by id, so `live_entities`
-    /// (and hence `from_world`) emits ascending ids even after a remove +
-    /// re-place. This pins the order so the deviation stays explicit: the
-    /// live ids are 1 and 2, emitted [1, 2], where the C# would enumerate
-    /// [2, 1] (id 2 in the freed slot of id 0).
+    /// `SaveTileEntities:3369-3372` walks `Dictionary<int, TileEntity> ByID`
+    /// in slot order; a `Remove` frees a slot and the next `Add` reuses it
+    /// (`TileEntity.cs:82`, `:118-133`). Freeing id 0's slot and re-placing
+    /// puts id 2 in the freed slot of id 0, so the save enumerates [2, 1];
+    /// the port's `TileEntities` mirrors the dictionary slot/free list
+    /// (`tile_entities.rs::TileEntities::live_entities`).
     #[test]
-    fn from_world_emits_ascending_ids_not_dictionary_slot_order() {
+    fn from_world_emits_byid_dictionary_slot_order() {
         let mut world = frame_world();
         apply_loaded(
             &mut world,
@@ -1246,14 +1241,18 @@ mod tests {
             ],
         );
         // Free id 0's slot, then re-place at the same position: the next id
-        // is 2 (`AssignNewID`), the freed slot is not reused by the port.
+        // is 2 (`AssignNewID`) and it reuses the freed slot of id 0.
         assert!(world.tile_entities.remove_at(10, 10).is_some());
         let new_id = world
             .tile_entities
             .place_unchecked(TeKind::ItemFrame, 10, 10);
         assert_eq!(new_id, 2);
         let ids: Vec<i32> = from_world(&world).iter().map(|r| r.id).collect();
-        assert_eq!(ids, vec![1, 2], "ascending id order, not ByID slot order");
+        assert_eq!(
+            ids,
+            vec![2, 1],
+            "ByID dictionary slot order: id 2 reuses id 0's freed slot"
+        );
     }
 
     // --- DW-5.4: the parse-and-discard skip-reads -------------------------
@@ -1361,8 +1360,8 @@ mod tests {
     /// `gameVersion == 311`'s displaced ninth equip slot
     /// (`TEDisplayDoll.cs:230-235`: `flag = bitsByte3[1]; bitsByte3[1] = false;`
     /// and `:271-277`: the tail read of `_equip[8]`). The same bytes mean the
-    /// other thing on 326, where bit 1 is equip slot 8 read in the equip loop —
-    /// so this pins the version gate, not just the payload length.
+    /// other thing on 329 (as on 326), where bit 1 is equip slot 8 read in the
+    /// equip loop — so this pins the version gate, not just the payload length.
     #[test]
     fn test_DW_5_4_the_311_doll_reads_the_displaced_equip_slot() {
         let mut stream = Vec::new();
@@ -1408,17 +1407,17 @@ mod tests {
         assert_eq!(pos, doll_end);
         assert_eq!(stream[pos], 9, "lands on the marker");
 
-        // The control: on 326 bit 1 is equip slot 8 (the `256` arm of
-        // `num = (byte)bitsByte | (bitsByte3[1] ? 256 : 0)`), so the triples
-        // swap owners — same bytes, same length, other parse.
-        let (records, pos326) = read_at(&stream, VER);
+        // The control: on 329 (like 326) bit 1 is equip slot 8 (the `256` arm
+        // of `num = (byte)bitsByte | (bitsByte3[1] ? 256 : 0)`), so the
+        // triples swap owners — same bytes, same length, other parse.
+        let (records, pos329) = read_at(&stream, VER);
         let records = records.expect("reads");
         match &records[0].extra {
             WldTeExtra::DisplayDoll { equip, misc, .. } => {
                 assert_eq!(
                     equip[8].as_ref().map(|i| (i.kind, i.prefix, i.stack)),
                     Some((150, 0, 5)),
-                    "326 reads the first triple into the equip row"
+                    "329 reads the first triple into the equip row"
                 );
                 assert_eq!(
                     misc.as_ref().map(|i| (i.kind, i.prefix, i.stack)),
@@ -1427,7 +1426,7 @@ mod tests {
             }
             other => panic!("the doll's payload: {other:?}"),
         }
-        assert_eq!(pos326, doll_end);
+        assert_eq!(pos329, doll_end);
     }
 
     #[test]

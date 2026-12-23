@@ -37,8 +37,9 @@ pub struct ShimmerContext {
     pub downed_skeletron: bool,
     /// `NPC.downedGolemBoss`.
     pub downed_golem: bool,
-    /// `Main.GetMoonPhase()` — 0-7.
-    pub moon_phase: u8,
+    /// `Main.GetMoonPhase()` — 0-7 at runtime; the `.wld` stores the raw
+    /// `int` (`WorldFile.cs:2100`), so the snapshot carries the full value.
+    pub moon_phase: i32,
     /// `WorldGen.crimson` (`World.crimson`, the persisted world evil type —
     /// W4-g69's field, `.wld` flags + `.trwld` v18 tail). The decraft variant
     /// preference (`ShimmerTransforms.cs:22-29`) reads it; `false` is the

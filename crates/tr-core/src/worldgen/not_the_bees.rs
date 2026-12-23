@@ -62,7 +62,7 @@ use super::spider_gem_moss::spider_wall_remover;
 use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
 use crate::growth::{
-    grow_tree, place_flower_tile, spread_grass_bubble, try_growing_tree_by_type,
+    grow_tree, place_flower_tile, spread_grass_bubble_rng, try_growing_tree_by_type,
 };
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
@@ -933,10 +933,10 @@ fn finish_cell(
     // draw runs for EVERY cell — the C# evaluates the `if` condition first).
     if n > lava_line + rng.range(-2, 3) + 2 {
         if !remix {
-            spread_grass_bubble(world, m, n, TILE_MUD, 70, false);
+            spread_grass_bubble_rng(world, m, n, TILE_MUD, 70, false, &mut rng.0);
         }
     } else {
-        spread_grass_bubble(world, m, n, TILE_MUD, TILE_JUNGLE_GRASS, false);
+        spread_grass_bubble_rng(world, m, n, TILE_MUD, TILE_JUNGLE_GRASS, false, &mut rng.0);
     }
     // `:25535-25537` — the three band lines (the Next(5)/Next(-2,3) draws
     // run for EVERY cell — the C# computes them before the gate).

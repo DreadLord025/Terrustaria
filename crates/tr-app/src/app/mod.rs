@@ -5732,6 +5732,32 @@ impl App {
             .map_or(crate::bank::CHEST_CLOSED, |p| p.chest)
     }
 
+    /// Every active player's open world-chest index (c4652): the port's
+    /// occupied-chest set for the C# 255-player loops — the local player's
+    /// `open_container()` plus every remote peer's synced `PlayerNet.chest`
+    /// (`Chest.IsPlayerInChest` `Chest.cs:267-277`, `UsingChest` `:494-507`,
+    /// `GetCurrentlyOpenChests` `:279-290`, `UpdateChestFrames` `:3632-3648`).
+    /// The banks (`< 0`) are excluded like the C# `> -1` gate.
+    pub(crate) fn open_chest_indices(&self) -> Vec<i32> {
+        let mut open: Vec<i32> = Vec::with_capacity(1 + self.remote_players.len());
+        let local = self.open_container();
+        if local >= 0 {
+            open.push(local);
+        }
+        for (&id, peer) in self.remote_players.iter() {
+            if id == self.local_id {
+                continue;
+            }
+            if let Some(idx) = peer.chest {
+                let idx = idx as i32;
+                if idx >= 0 {
+                    open.push(idx);
+                }
+            }
+        }
+        open
+    }
+
     /// `Main.editChest` (`Main.cs:1747`) — the port's editor is exactly "the
     /// chest-rename keyboard session is open" (`IngameFancyUI.cs:124` sets
     /// it, the submit/cancel closures clear it).
@@ -7817,7 +7843,8 @@ impl App {
         // `.trwld` the v18 side section; both re-sparsify here.
         let seeded_claimable: Vec<(i32, u16)> = seeded_banner_claimable(&world, &sections);
         let world_chests = if sections.from_wld {
-            let mut loaded = crate::chest::from_wld(&sections.data.chests);
+            let mut loaded =
+                crate::chest::from_wld_with_rng(&sections.data.chests, rngs.global());
             // `LoadChests:2801-2804`: the pre-115 dresser pass runs after the
             // file's records are in the store (`FixDresserChests:3269`), and
             // only for a file old enough to predate the stored chest list.

@@ -2566,6 +2566,7 @@ pub fn town_shimmer_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
     lights: &mut crate::entity_lights::EntityLights,
+    audio: &mut crate::audio::Audio,
 ) -> bool {
     if npc.ai[0] != 25.0 || npc.hp <= 0 || !npc.kind.is_town_npc_like() {
         return false;
@@ -2671,8 +2672,8 @@ pub fn town_shimmer_step(
             ShimmerFx::TownNpc { x, y } => {
                 // `:53880-53883` — `BroadcastParticleSpawn(ShimmerTownNPC,
                 // PositionInWorld = Center)` → `Spawn_ShimmerTownNPC`
-                // (`ParticleOrchestrator.cs:2263-2315`).
-                crate::orch_dust_town::shimmer_town_npc(rng, dust, dust_ctx, world, Vec2::new(x, y));
+                // (`ParticleOrchestrator.cs:2263-2324`).
+                crate::orch_dust_town::shimmer_town_npc(rng, dust, dust_ctx, world, Vec2::new(x, y), Some(&mut *audio));
             }
             ShimmerFx::TownNpcSend { .. } => {
                 // `:56212-56216` → `Spawn_ShimmerTownNPCSend`

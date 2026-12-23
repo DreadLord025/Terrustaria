@@ -8,14 +8,14 @@
 //!
 //! THREE vanilla members, all with the IDENTICAL stat row:
 //! * CursedHammer 83 (`NPCID.cs` `CursedHammer = 83`, `SetDefaults`
-//!   `NPC.cs:9879-9891`: 40×40, dmg 80, def 18, 200 HP, kb 0.4,
+//!   `NPC.cs:9919-9931`: 40×40, dmg 80, def 18, 200 HP, kb 0.4,
 //!   NPCHit4/NPCDeath6, value 1000);
-//! * EnchantedSword 84 (`EnchantedSword = 84`, `NPC.cs:9892-9904`:
+//! * EnchantedSword 84 (`EnchantedSword = 84`, `NPC.cs:9932-9944`:
 //!   the same row);
-//! * CrimsonAxe 179 (`CrimsonAxe = 179`, `NPC.cs:11266-11278`: the
+//! * CrimsonAxe 179 (`CrimsonAxe = 179`, `NPC.cs:11306-11318`: the
 //!   same row).
 //! None writes `noGravity`/`noTileCollide` in `SetDefaults` — the ARM
-//! owns both flags (`:25237-25238`, true every tick). WIRED: the three
+//! owns both flags (`:25405-25406`, true every tick). WIRED: the three
 //! `NpcKind` members exist (`npc.rs`, the data wave), the style table
 //! maps them to aiStyle 23 (`(NpcKind::CursedHammer, 23)` /
 //! `(NpcKind::EnchantedSword, 23)`), and `Npc::axis_style23`

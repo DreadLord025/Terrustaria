@@ -135,12 +135,14 @@ pub struct DustPhysicsEnv<'a> {
     pub player_vy: f32,
     /// `Main.player[Main.myPlayer].wet` (27/45 `:1754`).
     pub player_wet: bool,
-    /// `Main.player[num78].Center` for the 235 fadeIn homing (`:2166`). The
-    /// port has ONE player: index 0 reads this; any other index reads the
-    /// default-constructed `Player.Center` `(10, 21)` (width 20 / height 42 at
-    /// the origin, `Player.cs` ctor) — single-player never spawns a 235 with
-    /// another player's `fadeIn` encoding (the spawn sites use `myPlayer+1`).
-    pub player_center: Vec2,
+    /// `Main.player[i].Center` for the 235 fadeIn homing (`Dust.cs:2166`),
+    /// indexed by the C# slot `num108 = (int)fadeIn - 1`: the 235 spawn sites
+    /// (NPC.cs:92221-92238 soul drain) write `fadeIn = i + 1` for ANY active
+    /// player `i`, so `num108` is the drained player's own slot. An index past
+    /// the slice reads the default-constructed `Player.Center` `(10, 21)`
+    /// (width 20 / height 42 at the origin, `Player.cs` ctor) — the value an
+    /// inactive C# slot carries.
+    pub player_centers: &'a [Vec2],
     /// `Collision.SolidCollision(position, width, height)` (`Collision.cs`).
     pub solid_collision: &'a dyn Fn(Vec2, f32, f32) -> bool,
     /// `Collision.WetCollision(position, width, height)` (`Collision.cs:1572`).
@@ -729,9 +731,10 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.scale += 0.02;
         d.light_scale_sample = d.scale; // `:1653-1663` — AddLight reads the post-grow scale
     } else if ty == 267 {
-        // `:1590-1621` — the spin, the Player customData follower (`:1600-1604`)
-        // dropped, the damp/grow, the `noLight = false` lift (`:1613-1616`),
-        // AddLight (`:1619`, S1-E-5).
+        // `:1665-1696` — the spin, the Player customData follower (`:1675-1679`;
+        // applied in the tick hook, `minecart.rs`, from `Dust::custom_player`),
+        // the damp/grow, the `noLight = false` lift (`:1688-1691`), AddLight
+        // (`:1694`, S1-E-5).
         if d.velocity.x < 0.0 {
             d.rotation -= 1.0;
         } else {
@@ -1030,16 +1033,17 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // `:2083-2129` — the fadeIn ramp.
     if d.fade_in > 0.0 && d.fade_in < 100.0 {
         if ty == 235 {
-            // `:2085-2101` — the homing ramp.
+            // `:2160-2177` — the homing ramp.
             d.scale += 0.007;
             let num78 = d.fade_in as i32 - 1;
             if (0..=255).contains(&num78) {
-                let center = if num78 == 0 {
-                    env.player_center
-                } else {
-                    // The default-constructed Player.Center (module docs).
-                    Vec2::new(10.0, 21.0)
-                };
+                // `Dust.cs:2166` — `Main.player[num108].Center`: the slot's
+                // Center, default `(10, 21)` when the slot is absent.
+                let center = env
+                    .player_centers
+                    .get(num78 as usize)
+                    .copied()
+                    .unwrap_or(Vec2::new(10.0, 21.0));
                 let mut vector6 = d.position - center;
                 let num79 = 100.0 - vector6.length();
                 if num79 > 0.0 {
@@ -1255,7 +1259,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1308,7 +1312,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1453,7 +1457,7 @@ mod tests {
                 player_vx: 0.0,
                 player_vy: 0.0,
                 player_wet: false,
-                player_center: Vec2::new(10.0, 21.0),
+                player_centers: &[],
                 solid_collision: solid,
                 wet_collision: wet,
                 light_color: light,
@@ -1842,7 +1846,7 @@ mod tests {
             player_vx: 2.0,
             player_vy: 4.0,
             player_wet: true,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1862,7 +1866,7 @@ mod tests {
             player_vx: 2.0,
             player_vy: 4.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1913,7 +1917,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 5.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1967,7 +1971,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2091,7 +2095,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2118,7 +2122,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &dry,
             light_color: &light,
@@ -2138,7 +2142,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2249,7 +2253,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(30.0, 21.0),
+            player_centers: &[Vec2::new(30.0, 21.0)],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2265,9 +2269,14 @@ mod tests {
         // velocity = (0*4 + (-0.66))/5 = -0.132.
         assert!((d.velocity.x - (-0.132)).abs() < 1e-5);
         assert_eq!(d.fade_in, 1.0, "scale (0.967) < fadeIn (1) — NOT zeroed");
-        // num78 != 0 (fadeIn 3 → 2) reads the default Player.Center (10, 21):
-        // vector6 = (100, 0) → num79 = 0 → the -0.012 velocity — a DIFFERENT
-        // result, which is what makes the num78 == 0 read above observable.
+        // A non-zero slot: fadeIn = 3 → num108 = 2 reads
+        // `Main.player[2].Center` (`Dust.cs:2166`) — (50, 21) here — not a
+        // hard-coded default center.
+        let centers = [
+            Vec2::new(30.0, 21.0),
+            Vec2::new(10.0, 21.0),
+            Vec2::new(50.0, 21.0),
+        ];
         let mut d = dust(235, 1.0);
         d.fade_in = 3.0;
         d.position = Vec2::new(110.0, 21.0);
@@ -2278,7 +2287,35 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(30.0, 21.0),
+            player_centers: &centers,
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &light,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
+        type_chain(&mut d, &mut rng, &mut e);
+        // vector6 = (60, 0) → num79 = 40 → scale 0.997 - 0.06 = 0.937;
+        // vector6 *= -(1 - 0.937) * 20 = -1.26; velocity = -1.26 / 5 = -0.252.
+        assert!(
+            (d.velocity.x - (-0.252)).abs() < 1e-5,
+            "slot 2 homes on Main.player[2].Center"
+        );
+        assert_eq!(d.fade_in, 3.0);
+        // An absent slot (fadeIn 5 → num108 = 4) falls back to the default
+        // Player.Center (10, 21): vector6 = (100, 0) → num79 = 0 → -0.012.
+        let mut d = dust(235, 1.0);
+        d.fade_in = 5.0;
+        d.position = Vec2::new(110.0, 21.0);
+        d.velocity = Vec2::new(0.0, 0.0);
+        let mut e = DustPhysicsEnv {
+            world: &w,
+            show_sandstorm_visuals: true,
+            player_vx: 0.0,
+            player_vy: 0.0,
+            player_wet: false,
+            player_centers: &centers,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2289,9 +2326,9 @@ mod tests {
         type_chain(&mut d, &mut rng, &mut e);
         assert!(
             (d.velocity.x - (-0.012)).abs() < 1e-5,
-            "the non-zero num78 fallback center (10, 21)"
+            "an absent slot falls back to (10, 21)"
         );
-        assert_eq!(d.fade_in, 3.0);
+        assert_eq!(d.fade_in, 5.0);
     }
 
     // ---- the SECOND chain (matched → tail suppressed) ----
@@ -2379,7 +2416,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2420,7 +2457,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &dark,
@@ -2441,7 +2478,7 @@ mod tests {
             player_vx: 0.0,
             player_vy: 0.0,
             player_wet: false,
-            player_center: Vec2::new(10.0, 21.0),
+            player_centers: &[],
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &bright,
@@ -2721,7 +2758,7 @@ mod tests {
                 player_vx: 0.0,
                 player_vy: 0.0,
                 player_wet: false,
-                player_center: Vec2::new(10.0, 21.0),
+                player_centers: &[],
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,

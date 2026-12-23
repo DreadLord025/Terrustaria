@@ -370,6 +370,22 @@ pub struct Gore {
     /// of fixed steps per drawn frame (a18-gl1-8; `position - velocity` was
     /// exact only at exactly one step and with an unmodified velocity).
     pub emit_position: Vec2,
+    /// True once this slot has been through at least one `Gore.Update`
+    /// (`update_slot`) since its spawn; cleared by `new_gore`. The draw-time
+    /// light feed replays only slots whose `Update` actually ran (c5551): a
+    /// gore spawned after `UpdateWorld_Gores` — the 1225 sparks in the
+    /// projectile phase, the 16/17 lights in the item phase — emits nothing
+    /// on its spawn tick, matching the C# where the light block lives inside
+    /// `Gore.Update` (`Gore.cs:1059-1082`, `:244-262`).
+    pub updated: bool,
+    /// The `IsDrip` 716/1383 light row of this tick's `Update`, snapshotted in
+    /// `update_slot` AFTER the drip animation and BEFORE the collision pass
+    /// (`Gore.cs:931-1013` runs before `:1015-1049` can bump `frame` to 10),
+    /// or `None` when the slot's last `Update` did not reach the block. The
+    /// feed emits from this snapshot even when the animation just flipped
+    /// `active` false (`:405`/`:468`/`:531`, no return — c5553/c5554), then
+    /// clears it once the slot is dead.
+    pub drip_light_row: Option<u8>,
 }
 
 /// `new Gore()` — the C# field initialisers, NOT the zero value
@@ -394,6 +410,8 @@ impl Default for Gore {
             frame: SpriteFrame::new(1, 1),
             texture_size: None,
             emit_position: Vec2::ZERO,
+            updated: false,
+            drip_light_row: None,
         }
     }
 }
@@ -657,6 +675,9 @@ impl GorePool {
             // (`Gore.cs:257-261`/`:1126`); `update_slot` re-captures it at the
             // head of every tick (a18-gl1-8).
             gore.emit_position = position;
+            // c5551/c5553: a freshly spawned slot has not run `Update` yet.
+            gore.updated = false;
+            gore.drip_light_row = None;
             gore.velocity = velocity;
             gore.velocity.y -= rng.next_range(10, 31) as f32 * 0.1;
             gore.velocity.x += rng.next_range(-20, 21) as f32 * 0.1;
@@ -990,6 +1011,11 @@ impl GorePool {
         // (`:257-261` spark, `:1126` drip) — captured before anything this
         // tick can move the slot.
         self.slots[num].emit_position = self.slots[num].position;
+        // c5551: this slot's `Update` is running; the draw-time light feed
+        // only replays slots that have been updated at least once.
+        self.slots[num].updated = true;
+        // c5553/c5554: the IsDrip 716/1383 light snapshot is per tick.
+        self.slots[num].drip_light_row = None;
         // W4-g68: re-read the texture size each tick — callers may re-type a
         // slot through `slot_mut` (the drip rows' paint swaps etc.), and the
         // C#'s `Width`/`Height` getters re-evaluate `TextureAssets.Gore[type]`
@@ -1232,6 +1258,15 @@ impl GorePool {
                 && (gore_type as usize) < crate::gore_id::GORE_COUNT
                 && crate::gore_id::is_drip(gore_type as usize)
             {
+                // c5553/c5554: `Gore.cs:931-1013` — the `IsDrip` 716/1383
+                // light arm runs after the drip animation (seeing the just
+                // advanced `frame`, e.g. the frame-7 death tick's `* 0.5`)
+                // and BEFORE the collision pass below can bump `frame` to 10.
+                // Snapshot that row for the draw-time feed, which also replays
+                // it when the animation just set `active = false`.
+                if gore_type == 716 || gore_type == 1383 {
+                    self.slots[num].drip_light_row = Some(self.slots[num].frame.current_row);
+                }
                 // `Gore.cs:1015-1049`: the drip's collision pass.
                 self.update_drip_collision(rng, world, collision, num, sound);
             } else if self.slots[num].sticky {

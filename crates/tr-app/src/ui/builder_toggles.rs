@@ -1,15 +1,16 @@
 //! The builder-accessory toggle column (S1-W4-g81 residuals) —
-//! `Main.DrawBuilderAccToggles` (`Main.cs:47353-47590`), called by
-//! `DrawInterface_31_BuilderAccToggles` (`:45477-45480`) at `(10, 77)`.
+//! `Main.DrawBuilderAccToggles` (`Main.cs:48665-48916`), called by
+//! `DrawInterface_31_BuilderAccToggles` (`:46702-46705`, call at `:46030`)
+//! at `(10, 77)`.
 //! The wire-channel rows (4/5/6/7 red/blue/green/yellow + 9 actuator)
 //! cycle `builderAccStatus` 0→1→2→0 (Bright/Normal/Faded — the 3=Hidden
-//! arm is unreachable through the click, `:47551-47555`); row 8 toggles
+//! arm is unreachable through the click, `:48875-48884`); row 8 toggles
 //! the lens' wire-mode force; rows 0/1/2/3 the ruler-line/grid,
 //! auto-actuator and auto-paint on/off pairs.
 //!
-//! The block-replacer (`DrawBlockReplacementIcon`, `:42518-42556`) and
-//! torch-swap (`DrawTorchBiomeSwapIcon`, `:42558-42596`) side icons ride
-//! the same column tail (`:47575-47587`). Their sprite quads are drawn once,
+//! The block-replacer (`DrawBlockReplacementIcon`, `:43651-43689`) and
+//! torch-swap (`DrawTorchBiomeSwapIcon`, `:43691-43729`) side icons ride
+//! the same column tail (`:48901-48913`). Their sprite quads are drawn once,
 //! by `chrome::draw_block_replace_icon` / `chrome::draw_torch_biome_icon`
 //! in the `draw_hud` pass (`ui/mod.rs`); this module keeps only the C# hover
 //! arm (the tooltip + `mouseInterface` return) so the icon is not drawn twice
@@ -42,12 +43,12 @@ pub struct ToggleInputs {
     /// `Main.mouseLeft && Main.mouseLeftRelease` — the press-after-release
     /// conjunction (the buff-bar gate's form).
     pub left_press: bool,
-    /// `Main.playerInventory` (`:47355`).
+    /// `Main.playerInventory` (`:48667`).
     pub inventory_open: bool,
     pub pulse: UiPulse,
 }
 
-/// `Main.GetBuilderAccsCountToShow` (`Main.cs:47592-47597`):
+/// `Main.GetBuilderAccsCountToShow` (`Main.cs:48918-48923`):
 /// `blockReplaceIcons = 1` always, `torchGodIcons = unlockedBiomeTorches`,
 /// `totalDrawnIcons = InfoAccMechShowWires*6 + rulerLine + rulerGrid +
 /// autoActuator + autoPaint + blockReplaceIcons + torchGodIcons`. The total
@@ -67,7 +68,7 @@ pub fn counts_to_show(p: &Player) -> (i32, i32, i32) {
     (block_replace, torch_god, total)
 }
 
-/// The row's `builderAccStatus` index (`Main.cs:47374-47383`): i0→8,
+/// The row's `builderAccStatus` index (`Main.cs:48686-48695`): i0→8,
 /// i1→9, else i-2 (i2→0 ruler-line, i3→1 ruler-grid, i4→2 auto-actuator,
 /// i5→3 auto-paint, i6→4 red, i7→5 blue, i8→6 green, i9→7 yellow).
 pub fn row_status_index(i: usize) -> usize {
@@ -78,7 +79,7 @@ pub fn row_status_index(i: usize) -> usize {
     }
 }
 
-/// Whether the row draws at all (`Main.cs:47397-47505`'s `continue`
+/// Whether the row draws at all (`Main.cs:48707-48818`'s `continue`
 /// gates): row 8 + the wire rows need `InfoAccMechShowWires`, rows 0/1/2/3
 /// need their accessory grant.
 pub fn row_visible(p: &Player, num3: usize) -> bool {
@@ -92,7 +93,7 @@ pub fn row_visible(p: &Player, num3: usize) -> bool {
     }
 }
 
-/// The row's tint (`Main.cs:47403`/`:47507`): the on/off rows are White
+/// The row's tint (`Main.cs:48715`/`:48819-48833`): the on/off rows are White
 /// vs (127,127,127); the wire rows add the Faded `MultiplyRGBA(0.66)` and
 /// the unreachable Hidden `MultiplyRGBA(0.33)` arms. XNA's MultiplyRGBA
 /// is `(byte)(a * b / 255)` per channel.
@@ -125,7 +126,7 @@ fn multiply_rgba(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     ]
 }
 
-/// The hover text's channel name (`Main.cs:47512-47528`).
+/// The hover text's channel name (`Main.cs:48838-48855`).
 fn channel_name(num3: usize) -> &'static str {
     match num3 {
         4 => "Game.RedWires",
@@ -136,7 +137,7 @@ fn channel_name(num3: usize) -> &'static str {
     }
 }
 
-/// The hover text's mode name (`Main.cs:47531-47544`).
+/// The hover text's mode name (`Main.cs:48857-48871`).
 fn mode_name(status: i32) -> &'static str {
     match status {
         0 => "GameUI.Bright",

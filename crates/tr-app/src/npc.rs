@@ -4015,6 +4015,9 @@ pub enum NpcSoundCue {
     /// `PlayTrackedSound(DD2_BetsyScream, Center)` — the dash's `ai[1] == 1`
     /// entry tick (`NPC.cs:62136`).
     BetsyDashScream,
+    /// Audit 4 p00263 c8221-c8227 — `PlayTrackedSound(DD2_BetsySummon,
+    /// point)` at the phase-6 wyvern (560) spawns (`NPC.cs:62955`/`:62974`).
+    BetsySummon,
     /// `PlayTrackedSound(DD2_OgreAttack, Center)` — the club swing's
     /// `ai[0] == 40` tick (`NPC.cs:63082`, the `ai[1] == 0` sub-state).
     OgreAttack,
@@ -4559,6 +4562,15 @@ pub struct Npc {
     /// feeding `Style117Env::nautilus_count` (`NPC.cs:48055`'s `>= 3`
     /// CallForHelp cap). Zero outside the sim.
     pub blood_squid_count: i32,
+    /// Audit 4 p00263 c8221-c8227 — the sim pre-pass's live
+    /// `NPC.CountNPCS(560)` (the tier-3 Etherian Wyvern) feeding the
+    /// Betsy 551 phase-6 summon gate (`NPC.cs:62942`'s `> 4` cap). Zero
+    /// outside the sim.
+    pub betsy_wyvern_count: i32,
+    /// Audit 4 p00263 c8221-c8227 — the sim pre-pass's live 549
+    /// DD2LanePortal centres in slot order (`NPC.cs:62958-62966`), the
+    /// Betsy 551 phase-6 portal triple-spawn pool.
+    pub betsy_portals: Vec<(f32, f32)>,
     /// Audit 4 p00253 c8054-c8059 — the sim pre-pass's live
     /// `NPC.CountNPCS(472)` (ShadowFlameApparition) feeding the Goblin
     /// Summoner 471 ground-phase cap (`NPC.cs:57329`/`:57339`'s `num39 = 10`
@@ -5375,6 +5387,10 @@ pub struct Npc {
     /// portal pair's colour index — the Entry effect reads the OLD value,
     /// the post-move write arms the Exit effect's.
     pub last_portal_color_index: i32,
+    /// `NPC.altTexture` (`NPC.cs:91478-91492`): the town alt-texture state
+    /// (0 none, 1 party hat, 2 Zoologist lycanthrope) driven by the
+    /// `world_sim/npcs.rs` pre-AI `UpdateAltTexture` port.
+    pub alt_texture: i32,
     /// `NPC.closeDoor`/`doorX`/`doorY` (`NPC.cs:6511-6513`) — the town
     /// arm's door latch (W4-b3 wiring): the aiStyle-7 adapter hands these
     /// to `npc_ai_town::town_npc_ai` as its `TownDoorLatch` and copies
@@ -7523,18 +7539,18 @@ impl Npc {
     /// vanilla bat spawn picks the open tiles below the rock layer — the
     /// `SpawnAnNPC` cave arm, `NPC.cs:5233`).
     /// Spawns a hover in the open air of its layer (`NPC.NewNPC`).
-    pub fn spawn_hover(world: &World, x_tile: i32, y_tile: i32, kind: NpcKind) -> Option<Self> {
+    pub fn spawn_hover(_world: &World, x_tile: i32, y_tile: i32, kind: NpcKind) -> Option<Self> {
         let (w, h) = kind.size();
         let x = x_tile as f32 * TILE_PX + 8.0 - w * 0.5;
         // `NPC.NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:80770`): the
         // spawn row is the tile the body hangs OVER, so the top is `Y - h`.
         // (The dungeon band's `spawnTileY` is the SOLID ground row,
         // `NPC.cs:998-999`, and the old top-anchored read put the body
-        // inside the floor, so 289/72/34 never spawned.)
+        // inside the floor, so 289/72/34 never spawned.) `NewNPC` runs no
+        // collision test (defaults + `Bottom` only), so no `collides_rect`
+        // refusal: the spawn scan's 2x3 spawnSpace is the only tile
+        // guarantee (`NPC.cs:5415`), same as `spawn_caster`.
         let y = y_tile as f32 * TILE_PX - h;
-        if collides_rect(world, x, y, w, h) {
-            return None;
-        }
         Some(Self::new(kind, x, y, 1, 0.0))
     }
 
@@ -7888,6 +7904,8 @@ impl Npc {
             wof_leech_count: 0,
             brood_count: 0,
             blood_squid_count: 0,
+            betsy_wyvern_count: 0,
+            betsy_portals: Vec::new(),
             apparition_count: 0,
             martian_turret_count: 0,
             martian_engineer_count: 0,
@@ -8318,6 +8336,7 @@ impl Npc {
             teleport_time: 0.0,
             teleport_style_id: 0,
             last_portal_color_index: 0,
+            alt_texture: 0,
             town_door_close: false,
             town_door_x: 0,
             town_door_y: 0,
@@ -9899,7 +9918,7 @@ impl Npc {
             // `UpdateNPC` runs (`NPC.cs:91733-91737`) — the module
             // writes velocity only.
             43 => {
-                let out = crate::npc_ai_style43::queen_bee_ai(
+                let out = crate::npc_ai_style43::queen_bee_ai_with_ticker(
                     self,
                     world,
                     player,
@@ -9907,6 +9926,8 @@ impl Npc {
                     // `Main.expertMode` = the WORLD difficulty
                     // (`World::game_mode` 1/2), not the player buff mirror.
                     npc_expert_mode(world),
+                    // `Main.EverLastingTicker` for the `TargetClosest` stamp.
+                    ticker,
                     rng,
                 );
                 if let Some(bee) = out.bee {
@@ -16300,6 +16321,19 @@ impl Npc {
         self.frame_counter = 0.0;
         self.collide_x = false;
         self.collide_y = false;
+        // `NPC.cs:8546`/`8516`/`8526`/`8539`/`8552`/`8566`/`8574` — the rest
+        // of the SetDefaults head: the one-tick hit latch, the DoT accumulator,
+        // the stored debuff latches (`soulDrain`/`confused`), `wetCount`, the
+        // tint and `GivenName` must not leak from the old kind into the new
+        // one. (The per-tick buff flags are re-derived from `buffType` in
+        // `UpdateNPC_BuffSetFlags`, which SetDefaults does not clear.)
+        self.just_hit = false;
+        self.buffs.life_regen_count = 0;
+        self.soul_drain = false;
+        self.confused = false;
+        self.wet_count = 0;
+        self.color = [0; 4];
+        self.given_name.clear();
         // W4-c8 — the SetDefaults head rows the kind swap must refresh
         // (`NPC.cs:8508`/`:8519-8520`/`:8523` + the catchable arm
         // `:17851-17855`): the 374→375 dig flips friendly true→false (375
@@ -20079,7 +20113,7 @@ impl Npc {
             // The Dark Mage: aiStyle 109's cast machine.
             NpcKind::DD2DarkMage => self.update_dark_mage(world, player, rng, dust, dust_ctx),
             // Betsy: aiStyle 110's phase machine.
-            NpcKind::DD2Betsy => self.update_betsy(world, player, rng),
+            NpcKind::DD2Betsy => self.update_betsy_fx(world, player, rng, dust, dust_ctx, gore),
             // The WitherBeast: aiStyle 107's aura/self-heal machine.
             NpcKind::DD2WitherBeast => self.update_wither_beast(world, player, rng),
             // The Old One's Army's tier-2/3 families (M4-EVENT-19): the
@@ -32959,11 +32993,16 @@ impl Npc {
                         y: cy,
                     });
                 }
-                // `NPCUtils.TargetClosestOldOnesInvasion` -> `FaceTarget`
-                // (`NPC.cs:78599-78603`): the facing comes from the target
-                // rect alone — `confused` is NOT consulted for 552-557
-                // (audit 4 c8164; buff 31 only zeroes the bomber's `ai[0]`).
-                self.facing = if dx >= 0.0 { 1 } else { -1 };
+                // `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`):
+                // only a player within 200 px is picked, then `FaceTarget`
+                // (`NPC.cs:78599-78603`) — which ignores `confused` (audit 4
+                // c8164; buff 31 only zeroes the bomber's `ai[0]`).
+                if target_valid && dist <= 200.0 {
+                    self.target = 0;
+                    self.target_rect =
+                        (player.x as i32, player.y as i32, player.width, player.height);
+                    self.facing = if dx >= 0.0 { 1 } else { -1 };
+                }
             } else if !flag22 {
                 if self.vx == 0.0 {
                     if self.vy == 0.0 {
@@ -33220,7 +33259,6 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        let dx = pcx - cx;
         // The per-tier walk row (`NPC.cs:64296-64343`): num23 speed
         // 0.88/0.88/1.12, num16 jitter amplitude 0.6/0.6/0.4, num11 dmg
         // normal/expert 20/15, 30/25, 40/35.
@@ -34247,6 +34285,31 @@ impl Npc {
     /// before the body roll (`:62987-62999`), then the noGravity /
     /// noTileCollide raw integration (`:91733-91737`).
     fn update_betsy(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // Audit 4 p00263 c8223/c8226 — the pool-less direct callers (the
+        // tests): the phase-6 dust/gore draws still roll the caller's
+        // stream, the spawned particles land in throwaway pools (the
+        // aiStyle-4 spin hand-off convention).
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = permissive_dust_ctx(world);
+        let mut gore = tr_core::gore::GorePool::new();
+        self.update_betsy_fx(world, player, rng, &mut dust, &dust_ctx, Some(&mut gore));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_betsy_fx(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let mut scratch_gore = None;
+        let gore: &mut tr_core::gore::GorePool = match gore {
+            Some(g) => g,
+            None => scratch_gore.insert(tr_core::gore::GorePool::new()),
+        };
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         // Audit 4 c8200/c8207 — `NPCUtils.TargetClosestBetsy(this,
@@ -35000,7 +35063,7 @@ impl Npc {
     fn update_stardust_cell(
         &mut self,
         world: &World,
-        _player: &Player,
+        player: &Player,
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
@@ -35018,13 +35081,15 @@ impl Npc {
         // `:39393`'s ramp: `scale = 1 + 0.3 * clamp(ai[0]/300, 0, 1)`.
         self.scale = 1.0 + 0.3 * (self.ai[0] / 300.0).clamp(0.0, 1.0);
         if self.ai[0] >= 300.0 {
-            // `:39394-39401`'s `Transform(405)` — the port swaps the kind in
-            // place (the vanilla's `SetDefaultsFromNetId` keeps `life`).
-            self.kind = NpcKind::StardustCellBig;
-            self.scale = 1.0;
-            self.ai = [0.0; 4];
-            self.frame = 0;
-            self.frame_counter = 0.0;
+            // `:39820-39826` → `NPC.Transform(405)` with the default
+            // `withReposition = true` (`NPC.cs:82064-82125`): the bottom edge
+            // is held across the 22x22 → 44x44 swap (`position.Y += 22`,
+            // `SetDefaults(405)`, `position.Y -= 44` — net -22), the
+            // SetDefaults resets (rotation/alpha/netUpdate/localAI/target/
+            // collide flags/frame/scale/lifeMax), the `TargetClosest` re-pick
+            // and the integer life share run through the existing full
+            // helper (audit 4 c8237-c8241).
+            self.transform_to_kind(world, player, NpcKind::StardustCellBig);
             // W4-c10 final — `Transform`'s visuals half (`TransformVisuals`,
             // `NPC.cs:81136` → `:80991-81007`): the 406→405 growth ring on
             // the UpdateNPCs stream over the LIVE dust pool — the real
@@ -35125,27 +35190,173 @@ impl Npc {
         self.integrate_stardust_cell_move(world);
     }
 
-    /// The aiStyle-95 `UpdateCollision` tail: the `:90473-90476` X deadband
-    /// then a gravity-free tile move (`integrate_flyer_collision`).
+    /// The 405/406 `UpdateCollision` tail (`NPC.cs:93805-93863`) through
+    /// `ApplyTileCollision`'s `Collision_MoveStardustCell`
+    /// (`NPC.cs:93903-93905`, `:94042-94056`): the tile clip leaves the
+    /// sub-pixel residual on a blocked axis, so a changed NON-ZERO component
+    /// rebounds as `-oldVelocity * 0.8` (the old generic flyer stand-in
+    /// zeroed it instead — audit 4 c8243-c8245). The head (the `:91712-91715`
+    /// X deadband, `Collision_WalkDownSlopes` `:93807`), the wet/shimmer/honey
+    /// reprobe and the `Collision_MoveWhileDry`/`MoveWhileWet` latch follow
+    /// the shared `integrate_grounded_collision` shape; the trailing
+    /// `Collision_MoveSlopesAndStairFall` (`:93855-93862`) runs with
+    /// `fall = true` (the 405/406 `Collision_DecideFallThroughPlatforms`
+    /// row, `:94295-94298`).
     fn integrate_stardust_cell_move(&mut self, world: &World) {
+        // `:91712-91715` — the ±0.005 X deadband before the move.
         if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
             self.vx = 0.0;
         }
-        self.integrate_flyer_collision(world);
+        let (w, h) = self.size();
+        // `:93807` — `Collision_WalkDownSlopes` (`Collision.cs:1686-1789`).
+        let gravity = self.depth_gravity(world);
+        let slope_v = crate::collision::walk_down_slope(
+            world,
+            [self.x, self.y],
+            [self.vx, self.vy],
+            w,
+            h,
+            gravity,
+        );
+        self.vx = slope_v[0];
+        self.vy = slope_v[1];
+        // `:93820-93823` — fall = true for 405/406 (`:94295-94298`), the
+        // oldVelocity latch and the collide-flag reset.
+        let fall = crate::npc_ai::decide_fall_through_platforms(self);
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        // `Collision_MoveStardustCell` (`:94044-94055`):
+        // `velocity = Collision.TileCollision(cPosition, velocity, w, h,
+        // fall, fall)` then the `-oldVelocity * 0.8` rebound on each changed
+        // non-zero axis.
+        let tc = crate::collision::tile_collision(
+            world,
+            [self.x, self.y],
+            [self.vx, self.vy],
+            w,
+            h,
+            fall,
+            fall,
+        );
+        let mut nvx = tc.vel[0];
+        let mut nvy = tc.vel[1];
+        if nvx != self.old_vx || nvy != self.old_vy {
+            if nvx != 0.0 && nvx != self.old_vx {
+                nvx = -self.old_vx * 0.8;
+            }
+            if nvy != 0.0 && nvy != self.old_vy {
+                nvy = -self.old_vy * 0.8;
+            }
+        }
+        self.vx = nvx;
+        self.vy = nvy;
+        // `:93808-93815` / `:94335-94358` — `Collision_WaterCollision`'s
+        // fresh probe at the current position and the honey/shimmer latch.
+        let (wet, honey_wet, shimmer_wet) = if crate::ambient_sound::never_wet(
+            self.kind.cs_id() as i32,
+            self.kind.ai_style() as i32,
+            self.ai[0],
+        ) {
+            self.wet_count = 0;
+            self.lava_wet = false;
+            (false, false, false)
+        } else {
+            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32)
+        };
+        let was_wet = self.wet;
+        self.wet = wet;
+        if wet {
+            self.honey_wet |= honey_wet;
+            self.shimmer_wet |= shimmer_wet;
+        } else {
+            self.honey_wet = false;
+            self.shimmer_wet = false;
+            if was_wet {
+                self.vx *= 0.5;
+            }
+        }
+        // `:93828-93850` — `Collision_MoveWhileWet` / `Collision_MoveWhileDry`
+        // (the `oldPosition`/`oldDirection` latch sits immediately before the
+        // `position += velocity`, `:93888-93890`/`:94085-94087`).
+        if self.wet {
+            if tc.up {
+                self.vy = 0.01;
+            }
+            let slow = if self.shimmer_wet {
+                0.375
+            } else if self.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
+            let mut mx = self.vx * slow;
+            let mut my = self.vy * slow;
+            if self.vx != self.old_vx {
+                mx = self.vx;
+                self.collide_x = true;
+            }
+            if self.vy != self.old_vy {
+                my = self.vy;
+                self.collide_y = true;
+            }
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.x += mx;
+            self.y += my;
+        } else {
+            if tc.up {
+                self.vy = 0.01;
+            }
+            if self.old_vx != self.vx {
+                self.collide_x = true;
+            }
+            if self.old_vy != self.vy {
+                self.collide_y = true;
+            }
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.x += self.vx;
+            self.y += self.vy;
+        }
+        // `:93855-93862` → `Collision_MoveSlopesAndStairFall(fall)`
+        // (`:93966`, `:93975-93984`): the post-move `SlopeCollision` on the
+        // moved position with the stair-fall latch (`stairFall` starts at
+        // `fall`, `:93919-93922`).
+        let sc = crate::collision::slope_collision(
+            world,
+            [self.x, self.y],
+            [self.vx, self.vy],
+            w,
+            h,
+            fall,
+        );
+        if sc.stair && (sc.pos[1] - self.y).abs() > 8.0 {
+            self.gfx_off_y -= sc.pos[1] - self.y;
+            self.step_speed = 2.0;
+        }
+        self.x = sc.pos[0];
+        self.y = sc.pos[1];
+        self.vx = sc.vel[0];
+        self.vy = sc.vel[1];
+        self.on_ground = self.collide_y && self.vy >= 0.0;
     }
 
     /// `AI()`'s aiStyle-96 block (`NPC.cs:39857-39899`) — the Stardust
     /// Jellyfish: the desired-velocity bands (20/40/80 px → 0.35/0.65/1.0
     /// × 5 of the 250-px-above-the-player vector), the `moveSpeed = 0.15`
     /// fly, the 70-tick 539 shot (60 damage) from the random ring.
-    fn update_stardust_jellyfish(&mut self, _world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_stardust_jellyfish(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        // `:39435`'s aim: the player's centre shifted 250 px up.
+        // `:39862`'s aim: the player's centre shifted 250 px up.
         let (dx, dy) = (pcx - cx, pcy - cy - 250.0);
         let d = (dx * dx + dy * dy).sqrt();
-        // `:39437-39455`'s bands: under 20 the desired velocity stays the
+        // `:39864-39881`'s bands: under 20 the desired velocity stays the
         // current one, then 1.75 / 3.25 / 5.
         let speed = if d < 40.0 {
             5.0 * 0.35
@@ -35163,30 +35374,40 @@ impl Npc {
         // `:39883` — `SimpleFlyMovement(desiredVelocity, 0.15f)` (the
         // per-axis ±0.15 step with the sign-cross double step), not a lerp.
         simple_fly_step(&mut self.vx, &mut self.vy, dvx, dvy, 0.15);
-        self.x += self.vx;
-        self.y += self.vy;
         self.rotation = self.vx * 0.1;
         self.ai[0] += 1.0;
         if self.ai[0] >= 70.0 {
             self.ai[0] = 0.0;
-            // `:39465-39469`'s ring: `UnitY` rotated by a random ±π/2,
+            // `:39892-39896`'s ring: `UnitY` rotated by a random ±π/2,
             // scaled by (5, 3), resampled until |X| >= 1.5.
             let (mut sx, mut sy) = (0.0f32, 0.0f32);
             let mut guard = 0;
             while sx.abs() < 1.5 && guard < 64 {
-                // `Vector2.UnitY.RotatedByRandom(1.5707963705062866)` — the
-                // C# samples `NextDouble()*2 - 1` times π/2 (`NPC.cs:39466`),
-                // resampled until |X| >= 1.5.
-                let ang = rng.next_float_direction() * std::f32::consts::FRAC_PI_2;
-                sx = -ang.sin() * 5.0;
-                sy = ang.cos() * 3.0;
+                // `Vector2.UnitY.RotatedByRandom(1.5707963705062866)` —
+                // `Utils.RotatedByRandom` (`Utils.cs:1777-1780`) draws TWO
+                // `NextDouble()` (left operand first): `d1*max - d2*max` in
+                // f64, then the float cos/sin spin; resampled until |X| >= 1.5.
+                let v = crate::bow_launch::rotated_by_random(
+                    Vec2::new(0.0, 1.0),
+                    1.5707963705062866,
+                    rng,
+                );
+                sx = v.x * 5.0;
+                sy = v.y * 3.0;
                 guard += 1;
             }
             self.wants_hostile_shot.push((539u16, cx, cy, sx, sy, 60));
         }
+        // `NPC.cs:91729-91732` — type 407 leaves `noTileCollide` false
+        // (`:15127-15140` sets only `noGravity`), so the `UpdateCollision`
+        // tail runs every tick: the ±0.005 X deadband + the gravity-free
+        // tile-colliding move (`Collision_MoveNormal` / `MoveWhileDry`, not
+        // the stardust-cell bounce). `Center` above stays the pre-move one,
+        // matching the C# order (AI() reads Center before UpdateCollision).
+        self.integrate_flyer_collision(world);
     }
 
-    /// `AI()`'s aiStyle-85 block (`NPC.cs:36930-37220`, `:37332-37590`) —
+    /// `AI()`'s aiStyle-85 block (`NPC.cs:37329-37622`) —
     /// the Star Cell (405)'s hover machine: the five `ai[0]` phases — the
     /// sighted approach (the 8 + dist/100 speed over the 50-tick
     /// smoothing), the blind charge, the waypoint homing (CanHit-gated
@@ -35210,6 +35431,12 @@ impl Npc {
         let hit = |ax: f32, ay: f32, bx: f32, by: f32| {
             crate::projectile::can_hit(world, ax, ay, 1.0, 1.0, bx, by, 1.0, 1.0)
         };
+        // `NPC.cs:37331` — the style-85 block resets `noTileCollide = false`
+        // at the top of every tick; the phase-2 blind charge (`:37439`) sets
+        // it true again for that tick's UpdateNPC tail (`:91729-91742`).
+        // Capture the entry phase: the exit-to-0 write inside the phase-2
+        // arm must not drop THIS tick's no-collide flag.
+        let no_tile_collide = self.ai[0] as i32 == 2;
         match self.ai[0] as i32 {
             1 => {
                 // `:36989-37012`'s approach.
@@ -35400,12 +35627,24 @@ impl Npc {
                 }
             }
         }
-        self.x += self.vx;
-        self.y += self.vy;
+        if no_tile_collide {
+            // `NPC.cs:91733-91742` — the noTileCollide path: the oldPosition
+            // latch then a raw `position += velocity`.
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.x += self.vx;
+            self.y += self.vy;
+        } else {
+            // `NPC.cs:91729-91731` — `UpdateCollision` →
+            // `ApplyTileCollision` → `Collision_MoveStardustCell`
+            // (`:93903-93905`) for the 405 tail.
+            self.integrate_stardust_cell_move(world);
+        }
     }
 
-    /// `AI_026_Unicorns`' NebulaBeast arm (`NPC.cs:62497-62557`, the
-    /// machine at `:62366-62924`) — the 423's charge/idle phases ride the
+    /// `AI_026_Unicorns`' NebulaBeast arm (`NPC.cs:63245-63306`, the
+    /// machine at `:63112-63674`) — the 423's charge/idle phases ride the
     /// aiStyle-26 ground walker (`:62694-62702`: the 0.85 turnaround
     /// damping, the 10-px top speed, the 0.2 accel).
     ///
@@ -35482,7 +35721,7 @@ impl Npc {
         }
     }
 
-    /// `AI_003_Fighters`' VortexRifleman arm (`NPC.cs:58463-58621`) — the
+    /// `AI_003_Fighters`' VortexRifleman arm (`NPC.cs:59147-59305`) — the
     /// 425 rides the aiStyle-3 walker (`:57677`: the 6-px cap) with the
     /// leap arm (`:58566-58571`: the player 100 px below + the line of
     /// sight → `velocity.Y = -5`), the flight homing (`:58480-58545`: the
@@ -35648,7 +35887,7 @@ impl Npc {
         }
     }
 
-    /// `AI`'s aiStyle-106 block (`NPC.cs:40970-41047`) — the Old One's
+    /// `AI`'s aiStyle-106 block (`NPC.cs:41423-41512`) — the Old One's
     /// Army's lane gate: the `ai[0]` counter opens a spawn attempt every
     /// `LaneSpawnRate` frames and resets at three times the rate, the
     /// lane's side rides `ai[2]` (`leftGate`), and after 180 frames of
@@ -35715,7 +35954,7 @@ impl Npc {
         }
     }
 
-    /// `AI_077_MoonLordCore` (`NPC.cs:41157-41575`) — the Moon Lord's
+    /// `AI_077_MoonLordCore` (`NPC.cs:41624-42039`) — the Moon Lord's
     /// heart: the spawn-in (`ai[0] == -1`), the cruise (`ai[0] == 0/1`),
     /// the 600-tick crash drama (`ai[0] == 2`), the despawn
     /// (`ai[0] == 3`), the teleport re-entry (`ai[0] == -2`) and the
@@ -36049,7 +36288,7 @@ impl Npc {
         (i, *timer - elapsed as f32, row[i].1 as f32)
     }
 
-    /// `AI_078_MoonLordHands` (`NPC.cs:41577-42082`) — the two 397s: the
+    /// `AI_078_MoonLordHands` (`NPC.cs:42041-42552`) — the two 397s: the
     /// sequencer over `ai[2]`'s row (0/1), the hover (attack 0), the
     /// Phantasmal Eyes (1), the flood + the release wave (2) and the
     /// retargeting laser (3).
@@ -75198,6 +75437,10 @@ mod f008_tests {
         t.vy = 0.0;
         let mut rng = UnifiedRandom::new(17);
         let mut oracle = UnifiedRandom::new(17);
+        // `:64797-64799` — the `ai[3] < 30` chase-scream roll (`num22 = 800`)
+        // runs BEFORE the `flag12` throw block (`:64854`): the oracle spends
+        // the same draw first (audit 4 c8166/c8169).
+        let _ = oracle.next_max(800);
         t.update_dd2_bomber(&w, &p, &mut rng, &mut dust, &ctx);
         assert_eq!(t.wants_hostile_shot.len(), 1, "the bomb throws at ai[1] == 18");
         let (pcx, pcy) = p.center();
@@ -75539,6 +75782,84 @@ mod f008_tests {
         d.stardust_cell_siblings = vec![(100.0 + cw + 1.0, 100.0)];
         d.update_stardust_cell_big(&w, &p);
         assert_eq!((d.vx, d.vy), (0.0, 0.0), "past width: no push");
+    }
+
+    /// Audit 4 c8237-c8241 — the 406→405 growth routes through
+    /// `NPC.Transform(405)` (`NPC.cs:82064-82125`): the bottom edge is held
+    /// across the 22x22 → 44x44 swap (`position.Y += 22`, `-= 44`, net -22)
+    /// and the SetDefaults resets (rotation/alpha) run.
+    #[test]
+    fn audit4_c8237_stardust_growth_holds_the_bottom_edge() {
+        let w = air();
+        let player = Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::StardustCellSmall, 100.0, 100.0, 1, 0.0);
+        n.ai[0] = 299.0; // increments to 300 this tick
+        n.rotation = 1.25;
+        n.alpha = 100;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let bottom_before = n.y + n.size().1;
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = permissive_dust_ctx(&w);
+        n.update_stardust_cell(&w, &player, &mut rng, &mut dust, &ctx);
+        assert_eq!(n.kind, NpcKind::StardustCellBig, "Transform(405)");
+        assert_eq!(n.y, 78.0, "y = old_y + 22 (old h) - 44 (new h)");
+        assert_eq!(n.y + n.size().1, bottom_before, "bottom edge held");
+        assert_eq!(n.rotation, 0.0, "SetDefaults(405) zeroes rotation");
+        assert_eq!(n.alpha, 0, "SetDefaults(405) zeroes alpha");
+    }
+
+    /// Audit 4 c8243-c8245 — the 406/405 `UpdateCollision` tail is
+    /// `Collision_MoveStardustCell` (`NPC.cs:94042-94056`): a blocked axis
+    /// whose TileCollision residual is non-zero rebounds at `-oldVelocity *
+    /// 0.8` and latches `collideX` (`Collision_MoveWhileDry` `:93880-93887`),
+    /// not the generic flyer zeroing.
+    #[test]
+    fn audit4_c8244_stardust_cell_collision_rebounds_at_point_eight() {
+        // A solid column at tile x=7; the 22x22 406 sits 1 px short of it
+        // (right edge 111, wall at 112) and moves right at 2 px/tick.
+        let mut w = air();
+        for ty in 6..8 {
+            let i = w.index(7, ty);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        let p = player_centered(&w, 500.0, 100.0);
+        let mut c = Npc::new(NpcKind::StardustCellSmall, 89.0, 100.0, 1, 0.0);
+        c.vx = 2.0;
+        c.vy = 0.0;
+        let mut rng = UnifiedRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = permissive_dust_ctx(&w);
+        c.update_stardust_cell(&w, &p, &mut rng, &mut dust, &ctx);
+        let old_vx = 2.0f32 * 0.99; // update_stardust_cell's 0.99 drift
+        assert!(
+            (c.vx - (-old_vx * 0.8)).abs() < 1e-6,
+            "406 rebound -0.8*oldVx: want {}, got {}",
+            -old_vx * 0.8,
+            c.vx
+        );
+        assert!(c.collide_x, "the clipped X latches collideX");
+
+        // The 405 (44x44) uses the same tail: right edge 111, vx 2.
+        let mut big = Npc::new(NpcKind::StardustCellBig, 67.0, 70.0, 1, 0.0);
+        for ty in 4..8 {
+            let i = w.index(7, ty);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        big.vx = 2.0;
+        big.vy = 0.0;
+        big.integrate_stardust_cell_move(&w);
+        assert!(
+            (big.vx - (-2.0f32 * 0.8)).abs() < 1e-6,
+            "405 rebound -0.8*oldVx: {}",
+            big.vx
+        );
+        assert!(big.collide_x, "405 collideX latch");
     }
 }
 

@@ -1,5 +1,5 @@
 //! The block-swap tile replacement — `WorldGen.ReplaceTile`
-//! (`WorldGen.cs:62558-62780`) and its helper family. Two public API shapes
+//! (`WorldGen.cs:63167-63189`; helpers `:62931-63364`) and its helper family. Two public API shapes
 //! coexist: the split `replace_tile_prepare`/`replace_tile_commit` (net-17
 //! relay, `net_apply::replace_tile_apply`) and the one-call
 //! `replace_tile_write` (`world_sim/editing/block_swap.rs`).
@@ -16,17 +16,15 @@ use super::{can_pound_tile, ensure_frame_important, kill_tile, touch, ObjectDrop
 use crate::unified_random::UnifiedRandom;
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
-/// (`WorldGen.cs:62558-62580`): the two gates, the anchor move, then the
-/// dust/sound/drop/fossil tails and the actual replacement. The dust count
-/// is returned so the app can spawn the burst (`KillTile_GetTileDustAmount`
-/// is the app's `collision::tile_dust_amount`); `sounds_kind`/`frame_x`
-/// carry the ORIGINAL cell for `KillTile_PlaySounds`; `drops` collects the
+/// (`WorldGen.cs:63167-63189`): the two gates, the anchor move, then the
+/// dust/sound/drop/fossil tails and the actual replacement. `old` carries
+/// the ORIGINAL cell for `KillTile_PlaySounds`; `drops` collects the
 /// `EliminateNaturalExtras` kills' cascade records (the C# `KillTile`s
-/// there drop through `Item.NewItem` тАФ the app resolves them); `fossil`
-/// latches the 404 pre-clear cell so the caller can run
+/// there drop through `Item.NewItem` - the app resolves them); `old` also
+/// carries the 404 pre-clear cell so the caller can run
 /// `AttemptFossilShattering` BEFORE the replacement (the C# order,
-/// `:62577`). The rigged-chest probe (`:62586-62590`) rides the returned
-/// anchor тАФ the app checks `IsChestRigged` and fires the wiring + 59.
+/// `:63186`). The rigged-chest probe (`:63195-63198`) rides the returned
+/// anchor - the app checks `IsChestRigged` and fires the wiring + 59.
 /// Returns `None` when a gate refused.
 pub struct ReplaceOutcome {
     /// The moved top-left anchor (`MoveReplaceTileAnchor`).
@@ -51,7 +49,7 @@ pub struct ReplaceOutcome {
     pub kills: Vec<(i32, i32, TileKill)>,
 }
 
-/// `Chest.IsLocked(Tile)` (`Chest.cs:301-316`): the locked chest frames тАФ
+/// `Chest.IsLocked(Tile)` (`Chest.cs:297-312`): the locked chest frames тАФ
 /// 21's six frameX bands, 467's `frameX / 36 == 13`. A null tile is locked
 /// (the port's `Option` reads as locked at the call site).
 fn chest_is_locked(t: &Tile) -> bool {
@@ -70,7 +68,7 @@ fn chest_is_locked(t: &Tile) -> bool {
     false
 }
 
-/// `WorldGen.ReplaceTile_IsValidSolid` (`WorldGen.cs:62739-62750`): a
+/// `WorldGen.ReplaceTile_IsValidSolid` (`WorldGen.cs:63353-63364`): a
 /// solid, non-solidTop tile тАФ ropes pass, everything else must NOT be
 /// frame-important (`Main.tileFrameImportant` тАФ the port's boot-truth
 /// static table, `tileobject::frame_important`).
@@ -85,23 +83,23 @@ fn is_valid_solid(kind: u16) -> bool {
 }
 
 /// `WorldGen.WouldTileReplacementWork(attemptingToReplaceWith, x, y)`
-/// (`WorldGen.cs:62705-62737`): the target-kind gates, the rope-neighbour
+/// (`WorldGen.cs:63315-63351`): the target-kind gates, the rope-neighbour
 /// exceptions, then the five validity families' AND chain тАФ kept verbatim
 /// incl. the C#'s bitwise `&` on bools (all operands side-effect free).
 pub fn would_tile_replacement_work(world: &World, target: u16, x: i32, y: i32) -> bool {
     let Some(tile) = world.tile(x, y).copied() else {
         return false; // the C# null tile would throw; the reader gates InWorld
     };
-    // `:62708-62711` тАФ TileID.Count = 754 (`TileID.cs:2143`).
+    // `:63318-63321` тАФ TileID.Count = 754 (`TileID.cs:2143`).
     if usize::from(target) >= td::TILE_COUNT {
         return false;
     }
-    // `:62712-62715` тАФ Conversion.Grass (2/23/199/109/477/492,
+    // `:63322-63325` тАФ Conversion.Grass (2/23/199/109/477/492,
     // `TileID.cs:86`) + the ash grass 633.
     if matches!(target, 2 | 23 | 199 | 109 | 477 | 492 | 633) {
         return false;
     }
-    // `:62716-62732` тАФ the rope exceptions: a track/platform/planter target
+    // `:63326-63342` тАФ the rope exceptions: a track/platform/planter target
     // beside a matching neighbour converts a rope.
     if td::TILE_ROPE.has(tile.kind)
         && x >= 2
@@ -125,7 +123,7 @@ pub fn would_tile_replacement_work(world: &World, target: u16, x: i32, y: i32) -
             return true;
         }
     }
-    // `:62733-62736` тАФ the validity chain.
+    // `:63343-63350` тАФ the validity chain.
     let flag = !is_valid_solid(target) || !is_valid_solid(tile.kind);
     let flag2 = !td::SET_TORCHES.has(target) || !td::SET_TORCHES.has(tile.kind);
     let flag3 = !td::SET_CAMPFIRES.has(target) || !td::SET_CAMPFIRES.has(tile.kind);
@@ -139,7 +137,7 @@ pub fn would_tile_replacement_work(world: &World, target: u16, x: i32, y: i32) -
     !(platform & flag2 & flag3 & flag & solid_side & chest & dresser)
 }
 
-/// `WorldGen.IsTileReplaceable(x, y)` (`WorldGen.cs:62328-62374`): the
+/// `WorldGen.IsTileReplaceable(x, y)` (`WorldGen.cs:62931-62978`): the
 /// unbreakable-wall refusal and the tile-above gates (cactus 80 / fallen
 /// log 488 / the PreventsTileReplaceIfOnTopOfIt set with the tree-trunk and
 /// palm exceptions).
@@ -152,16 +150,16 @@ pub fn is_tile_replaceable(world: &World, x: i32, y: i32) -> bool {
             return false;
         };
         if tile.wall == WALL_UNBREAKABLE {
-            return false; // `:62338-62341`
+            return false; // `:62941-62944`
         }
         if above.active() {
             if above.kind == 80 || above.kind == 488 {
-                return false; // `:62344-62351`
+                return false; // `:62947-62954`
             }
             if td::SET_PREVENTS_TILE_REPLACE_IF_ON_TOP_OF_IT.has(above.kind)
                 && tile.kind != above.kind
             {
-                // `:62354-62361` тАФ the tree-trunk branch frames.
+                // `:62957-62964` тАФ the tree-trunk branch frames.
                 if td::SET_IS_A_TREE_TRUNK.has(above.kind) {
                     let (fx, fy) = (i32::from(above.frame_x), i32::from(above.frame_y));
                     return (fx == 66 && (0..=44).contains(&fy))
@@ -180,7 +178,7 @@ pub fn is_tile_replaceable(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.MoveReplaceTileAnchor(ref x, ref y, targetType, t)`
-/// (`WorldGen.cs:62686-62703`): the CURRENT cell's object family moves the
+/// (`WorldGen.cs:63296-63313`): the CURRENT cell's object family moves the
 /// anchor to its top-left (the `targetType` parameter is unread in the C#
 /// body тАФ kept 1:1).
 #[allow(unused_variables)]
@@ -211,7 +209,7 @@ fn clear_block_paint_and_coating(world: &mut World, x: i32, y: i32) {
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Area`
-/// (`WorldGen.cs:62664-62684`): the chest 2x2 / dresser+campfire 3x2 grid
+/// (`WorldGen.cs:63274-63294`): the chest 2x2 / dresser+campfire 3x2 grid
 /// write (kind + style frames + paint clear per cell), then the
 /// `SquareTileFrame` walk over every cell.
 fn do_actual_replacement_area(
@@ -247,7 +245,7 @@ fn do_actual_replacement_area(
 }
 
 /// `WorldGen.GetRainbowPaintIDForPosition(x, y, wiggly)`
-/// (`WorldGen.cs:24463-24473`): the rainbow micro-seed's sand paint.
+/// (`WorldGen.cs:24732-24744`): the rainbow micro-seed's sand paint.
 fn rainbow_paint_id(x: i32, y: i32, wiggly: bool) -> u8 {
     let mut num = x;
     let mut num2 = y;

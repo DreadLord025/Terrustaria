@@ -841,7 +841,7 @@ fn ground_machine(
 /// C# conjunction verbatim.)
 ///
 /// S1-P-i27: `pub(crate)` — the Forbidden set bonus's rest-spot aim
-/// (`Player.MinionRestTargetAim`, `Player.cs:56976`/`:56986`) shares it.
+/// (`Player.MinionRestTargetAim`, `Player.cs:57730`/`:57740`) shares it.
 pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     if x < 0 || x >= world.width || y < 0 || y >= world.height {
         return true;

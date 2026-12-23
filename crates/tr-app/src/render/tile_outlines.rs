@@ -559,6 +559,9 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // sits inside `if (!hideUI)`, so neither the box nor the outline draws
     // while the UI is hidden (F11).
     let mut box_quads: Vec<([f32; 2], [f32; 2], [f32; 4])> = Vec::new();
+    // The locked-direction arrow quad (pos, size, uv, tint), pushed right
+    // after the eight box quads (`Main.cs:47882-47897`).
+    let mut arrow_quad: Option<([f32; 2], [f32; 2], [f32; 4], [f32; 4])> = None;
     if state.smart_cursor_showing && !player_dead && !hide_ui {
         let tx = state.smart_cursor_x;
         let ty = state.smart_cursor_y;
@@ -588,6 +591,34 @@ pub(crate) fn draw_tile_outlines_with_chests(
                 ],
             ));
         }
+        // `Main.cs:47882-47897`: the locked-direction arrow (`Frame(8, 1,
+        // num2)` at `vector + dir * ((flag ? 16 : 20) + num4)`, Color.White)
+        // draws right after the eight box quads when a direction is locked
+        // and the target cell passes the gate. `Frame(8, 1, num2)` splits
+        // the sheet's width into eight columns at the full sheet height.
+        if let Some(arrow) =
+            smart_cursor_locked_arrow(world, tx, ty, locked_direction, global_time)
+        {
+            if let Some((fw, fh)) = r.sheets.get("UI/SmartCursorArrow").map(|rect| {
+                (
+                    (rect[2] - rect[0]) * r.atlas_size.0 as f32 / 8.0,
+                    (rect[3] - rect[1]) * r.atlas_size.1 as f32,
+                )
+            }) {
+                if let Some(uv) =
+                    r.uv("UI/SmartCursorArrow", arrow.frame as f32 * fw, 0.0, fw, fh)
+                {
+                    let pos =
+                        smart_cursor_box_pos(tx, ty, arrow.offset, camera, zoom, screen);
+                    arrow_quad = Some((
+                        pos,
+                        [fw * zoom, fh * zoom],
+                        uv,
+                        [1.0, 1.0, 1.0, 1.0],
+                    ));
+                }
+            }
+        }
     }
     if state.coords.is_empty() {
         // `TextureAssets.MagicPixel` is a 1x1 white texture (`:47865`'s
@@ -596,6 +627,10 @@ pub(crate) fn draw_tile_outlines_with_chests(
         let white_uv = r.white_uv();
         for (pos, size, color) in box_quads {
             r.push_fx_sprite_rot(pos, size, white_uv, color, 0.0);
+            quads += 1;
+        }
+        if let Some((pos, size, uv, color)) = arrow_quad {
+            r.push_fx_sprite_rot(pos, size, uv, color, 0.0);
             quads += 1;
         }
         return quads;
@@ -797,6 +832,10 @@ pub(crate) fn draw_tile_outlines_with_chests(
     let white_uv = r.white_uv();
     for (pos, size, color) in box_quads {
         r.push_fx_sprite_rot(pos, size, white_uv, color, 0.0);
+        quads += 1;
+    }
+    if let Some((pos, size, uv, color)) = arrow_quad {
+        r.push_fx_sprite_rot(pos, size, uv, color, 0.0);
         quads += 1;
     }
     quads
@@ -1077,7 +1116,22 @@ mod w4_g86_tests {
             assets.contains("SET_HAS_OUTLINES.has(kind)"),
             "the pack gate is the HasOutlines set"
         );
+        assert!(
+            assets.contains("UI/SmartCursorArrow"),
+            "the locked-direction arrow sheet packs (AssetInitializer.cs:557)"
+        );
         let draw = include_str!("../app/frame/draw.rs");
+        assert!(
+            draw.contains("self.smart_cursor.locked_desired_direction"),
+            "the locked-direction arrow input reaches the outline pass"
+        );
+        let src = include_str!("tile_outlines.rs");
+        assert!(
+            src.contains(
+                "smart_cursor_locked_arrow(world, tx, ty, locked_direction, global_time)"
+            ),
+            "the DrawSmartCursor branch emits the locked-direction arrow"
+        );
         let hook = draw
             .find("tile_outlines::draw_tile_outlines")
             .expect("the outline draw hook");

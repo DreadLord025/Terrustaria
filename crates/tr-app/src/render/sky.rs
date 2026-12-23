@@ -70,7 +70,7 @@ pub(crate) fn display_name(name: &str) -> String {
 pub(crate) fn color_of_the_skies(
     time: f64,
     day: bool,
-    moon_phase: u8,
+    moon_phase: i32,
     blood_moon: bool,
 ) -> [f32; 3] {
     let byte = |v: f64| (v.clamp(0.0, 255.0) / 255.0) as f32;
@@ -197,8 +197,8 @@ mod sun_gradients {
 
 /// `Main.HorizonPhase` (`Main.cs:3002-3017`): the moon phase, decremented
 /// before mid-day so the morning half belongs to the previous phase's horizon.
-pub(crate) fn horizon_phase(moon_phase: u8, day: bool, time: f64) -> usize {
-    let mut phase = moon_phase as i32;
+pub(crate) fn horizon_phase(moon_phase: i32, day: bool, time: f64) -> usize {
+    let mut phase = moon_phase;
     if day && time < 27000.0 {
         phase -= 1;
     }
@@ -277,7 +277,7 @@ pub(crate) fn horizon_visibilities(
 /// no sky pass in the port).
 pub(crate) fn modify_horizon_light(
     color: &mut [u8; 3],
-    moon_phase: u8,
+    moon_phase: i32,
     day: bool,
     time: f64,
     atmo: f32,
@@ -1390,7 +1390,7 @@ fn sky_plane_top_y(view_top: f32, world_surface: f64, game_menu: bool) -> i32 {
 /// `new Rectangle(0, width * moonPhase, width, width)` (`Main.cs:64681-64693`):
 /// the phase row inside a horizontally-stacked moon sheet, returned as the UV
 /// rect. Extracted so the `a17-sky-09-3` witness exercises the production maths.
-pub(crate) fn moon_phase_row_uv(m: &BgTex, moon_phase: u8) -> [f32; 4] {
+pub(crate) fn moon_phase_row_uv(m: &BgTex, moon_phase: i32) -> [f32; 4] {
     let phase = moon_phase.min(7) as f32;
     let dv = (m.uv[3] - m.uv[1]) / 8.0;
     let v0 = m.uv[1] + dv * phase;

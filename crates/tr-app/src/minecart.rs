@@ -1852,9 +1852,11 @@ fn tick_with_light(
                     }
                 }
             }
-            // `Dust.cs:908-912` — the 229/228/279 `customData is Player`
-            // follower: `dust.position += player.position - player.oldPosition`.
-            if matches!(d.dust_type, 229 | 228 | 279) && d.custom_player {
+            // `Dust.cs:908-912` (229/228/279) and `Dust.cs:1675-1679` (type 267):
+            // the `customData is Player` follower adds `player.position -
+            // player.oldPosition` to `position` (the 267 player tag is set by
+            // `player_dust2::mana_heat_ambient`, `Player.cs:24825`).
+            if matches!(d.dust_type, 229 | 228 | 279 | 267) && d.custom_player {
                 d.position += player.delta;
             }
             let mut env = tr_core::dust_physics::DustPhysicsEnv {

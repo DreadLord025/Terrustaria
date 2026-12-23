@@ -84,9 +84,9 @@ pub(crate) fn pass_shimmer(
     // untouched (the `SEED42_512` width-guard proof).
     let width = world.width;
     let x_invalid = if dungeon_side < 1 {
-        (width as f64 * 0.89) as i32 > width - 200
+        ((width as f64 * 0.89) as i32) > width - 200
     } else {
-        (width as f64 * 0.11) as i32 < 200
+        ((width as f64 * 0.11) as i32) < 200
     };
     if x_invalid {
         return None;

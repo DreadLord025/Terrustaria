@@ -155,23 +155,20 @@ impl NewWorldDraft {
     }
 
     /// `FinishCreatingWorld`'s exact seed resolution (`UIWorldCreation.cs:
-    /// 983-995`, K5-11/K5-12):
+    /// 981-1005`):
     ///
     /// - a blank base or a classic special-seed text takes
-    ///   `SetSeedToRandomWithCurrentEvents` (`:983-985`) — the port's
-    ///   deterministic name-hash stand-in, matching the already-documented
-    ///   blank-seed rule;
+    ///   `SetSeedToRandomWithCurrentEvents` (`:987-989`) → a fresh
+    ///   `new UnifiedRandom().Next()` decimal text (`WorldFileData.cs:402-405`)
+    ///   from the clock-seeded `wld::identity_rng` stream;
     /// - otherwise the base is the typed text, trimmed to
     ///   `MAX_USER_SEED_TEXT_LENGTH = 40` (`Utils.TrimUserString`,
     ///   `:832`/`WorldFileData.cs:18`);
-    /// - entered micro-seeds prepend the base with `|` (`:991-995`), so a
+    /// - entered micro-seeds prepend the base with `|` (`:995-999`), so a
     ///   blank base randomises BEFORE the join (no trailing `|`).
     ///
-    /// A blank base with no micro-seeds keeps returning `""`: [`seed_value`]
-    /// already maps that to the same `crc32(name)` stand-in the port used
-    /// before K5-11, so existing blank-seed worlds keep their seed — except in
-    /// the Halloween window, where `SetSeedToRandomWithCurrentEvents` writes
-    /// `pumpkinseason|<random>` (A10-7b, `WorldFileData.cs:404-412`).
+    /// Inside the Halloween window `SetSeedToRandomWithCurrentEvents` writes
+    /// `pumpkinseason|<random>` (A10-7b, `WorldFileData.cs:407-415`).
     pub fn finish_seed_text(&self, name: &str) -> String {
         // `Main.isHalloweenDateNow` (`Main.cs:13141-13155`) is the season
         // seam, read here at the one production call site and injected into
@@ -183,23 +180,14 @@ impl NewWorldDraft {
     /// [`Self::finish_seed_text`] with the Halloween window injected — the
     /// test seam (a `true` matches `Main.isHalloweenDateNow` during Oct 10-31
     /// / Nov 1).
-    pub fn finish_seed_text_on(&self, name: &str, halloween: bool) -> String {
-        let random_base = |base_name: &str| halloween_random_base(base_name, halloween);
-        let base = if self.seed.is_empty() {
-            if self.secret_texts.is_empty() {
-                if halloween {
-                    // A blank base still takes
-                    // `SetSeedToRandomWithCurrentEvents`, so the Halloween
-                    // prefix lands even with no entered micro-seeds.
-                    random_base(name)
-                } else {
-                    String::new() // `seed_value`'s `crc32(name)` stand-in
-                }
-            } else {
-                random_base(name)
-            }
-        } else if self.is_special_seed_text {
-            random_base(name)
+    pub fn finish_seed_text_on(&self, _name: &str, halloween: bool) -> String {
+        // `if (_optionSeed.Length == 0 || _isSpecialSeedText)` →
+        // `SetSeedToRandomWithCurrentEvents` (`UIWorldCreation.cs:987-989`):
+        // a fresh `new UnifiedRandom().Next()` (`WorldFileData.cs:402-405`),
+        // one draw per creation.
+        let base = if self.seed.is_empty() || self.is_special_seed_text {
+            let mut rng = tr_core::wld::identity_rng();
+            halloween_random_base(&mut rng, halloween)
         } else {
             truncate_user_string(&self.seed, MAX_USER_SEED_TEXT_LENGTH)
         };
@@ -1728,13 +1716,13 @@ pub(crate) fn truncate_user_string(s: &str, length: usize) -> String {
 }
 
 /// `SetSeedToRandom`'s `new UnifiedRandom().Next().ToString()`
-/// (`WorldFileData.cs:398-401`) — the port's deterministic stand-in is the
-/// existing `crc32(name)` seed hash, formatted as the positive decimal text
-/// the C# stores (`Math.Abs` band, `TranslateSeed`). K5-12: a classic
-/// special-seed text (`fortheworthy`, …) generates from this random base,
-/// not from the typed text.
-fn random_base_seed_text(name: &str) -> String {
-    ((crc32(name) as u32) & 0x7FFF_FFFF).to_string()
+/// (`WorldFileData.cs:402-405`): one fresh draw from the clock-seeded
+/// `UnifiedRandom` (`wld::identity_rng`, the `new UnifiedRandom()` ctor
+/// stand-in), formatted as the non-negative decimal text the C# stores
+/// (`0..int.MaxValue`, `TranslateSeed`). K5-12: a classic special-seed text
+/// (`fortheworthy`, …) generates from this random base, not from the typed text.
+fn random_base_seed_text(rng: &mut UnifiedRandom) -> String {
+    rng.next().to_string()
 }
 
 /// `SetSeedToRandomWithCurrentEvents`'s Halloween prefix
@@ -1743,11 +1731,11 @@ fn random_base_seed_text(name: &str) -> String {
 /// `pumpkinseason|<random>` (`:413`), the plaintext the `.wld` stores and
 /// `ParseSecretSeedCodes` splits on load. Outside the window the plain random
 /// base is returned.
-fn halloween_random_base(name: &str, halloween: bool) -> String {
+fn halloween_random_base(rng: &mut UnifiedRandom, halloween: bool) -> String {
     if halloween {
-        format!("pumpkinseason|{}", random_base_seed_text(name))
+        format!("pumpkinseason|{}", random_base_seed_text(rng))
     } else {
-        random_base_seed_text(name)
+        random_base_seed_text(rng)
     }
 }
 

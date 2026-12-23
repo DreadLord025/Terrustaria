@@ -1349,6 +1349,7 @@ mod tests {
             mouse_text_color: 255,
             demon_torch: 0.0,
             disco: [0, 0, 0],
+            master_color: 1.0,
             global_time: 0.0,
             time_for_visuals: 0.0,
             time: 0.0,

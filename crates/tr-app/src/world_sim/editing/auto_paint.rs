@@ -2,19 +2,19 @@
 //! Pack (3061) / Hand Of Creation (5126) auto-paint every newly placed tile
 //! (and wall). The C# pair: the paint half of
 //! `Player.PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`
-//! (`Player.cs:40632-40635`, the SAME 11×11 window + skip rules as the
+//! (`Player.cs:41029-41032`, the SAME 11×11 window + skip rules as the
 //! actuator half — `auto_actuator.rs`) + `Player.TryPainting`
-//! (`:41946-41960`) → `ApplyCoating` (`:41962-41992`) / `ApplyPaint`
-//! (`:41994-42024`), with `FindPaintOrCoating` (`:41927-41944`)'s
+//! (`:42346-42360`) → `ApplyCoating` (`:42362-42392`) / `ApplyPaint`
+//! (`:42394-42424`), with `FindPaintOrCoating` (`:42327-42344`)'s
 //! ammo-rows-first scan. The flag is granted by `grant_mechanical_accs`
-//! (`world_sim/player.rs`, `Player.cs:12813-12816` + the held-item arms
-//! `:15271-15294`).
+//! (`world_sim/player.rs`, `Player.cs:12896-12903` + the held-item arms
+//! `:15372-15399`).
 //!
 //! The paint/coating world writes are `tr_core::edit::paint_*`
-//! (`WorldGen.cs:44110-44252`); the dust effects (`paintEffect`
-//! `:44064-44085`, `paintCoatEffect` `:44087-44108`) live here — 10 dusts
+//! (`WorldGen.cs:44548-44690`); the dust effects (`paintEffect`
+//! `:44502-44523`, `paintCoatEffect` `:44525-44546`) live here — 10 dusts
 //! of type 143 per apply, the `genRand.Next(2)` scale/gravity arm on
-//! `Main.rand` (`genRand => Main.rand`, `WorldGen.cs:4445`) — the
+//! `Main.rand` (`genRand => Main.rand`, `WorldGen.cs:4349`) — the
 //! `UpdatePlayers` stream here, shared with the pool's own rolls
 //! (placement runs under the `Main.cs:17754` swap).
 
@@ -26,8 +26,8 @@ use crate::app::App;
 use crate::item::EMPTY_SLOT;
 
 /// One inventory cell `FindPaintOrCoating` may return — the vanilla slot
-/// index (the ammo rows 54..57 scan FIRST, `Player.cs:41929-41935`) plus
-/// the item's paint/coating bytes (`Item.PaintOrCoating`, `Item.cs:353-363`:
+/// index (the ammo rows 54..57 scan FIRST, `Player.cs:42329-42335`) plus
+/// the item's paint/coating bytes (`Item.PaintOrCoating`, `Item.cs:346-356`:
 /// paint > 0 OR paintCoating > 0).
 #[derive(Clone, Copy)]
 pub(super) struct PaintSource {
@@ -39,7 +39,7 @@ pub(super) struct PaintSource {
     pub coating: u8,
 }
 
-/// `Player.FindPaintOrCoating` (`Player.cs:41927-41944`): the ammo rows
+/// `Player.FindPaintOrCoating` (`Player.cs:42327-42344`): the ammo rows
 /// 54..57 first, then the 0..57 walk (coins 50..53 never hold paint; the
 /// grid covers 0..49). The FIRST slot with a positive stack whose item is
 /// paint or coating wins.
@@ -78,7 +78,7 @@ pub(super) fn find_paint_or_coating(app: &App) -> Option<PaintSource> {
 
 /// Burn one item from the found source (`ApplyCoating`/`ApplyPaint`'s
 /// `targetItem.stack--; if (stack <= 0) SetDefaults(0)`,
-/// `Player.cs:41969-41973`/:42014-42018). The C# holds ONE `Item` reference
+/// `Player.cs:42369-42373`/:42414-42418). The C# holds ONE `Item` reference
 /// across both halves — an emptied slot's `SetDefaults(0)` zeroes its
 /// paint/coating bytes, so the second half sees nothing; the snapshot
 /// zeroes with it. (No stock item carries BOTH bytes — paints 1073-1099/
@@ -97,17 +97,17 @@ fn burn_one(app: &mut App, src: &mut PaintSource) {
     }
 }
 
-/// `WorldGen.paintEffect` (`WorldGen.cs:44064-44085`): 10 dusts of type
-/// 143 in the paint's colour (a 0 colour re-uses the OLD colour, `:44067-
-/// 44070`); each `genRand.Next(2) == 0` → noGravity + scale ×1.2, else
-/// scale ×0.5. `genRand` aliases `Main.rand` (`:4445`), so both the dust
+/// `WorldGen.paintEffect` (`WorldGen.cs:44502-44523`): 10 dusts of type
+/// 143 in the paint's colour (a 0 colour re-uses the OLD colour, `:44505-
+/// 44508`); each `genRand.Next(2) == 0` → noGravity + scale ×1.2, else
+/// scale ×0.5. `genRand` aliases `Main.rand` (`:4349`), so both the dust
 /// spawn and the scale roll ride the caller's `UpdatePlayers` stream (the
 /// placement's `Main.rand`).
 fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
     let color2 = if color == 0 { old_color } else { color };
     // The FULL `paintColor` Color, alpha included: white 255 except the
-    // negative-paint 30 arm, which is `white.A = 150` (`WorldGen.cs:44026-
-    // 44032`, read through `:44072`'s `paintColor(color2)`).
+    // negative-paint 30 arm, which is `white.A = 150` (`WorldGen.cs:44464-
+    // 44470`, read through `:44509`'s `paintColor(color2)`).
     let new_color = super::paint::paint_dust_color(color2);
     let ctx = app.spawn_ctx();
     for _ in 0..10 {
@@ -147,8 +147,8 @@ fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
     }
 }
 
-/// `WorldGen.coatingColor` (`WorldGen.cs:44036-44044`) +
-/// `coatingColors(tile, block)` (`:44046-44062`): the Glow/Echo colours of
+/// `WorldGen.coatingColor` (`WorldGen.cs:44474-44482`) +
+/// `coatingColors(tile, block)` (`:44484-44500`): the Glow/Echo colours of
 /// the tile's CURRENT coating bits, in the C#'s add order (Glow first).
 fn coating_colors(world: &World, x: i32, y: i32, block: bool) -> Vec<Color> {
     let mut out = Vec::new();
@@ -169,10 +169,10 @@ fn coating_colors(world: &World, x: i32, y: i32, block: bool) -> Vec<Color> {
     out
 }
 
-/// `WorldGen.paintCoatEffect` (`WorldGen.cs:44087-44108`): 10 dusts of
+/// `WorldGen.paintCoatEffect` (`WorldGen.cs:44525-44546`): 10 dusts of
 /// type 143 in the coating's colour; a scraper (0) picks each dust's
 /// colour from the OLD coating colours on `Main.rand`
-/// (`oldColors[Main.rand.Next(oldColors.Count)]`, `:44095` — an empty list
+/// (`oldColors[Main.rand.Next(oldColors.Count)]`, `:44533` — an empty list
 /// keeps `coatingColor(0)` = Transparent). The `genRand.Next(2)` arm
 /// matches `paint_effect`.
 fn paint_coat_effect(app: &mut App, x: i32, y: i32, id: u8, old_colors: &[Color]) {

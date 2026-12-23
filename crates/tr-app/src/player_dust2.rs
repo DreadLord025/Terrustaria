@@ -287,7 +287,13 @@ pub(crate) fn teleport_visuals(
     ctx: &SpawnCtx,
     world: &World,
     b: &TeleportVisualsDust,
+    net_mode: i32,
 ) {
+    // `:16717-16720` — `if (!(teleportTime > 0f)) return;`: at zero/negative
+    // time the function returns BEFORE any `Next(100)` draw.
+    if !(b.time > 0.0) {
+        return;
+    }
     // `getRect()` truncates the position to ints (`:42518-42521`): styles 0/1
     // spawn at `new Vector2(getRect().X, getRect().Y)` (`:16725`, `:16735`).
     // Style 4 keeps the raw float `position` (`:16754`).
@@ -317,7 +323,7 @@ pub(crate) fn teleport_visuals(
             if (rng.next_max(100) as f32) <= 100.0 * b.time {
                 let idx = nd(rng, dust, ctx, world, pos, w, h, 263, 0.0, 0.0, 0, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
-                d.color = portal_color(b.portal_color_index);
+                d.color = portal_color(b.portal_color_index, net_mode);
                 d.no_light = true;
                 d.no_gravity = true;
                 d.scale = 1.2;
@@ -374,14 +380,22 @@ fn pylon_spawn_in_world_dust(
     d.velocity.y -= 0.2;
 }
 
-/// `PortalHelper.GetPortalColor(int colorIndex)` (`PortalHelper.cs`):
-/// `GetPortalColor(colorIndex/2, colorIndex%2)`; single-player
-/// (`Main.netMode == 0`) ignores the player index — portal 0 →
-/// `hslToRgb(0.12,1,0.5)`, portal 1 → `hslToRgb(0.52,1,0.6)`, then `A = 66`.
-fn portal_color(color_index: i32) -> Color {
-    let portal = color_index % 2;
-    let (h, l) = if portal != 0 { (0.52, 0.6) } else { (0.12, 0.5) };
-    let rgb = crate::ui::color::hsl_to_rgb(h as f64, 1.0, l as f64, 255);
+/// `PortalHelper.GetPortalColor(int colorIndex)`
+/// (`GameContent/PortalHelper.cs:375-394`): `GetPortalColor(colorIndex/2,
+/// colorIndex%2)`. `netMode == 0`: portal 0 → hsl(0.12,1,0.5), portal 1 →
+/// hsl(0.52,1,0.6); `netMode != 0`: hue = `(0.5 + player*0.16 + portal*0.08)
+/// % 1` at hsl(hue, 1, 0.5). Alpha 66 in both arms (`:392`).
+fn portal_color(color_index: i32, net_mode: i32) -> Color {
+    let rgb = if net_mode == 0 {
+        let portal = color_index % 2;
+        let (h, l) = if portal != 0 { (0.52, 0.6) } else { (0.12, 0.5) };
+        crate::ui::color::hsl_to_rgb(h as f64, 1.0, l as f64, 255)
+    } else {
+        let player = (color_index / 2) as f32;
+        let portal = (color_index % 2) as f32;
+        let hue = ((0.5_f32 + player * 0.16_f32 + portal * 0.08_f32) % 1.0_f32) as f64;
+        crate::ui::color::hsl_to_rgb(hue, 1.0, 0.5, 255)
+    };
     Color::new(rgb[0], rgb[1], rgb[2], 66)
 }
 
@@ -687,6 +701,7 @@ pub(crate) fn mana_heat_ambient(
             d.velocity *= 0.5;
             d.velocity.x = 0.0;
             d.velocity.y -= 0.5;
+            d.custom_player = true; // `:24825` `dust.customData = this` (cloned at `Dust.cs:291`)
             d.velocity.y -= 1.0;
             d.fade_in = 0.7 + 1.3 * rng.next_float();
             d.scale = 0.7 + 1.3 * rng.next_float();
@@ -873,13 +888,13 @@ mod tests {
             style: 0, time: 0.0, x: 100.0, y: 100.0, width: 20.0, height: 40.0,
             portal_color_index: 0, pylon_style: 0,
         };
-        teleport_visuals(&mut rng, &mut pool, &c, &w, &b0);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b0, 0);
         assert!(active(&pool).is_empty(), "time 0 fails the gate");
         // time 1.0 → style 1 gate `<= 100` always passes.
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(seed);
         let b1 = TeleportVisualsDust { style: 1, time: 1.0, ..b0 };
-        teleport_visuals(&mut rng2, &mut pool2, &c, &w, &b1);
+        teleport_visuals(&mut rng2, &mut pool2, &c, &w, &b1, 0);
         assert_eq!(active(&pool2).len(), 1);
         let d = pool2.slot(0);
         assert_eq!(d.dust_type, 164);
@@ -902,7 +917,7 @@ mod tests {
             let b = TeleportVisualsDust { style, ..b0 };
             let mut pool = DustPool::new();
             let mut rng = UnifiedRandom::new(5);
-            teleport_visuals(&mut rng, &mut pool, &c, &w, &b);
+            teleport_visuals(&mut rng, &mut pool, &c, &w, &b, 0);
             assert_eq!(active(&pool).len(), 1, "style {style} time 1.0 passes");
             let mut mpool = DustPool::new();
             let mut mirror = UnifiedRandom::new(5);
@@ -928,7 +943,7 @@ mod tests {
         let b4 = TeleportVisualsDust { style: 4, ..b0 };
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(5);
-        teleport_visuals(&mut rng, &mut pool, &c, &w, &b4);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b4, 0);
         assert_eq!(active(&pool).len(), 1);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(5);
@@ -938,7 +953,7 @@ mod tests {
             0.0, 0.0, 0, Color::default(), 1.0,
         );
         let md = mpool.slot_mut(idx);
-        md.color = portal_color(0);
+        md.color = portal_color(0, 0);
         md.no_light = true;
         md.no_gravity = true;
         md.scale = 1.2;
@@ -968,7 +983,7 @@ mod tests {
         };
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(5);
-        teleport_visuals(&mut rng, &mut pool, &c, &w, &b);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b, 0);
         assert_eq!(active(&pool).len(), 1, "style 9 time 1.0 passes");
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(5);
@@ -993,12 +1008,12 @@ mod tests {
         let b6 = TeleportVisualsDust { pylon_style: 6, ..b };
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(5);
-        teleport_visuals(&mut rng, &mut pool, &c, &w, &b6);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b6, 0);
         assert_eq!(pool.slot(0).color, Color::new(255, 255, 255, 255));
         let b42 = TeleportVisualsDust { pylon_style: 42, ..b };
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(5);
-        teleport_visuals(&mut rng, &mut pool, &c, &w, &b42);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b42, 0);
         assert_eq!(pool.slot(0).color, Color::new(255, 255, 255, 255));
     }
 
@@ -1006,15 +1021,20 @@ mod tests {
     /// portal 1 → hsl(0.52,1,0.6), alpha 66. The colour index %2 picks.
     #[test]
     fn w4_e1_teleport_portal_colour() {
-        let c0 = portal_color(0);
-        let c1 = portal_color(1);
-        let c2 = portal_color(2); // 2%2==0 → same as portal 0
+        let c0 = portal_color(0, 0);
+        let c1 = portal_color(1, 0);
+        let c2 = portal_color(2, 0); // 2%2==0 → same as portal 0
         assert_eq!(c0.a, 66);
         assert_eq!(c1.a, 66);
         assert_eq!(c0, c2);
         assert_ne!(c0, c1);
         let expect0 = crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 255);
         assert_eq!([c0.r, c0.g, c0.b], [expect0[0], expect0[1], expect0[2]]);
+        // Multiplayer (`netMode != 0`): the per-player/portal hue arm
+        // (`PortalHelper.cs:389-390`), alpha stays 66.
+        let mp = portal_color(2, 1);
+        let want_mp = crate::ui::color::hsl_to_rgb(0.66, 1.0, 0.5, 255);
+        assert_eq!([mp.r, mp.g, mp.b, mp.a], [want_mp[0], want_mp[1], want_mp[2], 66]);
     }
 
     /// W4-e1 site 19379 — the shiny sparkle gate: `Next(30000) < time` passes
@@ -1173,10 +1193,11 @@ mod tests {
 
 
 
-    /// W4-e1 site 24449 — the hair-dye puff: the Next(45) gate, the type
-    /// argument draw Next(139,143) BEFORE the internals, the jitter chain,
-    /// then the gore sibling's Next(225) gate + argument draws. The mirror
-    /// consumes the same order.
+    /// W4-e1 site 24449 — the hair-dye puff, DUST HALF ONLY (`Player.cs:24449-24460`):
+    /// the Next(45) gate, the type argument draw Next(139,143) BEFORE the
+    /// internals, then the jitter chain. The gore sibling (`:24461-24472`, the
+    /// Next(225) gate + argument draws) is covered by
+    /// `player_gore_b::hair_dye_gore_arm`; the mirror consumes the same dust order.
     #[test]
     fn w4_e1_hair_dye_argument_order_and_gore_gate() {
         let w = world();
@@ -1276,7 +1297,9 @@ mod tests {
             assert!(blue.scale >= 0.7 && blue.scale <= 2.0);
             assert!(blue.fade_in >= 0.7 && blue.fade_in <= 2.0);
             assert!(blue.no_light && blue.no_gravity);
+            assert!(blue.custom_player, "customData = this (:24825)");
             assert_eq!(white.dust_type, 267);
+            assert!(white.custom_player, "CloneDust copies customData (Dust.cs:291)");
             assert_eq!(white.alpha, blue.alpha);
             assert_eq!(white.color, Color::WHITE);
             assert_eq!(white.scale, blue.scale * 0.4);

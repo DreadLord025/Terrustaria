@@ -204,12 +204,17 @@ fn spawn_town_npc_relocate(
 /// The picks draw `Main.rand.Next(rect.Left, rect.Right)` then
 /// `Next(rect.Top, rect.Bottom)` (`Utils.NextFromRectangle`, `Utils.cs:1275`)
 /// on the `UpdateWorldGen` stream — exactly two draws per pick, up to 300.
+/// `statics` carries the sticky `WorldGen.canSpawn` and `LastFoundHouse`
+/// writes the relocation `SpawnTownNPC` call performs (`:5321`/`:5996`/
+/// `:5630-5637`/`:5522-5523`).
 /// Returns the relocated NPC's index (the caller fires NO_HOBO), or `None`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_for_houses_near_a_player(
     world: &World,
     npcs: &mut [Npc],
     rooms: &mut TownRooms,
     state: &mut ArrivalState,
+    statics: &mut TownSpawnStatics,
     player_center: Option<(f32, f32)>,
     unlocked_truffle_spawn: bool,
     rng: &mut UnifiedRandom,
@@ -246,6 +251,7 @@ pub(crate) fn check_for_houses_near_a_player(
                 npcs,
                 rooms,
                 state,
+                statics,
                 px,
                 py,
                 unlocked_truffle_spawn,
@@ -278,11 +284,14 @@ pub(crate) fn is_npc_evictable(
     let Some((hx, hy)) = home else {
         return false;
     };
+    // `:4769`: `Main.LocalPlayer.Hitbox` — `new Rectangle((int)position.X,
+    // (int)position.Y, width, height)` (`Entity.cs:171-176`), an int rectangle.
+    let (px, py, pw, ph) = (px as i32, py as i32, pw as i32, ph as i32);
     // `:4769-4770`: `hitbox.Inflate(MaxWorldViewSize.X / 2, .Y / 2)`.
-    let (ix, iy, iw, ih) = (px - 960.0, py - 600.0, pw + 1920.0, ph + 1200.0);
+    let (ix, iy, iw, ih) = (px - 960, py - 600, pw + 1920, ph + 1200);
     // `:4772`: the 16×16 home-tile rectangle.
-    let (bx, by) = (hx as f32 * 16.0, hy as f32 * 16.0);
-    ix < bx + 16.0 && ix + iw > bx && iy < by + 16.0 && iy + ih > by
+    let (bx, by) = (hx * 16, hy * 16);
+    ix < bx + 16 && ix + iw > bx && iy < by + 16 && iy + ih > by
 }
 
 #[cfg(test)]
@@ -375,6 +384,7 @@ mod tests {
             &mut npcs,
             &mut rooms,
             &mut state,
+            &mut TownSpawnStatics::default(),
             Some((66.0 * 16.0, 104.0 * 16.0)),
             false,
             &mut rng,
@@ -402,12 +412,14 @@ mod tests {
         let mut rooms = TownRooms::new();
         let mut state = ArrivalState::new();
         state.prioritized = Some(NpcKind::Guide);
+        let mut statics = TownSpawnStatics::default();
         let mut rng = UnifiedRandom::new(1234);
         let moved = check_for_houses_near_a_player(
             &w,
             &mut npcs,
             &mut rooms,
             &mut state,
+            &mut statics,
             Some(center),
             false,
             &mut rng,
@@ -424,6 +436,12 @@ mod tests {
             "the relocation arm does not SetRoom (I8-21)"
         );
         assert_eq!(state.prioritized, None, "the prioritized slot zeroes");
+        assert!(statics.wg_can_spawn, "StartRoomCheck/RoomNeeds clear canSpawn");
+        assert_eq!(
+            statics.last_found_house,
+            (0, 0),
+            "a relocation is not a FoundHouseNoSpawn"
+        );
     }
 
     /// With no prioritized type the pick finds the house but relocates nobody
@@ -436,6 +454,7 @@ mod tests {
         let mut npcs = vec![guide(66.0 * 16.0, 104.0 * 16.0, None)];
         let mut rooms = TownRooms::new();
         let mut state = ArrivalState::new(); // prioritized = None
+        let mut statics = TownSpawnStatics::default();
         let mut rng = UnifiedRandom::new(1234);
         let before = rng.clone();
         let moved = check_for_houses_near_a_player(
@@ -443,6 +462,7 @@ mod tests {
             &mut npcs,
             &mut rooms,
             &mut state,
+            &mut statics,
             Some((66.0 * 16.0, 104.0 * 16.0)),
             false,
             &mut rng,
@@ -450,6 +470,60 @@ mod tests {
         assert!(moved.is_none());
         assert!(npcs[0].home.is_none(), "the Guide stays homeless");
         assert_ne!(rng, before, "the picks still drew");
+        // `:5522-5523`: room + score passed with no mover → FoundHouseNoSpawn
+        // records LastFoundHouse and keeps the sticky canSpawn armed.
+        assert_ne!(
+            statics.last_found_house,
+            (0, 0),
+            "FoundHouseNoSpawn writes LastFoundHouse"
+        );
+        assert!(statics.wg_can_spawn);
+    }
+
+    /// `:72406` requires `Main.npc[i].active`: a dead homeless town NPC
+    /// (hp <= 0, still in the list until the post-pass retain) must not take
+    /// the prioritized slot ahead of a live one.
+    #[test]
+    fn a_dead_homeless_town_npc_is_not_prioritized() {
+        let mut dead = guide(0.0, 0.0, None);
+        dead.hp = 0;
+        let mut state = ArrivalState::new();
+        update_prioritized_town_npc(&[dead, guide(0.0, 0.0, None)], &mut state);
+        assert_eq!(state.prioritized, Some(NpcKind::Guide));
+        let mut dead_only = guide(0.0, 0.0, None);
+        dead_only.hp = 0;
+        let mut state2 = ArrivalState::new();
+        update_prioritized_town_npc(&[dead_only], &mut state2);
+        assert_eq!(state2.prioritized, None, "a corpse is never prioritized");
+    }
+
+    /// `SpawnTownNPC`'s StartRoomCheck/RoomNeeds failure clears the sticky
+    /// `WorldGen.canSpawn` (`:5996`/`:6001`/`:5630-5637`), like the full
+    /// `town_spawn::spawn_town_npc` path.
+    #[test]
+    fn a_failed_relocation_room_check_clears_the_sticky_can_spawn() {
+        let w = ground();
+        let mut npcs = vec![guide(66.0 * 16.0, 104.0 * 16.0, None)];
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::Guide);
+        let mut statics = TownSpawnStatics {
+            wg_can_spawn: true,
+            ..TownSpawnStatics::default()
+        };
+        let moved = spawn_town_npc_relocate(
+            &w,
+            &mut npcs,
+            &mut rooms,
+            &mut state,
+            &mut statics,
+            20,
+            20,
+            false,
+        );
+        assert!(moved.is_none());
+        assert!(!statics.wg_can_spawn);
+        assert_eq!(statics.last_found_house, (0, 0));
     }
 
     /// A player far from any house wall: 300 picks, two draws each, no
@@ -468,6 +542,7 @@ mod tests {
             &mut npcs,
             &mut rooms,
             &mut state,
+            &mut TownSpawnStatics::default(),
             Some((66.0 * 16.0, 104.0 * 16.0)),
             false,
             &mut rng,
@@ -508,5 +583,9 @@ mod tests {
         // Just inside the inflation edge: the player 950px left of the home.
         let edge = Some((1600.0 - 950.0, 1600.0, 20.0, 40.0));
         assert!(is_npc_evictable(0, edge, home));
+        // `Hitbox` truncates the position to int (`Entity.cs:175`): the
+        // inflated right edge is 620 + 20 + 960 = 1600, not > the tile's 1600.
+        let fractional = Some((620.9, 1600.0, 20.0, 40.0));
+        assert!(!is_npc_evictable(0, fractional, home));
     }
 }

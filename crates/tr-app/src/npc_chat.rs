@@ -199,7 +199,8 @@ impl Flags {
 /// `ConditionalDialogue.cs:85-102` — the probe REPLACES the pending row,
 /// clearing it when no condition holds); on the other nine ticks a pending
 /// row whose condition failed clears immediately. The `netMode != 2` gate
-/// is the port's single-player constant-on.
+/// lives at the caller (`world_sim/npcs.rs::update_npcs`, `NPC.cs:91760`:
+/// complete no-op on the server/host).
 ///
 /// `who` is the caller's NPC slot index — `whoAmI` (`Main.npc` index), fed
 /// by the `update_npcs` loop (`world_sim/npcs.rs`).

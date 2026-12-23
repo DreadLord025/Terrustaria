@@ -53,17 +53,80 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:63517`, the
-/// `isGeneratingOrLoadingWorld → noItem` path): the tile goes inactive with
-/// its type cleared — the helper `ocean.rs`'s caverers carve with.
-fn kill_tile_gen(t: &mut Tile) {
-    if !t.active() {
+/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64145`, tail
+/// `:64485-64548`, the `isGeneratingOrLoadingWorld → noItem` path): the
+/// `CheckTileBreakability` refusal (`:64165-64173`), the 51-on-wall-62
+/// `Next(4)` draw (`:64485`), `active(false)` / `halfBrick(false)` / frames
+/// `-1` / `ClearBlockPaintAndCoating()` / `frameNumber(0)` (`:64514-64519`),
+/// the `netMode != 1` liquid arms (`:64522-64536`, with their `Next(2)`
+/// draws), the `TruncatesWalls` `SquareWallFrame` (`:64542-64545`), then
+/// `type = 0`, `inActive(false)` and the 3×3 `SquareTileFrame`
+/// (`:64546-64548`). The item-drop / net / sound arms do not exist in the
+/// port's worldgen and the 419 logic-lamp poke is app-side wiring.
+fn kill_tile_gen(world: &mut World, rng: &mut Rng, x: i32, y: i32, flags: SeedFlags) {
+    let Some(head) = world.tile(x, y).copied() else {
+        return;
+    };
+    if !head.active() {
         return;
     }
-    t.flags &= !FLAG_ACTIVE;
-    t.kind = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
+    // `:64165-64173`: `2` refuses silently; `1` only flips `fail`, which
+    // affects the sound path the worldgen does not run.
+    if crate::edit::check_tile_breakability(world, x, y) == 2 {
+        return;
+    }
+    let i = world.index(x, y);
+    let kind = head.kind;
+    // `:64485-64488`: the 51-on-wall-62 `noItem` roll still burns one draw.
+    if kind == 51 && head.wall == 62 {
+        let _ = rng.range(0, 4);
+    }
+    // `:64514-64519`: active(false), halfBrick(false), frameX/Y = -1,
+    // ClearBlockPaintAndCoating(), frameNumber(0).
+    {
+        let t = &mut world.tiles[i];
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE);
+        t.set_slope(0);
+        t.frame_x = -1;
+        t.frame_y = -1;
+        t.set_paint(0);
+        t.flags &= !FLAG_FULLBRIGHT;
+    }
+    world.set_invisible_block(x, y, false);
+    world.set_frame_number(i, 0);
+    // `:64520-64536`: the liquid arms read the original type.
+    if kind == 58 && y > world.height - 200 {
+        // `:64522-64526`: hellstone below `Main.UnderworldLayer`.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind == 230 && flags.contains(SeedFlags::FOR_THE_WORTHY) && rng.range(0, 2) == 0 {
+        // `:64527-64531`: crispy honey on a good world.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind != 0
+        && (kind as usize) < crate::tiledata::TILE_COUNT
+        && (kind == 147 || kind == 224 || crate::tiledata::SET_ICES.has(kind))
+        && flags.contains(SeedFlags::FOR_THE_WORTHY)
+        && flags.contains(SeedFlags::REMIX)
+        && !flags.contains(SeedFlags::DRUNK)
+        && rng.range(0, 2) == 0
+    {
+        // `:64532-64536`: good-world remix ice melt.
+        let t = &mut world.tiles[i];
+        t.liquid = 64;
+        t.set_liquid_kind(LiquidKind::Water);
+    }
+    // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
+    // `TruncatesWalls` wall reframe is the radius-1 wall pass.
+    if kind != 419 && crate::tiledata::SET_TRUNCATES_WALLS.has(kind) {
+        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+    }
+    // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
+    world.tiles[i].kind = 0;
+    world.tiles[i].flags &= !FLAG_INACTIVE;
+    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
 }
 
 /// A `Main.tile[x, y].wall` read. An out-of-bounds cell is air, exactly like
@@ -91,10 +154,10 @@ fn dungeon_tile_at(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| TILE_DUNGEON.contains(&t.kind))
 }
 
-/// `WorldGen.WavyCaves` (`WorldGen.cs:12271-12311`) — the Constant's cave
+/// `WorldGen.WavyCaves` (`WorldGen.cs:12312-12353`) — the Constant's cave
 /// pass: `35 * (maxTilesX / 4200)^2` wavy caverers spread across the map from
 /// left to right, each starting at a y at least 80 rows from the previous
-/// one's. The `progress.Message` / `progress.Set` lines (`:12275`, `:12287`)
+/// one's. The `progress.Message` / `progress.Set` lines (`:12316`, `:12329`)
 /// are UI only and have no port state.
 pub(crate) fn wavy_caves(
     world: &mut World,
@@ -102,7 +165,7 @@ pub(crate) fn wavy_caves(
     streams: &mut Streams,
     opts: &GenOptions,
 ) {
-    // The body's own guard (`:12273`): the pass is registered for every
+    // The body's own guard (`:12314`): the pass is registered for every
     // world and the Constant (`WorldGen.dontStarveWorldGen`) is the only
     // seed that runs it — the pipeline seam gates the call the same way
     // (`pipeline.rs`'s `step_wavy_caves`), so a classic world draws nothing
@@ -113,7 +176,7 @@ pub(crate) fn wavy_caves(
         return;
     }
     let mut rng = streams.pass_rng();
-    // `num` / `num2` (`:12276-12281`): the caverer count from the width
+    // `num` / `num2` (`:12317-12322`): the caverer count from the width
     // factor, a remix Constant cutting it to a third.
     let factor = world.width as f64 / 4200.0;
     let mut count = (35.0 * factor * factor) as i32;
@@ -121,20 +184,20 @@ pub(crate) fn wavy_caves(
         count /= 3;
     }
     // `WorldGen.genRand.Next((int)Main.worldSurface + 100, Main
-    // .UnderworldLayer - 100)` (`:12288`, `:12297`) — `Main.worldSurface` is
+    // .UnderworldLayer - 100)` (`:12330`, `:12339`) — `Main.worldSurface` is
     // published onto `World.world_surface` by the terrain fill step
     // (`pipeline.rs:2443-2445`); `UnderworldLayer` is `maxTilesY - 200`
     // (`Main.cs:2790`).
     let (low, high) = ((world.world_surface as i32) + 100, world.height - 200 - 100);
-    // `num3` / `num4` (`:12282-12283`): the previous caverer's y — zero, so
+    // `num3` / `num4` (`:12324-12325`): the previous caverer's y — zero, so
     // the first is only re-rolled when it lands within 80 of row 0 — and
     // the 80-row separation.
     let mut last_y = 0;
     for i in 0..count {
-        // `num5` (`:12286`): the pass's progress fraction, here only the
+        // `num5` (`:12328`): the pass's progress fraction, here only the
         // `startX` spread across the map.
         let fraction = i as f64 / (count - 1) as f64;
-        // The 100-try rejection loop (`:12289-12298`).
+        // The 100-try rejection loop (`:12332-12340`).
         let mut y = rng.range(low, high);
         let mut tries = 0;
         while (y - last_y).abs() < 80 {
@@ -146,13 +209,13 @@ pub(crate) fn wavy_caves(
         }
         last_y = y;
         let start_x = 80 + ((world.width - 80 * 2) as f64 * fraction) as i32;
-        // The argument draws in the C#'s order (`:12304`): `Next(3, 6)`,
+        // The argument draws in the C#'s order (`:12346`): `Next(3, 6)`,
         // `NextDouble()`, `Next(300, 500)`. The C#'s `double
         // waveStrengthScalar` widens the int sum, so the cast lands here.
         let strength = (12 + rng.range(3, 6)) as f64;
         let percent = 0.25 + rng.next_f64();
         let steps = rng.range(300, 500);
-        // The try/catch (`:12302-12308`) swallowed every throw; the walker
+        // The try/catch (`:12344-12350`) swallowed every throw; the walker
         // below is bounds-checked cell by cell instead, so it cannot throw.
         wavy_caverer(
             world,
@@ -163,17 +226,18 @@ pub(crate) fn wavy_caves(
             percent,
             steps,
             -1,
+            opts.flags,
         );
     }
 }
 
-/// `WorldGen.WavyCaverer` (`WorldGen.cs:76716-76768`): the Constant's wavy
+/// `WorldGen.WavyCaverer` (`WorldGen.cs:77762-77818`): the Constant's wavy
 /// walker — a sine-stepped y on a straight x march, the tunnel widening from
 /// `num` to `num2` rows over the first `num4` steps, holding through the
 /// middle span (where the wave amplitude/period jitter draws) and narrowing
-/// back over the last `num4`. `type < 0` carves (`KillTile`), which is the
-/// only arm `WavyCaves` uses — it is the walker's one call site (`:12304`)
-/// and it always passes `-1`.
+/// back over the last `num4`. `type < 0` carves (`KillTile` at `:77813`),
+/// which is the only arm `WavyCaves` uses — it is the walker's one call site
+/// (`:12346`) and it always passes `-1`.
 #[allow(clippy::too_many_arguments)]
 fn wavy_caverer(
     world: &mut World,
@@ -184,17 +248,18 @@ fn wavy_caverer(
     wave_percent_scalar: f64,
     steps: i32,
     kind: i32,
+    flags: SeedFlags,
 ) {
     let mut x = start_x as f64;
     let rightward = start_x > world.width / 2;
     let num = 2 + rng.range(0, 2);
     let num2 = 15 + rng.range(0, 11);
     let num3 = 1 + rng.range(0, 2);
-    // `(int)Math.Ceiling((double)num2 / (double)num3)` (`:76723`).
+    // `(int)Math.Ceiling((double)num2 / (double)num3)` (`:77772`).
     let num4 = (num2 as f64 / num3 as f64).ceil() as i32;
     let mut num5 = 1.0f64;
     let mut num6 = 1.0f64;
-    // `(int)(-1.0 + NextDouble() * 3.0)` (`:76726`) — the -1 / 0 / 1 step.
+    // `(int)(-1.0 + NextDouble() * 3.0)` (`:77775`) — the -1 / 0 / 1 step.
     let num7 = (-1.0 + rng.next_f64() * 3.0) as i32;
     let mut num8 = num;
     let mut num9 = 0;
@@ -207,8 +272,8 @@ fn wavy_caverer(
             num5 = (num5 + (-0.5 + rng.next_f64()) * 0.25).clamp(0.5, 2.0);
             num6 = (num6 + (-0.5 + rng.next_f64()) * 0.02).clamp(0.9, 1.1);
         }
-        // `vector2D.Y = ...` (`:76740`) — a full re-assignment from the fixed
-        // start every step, so the walker's y never carries across steps.
+        // `vector2D.Y = ...` (`:77789-77790`) — a full re-assignment from the
+        // fixed start every step, so the walker's y never carries across steps.
         let mut y = start_y as f64
             + (num9 as f64 * 0.1 * num6 * wave_percent_scalar).sin() * num5 * wave_strength_scalar
             + (num9 * num7) as f64;
@@ -218,7 +283,7 @@ fn wavy_caverer(
         } else if closing {
             num8 = (num8 - num3).max(num);
         }
-        // `vector2D.Y -= (num10 + num8) / 4` (`:76750`) — int division.
+        // `vector2D.Y -= (num10 + num8) / 4` (`:77800`) — int division.
         y -= ((num10 + num8) / 4) as f64;
         for j in 0..num8 {
             let (px, py) = (x as i32, y as i32 + j);
@@ -227,7 +292,7 @@ fn wavy_caverer(
             }
             if kind >= 0 {
                 // `PlaceTile(num11, num12, type, mute: true, forced: true)`
-                // (`:76759`) — unreachable from the port (the only call site
+                // (`:77809`) — unreachable from the port (the only call site
                 // passes `-1`); the activation shape stands in for the full
                 // `PlaceTile` framing bookkeeping, which is recorded as a gap
                 // rather than half-ported.
@@ -235,8 +300,8 @@ fn wavy_caverer(
                     t.kind = kind as u16;
                     t.flags |= FLAG_ACTIVE;
                 }
-            } else if let Some(t) = world.tile_mut(px, py) {
-                kill_tile_gen(t);
+            } else {
+                kill_tile_gen(world, rng, px, py, flags);
             }
         }
     }
@@ -246,49 +311,12 @@ fn wavy_caverer(
 /// tail's horizontal lava caver, the Constant's dungeon cleanup: a wandering
 /// two-to-eight-row band around the water line that kills its tiles, spills
 /// lava into the gaps with a 1-in-15 roll, unifies the dungeon walls the band
-/// crosses and fills lava into the wet column below them.
+/// crosses and fills lava into the wet column below them. `pipeline.rs`'s
+/// `step_constant_lava_layer` passes the terrain step's `gv.water_line` into
+/// this single entry point.
 ///
-/// The fallback wrapper for a skipped Dungeon tail: a fresh seed-keyed
-/// stream and the legacy re-derived water line (see
-/// [`lava_layer_caverer_from`]). `pipeline.rs`'s `step_constant_lava_layer`
-/// calls this when `gv.dungeon_tail_rng` is empty; the fallback line is NOT
-/// the C# `GenVars.waterLine` (c3426) — the seam must call
-/// [`lava_layer_caverer_at`] with `gv.water_line` instead.
-pub(crate) fn lava_layer_caverer(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    let mut rng = streams.pass_rng();
-    lava_layer_caverer_from(world, &mut rng, streams, opts);
-}
-
-/// The corridor's `genRand` supplied by the caller, with the legacy
-/// fallback water line.
-///
-/// SEAM GAP (c3426): `pipeline.rs`'s `step_constant_lava_layer` still calls
-/// this wrapper without `gv.water_line`, so the line is re-derived from the
-/// FIRST draw of a fresh seed-keyed `pass_rng()` — NOT the C#
-/// `GenVars.waterLine`, which TerrainPass draws after its two head draws
-/// (`TerrainPass.cs:63,65`) and the whole per-column walk (`:88-205`) at
-/// `:214` (`(int)(Main.rockLayer + (double)Main.maxTilesY) / 2 +
-/// GenBase._random.Next(-100, 20)`, `GenBase._random => WorldGen.genRand`
-/// `GenBase.cs:9`) and stores at `:238` (`GenVars.waterLine = num13`);
-/// `LavaLayerCaverer` reads that static (`WorldGen.cs:74777-74779`). The
-/// pipeline's terrain step already publishes the drawn value as
-/// `gv.water_line` (`pipeline.rs:2829-2870`); once the step hands it to
-/// [`lava_layer_caverer_at`] this wrapper can be deleted.
-pub(crate) fn lava_layer_caverer_from(
-    world: &mut World,
-    rng: &mut Rng,
-    streams: &mut Streams,
-    opts: &GenOptions,
-) {
-    let water_line = {
-        let mut trng = streams.pass_rng();
-        ((world.rock_layer + world.height as f64) as i32) / 2 + trng.range(-100, 20)
-    };
-    lava_layer_caverer_at(world, rng, water_line, opts);
-}
-
-/// The body of [`lava_layer_caverer`] with the corridor's `genRand` and the
-/// C# `GenVars.waterLine` supplied by the caller: `LavaLayerCaverer()`
+/// The corridor's `genRand` and the C# `GenVars.waterLine` are supplied by
+/// the caller: `LavaLayerCaverer()`
 /// (`WorldGen.cs:74771-74907`) runs inside the Dungeon pass
 /// (`WorldGen.cs:14937-14940`), so its corridor draws continue that pass's
 /// `genRand`, already advanced by `SetupDungeonDataVariables` and the whole
@@ -317,18 +345,18 @@ pub(crate) fn lava_layer_caverer_at(
     {
         return;
     }
-    // `num` / `num2` / `num3` (`:73952-73954`): the two-row minimum, the
+    // `num` / `num2` / `num3` (`:74773-74775`): the two-row minimum, the
     // half-width 8, the 30-row wander clamp.
     let (num, num2, num3) = (2, 8, 30);
-    // `num5` / `num6` / `num7` (`:73956-73958`): the corridor's top and bottom
+    // `num5` / `num6` / `num7` (`:74777-74779`): the corridor's top and bottom
     // rows around the water line, and the wander centre `waterLine - 30`.
     let (mut top, mut bottom) = (water_line - 1, water_line + 1);
     let band = water_line - num3;
     let mut wander = band;
-    // `num4` (`:73955`): the running wall id carried across columns, -1 when
+    // `num4` (`:74776`): the running wall id carried across columns, -1 when
     // none is carried.
     let mut carry_wall: i32 = -1;
-    // `num9 = 10` and the `num9++` first line (`:73960-73963`): the first
+    // `num9 = 10` and the `num9++` first line (`:74781-74784`): the first
     // column is 11 and the last is `maxTilesX - 10`.
     let mut x = 10;
     while x < world.width - 10 {
@@ -345,15 +373,13 @@ pub(crate) fn lava_layer_caverer_at(
             bottom += rng.range(-4, 5);
             bottom = bottom.clamp(wander + num, wander + num2);
         }
-        // The corridor (`:74000-74008`): kill every tile of the band, and
+        // The corridor (`:74821-74829`): kill every tile of the band, and
         // spill a lava cell where the killed cell was bare and carries no
         // dungeon wall. The `&&` chain short-circuits, so the `Next(15)` is
         // drawn only on such a cell — and every killed cell is inactive
         // after its kill, so the live test is the wall.
         for i in top..=bottom {
-            if let Some(t) = world.tile_mut(x, i) {
-                kill_tile_gen(t);
-            }
+            kill_tile_gen(world, rng, x, i, opts.flags);
             let bare = world
                 .tile(x, i)
                 .is_some_and(|t| !t.active() && !WALL_DUNGEON.contains(&t.wall));
@@ -364,7 +390,7 @@ pub(crate) fn lava_layer_caverer_at(
                 }
             }
         }
-        // The wall arm (`:74009-74039`): walk the padded column, carry the
+        // The wall arm (`:74830-74860`): walk the padded column, carry the
         // first dungeon wall's id sideways across the corridor's rows, and
         // blank a wall that borders open rock or a dungeon brick.
         let mut corridor_open = true;
@@ -397,7 +423,7 @@ pub(crate) fn lava_layer_caverer_at(
         if corridor_open {
             carry_wall = -1;
         }
-        // The column tail (`:74040-74054`): every cell of the column below
+        // The column tail (`:74861-74875`): every cell of the column below
         // the corridor to the pre-underworld row turns its liquid into lava,
         // the thin ice 161 becomes stone 1 and the snow block 147 becomes
         // dirt 0 — each an independent `if`, in the C#'s order.
@@ -415,7 +441,7 @@ pub(crate) fn lava_layer_caverer_at(
             }
         }
     }
-    // The right-side fill (`:74056-74085`): for every dungeon wall in the
+    // The right-side fill (`:74877-74906`): for every dungeon wall in the
     // band, walk right to the next dungeon wall within 20 columns and fill
     // the gap between with the first wall's id.
     for l in 10..world.width - 10 {
@@ -477,7 +503,7 @@ mod tests {
     /// caverer count, the 100-try y rejection and the walker's own
     /// widening/narrowing spans land as carved (inactive) air, all inside the
     /// `InWorld` 20-fluff margin the walker gates on — and a classic world
-    /// draws nothing (the body's own guard, mirroring `:12273`).
+    /// draws nothing (the body's own guard, mirroring `:12314`).
     #[test]
     fn wavy_caves_carves_only_for_the_constant() {
         // 2100x700: the width factor `35 * (2100/4200)^2 = 8` caverers and
@@ -548,7 +574,7 @@ mod tests {
 
         let mut world = stone(w, h);
         // A wet cell well below the corridor and ice/snow cells the column
-        // tail converts (`:74040-74054`), plus an ice cell far above the band
+        // tail converts (`:74861-74875`), plus an ice cell far above the band
         // that no arm reaches.
         let (ice_below, snow_below, wet, ice_above) = (h - 100, h - 90, line + 50, 5);
         for &(x, y) in &[
@@ -604,7 +630,7 @@ mod tests {
         // wander can leave `top > bottom` and the C# carves nothing either.
         // The span has no tight bound above 3 (the untouched
         // `waterLine - 1 .. waterLine + 1` opening): each endpoint is clamped
-        // to its own window only on its own draw (`:73976-73999`), so a
+        // to its own window only on its own draw (`:74797-74820`), so a
         // wander moving between two draws stretches the corridor up to the
         // full `wander ± 30 ± 8` reach.
         for x in 11..=w - 10 {
@@ -633,7 +659,7 @@ mod tests {
             }
         }
 
-        // The 1-in-15 lava spill (`:74003`) fills some gaps of the band.
+        // The 1-in-15 lava spill (`:74824`) fills some gaps of the band.
         let lava = world
             .tiles
             .iter()
@@ -641,7 +667,7 @@ mod tests {
             .count();
         assert!(lava > 0, "the corridor spills lava");
 
-        // The column tail (`:74040-74054`): the wet cell below the corridor
+        // The column tail (`:74861-74875`): the wet cell below the corridor
         // keeps its amount and turns lava, the ice turns stone, the snow
         // turns dirt, and the ice above the band is untouched.
         let at = |x: i32, y: i32| world.tiles[world.index(x, y)];
@@ -708,5 +734,55 @@ mod tests {
         // The same seed draws the same corridor shape either way (the line
         // only shifts it), so the carved counts agree.
         assert_eq!(carved_at[0], carved_at[1], "same seed, same corridor shape");
+    }
+
+    /// `kill_tile_gen` mirrors `WorldGen.KillTile`'s generation tail
+    /// (`WorldGen.cs:64514-64548`): frames -1, the half-brick/slope/paint/
+    /// coating/inActive clears, the hellstone-below-`UnderworldLayer` lava
+    /// (`:64522-64526`) and the goodWorld-remix ice melt (`:64532-64536`).
+    #[test]
+    fn kill_tile_gen_mirrors_kill_tile_tail() {
+        let (w, h) = (120, 400);
+        let mut world = stone(w, h);
+        // y > height - 200: below `Main.UnderworldLayer`.
+        let (x, y) = (10, h - 150);
+        {
+            let t = &mut world.tiles[world.index(x, y)];
+            t.kind = 58; // hellstone
+            t.flags |= FLAG_HALF_BRICK | FLAG_INACTIVE | FLAG_FULLBRIGHT;
+            t.set_slope(2);
+            t.set_paint(7);
+        }
+        world.set_invisible_block(x, y, true);
+        let mut rng = Streams::new(0x5EED).pass_rng();
+        kill_tile_gen(&mut world, &mut rng, x, y, SeedFlags::from(CONSTANT));
+        let t = world.tiles[world.index(x, y)];
+        assert!(!t.active(), "the tile goes inactive");
+        assert_eq!(t.kind, 0, "type cleared");
+        assert_eq!((t.frame_x, t.frame_y), (-1, -1), "frames reset to -1");
+        assert!(!t.half_brick(), "halfBrick cleared");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert_eq!(t.paint(), 0, "paint cleared");
+        assert!(!t.fullbright_block(), "Glow coating cleared");
+        assert!(!world.invisible_block(x, y), "Echo coating cleared");
+        assert!(!t.inactive(), "inActive cleared");
+        assert_eq!(t.liquid, 128, "hellstone below the underworld line leaves lava");
+        assert_eq!(t.liquid_kind(), LiquidKind::Lava);
+
+        // The goodWorld+remix ice melt: pick a seed whose `Next(2)` is 0.
+        let remix = SeedFlags::from(SeedFlags::FOR_THE_WORTHY | SeedFlags::REMIX);
+        let mut seed = 1u64;
+        let mut rng = loop {
+            let mut probe = Streams::new(seed).pass_rng();
+            if probe.range(0, 2) == 0 {
+                break Streams::new(seed).pass_rng();
+            }
+            seed += 1;
+        };
+        let (ix, iy) = (20, 10);
+        world.tiles[world.index(ix, iy)].kind = 147; // snow block
+        kill_tile_gen(&mut world, &mut rng, ix, iy, remix);
+        let t = world.tiles[world.index(ix, iy)];
+        assert_eq!((t.liquid, t.liquid_kind()), (64, LiquidKind::Water));
     }
 }

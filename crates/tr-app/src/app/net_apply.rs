@@ -2063,8 +2063,8 @@ fn heal_effect_at_peer(app: &mut App, peer: u32, amount: i16) {
 /// forces the id to the sender (`:2180-2184`), stores the six bytes
 /// (`:2187-2192`), latches the `zone5[0]` rising edge into
 /// `NPC.Spawner.SpawnFaelings` (`:2195-2198` — the live
-/// `spawner::spawn_faelings` seam, W4-g48; the Shimmerfly 677 spawn is
-/// roster-gated inside until the kind lands, the scan draws run verbatim)
+/// `spawner::spawn_faelings` seam, W4-g48; the Shimmerfly 677 kind is
+/// rowed (`kind_from_net_id(677)` resolves), the scan draws run verbatim)
 /// and relays (`:2199`).
 pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: net::PlayerZone) {
     let was_faeling = app
@@ -2078,7 +2078,7 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
     }
     // `:2195-2198` — the faeling edge: `NPC.Spawner.SpawnFaelings(player16)`
     // on the zone5[0] rising edge (W4-g48 — the seam is live; the Shimmerfly
-    // 677 kind is roster-gated inside, the scan's draws run verbatim either
+    // 677 kind is rowed, the scan's draws run verbatim either
     // way, `spawner::spawn_faelings`). The peer's snapshot position stands
     // in for the C# `Main.player[num129]`; the draws ride the bare global
     // stream (the message handler's S1-E-21i precedent).

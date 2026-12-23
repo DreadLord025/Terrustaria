@@ -1355,7 +1355,7 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             | NpcKind::Buggy
             // W4-d42 rotation census (research/238 §7) - ONLY the kinds
             // whose PORTED machines write rotation join. IN: the 578
-            // bug's vx*0.1 (`NPC.cs:2047-2119`, FindFrame), the 593 walker's
+            // bug's vx*0.1 (`NPC.cs:68753-68754`, FindFrame), the 593 walker's
             // air tilt (`:75926`/`:75959`), the 603/609 waterfowl's vx*0.1
             // (`:73870`/`:73802`), the Owl's vx*0.1 (`:73684`), the
             // BloodSquid's hover Aim tilt (`HoverParams::BLOOD_SQUID`,
@@ -4035,13 +4035,15 @@ pub(crate) const D36_SHEETS: &[u32] = &[141, 148, 149, 153, 154, 155, 162, 173, 
 /// draw sheets, plus the vanilla placeholder slots 76/146/547 (NPCID
 /// None2/None3/DD2AttackerTest), and (audit 4 c19911/c19912) the d35 gaps
 /// 86 Unicorn, 104 Werewolf, 109 Clown, 110 SkeletonArcher, 120 ChaosElemental
-/// and 140 PossessedArmor — already in `STATIC_SHEET_NAMES` (bestiary rows)
-/// but never chained into `npc_sheets`. The multi-page atlas packs them all
+/// and 140 PossessedArmor, plus the d120 chatter town kinds' draw sheets
+/// (241-244 -> 142 SantaClaus, 178 Steampunker, 209 Cyborg; 160 Truffle rides
+/// D36_SHEETS) — all already in `STATIC_SHEET_NAMES` (bestiary rows) but
+/// never chained into `npc_sheets`. The multi-page atlas packs them all
 /// (assets.rs's STATIC_SHEET_NAMES); the C# loads every Images/NPC_<id>
 /// (`AssetInitializer.cs:430-433`).
 pub(crate) const AUDIT4_NPC_SHEETS: &[u32] = &[
-    76, 86, 87, 88, 89, 90, 91, 92, 104, 109, 110, 120, 140, 146, 440, 449, 450, 451,
-    452, 476, 547, 579, 591, 593, 622, 623,
+    76, 86, 87, 88, 89, 90, 91, 92, 104, 109, 110, 120, 140, 142, 146, 178, 209, 440,
+    449, 450, 451, 452, 476, 547, 579, 591, 593, 622, 623,
 ];
 /// The Pumpkin Moon family's draw (`S1-F-13b`): the sheet's real row
 /// (`NPC.SetFrameSize`'s integer-division height over `Main.npcFrameCount[type]`
@@ -5379,11 +5381,13 @@ fn player_draw_layers_with_shadow(
         light_eyebrella,
         female: !player.male(),
         // `PlayerDrawSet.cs:1759-1774`: `(merman || forceMerman) && !hideMerman`
-        // tilts the head; `!dead` only guards the else-clear, so a dead merman
-        // keeps the velocity tilt (the port has no persistent `headRotation`
-        // field, so the stateless fallback for the else arm is 0.0).
+        // tilts the head; `Player.cs:17133` integrates the death ragdoll
+        // `headRotation` (`UpdateDead`), and `:1771` only clears it while
+        // alive, so a dead player keeps the ragdoll value.
         head_rotation: if (player.merman || player.force_merman) && !player.hide_merman {
             (player.vy * player.facing as f32 * 0.1).clamp(-0.3, 0.3)
+        } else if player.dead {
+            player.head_rotation
         } else {
             0.0
         },
@@ -6546,6 +6550,31 @@ fn map_push_layer(
     }
 }
 
+/// Push one `PlayerDrawHeadLayers` quad at an explicit source frame row and
+/// width: the special head routines (`CapricornMask`, `RabbitOrder`,
+/// `BadgersHat`, `DeadCellsBeheadedHead`) read multi-frame `Armor_Head` strips
+/// (`Texture2D.Frame(1, n, 0, row)`, one 56-px frame per row) and/or widen the
+/// source rect (`HairFrame.Width += 2` for the Capricorn mask).
+#[allow(clippy::too_many_arguments)]
+fn map_push_frame(
+    layers: &mut Vec<([f32; 4], [f32; 2], [f32; 2], [f32; 4])>,
+    tex: Option<&BgTex>,
+    row: u32,
+    width: f32,
+    height: f32,
+    at: [f32; 2],
+    color: [f32; 4],
+    flip: bool,
+) {
+    if let Some(tex) = tex {
+        let mut uv = hair_uv_height(tex, row + 6, height);
+        if (tex.w - width).abs() > 0.5 {
+            uv[2] = uv[0] + (uv[2] - uv[0]) * (width / tex.w);
+        }
+        layers.push((flip_uv(uv, flip), at, [width, height], color));
+    }
+}
+
 /// `Main.MapPlayerRenderer.DrawPlayerHead` (`Main.cs:55954`): the local player's
 /// 84x84 head icon for the fullscreen map.
 ///
@@ -6567,11 +6596,12 @@ fn map_push_layer(
 /// `MapHeadRenderer.DrawPlayerHead` ignores it and blits the cached target with
 /// `Color.White` (`MapHeadRenderer.cs:39-53`), so no quad is faded here.
 ///
-/// Residual approximations: the special head routines 259 (rabbit order), 265
-/// (Badgers hat), 270 (Capricorn width+2), 282 (DeadCells animation), the
-/// head 109/271 extras, and hair-dye shaders are not reproduced — those heads
-/// fall through to the general helmet arm; beard visibility skips the accessory
-/// compatibility gate.
+/// Residual approximations: hair-dye shaders are not reproduced; the head-265
+/// Badgers Hat omits the `GlobalTimeWrappedHourly` row-3 blink; the head-271
+/// TV screen has no world state for `NPC.AnyDanger`, the Corrupt/Crimson
+/// zones and the town/party/lantern flags; beard visibility skips the
+/// accessory compatibility gate. The special heads 259/265/270/282 and the
+/// 109 Extra[276] / 271 GlowMask[309] layers are emitted.
 pub(crate) fn draw_player_map_icon(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
@@ -6726,9 +6756,10 @@ pub(crate) fn draw_player_map_icon(
         map_push_layer(&mut layers, assets.head.as_ref(), 56.0, base, skin, flip);
         map_push_layer(&mut layers, assets.eye_whites.as_ref(), 56.0, base, eye_white, flip);
         map_push_layer(&mut layers, assets.eyes.as_ref(), 56.0, base, eye, flip);
-        // `PlayerDrawHeadLayers.cs:57-60`: `yoraiz0rDarkness` (item 3581)
-        // overlays the eyes with `Extra[67]` in `colorHead` (skin colour).
-        if acc.yoraiz0r_darkness {
+        // `PlayerDrawHeadLayers.cs:57-60`: `yoraiz0rDarkness` (item 3581 / head
+        // 267, `Player.cs:37315`/`:37506`) overlays the eyes with `Extra[67]`
+        // in `colorHead` (skin colour).
+        if player.yoraiz0r_darkness {
             let tex = map_sheet_tex(r, "Extra_67");
             map_push_layer(&mut layers, tex.as_ref(), 56.0, base, skin, flip);
         }
@@ -6786,9 +6817,40 @@ pub(crate) fn draw_player_map_icon(
     if !hs.hide_hair && hs.hat_hair && !player.invis {
         map_push_layer(&mut layers, hair_alt_tex.as_ref(), 55.0, base, hair, flip);
     }
-    // `DrawPlayer_04_HatsWithFullHair` (`PlayerDrawHeadLayers.cs:231-265`; the
-    // head-259 rabbit-order special arm is approximated by the general arm).
-    if helmet_is_over_full_hair {
+    // `DrawPlayer_04_HatsWithFullHair` (`PlayerDrawHeadLayers.cs:231-265`).
+    if head == 259 {
+        // `DrawPlayer_04_RabbitOrder` (`PlayerDrawHeadLayers.cs:128-154`): the
+        // stacked Rabbit Order hats (`Armor_Head_259`, 27-frame strip) at
+        // `DisplayFrame = rabbitOrderFrame.DisplayFrame`, then the hair.
+        // `GetHatStacks(4955)` counts the hat in the functional and vanity
+        // head slots (the items have max stack 1), capped at 2.
+        let stacks = ((player.equipped[0] == 4955) as u8
+            + (player.equipped[10] == 4955) as u8)
+            .min(2);
+        let tex = assets.armor_head.get(259).copied().flatten();
+        if let Some(tex) = tex.as_ref() {
+            let frame = player.rabbit_order_frame.clamp(0, 26) as u32;
+            let frame_h = (tex.h as i32 / 27).max(1) as f32;
+            let origin = [tex.w * 0.5, frame_h * 0.5];
+            // `DrawPlayer_04_GetHatDrawPosition(drawinfo, (1, -26), 1)`.
+            let pos = [base[0] + dir, base[1] - 26.0];
+            let num = std::f32::consts::PI / 60.0;
+            let num2 = num * player.x % (std::f32::consts::PI * 2.0);
+            for k in (0..stacks as i32).rev() {
+                // `Vector2.UnitY.RotatedBy(theta).X` = -sin(theta).
+                let theta = num2 + num * k as f32;
+                let x = -theta.sin() * (k as f32 / 30.0) * 2.0 - (k * 2) as f32 * dir;
+                let at = [
+                    pos[0] + x - origin[0],
+                    pos[1] + (k * -14) as f32 - origin[1],
+                ];
+                map_push_frame(&mut layers, Some(tex), frame, 40.0, frame_h, at, armor_white, flip);
+            }
+        }
+        if !hs.hide_hair {
+            map_push_layer(&mut layers, hair_tex.as_ref(), 55.0, hair_pos, hair, flip);
+        }
+    } else if helmet_is_over_full_hair {
         if !hs.hide_hair {
             map_push_layer(&mut layers, hair_tex.as_ref(), 55.0, hair_pos, hair, flip);
         }
@@ -6820,8 +6882,61 @@ pub(crate) fn draw_player_map_icon(
         map_push_layer(&mut layers, tex.as_ref(), h, helmet_pos, color, flip);
     }
     // `DrawPlayer_06_NormalHats` (`PlayerDrawHeadLayers.cs:325-381`): the
-    // 270/265/282 special branches fall through to the plain HairFrame arm.
-    if helmet_is_normal {
+    // 270/265/282 special routines run ahead of the plain HairFrame arm.
+    if head == 270 {
+        // `DrawPlayer_04_CapricornMask` (`PlayerDrawHeadLayers.cs:121-126`):
+        // `HairFrame.Width += 2` (a 42-px source rect), `colorArmorHead` (no
+        // UseSkinColor swap).
+        let tex = assets.armor_head.get(270).copied().flatten();
+        map_push_frame(&mut layers, tex.as_ref(), 0, 42.0, 55.0, helmet_pos, armor_white, flip);
+    } else if head == 265 {
+        // `DrawPlayer_04_BadgersHat` (`PlayerDrawHeadLayers.cs:167-203`): the
+        // hat stack off `GetHatStacks(5004)` (one per head armor slot, capped
+        // at 2) on the 6-frame `Armor_Head_265` strip at `DisplayFrame`.
+        let stacks = ((player.equipped[0] == 5004) as u8
+            + (player.equipped[10] == 5004) as u8)
+            .min(2);
+        let tex = assets.armor_head.get(265).copied().flatten();
+        if let Some(tex) = tex.as_ref() {
+            let frame = player.rabbit_order_frame.clamp(0, 5) as u32;
+            let frame_h = (tex.h as i32 / 6).max(1) as f32;
+            let origin = [tex.w * 0.5, frame_h * 0.5];
+            // `DrawPlayer_04_GetHatDrawPosition(drawinfo, (0, -9), 1)`.
+            let pos = [base[0], base[1] - 9.0];
+            let num = std::f32::consts::PI / 60.0;
+            let num3 = num * player.x % (std::f32::consts::PI * 2.0);
+            let num4 = stacks as i32 * 4 + 2;
+            let mut num5 = 0i32;
+            for k in (0..num4).rev() {
+                let (row, num7) = if k == num4 - 1 {
+                    (0i32, 2i32)
+                } else if k == 0 {
+                    (5, 0)
+                } else {
+                    let r = 1 + num5 % 4;
+                    num5 += 1;
+                    (r, 0)
+                };
+                // `flag = (Main.GlobalTimeWrappedHourly + 180f) % 600f < 60f`
+                // has no clock on the map-head pass; it only skips the row-3
+                // frame during that window.
+                let theta = num3 + num * k as f32;
+                let x = -theta.sin() * (k as f32 / 10.0) * 4.0 - k as f32 * 0.1 * dir;
+                let at = [
+                    pos[0] + x - origin[0],
+                    pos[1] + (k * -4 + num7) as f32 * num - origin[1],
+                ];
+                map_push_frame(&mut layers, Some(tex), row as u32, 40.0, frame_h, at, armor_white, flip);
+            }
+        }
+    } else if head == 282 {
+        // `DrawPlayer_04_DeadCellsBeheadedHead` (`PlayerDrawHeadLayers.cs:156-165`):
+        // the 9-frame `Armor_Head_282` body strip on `miscCounter % 36 / 4`,
+        // `bodyFrame` (40x56, not HairFrame) at `helmetOffset`.
+        let tex = assets.armor_head.get(282).copied().flatten();
+        let row = (player.misc_counter % 36) / 4;
+        map_push_frame(&mut layers, tex.as_ref(), row, 40.0, 56.0, helmet_pos, armor_white, flip);
+    } else if helmet_is_normal {
         let color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
             skin
         } else {
@@ -6829,6 +6944,58 @@ pub(crate) fn draw_player_map_icon(
         };
         let tex = assets.armor_head.get(head as usize).copied().flatten();
         map_push_layer(&mut layers, tex.as_ref(), 55.0, helmet_pos, color, flip);
+        if head == 109 {
+            // `PlayerDrawHeadLayers.cs:354-358`: the Extra[276] overlay at `HairFrame`.
+            map_push_layer(&mut layers, assets.extra_276.as_ref(), 55.0, helmet_pos, color, flip);
+        }
+        if head == 271 {
+            // `PlayerDrawHeadLayers.cs:363-379`: the GlowMask[309] 6x4 TV screen.
+            // `DrawPlayer_Head_GetTVScreen` (`PlayerDrawLayers.cs:2516-2539`):
+            // the port Player carries the low-life, graveyard and wet gates;
+            // `NPC.AnyDanger`, the Corrupt/Crimson zones and the town/party/
+            // lantern flags are world state the map-head pass does not get.
+            let screen = if player.hp <= player.stat_life_max2 / 4 {
+                1
+            } else if player.zone_graveyard {
+                0
+            } else if player.wet {
+                2
+            } else {
+                3
+            };
+            if screen != 0 {
+                if let Some(glow) = assets
+                    .player_glow
+                    .iter()
+                    .find(|(i, _)| *i == 309)
+                    .and_then(|(_, t)| *t)
+                {
+                    let frame_y = if screen == 5 {
+                        if player.eye_frame > 0 { 2 } else { 0 }
+                    } else {
+                        (player.misc_counter % 20 / 5) as i32
+                    };
+                    // `GlowMask[309].Frame(6, 4, num, frameY, -2)`.
+                    let cell_w = (glow.w as i32 / 6) as f32;
+                    let cell_h = (glow.h as i32 / 4) as f32;
+                    let w = cell_w - 2.0;
+                    let sx = cell_w * screen as f32;
+                    let sy = cell_h * frame_y as f32;
+                    let du = (glow.uv[2] - glow.uv[0]) / glow.w;
+                    let dv = (glow.uv[3] - glow.uv[1]) / glow.h;
+                    let uv = flip_uv(
+                        [
+                            glow.uv[0] + du * sx,
+                            glow.uv[1] + dv * sy,
+                            glow.uv[0] + du * (sx + w),
+                            glow.uv[1] + dv * (sy + cell_h),
+                        ],
+                        flip,
+                    );
+                    layers.push((uv, helmet_pos, [w, cell_h], armor_white));
+                }
+            }
+        }
     }
     // `DrawPlayer_07_JustHair` (`PlayerDrawHeadLayers.cs:383-395`).
     if !helmet_is_normal
@@ -6946,6 +7113,15 @@ pub(crate) fn draw_player_map_icon(
             quads += 1;
         }
     };
+    // `AnOutlinedDrawRenderTargetContent.cs:27-62`: the composite and every
+    // ring copy are drawn into the 84x84 target, so the target edge clips
+    // them; clip the screen-space quads to the icon box (pos +/- 42*scale).
+    r.push_clip([
+        pos[0] - 42.0 * scale,
+        pos[1] - 42.0 * scale,
+        84.0 * scale,
+        84.0 * scale,
+    ]);
     // `AnOutlinedDrawRenderTargetContent.cs:38-49`: 8 black ring copies at Manhattan
     // radius 4 (`num = 2`, `num2 = num * 2 = 4`).
     for offset in [
@@ -6967,6 +7143,7 @@ pub(crate) fn draw_player_map_icon(
     }
     // `AnOutlinedDrawRenderTargetContent.cs:62`: the head composite itself.
     copy(r, [0.0, 0.0], None);
+    r.pop_clip();
     quads
 }
 
@@ -7016,12 +7193,12 @@ fn health_bar_screen_y(
 
 #[allow(clippy::too_many_arguments)]
 /// `Main.DrawInterface_14_EntityHealthBars`'s ordinary arm
-/// (`Main.cs:46021-46024`): every NPC with `life != lifeMax` and `ShowLife`
-/// (`:45835`) draws `Main.DrawHealthBar` (`:21909-22000`) under its box at
-/// `Y = position.Y + height + 10 + NPCAddHeight` (`num3 = 10f`, `:45913`,
-/// `:46023`). The port walks the list after the world pass (the vanilla
-/// interface order, `Main.cs:45810`) and uses the retail `Hb1`/`Hb2` strips.
-/// This is the ONLY NPC health bar pass — `Main.DrawNPC` (`Main.cs:22469`)
+/// (`Main.cs:47250-47254`): every NPC with `life != lifeMax` and `ShowLife`
+/// (`:47062`) draws `Main.DrawHealthBar` (`:22328-22420`) under its box at
+/// `Y = position.Y + height + 10 + NPCAddHeight + gfxOffY` (`num3 = 10f`,
+/// `:47150`, `:47253`). The port walks the list after the world pass (the vanilla
+/// interface order, `Main.cs:47037`) and uses the retail `Hb1`/`Hb2` strips.
+/// This is the ONLY NPC health bar pass — `Main.DrawNPC` (`Main.cs:22891`)
 /// draws no bar, and the ad-hoc red strip `draw_npcs` used to paint above
 /// the hitbox was the duplicate of the two-bars bug.
 pub(crate) fn draw_npc_health_bars(
@@ -7130,20 +7307,26 @@ pub(crate) fn draw_npc_health_bars(
                 (prev * 49.0 + nearest) / 50.0
             };
             destroyer_hb.set(smoothed);
-            // The bar's life reads the head (`num5 = realLife`, `:47188-47191`);
-            // the port resolves the 134 head slot directly.
-            let head = npcs
-                .iter()
-                .find(|c| crate::npc::wire_net_id(c.kind) == 134 && c.hp > 0);
-            let life = head.map_or(n.hp, |c| c.hp);
-            let max_life = head.map_or(n.max_hp, |c| c.max_hp);
+            // `Main.cs:47188-47191`: `int num5 = num2; if (type != 134 &&
+            // npc[num2].realLife != -1) num5 = npc[num2].realLife;` — the bar
+            // reads the head's own pool: the outer segment's slot when it IS
+            // the head (134) or has no realLife link, else its carrier head
+            // (port: `worm_id` + `seg_index == 0`, `Npc::carrier_index`), with
+            // NO hp > 0 filter and no fallback to the segment's own pool.
+            let head_idx = if crate::npc::wire_net_id(n.kind) == 134 {
+                idx
+            } else {
+                Npc::carrier_index(npcs, idx).unwrap_or(idx)
+            };
+            let life = npcs[head_idx].hp;
+            let max_life = npcs[head_idx].max_hp;
             let scale = 1.5;
             let ratio = life as f32 / max_life.max(1) as f32;
             let rgb = crate::combat_text::bar_color(ratio);
-            // `Lighting.Brightness` at the OUTER NPC's centre, lifted by
-            // `(num6 + 1) / 2` (`Main.cs:47192-47194`).
+            // `Lighting.Brightness` at the OUTER NPC's centre (`+ gfxOffY`),
+            // lifted by `(num6 + 1) / 2` (`Main.cs:47192-47194`).
             let tx = ((n.x + w * 0.5) / TILE_PX) as i32;
-            let ty = ((n.y + h * 0.5) / TILE_PX) as i32;
+            let ty = ((n.y + h * 0.5 + n.gfx_off_y) / TILE_PX) as i32;
             let raw = light.get(tx, ty);
             let brightness =
                 (style.brightness * (raw[0] + raw[1] + raw[2]) / 3.0 + 1.0) * 0.5;
@@ -7196,11 +7379,13 @@ pub(crate) fn draw_npc_health_bars(
             // head.height/2, ...)`.
             (vx + w * 0.5, vy + h * 0.5)
         } else {
-            // `Main.cs:46023-46024`: `X = position.X + width / 2`,
-            // `Y = position.Y + height + num3` (`num3 = 10 + NPCAddHeight`).
+            // `Main.cs:47250-47254`: `X = position.X + width / 2`,
+            // `Y = position.Y + height + num3 + gfxOffY`
+            // (`num3 = 10 + NPCAddHeight`; the worm arm at `:47372-47373` keeps
+            // its midpoint Y without `gfxOffY`).
             (
                 n.x + w * 0.5,
-                n.y + h + crate::combat_text::BAR_GAP + npc_add_height(n),
+                n.y + h + crate::combat_text::BAR_GAP + npc_add_height(n) + n.gfx_off_y,
             )
         };
         let box_ = crate::combat_text::Rect {
@@ -7217,13 +7402,13 @@ pub(crate) fn draw_npc_health_bars(
         let ratio = n.hp as f32 / n.max_hp as f32;
         let rgb = crate::combat_text::bar_color(ratio);
         // `Lighting.Brightness((int)((position.X + width / 2) / 16f),
-        // (int)((position.Y + height / 2) / 16f))` (`Main.cs:46024`):
+        // (int)((position.Y + height / 2 + gfxOffY) / 16f))` (`Main.cs:47253`;
+        // the worm arm samples the head the same way, `:47373`):
         // `GlobalBrightness * (color.X + color.Y + color.Z) / 3f`
         // (`Lighting.cs:118-122`) — the channel MEAN through the light
-        // style, not the max. (`npc.gfxOffY` rides the C# sample too; the
-        // port's `Npc` carries no gfx offset.)
+        // style, not the max.
         let tx = ((n.x + w * 0.5) / TILE_PX) as i32;
-        let ty = ((n.y + h * 0.5) / TILE_PX) as i32;
+        let ty = ((n.y + h * 0.5 + n.gfx_off_y) / TILE_PX) as i32;
         // R-24: `Lighting.Brightness` (`Lighting.cs:118-122`): the raw
         // `GlobalBrightness * mean` with NO style clamp/levels/perturb
         // (1.2 at full light). The old `style.shade` clamped it to 1.0.
@@ -9366,7 +9551,7 @@ pub(crate) fn draw_npcs(
     // W4-c39: the party-hat context (`Main.DrawNPCExtras`, `Main.cs:26914`):
     // `BirthdayParty.PartyIsUp`, the moon phase + day flag (the colour hash)
     // and the lookups the Extra_72 hat strip rides.
-    party: Option<(bool, u8, bool, &assets::Lookups)>,
+    party: Option<(bool, i32, bool, &assets::Lookups)>,
     // W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` - the
     // `GetMoonLordColoring` (`Main.cs:26325`) input for the Moon Lord family.
     latest_filter_strength: f32,
@@ -11863,10 +12048,10 @@ pub(crate) fn draw_npcs(
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
-            // W4-d120 — the chatter kinds' own sheets are DEFERRED (the
-            // ~73-px atlas headroom, the wyvern/d35 precedent): npc_sheet
-            // returns None and the draw skips; the arms keep the vanilla
-            // TextureAssets.Npc[type] ids for the atlas-repack wave.
+            // W4-d120 — the chatter kinds' own sheets: disabled by the old
+            // 8192 atlas bound, the multi-page atlas packs them and audit 4
+            // c19911/c19912 chains them into `npc_sheets` (142/178/209 via
+            // AUDIT4_NPC_SHEETS; 160 Truffle via D36_SHEETS).
             NpcKind::SantaClaus | NpcKind::Truffle | NpcKind::Steampunker | NpcKind::Cyborg => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
@@ -14729,7 +14914,7 @@ mod anchor_tests {
             n.vx = vx;
             n.vy = vy;
             n.find_frame();
-            // The vx*0.1 tilt (`NPC.cs:2047-2119` 578, `:69838` the fairies,
+            // The vx*0.1 tilt (`NPC.cs:68753-68754` 578, `:69838` the fairies,
             // `:73684` the Owl).
             assert!(
                 (n.rotation - vx * 0.1).abs() < 1e-6,
@@ -18649,12 +18834,13 @@ mod f533_tests {
         let k = [0u8, 80, 255, 100];
         let light = [0.5f32, 0.25, 1.0];
         let t = slime_self_color_tint(k, light);
-        let kf = |b: u8| b as f32 / 255.0;
-        let a1 = kf(100);
-        let f = 1.0 - a1;
-        assert!((t[0] - kf(0) * (0.5 + f)).abs() < 1e-6, "r {}", t[0]);
-        assert!((t[1] - kf(80) * (0.25 + f)).abs() < 1e-6);
-        assert!((t[2] - kf(255) * (1.0 + f)).abs() < 1e-6);
-        assert!((t[3] - (a1 + f * a1)).abs() < 1e-6);
+        // A4 p01932 c20032 — precomputed C# vector (`NPC.cs:94714-94717` +
+        // `:94991-94996`): a1 = 100/255, f = 155/255; R = 0, G = (80/255)*
+        // (0.25 + 155/255) = 0.26912726, B = 1.0 * (1 + 155/255) = 1.60784314,
+        // A = a1 + f*a1 = 41000/65025 = 0.63052672.
+        assert!(t[0].abs() < 1e-6, "r {}", t[0]);
+        assert!((t[1] - 0.26912726).abs() < 1e-5, "g {}", t[1]);
+        assert!((t[2] - 1.60784314).abs() < 1e-5, "b {}", t[2]);
+        assert!((t[3] - 0.63052672).abs() < 1e-5, "a {}", t[3]);
     }
 }

@@ -54,7 +54,7 @@
 //! spread's debuff-only re-hit ([`venom_burst_debuffs`]) is the
 //! `type == 283 && !active` early arm (`:12762-12766`).
 //!
-//! ## RNG (S1-A-10, the `UpdateProjectiles` stream `Main.cs:17775-17777`)
+//! ## RNG (S1-A-10, the `UpdateProjectiles` stream `Main.cs:18055-18057`)
 //!
 //! The AI arms take NO rng parameter: every `Main.rand` draw in these
 //! kinds' `AI_001` blocks feeds dust alone (the 207's trail dust 75

@@ -1385,10 +1385,10 @@ impl FrontScreenBehaviours for FrontScreen {
                 );
             }
             FrontScreen::ResourcePackSelection(state) => {
-                // `UIResourcePackSelectionMenu.Draw` (`:537-541`): the two
+                // `UIResourcePackSelectionMenu.Draw` (`:541-545`): the two
                 // pack lists, the titles, the header and Back/Open Folder.
                 // The returned key is the hovered button's MouseText
-                // (`DisplayMouseTextIfHovered`, `:503-535`), fed through the
+                // (`DisplayMouseTextIfHovered`, `:532-539`), fed through the
                 // port's `front_hint` notice channel.
                 let key = ui::resource_packs::draw(
                     d.renderer,
@@ -2603,10 +2603,17 @@ impl FrontScreenBehaviours for FrontScreen {
                         // `Main.SavePath/ResourcePacks` (`AssetInitializer.cs:
                         // 58-63`). `open_resource_packs_folder` creates the
                         // folder (`TryCreatingDirectory`) and fire-and-forgets
-                        // the OS shell open (`Utils.cs:1160-1179`).
+                        // the OS shell open (`Utils.cs:1187-1206`).
                         app.audio.play_menu("Menu_Tick");
                         if let Err(e) = ui::resource_packs::open_resource_packs_folder() {
                             log::warn!("opening the resource-pack folder failed: {e}");
+                            // `FancyErrorPrinter.ShowDirectoryCreationFailError`
+                            // (`FancyErrorPrinter.cs:80-112`) via the notice channel.
+                            if let Some(msg) = crate::resource_pack::resource_packs_dir()
+                                .and_then(|d| ui::resource_packs::directory_creation_fail_message(&e, &d))
+                            {
+                                app.front_hint = Some(msg);
+                            }
                         }
                         None
                     }

@@ -53,9 +53,9 @@ pub fn write(w: &mut Writer, world: &World) {
     for s in world.cave_back_style {
         w.i32(s); // caveBackStyle (`:1280-1283`)
     }
-    w.i32(world.ice_back_style as i32); // iceBackStyle (`:1284`)
-    w.i32(world.jungle_back_style as i32); // jungleBackStyle (`:1285`)
-    w.i32(world.hell_back_style as i32); // hellBackStyle (`:1286`)
+    w.i32(world.ice_back_style); // iceBackStyle (`:1284`, full int)
+    w.i32(world.jungle_back_style); // jungleBackStyle (`:1285`, full int)
+    w.i32(world.hell_back_style); // hellBackStyle (`:1286`, full int)
     // WorldFile.cs:1287-1298: spawn, layer heights, the time snapshot, the
     // moon phase, the blood moon/eclipse, the dungeon anchor. W4-f45 claims
     // the dungeon anchor + the evil flavour (the generator stamps them).
@@ -65,7 +65,7 @@ pub fn write(w: &mut Writer, world: &World) {
     w.f64(world.rock_layer);
     w.f64(world.time);
     w.boolean(world.day_time);
-    w.i32(world.moon_phase as i32);
+    w.i32(world.moon_phase); // _tempMoonPhase (`:1293`, full int)
     w.boolean(world.blood_moon);
     w.boolean(world.eclipse);
     // W4-c31 / W4-f45: the dungeon entrance anchor is live state. Keep ONE
@@ -303,14 +303,18 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.no_spiders_seed);
     // WorldFile.cs:1447: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
     // 50-53`) as a .NET string. A port-generated world has no manifest (empty
-    // string, the fresh-world arm); a retail `.wld`'s JSON survives the
-    // import/re-save via `World.manifest_json` (D5-6).
-    // Documented deviation (a20-109): C# always serializes the JSON object
-    // (empty manifest -> `{"GenPassResults":[],"Version":null,"GitSHA":null,
-    // "FinalHash":null}`, `WorldManifest.cs:11-32,50-53`); emitting that here for an
-    // empty `manifest_json` would change the v329 flags byte tables and the
-    // `save -> load -> save` byte-stability witnesses in `wld/mod.rs`.
-    w.cs_string(&world.manifest_json);
+    // string); C# always serializes the JSON object, an empty manifest giving
+    // `{"GenPassResults":[],"Version":null,"GitSHA":null,"FinalHash":null}`
+    // (`WorldManifest.cs:11-32,50-53`), so an empty `manifest_json` emits that
+    // canonical object (retail `.wld` JSON still survives verbatim via
+    // `World.manifest_json`, D5-6). Fixes a20-109.
+    const EMPTY_MANIFEST_JSON: &str =
+        "{\"GenPassResults\":[],\"Version\":null,\"GitSHA\":null,\"FinalHash\":null}";
+    w.cs_string(if world.manifest_json.is_empty() {
+        EMPTY_MANIFEST_JSON
+    } else {
+        world.manifest_json.as_str()
+    });
 }
 
 /// WorldFile.cs:1257-1266: the game mode and the nine world-flavour bools
@@ -458,12 +462,11 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     for s in &mut world.cave_back_style {
         *s = r.i32()?; // caveBackStyle (`:2087-2090`)
     }
-    // c3207: C# keeps these as `int` (`WorldFile.cs:2091-2093`); the port's
-    // World fields are `u8`, so the read truncates to the low byte (recorded
-    // deviation; widening the fields is cross-file in `world.rs`/`net.rs`).
-    world.ice_back_style = r.i32()? as u8; // iceBackStyle (`:2091`)
-    world.jungle_back_style = r.i32()? as u8; // jungleBackStyle (`:2092`)
-    world.hell_back_style = r.i32()? as u8; // hellBackStyle (`:2093`)
+    // C# keeps these as full `int` (`WorldFile.cs:2091-2093`); the World fields
+    // are `i32`, so the raw value round-trips unchanged (fixes c3207).
+    world.ice_back_style = r.i32()?; // iceBackStyle (`:2091`)
+    world.jungle_back_style = r.i32()?; // jungleBackStyle (`:2092`)
+    world.hell_back_style = r.i32()?; // hellBackStyle (`:2093`)
     // WorldFile.cs:2094-2106 — spawn, layers, time snapshot, moon phase, blood moon,
     // eclipse, dungeon.
     world.spawn_x = r.i32()?;
@@ -473,9 +476,9 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.time = r.f64()?;
     world.day_time = r.u8()? != 0;
     // `_tempMoonPhase` follows `_tempDayTime` (`WorldFile.cs:2100`).
-    // c3207: C# `_tempMoonPhase` is an `int` (`:2100`); the port's World field
-    // is `u8`, so the read keeps the low byte (D5-14, recorded deviation).
-    world.moon_phase = r.i32()? as u8; // `:2100` stores the raw int (D5-14; u8 field)
+    // C# `_tempMoonPhase` is a full `int` (`:2100`); the World field is `i32`,
+    // so the raw int is stored and re-written unchanged (fixes D5-14).
+    world.moon_phase = r.i32()?; // `:2100` stores the raw int
     world.blood_moon = r.u8()? != 0;
     world.eclipse = r.u8()? != 0;
     world.dungeon_x = r.i32()?; // dungeonX (`Main.cs:1214`, W4-c31)

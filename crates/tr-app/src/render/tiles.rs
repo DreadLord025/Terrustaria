@@ -4856,10 +4856,15 @@ pub(crate) fn draw_tiles(
         // `PostDrawTiles(false)` batch (`TileDrawing.cs:426`), before
         // `DrawMultiTileGrass` (`:427`) and `DrawTrees` (`:433`) — replay the
         // cells the walk recorded above.
+        let jar_ctx = crate::render::multi_tile_vines::JarIconCtx {
+            ess_scale: *ess_scale,
+            misc_counter: player.map_or(0, |p| p.misc_counter),
+            player_colors: crate::ui::PlayerColors::from_player(player),
+        };
         for v in deferred_vines.drain(..) {
             stats.quads += crate::render::multi_tile_vines::draw_vine_cell(
                 r, lookups, atlas, world, &v.tile, &v.dd, v.tf, &v.sw, v.tlx, v.tly,
-                v.tx, v.ty, v.tint, anim_time, params, v.shared_seed,
+                v.tx, v.ty, v.tint, anim_time, params, v.shared_seed, &jar_ctx,
             );
         }
         // c20994-c20996: `PostDrawTiles(false)` runs `DrawMultiTileGrass()`
@@ -5022,10 +5027,15 @@ pub(crate) fn draw_tiles(
     // `DrawMultiTileVines()` (`TileDrawing.cs:426`), before its own
     // `DrawTrees`/`DrawVines` (`:433-435`).
     if tile_filter == TileFilter::ScreenExtras && !scratch.multi_tile_vines.is_empty() {
+        let jar_ctx = crate::render::multi_tile_vines::JarIconCtx {
+            ess_scale: *ess_scale,
+            misc_counter: player.map_or(0, |p| p.misc_counter),
+            player_colors: crate::ui::PlayerColors::from_player(player),
+        };
         for v in std::mem::take(&mut scratch.multi_tile_vines) {
             stats.quads += crate::render::multi_tile_vines::draw_vine_cell(
                 r, lookups, atlas, world, &v.tile, &v.dd, v.tf, &v.sw, v.tlx, v.tly,
-                v.tx, v.ty, v.tint, anim_time, params, v.shared_seed,
+                v.tx, v.ty, v.tint, anim_time, params, v.shared_seed, &jar_ctx,
             );
         }
     }

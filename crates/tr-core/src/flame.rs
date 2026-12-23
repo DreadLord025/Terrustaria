@@ -130,8 +130,9 @@ pub struct FlameEnv {
     pub disco: [u8; 3],
     /// `Main.mouseTextColor` (190..=255): the moondial/teleporter pulse.
     pub mouse_text_color: u8,
-    /// `Main.moonPhase` (0..7): the moondial glow's source row.
-    pub moon_phase: u8,
+    /// `Main.moonPhase` (0..7 at runtime): the moondial glow's source row;
+    /// the `.wld` stores the raw `int` (`WorldFile.cs:2100`).
+    pub moon_phase: i32,
     /// `Main.sundialCooldown`.
     pub sundial_cooldown: i32,
     /// `Main.moondialCooldown`.
@@ -931,7 +932,7 @@ pub fn glow_quads(
         let m = env.mouse_text_color as f32 / 255.0;
         out.push(GlowQuad {
             sheet: GlowSheet::GlowMask(335),
-            src: [fx, fy + dd.add_fr_y as i32 + 54 * env.moon_phase as i32, w, h],
+            src: [fx, fy + dd.add_fr_y as i32 + 54 * env.moon_phase, w, h],
             dx: dx0,
             dy: dy0,
             color: [m, m, m, m],

@@ -289,7 +289,7 @@ mod tests {
     fn w4_g16_the_betsy_gore_jitters_with_two_doubles() {
         let w = air();
         let mut p = proj();
-        p.ai[0] = 15.0; // a legal gore frame (`ai[0] >= 15f`, `:69888`)
+        p.ai[0] = 15.0; // a legal gore frame (`ai[0] >= 15f`, `:69887`)
         let mut seed = 0;
         while UnifiedRandom::new(seed).next_max(5) != 0 {
             seed += 1;

@@ -485,6 +485,11 @@ impl App {
     // state and the projectiles it spawns are advanced this tick.
     self.phase("editing");
     self.update_editing(dt, screen);
+    // c14012 — `ItemCheck`'s head `itemAnimation--` (`Player.cs:43218-43224`)
+    // lands inside `update_editing`; re-snap `frame_inputs`' swing fields so
+    // the swing lights (`player_lights_b`), `PlayerFrame` and the draw read
+    // the post-ItemCheck value the C# `ApplyUseStyle`/`EmitUseVisuals` read.
+    crate::world_sim::player::resync_frame_inputs_swing(self);
     // `ItemCheck`'s per-tick use-visual arms (`Player.cs:44059-44062` —
     // `ItemCheck_EmitUseVisuals`): the melee sparkle, the use-visual gore
     // ladder and the lantern mote run every tick the item is in use, i.e.

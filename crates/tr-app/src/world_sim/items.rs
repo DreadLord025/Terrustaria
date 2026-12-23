@@ -825,6 +825,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             taken,
                             [pc.x, pc.y],
                         );
+                        // `AchievementsHelper.NotifyItemPickup` per accepted
+                        // void-bag fill (`Player.cs:39844`/`:39850`/`:39936`).
+                        if taken > 0 {
+                            if let Some(_done) = app
+                                .achievements
+                                .notify(achievements::CondKind::ItemPickup(kind))
+                            {
+                                log::info!("achievement completed");
+                            }
+                        }
                         remaining -= taken;
                     }
                     if remaining == 0 {
@@ -941,6 +951,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         taken,
                         [pc.x, pc.y],
                     );
+                    // `AchievementsHelper.NotifyItemPickup` per accepted
+                    // void-bag fill (`Player.cs:39844`/`:39850`/`:39936`).
+                    if taken > 0 {
+                        if let Some(_done) = app
+                            .achievements
+                            .notify(achievements::CondKind::ItemPickup(kind))
+                        {
+                            log::info!("achievement completed");
+                        }
+                    }
                     remaining -= taken;
                 }
                 if remaining == 0 {
@@ -1043,7 +1063,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let mut drop = items[i].clone();
             // W4-g15 lane 5 — the reservation gate
             // `playerIndexTheItemIsReservedFor != Main.myPlayer`
-            // (`WorldItem.cs:683` CheckLavaDeath / `:159` TryCombining):
+            // (`WorldItem.cs:692` CheckLavaDeath / `:159` TryCombining):
             // a drop reserved for ANOTHER peer neither burns nor combines.
             // The port's host owns every drop in SP (the map is empty);
             // the MP reservation lives in `net_reserved` (the same read
@@ -1051,7 +1071,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // The port's host owns every drop in SP (the map is empty); in MP
             // the `ItemOwner` encoding makes an ABSENT key the C# 255
             // (unreserved) state, and a `who` of 255 is unreserved too. Both
-            // read as `playerIndex != Main.myPlayer` at `:683`/`:159`.
+            // read as `playerIndex != Main.myPlayer` at `:692`/`:159`.
             let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
                 Some((who, _)) => *who != app.local_id as u8 && *who != 255,
                 // The client `ItemOwner` handler removes the entry when
@@ -1060,8 +1080,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 None => false,
             };
             let was_grabbed = drop.being_grabbed;
-            // W4-g15 lane 5 — `TryFillBucket` (`WorldItem.cs:399-402`,
-            // `:548-571`): an empty bucket (205) resting in the rain on a
+            // W4-g15 lane 5 — `TryFillBucket` (`WorldItem.cs:408-411`,
+            // `:557-580`): an empty bucket (205) resting in the rain on a
             // wind-allowing wall at the surface fills into a water bucket
             // (206), keeping its stack. The C# runs it BEFORE UpdateShimmer
             // and MoveInWorld; the two draws (`Next(num3)`, `NextFloat`) ride
@@ -1082,7 +1102,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     day_rate,
                 );
             }
-            // `WorldItem.cs:459-481` — `UpdateShimmer`'s shimmered sparkle runs
+            // `WorldItem.cs:464-490` — `UpdateShimmer`'s shimmered sparkle runs
             // INSIDE UpdateShimmer (`:403`, `:412`) BEFORE the `:527-554` ramp
             // and BEFORE `TryCombiningIntoNearbyItems` (`:413`) / the monster
             // arms (`:414-421`), same slot order on the `UpdateItems` stream.
@@ -1106,7 +1126,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let grab_delay_pre = drop.grab_delay_time;
             let (shimmered_pre, shimmer_time_pre, pos_pre) =
                 (drop.shimmered, drop.shimmer_time, drop.pos);
-            let mut move_state = drop.shimmer_phase(world, step);
+            let move_state = drop.shimmer_phase(world, step);
             if !was_grabbed && move_state.is_some() {
                 // `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`).
                 if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
@@ -1135,7 +1155,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     let sx = center.x as i32 as f32;
                     let sy = center.y as i32 as f32;
                     let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
-                    audio.play_use_sound(sh_idx, sx, sy, 0.0, rng);
+                    let _ = audio.play_use_sound(sh_idx, sx, sy, 0.0, rng);
                     let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
                     for _ in 0..20 {
                         let di = app.dust.new_dust(
@@ -1615,10 +1635,17 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         // `:586-590` — the recover: `Center = spawn.ToWorldCoordinates()`
                         // (the +8/+8 cell centre), `velocity = Zero`. The SP
                         // target is the world spawn; a validated bed overrides.
+                        // `CheckInWorld` `:582-598` — `((!instanced && Main.netMode != 0)
+                        // || Main.LocalPlayer.SpawnX < 0) ? (Main.spawnTileX/Y) :
+                        // (LocalPlayer.SpawnX/Y)`: any multiplayer session (host or
+                        // client) recovers to the world spawn; the validated bed
+                        // override applies only in singleplayer (netMode == 0).
+                        // `bed_spawn` is the port's saved per-player spawn.
                         let (sx, sy) = match world.bed_spawn {
                             Some((bx, by))
-                                if crate::world_sim::editing::bed_spawn_valid(world, bx, by)
-                                    .is_ok() =>
+                                if crate::bug_net::role_net_mode(&app.net) == 0
+                                    && crate::world_sim::editing::bed_spawn_valid(world, bx, by)
+                                        .is_ok() =>
                             {
                                 (bx, by)
                             }
@@ -1732,7 +1759,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // `update_shimmer`; the remaining app side effects (the
             // `ShimmerEffect` dust/sound and the app-side arms) run after the
             // step's items borrow is released.
-            if drop.shimmer_effects_due() {
+            // The inline-transformed drops already emitted their `ShimmerEffect`
+            // in their own slot above (RNG draws done); only the non-Transform
+            // app-wholesale arms (coin merge / decraft / releases) still need
+            // the post-tick apply, and the RNG-free progression notify below.
+            if drop.shimmer_effects_due() && !drop.shimmered {
                 shimmer_due.push(i as u32);
             }
             items[i] = drop;
@@ -1787,6 +1818,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // inside that pass at its C# position (`WorldItem.cs:423-426`, before
     // CheckLavaDeath / CheckInWorld / DespawnIfMeetingConditions).
     crate::shimmer::apply_due_transforms(app, &shimmer_due);
+    // `WorldItem.GetShimmered`'s `AchievementsHelper.NotifyProgressionEvent(27)`
+    // (`WorldItem.cs:1880`) for the inline-transformed drops whose
+    // `ShimmerEffect` drew in slot order inside the pass (RNG-free notify).
+    for _ in 0..shimmer_progression_due {
+        let _ = app.notify_progression_net(27);
+    }
     // The deferred `WorldItem.cs:450-453` decrement: one tick off every live
     // drop's grab delay, AFTER the grant read the pre-decrement value
     // (`:602`). Removed drops are already gone; the freshly spawned
@@ -2007,6 +2044,9 @@ pub(crate) fn spawn_item_drop_with_prefix(
     ty: i32,
     prefix: u16,
 ) {
+    // `Item.cs:41860-41906` — the carried-prefix entry is still an
+    // `Item.NewItem` head: remap BEFORE the velocity draws (`:41934-41943`).
+    let kind = seasonal_remap(kind, rng);
     let _ = spawn_item_drop_at_with_prefix(
         items,
         rng,
@@ -2055,6 +2095,9 @@ pub(crate) fn spawn_npc_item_drop(
     velocity: Option<Vec2>,
     grab_delay_all: bool,
 ) {
+    // `Item.cs:41860-41906` — the seasonal Heart 58 / Star 184 remap runs
+    // BEFORE `Item.Prefix` (`:41922`).
+    let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, -1, rng);
     let pos = center - Vec2::splat(crate::item::SIZE * 0.5);
     let vel = velocity.unwrap_or_else(|| {
@@ -2211,6 +2254,10 @@ fn spawn_item_drop_at(
     if count == 0 {
         return;
     }
+    // `Item.cs:41860-41906` — the seasonal Heart 58 / Star 184 remap runs
+    // BEFORE `Item.Prefix` (`:41922`) and draws on the anniversary /
+    // both-seasons arms.
+    let kind = seasonal_remap(kind, rng);
     // `Item.NewItem`'s `prefix: -1` on the tile/pot loot calls
     // (`WorldGen.cs:54248+`): the natural roll. Non-prefixable kinds draw
     // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate). `Item.Prefix` runs
@@ -2294,6 +2341,8 @@ pub(crate) fn spawn_item_drop_centre_prefix(
     centre: Vec2,
     prefix: u16,
 ) {
+    // `Item.cs:41860-41906` — remap BEFORE `Item.Prefix` (`:41922`).
+    let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
     spawn_item_drop_at_with_prefix(
         items,
@@ -2352,6 +2401,8 @@ pub(crate) fn spawn_item_drop_centre_prefix_at(
     prefix: u16,
     slot: usize,
 ) {
+    // `Item.cs:41860-41906` — remap BEFORE `Item.Prefix` (`:41922`).
+    let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
     let Some(drop) = build_item_drop(
         rng,
@@ -2384,7 +2435,9 @@ pub(crate) fn spawn_inventory_overflow_drop(
     centre: Vec2,
     prefix: u16,
 ) {
-    // `RequestNewItem` -> `Item.NewItem` -> `item.Prefix(prefix)` (`Item.cs:41922`).
+    // `RequestNewItem` -> `Item.NewItem` -> the seasonal remap (`Item.cs:41860-41906`)
+    // then `item.Prefix(prefix)` (`Item.cs:41922`).
+    let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
     if let Some(i) = spawn_item_drop_at_with_prefix(
         items,
@@ -2637,6 +2690,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     spawn_player_drop(
         &mut app.items,
         &app.world,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         item.kind,
         item.count,
         item.prefix,
@@ -2718,6 +2772,7 @@ fn drop_interrupt_actions(app: &mut App) {
 fn spawn_player_drop(
     items: &mut Vec<ItemDrop>,
     world: &tr_core::World,
+    rng: &mut UnifiedRandom,
     kind: u16,
     count: u32,
     prefix: u16,
@@ -2729,6 +2784,13 @@ fn spawn_player_drop(
         // `Item.NewItem`'s `stack <= 0` early return (`Item.cs:49660-49663`).
         return;
     }
+    // `Item.cs:41860-41906` — the seasonal Heart 58 / Star 184 remap runs
+    // BEFORE `SetDefaults`/`Prefix`; the anniversary / both-seasons arms draw
+    // `Main.rand.NextFromList` on this spawn's stream.
+    let tenth = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let kind = seasonal_pickup_kind(kind, tenth, world.halloween, world.xmas, rng);
     let mut drop = ItemDrop::new(
         kind,
         count,
@@ -2843,6 +2905,43 @@ pub fn seasonal_pickup_kind(
         }
     }
     kind
+}
+
+/// `Item.NewItem`'s head (`Item.cs:41860-41906`): the seasonal Heart 58 / Star
+/// 184 remap reads the C# `Main.tenthAnniversaryWorld` / `Main.halloween` /
+/// `Main.xMas` statics. The world-less spawn funnel cannot borrow `World`, so
+/// the world's resolved flags are mirrored here whenever the world derives
+/// them ([`install_season_flags`], called from `App::enter_loaded_world` and
+/// the net world-info / install season re-derives — the same shape as
+/// `registry::install_variant_flags`). Thread-local so parallel test rigs
+/// never cross-talk.
+std::thread_local! {
+    static MAIN_SEASON: std::cell::Cell<(bool, bool, bool)> =
+        const { std::cell::Cell::new((false, false, false)) };
+}
+
+/// Mirrors the world's resolved `Main.tenthAnniversaryWorld` ->
+/// `World.seeds[TENTH_ANNIVERSARY]`, `Main.halloween` -> `World.halloween`,
+/// `Main.xMas` -> `World.xmas` into [`MAIN_SEASON`] for the world-less
+/// `Item.NewItem` funnel.
+pub(crate) fn install_season_flags(world: &tr_core::World) {
+    let flags = (
+        world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        world.halloween,
+        world.xmas,
+    );
+    MAIN_SEASON.with(|c| c.set(flags));
+}
+
+/// The funnel-side `Item.NewItem` seasonal remap: reads the mirrored season
+/// statics and runs [`seasonal_pickup_kind`]. Called ONCE per spawn, before
+/// the prefix roll and the velocity draws — never on an already-remapped kind
+/// (the tenth-anniversary `Next(3)` list can return 58/184 itself).
+fn seasonal_remap(kind: u16, rng: &mut UnifiedRandom) -> u16 {
+    let (tenth, halloween, xmas) = MAIN_SEASON.with(|c| c.get());
+    seasonal_pickup_kind(kind, tenth, halloween, xmas, rng)
 }
 
 #[cfg(test)]
