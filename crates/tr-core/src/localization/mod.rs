@@ -483,7 +483,7 @@ impl LanguageManager {
     }
 
     /// `LanguageManager.FindAll(LanguageSearchFilter)`
-    /// (`LanguageManager.cs:379-390`): the matching texts in the
+    /// (`LanguageManager.cs:391-402`): the matching texts in the
     /// `_localizedTexts` Dictionary's insertion order.
     pub fn find_all(&self, filter: impl Fn(&str, &LocalizedText) -> bool) -> Vec<LocalizedText> {
         self.text_order
@@ -495,12 +495,12 @@ impl LanguageManager {
     }
 
     /// `Language.SelectRandom(Lang.CreateDialogFilter(prefix))`
-    /// (`LanguageManager.cs:392-411`) with the caller's drawn index: the
+    /// (`LanguageManager.cs:404-423`) with the caller's drawn index: the
     /// count walk, then the SECOND walk picks by `--num == index` — the
     /// **reverse** position: index 0 answers the LAST matching row,
     /// index `count-1` the first. `LocalizedText.Empty` when nothing
-    /// matches (`:410`). The C# draws `Main.rand.Next(count)` itself
-    /// (`:402`); the port takes the draw as the parameter so the stream
+    /// matches (`:422`). The C# draws `Main.rand.Next(count)` itself
+    /// (`:414`); the port takes the draw as the parameter so the stream
     /// stays the caller's — INCLUDING the `Next(0)` draw of an empty
     /// category (the C# pays it, `UnifiedRandom.cs:140`).
     pub fn select_random_from_dialog(&mut self, prefix: &str, index: i32) -> LocalizedText {
@@ -745,7 +745,7 @@ mod tests {
     }
 
     /// L9-9 — the C# substitution regex is `{(?!?)?([a-zA-Z][\w\.]*)}`
-    /// (`VariableText.cs:121`): the marker is empty, `?` or `?!`. A bare
+    /// (`Localization/VariableText.cs:29`): the marker is empty, `?` or `?!`. A bare
     /// `{!Name}` is NOT a token and stays in the output as plain text.
     #[test]
     fn l9_9_a_bare_exclamation_is_not_a_condition() {
@@ -823,7 +823,7 @@ mod tests {
         );
     }
 
-    /// W4-d120 — `SelectRandom` (`LanguageManager.cs:392-411`) picks by
+    /// W4-d120 — `SelectRandom` (`LanguageManager.cs:404-423`) picks by
     /// `--num == index`: index 0 is the LAST matching row, `count-1` the
     /// first, in the Dictionary's insertion order. The conditional rows
     /// (`{?Night}`…) only count while their substitution holds

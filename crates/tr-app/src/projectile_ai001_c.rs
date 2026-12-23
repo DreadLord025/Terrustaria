@@ -38,8 +38,9 @@
 //! (`:58547-58717`), the clamp (`:58718-58734`) and the movement stand-in.
 //!
 //! RNG: the module takes the `UpdateProjectiles` stream (`Main.cs:18055-18057`)
-//! and consumes every `Main.rand` step of these kinds' C# blocks IN ORDER,
-//! while the dust/sound bodies stay unspawned (the slice-B convention). The
+//! and consumes every `Main.rand` step of these kinds' C# blocks IN ORDER
+//! (the dust draws run on the live `DustPool`; the sound bodies stay
+//! unspawned, the slice-B convention). The
 //! draws are dust-only, but they sit on the shared stream, so they must be
 //! stepped (W3 audit `projectile_ai001_c_145`/`_239`):
 //! - 634/635: the dust-type `Utils.SelectRandom` picks (`:55418`/`:55428`),
@@ -839,8 +840,8 @@ fn move_only(p: &mut Projectile, world: &World) {
 // =====================================================================
 // Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value below is hand-derived from the cited C# lines;
-// the RNG-order argument is by construction (the dust bodies stay
-// unspawned and every `Main.rand` step is consumed in the C# order).
+// the RNG-order argument is by construction (every `Main.rand` step is
+// consumed in the C# order on the live dust pool / scratch pool).
 // =====================================================================
 #[cfg(test)]
 mod tests {
@@ -912,7 +913,8 @@ mod tests {
     }
 
     /// The direct `step` driver with an explicit `local_owner` (owner 0 in
-    /// every other witness).
+    /// every other witness): a scratch pool + the permissive on-screen ctx
+    /// (the `ProjectilePool::update` scratch shape) and no player centre.
     fn step_owned(
         p: &mut Projectile,
         w: &World,
@@ -921,7 +923,18 @@ mod tests {
         local_owner: u8,
     ) {
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        step(p, w, npcs, num_updates, local_owner, &mut rng);
+        let mut dust = DustPool::new();
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        step(
+            p, w, npcs, num_updates, local_owner, None, &mut rng, &mut dust, &ctx,
+        );
     }
 
     /// The gate is disjoint from A's and B's kind lists, the riders, the
@@ -974,7 +987,8 @@ mod tests {
     /// fired on ticks 35..40 = 6 times → vel.y ≈ 6 × 0.025 = 0.15; the
     /// alpha fades 30/tick to 0; the frame alternates every 2 ticks
     /// (40 ticks → 20 advances → frame 0). The expert homing
-    /// (`:58176-58195`) is unreachable in the normal-mode port.
+    /// (`:58176-58195`) is Classic-only-off here (`npc_expert_mode` false
+    /// for `game_mode == 0`).
     #[test]
     fn s1_d_5c_the_plantera_seeds_pin_at_thirtyfive_and_fall_at_0025() {
         let w = world();
@@ -1257,10 +1271,11 @@ mod tests {
 
     // ---- Audit 4 fix witnesses: p00647 (WRITTEN, NOT RUN) -------------------
 
-    /// A scripted stream for the blaze dust census: `Next(5)`/`Next(4)` =
-    /// 0 (the 242 type pick and the Next(4)==0 gate), everything else 1.
+    /// A scripted stream for the blaze dust census: `Next(5)` = `pick5`
+    /// (the dust-type pick), `Next(4)`/`Next(1)` = 0, everything else 1.
     struct BlazeScriptRng {
         draws: u32,
+        pick5: i32,
     }
 
     impl tr_core::loot::DropRng for BlazeScriptRng {
@@ -1270,7 +1285,9 @@ mod tests {
         }
         fn next_max(&mut self, max: i32) -> i32 {
             self.draws += 1;
-            if max == 5 || max == 4 || max == 1 {
+            if max == 5 {
+                self.pick5
+            } else if max == 4 || max == 1 {
                 0
             } else {
                 1
@@ -1286,20 +1303,33 @@ mod tests {
         }
     }
 
-    /// c17584 — the `:55562` `Next(4) == 0` arm picks the 242 dust type via
-    /// `SelectRandom(5)` and each of the two `Dust.NewDust(type = 242)` calls
-    /// spends a 7th `Next(-10, 6)` draw (`Dust.cs:221-223`): 1 (type pick) +
-    /// 1 (12) + 1 (64) + 1 (4) + 2 × (2 doubles + 6 base + 1 type + 1 fadeIn)
-    /// + 1 (12) + 1 (3) = 26 draws.
+    /// c17584 — the `:55562` `Next(4) == 0` arm picks num33 via
+    /// `SelectRandom(5)` and each of its two `Dust.NewDust(type = num33)`
+    /// calls spends a 7th `Next(-10, 6)` draw (`Dust.cs:221-223`) when the
+    /// type is 242 or 59..=65: pick5 0 → 242 spends 2 more draws than pick5
+    /// 1 → 73 across the two loop bodies.
     #[test]
     fn c17584_the_blaze_next4_arm_spends_the_dust_type_extra_draw() {
         let w = world();
-        let mut p = proj(NEBULA_BLAZE_1, 4.0, 0.0);
-        p.ai[1] = 2.0; // middle of the retry window, no acquisition branch
-        let mut rng = BlazeScriptRng { draws: 0 };
-        step(&mut p, &w, &[], -1, 0, &mut rng);
-        assert_eq!(rng.draws, 26, "the two 242-type NewDust 7th draws are spent");
-        assert_eq!(p.ai[1], 3.0, "the retry bump");
+        let run = |pick5: i32| -> u32 {
+            let mut p = proj(NEBULA_BLAZE_1, 4.0, 0.0);
+            p.ai[1] = 2.0; // middle of the retry window, no acquisition branch
+            let mut rng = BlazeScriptRng { draws: 0, pick5 };
+            let mut dust = DustPool::new();
+            let ctx = SpawnCtx {
+                screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+                max_dust_to_draw: 6000,
+                ..Default::default()
+            };
+            step(&mut p, &w, &[], -1, 0, None, &mut rng, &mut dust, &ctx);
+            assert_eq!(p.ai[1], 3.0, "the retry bump");
+            rng.draws
+        };
+        assert_eq!(
+            run(0),
+            run(1) + 2,
+            "the two type-242 NewDust 7th draws are spent (`Dust.cs:223`)"
+        );
     }
 
     /// c17585 — the 634/635 acquisition scan is gated on
@@ -1407,5 +1437,90 @@ mod tests {
         q.direction = -1;
         step_owned(&mut q, &w, &[], -1, 0);
         assert_eq!(q.sprite_direction, -1, "zero velocity keeps the direction");
+    }
+
+    // ---- Audit 4 fix witnesses: p00648 ------------------------------------
+
+    /// p00648 c17597 — 275/276 expert homing (`Projectile.cs:58176-58195`):
+    /// in an Expert world (`game_mode == 1` → `Main.expertMode`) the seed
+    /// homes toward the local player centre: dir = normalize(player − Center)
+    /// × 18, velocity = (velocity × 69 + dir) / 70, minimum speed 14,
+    /// `tileCollide` cleared and `timeLeft` capped at 180.
+    #[test]
+    fn c17597_the_plantera_seeds_home_in_expert_mode() {
+        let mut w = world();
+        w.game_mode = 1; // Expert
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut dust = DustPool::new();
+        let ctx = SpawnCtx {
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        let mut p = proj(SEED_PLANTERA, 2.0, 0.0);
+        p.time_left = 600;
+        // Seed centre (167, 167); the player centre 100 px to the right →
+        // dir (18, 0); vel (2, 0) → 156/70 = 2.2286 < 14 → normalised × 14.
+        step(
+            &mut p,
+            &w,
+            &[],
+            -1,
+            0,
+            Some((267.0, 167.0)),
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        assert!((p.vel.x - 14.0).abs() < 1e-4, "vx {}", p.vel.x);
+        assert!(p.vel.y.abs() < 1e-6, "vy {}", p.vel.y);
+        assert!(!p.tile_collide, "tileCollide cleared (`:58190`)");
+        assert_eq!(p.time_left, 180, "timeLeft capped (`:58191-58194`)");
+        // Classic (`game_mode == 0`) does not home.
+        let classic = world();
+        let mut c = proj(SEED_PLANTERA, 2.0, 0.0);
+        c.time_left = 600;
+        step(
+            &mut c,
+            &classic,
+            &[],
+            -1,
+            0,
+            Some((267.0, 167.0)),
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(c.vel.x, 2.0, "classic does not home");
+        assert_eq!(c.time_left, 600, "classic keeps timeLeft");
+    }
+
+    /// p00648 c17598 — the 645 blocked-move latch is unconditional
+    /// (`Projectile.cs:18134-18139`, no `ai[1]` guard): the scan substep
+    /// (`numUpdates == 0`) sets `ai[1] = -1` and then the movement runs
+    /// with `tileCollide` still true (`:57922-57925`); a blocked move on
+    /// that substep latches the cloud instead of killing the slot.
+    #[test]
+    fn c17598_the_645_blocked_scan_substep_latches_instead_of_dying() {
+        let mut w = world();
+        // The dart sits at (160, 160) 10×10, moving +20 px: the step reaches
+        // x 180..190 and meets the solid tile at col 11 (px 176..192, row 10
+        // = py 160..176); the +Y probe stays in col 10 (air).
+        let i = w.index(11, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // A 32×32 NPC at (124, 149) → centre (140, 165), 25 px from the
+        // dart centre (165, 165), clear line (cols 8..10, no block).
+        let mut n = npc_at(124.0, 149.0);
+        n.size_override = Some((32.0, 32.0));
+        let npcs = [n];
+        let mut p = proj(POISON_DART, 20.0, 0.0);
+        p.ai[1] = 100.0; // pos.y 160 > 100 → tileCollide (`:57922-57925`)
+        step_owned(&mut p, &w, &npcs, 0, 0);
+        assert_eq!(p.ai[0], 0.0, "the scan reset the counter (`:57985`)");
+        assert_eq!(p.ai[1], -1.0, "the cloud latch (`:57986`)");
+        assert!(p.active, "the blocked 645 arm latches, never kills (`:18134`)");
+        assert!(p.net_update, "netUpdate = true (`:18138`)");
+        assert_eq!(p.vel, Vec2::ZERO, "the blocked X axis was clipped");
     }
 }

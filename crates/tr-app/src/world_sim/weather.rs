@@ -97,8 +97,15 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
     // (a17-rain-02-4). The setter keeps the two C# read sites in one snapshot.
     app.rain
         .set_allow_rain(app.window_focused && !app.game_paused);
-    app.rain
-        .update(&app.world, &inputs, dt, Some((&mut app.dust, &ctx)));
+    // The drop-spawn / impact-gate / splash `Dust.NewDust` rolls draw the bare
+    // `Main.rand` stream (`Rain.cs:56-57,123,162-165,207-210`): `app.rngs.global()`.
+    app.rain.update_with_rng(
+        &app.world,
+        &inputs,
+        dt,
+        Some((&mut app.dust, &ctx)),
+        app.rngs.global(),
+    );
 }
 
 /// The cross-system inputs of the vanilla lightning chain
@@ -221,7 +228,7 @@ fn lantern_sky_edge(is_host: bool, edge: Option<bool>) -> Option<bool> {
 /// The weather tick runs before that add (E3-1), so the
 /// post-add comparisons the C# makes inside `Main.UpdateTime` need this
 /// predicted value. A pinned/frozen clock does not advance.
-fn post_tick_time(app: &App, dt: f32) -> f64 {
+pub(crate) fn post_tick_time(app: &App, dt: f32) -> f64 {
     if crate::env::day_pinned() {
         return app.world.time;
     }
@@ -1024,11 +1031,20 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             // `maxValue = (int)(27000.0 / num9)`, `Next(maxValue) == 0`.
             let num8 = day_rate.max(1);
             let max_value = (27000.0 / num8 as f64) as i32;
-            if app
-                .rngs
-                .stream(crate::app::RngKey::UpdateTime)
-                .next_max(max_value)
-                == 0
+            // c25807 — the `npcs` phase already pre-drew this tick's roll
+            // ahead of the town-arrival draws (`Main.cs:66896` runs before
+            // `:66994`); consume that stashed result when present. Direct
+            // `update_world_time` callers (no `npcs` phase) draw here.
+            let fired = match app.town_arrival.pending_homeless_roll.take() {
+                Some(v) => v,
+                None => {
+                    app.rngs
+                        .stream(crate::app::RngKey::UpdateTime)
+                        .next_max(max_value)
+                        == 0
+                }
+            };
+            if fired
             {
                 // I8-19 — the C# homeless block (`Main.cs:66882-66901`)
                 // runs BEFORE `UpdateTime_SpawnTownNPCs` (`:66994`), so

@@ -97,27 +97,28 @@ pub fn description_scale_y(wrapped_height: f32, large: bool) -> f32 {
 }
 
 /// The tracker bar's centre-out geometry (`DrawProgressBar`,
-/// `UIAchievementListItem.cs:241-256`), for the row's `Width = 80` call
-/// (`:138`, `:149`): `num = Clamp(progress, 0, 1)`; the fill anchor is
-/// `spot + (1, 8) + ((num - 0.5) * width, 0)` then `X--` (`:245-250`); the
-/// fill is `width * num` wide, the black remainder `width * (1 - num)` from
-/// the same anchor, the 2 px blip draws only when `progress != 0` (`:252`).
+/// `UIAchievementListItem.cs:227-260`), for the row's `Width = 80` call
+/// (`:141` `num5 = 80f`, call `:152`): `num = Clamp(progress, 0, 1)` (`:244`);
+/// the fill anchor is `spot + (1, 8) + ((num - 0.5) * width, 0)` then `X--`
+/// (`:248`, `:252-253`); the fill is `width * num` wide (`:254`), the black
+/// remainder `width * (1 - num)` from the same anchor (`:259`), the 2 px blip
+/// draws only when `progress != 0` (`:255-258`).
 /// Returns `(anchor, fill_w, remainder_w, blip)`.
 pub fn tracker_bar_geometry(
     spot: [f32; 2],
     width: f32,
     progress: f32,
 ) -> ([f32; 2], f32, f32, bool) {
-    let num = progress.clamp(0.0, 1.0); // `:241`
-    let mut anchor = [spot[0] + 1.0, spot[1] + 8.0]; // `:245`
-    anchor[0] += (num - 0.5) * width; // `:249`
-    anchor[0] -= 1.0; // `position.X--` (`:250`)
+    let num = progress.clamp(0.0, 1.0); // `:244`
+    let mut anchor = [spot[0] + 1.0, spot[1] + 8.0]; // `:248`
+    anchor[0] += (num - 0.5) * width; // `:252`
+    anchor[0] -= 1.0; // `position.X--` (`:253`)
     (anchor, width * num, width * (1.0 - num), progress != 0.0)
 }
 
-/// The tracker readout's colours (`UIAchievementListItem.cs:139-148`):
+/// The tracker readout's colours (`UIAchievementListItem.cs:142-151`):
 /// fill `(100, 255, 100)`, track White, both `Lerp(c, Black, 0.25)` when not
-/// hovered; the blip is the fill at alpha 0.5 (`:149`'s `MultiplyRGBA`).
+/// hovered; the blip is the fill at alpha 0.5 (`:152`'s `MultiplyRGBA`).
 pub fn tracker_bar_colors(hovered: bool) -> ([u8; 4], [u8; 4], [u8; 4]) {
     let dim = |c: [u8; 4]| {
         if hovered {
@@ -126,9 +127,9 @@ pub fn tracker_bar_colors(hovered: bool) -> ([u8; 4], [u8; 4], [u8; 4]) {
             super::char_creation::lerp_rgb(c, [0, 0, 0, 255], 0.25)
         }
     };
-    let fill = dim([100, 255, 100, 255]); // `:139-143`
-    let track = dim([255, 255, 255, 255]); // `:144-148`
-    let blip = [fill[0], fill[1], fill[2], 127]; // alpha 0.5 (`:149`)
+    let fill = dim([100, 255, 100, 255]); // `:142-146`
+    let track = dim([255, 255, 255, 255]); // `:147-151`
+    let blip = [fill[0], fill[1], fill[2], 127]; // alpha 0.5 (`:152`)
     (track, fill, blip)
 }
 
@@ -206,17 +207,19 @@ const BACK_BLUE: [u8; 4] = [63, 82, 151, 255];
 // `(13, 20, 44)*0.8` with the `MouseOver` pair `(46, 60, 119)` /
 // `(20, 30, 56)` (`UIAchievementListItem.cs:47-48`, `:188-196`), the title
 // `(73, 94, 171)` (`UIAchievementsMenu.cs:61`), the tracker colours via
-// d81's `tracker_bar_colors` (`:139-149`).
+// d81's `tracker_bar_colors` (`:142-152`).
 
-/// The unlocked/locked name tints — `Color.Lerp(Silver/Gold, White, hover)`.
-const SILVER: [f32; 4] = [0.753, 0.753, 0.753, 1.0];
-const GOLD: [f32; 4] = [1.0, 0.843, 0.0, 1.0];
-const DESCRIPTION_LOCKED: [f32; 4] = [0.663, 0.663, 0.663, 1.0]; // `Color.DarkGray`
-const DESCRIPTION_OPEN: [f32; 4] = [0.753, 0.753, 0.753, 1.0]; // `Color.Silver`
-const CATEGORY_ICON_TINT: [f32; 4] = [0.753, 0.753, 0.753, 1.0];
+/// The unlocked/locked name tints — `Color.Lerp(Silver/Gold, White, hover)`
+/// (`UIAchievementListItem.cs:114-115`). Exact XNA byte colours: Silver
+/// (192, 192, 192), Gold (255, 215, 0), DarkGray (169, 169, 169).
+const SILVER: [f32; 4] = [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0];
+const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
+const DESCRIPTION_LOCKED: [f32; 4] = [169.0 / 255.0, 169.0 / 255.0, 169.0 / 255.0, 1.0]; // `Color.DarkGray`
+const DESCRIPTION_OPEN: [f32; 4] = [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0]; // `Color.Silver`
+const CATEGORY_ICON_TINT: [f32; 4] = [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0];
 
 /// `Color.Gray` — the inner-panel splices' unhovered tint
-/// (`UIAchievementListItem.cs:115`). XNA Gray is (128, 128, 128), unlike
+/// (`UIAchievementListItem.cs:118`). XNA Gray is (128, 128, 128), unlike
 /// Silver's (192, 192, 192).
 const GRAY: [f32; 4] = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
 
@@ -225,14 +228,21 @@ const BAR_W: f32 = 80.0;
 /// The bar's thickness — `float num3 = 8f`.
 const BAR_H: f32 = 8.0;
 
-/// Mixes two colours (`Color.Lerp`'s linear interpolation).
+/// Mixes two colours in XNA byte space: `Color.Lerp(a, b, t)` truncates each
+/// `(byte)(a + (b - a) * t)` channel (`UIAchievementListItem.cs:115, :117`,
+/// emulated by `super::color::lerp`). The unit-float inputs are snapped back
+/// to their exact bytes (`k / 255`) first so no truncated constant drifts a
+/// channel, then converted with `color::tint`.
 fn lerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-        a[3] + (b[3] - a[3]) * t,
-    ]
+    let bytes = |c: [f32; 4]| {
+        [
+            (c[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c[3] * 255.0).round().clamp(0.0, 255.0) as u8,
+        ]
+    };
+    super::color::tint(super::color::lerp(bytes(a), bytes(b), t))
 }
 
 /// `InitializePage`'s outer container (`:…`): `Width 0.8`, `MaxWidth
@@ -275,7 +285,7 @@ pub const PANEL_PADDING: [f32; 4] = [12.0, 0.0, 12.0, 12.0];
 
 /// The `UIList` — `Width -25`, `Height -50`, `Top 50`, `ListPadding 5`
 /// (`UIAchievementsMenu.cs:51-56`), resolved against the panel's INNER rect
-/// (`UIElement.Recalculate`, `UIElement.cs:287-288`): the 12 px side padding
+/// (`UIElement.Recalculate`, `UIElement.cs:304-308`): the 12 px side padding
 /// insets X and width; the zeroed top leaves Y at the panel's own top.
 pub fn list_rect(panel: &[f32; 4]) -> [f32; 4] {
     let inner = uistate::inner(inner_panel(panel), PANEL_PADDING);
@@ -332,7 +342,7 @@ pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// (`_textSize.X + PaddingLeft + PaddingRight`, `UITextPanel.cs:133`, through
 /// [`uistate::text_panel_rect`]) and then centred by `HAlign 0.5` on the
 /// FINAL width (`result.X += parentDimensions.Width * HAlign - result.Width *
-/// HAlign`, `UIElement.cs:321-325`) — clamp first, align after, unlike the
+/// HAlign`, `UIElement.cs:325-326`) — clamp first, align after, unlike the
 /// hint-based [`back_rect`]. `ContainsPoint` reads the same `_dimensions`
 /// (`UIElement.cs:360-362`).
 pub fn back_panel_rect(
@@ -378,8 +388,8 @@ pub const LIST_PADDING: f32 = 5.0;
 
 /// The `UIList` content height (`UIList.RecalculateChildren`,
 /// `UIList.cs:116-128`): every row's outer height plus one `ListPadding`
-/// **per row, the last included** (`:125`); the single-row list drops it
-/// (`:122`). N rows = N*(102+5); one row = 102; none = 0. The trailing 5 px
+/// **per row, the last included** (`:124-127`); the single-row list drops it
+/// (`:124`). N rows = N*(102+5); one row = 102; none = 0. The trailing 5 px
 /// is scrollable — `SetView` receives this total as `maxViewSize`
 /// (`UIList.UpdateScrollbar`, `:130-137`). The shared port is
 /// `uistate::list_total_height`; the uniform-height closed form below is its
@@ -436,7 +446,7 @@ pub fn wheel_target(panel: &[f32; 4], mouse: Vec2) -> bool {
 /// the bar always takes it, latching `_isDragging` when the handle is hit —
 /// when the content fits, the handle fills the track and the clamp keeps the
 /// view at 0 (`SetView` `:74-78`), but the latch (and the white handle tint,
-/// `:122`) still arms.
+/// `:123`) still arms.
 pub fn scrollbar_press(
     panel: &[f32; 4],
     rows: usize,
@@ -490,19 +500,27 @@ pub fn filter_visible(categories: &[bool; 4], category: Category) -> bool {
 }
 
 /// Which row (in registry order) the pointer is over, by the row lattice.
-/// The list rect gates first — `UIList.ContainsPoint` (`UIElement.cs:354-357`
-/// via `GetElementAt` `:327-341`) rejects a point outside the viewport before
+/// The list rect gates first — `UIElement.ContainsPoint` (`UIElement.cs:360-362`
+/// via `GetElementAt` `:330-345`) rejects a point outside the viewport before
 /// any row is considered; the inner list itself answers `ContainsPoint` with
 /// `true` (`UIList.cs:16-19`), so the row rects (gaps included) decide.
+///
+/// Each candidate row's shifted rect is tested with the same int-truncating
+/// [`super::in_rect`] the hover path uses (`UIElement.ContainsPoint`,
+/// `UIElement.cs:360-362`): C# truncates the shifted row rect and the pointer
+/// before comparing, so a fractional scroll must not be divided in float
+/// space (the old lattice missed the row's top pixel and let a negative
+/// numerator fall into row 0).
 pub fn row_at(list: &[f32; 4], scroll: f32, mouse: Vec2, rows: usize) -> Option<usize> {
     if !super::in_rect(mouse, *list) {
         return None;
     }
-    let idx = ((mouse.y - list[1] + scroll) / (ROW_H + 5.0)) as usize;
     // The row's own box: the 5 px gap below a row belongs to no row
     // (`UIAchievementListItem.ContainsPoint` = the panel rect).
-    let within = (mouse.y - list[1] + scroll) % (ROW_H + 5.0) < ROW_H;
-    (idx < rows && within).then_some(idx)
+    (0..rows).find(|&i| {
+        let rect = row_rect(list, i);
+        in_rect([rect[0], rect[1] - scroll, rect[2], rect[3]], mouse)
+    })
 }
 
 /// The category toggle under the pointer (`FilterList`'s click arm).
@@ -523,9 +541,9 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
 }
 
 /// `UIElement.ContainsPoint` → `Rectangle.Contains(point.ToPoint())`
-/// (`UIElement.cs:354-357`): the shared [`super::in_rect`] truncates both the
+/// (`UIElement.cs:360-362`): the shared [`super::in_rect`] truncates both the
 /// rect (`_dimensions.ToRectangle()`, `CalculatedStyle.cs:15-18`) and the
-/// point (`point.ToPoint()`, `Utils.cs:1817-1820`) to ints before the
+/// point (`point.ToPoint()`, `Utils.cs:1903-1906`) to ints before the
 /// left/top-inclusive, right/bottom-exclusive test (K10-26). This local call
 /// shape stays (`[x,y,w,h]`, point) for the screen's tests; the arithmetic
 /// lives in the one shared helper. W6-UI-CRAFT.
@@ -551,8 +569,8 @@ pub fn desc_key(name: &str) -> String {
 /// and never in `Draw`/`RecalculateChildren` (`UIList.cs:118-130,179-186`);
 /// `CompareTo` reads `IsCompleted` at sort time, so a completion while the
 /// menu is open does not reorder the rows until the next rebuild. Snapshot
-/// this once on open and on `FilterList` (cross-file state seam pending:
-/// `App` in `app/flow.rs`, `app/clicks.rs`, `app/frame/draw.rs`).
+/// this once on open and on `FilterList` — stored in `App.achievements_order`
+/// (`app/mod.rs`, `app/clicks.rs`, `app/frame/draw.rs`).
 pub fn sorted_row_snapshot(manager: &AchievementManager) -> Vec<usize> {
     manager.sorted_indices()
 }
@@ -588,7 +606,7 @@ pub fn visible_rows(manager: &AchievementManager, categories: &[bool; 4]) -> Vec
 /// live menu/world, K7-20 removed the port's former dim).
 /// `mouse_text_color` is `Main.mouseTextColor` (the cycling 225±30 grey the
 /// category tooltip draws with, `UIAchievementsMenu.cs:132`); `dragging` is
-/// the scrollbar's `_isDragging` latch (`UIScrollbar.cs:122`'s handle-tint
+/// the scrollbar's `_isDragging` latch (`UIScrollbar.cs:123`'s handle-tint
 /// gate — the hover half is re-derived from the pointer here, the sound
 /// edge ticks in `App::achievements_hover_tick`).
 #[allow(clippy::too_many_arguments)]
@@ -625,7 +643,7 @@ pub fn draw_screen(
     );
 
     // `base.Draw` walks the outer container's children in append order
-    // (`UIElement.DrawChildren`, `UIElement.cs:161-167`): the `UIPanel`
+    // (`UIElement.DrawChildren`, `UIElement.cs:164-170`): the `UIPanel`
     // (`UIAchievementsMenu.cs:50`) draws first — its own children, in append
     // order, are the `UIList` (`:56`), the `UIScrollbar` (`:86`) and the
     // category strip (`:102`) — then the title (`:62`), then the Back panel
@@ -1370,7 +1388,7 @@ fn draw_progress(
 
 /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`):
 /// four black copies at `shadowDirection * spread` (`spread = 2`) under the
-/// text (`UIAchievementListItem.cs:124,151`). `shadow = baseColor * Black`
+/// text (`UIAchievementListItem.cs:127,133,154`). `shadow = baseColor * Black`
 /// keeps only the alpha channel.
 fn hud_item_text_shadow(
     r: &mut SpriteRenderer,

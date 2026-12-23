@@ -108,16 +108,16 @@ pub(crate) fn pass_silt(
 const TILE_COBWEB: i32 = 51;
 
 /// The walls the port's terrain pre-lays under every solid row
-/// (`terrain.rs:353-360`) — the deviation counterpart of the C#'s `wall > 0`
+/// (`terrain.rs:548-565`) — the deviation counterpart of the C#'s `wall > 0`
 /// (the `spider_gem_moss.rs::BASELINE_WALLS` precedent): vanilla leaves the
 /// underground wall 0 until `Cave Walls` runs, so its surface-gate
 /// `wall > 0` only counts walls a pass painted; the port reads its baseline
 /// walls as unwalled.
 ///
-/// F9: wall 2 is NOT excluded — `DirtWallBackgrounds` (`:11858-11893`) paints
+/// F9: wall 2 is NOT excluded — `DirtWallBackgrounds` (`:11894-11932`) paints
 /// wall 2 over the near-surface band before Webs, so vanilla's `wall > 0` is
 /// true there. Above the surface the port's terrain pre-lay leaves wall 0
-/// (it only sets walls below `top + 2`, `terrain.rs:353`), so dropping 2 here
+/// (it only sets walls below `top + 2`, `terrain.rs:548`), so dropping 2 here
 /// matches vanilla exactly; below the surface the `num > worldSurface` arm
 /// short-circuits the gate before `walled` is consulted.
 const BASELINE_WALLS: [u16; 3] = [1, 187, 216];
@@ -267,7 +267,7 @@ pub(crate) fn pass_slush(
 }
 
 /// `Main.tileDungeon` (`Main.cs:7992-7997`) — the dungeon bricks the
-/// Cavinator refuses to carve through (`WorldGen.cs:80038`).
+/// Cavinator refuses to carve through (`WorldGen.cs:81529-81533`).
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10606`) — the dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
@@ -358,7 +358,7 @@ fn can_be_cleared_during_generation(
 }
 
 /// The Mountain Caves pass (`MountainCaveOpenings`,
-/// `WorldGen.cs:11820-11893`): per `GenVars.mCaveX/mCaveY` anchor, a
+/// `WorldGen.cs:14943-14957`): per `GenVars.mCaveX/mCaveY` anchor, a
 /// `CaveOpenater` surface-opening walk then a recursive `Cavinator` with
 /// `Next(40, 50)` recursion budget (the argument draws BEFORE the
 /// Cavinator's own draws). A no-op until d101's Mount Caves producer
@@ -453,7 +453,7 @@ fn cave_openater(
     }
 }
 
-/// `WorldGen.Cavinator` (`WorldGen.cs:81462-81574`): the recursive cave
+/// `WorldGen.Cavinator` (`WorldGen.cs:81458-81574`): the recursive cave
 /// blob walker. Per segment: `Next(7, 15)` radius, `Next(2)` direction,
 /// `Next(20, 40)` step budget, `Next(10, 20) * 0.01` downward velocity;
 /// per iteration the `Next(80, 120)` radius wobble, the disc carve with
@@ -859,7 +859,7 @@ pub(crate) fn pass_dirt_rock_wall_runner(world: &mut World, world_surface: f64, 
     }
 }
 
-/// `WorldGen.DirtyRockRunner` (`WorldGen.cs:77145-77210`): the wall-2→59
+/// `WorldGen.DirtyRockRunner` (`WorldGen.cs:78273-78352`): the wall-2→59
 /// blob walk. Strength `Next(2, 6)` and steps `Next(5, 50)` draw first,
 /// then the two `Next(-10, 11) * 0.1` velocity components. Each of the
 /// `steps` iterations sizes the disc `strength * (budget / steps)` (the

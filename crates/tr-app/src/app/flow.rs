@@ -864,6 +864,10 @@ pub(crate) struct FrontDraw<'a> {
     /// The Advanced tab's Everything-icon glitch state
     /// (`App.world_advanced_glitch` — the `ProvideUIElement` closure).
     pub(crate) everything_glitch: ui::world_creation_advanced::EverythingGlitch,
+    /// The Select World list's per-card icon animation state
+    /// (`App.world_icon_state`): each Zenith card's `UpdateGlitchAnimation`
+    /// walker plus the per-activation `UICyclingImage` frame counter.
+    pub(crate) world_icon_state: &'a ui::world_select::WorldIconState,
     /// `App.settings.secret_seeds` — the persisted
     /// `SecretSeedsTracker.SeedsForInterface` snapshot: the Advanced tab's
     /// `RefreshSecretSeedButton` flag first term (`UIWorldCreationAdvanced.cs:
@@ -1203,11 +1207,15 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.active_difficulty,
                     d.scroll,
                     d.mouse,
-                    // `UICyclingImage` ticks every update (45 frames/step).
-                    d.anim_time,
+                    // `UICyclingImage` ticks once per UI update (45
+                    // frames/step), restarted when the list is rebuilt
+                    // (`WorldIconState::cycle_time`).
+                    d.world_icon_state.cycle_time(),
                     // `UIScrollbar._isDragging` (`UIScrollbar.cs:122`): the
                     // handle stays full white while the world bar is dragged.
                     d.scroll_drag,
+                    // The Zenith cards' `UpdateGlitchAnimation` walkers.
+                    &d.world_icon_state.glitch,
                 );
             }
             FrontScreen::CharCreation(state) => {
@@ -6274,10 +6282,10 @@ pub(crate) mod front_flow_tests {
     }
 
     /// K9-6: `PublishButtonClick_ImportWorldToLocalFiles`
-    /// (`UIWorkshopPublishWorldListItem.cs:73-79`) opens the publish-info
+    /// (`UIWorkshopPublishWorldListItem.cs:74-80`) opens the publish-info
     /// form over the live select screen; the form's Back/Publish restore the
     /// exact select screen (`_previousUIState`, `AWorkshopPublishInfoState.cs:
-    /// 592-601` + subclass `:27-35`).
+    /// 597-606` + subclass `:27-35`).
     #[test]
     fn the_publish_form_opens_over_the_select_screen_and_returns() {
         let mut worlds = ui::workshop_publish::PublishWorldsState::default();
@@ -6670,8 +6678,9 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn dw_2_3_a_double_click_press_routes_to_play() {
-        // `UICharacterListItem.cs:68-69`: the second press of the same card
-        // inside 500 ms fires `PlayGame`. The machine's `DoubleClick` reaches
+        // `UICharacterListItem.cs:69-70`: the second press of the same card
+        // inside 500 ms (`UserInterface.cs:240`) fires `PlayGame`. The
+        // machine's `DoubleClick` reaches
         // the screen through `App::pointer_event`, and the card table turns it
         // into the play flow (routing only — the port has no per-card selection
         // state, spec §9.4).
@@ -6720,7 +6729,7 @@ pub(crate) mod front_flow_tests {
     // screen.
 
     /// `frame()`'s clock advance: the pointer machine's 200 ms state-change
-    /// lockout decays with the frame step (`UserInterface.cs:203-204`), which
+    /// lockout decays with the frame step (`UserInterface.cs:207-208`), which
     /// `frame()` calls through [`App::tick_pointer_clock`] on **every** frame —
     /// whichever UI side is live, the C#'s `Main.UpdateUIStates` reach.
     fn frames(app: &mut App, n: usize) {
@@ -6815,7 +6824,8 @@ pub(crate) mod front_flow_tests {
         );
 
         // Inside the window: the press is dropped, exactly as the C# skips
-        // `HandleClick` while `_clickDisabledTimeRemaining > 0` (`:214`).
+        // `HandleClick` while `_clickDisabledTimeRemaining > 0`
+        // (`UserInterface.cs:207-208`, `:218-221`).
         assert!(
             app.pointer.clicks_disabled(),
             "the entry locks the first press (UserInterface.cs:178)"
@@ -6828,7 +6838,7 @@ pub(crate) mod front_flow_tests {
         front_release(&mut app);
 
         // Past the window the screen answers: `PlayGame`
-        // (`UIWorldListItem.cs:360-374`) routes the launch.
+        // (`UIWorldListItem.cs:361-377`) routes the launch.
         frames(&mut app, 13);
         assert!(
             !app.pointer.clicks_disabled(),
@@ -6940,7 +6950,7 @@ pub(crate) mod front_flow_tests {
             Some(crate::lang::text("UI.PlayerIsNotCreativeAndWorldIsCreative").as_str())
         );
 
-        // An invalid world's Play is a silent dead click (`:362`): no notice,
+        // An invalid world's Play is a silent dead click (`:363`): no notice,
         // no cue, no launch.
         let mut app = flow_app(None, Vec::new(), Vec::new());
         let mut broken = world_entry("Broken");
@@ -6972,7 +6982,7 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn world_select_rename_row_opens_the_keyboard_after_the_lockout() {
         // The owner's dead Rename row: `RenameButtonClick`
-        // (`UIWorldListItem.cs:415-421`) opens the world-naming keyboard.
+        // (`UIWorldListItem.cs:407-417`) opens the world-naming keyboard.
         let mut app = flow_app(None, Vec::new(), Vec::new());
         open_world_select(&mut app, vec![world_entry("W1")]);
         frames(&mut app, 13);
@@ -6984,7 +6994,7 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
             panic!("Rename opens the world-naming keyboard");
         };
-        // `UIWorldListItem.cs:419`: `Lang.menu[48]`, the card's name,
+        // `UIWorldListItem.cs:411`: `Lang.menu[48]`, the card's name,
         // `allowEmpty: true`, the 27 cap; `this._data` rides the session.
         assert_eq!(session.request.label, ui::keyboard::enter_world_name());
         assert_eq!(session.request.initial, "W1");
@@ -6997,10 +7007,12 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_rename_submit_rewrites_the_file_and_reopens_the_select() {
-        // `OnFinishedSettingName` (`UIWorldListItem.cs:427-432`) ->
-        // `WorldGen.RenameWorldCallBack` (`WorldGen.cs:6727-6753`): the header
-        // name is rewritten, the callback's sound 10 + `menuMode = 6` reopen
-        // the world select, whose `OnActivate` re-list reads the new name.
+        // `OnFinishedSettingName` (`UIWorldListItem.cs:419-424`) ->
+        // `WorldGen.RenameWorldCallBack` (`WorldGen.cs:6673-6699`): the header
+        // name is rewritten; the callback's cue (10) and `menuMode = 6` live in
+        // `WorldFileData.GetRenameCallback` (`IO/WorldFileData.cs:469-480`, sound
+        // at `:476`) and `Rename` (`:447-456`, `menuMode = 6` at `:453`), which
+        // reopen the world select, whose `OnActivate` re-list reads the new name.
         let dir = crate::test_world_helpers::test_scratch("flow-world-rename");
         let path = dir.join("w1.trwld");
         tr_core::save::save(
@@ -7037,7 +7049,7 @@ pub(crate) mod front_flow_tests {
         assert!(app.menu.is_none(), "the invariant holds");
         assert!(
             app.audio.played_count() >= before + 2,
-            "the submit cue (10) + the rename callback's cue (10, :473)"
+            "the submit cue (10) + the rename callback's cue (10, WorldFileData.cs:476)"
         );
         // The file's header carries the trimmed typed name; the stem stays.
         let raw = std::fs::read(&path).unwrap();
@@ -7049,7 +7061,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_select_delete_row_parks_the_confirm_page_after_the_lockout() {
-        // `DeleteButtonClick` (`UIWorldListItem.cs:346-358`) parks the target
+        // `DeleteButtonClick` (`UIWorldListItem.cs:347-359`) parks the target
         // and sets `menuMode = 9`; its handler is subscribed only while the
         // entry is not a favourite (`:152-155`), and `FavoriteButtonClick`
         // (`:439`/`:444`) clears/sets that subscription on each toggle.
@@ -7091,10 +7103,12 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn world_select_new_and_favorite_rows_answer_after_the_lockout() {
         // The owner's New and Favorite rows: `NewWorldClick`
-        // (`UIWorldSelect.cs:110-116`) opens the creator with the stand-in
-        // name, `FavoriteButtonClick` (`UIWorldListItem.cs:439-458`) toggles
+        // (`UIWorldSelect.cs:110-116`) opens the creator, whose `SetDefaultOptions`
+        // (`UIWorldCreation.cs:300,314-327`) replaces the name with the
+        // `AssignRandomWorldName` composition (`:1007-1028`); `FavoriteButtonClick`
+        // (`UIWorldListItem.cs:431-450`) toggles
         // the list's favourite marker. The fixture entry keeps `path: None`,
-        // so the toggle writes no `.trfav` sidecar anywhere.
+        // so the toggle writes nothing to `favorites.json` anywhere.
         let mut app = flow_app(None, Vec::new(), Vec::new());
         open_world_select(&mut app, vec![world_entry("W1")]);
         frames(&mut app, 13);
@@ -7138,7 +7152,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// One list entry for the flow tests: playable, optionally deletable (the
-    /// `DeleteButtonClick` gate, `UICharacterListItem.cs:242-254`).
+    /// `DeleteButtonClick` gate, `UICharacterListItem.cs:243-255`).
     fn entry(name: &str, deletable: bool) -> ui::save_list::PlayerEntry {
         ui::save_list::PlayerEntry {
             name: name.into(),
@@ -7167,9 +7181,9 @@ pub(crate) mod front_flow_tests {
     /// (plus its dependent liquid/map-section state) before a test runs the
     /// in-world frame branch. `WorldGen.UpdateWorld`'s growth picks draw
     /// `Next(10, maxTilesX - 10)` and `Next((int)worldSurface - 1,
-    /// maxTilesY - 20)` (`WorldGen.cs:71619-71629`); on an 8x8 stub that
+    /// maxTilesY - 20)` (`WorldGen.cs:72342`, `:72378-72391`); on an 8x8 stub that
     /// range inverts (`min > max`) and `UnifiedRandom::next_range`'s
-    /// `UnifiedRandom.cs:120-132` parity assert fires, while every real
+    /// `UnifiedRandom.cs:121-133` parity assert fires, while every real
     /// Terraria world is at least 200 tiles tall.
     pub(crate) fn install_frame_world(app: &mut App) {
         app.world = World::new("frame".into(), 220, 220);
@@ -7188,14 +7202,14 @@ pub(crate) mod front_flow_tests {
         let world = World::new("flow".into(), 8, 8);
         let liquids = LiquidSystem::new(&world);
         let mut cloud_field = crate::cloud::CloudField::new(world.seed);
-        cloud_field.arm_weather_counter(world.seed); // L1-7 (`WorldFile.cs:761`)
+        cloud_field.arm_weather_counter(world.seed); // L1-7 (`WorldFile.cs:777`)
         let world_seed = world.seed;
         let liquid_rand = tr_core::UnifiedRandom::new(world_seed as i32);
         let section_manager = crate::map_sections::MapSections::new(world.width, world.height);
         // `Main.cs:6763-6765` (`OnWorldLoad`): `new AmbienceServer()` pays
         // `ResetSpawnTime()`'s `Main.rand.Next(600, 7200)` at world load
         // (`AmbienceServer.cs:57-59`, `:131-138`) on the world's global stream.
-        let mut rngs = NamedRngs::new(0);
+        let mut rngs = NamedRngs::new(world_seed as i32);
         let mut ambience = crate::ambience::Ambience::new_at_world_load(
             rngs.global(),
             world
@@ -7208,7 +7222,7 @@ pub(crate) mod front_flow_tests {
             counts_as_host: false,
             destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
             capture_scaled_buffer: None,
-            // The `Main.cs:67229-67236` load reset (strength 0, x/y -1).
+            // The `Main.cs:2383-2387` load reset (strength 0, x/y -1).
             ambient_waterfall: (0.0, -1.0, -1.0),
             ambient_lavafall: (0.0, -1.0, -1.0),
             ambient_lava: (0.0, -1.0, -1.0),
@@ -7242,6 +7256,7 @@ pub(crate) mod front_flow_tests {
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
+            world_icon_state: ui::world_select::WorldIconState::default(),
             world_advanced_keep_glitch: false,
             publish_list_keep_scroll: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
@@ -7293,7 +7308,8 @@ pub(crate) mod front_flow_tests {
             sky: SkyAssets::default(),
             bg_style: 0,
             bg_delay: 0,
-            bg_instant: 0,
+            // `Main.instantBGTransitionCounter = 2` (`Main.cs:816`).
+            bg_instant: 2,
             black_fade_in: 0,
             render_now: false,
             // `Main.bgAlphaFrontLayer[0]`/`bgAlphaFarBackLayer[0]` = 1f
@@ -7311,7 +7327,7 @@ pub(crate) mod front_flow_tests {
             forest_hills: [[7, 8]; 4],
             forest_bg_anim: Default::default(),
             bg_flash: Default::default(),
-            stars: crate::star_field::StarField::new(0),
+            stars: crate::star_field::StarField::new(world_seed),
             player_assets: PlayerAssets::default(),
             player: None,
             follow_player: false,
@@ -7501,7 +7517,10 @@ pub(crate) mod front_flow_tests {
             pvp_icons_forced: false,
             audio: audio::Audio::new(None),
             music: audio::MusicSystem::new(None),
-            autosave: 0.0,
+            autosave_elapsed: std::time::Duration::ZERO,
+            autosave_start: None,
+            autosave_toon_done: false,
+            anim_clock_anchor: None,
             mouse_item: EMPTY_SLOT,
             delay_use_item: false,
             quick_mana_prev: false,
@@ -7810,10 +7829,11 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn char_select_favorite_click_writes_the_sidecar_and_the_relist_reads_it() {
         // The star's live path (A8/F3): `FavoriteButtonClick`
-        // (`UICharacterListItem.cs:264-283`) -> `FileData.ToggleFavorite`
+        // (`UICharacterListItem.cs:265-284`) -> `FileData.ToggleFavorite`
         // (`IO/FileData.cs:38-41`) -> `FavoritesFile.SaveFavorite`
-        // (`IO/FavoritesFile.cs:27-36`) saves a store beside the character, not
-        // inside it; the next re-list (a re-entry into the screen) reads it
+        // (`IO/FavoritesFile.cs:27-36`) writes the central `SavePath/favorites.json`
+        // (`Main.cs:368`) as `{ "Player": { "Belsin.plr": true } }`, not into
+        // the `.plr`; the next re-list (a re-entry into the screen) reads it
         // back. Before the fix the click only flipped the in-memory flag.
         let dir = crate::test_world_helpers::test_scratch("flow-char-fav");
         let path = dir.join("Belsin.plr");
@@ -7873,15 +7893,24 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = centre(ui::char_select::card_layout(l.list, 1).favorite);
         app.handle_front_click();
 
+        // The port re-sorts eagerly in the click handler; C# only calls
+        // `UIList.UpdateOrder` (a no-op on the unchanged `_orderInList`,
+        // `UICharacterListItem.cs:280-292`) and re-lists in
         // `UICharacterSelect.Draw`'s `UpdateFavoritesCache` (`:166-170,175-217`)
-        // calls `UpdatePlayersList` (`:146-157`) when the flag changes, so the
-        // star click re-lists the row to the front on the next frame.
+        // -> `UpdatePlayersList` (`:146-157`) on the next frame.
         assert!(app.players[0].is_favorite, "the click flips the card");
         assert_eq!(app.players[0].name, "Belsin", "the row re-sorts favourites first");
         assert_eq!(app.players[1].name, "Aaron", "the plain row drops to second");
+        let fav_file = crate::player_file::favorites_file_path(&path);
+        assert_eq!(fav_file, dir.join("favorites.json"));
+        let fav_json = std::fs::read_to_string(&fav_file).expect("favorites.json written");
         assert!(
-            crate::player_file::favorite_marker_path(&path).exists(),
-            "the click wrote `<stem>.trfav` beside the .plr"
+            fav_json.contains("\"Player\"") && fav_json.contains("\"Belsin.plr\": true"),
+            "the click wrote the C# FavoritesFile map: {fav_json}"
+        );
+        assert!(
+            !crate::player_file::favorite_marker_path(&path).exists(),
+            "the legacy `<stem>.trfav` sidecar is no longer written"
         );
         let relisted = ui::save_list::list_players(Some(&dir), None, 0);
         assert_eq!(relisted.len(), 1);
@@ -7890,14 +7919,36 @@ pub(crate) mod front_flow_tests {
             "a fresh listing (the screen re-entry) reads the star back"
         );
 
-        // The second click takes it off: the marker goes, the re-list agrees.
+        // The second click takes it off: the JSON entry turns false (C#
+        // `SaveFavorite` stores the bool), the re-list agrees.
         let l = layout(&app);
         app.mouse_pos = centre(ui::char_select::card_layout(l.list, 0).favorite);
         app.handle_front_click();
         assert_eq!(app.players[0].name, "Aaron", "the re-list drops Belsin back");
         assert!(!app.players[1].is_favorite);
+        let fav_json = std::fs::read_to_string(&fav_file).expect("favorites.json");
+        assert!(
+            fav_json.contains("\"Belsin.plr\": false"),
+            "SaveFavorite stores the false entry: {fav_json}"
+        );
         assert!(!crate::player_file::favorite_marker_path(&path).exists());
         assert!(!ui::save_list::list_players(Some(&dir), None, 0)[0].is_favorite);
+
+        // A vanilla-written `favorites.json` (BOM + `Type -> { file: bool }`)
+        // is read without any `.trfav` marker.
+        let vdir = dir.join("vanilla");
+        std::fs::create_dir_all(&vdir).unwrap();
+        let vpath = vdir.join("W.trwld");
+        std::fs::write(&vpath, b"").unwrap();
+        std::fs::write(
+            vdir.join("favorites.json"),
+            "\u{feff}{\"World\":{\"W.trwld\":true}}",
+        )
+        .unwrap();
+        assert!(
+            crate::player_file::is_favorite_marker(&vpath),
+            "a vanilla favorites.json entry marks the world favourite"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7966,9 +8017,13 @@ pub(crate) mod front_flow_tests {
         // arm dropped it with `_ => None` — and `enter_front` always prepends a
         // session entry with `deletable: false` (`app/session.rs`), so its
         // Delete button was dead with **no** feedback at all (`UI-INPUT-RUST`
-        // §5.2 break 1). The C# subscribes the handler unconditionally
-        // (`UICharacterListItem.cs:109-121`), so the port answers with its own
-        // notice (`front_hint`, the `Menu.hint` stand-in) instead of nothing.
+        // §5.2 break 1). C# subscribes `DeleteButtonClick` only when
+        // `!_data.IsFavorite` (`UICharacterListItem.cs:115-118`; toggled at
+        // `:270-279`, favourites show `UI.CannotDeleteFavorited`, `:177-180`)
+        // and every `PlayerFileData` in `Main.PlayerList` is loaded from disk:
+        // C# has no file-less "Session" card. The `front_hint` notice
+        // (`Menu.hint` is the port's stand-in) is therefore a **port-only**
+        // answer for the port's synthetic session card, not a C# behaviour.
         let mut app = flow_app(
             Some(FrontScreen::CharSelect),
             vec![entry("Session", false)],
@@ -7989,6 +8044,36 @@ pub(crate) mod front_flow_tests {
         assert!(
             app.front_hint.is_some(),
             "the dead delete must say why, not drop the click silently"
+        );
+    }
+
+    #[test]
+    fn f1_delete_on_a_favorite_card_opens_no_confirm() {
+        // C# gates the delete subscription on `!_data.IsFavorite`
+        // (`UICharacterListItem.cs:115-118`, re-wired on the favourite toggle
+        // `:270-279`): a favourited card's button stays silent and its hover
+        // reads `UI.CannotDeleteFavorited` (`:177-180`). The port's hit table
+        // returns `DeleteBlocked`, so the click opens no mode-5 confirm.
+        let mut fav = entry("Belsin", true);
+        fav.is_favorite = true;
+        let mut app = flow_app(Some(FrontScreen::CharSelect), vec![fav], vec![]);
+        let l = ui::char_select::resolved_layout(
+            Vec2::new(1280.0, 720.0),
+            app.front_header_w(&ui::char_select::select_player()),
+            app.players.len(),
+        );
+        let delete = ui::char_select::card_layout(l.list, 0).delete;
+        app.mouse_pos = Vec2::new(delete[0] + delete[2] * 0.5, delete[1] + delete[3] * 0.5);
+        app.handle_front_click();
+        assert!(app.menu.is_none(), "no mode-5 confirm for a favourite card");
+        assert_eq!(
+            app.front,
+            Some(FrontScreen::CharSelect),
+            "the card list stays live"
+        );
+        assert!(
+            app.front_hint.is_none(),
+            "the silent favourite button is not the session-card notice"
         );
     }
 
@@ -8484,6 +8569,14 @@ pub(crate) mod front_flow_tests {
         // the tooltip tests' register→read sequence.
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
+        // Pin the user profile to a scratch root: `finish_creating_world` →
+        // `WorldGenJob::start` resolves `default_world_dir()` (the real
+        // `Documents/My Games/Terrustaria/Worlds` unless pinned), so an
+        // unpinned run would spawn a live 6400x1800 job into the developer's
+        // Worlds folder and the cleanup could delete a user world.
+        let dir = crate::test_world_helpers::test_scratch("s1-e-17-create-flow");
+        std::fs::create_dir_all(dir.join("Documents/My Games/Terrustaria/Worlds")).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
         let mut app = world_creation_app();
         if let Some(FrontScreen::WorldCreation(draft)) = app.front.as_mut() {
             draft.name = "LoadTest".into();
@@ -8526,21 +8619,26 @@ pub(crate) mod front_flow_tests {
         // The completion tail hops to the world select (`menuMode = 6`).
         assert_eq!(app.front, Some(FrontScreen::WorldSelect));
         assert!(app.world_gen_job.is_none(), "the job drops on completion");
-        // Clean up any generated world file (the abort saves nothing, but
-        // a race where the first pass completed before the abort landed
-        // still saves — the C# has the same race).
-        if let Some(dir) = tr_core::save::default_world_dir() {
-            let _ = std::fs::remove_file(dir.join("LoadTest.trwld"));
-        }
+        // Any generated file landed inside the scratch profile only (the
+        // abort saves nothing, but a race where the first pass completed
+        // before the abort landed still saves — the C# has the same race);
+        // the scratch root is removed below, never the user's Worlds dir.
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// W4-f23 closeout item 1 — the F5 debug arm (`UIWorldLoad.cs:50-53`):
-    /// `UIWorldGenDebug.Open()` toggles the pass-list overlay over the loading
-    /// screen while `DebugOptions.enableDebugCommands` (the port's `TR_DEBUG`
-    /// stand-in gates the key path). The driver feeds `PassState` per executed
-    /// step from the live job; the overlay scrolls its own list.
+    /// F5 only ever **opens** the pass-list overlay — `UIWorldGenDebug.Open()`
+    /// (`UIWorldGenDebug.cs:847-857`) swaps the state, so `UIWorldLoad.Update`
+    /// stops running and a second F5 cannot close it; closure is the
+    /// generation-end `UIWorldGenDebug.Close()` (`UIWorldGenDebug.cs:859-872`,
+    /// `WorldGenerator.cs:462`), cleared in `update_world_load`.
+    /// `worldgen_debug_toggle` is the port-only flip helper (a11-wgd-01-6,
+    /// `session.rs:316-322`), and `DebugOptions.enableDebugCommands` is the
+    /// port's `TR_DEBUG` stand-in at the key path. The driver feeds `PassState`
+    /// per executed step from the live job; the overlay scrolls its own list.
     #[test]
-    fn the_f5_debug_overlay_toggles_and_feeds_the_pass_list() {
+    fn the_f5_debug_overlay_opens_and_feeds_the_pass_list() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = flow_app(None, vec![], vec![]);
@@ -8564,7 +8662,8 @@ pub(crate) mod front_flow_tests {
         );
         app.world_gen_job = Some(job);
         app.enter_front(FrontScreen::WorldLoad(Box::new(ui::world_load::WorldLoadState::new())));
-        // The overlay starts closed; the toggle opens it (`UIWorldGenDebug.Open`).
+        // The overlay starts closed; the port-only helper opens it (C#
+        // `UIWorldGenDebug.Open`, open-only — a second F5 does nothing).
         assert!(!app.worldgen_debug_open);
         app.worldgen_debug_toggle();
         assert!(app.worldgen_debug_open);
@@ -8590,9 +8689,9 @@ pub(crate) mod front_flow_tests {
                 "the wheel clamps to the drawn pass rows, not the executed steps"
             );
         }
-        // Toggle closed again (`UIWorldGenDebug.Close`).
-        app.worldgen_debug_toggle();
-        assert!(!app.worldgen_debug_open);
+        // The overlay stays open while the job runs; the generation-end
+        // `UIWorldGenDebug.Close()` (`WorldGenerator.cs:462`) clears it in
+        // `update_world_load` when the job drains below.
         // Drain the worker so the test leaves no thread running.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
@@ -8603,14 +8702,17 @@ pub(crate) mod front_flow_tests {
             assert!(std::time::Instant::now() < deadline, "the worker must finish");
             std::thread::yield_now();
         }
+        assert!(
+            !app.worldgen_debug_open,
+            "the completion tail closes the overlay (Close, WorldGenerator.cs:462)"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The abort completion tail: a queued abort drains to `JobResult::Aborted`
     /// and the screen still hops to the world select (`worldGenCallback`'s
-    /// `menuMode = 6` runs on both arms, `WorldGen.cs:6537-6551`, the
-    /// `menuMode = 6` at `:6545-6548`), with no
-    /// world saved.
+    /// `menuMode = 6` runs on both arms, `WorldGen.cs:6537-6551` with
+    /// `menuMode = 6` at `:6545-6548`), with no world saved.
     #[test]
     fn s1_e_17_the_abort_tail_reopens_the_world_select() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -9061,7 +9163,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn clean_creation_back_reopens_the_char_select() {
-        // `GoBack`'s not-dirty branch (`UICharacterCreation.cs:1218-1221`):
+        // `GoBack`'s not-dirty branch (`UICharacterCreation.cs:1245-1248`):
         // `OpenCharacterSelectUI`, no backup, no confirm.
         let mut app = creation_app(false);
         let (sw, sh) = app.screen_size();

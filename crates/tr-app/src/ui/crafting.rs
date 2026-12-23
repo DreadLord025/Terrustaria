@@ -19,7 +19,7 @@ use super::color;
 use super::in_rect;
 use super::panel;
 use super::slot;
-use super::text::{draw_border_string, hud_text_width, BorderFont};
+use super::text::{draw_border_string, draw_border_string_faded, hud_text_width, BorderFont};
 use crate::assets;
 use crate::item::{EMPTY_SLOT, ItemSlot};
 
@@ -240,10 +240,10 @@ const FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
 /// [`FAVORITE_COLOR`] as the renderer's float tint — the focused search box's
 /// border (`UIWrappedSearchBar.cs:201`).
 const FAVORITE_COLOR_F32: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
-/// The indicator's `num = 16` offset (`Utils.cs:2737`).
+/// The indicator's `num = 16` offset (`Utils.cs:2899`).
 const INDICATOR_BASE: f32 = 16.0;
 
-/// `Utils.DrawSelectedCraftingBarIndicator` (`Utils.cs:2735-2745`): sixteen `32 x 2`
+/// `Utils.DrawSelectedCraftingBarIndicator` (`Utils.cs:2897-2908`): sixteen `32 x 2`
 /// fade bars stacked upward from `craftY + 16`, then the solid `32 x 4` bar, in
 /// draw order — `k = 16..=1` (later, brighter bars overpaint earlier ones), then
 /// the solid bar. `FAVORITE_COLOR * m` goes through [`color::mul`] for the XNA
@@ -252,17 +252,17 @@ const INDICATOR_BASE: f32 = 16.0;
 /// The port has no `BlackTile`; push each piece on [`SpriteRenderer::white_uv`].
 pub fn indicator_bars(craft_x: f32, craft_y: f32) -> [([f32; 4], [f32; 4]); 17] {
     let mut bars = [([0.0f32; 4], [0.0f32; 4]); 17];
-    // `for (float num3 = num2; num3 > 0f; num3--)` (`Utils.cs:2740`).
+    // `for (float num3 = num2; num3 > 0f; num3--)` (`Utils.cs:2902`).
     for i in 0..16usize {
         let num3 = (16 - i) as f32;
         // `new Rectangle(craftX - 16, craftY + num + (int)num3 * -1, 32, 2)`
-        // (`:2741`), with `num = 16` (`:2737`).
+        // (`:2905`), with `num = 16` (`:2899`).
         let rect = [craft_x - 16.0, craft_y + INDICATOR_BASE - num3, 32.0, 2.0];
-        // `ourFavoriteColor * ((1f - num3 / num2) * 0.6f)` (`:2742`).
+        // `ourFavoriteColor * ((1f - num3 / num2) * 0.6f)` (`:2904`).
         let m = (1.0 - num3 / 16.0) * 0.6;
         bars[i] = (rect, color::tint(color::mul(FAVORITE_COLOR, m)));
     }
-    // The solid `32 x 4` bar at `craftY + num` in `OurFavoriteColor` (`:2743-2744`).
+    // The solid `32 x 4` bar at `craftY + num` in `OurFavoriteColor` (`:2907`).
     bars[16] = (
         [craft_x - 16.0, craft_y + INDICATOR_BASE, 32.0, 4.0],
         color::tint(FAVORITE_COLOR),
@@ -314,28 +314,50 @@ pub(crate) fn grid_toggle_hit(
 }
 
 /// `Main.DrawInventory`'s CraftToggle centre while the modern panel is CLOSED
-/// (`Main.cs:41722-41727`): `num64 = 94`, `num65 = 450 + num50` with
-/// `num50 = (screenHeight - 600) / 2`, or `(screenHeight - 508) / 2` below
-/// 700 px (`Main.cs:41530-41534`). The guide menu variant (`300` instead of
-/// `450`) is unported. Calling this function on the `NewCraftingUI.Visible`
-/// arm instead uses [`Layout::grid_toggle`] at `(42, 285)`
-/// (`NewCraftingUI.cs:484-490`).
+/// (`Main.cs:42819-42820`): `num67 = 94`, `num68 = (InGuideCraftMenu ? 300 :
+/// 450) + num53` with `num53 = (screenHeight - 600) / 2`, or
+/// `(screenHeight - 508) / 2` below 700 px (`Main.cs:42621-42627`). The
+/// `Main.InGuideCraftMenu` variant (base `300`) is
+/// [`inventory_grid_toggle_for`]. Calling this function on the
+/// `NewCraftingUI.Visible` arm instead uses [`Layout::grid_toggle`] at
+/// `(42, 285)` (`NewCraftingUI.cs:484-490`).
 pub(crate) fn inventory_grid_toggle(screen: Vec2) -> [f32; 2] {
+    inventory_grid_toggle_for(screen, false)
+}
+
+/// [`inventory_grid_toggle`] with the `Main.InGuideCraftMenu` base (`300`
+/// instead of `450`, `Main.cs:42820`): the guide menu shifts the closed
+/// CraftToggle up 150 px.
+pub(crate) fn inventory_grid_toggle_for(screen: Vec2, guide_mode: bool) -> [f32; 2] {
     let h = screen.y as i32;
     let num50 = if h < 700 {
         (h - 508) / 2
     } else {
         (h - 600) / 2
     };
-    [94.0, (450 + num50) as f32]
+    let base = if guide_mode { 300 } else { 450 };
+    [94.0, (base + num50) as f32]
 }
 
-/// `Main.cs:41729-41732`: the closed-state nearby-chests toggle is 40 px
-/// BELOW the grid toggle (`DrawCraftFromNearbyChestsToggle(..., num65 + 40, ...)`),
-/// unlike the open panel's horizontal `+40` (`NewCraftingUI.cs:491-494`).
+/// `Main.cs:42822-42825`: the closed-state nearby-chests toggle is 40 px
+/// BELOW the grid toggle (`DrawCraftFromNearbyChestsToggle(..., num68 + 40,
+/// ...)`), gated `!InGuideCraftMenu && InPipCrafting`, unlike the open
+/// panel's horizontal `+40` (`NewCraftingUI.cs:491-494`).
+/// [`inventory_nearby_toggle_for`] returns `None` in the guide menu (the C#
+/// skips the toggle there).
 pub(crate) fn inventory_nearby_toggle(screen: Vec2) -> [f32; 2] {
     let g = inventory_grid_toggle(screen);
     [g[0], g[1] + 40.0]
+}
+
+/// [`inventory_nearby_toggle`] with the `!InGuideCraftMenu` gate
+/// (`Main.cs:42822`).
+pub(crate) fn inventory_nearby_toggle_for(screen: Vec2, guide_mode: bool) -> Option<[f32; 2]> {
+    if guide_mode {
+        return None;
+    }
+    let g = inventory_grid_toggle_for(screen, guide_mode);
+    Some([g[0], g[1] + 40.0])
 }
 
 /// Left-press hit test for [`inventory_grid_toggle`] — the same strict ±15 px
@@ -379,9 +401,10 @@ fn empty_slot() -> ItemSlot {
     EMPTY_SLOT
 }
 
-/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): four
-/// black copies offset by `spread` along ±x/±y, then the coloured text on top —
-/// `ui/text.rs`'s shared pass loop over the ui font.
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:335-355`): four
+/// `baseColor.MultiplyRGBA(Color.Black)` shadow copies (`:337`, so the shadow
+/// alpha follows the text alpha) offset by `spread` along ±x/±y, then the
+/// coloured text on top — `ui/text.rs`'s shared pass loop over the ui font.
 fn hud_text_shadowed(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -392,7 +415,7 @@ fn hud_text_shadowed(
     spread: f32,
     text: &str,
 ) {
-    draw_border_string(
+    draw_border_string_faded(
         r,
         lookups,
         BorderFont::Ui,
@@ -741,6 +764,7 @@ pub fn clear_search() {
 /// fills what a bare `Player` carries (`player` + `difficulty`); the
 /// App-side fields (`held_crit`, `held_kind`, `inventory`, `has_coin_gun`,
 /// `research`, `world`) need the caller's context.
+#[cfg(test)]
 fn search_player_ctx<'a>(
     player: Option<&'a crate::player::Player>,
 ) -> super::tooltip::TooltipContext<'a> {
@@ -787,7 +811,7 @@ fn recipe_matches_search(
 
 /// `string.IndexOf(needle, StringComparison.OrdinalIgnoreCase) != -1`
 /// (`ItemFilters.cs:42`) as a substring test. The query is already folded once
-/// by [`search_shown`]; ASCII lines compare byte-wise, so the per-line
+/// by [`search_shown_with`]; ASCII lines compare byte-wise, so the per-line
 /// `to_lowercase()` allocation the old path made is gone. Non-ASCII lines keep
 /// the previous `to_lowercase` fallback (same behaviour as before).
 fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
@@ -830,9 +854,9 @@ pub fn search_shown_with(
 }
 
 /// [`search_shown_with`] with the player-only context
-/// ([`search_player_ctx`]): keeps the App-free callers (`app/clicks.rs`) and
-/// the tests compiling; a caller that holds the live inventory/held/coin-gun
-/// state should pass the full context through [`search_shown_with`].
+/// ([`search_player_ctx`]) — test-only: the live App callers (`app/clicks.rs`,
+/// `ui/mod.rs`) pass their full live context through [`search_shown_with`].
+#[cfg(test)]
 pub fn search_shown(
     shown: &[usize],
     query: &str,

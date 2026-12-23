@@ -1016,6 +1016,11 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
             2 => 660,
             _ => 658,
         };
+        // `NPC.cs:46362-46366` — `NewNPC` runs here (its For-the-Worthy
+        // `Main.rand.Next(3)`, `NPC.cs:81731`) BEFORE the vx/vy/ai0 rolls.
+        if env.get_good_world {
+            let _ = env.rng.next_max(3);
+        }
         out.minions.push(QueenMinionSpawn {
             npc_type: ty,
             x,

@@ -1622,26 +1622,26 @@ pub struct Player {
     /// hold edges still fire on CCed (frozen/webbed/stoned) ticks.
     pre_cced_control_down: bool,
     pre_cced_control_up: bool,
-    /// `Player.setStardust` (`Player.cs:16341`, `ApplySetBonus_Stardust`) —
-    /// the Stardust armor set bonus flag; the down-hold rest-target clear
-    /// gate (`KeyHoldDown` `:57661-57664`).
+    /// `Player.setStardust` (`Player.cs:2808`, `ApplySetBonus_Stardust`
+    /// `:16440`) — the Stardust armor set bonus flag; the down-hold rest-target
+    /// clear gate (`KeyHoldDown` `:57661-57664`).
     pub set_stardust: bool,
-    /// `Player.setChlorophyte` (`Player.cs:2830` / `ArmorSetBonuses.cs:130`):
+    /// `Player.setChlorophyte` (`Player.cs:2814` / `ArmorSetBonuses.cs:130`):
     /// the Chlorophyte armor set flag that keeps the Crystal Leaf (buff 60)
     /// alive; `UpdateArmorSets_Always_Chlorophyte` clears buff 60 while it is
-    /// false (`Player.cs:16323-16329`). `ResetEffects` clears it (`:18744`).
+    /// false (`Player.cs:16323-16329`). `ResetEffects` clears it (`:18845`).
     pub set_chlorophyte: bool,
     /// `Player.anglerSetSpawnReduction` (`Player.cs:2792`): the Angler armor
     /// set flag. `ArmorSetBonuses.Angler` sets it (`ArmorSetBonuses.cs:151`)
     /// and `NPC.GetSpawnRate` folds it into the rate ×1.3 / maxSpawns ×0.7 arm
     /// (`NPC.cs:717-721`); `ResetEffects` clears it (`Player.cs:18830`).
     pub angler_set_spawn_reduction: bool,
-    /// `Player.setNebula` (`Player.cs:2820`) — the Nebula armor set bonus
+    /// `Player.setNebula` (`Player.cs:2804`) — the Nebula armor set bonus
     /// flag (`ArmorSetBonuses.Nebula`, `ArmorSetBonuses.cs:47-54`); the
     /// magic on-hit pickup proc gate (`Projectile.cs:13826`).
     /// `ResetEffects` clears it (`:18743`); the set pass re-derives it.
     pub set_nebula: bool,
-    /// `Player.nebulaCD` (`Player.cs:2822`) — the Nebula proc's 30-tick
+    /// `Player.nebulaCD` (`Player.cs:2806`) — the Nebula proc's 30-tick
     /// cooldown: the on-hit proc sets it (`Projectile.cs:13828`), the
     /// set-bonus Effect decrements it per tick while the set is worn
     /// (`ArmorSetBonuses.cs:49-52`). NOT reset by ResetEffects (no C#
@@ -1656,8 +1656,8 @@ pub struct Player {
     pub nebula_level_life: i32,
     pub nebula_level_mana: i32,
     pub nebula_level_damage: i32,
-    /// `Player.setSolar` (`Player.cs:2816`, `ApplySetBonus_Solar`
-    /// `:16369`) — the Solar armor set bonus flag; the aiStyle-116
+    /// `Player.setSolar` (`Player.cs:2800`, `ApplySetBonus_Solar`
+    /// `:16470`) — the Solar armor set bonus flag; the aiStyle-116
     /// SolarFlareRay's `timeLeft = 2` keep-alive gate
     /// (`Projectile.cs:34446-34449`). W4-d12 lands the flag-only wiring
     /// (the `set_stardust` precedent); the endurance +0.12 / solarCounter
@@ -1757,22 +1757,22 @@ pub struct Player {
     /// reads it; the session feeds `active_player_difficulty` at spawn
     /// (the `App::new`/`enter_loaded_world` seam).
     pub difficulty: u8,
-    /// `Player.ghost` (`Player.cs:1350`): the hardcore dead player keeps
+    /// `Player.ghost` (`Player.cs:1334`): the hardcore dead player keeps
     /// flying after the timer expires (`UpdateDead` `:17053`, `Ghost()`
     /// `:6715-6849`). The C# never clears it in SP — a hardcore death is
     /// permanent until the world reload; the port's `revive` keeps it too.
     pub ghost: bool,
-    /// `Player.ghostFrame`/`ghostFrameCounter` (`Player.cs:1352-1354`): the
+    /// `Player.ghostFrame`/`ghostFrameCounter` (`Player.cs:1336-1338`): the
     /// 4-row ghost sheet animator — 8 ticks per frame (`Ghost()` `:6803-6819`).
     pub ghost_frame: i32,
     ghost_frame_counter: i32,
-    /// `Player.immuneAlpha` (`Player.cs:1502`): the death/immunity fade the
+    /// `Player.immuneAlpha` (`Player.cs:1412`): the death/immunity fade the
     /// ghost draw's `GetImmuneAlpha` reads (`:54162-54181`). `UpdateDead`
     /// adds 2 per tick capped at 255 (`:17022-17026`); `Ghost()` zeroes it.
     pub immune_alpha: i32,
-    /// `Player.immuneAlphaDirection` (`Player.cs:1426`): the ±1 sign the
-    /// immunity blink steps its alpha by (`UpdateImmunity` `:18872`), flipped
-    /// at the 50/205 edges (`:18873-18880`). C# default 0, so the first
+    /// `Player.immuneAlphaDirection` (`Player.cs:1410`): the ±1 sign the
+    /// immunity blink steps its alpha by (`UpdateImmunity` `:18957`), flipped
+    /// at the 50/205 edges (`:18973-18981`). C# default 0, so the first
     /// blink tick snaps the alpha toward the band.
     pub immune_alpha_direction: i32,
     /// W4-f30 — `PlayerDeathReason.SourceProjectileType` on the killing blow
@@ -1785,10 +1785,10 @@ pub struct Player {
     /// pool and read by `DropTombstone`'s launch (`:39127`). `0` for a
     /// self/fall death (the C# passes `0` there, e.g. `:25370`), else `±1`.
     pub death_hit_dir: i32,
-    /// `Player.aggro` (`Player.cs:1446`, the int default 0): the stealth
+    /// `Player.aggro` (`Player.cs:1430`, the int default 0): the stealth
     /// offset the shared NPC target scan subtracts (`NPC.cs:77688`) and
     /// the facing-inheritance gate reads (`:77749`). ResetEffects zeroes
-    /// it per tick (`:18377`); the Vortex stealth writer (`:25847`)
+    /// it per tick (`:18478`); the Vortex stealth writer (`:25847`)
     /// subtracts (W4-e1 reconcile). The Psycho-Knife/Shroomite writers
     /// (`:25779`/`:25820`) are f3's machine; the Scout Sling's
     /// `aggro -= 400` half (`Player.cs:14579`) still skips. The
@@ -1817,12 +1817,14 @@ pub struct Player {
     /// `Player::tank_pet_decay`, called inside both fixed-step branches
     /// of `world_sim::player::update_player` (S1-P-i56).
     pub tank_pet_reset: bool,
-    /// `Player.numberOfDeathsPVE` (`Player.cs:820`, `:38844`): the PVE death
-    /// counter `/death` reads (`DeathCommand`).
-    pub deaths_pve: u32,
-    /// `Player.numberOfDeathsPVP` (`Player.cs:822`, `:38840`): the PVP death
-    /// counter `/pvpdeath` reads (`PVPDeathCommand`).
-    pub deaths_pvp: u32,
+    /// `Player.numberOfDeathsPVE` (`Player.cs:820`, `:39223`): the PVE death
+    /// counter `/death` reads (`DeathCommand`); a raw `int` on load
+    /// (`Deserialize:55997`) — negatives are kept, no clamp (C# `int`).
+    pub deaths_pve: i32,
+    /// `Player.numberOfDeathsPVP` (`Player.cs:822`, `:39219`): the PVP death
+    /// counter `/pvpdeath` reads (`PVPDeathCommand`); raw `int`
+    /// (`Deserialize:56001`).
+    pub deaths_pvp: i32,
     /// `Player.hostile` (`Player.cs:2554`): the PVP toggle the inventory's
     /// `DrawPVPIcons` reads and toggles (`Main.cs:42664`, `:42692`). Gates the
     /// PVP damage rules (`damage::*`, `Player.Damage_PVP`).
@@ -1851,18 +1853,18 @@ pub struct Player {
     /// FUNKYTOWN/FOUND_GRAVEYARD reach rows wait out the death respawn.
     pub funkytown_achievement_check_cooldown: i32,
     /// `Player._framesLeftEligibleForDeadmansChestDeathAchievement`
-    /// (`Player.cs:1360`, W4-c36): the rigged-chest open arms 600
+    /// (`Player.cs:1344`, W4-c36): the rigged-chest open arms 600
     /// (`:33114`/`:33257`), the per-tick decay floors at 0 (`:24617-24620`),
     /// and `KillMe`'s window test (`:38826-38828`) fires
     /// DIE_TO_DEAD_MANS_CHEST while it runs.
     pub deadmans_chest_death_frames: i32,
-    /// `Player.deadMansSweater` (`Player.cs:13129-13131`): the Dead Man's
+    /// `Player.deadMansSweater` (`Player.cs:2088`): the Dead Man's
     /// Sweater (item 5007) arms it every equip tick. Consumers: the trap
     /// projectile damage half (`Projectile.cs:14845-14847`: ×0.5, cap 300 —
     /// `damage_player`) and `Projectile.ApplyBuffTo`'s trap buff-time half
-    /// (`:12393-12396`). `ResetEffects` (~`:18744`) clears it per tick.
+    /// (`:12393-12396`). `ResetEffects` (`:18419`) clears it per tick.
     pub dead_mans_sweater: bool,
-    /// `Player.trapDebuffSource` (`Player.cs:2414`, W4-c36): a trap
+    /// `Player.trapDebuffSource` (`Player.cs:2398`, W4-c36): a trap
     /// projectile's player hit arms it (`Projectile.cs:14874`/`:15056`),
     /// `UpdateBuffs`' tail clears it when neither OnFire nor Poisoned runs
     /// (`:25569-25572`), and `KillMe` fires WATCH_YOUR_STEP on a trap death
@@ -1892,18 +1894,18 @@ pub struct Player {
     /// `Player.TagEffectStack` (`Player.cs`'s field): the whip tags this
     /// player applied (`tag_effects.rs`, M4-PROJ-7).
     pub tag_effects: crate::tag_effects::TagEffectStack,
-    /// `Player.whipRangeMultiplier` (`Player.cs:1140`, reset 1f `:18498`):
+    /// `Player.whipRangeMultiplier` (`Player.cs:1126`, reset 1f `:18599`):
     /// the whip curve's reach scale (`FillWhipControlPoints` `:48301`). The
     /// Tiki head (+0.1 `:13854`), the Stardust body/legs (+0.15 `:13879`),
     /// the Tiki set (+0.2 `ArmorSetBonuses.cs:15`), the Obsidian Outlaw set
     /// (+0.3 `:123`) and the Mobius Strip (+0.1 `:12979`) add to it.
     /// (S1-P-i24/i27 both declared it; gate-merged to one field.)
     pub whip_range_multiplier: f32,
-    /// `Player.whipUseTimeMultiplier` (`Player.cs:1142`, reset 1f `:18499`):
+    /// `Player.whipUseTimeMultiplier` (`Player.cs:1128`, reset 1f `:18600`):
     /// the whip swing's use-time scale (`ApplyItemAnimation` `:4476`). The
     /// Obsidian Outlaw set multiplies it by `1/1.15` (`ArmorSetBonuses.cs:124`).
     pub whip_use_time_multiplier: f32,
-    /// `Player.summonerWeaponSpeedBonus` (`Player.cs:2460`, reset 0 `:18341`):
+    /// `Player.summonerWeaponSpeedBonus` (`Player.cs:2444`, reset 0 `:18442`):
     /// the whip-speed buff adds (Dark Harvest 311 +0.35, Sword Whip 308 +0.25,
     /// Thorn Whip 314 +0.12, `:10110-10121`); `CapAttackSpeeds` (`:29025`)
     /// converts `meleeSpeed + bonus` into the use-time multiplier the swing
@@ -1914,14 +1916,14 @@ pub struct Player {
     /// (`Projectile.cs:13918`/`:13929`) — the buff 312/365 arms re-affirm them.
     pub cool_whip_buff: bool,
     pub cob_whip_buff: bool,
-    /// `Player.chlorophyteBladeCounter` (`Player.cs:894`): the Chlorophyte
+    /// `Player.chlorophyteBladeCounter` (`Player.cs:880`): the Chlorophyte
     /// Claymore's empowered-swing cooldown. The launch arm
     /// (`Player.cs:48900-48910`) reads `<= 0` for the ×1.5 damage / ×1.25
     /// knockback / vertical-velocity swing, then adds `itemAnimation * 3`;
     /// the per-tick drain (`:42830-42833`) decrements it while positive.
     pub chlorophyte_blade_counter: i32,
     /// `Player.accSnakeBand` / `accWickedArmlet` / `accMobiusStrip` /
-    /// `accSilverBracer` (`Player.cs:1208`/`:1214`/`:1210`/`:1212`, reset
+    /// `accSilverBracer` (`Player.cs:1194`/`:1200`/`:1198`/`:1196`, reset
     /// `:18519-18522`): the whip accessory flags. The Snake Band repeats the
     /// swing (`:42711-42731`), the Wicked Armlet adds +1 knockback per whip
     /// throw (`:48663-48666`), the Mobius Strip / Silver Bracer / Wicked
@@ -1933,8 +1935,8 @@ pub struct Player {
     pub acc_wicked_armlet: bool,
     pub acc_mobius_strip: bool,
     pub acc_silver_bracer: bool,
-    /// `Player.repeatWhipSwings` (`Player.cs:1216`, default −1) and
-    /// `repeatWhipsResetCooldown` (`:1218`): the Snake Band's swing counter
+    /// `Player.repeatWhipSwings` (`Player.cs:1202`, default −1) and
+    /// `repeatWhipsResetCooldown` (`:1204`): the Snake Band's swing counter
     /// (`++` per whip throw `:48686`, reset to −1 after 120 idle ticks
     /// `Update_SnakeBand` `:28412-28418`).
     pub repeat_whip_swings: i32,
@@ -1956,12 +1958,12 @@ pub struct Player {
     /// `Player.manaRegenBonus` — the star-in-bottle's +10 per slot
     /// (`Player.cs:9933`), zeroed by `ResetEffects` (`:18655`).
     pub mana_regen_bonus: i32,
-    /// `Player.usedArcaneCrystal` (`Player.cs:856`): the 5339 shimmer
-    /// permanent (`ItemCheck_UseShimmerPermanentItems` `:45399-45404` —
+    /// `Player.usedArcaneCrystal` (`Player.cs:842`): the 5339 shimmer
+    /// permanent (`ItemCheck_UseShimmerPermanentItems` `:45871-45874` —
     /// the crystals/powerups lane owns the use arm). NOT cleared by
-    /// ResetEffects — a permanent unlock (the player-file field `:54783`).
-    /// The regen engine reads it (`:19430-19433`, `:19453-19456`). Ctor
-    /// `:56080`, load `:55257`.
+    /// ResetEffects — a permanent unlock (the player-file field `:55506`).
+    /// The regen engine reads it (`:19538`, `:19561`). Ctor
+    /// `:56807`, load `:55981`.
     pub used_arcane_crystal: bool,
     /// `Player.wellFed` — any of the fed tiers 26/206/207 held
     /// (`Player.cs:11933-11967`); gates the re-eat (`:14353`) and the
@@ -2372,6 +2374,11 @@ pub struct Player {
     /// The pet-grant arms (`:17303`/`:17318`, W4-e10 gap census —
     /// `update_pet_grants`) READ bits 0/1.
     pub hide_misc: [bool; 8],
+    /// `Player.hideInfo` (`Player.cs:798`, `new bool[13]`): the 13
+    /// info-accessory icon hides. `Deserialize` reads the thirteen bools
+    /// (`Player.cs:56340-56347`) into `newPlayer.hideInfo`; the HUD icon
+    /// gate reads `!player[myPlayer].hideInfo[i]` (`Main.cs:47971-48015`).
+    pub hide_info: [bool; 13],
     /// `UpdateDyes`' `c*` cache (`Player.cs:9587-9757`) — the dye pass each
     /// draw layer applies (the `DrawData.shader` source, 0 = plain). The port
     /// fills the fields with draw consumers: the armor trio reads its dye
@@ -2436,15 +2443,17 @@ pub struct Player {
     /// flush reads). Updated by `chest::tick_open` each player tick
     /// (S1-P-i43).
     pub prev_synced_chest: i32,
-    /// `Player.lastChest` (`Player.cs:2870`) — the previous tick's chest for
-    /// `ChestChangeEvents` (`:28760-28775`): a change to a world chest
-    /// (`chest >= 0`) arms `ItemSlot.forceClearGlowsOnChest` (`:28771`).
+    /// `Player.lastChest` (`Player.cs:2854`, default 0) — the previous tick's
+    /// chest for `ChestChangeEvents` (`:28994-29013`): a change to a world
+    /// chest (`chest >= 0`) arms `ItemSlot.forceClearGlowsOnChest` (`:29009`),
+    /// and the first call with `chest == -1` runs the close-edge
+    /// `BigMimicSummonCheck` for slot 0 (`:28998-29003`).
     /// Updated by `chest::tick_open` each player tick. W4-g56.
     pub last_chest: i32,
     /// `Player.IsVoidVaultEnabled` (`Player.cs:24550-24553` —
     /// `HasItem(4131)`): refreshed per tick beside the other scans.
     pub void_vault_enabled: bool,
-    /// `Player.voidLensChest` (`Player.cs:2874`) — the tracked Void Lens
+    /// `Player.voidLensChest` (`Player.cs:2858`) — the tracked Void Lens
     /// projectile the chest −5 open latches (`Main.cs:37727`); the
     /// per-tick range/death close reads it (`Player.cs:31051-31073`,
     /// W4-g56 `void_lens.rs`).
@@ -2488,7 +2497,7 @@ pub struct Player {
     /// the 5326 row hides once eaten); the reforge roll
     /// (`Main.cs:41902-41933`) does NOT read this flag in 1.4.5.8.
     pub ate_artisan_bread: bool,
-    /// `Player.unlockedBiomeTorches` (`Player.cs:2046`): the Torch God's
+    /// `Player.unlockedBiomeTorches` (`Player.cs:2030`): the Torch God's
     /// biome torches — the gate on the `needTorchGodsFavor` recipes
     /// (`Recipe.cs:353-356`). PERMANENT — set once by the 5043 use
     /// (`ItemCheck_UseTorchGodsFavor`, `Player.cs:45228-45231`, W4-f33:
@@ -2501,7 +2510,7 @@ pub struct Player {
     /// (W4-a6) — it also sets `builder_acc_status[11] = 0` (the
     /// `UsingBiomeTorches` property, `:3950-3963`).
     pub unlocked_biome_torches: bool,
-    /// `Player.hbLocked` (`Player.cs:1436`): the hotbar-lock toggle. The
+    /// `Player.hbLocked` (`Player.cs:1420`): the hotbar-lock toggle. The
     /// `DrawHotbarLockIcon` click flips it (`Main.cs:42507`, sound 22 at
     /// `:42506`); the closed-hotbar hover/click gates read it
     /// (`GUIHotbarDrawInner`, `Main.cs:43616`/`:43620`) — a locked hotbar
@@ -2528,7 +2537,7 @@ pub struct Player {
     /// The `TR_DASH` pin: stands in for the dash-granting equipment, re-applied
     /// after the per-tick `dashType` clear (the `pinned_*` pattern).
     pub pinned_dash: i32,
-    /// `Player.extraAccessory` (`Player.cs:866`): the Demon Heart's use-grant
+    /// `Player.extraAccessory` (`Player.cs:852`): the Demon Heart's use-grant
     /// (`:45197`) - unlocks the 6th accessory slot in expert mode
     /// (`IsItemSlotUnlockedAndUsable` `:12587`). The consumable use rides
     /// `powerups::use_demon_heart` (W4-a6).
@@ -2545,7 +2554,7 @@ pub struct Player {
     /// bed-sleep state; the bottom is snapped to the bed anchor and the pose
     /// rotates through `full_rotation`.
     pub sleeping: bool,
-    /// `Player.petting` (`Player.cs:2904`, `PlayerPettingInfo`) — the
+    /// `Player.petting` (`Player.cs:2888`, `PlayerPettingInfo`) — the
     /// pet-the-animal state (W4-g10 lane 3 FINAL): the target slot/type,
     /// the bottom snap offset, the small-pet flag. The interaction machine
     /// lives in `player_petting.rs`; the per-tick stop gates ride
@@ -2581,46 +2590,46 @@ pub struct Player {
     /// `GetSittingOffsetInfo`'s `seatAdjustment` (`:23-24`): `-4 +
     /// (int)offsetForSeat.Y` — the torso drop while seated.
     pub seat_y_offset: i32,
-    /// `Player.noKnockback` (`Player.cs:1950`) - the Cobalt Shield's grant
+    /// `Player.noKnockback` (`Player.cs:1934`) - the Cobalt Shield's grant
     /// (`Player.cs:15025-15028`); the Hurt gate reads it.
     pub no_knockback: bool,
-    /// `Player.fireWalk` (`Player.cs:1878`, reset `:18355`): the ObsidianSkin
-    /// buff (1) arms it per tick (`UpdateBuffs` `:9878`, S1-E-7 wave A) and
+    /// `Player.fireWalk` (`Player.cs:1862`, reset `:18456`): the ObsidianSkin
+    /// buff (1) arms it per tick (`UpdateBuffs` `:9953`, S1-E-7 wave A) and
     /// the Obsidian Skull family grants it (`accessory_defense.rs`, S1-C-12
     /// wave C) — `Collision.CanTileHurt`'s hot arm skips the burning tiles
     /// (`Collision.cs:3220`).
     pub fire_walk: bool,
-    /// `Player.hasPaladinShield` (`Player.cs:1408`, reset `:18777`): the
+    /// `Player.hasPaladinShield` (`Player.cs:1392`, reset `:18878`): the
     /// Paladin's/Frozen/Hero shields above 25% life (`:15348-15353`).
     /// The hurt-side team redirect (`:38190`) rides C-7.
     pub has_paladin_shield: bool,
-    /// `Player.defendedByPaladin` (`Player.cs:1406`, reset `:18776`): the
+    /// `Player.defendedByPaladin` (`Player.cs:1390`, reset `:18877`): the
     /// Paladin's Shield buff (43) arm (`:11882-11885`). The draw half is
     /// `Main.DrawPaladinsShield`'s second loop (`Main.cs:57224-57233`).
     pub defended_by_paladin: bool,
-    /// `Player.inferno` (`Player.cs:946`, reset `:18489`): the Inferno
-    /// Potion buff (116) flag arm (`:10212-10213`). The light half is
+    /// `Player.inferno` (`Player.cs:932`, reset `:18590`): the Inferno
+    /// Potion buff (116) flag arm (`:10287-10290`). The light half is
     /// already fed by `player_lights.rs`; the draw half is
     /// `Main.DrawInfernoRings` (`Main.cs:64275-64324`).
     pub inferno: bool,
-    /// `Player.flameRingScale` (`Player.cs:950`, default 1f): the inferno
+    /// `Player.flameRingScale` (`Player.cs:936`, default 1f): the inferno
     /// halo's breathing scale, advanced 0.004/draw and reset to 0.8 at 1
     /// (`Main.cs:64290-64300`). Never reset by `ResetEffects` — it persists
     /// across buff expiry exactly like the C# field.
     pub flame_ring_scale: f32,
-    /// `Player.flameRingRot` (`Player.cs:948`): the halo rotation, advanced
+    /// `Player.flameRingRot` (`Player.cs:934`): the halo rotation, advanced
     /// 0.05/draw and wrapped at ±2π (`Main.cs:64301-64311`).
     pub flame_ring_rot: f32,
-    /// `Player._advancedShadows` (`Player.cs:1898-1902`, MaxAdvancedShadows =
+    /// `Player._advancedShadows` (`Player.cs:1886`, MaxAdvancedShadows =
     /// 60): the per-tick position trail the lens flare's shadow offset reads
     /// (`LensFlareElement.cs:34-37`). The port keeps only `Position` — the
     /// `EntityShadowInfo` rotation/origin/direction/frame fields feed the
     /// unported advanced-shadow DRAW layers (`PlayerDrawLayers.cs:2643+`).
     advanced_shadows: [[f32; 2]; 60],
-    /// `Player.availableAdvancedShadowsCount` (`Player.cs:1900`): the trail's
-    /// fill, capped at 60 (`UpdateAdvancedShadows` `:4330-4334`).
+    /// `Player.availableAdvancedShadowsCount` (`Player.cs:1884`): the trail's
+    /// fill, capped at 60 (`UpdateAdvancedShadows` `:4316-4328`).
     pub available_advanced_shadows_count: i32,
-    /// `Player._lastAddedAvancedShadow` (the C# typo, `Player.cs:4335-4338`):
+    /// `Player._lastAddedAvancedShadow` (the C# typo, `Player.cs:1888`):
     /// the ring's write head, wrapping at 60.
     last_added_advanced_shadow: i32,
     /// M5-SEED-2: `Main.vampireSeed` — the `vampirism` micro seed's
@@ -2646,7 +2655,7 @@ pub struct Player {
     /// `(double)|velocity.X| * 1.3` while walking and advances a leg row
     /// every `8.0`.
     pub(crate) leg_frame_counter: f64,
-    /// `Player.compositeFrontArm` / `compositeBackArm` (`Player.cs:1906/:4347`)
+    /// `Player.compositeFrontArm` / `compositeBackArm` (`Player.cs:1890`/`:1892`)
     /// — the composite arm poses the item-use styles assign (S1-C-4's
     /// swing parity); reset to DISABLED per frame and reassigned by the
     /// item-composite block.
@@ -2656,31 +2665,31 @@ pub struct Player {
     /// the `legs == 140` walk branch accumulates it (`|velocity.X| * 0.5f`);
     /// every other body arm either zeroes it or leaves it alone.
     pub(crate) body_frame_counter: f64,
-    /// `Player.swimTime` (`Player.cs:35756-35762`): the merman/flipper swim
+    /// `Player.swimTime` (`Player.cs:2752`): the merman/flipper swim
     /// window; `PlayerFrame` decrements it and clears it out of water.
     pub swim_time: i32,
     /// `Player.miscCounter`: ticked once per update in the original; the
     /// sandstorm leg pose turns the player every 4 ticks on it
     /// (`Player.cs:36302`).
     pub misc_counter: u32,
-    /// `Player.pulley` / `Player.pulleyDir` (`Player.cs:1070`): the rope
+    /// `Player.pulley` / `Player.pulleyDir` (`Player.cs:1058`/`:1056`): the rope
     /// pose — body rows 1 (dir 2) and 2 (dir 1). W4-f3 folded host: the
     /// attach/move/dismount machine now runs (`find_pulley` /
     /// `update_pulley_direction` / `pulley_ride`, `Player.cs:19644-19749` +
     /// `:26116-26493`).
     pub pulley: bool,
     pub pulley_dir: u8,
-    /// `Player.pulleyFrame` / `pulleyFrameCounter` (`Player.cs:1074-1076`):
+    /// `Player.pulleyFrame` / `pulleyFrameCounter` (`Player.cs:1060`/`:1062`):
     /// the pulley sprite's 2-frame climb cadence — the counter accumulates
     /// `|velocity.Y * 0.75|` (+0.75 while moving) and wraps the frame at >10
     /// (`:26468-26481`). The draw half is `PlayerDrawLayers.cs:2943`.
     pub pulley_frame: i32,
     pub pulley_frame_counter: f32,
-    /// `Player.ropeCount` (`Player.cs:1038`): the 10-tick re-attach lockout
+    /// `Player.ropeCount` (`Player.cs:1024`): the 10-tick re-attach lockout
     /// the down-drop off a rope end sets (`:26444`); decremented per tick
     /// (`:26116-26119`), the `FindPulley` gate reads `== 0` (`:26120`).
     pub rope_count: i32,
-    /// `Player.releaseLeft` / `releaseRight` (`Player.cs:1772-1774`) and
+    /// `Player.releaseLeft` / `releaseRight` (`Player.cs:1756`/`:1758`) and
     /// `leftTimer` / `rightTimer` (`:1840-1842`): the run-key release latches
     /// and the 7-tick hold timers, recomputed at tick end (`:27618-27652`).
     /// The pulley direction machine reads `(releaseLeft || leftTimer == 0)`
@@ -2689,7 +2698,7 @@ pub struct Player {
     pub release_right: bool,
     pub left_timer: i32,
     pub right_timer: i32,
-    /// `Player.instantMovementAccumulatedThisFrame.X` (`Player.cs:2574`):
+    /// `Player.instantMovementAccumulatedThisFrame.X` (`Player.cs:2558`):
     /// the pulley's per-tick ±1 rope-step accumulator (`:26200`/`:26204`),
     /// zeroed at the tick head (`:24377`). The only C# reader is the
     /// accStopwatch speed readout inside `Main.DrawInfoAccs` (`Main.cs:48022`;
@@ -2705,7 +2714,7 @@ pub struct Player {
     /// 48233` reads it in `Main.DrawInfoAccs` (that HUD pass is unported —
     /// see `instant_movement_accumulated_x`). p00725.
     pub displayed_fishing_info: String,
-    /// `Player.shieldRaised` (`Player.cs:36481`): body row 10.
+    /// `Player.shieldRaised` (`Player.cs:3114`): body row 10.
     pub shield_raised: bool,
     /// `Player.shield` (`Player.cs:1668`): the visible shield's
     /// `ArmorIDs.Shield` slot (−1 = none). `ResetVisibleAccessories`
@@ -2716,81 +2725,81 @@ pub struct Player {
     /// override (`:36806-36810`, slot 9 = BouncingShield). The draw layer
     /// `DrawPlayer_25_Shield` reads it (`PlayerDrawLayers.cs:2954-3024`).
     pub shield: i16,
-    /// `Player.hasRaisableShield` (`Player.cs:3128`): any equipped wearable
+    /// `Player.hasRaisableShield` (`Player.cs:3112`): any equipped wearable
     /// with `shieldSlot > 0` (`GrantArmorBenefits` `:13123-13126`) or the
     /// held Bouncing Shield 4760 with no live 866 (`UpdateEquips`
-    /// `:13075-13078`). `ResetEffects` `:18611` clears it per tick.
+    /// `:13075-13078`). `ResetEffects` `:18712` clears it per tick.
     pub has_raisable_shield: bool,
-    /// `Player.shieldParryTimeLeft` (`Player.cs:3132`): the 20-tick parry
-    /// window (`SHIELD_PARRY_DURATION` `:3122`). `TryTogglingShield`
-    /// (`:31750-31753`) arms 1 on the raise (only with the cooldown spent);
-    /// `ItemCheck_ManageRightClickFeatures_ShieldRaise` (`:31734-31737`)
+    /// `Player.shieldParryTimeLeft` (`Player.cs:3116`): the 20-tick parry
+    /// window (`SHIELD_PARRY_DURATION` `:3106`). `TryTogglingShield`
+    /// (`:32036`/`:32047`) arms 1 on the raise (only with the cooldown spent);
+    /// `ItemCheck_ManageRightClickFeatures_ShieldRaise` (`:32029`)
     /// pre-increments it and clears past 20.
     pub shield_parry_time_left: i32,
-    /// `Player.shield_parry_cooldown` (`Player.cs:3134`): the 15-tick lock
-    /// `TryTogglingShield` arms on the lower (`:31760`); the ShieldRaise
-    /// head counts it down (`:31719-31733`) and the zero tick plays the
+    /// `Player.shield_parry_cooldown` (`Player.cs:3118`): the 15-tick lock
+    /// `TryTogglingShield` arms on the lower (`:32055`); the ShieldRaise
+    /// head counts it down (`:32014-32028`) and the zero tick plays the
     /// MaxMana cue (legacy 25) + the 10x dust-45 burst.
     pub shield_parry_cooldown: i32,
-    /// `Player.parryDamageBuff` (`Player.cs:2422`): buff 198's flag
-    /// (`UpdateBuffs` `:11855-11858`). The contact-lane parry grants the
+    /// `Player.parryDamageBuff` (`Player.cs:2406`): buff 198's flag
+    /// (`UpdateBuffs` `:11930-11933`). The contact-lane parry grants the
     /// buff (`:31430`); the next melee strike ×5s and consumes it
-    /// (`ProcessHitAgainstNPC` `:44307-44312`). `ResetEffects` `:18698`.
+    /// (`ProcessHitAgainstNPC` `:44307-44312`). `ResetEffects` `:18799`.
     pub parry_damage_buff: bool,
     /// The ShieldRaise zero-cooldown tick's MaxMana cue request (legacy
-    /// sound 25, `Player.cs:31724`) — the `pending_mana_effect` convention:
+    /// sound 25, `Player.cs:32019`) — the `pending_mana_effect` convention:
     /// the tick queues it, the world-sim drain plays it at `base.Center`.
     pending_parry_ready_sound: bool,
     /// The ShieldRaise zero-cooldown tick's 10x dust-45 burst
-    /// (`Player.cs:31725-31731`) — the fully-formed spawn request (the
+    /// (`Player.cs:32020-32026`) — the fully-formed spawn request (the
     /// centre anchor + the `direction` offset); the drain rolls the
     /// `Next(10,16) * 0.1` scale per dust on the `UpdatePlayers` stream.
     pending_parry_ready_dust: Option<(f32, f32)>,
-    /// `Player._timeSinceLastImmuneGet` (`Player.cs:1432`): counts up once
+    /// `Player._timeSinceLastImmuneGet` (`Player.cs:1416`): counts up once
     /// per `Player.Update` tick (`:24663-24667`, capped at 10000);
     /// `GiveImmuneTimeForCollisionAttack` (`:20496-20504`) resets it to 0.
     time_since_last_immune_get: i32,
-    /// `Player._immuneStrikes` (`Player.cs:1434`): consecutive close-together
+    /// `Player._immuneStrikes` (`Player.cs:1418`): consecutive close-together
     /// collision-immunity grants — `GiveImmuneTimeForCollisionAttack`
     /// increments it within the 20-tick window (else resets to 1) and
     /// refuses the grant at 3 (`:20496-20505`).
     immune_strikes: i32,
-    /// `Player.sliding` (`Player.cs:21614`/`:21705` et al.): the wall-cling
+    /// `Player.sliding` (`Player.cs:1068`; `:21614`/`:21705` et al.): the wall-cling
     /// slide pose (body row 3 in the air). W4-g66 gap-fill:
     /// `WallClimbMovement`/`WallslideMovement` set/clear it per tick
     /// (`:21607-21840`); the wing/rocket rest refills read it (`:26777`).
     pub sliding: bool,
-    /// `Player.sandStorm` (`Player.cs:36298`): the Sandstorm-in-a-Bottle dash
+    /// `Player.sandStorm` (`Player.cs:1096`): the Sandstorm-in-a-Bottle dash
     /// pose (leg row 0, body row 6, a 4-tick turn cadence).
     pub sand_storm: bool,
-    /// `Player.windPushed` (`Player.cs:2342`): the Strong Wind debuff (194)
-    /// flag — `ResetEffects` clears it (`:16970`), the buff arm re-grants
+    /// `Player.windPushed` (`Player.cs:2326`): the Strong Wind debuff (194)
+    /// flag — `ResetEffects` clears it (`:18840`), the buff arm re-grants
     /// (`:11835-11838`), `HorizontalMovement`'s push arm reads it
     /// (`:19795-19817`). W4-c40.
     pub wind_pushed: bool,
-    /// `Player.vortexDebuff` (`Player.cs:2412`): the Moon Lord debuff
-    /// (buff 164) flag — `ResetEffects` clears it (`:18738`), the buff arm
+    /// `Player.vortexDebuff` (`Player.cs:2396`): the Moon Lord debuff
+    /// (buff 164) flag — `ResetEffects` clears it (`:18839`), the buff arm
     /// re-grants it (`:11831-11834`) and the wet statics rebase zeroes the
     /// gravity (`:24433`).
     pub vortex_debuff: bool,
-    /// `Player.carpetFrame` (`Player.cs:1094`, init `-1`): the Magic Carpet
+    /// `Player.carpetFrame` (`Player.cs:1080`, init `-1`): the Magic Carpet
     /// glide pose (leg row 0, body row 6).
     pub carpet_frame: i32,
-    /// `Player.carpet` (`Player.cs:1090`): the Magic Carpet accessory grant
-    /// (item 934, `:15034-15037`); `ResetEffects` clears it (`:18657`).
+    /// `Player.carpet` (`Player.cs:1076`): the Magic Carpet accessory grant
+    /// (item 934, `:15034-15037`); `ResetEffects` clears it (`:18758`).
     pub carpet: bool,
     /// `Player.canCarpet` / `carpetTime` / `carpetFrameCounter`
-    /// (`Player.cs:1098-1100`/`:1096`): the carpet's launch gate (resting or
+    /// (`Player.cs:1084-1086`/`:1082`): the carpet's launch gate (resting or
     /// sliding re-arms it, `:26105-26111`), the 300-tick flight budget
     /// (`:21850`) and the 6-frame glide cadence (`:21866-21879`).
     pub can_carpet: bool,
     pub carpet_time: i32,
     pub carpet_frame_counter: f32,
-    /// `Player.legs` (`Player.cs:35766`): the effective legs armour texture id
+    /// `Player.legs` (`Player.cs:1652`): the effective legs armour texture id
     /// (`Item.legSlot`). The Moon Lord carve-out (`140`) and the sitting
-    /// carve-out (`217`) read it; `0` = the default legs sheet.
+    /// carve-out (`217`) read it; `-1` = no legs armour (the default legs sheet).
     pub legs_armor: i32,
-    /// `Player.neck` (`Player.cs:1686`, init −1): the visible neck
+    /// `Player.neck` (`Player.cs:1670`, init −1): the visible neck
     /// accessory's `Item.neckSlot` (`ArmorIDs.Neck`, 1..14). W4-d115
     /// wiring round — the Acc_Neck layer family's sim half:
     /// `ResetVisibleAccessories` (`:31135`, called from `ResetEffects`
@@ -2802,7 +2811,7 @@ pub struct Player {
     /// unconditionally). The draw layer (`DrawPlayer_20_NeckAcc`,
     /// `PlayerDrawLayers.cs:2026-2034`) gates `0 < neck < 15`.
     pub neck: i32,
-    /// `Player.face` (`Player.cs:1688`): the worn face accessory's
+    /// `Player.face` (`Player.cs:1672`): the worn face accessory's
     /// `ArmorIDs.Face` slot, −1 = none. `UpdateVisibleAccessories`
     /// (`:36753-36805`) re-derives it every frame; the port's
     /// [`Player::update_visible_face_accessory`] reads the accessory
@@ -2810,21 +2819,21 @@ pub struct Player {
     /// `GetHairSettings` hides the hair for the `PreventHairDraw` slots
     /// (`:16905-16908`).
     pub face: i16,
-    /// `Player.faceHead` (`Player.cs:1696`): the face slot that draws in the
+    /// `Player.faceHead` (`Player.cs:1680`): the face slot that draws in the
     /// face-head layer (`ArmorIDs.cs:2359`), −1 = none. `:16909-16912` hides
     /// the hair under any head armor while it is set.
     pub face_head: i16,
-    /// `Player.faceMask` (`Player.cs:1692`): the face slot that draws in the
+    /// `Player.faceMask` (`Player.cs:1684`): the face slot that draws in the
     /// face-mask layer (`ArmorIDs.cs:2357`), −1 = none. The head layer draws it
     /// under `DrawFaceMaskUnderHeadLayer` heads, the face-acc layer for the
     /// `PreventFaceMaskDraw` heads (`PlayerDrawLayers.cs:2069-2084`,
     /// `:2731-2750`).
     pub face_mask: i16,
-    /// `Player.coat` (`Player.cs:1670`): the carried-coat armour slot, −1
+    /// `Player.coat` (`Player.cs:1654`): the carried-coat armour slot, −1
     /// unless item 5587 is visible (`UpdateVisibleAccessory` `:36997-37000`).
     /// `DrawPlayer_13_ArmorBackCoat`/`16_ArmorLongCoat` read it.
     pub coat: i16,
-    /// `Player.cNeck` (`Player.cs:2938`): the neck layer's dye shader —
+    /// `Player.cNeck` (`Player.cs:2922`): the neck layer's dye shader —
     /// `UpdateItemDye`'s `neckSlot` arm (`:9683-9686`) stamps the slot's
     /// dye; the port derives it beside `neck` (the hidden functional
     /// slot's early-return `:9628-9631` keeps its dye out, the vanity
@@ -2851,7 +2860,7 @@ pub struct Player {
     /// (`main_dust::player_teleport`, `Player.cs:37793-37838` runs once);
     /// latches the inline `(new_x, new_y, style)` so the replay call no-ops.
     teleport_core_inline_done: Option<(f32, f32, i32)>,
-    /// `Player.meleeNPCHitCooldown` (`Player.cs:3180`,
+    /// `Player.meleeNPCHitCooldown` (`Player.cs:3164`,
     /// `int[Main.maxNPCs]`): the per-NPC melee re-hit lock in ticks.
     /// `ResetMeleeHitCooldowns` (`:44212-44218`) clears it at the use's
     /// start (`ItemCheck_StartActualUse` `:51679`),
@@ -2898,17 +2907,17 @@ pub struct Player {
     /// `Player.controlJump` / `controlDown`: this tick's held jump/down keys.
     pub control_jump: bool,
     pub control_down: bool,
-    /// `Player.controlUp` (`Player.cs:1738`): this tick's held up key. The
+    /// `Player.controlUp` (`Player.cs:1710`): this tick's held up key. The
     /// grapple jump-off gate (`:22717`) and steering read it.
     pub control_up: bool,
     /// `Player.controlArmorSetAbility` (`Player.cs:1736`): the Armor Set
     /// Ability key (copied from the input at `:24948`, cleared per tick by
-    /// `ResetControls` `:29314`). The C# `JustBecameTrue` edge
+    /// `ResetControls` `:29295`). The C# `JustBecameTrue` edge
     /// (`:25196-25199`) calls `KeyDoubleTap`. F514 c1358: the edge logic runs
     /// in `update_minion_rest_command`; the live input source (the trigger
-    /// `ArmorSetAbility`, `input_profiles.rs:125`) and `world_sim/player.rs::
-    /// player_input` are the pending cross-file half — a caller sets this bit
-    /// each tick beside the other controls.
+    /// `ArmorSetAbility`, `input_profiles.rs:125`) is fed by
+    /// `world_sim/player.rs::player_input` into `PlayerInput.armor_set_ability`
+    /// and copied here each tick beside the other controls.
     pub control_armor_set_ability: bool,
     /// `Player.controlDash` (`Player.cs:1734`): the dedicated `Dash` trigger
     /// (`TriggersSet.cs:825`), fed from `PlayerInput.dash`.
@@ -4149,13 +4158,19 @@ pub struct Player {
     /// (`:27075`/`:27080`). One slot lost a cue when two cadences coincided;
     /// the drain plays every entry (world_sim/player.rs).
     pending_rocket_sound: Vec<(u8, u16, f32, f32)>,
-    /// `Player.ManaEffect` (`Player.cs:4531-4538`): the mana-restore combat
+    /// `Player.ChangeDir` (`Player.cs:42504-42507`): the pulley-2 snap's
+    /// `Main.cameraX += position.X - num` compensation for the local player —
+    /// queued here (the Player owns no camera) and drained by
+    /// `world_sim::camera::update_camera_at_draw` before its `cameraX` decay.
+    pending_camera_x: f32,
+    /// `Player.ManaEffect` (`Player.cs:4520-4527`): the mana-restore combat
     /// text the cuffs arm queues from `Hurt` (`:38291-38303`) — the caller
     /// owns `Main.combatText`, so the Player hands the amount over (the
     /// `pending_hurt_sound` convention). The C# `CombatText.NewText` rect is
-    /// the player's own hitbox at the hurt position.
-    pending_mana_effect: Option<i32>,
-    /// `Player.HealEffect` (`Player.cs:4522-4529`): the heart pickup's heal
+    /// the player's own hitbox at the hurt position. A FIFO queue: ManaEffect
+    /// fires on EVERY call, so a single Option slot dropped earlier restores.
+    pending_mana_effect: Vec<i32>,
+    /// `Player.HealEffect` (`Player.cs:4511-4518`): the heart pickup's heal
     /// text (`PickupItem` `:35062` → `Heal` `:35117`) — the same queue
     /// convention as `pending_mana_effect`, drained by the items pass (the
     /// pickup site owns the combat-text pool + the `UpdatePlayers` stream).
@@ -4234,10 +4249,9 @@ pub struct Player {
     /// in the inflated `getRect()` (two `NextFloat` draws) with movement
     /// `velocity * 0.5` clamped to length 5. `(position, movement)` queued here;
     /// the render particle pool (`ParticleSystem_World_OverPlayers` /
-    /// `Spawn_Chlorophyte`, `ParticleOrchestrator.cs:3798`) and its world-sim
-    /// drain are not ported yet (cross-file), so the request is recorded but
-    /// not yet spawned.
-    #[allow(dead_code)]
+    /// `Spawn_Chlorophyte`, `ParticleOrchestrator.cs:3798-3813`, RNG-free) is
+    /// the documented particle-renderer skip (research/15); the world-sim
+    /// pass drains the request. c12963.
     pub pending_spore_cloud: Option<(Vec2, Vec2)>,
     /// W4-f32 — `PlayerSittingHelper.GetSittingTargetInfo`'s `IsAToilet`
     /// extra info (`GameContent/PlayerSittingHelper.cs:166-180`): the seat is a toilet
@@ -4391,10 +4405,10 @@ pub struct Player {
     pending_mow_lawn_dust: Option<crate::player_dust2::MowLawnDust>,
     pending_hair_dye_dust: Option<crate::player_dust2::HairDyeDust>,
     pending_mana_heat_dust: Option<crate::player_dust2::ManaHeatDust>,
-    /// W4-e1 — `Player.hairDye` (`Player.cs:2546`): the applied hair-dye shader
-    /// index (`ItemCheck` `:42863` grants `item.hairDye`, the post-processed
-    /// shader id). The team-dye puff gate (`:24270`) reads it against
-    /// `TeamDyeShaderIndex` (9, the Party Hair Dye 1984 shader).
+    /// W4-e1 — `Player.hairDye` (`Player.cs:2530`): the applied hair-dye shader
+    /// index (`ItemCheck` `:43273` grants `item.hairDye`, the post-processed
+    /// shader id). The team-dye puff gate (`:24447`) reads it against
+    /// `TeamDyeShaderIndex` (8, the Party Hair Dye 1984 shader).
     pub hair_dye: u8,
     /// W4-d51 — the tick's queued extra-jump dust burst (`Player.JumpMovement`,
     /// `Player.cs:20818-21012`): one [`JumpDust`] snapshot per triggered arm,
@@ -4461,12 +4475,12 @@ pub struct Player {
     /// `update_mount_effects` when the Super Cart is live; drained on the
     /// `UpdatePlayers` stream where the pool + NPC roster are available.
     pending_super_cart_laser: bool,
-    /// W4-f6 wiring — `Player.basiliskCharge` (`Player.cs:842`): the
-    /// Basilisk's charge accumulator (`Mount.cs:4089-4093` folds it,
-    /// `:4121-4133` reads it). PLAYER state — survives the dismount (the
-    /// vanilla never zeroes it outside the case-14 slow arm).
-    /// W4-f6 wiring — `Main.timeForVisualEffects` (`Main.cs:1181`, the
-    /// per-update tick counter wrapped at 216000, `:17162-17164`): the
+    /// W4-f6 wiring — `Player.basiliskCharge` (`Player.cs:828`): the
+    /// Basilisk's charge accumulator (`Mount.cs:4119` zeroes it, `:4123`
+    /// folds it, `:4151-4163` reads it). PLAYER state — survives the dismount
+    /// (the vanilla never zeroes it outside the case-14 slow arm).
+    /// W4-f6 wiring — `Main.timeForVisualEffects` (`Main.cs:1280`, the
+    /// per-update tick counter wrapped at 216000, `:17437-17439`): the
     /// Pixie tail's even-tick gate reads it (`Mount.cs:5147`). The world-sim
     /// sets it from the update count before each tick (the `frame_inputs`
     /// convention); the pure `update` path leaves 0.
@@ -4579,19 +4593,19 @@ pub struct Player {
     /// `ai[0..1] = LimitPointToPlayerReachableArea(MouseWorld)`), in world
     /// pixels. `Vec2::ZERO` while not channelling.
     pub channel_target: Vec2,
-    /// `Player._channelShotCache.ProjectileTypeExpected` (`Player.cs:117`,
+    /// `Player._channelShotCache.ProjectileTypeExpected` (`Player.cs:112`,
     /// `:52963-52966`): the held channel item's `shoot` — the projectile
     /// type `TryUpdateChannel` tracks and `TryCancelChannel` matches
-    /// (`ChannelCancelKey` `:121-140`). 0 = no channel armed.
+    /// (`ChannelCancelKey` `:116-136`). 0 = no channel armed.
     pub channel_proj_expected: u16,
-    /// `Player._channelShotCache.ProjectileIndexExpected` (`Player.cs:119`,
-    /// `:134-140`): the pool slot of the LAST spawned projectile of the
+    /// `Player._channelShotCache.ProjectileIndexExpected` (`Player.cs:114`,
+    /// `:129-135`): the pool slot of the LAST spawned projectile of the
     /// expected type (`NewProjectile`'s tail `Projectile.cs:11097-11100`).
     /// The C# struct field defaults to 0 (`StartChanneling(Item)` news the
     /// key with only `ProjectileTypeExpected` set, `:52963-52966`), so an
     /// untracked cache matches slot 0 — the port keeps the same 0 default.
     pub channel_index_expected: u16,
-    /// `Player.heldProj` (`Player.cs:1516`, stock −1): the slot index of the
+    /// `Player.heldProj` (`Player.cs:1500`, stock −1): the slot index of the
     /// held-channel projectile (the golf club helper writes it every tick,
     /// `Projectile.cs:52490`/`:52535`). The port's draw/pose consumers land
     /// with the held-item layers; the field keeps the C#'s write exact.
@@ -4600,16 +4614,17 @@ pub struct Player {
     /// key): this tick's held state. The afk counter's idle gate reads
     /// it (`Player.cs:25678`). W4-d15 final phase.
     pub control_torch: bool,
-    /// `Player.afkCounter` (`Player.cs:986`): the standing-still tick
-    /// counter — `Player.Update` (`:25678-25687`) increments while
-    /// `IsConsideredStandingStill` (`:3323-3332`, |v| < 0.05 both axes)
-    /// AND idle (`itemAnimation == 0` or a kite held) AND no movement/
-    /// torch control; any activity zeroes it. `Select` (`:515`) zeroes
-    /// it on every hotbar selection. Readers: the lucky-star gate
-    /// (`WorldGen.cs:71842`, `< AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS`),
-    /// the storm-lightning gate (`:71905`, unported arm) and the
-    /// worm-spawn suppression (`NPC.cs:411`, `>= 300` — the spawn-info
-    /// lane's fold). W4-d15 final phase (the starfall afk fold).
+    // `Player.afkCounter` (`Player.cs:972`): the standing-still tick
+    // counter — `Player.Update` (`:25678-25687`) increments while
+    // `IsConsideredStandingStill` (`:3323-3332`, |v| < 0.05 both axes)
+    // AND idle (`itemAnimation == 0` or a kite held) AND no movement/
+    // torch control; any activity zeroes it. `Select` (`:515`) zeroes
+    // it on every hotbar selection. Readers: the lucky-star gate
+    // (`WorldGen.cs:71842`, `< AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS`),
+    // the storm-lightning gate (`:71905`, unported arm) and the
+    // worm-spawn suppression (`NPC.cs:411`, `>= 300` — the spawn-info
+    // lane's fold). W4-d15 final phase (the starfall afk fold).
+    // (c12967: plain `//` — the counter itself is `afk_counter`.)
     // ------------------------------- the ammo mastery layer (M3-ITEM-6)
     // `Player.magicQuiver` (`Player.cs:1952`): the quivers 4002/4006/6181/1321
     // (`:14465`, `:14483`, `:14596`, `:15333`) — the 1/5 roll arm (`:53595`) and
@@ -4624,36 +4639,36 @@ pub struct Player {
     // buff's bonuses (the tooltip's knockback row, `Main.cs:20333-20340`).
     pub kb_glove: bool,
     pub kb_buff: bool,
-    /// `Player.meleeScaleGlove` (`Player.cs:18711` reset; set by the four
+    /// `Player.meleeScaleGlove` (`Player.cs:18812` reset; set by the four
     /// glove accessories, `:14507`/`:15404`/`:15411`/`:15474`): the
     /// `GetAdjustedItemScale` x1.1 melee display-scale flag.
     pub melee_scale_glove: bool,
     // ---- S1-E-7 wave C: the accessory/set-bonus buff flags
-    // (`buff_effects_accessory.rs`, `Player.cs:10800-11400` + `:12013-12044`).
-    /// `Player.gross` (`Player.cs:10981`): Horrified (37) while the WoF lives.
+    // (`buff_effects_accessory.rs`, `Player.cs:10875-11475` + `:12088-12119`).
+    /// `Player.gross` (`Player.cs:11056`): Horrified (37) while the WoF lives.
     pub gross: bool,
-    /// `Player.tongued` (`Player.cs:10993`): Tongued (38), pinned at 10 ticks.
+    /// `Player.tongued` (`Player.cs:11068`): Tongued (38), pinned at 10 ticks.
     pub tongued: bool,
-    /// `Player.sunflower` (`Player.cs:11003`): the Sunflower-buff flag half
+    /// `Player.sunflower` (`Player.cs:11078`): the Sunflower-buff flag half
     /// (the movement half rides the effect match below).
     pub sunflower: bool,
-    /// `Player.rabid` (`Player.cs:11323`): the Feral Bite (148) flag.
+    /// `Player.rabid` (`Player.cs:11398`): the Feral Bite (148) flag.
     pub rabid: bool,
-    /// `Player.meleeEnchant` (`Player.cs:1054`, arms `:12013-12044`): the
+    /// `Player.meleeEnchant` (`Player.cs:1054`, arms `:12090-12118`): the
     /// weapon-imbuement id 1..8 (0 = none).
     pub melee_enchant: u8,
-    /// `Player._spawnTentacleSpikes` (`Player.cs:2896`): the Tentacle Spike
+    /// `Player._spawnTentacleSpikes` (`Player.cs:2880`): the Tentacle Spike
     /// (item 5094) melee on-hit proc latch — armed on the use start
     /// (`ItemCheck_OwnerOnlyCode` `:43468-43471`, `ItemAnimationJustStarted`),
     /// consumed by the first landed melee hit (`TentacleSpike_TrySpiking`
     /// `:44160-44172`). W4-d12 DOC-SWEEP item 3.
     pub spawn_tentacle_spikes: bool,
-    /// `Player._spawnBloodButcherer` (`Player.cs:2898`): the Blood Butcherer
+    /// `Player._spawnBloodButcherer` (`Player.cs:2882`): the Blood Butcherer
     /// (item 795) melee on-hit proc latch — armed on the use start
     /// (`:43472-43475`), consumed by `BloodButcherer_TryButchering`
     /// (`:44174-44186`). W4-d12 DOC-SWEEP item 4.
     pub spawn_blood_butcherer: bool,
-    /// `Player._spawnVolcanoExplosion` (`Player.cs:2900`): the Fiery
+    /// `Player._spawnVolcanoExplosion` (`Player.cs:2884`): the Fiery
     /// Greatsword / Volcano (item 121) melee on-hit proc latch — armed on
     /// the use start (`ItemCheck_OwnerOnlyCode` `:43476-43479`), consumed
     /// by `Volcano_TrySpawningVolcano` (`:44150-44158`) at
@@ -4661,7 +4676,7 @@ pub struct Player {
     /// `HittableForOnHitRewards` — NO liveness term, so a killing blow
     /// still fires the explosion. W4-d12 FINAL item 1.
     pub spawn_volcano_explosion: bool,
-    /// `Player.killingCardFireType` (`Player.cs:3188`): the Dead Cells Killing
+    /// `Player.killingCardFireType` (`Player.cs:3172`): the Dead Cells Killing
     /// Deck (item 5461) card-draw cycle 0..3 — the four fire modes
     /// (`ItemCheck_Shoot`'s 5461 arm `:49190-49261`): 0 single, 1 forward+back,
     /// 2 six-card fan, 3 recall-all. Advances after every use, wraps >3 → 0;
@@ -4707,7 +4722,7 @@ pub struct Player {
     pub portable_stool_height_boost: i32,
     pub portable_stool_visual_y_offset: i32,
     pub portable_stool_map_y_offset: i32,
-    /// `Player.ownedLargeGems` (`Player.cs:906`): the 7-bit CTG gem mask.
+    /// `Player.ownedLargeGems` (`Player.cs:1052`): the 7-bit CTG gem mask.
     /// `DrawPlayer_36_CTG` (`PlayerDrawLayers.cs:3928-4005`) draws the orbit;
     /// no port producer yet, so the layer gates on 0.
     pub owned_large_gems: u8,
@@ -4729,11 +4744,11 @@ pub struct Player {
     /// counter; the frame head grants buff 151 while it is positive
     /// (`:9857`). The Spirit Flame producer is unported (the field stays 0).
     pub soul_drain: i32,
-    /// `Player.infernoCounter` (`Player.cs:1104`) — the Inferno aura's 60-tick
-    /// damage cadence (`:10218`), incremented per tick (`:24595-24598`, cap
+    /// `Player.infernoCounter` (`Player.cs:1090`) — the Inferno aura's 60-tick
+    /// damage cadence (`:10293`), incremented per tick (`:24773-24776`, cap
     /// 180). The aura scan rides `buff_frame_wiring::inferno_aura_scan`.
     pub inferno_counter: i32,
-    /// `Player.dontHurtCritters` (`Player.cs:1390`): the Guide to Critter
+    /// `Player.dontHurtCritters` (`Player.cs:1374`): the Guide to Critter
     /// Companions (4767) / its upgrade (5323) refuse critter damage
     /// (`CanNPCBeHitByPlayerOrPlayerProjectile`, `:20513-20529`). Cleared in
     /// `ResetEffects` (`:18780`), re-granted by
@@ -4776,52 +4791,52 @@ pub struct Player {
     // the wave-B/E arms set; `ResetEffects` clears them, the scan re-arms).
     // The DoT flags (poisoned/venom/onFire/…) are NOT here — the regen lane
     // reads them off the buff bar via `holding()` (derive_dot_inputs).
-    pub stoned: bool,            // 156, `:10057`
-    pub ichor: bool,             // 69, `:10061`
-    pub broken_armor: bool,      // 36, `:10066`
-    pub honey: bool,             // 48, `:10070`
-    pub palladium_regen: bool,   // 58, `:10082`
-    pub has_titanium_storm_buff: bool, // 306, `:10086`
-    pub chaos_state: bool,       // 88, `:10090`
-    pub accelerate_poisons: bool, // 398, `:10094`
-    pub blue_lightning: bool,    // 399, `:10098`
-    pub red_lightning: bool,     // 400, `:10102`
-    pub calmed: bool,            // 106, `:10142`
-    pub danger_sense: bool,      // 111, `:10189`
-    pub life_force: bool,        // 113, `:10197`
-    pub love_struck: bool,       // 119, `:10272`
-    pub dryad_ward: bool,        // 165, `:10303`
-    pub electrified: bool,       // 144, `:10313`
-    pub tipsy: bool,             // 25, `:11918`
-    pub blackout: bool,          // 80, `:11727`
-    pub dripping_sparkle_slime: bool, // 320, `:11756`
-    pub headcovered: bool,       // 163, `:11826`
-    pub withered_armor: bool,    // 195, `:11839`
-    pub withered_weapon: bool,   // 196, `:11847`
-    pub slow_ogre_spit: bool,    // 197, `:11851`
-    pub moon_leech: bool,        // 145, `:11859`
-    pub hungry: bool,            // 333, `:11979`
-    pub starving: bool,          // 334, `:11994`
-    pub hearty_meal: bool,       // 336, `:12009`
+    pub stoned: bool,            // 156, `:10132`
+    pub ichor: bool,             // 69, `:10136`
+    pub broken_armor: bool,      // 36, `:10141`
+    pub honey: bool,             // 48, `:10145`
+    pub palladium_regen: bool,   // 58, `:10157`
+    pub has_titanium_storm_buff: bool, // 306, `:10161`
+    pub chaos_state: bool,       // 88, `:10165`
+    pub accelerate_poisons: bool, // 398, `:10169`
+    pub blue_lightning: bool,    // 399, `:10173`
+    pub red_lightning: bool,     // 400, `:10177`
+    pub calmed: bool,            // 106, `:10217`
+    pub danger_sense: bool,      // 111, `:10264`
+    pub life_force: bool,        // 113, `:10272`
+    pub love_struck: bool,       // 119, `:10347`
+    pub dryad_ward: bool,        // 165, `:10378`
+    pub electrified: bool,       // 144, `:10388`
+    pub tipsy: bool,             // 25, `:11993`
+    pub blackout: bool,          // 80, `:11802`
+    pub dripping_sparkle_slime: bool, // 320, `:11831`
+    pub headcovered: bool,       // 163, `:11901`
+    pub withered_armor: bool,    // 195, `:11914`
+    pub withered_weapon: bool,   // 196, `:11922`
+    pub slow_ogre_spit: bool,    // 197, `:11926`
+    pub moon_leech: bool,        // 145, `:11934`
+    pub hungry: bool,            // 333, `:12054`
+    pub starving: bool,          // 334, `:12069`
+    pub hearty_meal: bool,       // 336, `:12084`
     // The DoT flag halves (the C# `Player` bools the wave-D misc arms set;
     // the regen lane reads them off the buff bar via `holding()`, so these
     // are the faithful record of the C# write, not the regen input).
-    pub venom: bool,             // 70, `:11707`
-    pub chlorophyte_spore: bool, // 397, `:11711`
-    pub poisoned: bool,          // 20, `:11715`
-    pub on_fire: bool,           // 24, `:11736`
-    pub dripping: bool,          // 103, `:11747`
-    pub dripping_slime: bool,    // 137, `:11752`
-    pub burned: bool,            // 67, `:11760`
-    pub suffocating: bool,       // 68, `:11764`
-    pub on_fire2: bool,          // 39, `:11768`
-    pub on_fire3: bool,          // 323, `:11772`
-    pub on_frost_burn: bool,     // 44, `:11776`
-    pub on_frost_burn2: bool,    // 324, `:11780`
-    /// `Player.blockRange` bonus (`:10162` Builder `blockRange++`).
-    /// `Player.statLifeMax2` (`:10200` Lifeforce add; the base is `max_hp`).
+    pub venom: bool,             // 70, `:11782`
+    pub chlorophyte_spore: bool, // 397, `:11786`
+    pub poisoned: bool,          // 20, `:11790`
+    pub on_fire: bool,           // 24, `:11811`
+    pub dripping: bool,          // 103, `:11815`
+    pub dripping_slime: bool,    // 137, `:11827`
+    pub burned: bool,            // 67, `:11835`
+    pub suffocating: bool,       // 68, `:11839`
+    pub on_fire2: bool,          // 39, `:11843`
+    pub on_fire3: bool,          // 323, `:11847`
+    pub on_frost_burn: bool,     // 44, `:11851`
+    pub on_frost_burn2: bool,    // 324, `:11855`
+    /// `Player.blockRange` bonus (`:10237` Builder `blockRange++`).
+    /// `Player.statLifeMax2` (`:10275` Lifeforce add; the base is `max_hp`).
     pub stat_life_max2: i32,
-    /// `Player.luckNeedsSync` (`:12049`) — the luck-tier change's net flag.
+    /// `Player.luckNeedsSync` (`:12124`) — the luck-tier change's net flag.
     pub luck_needs_sync: bool,
     /// The 134 `UpdatePlayerLuckFactors` queue: `UpdateLuck`'s tail
     /// (`Player.cs:29288-29292`) clears `luckNeedsSync` and sends the packet;
@@ -5593,7 +5608,10 @@ impl Player {
         // The live fields feed the visible-accessory and draw passes.
         self.hair_dye = file.hair_dye;
         self.hide_visible_accessory = file.hide_visible_accessory;
-        self.hide_misc = [file.hide_misc & 1 != 0, file.hide_misc & 2 != 0];
+        self.hide_misc = std::array::from_fn(|i| (file.hide_misc >> i) & 1 != 0);
+        // `Deserialize`'s info-icon hides (`Player.cs:56340-56347`): the
+        // thirteen bools read into `newPlayer.hideInfo`.
+        self.hide_info = file.hide_info;
         // The stats (`Deserialize:55219-55234` — the reader already applied
         // the 500/200 caps to statLifeMax/statManaMax; statLife is raw and
         // only statMana is capped, at 400, `:55231-55234`).
@@ -5640,8 +5658,8 @@ impl Player {
         // The counters (`:55624-55627`/`:55692-55695`/`:55271-55278`).
         self.angler_quests_finished = file.angler_quests_finished;
         self.golfer_score = file.golfer_score;
-        self.deaths_pve = file.deaths_pve.max(0) as u32;
-        self.deaths_pvp = file.deaths_pvp.max(0) as u32;
+        self.deaths_pve = file.deaths_pve;
+        self.deaths_pvp = file.deaths_pvp;
         self.team = file.team as i32;
         // a4 L1-2 — `Player.Deserialize`'s difficulty byte (`Player.cs:55143`,
         // `newPlayer.difficulty = (byte)fileIO.ReadInt32()`): the played
@@ -6265,7 +6283,7 @@ impl Player {
             can_carpet: false,
             carpet_time: 0,
             carpet_frame_counter: 0.0,
-            legs_armor: 0,
+            legs_armor: -1,
             neck: -1,
             face: -1,
             face_head: -1,
@@ -6324,7 +6342,8 @@ impl Player {
             dye_slots: [0; 10],
             dye_items: [crate::item::EMPTY_SLOT; 10],
             misc_dye_slots: [0; 5],
-            hide_misc: [false; 2],
+            hide_misc: [false; 8],
+            hide_info: [false; 13],
             c_head: 0,
             c_body: 0,
             c_legs: 0,
@@ -6347,7 +6366,9 @@ impl Player {
             chest_y: 0,
             edited_chest_name: false,
             prev_synced_chest: crate::bank::CHEST_CLOSED,
-            last_chest: crate::bank::CHEST_CLOSED,
+            // `Player.lastChest` defaults to 0 in C# (`Player.cs:2854`), so the
+            // first `ChestChangeEvents` call takes the slot-0 close-edge.
+            last_chest: 0,
             void_vault_enabled: false,
             void_lens_chest: crate::void_lens::LensTracker::default(),
             disable_void_bag: -1,
@@ -6659,7 +6680,8 @@ impl Player {
             force_werewolf: false,
             hide_wolf: false,
             hide_merman: false,
-            pending_mana_effect: None,
+            pending_camera_x: 0.0,
+            pending_mana_effect: Vec::new(),
             pending_heal_effect: Vec::new(),
             pending_retaliate: None,
             pending_solar_blast: None,
@@ -7322,11 +7344,12 @@ impl Player {
 
     /// `Player.ChangeDir` (`Player.cs:42491-42516`, W4-d21 fold 2) — the
     /// facing flip with the pulley-2 reposition (`:42497-42510`: the
-    /// tile-centred X snap, refused when the snap box is solid; the
-    /// camera shift is the caller's — the port's camera follows the
-    /// player each frame anyway). The composite-arm / itemRotation /
-    /// itemLocation mirrors (`:42512-42515`) ride the ported fields;
-    /// `itemLocation` is unported (the thrust-hitbox seam derives it).
+    /// tile-centred X snap, refused when the snap box is solid). The local
+    /// player's `Main.cameraX += position.X - num` (`:42504-42507`) is queued
+    /// on `pending_camera_x` and folded into `camera_state.camera_x` by
+    /// `update_camera_at_draw` before its decay. The composite-arm /
+    /// itemRotation / itemLocation mirrors (`:42512-42515`) ride the ported
+    /// fields; `itemLocation` is unported (the thrust-hitbox seam derives it).
     pub fn change_dir(&mut self, world: &World, dir: i32) {
         if dir == self.facing {
             return;
@@ -7337,6 +7360,9 @@ impl Player {
             if Player::solid_collision(world, num, self.y, self.width, self.height) {
                 return;
             }
+            // `Player.cs:42504-42507` — `Main.cameraX += position.X - num`
+            // (the old X, before the snap below).
+            self.pending_camera_x += self.x - num;
             self.pulley_dir = 1;
             self.x = num;
         }
@@ -7810,18 +7836,30 @@ impl Player {
         self.pending_teleport_effect.take()
     }
 
-    /// Takes the queued mana-restore text amount (`Player.ManaEffect`,
+    /// Takes the queued pulley-2 camera compensation (`Player.ChangeDir`
+    /// `Player.cs:42504-42507`) — the caller (`update_camera_at_draw`) adds it
+    /// to `camera_state.camera_x` for the local player.
+    pub(crate) fn take_camera_x_shift(&mut self) -> f32 {
+        std::mem::take(&mut self.pending_camera_x)
+    }
+
+    /// Takes the next queued mana-restore text amount (`Player.ManaEffect`,
     /// `Player.cs:4520-4527`) — the caller owns `Main.combatText`.
     pub(crate) fn take_mana_effect(&mut self) -> Option<i32> {
-        self.pending_mana_effect.take()
+        if self.pending_mana_effect.is_empty() {
+            None
+        } else {
+            Some(self.pending_mana_effect.remove(0))
+        }
     }
 
     /// `Player.ManaEffect` (`Player.cs:4520-4527`): queue the HealMana
     /// combat-text amount. The cuffs' `Hurt` arm writes the field directly
     /// (`:38299`); the potion drink (`ApplyLifeAndOrMana` `:51950`) and the
-    /// star pickups (`:35072`) call the method — this is its port.
+    /// star pickups (`:35072`) call the method — this is its port. A FIFO
+    /// queue: every call emits its own text, so repeat calls in a tick stack.
     pub(crate) fn queue_mana_effect(&mut self, amount: i32) {
-        self.pending_mana_effect = Some(amount);
+        self.pending_mana_effect.push(amount);
     }
 
     /// Takes the queued heal text amount (`Player.HealEffect`,
@@ -8520,7 +8558,8 @@ impl Player {
         self.pending_rocket_sound.clear();
         self.pending_sticky_kill = None;
         self.pending_tile_kills.clear();
-        self.pending_mana_effect = None;
+        self.pending_camera_x = 0.0;
+        self.pending_mana_effect.clear();
         self.pending_heal_effect.clear();
         self.pending_retaliate = None;
         self.pending_solar_blast = None;
@@ -11065,7 +11104,7 @@ impl Player {
             if self.mana > self.mana_max {
                 self.mana = self.mana_max;
             }
-            self.pending_mana_effect = Some(raw);
+            self.pending_mana_effect.push(raw);
         }
         // `Player.cs:38657`: the endurance step — `num2 = (int)((1 - endurance)
         // * num2)`. The `1f - endurance` factor is float, widened to double,
@@ -14393,7 +14432,7 @@ impl Player {
         // `:6334-6337` — a mount not in the CanUseHooks set dismounts before
         // the use check (the set is {54, 57-60}, `mount::can_use_hooks`).
         if self.mount.is_active() && !crate::mount::can_use_hooks(self.mount.kind()) {
-            self.try_dismount(world);
+            let _ = self.try_dismount(world);
         }
         // `:6324-6327` — `if (!ItemCheck_TryStartUse(item)) return;`. For a
         // hook item the TryStartUse cascade (`:52681-52700`) reduces to
@@ -14954,9 +14993,9 @@ impl Player {
             self.afk_counter = 0;
             self.afk_counter_for_kiting = 0;
         }
-        // a4 p00992 c26602 — `Player.cs:25692-25695`: sitting/sleeping (and
-        // petting, unported) zero the kiting counter AFTER the increment.
-        if self.sitting || self.sleeping {
+        // a4 p00992 c26602 — `Player.cs:25692-25695`: petting/sitting/sleeping
+        // zero the kiting counter AFTER the increment.
+        if self.petting.is_petting || self.sitting || self.sleeping {
             self.afk_counter_for_kiting = 0;
         }
         // `Player.UpdatePettingAnimal` (`Player.cs:26308`, W4-d21 fold 2,
@@ -22235,6 +22274,26 @@ impl Player {
     /// `take_sticky_dust` convention).
     pub(crate) fn take_mount_dust(&mut self) -> Vec<crate::mount_dust::MountDustRequest> {
         std::mem::take(&mut self.pending_mount_dust)
+    }
+
+    /// audit-4 c26673 — takes ONLY the queued `FailedDismount` dust requests
+    /// (`Player.cs:6043`, queued by `quick_mount`'s no-space ladder) so the
+    /// world-sim drain can play them at the `QuickMount` slot on
+    /// `UpdatePlayers`, in queue order, leaving the later tick-prefix /
+    /// frame-extra requests in `pending_mount_dust`.
+    pub(crate) fn take_failed_dismount_dust(
+        &mut self,
+    ) -> Vec<crate::mount_dust::MountDustRequest> {
+        let mut taken = Vec::new();
+        self.pending_mount_dust.retain(|req| {
+            if matches!(req, crate::mount_dust::MountDustRequest::FailedDismount { .. }) {
+                taken.push(*req);
+                false
+            } else {
+                true
+            }
+        });
+        taken
     }
 
     /// The queued mount-dust count: `KillMe`'s dismount (`Player.cs:39288`)
@@ -33519,6 +33578,11 @@ mod tests {
         assert_eq!(Player::get_respawn_time(true, false), 1200);
         assert_eq!(Player::get_respawn_time(false, true), 900);
         assert_eq!(Player::get_respawn_time(true, true), 1800);
+        // Player.cs:39457-39472: FTW x2 needs the boss hindrance + another
+        // active player in multiplayer.
+        assert_eq!(Player::get_respawn_time_ftw(true, false, true), 2400);
+        assert_eq!(Player::get_respawn_time_ftw(false, false, true), 600);
+        assert_eq!(Player::get_respawn_time_ftw(true, false, false), 1200);
     }
 
     #[test]
@@ -33978,7 +34042,7 @@ mod tests {
         p.buffs.add_buff(5, 3600);
         let slot = p.buffs.find_buff_index(5).unwrap();
         assert!(p.try_removing_buff(&w, slot, 5, [40, 27]));
-        assert_eq!(p.hide_misc, [false, false]);
+        assert_eq!(p.hide_misc, [false; 8]);
     }
 
     /// S1-P-i53 — the mount arm latches `flag = true` on the CheckBuff match

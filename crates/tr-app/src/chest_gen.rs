@@ -1213,6 +1213,10 @@ fn stock_chest(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
 ) -> Vec<Row> {
     let ctx = ev.ctx;
+    // `raw_style` is the C# `chestStyle` ARGUMENT; the working `chest_style`
+    // is the RESOLVED `num9` (`:36383-36397` + the errorWorld/dispatch
+    // swaps). C# reads the argument at `:36435`/`:36439`/`:36480`/`:36505`/
+    // `:36531`/`:37219`, and `num9` at `:36542-36613` and the tails.
     let raw_style = ev.chest_style;
     let chest_kind = ev.chest_tile_type;
     let y = ev.y;
@@ -1221,8 +1225,8 @@ fn stock_chest(
     // flag = true` (the main is discarded and the chest takes the plain-wood
     // surface arm). The core already applies the reset (`buried_chest.rs:405-411`);
     // the hook re-applies it for the direct sites and shims (F024 c0567).
-    let living_tree_reset = chest_kind == 21 && raw_style == 12 && !ctx.living_tree;
-    let mut chest_style = if living_tree_reset { 0 } else { raw_style };
+    let living_tree_reset = chest_kind == 21 && ev.resolved_style == 12 && !ctx.living_tree;
+    let mut chest_style = if living_tree_reset { 0 } else { ev.resolved_style };
     // The placement core resolves the family mains in C# source order
     // (`:36459-36463` desert, `:36491-36503` ice, `:36534` hell; see
     // `buried_chest.rs`) and returns the pick in `ev.main_item`, so the hook
@@ -1234,7 +1238,7 @@ fn stock_chest(
     // (not the hell band) and the remix style-2 row is 2623. The returned
     // style replaces `num9` for the flags below (the style-0 override drops
     // flag9 and takes the surface plain-wood arm).
-    let dungeon_context = ctx.dungeon && raw_style != 0;
+    let dungeon_context = ctx.dungeon && chest_style != 0;
     let mut dungeon_item: Option<u16> = None;
     if dungeon_context && main_item == 0 {
         if let Some((item, style)) = dungeon.take(y, ev.world_surface, remix) {
@@ -1304,12 +1308,12 @@ fn stock_chest(
     // `a02-BC1-5`); the fallback is the argument-only approximation for the
     // sites that carry no `num9` (their `chest_style` is the placed style).
     let flag0 = ev.plain_wood.unwrap_or_else(|| {
-        chest_kind == 21 && (chest_style == 0 || (chest_style == -1 && !flag15))
+        chest_kind == 21 && (raw_style == 0 || (raw_style == -1 && ev.resolved_style == 0))
     });
     // The band's deep disjunct (`:37219`: `chestStyle == 7 || chestStyle ==
     // 14`) reads the ARGUMENT style, which the desert arm below must not
     // overwrite for the band test.
-    let band_style = chest_style;
+    let band_style = raw_style;
     // The caller-preset mains (the C# sites pass `mainItemInChest` before
     // `AddBuriedChest`): EVERY `num10 > 0` chest takes the special-slot arm
     // and skips the band weapon rolls (W4-c33 census: the old whitelist
@@ -1348,8 +1352,8 @@ fn stock_chest(
         && (y as f64) >= ev.world_surface
         && !(remix && (y as f64) > ev.rock_layer)
         && ctx.desert;
-    let flag3 = (chest_kind == 467 && chest_style == 10)
-        || (chest_kind == 21 && chest_style == 42 && flag16)
+    let flag3 = (chest_kind == 467 && raw_style == 10)
+        || (chest_kind == 21 && raw_style == 42 && flag16)
         || desert_resolved
         || desert_probe;
     let mut chest_kind = chest_kind;
@@ -1362,7 +1366,7 @@ fn stock_chest(
     let flag11 = flag11 && !flag3;
     let flag12 = flag12 && !flag3;
     if flag3 {
-        chest_kind = if flag16 && chest_style == 42 && flag19 { 21 } else { 467 };
+        chest_kind = if flag16 && raw_style == 42 && flag19 { 21 } else { 467 };
     }
     // `:36550-36565` (`flag6`): `kind == 21 && num9 == 12` with the anchor
     // wall-244 probe (`ctx.living_tree`); a wall-244 anchor of another
@@ -1397,20 +1401,23 @@ fn stock_chest(
     } else {
         ev.band
     };
-    let flag2 = (chest_kind == 21 && chest_style == 11)
-        || (chest_kind == 467 && chest_style == 24)
+    let flag2 = (chest_kind == 21 && raw_style == 11)
+        || (chest_kind == 467 && raw_style == 24)
         || ice_resolved
         || (main_item == 0 && !flag3 && ctx.ice);
-    // `:36505` (flag4): the jungle family — kind 21 style 10, or one of the
-    // four jungle chest mains. The C# style arm carries the
-    // `chestTileType == 21` gate (so a `(467, 10)` desert-family caller is
-    // NOT flag4); the `num10` main arms are kind-agnostic. The test is
-    // style/main based, NOT a jungle-grass probe (the old `ctx.jungle`
-    // neighbourhood read fired the rows on any chest near jungle grass and
-    // missed a shrine whose 5x3 window had none). The `(467, 11)`
-    // anniversary disjunct and the dualDungeons arms ride the seed-flavour
-    // lanes the port does not model.
-    let flag4 = (chest_kind == 21 && chest_style == 10)
+    // `:36505` (flag4): the jungle family — kind 21 style 10,
+    // `((chestStyle == 8 || chestStyle == 29) && dualDungeons)`,
+    // `(chestStyle == 29 && flag18)`, `(467, 11) && flag18`, or one of the
+    // four jungle chest mains. `flag18 = notTheBees && tenthAnniversary`
+    // (`:36433`). The style arms read the `chestStyle` ARGUMENT; the `num10`
+    // main arms are kind-agnostic. The test is style/main based, NOT a
+    // jungle-grass probe.
+    let flag18 = ev.not_the_bees && anniversary;
+    let flag4 = (chest_kind == 21
+        && (raw_style == 10
+            || ((raw_style == 8 || raw_style == 29) && ev.dual_dungeons)
+            || ((raw_style == 29) & flag18)))
+        || ((chest_kind == 467 && raw_style == 11) & flag18)
         || matches!(main_item, 211 | 212 | 213 | 753);
     // `:36531-36541` (flag8): `chestTileType == 21 && (chestStyle == 4 ||
     // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. It runs
@@ -1423,7 +1430,7 @@ fn stock_chest(
     // deepest band is NOT flag8. The `chestTileType == 21` gate covers BOTH
     // disjuncts — the noTraps gold→mahogany swap sets style 4 on kind 467.
     let flag8 = chest_kind == 21
-        && (chest_style == 4
+        && (raw_style == 4
             || (ev.hell
                 && !flag3
                 && !flag2
@@ -1434,7 +1441,7 @@ fn stock_chest(
     // row, and the living-tree/flag5/flag12 extras fire (A7-5). The 939
     // override (`:36613`) fires on `num10 == 0` for `21:15` OR `467:2`,
     // like the C# (a09-CG03-4).
-    let family_main = !(ctx.dungeon && raw_style != 0)
+    let family_main = !(ctx.dungeon && chest_style != 0)
         && (flag3
             || flag2
             || flag8
@@ -1455,7 +1462,9 @@ fn stock_chest(
     // remix tables) rather than the 939 water override (`:36613` requires
     // `num10 == 0`).
     let hell_pick = if is_hell_main(main_item) { main_item } else { HELL_CHEST[0] };
-    let flag8_overwrites_preset = flag8 && main_item != 0 && !is_hell_main(main_item);
+    // A core-resolved `:36537` getGood override (52) wins over the hell pick.
+    let flag8_overwrites_preset =
+        flag8 && main_item != 0 && main_item != GET_GOOD_ITEM && !is_hell_main(main_item);
     // The main ITEM (`num10`) is resolved BEFORE the retry loop (the C#
     // family arms assign `num10` before `PlaceChest`, `:36439-36541`); its
     // `Prefix(-1)` is rolled inside the loop at the top of the band arm
@@ -1513,15 +1522,18 @@ fn stock_chest(
     // `:36526`/`:36537`/`:36545`/`:36561`/`:36570`: the remaining getGoodWorld
     // overrides — each true arm consumes `Next(num)` (`num = 15`, tripled on a
     // tenth-anniversary world, `:36300-36304`) and replaces `num10` with 52 on
-    // 0, in C# source order (flag4, flag8, flag5, flag6, flag7). The
-    // desert/ice arms (`:36460`/`:36500`) already ran theirs inside
-    // `desert_chest_main`/`ice_chest_main`; the core-applied desert/ice picks
-    // had their draw in `buried_chest.rs`.
-    for arm in [flag4, flag8, flag5_good, flag6_good, flag7_good] {
-        if arm && get_good {
-            let num = GET_GOOD_DENOMINATOR * if anniversary { 3 } else { 1 };
-            if next(rng, num) == 0 {
-                main_pick = Some(GET_GOOD_ITEM);
+    // 0, in C# source order (flag4, flag8, flag5, flag6, flag7). The burial
+    // core (`buried_chest.rs`) now draws these inside the placement loop before
+    // `PlaceChest` and returns the resolved `main_item`; only the direct sites
+    // (no `plain_wood`, i.e. not the burial path) still draw them here. A
+    // core-resolved 52/hell/desert/ice main must not be re-rolled.
+    if ev.plain_wood.is_none() {
+        for arm in [flag4, flag8, flag5_good, flag6_good, flag7_good] {
+            if arm && get_good {
+                let num = GET_GOOD_DENOMINATOR * if anniversary { 3 } else { 1 };
+                if next(rng, num) == 0 {
+                    main_pick = Some(GET_GOOD_ITEM);
+                }
             }
         }
     }
@@ -1846,6 +1858,7 @@ fn stock_chest_at(
         x,
         y: floor_y,
         chest_style,
+        resolved_style: chest_style,
         chest_tile_type: chest_kind,
         main_item,
         not_near_other_chests: false,
@@ -1868,6 +1881,8 @@ fn stock_chest_at(
         ore_tiers: w.ore_tiers,
         get_good: stock.get_good,
         anniversary: stock.anniversary,
+        not_the_bees: false,
+        dual_dungeons: false,
     };
     stock.stock(&ev, rng)
 }
@@ -1956,14 +1971,13 @@ const GOOD_PREFIX_SUMMONER: &[u16] = &[85, 59, 95, 96, 97];
 ///
 /// The C# walks `Main.chest[0..8000]` during worldgen, called from
 /// `FinishTenthAnniversaryWorld` (`WorldGen.cs:24547-24550`,
-/// `!getGoodWorldGen`). The port's anniversary pass
-/// (`finish_seeds.rs::finish_tenth_anniversary_world`) deliberately DEFERS
-/// this sweep — its `:24278-24281` deferral comment is the pending call site
-/// — so PRODUCTION NEVER CALLS THIS yet; the unit tests below are its only
-/// callers. It is kept as the faithful logic for when the sweep is wired into
-/// that pass; it does NOT ride the load seam (B9: the old doc claimed it did,
-/// but nothing invokes it there and the stocking rolls at generation time,
-/// not at load).
+/// `!getGoodWorldGen`). Production runs the same sweep through
+/// [`chest_prefix_sweep_hook`] (the `ChestRecord` twin wired into
+/// `finish_seeds.rs::finish_tenth_anniversary_world` at `:24549` on the
+/// FinalCleanup `genRand` stream); this `WorldChest` helper is the unit-test
+/// shape over the load-time records. It does NOT ride the load seam (B9: the
+/// old doc claimed it did, but nothing invokes it there and the stocking rolls
+/// at generation time, not at load).
 pub(crate) fn improve_all_chest_contents(chests: &mut [WorldChest], rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
     for chest in chests.iter_mut() {
         for slot in chest.slots.iter_mut() {
@@ -2141,6 +2155,7 @@ mod tests {
             x,
             y: floor_y,
             chest_style: style,
+            resolved_style: style,
             chest_tile_type: kind,
             main_item: main,
             not_near_other_chests: false,
@@ -2163,6 +2178,8 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: stock.get_good,
             anniversary: stock.anniversary,
+            not_the_bees: false,
+            dual_dungeons: false,
         };
         stock.stock(&ev, rng)
     }
@@ -4236,6 +4253,7 @@ mod tests {
             x: 100,
             y: 342,
             chest_style: 0,
+            resolved_style: 0,
             chest_tile_type: 21,
             main_item: 0,
             not_near_other_chests: false,
@@ -4251,6 +4269,8 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: false,
             anniversary: false,
+            not_the_bees: false,
+            dual_dungeons: false,
         };
         // Remix: 100 < 342 < 500 → flag24 true even though lava_line (500)
         // is above 342 (the classic predicate would be false).
@@ -4816,6 +4836,7 @@ mod tests {
             x: 100,
             y: 340,
             chest_style: 11,
+            resolved_style: 11,
             chest_tile_type: 21,
             // The core now resolves the ice pick into `main_item`
             // (`buried_chest.rs` `:36491`); the shim passes 0 so the hook's
@@ -4841,6 +4862,8 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: false,
             anniversary: false,
+            not_the_bees: false,
+            dual_dungeons: false,
         };
         let rows = stock.stock(&ev, &mut rng);
         assert!(

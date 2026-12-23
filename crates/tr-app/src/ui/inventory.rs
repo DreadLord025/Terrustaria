@@ -884,7 +884,7 @@ pub fn draw(
     // `Player.hideMisc` + `Player.unlockedSuperCart`/`enabledSuperCart` — the
     // misc-page pet/light/super-cart ticks (`Main.cs:41226-41283`, W4-g21
     // batch 2 hosts 58/59).
-    hide_misc: &[bool; 2],
+    hide_misc: &[bool; 8],
     unlocked_super_cart: bool,
     enabled_super_cart: bool,
     // `Player.Settings.StackToChestsPreferredMode` — the quick-stack button's

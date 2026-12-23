@@ -629,13 +629,6 @@ pub fn find_frame_kind_b(vanilla_type: i16) -> Option<FindFrameKind> {
 /// aiStyle-3 fighters (their turn counter leaves `ai[0]` at 0/1,
 /// `NPC.cs:58059-58075`) and are not carried — the `humanoid_town_frame`
 /// precedent in `npc.rs`. Shared with `npc_findframe_extra2` (the
-/// Chaos Elemental 120 / Face Monster 181 ride the same group) — the
-/// keep-one house rule, the d48 snail-delegate precedent.
-/// precedent in `npc.rs`. Shared with `npc_findframe_extra3` (the
-/// Snow Flinx 185 / Nymph 196 / Lihzahrd 198 + the batch-2 skeletons
-/// ride the same group) — the keep-one house rule, the e14
-/// ChaosElemental/FaceMonster delegate precedent.
-/// precedent in `npc.rs`.
 /// Chaos Elemental 120 / Face Monster 181 ride the same group) and
 /// `npc_findframe_extra3` (the Snow Flinx 185 / Nymph 196 / Lihzahrd
 /// 198 + the batch-2 skeletons) — the keep-one house rule, the e14/f26
@@ -923,12 +916,12 @@ mod tests {
             rows_over(FindFrameKind::Unicorn, input(2.0, 0.0), 6),
             [0, 0, 1, 1, 1, 2]
         );
-        // The trot wrap: row 8 + one step = 9 → row 1 (`:74439-74442`).
+        // The trot wrap: row 8 + one step = 9 → row 1 (`:75387-75394`).
         let mut s = FrameState { row: 8, counter: 4.0, ..Default::default() };
         find_frame_b(FindFrameKind::Unicorn, &mut s, &input(2.0, 0.0));
         assert_eq!(s.row, 1);
         // Gallop at vx 5: step every 2 ticks; from the stand the first
-        // step lands row 9 (the `<= 8` floor, `:74459-74462`).
+        // step lands row 9 (the `<= 8` floor, `:75403-75410`).
         assert_eq!(
             rows_over(FindFrameKind::Unicorn, input(5.0, 0.0), 4),
             [0, 9, 9, 10]
@@ -946,7 +939,7 @@ mod tests {
         i.direction = -1;
         find_frame_b(FindFrameKind::Unicorn, &mut s, &i);
         assert_eq!(s.sprite_dir, -1);
-        // Wet keeps the flip alive in the air (`:74405`).
+        // Wet keeps the flip alive in the air (`:75353`).
         let mut wet = input(5.0, 1.0);
         wet.wet = true;
         find_frame_b(FindFrameKind::Unicorn, &mut s, &wet);

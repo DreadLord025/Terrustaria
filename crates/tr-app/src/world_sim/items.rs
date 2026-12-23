@@ -1082,6 +1082,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     world,
                     ctx: &dust_ctx,
                     audio: &mut *audio,
+                    gore: &mut app.gore,
                 };
                 crate::item_dust::shimmered_sparkle(&mut s, &drop);
             }
@@ -1479,6 +1480,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         world,
                         ctx: &dust_ctx,
                         audio: &mut *audio,
+                        gore: &mut app.gore,
                     };
                     // The C#'s three independent `if`s (`:656`/`:668`/`:676`);
                     // the kinds are mutually exclusive, so at most one fires.
@@ -1516,6 +1518,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         world,
                         ctx: &dust_ctx,
                         audio: &mut *audio,
+                        gore: &mut app.gore,
                     };
                     crate::item_dust::meteorite_visual(&mut s, &drop)
                 };
@@ -1538,6 +1541,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     world,
                     ctx: &dust_ctx,
                     audio: &mut *audio,
+                    gore: &mut app.gore,
                 };
                 crate::item_dust::pixie_dust_visual(&mut s, &drop);
             }
@@ -1548,6 +1552,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     world,
                     ctx: &dust_ctx,
                     audio: &mut *audio,
+                    gore: &mut app.gore,
                 };
                 crate::item_dust::fallen_star_sparkle(&mut s, &drop);
                 crate::item_dust::boss_bag_sparkle(&mut s, &drop);

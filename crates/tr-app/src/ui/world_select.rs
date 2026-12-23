@@ -77,10 +77,10 @@ pub fn select_world() -> String {
     crate::lang::text("UI.SelectWorld")
 }
 
-/// `WorldFileData.WorldSizeName` (`WorldFileData.cs:329-348`):
+/// `WorldFileData.WorldSizeName` (`WorldFileData.cs:332-351`):
 /// `UI.WorldSizeSmall/Medium/Large`, or `UI.WorldSizeUnknown` for any width
 /// outside the exact 4200/6400/8400 columns (K5-14). These are the card's
-/// strings (`UIWorldListItem.cs:520`), distinct from the creation screen's
+/// strings (`UIWorldListItem.cs:518`), distinct from the creation screen's
 /// `Lang.menu[92..94]` buttons (de-DE "Klein" vs "Kleine").
 pub fn size_name(size_id: u8) -> String {
     match size_id {
@@ -93,7 +93,7 @@ pub fn size_name(size_id: u8) -> String {
 
 // --- Card metrics ---------------------------------------------------------------
 
-// The card button sheet order (`UIWorldListItem.cs:95-158` maps onto
+// The card button sheet order (`UIWorldListItem.cs:95-159` maps onto
 // `Lookups::card_buttons` = `[ButtonPlay, ButtonFavoriteActive,
 // ButtonFavoriteInactive, ButtonRename, ButtonDelete]`, assets.rs:956-963):
 // the ctor ordinals key [`button_label`]'s table, `ui::cards::button_sheet`
@@ -1094,10 +1094,10 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// What a click does (`UIWorldSelect.cs:110-122`, `UIWorldListItem.cs:346-464`
 /// + the card handlers). `Play` reaches the App only for a `valid` entry
-/// (`PlayGame`'s `base._data.IsValid` guard, `:362` — the same App-side gate
+/// (`PlayGame`'s `base._data.IsValid` guard, `:363` — the same App-side gate
 /// as the character card); `Rename` opens the virtual keyboard with
-/// `Lang.menu[48]` "Enter World Name:" (`:415-425`); `Delete` routes to the
-/// Task 5 confirm (`menuMode = 9`, `:354`); `Back` is
+/// `Lang.menu[48]` "Enter World Name:" (`:407-417`); `Delete` routes to the
+/// Task 5 confirm (`menuMode = 9`, `:355`); `Back` is
 /// `menuMode = multiplayer ? 12 : 1` (`:121`) — the multiplayer target stays
 /// with a future multiplayer-flow task (plan phase close-out).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1107,18 +1107,19 @@ pub enum CardAction {
     /// `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the clipboard takes
     /// `GetFullSeedText()` and the label shows `UI.SeedCopied`. The hit slot
     /// is this module's; the clipboard write and the label latch ride the
-    /// App's click arm (cross-file follow-up — `app/flow.rs`).
+    /// App's click arm (`app/flow.rs`: `full_seed_text_from_entry` →
+    /// `ui::clipboard::set_text`, `seed_copied_key` → `front_hint`).
     Seed(usize),
     Rename(usize),
     Delete(usize),
-    /// The favourited card's delete click: `:151-154` never *subscribes* the
+    /// The favourited card's delete click: `:152-155` never *subscribes* the
     /// handler, so the click is dead — the hit-test surfaces that as
     /// `DeleteBlocked` instead of skipping the button (Review Focus 4), and
     /// the `Cannot Delete (Favorited)` label already explains why.
     DeleteBlocked,
     New,
     Back,
-    /// `OnLeftDoubleClick` -> `PlayGame` (`UIWorldListItem.cs:69`/`:99`): the
+    /// `OnLeftDoubleClick` -> `PlayGame` (`UIWorldListItem.cs:70`/`:100`): the
     /// second press of the same card inside 500 ms.
     DoubleClickPlay(usize),
 }
@@ -1129,14 +1130,14 @@ pub enum CardAction {
 /// action)`: a card body without a button is `(Some(i), None)`; `Back`/`New`
 /// come back without a card. The caller passes a [`resolved_layout`] so the
 /// attached-scrollbar card widths agree with the draw. A `double_click` press
-/// resolves to the card's `DoubleClickPlay` - `UIWorldListItem.cs:69`/`:99`'s
+/// resolves to the card's `DoubleClickPlay` - `UIWorldListItem.cs:70`/`:100`'s
 /// `OnLeftDoubleClick += PlayGame`, which fires on the second press of the same
 /// element inside 500 ms and is the only double-click user in 1.4.5.8.
 ///
 /// The order is `ui::framework::get_element_at` (`UIElement.cs:324-352`): the
 /// elements are listed in the source's **append** order - the card bodies and
-/// their buttons (`UIWorldListItem.cs:94-158`), then Back (`:77`), then New
-/// (`:85`) - and the reverse walk makes the last-appended element take the
+/// their buttons (`UIWorldListItem.cs:95-159`), then Back (`:76`), then New
+/// (`:84`) - and the reverse walk makes the last-appended element take the
 /// click, so wherever the rects overlap (the last card's rows run under the fat
 /// buttons once the list scrolls, 6+ worlds) it is theirs, not the card's. New
 /// and Back are disjoint, so their relative order is cosmetic; inside a card
@@ -1473,9 +1474,11 @@ pub fn hit(l: &Layout, favorites: &[bool], mixed: &[bool], mouse: Vec2) -> Optio
 
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
 /// `DrawSelf` first (the `UIPanel` slice, then the name/divider/info-panel
-/// extras of `:494-532`), then the appended children — the icon (`:70`), the
-/// buttons (`:102/:111/:144/:158`), the labels (`:160-170`), the played icon
-/// (`:174-186`).
+/// extras of `:486-531`), then the appended children — the icon (`:71`), the
+/// buttons (`:103/:112/:145/:159`), the labels (`:165-171`), the played icon
+/// (`:185`). `world_glitch` is the App-ticked per-card [`GlitchAnimation`]
+/// (`WorldIconState::glitch`): a Zenith card draws its current 7x16 cell,
+/// every other card cycles `GetIcons()` on the per-activation `anim_time`.
 fn draw_card(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1486,6 +1489,7 @@ fn draw_card(
     non_english: bool,
     mouse: Vec2,
     anim_time: f32,
+    world_glitch: &[Option<GlitchAnimation>],
 ) {
     // `_data.WorldGeneratorVersion != 0L` (`:126`) — the port's `has_seed`
     // (see `WorldEntry::has_seed`: the `.trwld` fixed prefix carries no
@@ -1505,7 +1509,7 @@ fn draw_card(
     // swallows the first card's top strip (`UIWorldSelect.cs:62-67`), and a
     // card below the `UIList` viewport is not reached because the list itself
     // fails `ContainsPoint` (`UIElement.cs:347-349`). Rest/`MouseOut` colours
-    // (`UIWorldListItem.cs:475-485`) follow the same gate.
+    // (`UIWorldListItem.cs:467-477`) follow the same gate.
     let hovered =
         in_rect(mouse, c.card) && in_rect(mouse, l.list) && !in_rect(mouse, l.header);
     let joinable = joinable(active_difficulty, entry.difficulty);
@@ -1514,12 +1518,12 @@ fn draw_card(
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, c.card, color::tint(bg));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, c.card, color::tint(border));
 
-    // DrawSelf extras (`:494-532`).
+    // DrawSelf extras (`:486-531`).
     // The name: `GetWorldName(allowCropping: true)` runs the 494 px
-    // `DynamicSpriteFont.CreateCroppedText` (`WorldFileData.cs:109-121`) before
+    // `DynamicSpriteFont.CreateCroppedText` (`WorldFileData.cs:119-132`) before
     // `Utils.DrawBorderString` at `(num + 6, dimensions.Y - 2)` (K5-15). An
     // invalid world prefixes `"(" + StatusID.Search.GetName(LoadStatus) + ") "`
-    // AFTER the crop and draws Gray (`UIWorldListItem.cs:493-499`,
+    // AFTER the crop and draws Gray (`UIWorldListItem.cs:493-500`,
     // `a11-wsel-01-5`); the status is the entry's own `LoadStatus` (`:494`),
     // which the header reader records (1 = LaterVersion, 2 = UnknownError).
     let cropped = create_cropped_text(&entry.name, WORLD_NAME_CROP_WIDTH, |s| {
@@ -1528,11 +1532,11 @@ fn draw_card(
     let (name, is_gray) = super::char_select::card_name_text(&cropped, entry.load_status);
     let name_tint = if is_gray { color::tint(GRAY) } else { [1.0; 4] };
     border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, &name);
-    // The `Divider` 8x4 stretched to the card's outer right (`:508`).
+    // The `Divider` 8x4 stretched to the card's outer right (`:501`).
     if let Some(sheet) = lookups.ui_divider {
         push_whole(r, lookups, &sheet, c.divider, [1.0; 4]);
     }
-    // Difficulty panel (`:509-514`), text centred at `+ (num2/2 - w/2, 3)`.
+    // Difficulty panel (`:502-510`), text centred at `+ (num2/2 - w/2, 3)`.
     draw_inner_panel(
         r,
         lookups,
@@ -1544,7 +1548,7 @@ fn draw_card(
     // the v22 header carries the seed bitmask.
     let (diff_text, diff_color) = difficulty_text_with_ftw(entry.difficulty, flags.ftw);
     let diff_w = hud_text_width(r, lookups, &diff_text, 1.0);
-    // `UIWorldListItem.cs:503-510`: `num2 = 100f`, `num3 = num2 - 6f`, scale
+    // `UIWorldListItem.cs:502-510`: `num2 = 100f`, `num3 = num2 - 6f`, scale
     // `num4 = num3 / x` when the text overflows, centred with the scaled width
     // (`num2 * 0.5 - x * num4 * 0.5`) and drawn at `num4` (`a11-wsel-01-2`).
     let diff_max_w = c.difficulty_panel[2] - 6.0;
@@ -1564,7 +1568,7 @@ fn draw_card(
         color::tint(diff_color),
         &diff_text,
     );
-    // Size panel (`:515-524`): `"{0} World"` with the `WorldSizeName`, White,
+    // Size panel (`:511-521`): `"{0} World"` with the `WorldSizeName`, White,
     // centred the same way.
     draw_inner_panel(r, lookups, c.size_panel[0], c.size_panel[1], c.size_panel[2]);
     let size_text =
@@ -1578,7 +1582,7 @@ fn draw_card(
         [1.0; 4],
         &size_text,
     );
-    // Created panel (`:525-530`): `"Created: {CreationTime, …}"`, White — the
+    // Created panel (`:522-530`): `"Created: {CreationTime, …}"`, White — the
     // v23 header's stored CreationTime, or the fs fallback for a pre-v23 file
     // (K5-8); the date is the host's local calendar day (`a11-wsel-01-6`); a
     // disk-less entry draws an empty panel.
@@ -1603,18 +1607,39 @@ fn draw_card(
         &created,
     );
 
-    // Children, in append order (`:70/:102/:111/:144/:158/:160/:165/:174`).
-    // The 60x58 world icon (`AWorldListItem.cs:181-184`): `GetIconElement`'s
-    // cycling icon at the frame clock. K5-10/K9-14.
-    let icon_name = world_icon_sheet_name(&flags, anim_time);
-    let cycle = icon_name_list(&flags);
-    if let Some(sheet) = lookups.world_icons.get(&icon_name) {
-        push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
-    } else if let Some(sheet) = lookups.ui_world_icon {
-        // A missing variant (a stripped content pack) keeps the old plain icon.
-        push_whole(r, lookups, &sheet, c.icon, [1.0; 4]);
+    // Children, in append order (`:71/:103/:112/:145/:159/:165/:171/:175`).
+    // The 60x58 world icon (`AWorldListItem.cs:171-185`): a Zenith world
+    // draws the animated 7x16 `IconEverythingAnimated` cell of its
+    // `UpdateGlitchAnimation` state (`:173-179`), every other world cycles
+    // `GetIcons()` on the `UICyclingImage` clock. K5-10/K9-14.
+    if flags.zenith {
+        if let Some(sheet) = lookups.world_icons.get(EVERYTHING_ANIMATED_SHEET) {
+            let glitch = world_glitch
+                .get(index)
+                .copied()
+                .flatten()
+                .unwrap_or_default();
+            let src = glitch.frame_src(sheet);
+            let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+            let x0 = sheet.x as f32 + src[0];
+            let y0 = sheet.y as f32 + src[1];
+            let uv = [x0 / aw, y0 / ah, (x0 + src[2]) / aw, (y0 + src[3]) / ah];
+            r.push_ui_sprite([c.icon[0], c.icon[1]], [src[2], src[3]], uv, [1.0; 4]);
+        } else if let Some(sheet) = lookups.ui_world_icon {
+            // A stripped content pack without the animated sheet keeps the
+            // plain icon.
+            push_whole(r, lookups, &sheet, c.icon, [1.0; 4]);
+        }
+    } else {
+        let icon_name = world_icon_sheet_name(&flags, anim_time);
+        if let Some(sheet) = lookups.world_icons.get(&icon_name) {
+            push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
+        } else if let Some(sheet) = lookups.ui_world_icon {
+            // A missing variant (a stripped content pack) keeps the old plain icon.
+            push_whole(r, lookups, &sheet, c.icon, [1.0; 4]);
+        }
     }
-    // The status overlays, children of the icon (`UIWorldListItem.cs:71-93`):
+    // The status overlays, children of the icon (`UIWorldListItem.cs:72-94`):
     // `IconCompletion` when the Moon Lord is down, `IconMixedSeed` when
     // `GetIcons().Count >= 2 && !ZenithWorld`.
     let overlays = overlay_rects_for(c.card, c.icon, entry.has_been_played);
@@ -1628,7 +1653,7 @@ fn draw_card(
             push_whole(r, lookups, &sheet, overlays[1], [1.0; 4]);
         }
     }
-    // The buttons (`:94-158`), each `VAlign 1` except delete's `HAlign 1` —
+    // The buttons (`:95-159`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
     let play_hover = hovered && in_rect(mouse, c.play);
     let fav_hover = hovered && in_rect(mouse, c.favorite);
@@ -1653,11 +1678,10 @@ fn draw_card(
         fav_hover,
         if entry.is_favorite { 0.8 } else { 0.4 },
     );
-    // `:126-136` — the seed button (sheet 5, `UI/ButtonSeed`). The hit table
+    // `:126-137` — the seed button (sheet 5, `UI/ButtonSeed`). The hit table
     // carries its own element block ([`seed_button_id`]) and the hover label
-    // formats `UI.CopySeed` from the entry's header fields; the click still
-    // needs the App's clipboard arm and the entry carries no seed-text tail
-    // (cross-file follow-ups, `a02-006`).
+    // formats `UI.CopySeed` from the entry's header fields; the click is wired
+    // in `app/flow.rs` (`CardAction::Seed`: clipboard + `UI.SeedCopied`).
     if let Some(seed_rect) = c.seed {
         draw_card_button(
             r,
@@ -1808,7 +1832,9 @@ pub(crate) fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> 
 /// took, so the header text centres on the rect the layout produced.
 /// `active_difficulty` is `Main.ActivePlayerFileData.Player.difficulty`
 /// (`UIWorldSelect.cs:179`): it greys every card the active player cannot
-/// join.
+/// join. `anim_time` is the per-activation `UICyclingImage` clock
+/// (`WorldIconState::cycle_time()`), `world_glitch` the per-card Zenith
+/// glitch state (`WorldIconState::glitch`) ticked by the App each UI update.
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1822,10 +1848,11 @@ pub fn draw(
     /// `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`,
     /// `UIScrollbar.cs:122`): the handle is full white while dragging too.
     scroll_drag: bool,
+    world_glitch: &[Option<GlitchAnimation>],
 ) {
     let l = resolved_layout(screen, header_w, worlds.len()).with_scroll(scroll, worlds.len());
     // `!GameCulture.FromCultureName(GameCulture.CultureName.English).IsActive`
-    // (`UIWorldListItem.cs:517`/`:528`): the +40 px size panel and the
+    // (`UIWorldListItem.cs:513`/`:525`): the +40 px size panel and the
     // `ToShortDateString()` created date.
     let non_english =
         crate::lang::active_culture() != tr_core::localization::GameCulture::English;
@@ -1850,6 +1877,7 @@ pub fn draw(
             non_english,
             mouse,
             anim_time,
+            world_glitch,
         );
     }
     r.pop_clip();

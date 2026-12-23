@@ -710,13 +710,13 @@ fn any_hurting_tiles(
                 if t.right_slope() && px > rx {
                     num7 += 1;
                 }
-                if t.left_slope() && px + width as f32 < rx + 16.0 {
+                if t.left_slope() && (px + width as f32) < rx + 16.0 {
                     num7 += 1;
                 }
                 if t.bottom_slope() && py > ry {
                     num7 += 1;
                 }
-                if t.top_slope() && py + height as f32 < ry + rh {
+                if t.top_slope() && (py + height as f32) < ry + rh {
                     num7 += 1;
                 }
                 if num7 == 2 {
@@ -1216,6 +1216,615 @@ pub(crate) fn randomize_world_spawn(
     }
 }
 
+// --- ExtraSpawnPointManager.GenerateExtraSpawns (teamBasedSpawns) -----------
+//
+// `SecretSeed.FinalizeSecretSeeds`'s `teamBasedSpawns` arm (`WorldGen.cs:662-674`)
+// → `ExtraSpawnPointManager.GenerateExtraSpawns` (`ExtraSpawnPointManager.cs:91-113`)
+// with its Setup / TryFindSpawnRandomly / TryFindSpawnAt / GetFallbackSpawn /
+// IterateDownToFloor helpers (`:40-82`, `:115-415`). Draws on the FinalCleanup
+// `genRand` stream (`WorldGen.genRand`) and writes the six
+// `World.extra_spawn_points` (`PlayerTeamID.Count = 6`).
+
+/// `PlayerTeamID.Count` (`PlayerTeamID.cs:21`) — teams 0..=5.
+const PLAYER_TEAM_COUNT: i32 = 6;
+
+/// `ExtraSpawnSettings` (`ExtraSpawnSettings.cs`) — the per-world inputs the
+/// `teamBasedSpawns` arm builds (`WorldGen.cs:664-672`).
+struct ExtraSpawnSettings {
+    surface: bool,
+    remix: bool,
+    round_landmass: bool,
+    skyblock: bool,
+    extra_liquid: bool,
+}
+
+/// `LandmassData.Top` (`LandmassData.cs:17-27`): `Position - (0, RadiusOrHalfSize)`.
+fn landmass_top(lm: &super::skyblock::LandmassData) -> (f32, f32) {
+    (lm.position.0, lm.position.1 - lm.radius_or_half_size as f32)
+}
+
+/// `Utils.Remap(float, float, float, float, float, clamped: true)` (`Utils.cs:345-348`)
+/// — the clamped float remap the world-percentile helper calls.
+fn remap_clamped_f32(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
+    let t = if value < from_min {
+        0.0
+    } else if value > from_max {
+        1.0
+    } else {
+        (value - from_min) / (from_max - from_min)
+    };
+    to_min + (to_max - to_min) * t
+}
+
+/// `WorldGen.GetTilesToAvoidForSpawn_TeamBasedSpawns` (`WorldGen.cs:8198-8264`).
+fn tiles_to_avoid_team_based(flags: SeedFlags, micro: MicroSeedFlags) -> Vec<i32> {
+    let mut array: Vec<i32> = vec![
+        70, 23, 199, 661, 662, 41, 43, 44, 226, 57, 633, 397, 396, 25, 163, 112, 398, 400, 203,
+        200, 234, 399, 401, 117, 164, 116, 402, 403, 379, 135, 37, 189, 196, 460, 717, 718, 719,
+    ];
+    let no_traps = flags.contains(SeedFlags::NO_TRAPS);
+    let extra_liquid = micro.contains(MicroSeedFlags::EXTRA_LIQUID);
+    let skyblock = flags.contains(SeedFlags::SKYBLOCK);
+    let remix = flags.contains(SeedFlags::REMIX);
+    let error = micro.contains(MicroSeedFlags::ERROR_WORLD);
+    let frozen = micro.contains(MicroSeedFlags::WORLD_IS_FROZEN);
+    let infected = micro.contains(MicroSeedFlags::WORLD_IS_INFECTED);
+    let not_the_bees = flags.contains(SeedFlags::NOT_THE_BEES);
+    for v in array.iter_mut() {
+        let a = *v;
+        if no_traps && a == 135 {
+            *v = -1;
+        }
+        if extra_liquid && a == 379 {
+            *v = -1;
+        }
+        if skyblock {
+            if matches!(a, 189 | 196 | 460 | 717 | 718 | 719) {
+                *v = -1;
+            }
+            if remix
+                && matches!(
+                    a,
+                    23 | 661 | 25 | 163 | 112 | 398 | 400 | 474 | 199 | 662 | 203 | 200 | 234 | 399
+                        | 401 | 195 | 57 | 633
+                )
+            {
+                *v = -1;
+            }
+        }
+        if remix && a == 70 {
+            *v = -1;
+        }
+        if error && matches!(a, 57 | 70 | 161 | 53 | 397 | 396 | 163 | 200 | 135 | 379 | 37) {
+            *v = -1;
+        }
+        if frozen {
+            if matches!(a, 161 | 147 | 162) {
+                *v = -1;
+            }
+            if infected && matches!(a, 163 | 200) {
+                *v = -1;
+            }
+        }
+        if not_the_bees {
+            if a == 60 {
+                *v = -1;
+            }
+            if infected && matches!(a, 661 | 662) {
+                *v = -1;
+            }
+        }
+        if infected && matches!(a, 23 | 199 | 25 | 203) {
+            *v = -1;
+        }
+    }
+    array
+}
+
+/// `ExtraSpawnPointManager.GenerateExtraSpawns_IterateDownToFloor`
+/// (`ExtraSpawnPointManager.cs:391-415`): the first solid floor cell from
+/// `spawnY` down to `maxY` (`extraLiquid` lets liquid cells count; remix skips
+/// 195/474).
+fn extra_spawn_iterate_down_to_floor(
+    world: &World,
+    settings: &ExtraSpawnSettings,
+    spawn_x: i32,
+    spawn_y: i32,
+    max_y: i32,
+) -> i32 {
+    let max_tiles_y = world.height;
+    let mut spawn_y = spawn_y;
+    if spawn_y > max_tiles_y - 5 {
+        spawn_y = max_tiles_y - 5;
+    } else if spawn_y < 5 {
+        spawn_y = 5;
+    }
+    if max_y <= spawn_y {
+        return spawn_y;
+    }
+    let extra_liquid = settings.extra_liquid;
+    let mut i = spawn_y;
+    while i < max_y && i < max_tiles_y {
+        if let Some(t) = world.tile(spawn_x, i) {
+            if t.active()
+                && (extra_liquid || t.liquid <= 0)
+                && kind_solid(t.kind)
+                && (!settings.remix || (t.kind != 195 && t.kind != 474))
+            {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    spawn_y
+}
+
+/// `ExtraSpawnPointManager.GenerateExtraSpawns_WorldPercentileAvoidWorldSpawnIfNeeded`
+/// (`ExtraSpawnPointManager.cs:377-389`).
+fn extra_spawn_world_percentile(current_percentile: f32, settings: &ExtraSpawnSettings) -> f32 {
+    if settings.surface || settings.remix {
+        let num = 0.1f32;
+        if current_percentile < 0.5 {
+            remap_clamped_f32(current_percentile, 0.0, 0.5, 0.0, 0.5 - num)
+        } else {
+            remap_clamped_f32(current_percentile, 0.5, 1.0, 0.5 + num, 1.0)
+        }
+    } else {
+        current_percentile
+    }
+}
+
+/// `ExtraSpawnPointManager.GenerateExtraSpawns_GetFallbackSpawn`
+/// (`ExtraSpawnPointManager.cs:319-375`).
+#[allow(clippy::too_many_arguments)]
+fn extra_spawn_fallback(
+    world: &World,
+    settings: &ExtraSpawnSettings,
+    landmasses: &[super::skyblock::LandmassData],
+    iteration: i32,
+    iteration_max: i32,
+    remix_surface_low: i32,
+    remix_mushroom_high: i32,
+) -> (i32, i32) {
+    if settings.skyblock {
+        for lm in landmasses.iter() {
+            if lm.extra_data == iteration {
+                let t = landmass_top(lm);
+                return (t.0 as i32, t.1 as i32);
+            }
+        }
+    }
+    let num = extra_spawn_world_percentile(iteration as f32 / iteration_max as f32, settings);
+    let num2 = (world.width as f32 * num) as i32;
+    let underworld_layer = world.height - 200;
+    let mut num4 = 50;
+    let mut max_y = world.world_surface as i32;
+    if !settings.surface {
+        num4 = (world.height as f32 * 0.5) as i32;
+        max_y = underworld_layer - 50;
+    }
+    if settings.round_landmass {
+        if settings.surface {
+            num4 = 50;
+            max_y = world.world_surface as i32;
+        } else {
+            num4 = world.world_surface as i32 + 100;
+            max_y = underworld_layer - 50;
+        }
+    }
+    if settings.remix {
+        num4 = (remix_surface_low as f32
+            + (remix_mushroom_high as f32 - remix_surface_low as f32) * 0.5) as i32;
+        max_y = remix_mushroom_high - 50;
+    }
+    let mut num3 = num4;
+    let mut tile = tile_or_default(world, num2, num3);
+    let mut flag = !tile.active()
+        || (!super::dungeon_features::is_dungeon_tile(tile.kind) && tile.kind != 226);
+    while !flag {
+        num3 -= 1;
+        tile = tile_or_default(world, num2, num3);
+        flag = !tile.active()
+            || (!super::dungeon_features::is_dungeon_tile(tile.kind) && tile.kind != 226);
+        if num3 <= 50 {
+            break;
+        }
+    }
+    num3 = extra_spawn_iterate_down_to_floor(world, settings, num2, num3, max_y);
+    (num2, num3)
+}
+
+/// `ExtraSpawnPointManager.GenerateExtraSpawns_TryFindSpawnAt`
+/// (`ExtraSpawnPointManager.cs:203-317`): the 250-attempt
+/// `CheckForGoodTeleportationSpot` probe with the team-spawn
+/// `specializedConditions` (`:230-292`). On success rewrites `spawn_x`/
+/// `spawn_y` to `(int)(vector.XY / 16f)`.
+#[allow(clippy::too_many_arguments)]
+fn extra_spawn_try_find_at(
+    world: &World,
+    rng: &mut super::Rng,
+    spawn_points: &[(i32, i32)],
+    spawn_x: &mut i32,
+    spawn_y: &mut i32,
+    max_y: i32,
+    settings: &ExtraSpawnSettings,
+    flags: SeedFlags,
+    micro: MicroSeedFlags,
+    remix_surface_low: i32,
+    remix_mushroom_high: i32,
+    good_world: bool,
+    dont_starve: bool,
+) -> bool {
+    let mut sy = extra_spawn_iterate_down_to_floor(world, settings, *spawn_x, *spawn_y, max_y);
+    if settings.remix && settings.skyblock {
+        sy -= 2;
+        *spawn_x -= 10;
+        *spawn_x += rng.range(0, 21);
+        *spawn_y = sy;
+        return true;
+    }
+    let mut num = 50;
+    if settings.skyblock {
+        num = 15;
+    }
+    if settings.extra_liquid {
+        num = 30;
+    }
+    let start_x = (*spawn_x - num).max(0);
+    let range_x = num;
+    let start_y = (sy - num).max(0);
+    let range_y = num;
+    let tiles = tiles_to_avoid_team_based(flags, micro);
+    let world_size = if world.width <= 4200 {
+        0
+    } else if world.width <= 6400 {
+        1
+    } else {
+        2
+    };
+    let world_surface = world.world_surface;
+    let underworld_layer = world.height - 200;
+    let skyblock = settings.skyblock;
+    let remix = settings.remix;
+    let extra_liquid = settings.extra_liquid;
+    let round = settings.round_landmass;
+    let avoid_kind = |kind: u16| -> bool {
+        matches!(kind, 135 | 48 | 232 | 750) || crate::tiledata::SET_BOULDERS.has(kind)
+    };
+    let lava_in = |t: &Tile| -> bool {
+        t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Lava
+    };
+    let specialized = |x: i32,
+                       y: i32,
+                       tile: &Tile,
+                       left_tile: &Tile,
+                       right_tile: &Tile|
+     -> bool {
+        if avoid_kind(tile.kind) {
+            return false;
+        }
+        if left_tile.active() && avoid_kind(left_tile.kind) {
+            return false;
+        }
+        if right_tile.active() && avoid_kind(right_tile.kind) {
+            return false;
+        }
+        if super::dungeon_features::is_dungeon_tile(tile.kind) || tile.kind == 226 {
+            return false;
+        }
+        if (tile.half_brick() || tile.top_slope())
+            && ((left_tile.liquid > 0 && lava_in(left_tile))
+                || (right_tile.liquid > 0 && lava_in(right_tile)))
+        {
+            return false;
+        }
+        let point = (x, y);
+        let mut num2 = 250;
+        if extra_liquid && tile.kind == 379 {
+            return false;
+        }
+        if skyblock && tile.kind != 0 {
+            return false;
+        }
+        if remix {
+            if world_size == 0 {
+                num2 = 150;
+            }
+            if !skyblock && (y < remix_surface_low || y > remix_mushroom_high) {
+                return false;
+            }
+            if skyblock && y < underworld_layer {
+                return false;
+            }
+        }
+        if round && world_size == 0 {
+            num2 = 150;
+        }
+        for sp in spawn_points.iter() {
+            let num3 = (sp.0 - point.0).abs();
+            let num4 = (sp.1 - point.1).abs();
+            if num3 < num2 && num4 < num2 {
+                return false;
+            }
+        }
+        true
+    };
+    let tp = TeleportAttemptSettings {
+        avoid_lava: true,
+        avoid_any_liquid: true,
+        avoid_hurt_tiles: true,
+        avoid_walls: true,
+        mostly_solid_floor: true,
+        strict_range: true,
+        max_fall: 100,
+        attempts: 250,
+        tiles_to_avoid: &tiles,
+        tiles_to_avoid_range: 50,
+        specialized: Some(&specialized as &dyn Fn(i32, i32, &Tile, &Tile, &Tile) -> bool),
+        good_world,
+        dont_starve,
+        dual_dungeons: micro.contains(MicroSeedFlags::DUAL_DUNGEONS),
+    };
+    let (can_spawn, vx, vy) =
+        check_for_good_teleportation_spot(world, rng, start_x, range_x, start_y, range_y, &tp);
+    if can_spawn {
+        *spawn_x = (vx / 16.0) as i32;
+        *spawn_y = (vy / 16.0) as i32;
+        return true;
+    }
+    false
+}
+
+/// `ExtraSpawnPointManager.GenerateExtraSpawns_TryFindSpawnRandomly`
+/// (`ExtraSpawnPointManager.cs:115-201`): 500 attempts, alternating the left
+/// (`[60, maxX/2)`) and right (`[maxX/2, maxX-60)`) half of the `num4` draw
+/// (`flag = !flag` after each attempt), the skyblock/round-landmass/
+/// extra-liquid landmass draw, then `TryFindSpawnAt`; on success pushes the
+/// point and removes the picked landmass from the list, else pushes the fallback.
+#[allow(clippy::too_many_arguments)]
+fn extra_spawn_try_find_randomly(
+    world: &World,
+    rng: &mut super::Rng,
+    spawn_points: &mut Vec<(i32, i32)>,
+    fallback: (i32, i32),
+    settings: &ExtraSpawnSettings,
+    landmasses: &mut Vec<super::skyblock::LandmassData>,
+    flags: SeedFlags,
+    micro: MicroSeedFlags,
+    remix_surface_low: i32,
+    remix_mushroom_high: i32,
+    good_world: bool,
+    dont_starve: bool,
+) -> bool {
+    let default_lm = super::skyblock::LandmassData {
+        data_type: super::skyblock::LandmassDataType::RoundLandmass,
+        position: (0.0, 0.0),
+        radius_or_half_size: 0,
+        style: 0,
+        extra_data: 0,
+    };
+    let mut flag = true;
+    let mut item: Option<super::skyblock::LandmassData> = None;
+    let max_x = world.width;
+    let max_y = world.height;
+    let underworld_layer = max_y - 200;
+    let world_surface = world.world_surface;
+    for _ in 0..500 {
+        let mut num5 = 70.max(world_surface as i32);
+        let mut num4 = if !flag {
+            rng.range(max_x / 2, max_x - 60)
+        } else {
+            rng.range(60, max_x / 2)
+        };
+        let mut spawn_y = 60;
+        if !settings.surface {
+            num5 = underworld_layer - 50;
+            spawn_y = rng.range(world_surface as i32 + 200, num5);
+        }
+        if settings.remix {
+            num5 = remix_mushroom_high;
+            spawn_y = remix_surface_low + 50;
+        }
+        if settings.skyblock {
+            let mut lm = default_lm;
+            let mut num6 = 500;
+            while num6 > 0 {
+                num6 -= 1;
+                if landmasses.is_empty() {
+                    break;
+                }
+                let idx = rng.range(0, landmasses.len() as i32) as usize;
+                lm = landmasses[idx];
+                if (!settings.surface || !((lm.position.1 as f64) > world_surface))
+                    && (!settings.remix
+                        || (lm.data_type == super::skyblock::LandmassDataType::SkyblockIsland
+                            && lm.style == 13))
+                {
+                    break;
+                }
+            }
+            let top = landmass_top(&lm);
+            num4 = top.0.clamp(60.0, (max_x - 60) as f32) as i32;
+            spawn_y = top.1.clamp(60.0, (max_y - 60) as f32) as i32;
+            num5 = (spawn_y + lm.radius_or_half_size).clamp(60, max_y - 60);
+            item = Some(lm);
+        } else if settings.round_landmass || settings.extra_liquid {
+            let mut lm = default_lm;
+            let mut vector = (0.0f32, 0.0f32);
+            let mut num7 = 500;
+            while num7 > 0 {
+                num7 -= 1;
+                if landmasses.is_empty() {
+                    break;
+                }
+                let idx = rng.range(0, landmasses.len() as i32) as usize;
+                lm = landmasses[idx];
+                vector = lm.position;
+                if settings.round_landmass {
+                    vector = landmass_top(&lm);
+                }
+                let cond_surface =
+                    !settings.surface || !((vector.1 as f64) > world_surface);
+                let cond_remix = !settings.remix
+                    || (!(vector.1 < remix_surface_low as f32)
+                        && !(vector.1 > remix_mushroom_high as f32));
+                let cond_round =
+                    !settings.round_landmass || num7 <= 250 || lm.radius_or_half_size >= 40;
+                let cond_liquid =
+                    !settings.extra_liquid || num7 <= 250 || lm.radius_or_half_size >= 10;
+                if cond_surface && cond_remix && cond_round && cond_liquid {
+                    break;
+                }
+            }
+            num4 = vector.0.clamp(60.0, (max_x - 60) as f32) as i32;
+            spawn_y = vector.1.clamp(60.0, (max_y - 60) as f32) as i32;
+            num5 = max_y - 60;
+            item = Some(lm);
+        }
+        flag = !flag;
+        let mut sx = num4;
+        let mut sy = spawn_y;
+        if extra_spawn_try_find_at(
+            world,
+            rng,
+            spawn_points,
+            &mut sx,
+            &mut sy,
+            num5,
+            settings,
+            flags,
+            micro,
+            remix_surface_low,
+            remix_mushroom_high,
+            good_world,
+            dont_starve,
+        ) {
+            spawn_points.push((sx, sy));
+            if let Some(it) = item {
+                let is_default = it.data_type
+                    == super::skyblock::LandmassDataType::RoundLandmass
+                    && it.position == (0.0, 0.0)
+                    && it.radius_or_half_size == 0
+                    && it.style == 0
+                    && it.extra_data == 0;
+                if !is_default {
+                    if let Some(pos) = landmasses.iter().position(|x| {
+                        x.data_type == it.data_type
+                            && x.position == it.position
+                            && x.radius_or_half_size == it.radius_or_half_size
+                            && x.style == it.style
+                            && x.extra_data == it.extra_data
+                    }) {
+                        landmasses.remove(pos);
+                    }
+                }
+            }
+            return true;
+        }
+    }
+    spawn_points.push(fallback);
+    false
+}
+
+/// `SecretSeed.FinalizeSecretSeeds`'s `teamBasedSpawns` arm (`WorldGen.cs:662-674`)
+/// → `ExtraSpawnPointManager.GenerateExtraSpawns` (`ExtraSpawnPointManager.cs:91-113`):
+/// the `GenerateExtraSpawns_Setup` landmass filter (`:40-82`), one
+/// `TryFindSpawnRandomly` per team `1..5`, then the `genRand.Next(list.Count)`
+/// pick-and-remove assignment into `World.extra_spawn_points` (`:100-112`).
+/// `surface` is the C# setting `!GenVars.worldSpawnHasBeenRandomized &&
+/// Main.isThereAWorldSurface`.
+pub(crate) fn generate_team_based_extra_spawns(
+    world: &mut World,
+    gv: &super::pipeline::GenVars,
+    rng: &mut super::Rng,
+    flags: SeedFlags,
+    micro: MicroSeedFlags,
+    surface: bool,
+) {
+    let settings = ExtraSpawnSettings {
+        surface,
+        remix: flags.contains(SeedFlags::REMIX),
+        round_landmass: micro.contains(MicroSeedFlags::ROUND_LANDMASSES),
+        skyblock: flags.contains(SeedFlags::SKYBLOCK),
+        extra_liquid: micro.contains(MicroSeedFlags::EXTRA_LIQUID),
+    };
+    // `GenerateExtraSpawns_Setup` (`:40-82`).
+    let mut landmasses: Vec<super::skyblock::LandmassData> = Vec::new();
+    let spawn = (world.spawn_x as f32, world.spawn_y as f32);
+    let far_from_spawn = |pos: (f32, f32)| -> bool {
+        let dx = pos.0 - spawn.0;
+        let dy = pos.1 - spawn.1;
+        !((dx * dx + dy * dy).sqrt() < 300.0)
+    };
+    if settings.skyblock {
+        for lm in gv.landmass_data.iter() {
+            if lm.data_type == super::skyblock::LandmassDataType::SkyblockIsland
+                && lm.style == 13
+            {
+                landmasses.push(*lm);
+            }
+        }
+    } else if settings.round_landmass {
+        for lm in gv.landmass_data.iter() {
+            if lm.data_type == super::skyblock::LandmassDataType::RoundLandmass
+                && far_from_spawn(lm.position)
+            {
+                landmasses.push(*lm);
+            }
+        }
+    } else if settings.extra_liquid {
+        for lm in gv.landmass_data.iter() {
+            if lm.data_type == super::skyblock::LandmassDataType::ExtraLiquidBubbleSquare
+                && far_from_spawn(lm.position)
+            {
+                landmasses.push(*lm);
+            }
+        }
+    }
+    let remix_surface_low = gv.layers().rock_low as i32;
+    let remix_mushroom_high = world.height - 200;
+    let good_world = flags.contains(SeedFlags::FOR_THE_WORTHY);
+    let dont_starve = flags.contains(SeedFlags::DONT_STARVE);
+    let mut points: Vec<(i32, i32)> = Vec::new();
+    for i in 1..PLAYER_TEAM_COUNT {
+        let fallback = extra_spawn_fallback(
+            world,
+            &settings,
+            &landmasses,
+            i,
+            PLAYER_TEAM_COUNT,
+            remix_surface_low,
+            remix_mushroom_high,
+        );
+        extra_spawn_try_find_randomly(
+            world,
+            rng,
+            &mut points,
+            fallback,
+            &settings,
+            &mut landmasses,
+            flags,
+            micro,
+            remix_surface_low,
+            remix_mushroom_high,
+            good_world,
+            dont_starve,
+        );
+    }
+    let mut extra: Vec<(i16, i16)> = vec![(0, 0); PLAYER_TEAM_COUNT as usize];
+    extra[0] = (world.spawn_x as i16, world.spawn_y as i16);
+    for j in 1..PLAYER_TEAM_COUNT {
+        if points.is_empty() {
+            break;
+        }
+        let idx = rng.range(0, points.len() as i32) as usize;
+        let point = points[idx];
+        extra[j as usize] = (point.0 as i16, point.1 as i16);
+        points.remove(idx);
+    }
+    world.extra_spawn_points = extra;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1305,5 +1914,55 @@ mod tests {
         error_world_swap_tiles(&mut w, 1, 1, 2, 2);
         assert_eq!(w.tile(1, 1).unwrap().kind, 1);
         assert_eq!(w.tile(2, 2).unwrap().kind, 40);
+    }
+
+    /// `WorldGen.GetTilesToAvoidForSpawn_TeamBasedSpawns` (`WorldGen.cs:8198-8264`):
+    /// 135 is cleared under noTraps, 379 under extraLiquid.
+    #[test]
+    fn team_based_spawn_avoid_table_applies_the_seed_filters() {
+        let plain = tiles_to_avoid_team_based(SeedFlags::none(), MicroSeedFlags::none());
+        assert_eq!(plain.len(), 37);
+        assert!(plain.contains(&135));
+        assert!(plain.contains(&379));
+        let no_traps =
+            tiles_to_avoid_team_based(SeedFlags::from(SeedFlags::NO_TRAPS), MicroSeedFlags::none());
+        assert!(!no_traps.contains(&135));
+        assert!(no_traps.contains(&379));
+        let liquid = tiles_to_avoid_team_based(
+            SeedFlags::none(),
+            MicroSeedFlags::from(MicroSeedFlags::EXTRA_LIQUID),
+        );
+        assert!(!liquid.contains(&379));
+        assert!(liquid.contains(&135));
+    }
+
+    /// `Collision.SolidCollision` (`Collision.cs:2713-2746`): an active solid
+    /// tile blocks the 20×42 box; an actuated one does not.
+    #[test]
+    fn teleport_solid_collision_sees_active_solid_tiles_only() {
+        let mut w = World::new("tp".into(), 96, 96);
+        let idx = w.index(20, 20);
+        w.tiles[idx] = Tile::default();
+        w.tiles[idx].kind = 1;
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        assert!(solid_collision(&w, 310.0, 290.0, 20, 42));
+        assert!(!solid_collision(&w, 310.0, 100.0, 20, 42));
+        w.tiles[idx].flags |= crate::tile::FLAG_INACTIVE;
+        assert!(!solid_collision(&w, 310.0, 290.0, 20, 42));
+    }
+
+    /// `Utils.CheckForGoodTeleportationSpot_CheckNoInvalidTiles` (`Utils.cs:484-516`):
+    /// an active listed tile inside the ±range square vetoes the spot.
+    #[test]
+    fn teleport_invalid_tile_probe_vetoes_listed_tiles() {
+        let mut w = World::new("tp2".into(), 96, 96);
+        let idx = w.index(50, 50);
+        w.tiles[idx] = Tile::default();
+        w.tiles[idx].kind = 60;
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        assert!(!teleport_check_no_invalid_tiles(&w, 50, 50, &[60], 1));
+        assert!(teleport_check_no_invalid_tiles(&w, 53, 53, &[60], 1));
+        w.tiles[idx].flags &= !FLAG_ACTIVE;
+        assert!(teleport_check_no_invalid_tiles(&w, 50, 50, &[60], 1));
     }
 }

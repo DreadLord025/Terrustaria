@@ -445,19 +445,19 @@ mod tests {
         assert_eq!(paint_edit(false, true, 11), (6, 11), "tile coating -> 63 + 1f");
         assert_eq!(paint_edit(true, true, 2), (7, 2), "wall coating -> 64 + 1f");
         assert_eq!(
-            C2s::Edit { x: 10, y: 19, kind: 4, tile: 1 }.msg_id(),
+            C2s::Edit { x: 10, y: 19, kind: 4, tile: 1, style: 0 }.msg_id(),
             crate::net::id::TILE_PAINT
         );
         assert_eq!(
-            C2s::Edit { x: 10, y: 19, kind: 5, tile: 2 }.msg_id(),
+            C2s::Edit { x: 10, y: 19, kind: 5, tile: 2, style: 0 }.msg_id(),
             crate::net::id::WALL_PAINT
         );
         assert_eq!(
-            C2s::Edit { x: 10, y: 19, kind: 6, tile: 11 }.msg_id(),
+            C2s::Edit { x: 10, y: 19, kind: 6, tile: 11, style: 0 }.msg_id(),
             crate::net::id::TILE_PAINT
         );
         assert_eq!(
-            C2s::Edit { x: 10, y: 19, kind: 7, tile: 2 }.msg_id(),
+            C2s::Edit { x: 10, y: 19, kind: 7, tile: 2, style: 0 }.msg_id(),
             crate::net::id::WALL_PAINT
         );
     }

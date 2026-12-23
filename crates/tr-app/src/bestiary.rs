@@ -2342,7 +2342,7 @@ mod tests {
     #[test]
     fn w4_c37_the_star_formula_pins() {
         use crate::bestiary_data::stars_from_stats;
-        // A plain enemy: 1 + 0 bulk -> 1 star (BlueSlime 7+2+25/4 = 35).
+        // A plain enemy: 1 + 0 bulk -> 1 star (BlueSlime 7+2+25/4 = 15).
         assert_eq!(stars_from_stats(0, false, 7, 2, 25), 1);
         // The >50 bulk step: DevourerHead 31+2+100/4 = 58 -> 2.
         assert_eq!(stars_from_stats(0, false, 31, 2, 100), 2);
@@ -2788,18 +2788,6 @@ mod tests {
 mod w4_c7_seal_tests {
     use super::*;
 
-    /// The c8 generalized `counts_as_a_critter` predicate (c8 tip
-    /// `7c2de9c06`, bestiary.rs:2280-2285) — the C# property
-    /// `NPC.CountsAsACritter` (`NPC.cs:6887-6897`: lifeMax <= 5 &&
-    /// damage == 0 && type != 594 && type != 686). Mirrored here so the
-    /// receipt compiles before c8's merge; the merge keeps c8's fn.
-    fn counts_as_a_critter(kind: NpcKind) -> bool {
-        kind.max_hp() <= 5
-            && kind.contact_damage() == 0
-            && kind.cs_id() != 594
-            && kind.cs_id() != 686
-    }
-
     /// research/350 §2 — the four c7 kinds auto-cover the sight provider
     /// with ZERO provider wiring: hp 5 (`npc/data.rs:3666`) / dmg 0
     /// (`:4034`) / cs_id ∉ {594, 686}. The 549 DD2LanePortal passes the
@@ -2839,12 +2827,13 @@ mod w4_c7_seal_tests {
     /// canonical Butterfly, research/350 §3).
     #[test]
     fn w4_c7_seal_the_gold_table_has_no_firefly_row() {
-        const GOLD_COLLECTION: [u16; 14] = [
+        use crate::bestiary_data::{gate, Gate, GOLD_CRITTERS_COLLECTION};
+        const GOLD_COLLECTION: [i32; 14] = [
             443, 442, 592, 593, 444, 601, 445, 446, 605, 447, 627, 613, 448, 539,
         ];
         // (gold id, peer ids) — the populator's 13 registrations; 593
         // is collection-only (its own entry rides the plain provider).
-        const GOLD_PEERS: [(u16, &[u16]); 13] = [
+        const GOLD_PEERS: [(i32, &[i32]); 13] = [
             (443, &[46]),
             (442, &[74]),
             (592, &[55]),
@@ -2859,7 +2848,16 @@ mod w4_c7_seal_tests {
             (448, &[357]),
             (539, &[299, 538]),
         ];
-        for id in [355u16, 358, 654, 677] {
+        // Exercise the production tables (`bestiary_data`), not a test-local mirror.
+        assert_eq!(GOLD_CRITTERS_COLLECTION, GOLD_COLLECTION.as_slice());
+        for &(gold, peers) in &GOLD_PEERS {
+            assert_eq!(
+                gate(gold),
+                Gate::GoldCritter { credit_net: gold, peers },
+                "{gold}: production gold-critter row"
+            );
+        }
+        for id in [355i32, 358, 654, 677] {
             assert!(!GOLD_COLLECTION.contains(&id), "{id} is not a gold critter");
             assert!(!GOLD_PEERS.iter().any(|(g, _)| *g == id), "{id} has no gold row");
         }

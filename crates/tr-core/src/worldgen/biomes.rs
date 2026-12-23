@@ -1070,7 +1070,19 @@ pub(crate) fn pass_mushroom(
                 let lo = rock_layer as i32 + 50;
                 rng.range(lo, (h - 300).max(lo + 1))
             };
-            let mut reject = shroom_site_rejected(world, x, y, desert);
+            // `:12650-12660` — the dualDungeons potential-dungeon-bounds veto:
+            // any 200x200 candidate rect (x±100, y±100) intersecting a potential
+            // dungeon bound rejects the site and redraws it (c31268/c31269).
+            let mut reject = world
+                .micro_seeds
+                .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+                && super::mini_biomes::intersects_any_potential_dungeon_bounds(
+                    world,
+                    &[(x - 100, y - 100, 200, 200)],
+                );
+            if !reject {
+                reject = shroom_site_rejected(world, x, y, desert);
+            }
             if !reject {
                 // The 500-tile separation from the accepted patches
                 // (`:12636-12645`) — `Vector2D.Distance < 500`, the squared
@@ -1151,8 +1163,8 @@ pub(crate) fn pass_mushroom(
 /// desert sands, the jungle grass, the other caves' tiles, the underground
 /// desert rect (`GenVars.UndergroundDesertLocation.Contains`, `:12630-12634`
 /// — W4-g42 G2) or the out-of-world edge vetoes the site. The dualDungeons
-/// bounds veto (`:12618-12627`) is the documented seed-lane skip (no
-/// potential-dungeon-bounds model).
+/// bounds veto (`:12618-12627`) is applied before this scan in
+/// [`pass_mushroom`] (`intersects_any_potential_dungeon_bounds`, c31268/69).
 fn shroom_site_rejected(world: &World, x: i32, y: i32, desert: Option<super::desert::Rect>) -> bool {
     let (w, h) = (world.width, world.height);
     let radius = 100;

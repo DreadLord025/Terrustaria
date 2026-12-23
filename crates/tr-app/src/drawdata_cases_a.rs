@@ -1297,7 +1297,7 @@ mod tests {
         // Out-of-array is the C# `catch` path, NOT the null-tile path:
         // `Main.tile[i, j]` throws for an out-of-range index and the catch
         // returns false (`WorldGen.cs:70889-70892`). Only an in-bounds NULL
-        // tile returns true (:70115-70118); the port's dense `World::tiles`
+        // tile returns true (:70876-70879); the port's dense `World::tiles`
         // grid has no null elements, so `World::tile` `None` (out of range)
         // is the false case.
         assert!(!solid_tile(&w, -1, -1));

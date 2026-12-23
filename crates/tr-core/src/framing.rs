@@ -1635,10 +1635,10 @@ fn blend_all_merge(n: &mut [i32; 8], me: u16, num: i32) {
 }
 
 /// The generic (non-grass) merge chain of `WorldGen.TileFrameCosmetic`
-/// (`WorldGen.cs:81731-82175`, `:83242-83694`): the set-based folds, the
-/// per-type `-2` marker arms and the `TileMergeAttemptFrametest` arms, in C#
-/// order. Takes and returns the eight slots by value so the body stays
-/// verbatim from `frame_of_variant`.
+/// (`WorldGen.cs:83242-83694`, with the rope arm at `:83405-83442`): the
+/// set-based folds, the per-type `-2` marker arms and the
+/// `TileMergeAttemptFrametest` arms, in C# order. Takes and returns the eight
+/// slots by value so the body stays verbatim from `frame_of_variant`.
 fn generic_merge_chain(
     world: &World,
     x: i32,
@@ -1751,7 +1751,7 @@ fn generic_merge_chain(
     } else if td::SET_ORE_MERGES_WITH_MUD.has(me) {
         merge(&mut n, num, |v| td::SET_MUD.has(v));
     }
-    // `WorldGen.cs:82070-82082`: the living-wood/leaf merge pairs.
+    // `WorldGen.cs:83581-83594`: the living-wood/leaf merge pairs.
     // * 192: `TileMergeAttemptFrametest(i, j, 192, 191)` — the leaf re-frames
     //   the living-wood neighbour and merges when its frame is open toward the
     //   leaf (`frametest`, `:83581-83582`).
@@ -1770,7 +1770,7 @@ fn generic_merge_chain(
         }
         merge(&mut n, num, |v| td::SET_DIRT.has(v));
     }
-    // `WorldGen.cs:82077-82082`: the living-mahogany/leaf pair — the same
+    // `WorldGen.cs:83588-83594`: the living-mahogany/leaf pair — the same
     // shape as the living wood above, but 383 merges with MUD (not dirt).
     if me == 384 {
         frametest(&mut n, world, x, y, num, show_invisible, |v| v == 383);
@@ -1782,24 +1782,24 @@ fn generic_merge_chain(
         }
         merge(&mut n, num, |v| td::SET_MUD.has(v));
     }
-    // `WorldGen.cs:82040-82042`: case 162 — `TileMergeAttempt(-2,
+    // `WorldGen.cs:83551-83553`: case 162 — `TileMergeAttempt(-2,
     // TileID.Sets.IcesSnow, …)` (`TileID.cs:561`: {161, 200, 163, 164,
     // 147}). The IcesSnow neighbours become the `-2` marker, read by the
-    // generic -2 side/corner tables (`:83419-83797`) — the thin ice
+    // generic -2 side/corner tables (`:84930-85754`) — the thin ice
     // (S1-K-2 wave C) blends into the snow/ice mass. No pre-existing 162
     // tiles exist in the port's worlds, so the arm only fires on the new
     // kind (`SEED42_512` unchanged).
     if me == 162 {
         merge(&mut n, -2, |v| td::SET_ICES_SNOW.has(v));
     }
-    // `WorldGen.cs:81968-82123` — the per-type `-2` marker arms of the
+    // `WorldGen.cs:83445-83635` — the per-type `-2` marker arms of the
     // non-`tileMergeDirt` switch, plus the post-switch sand/snow arms
-    // (`:82151-82175`). Each folds one specific neighbour kind into the `-2`
-    // transition marker read by the generic `-2` tables (`:83395-84241`), so
+    // (`:83662-83686`). Each folds one specific neighbour kind into the `-2`
+    // transition marker read by the generic `-2` tables (`:84930-85754`), so
     // the pair blends instead of keeping a hard edge (F6). The sibling
     // `TileMergeAttemptFrametest` arms of the same switch are ported below
     // through [`frametest`] (`WorldGen.cs:82400-82502`); the stone 1 arms stay
-    // the brick-merge folds above (stone is `Main.tileBrick`, `:83242-83255`).
+    // the brick-merge folds above (stone is `Main.tileBrick`, `:83025-83070`).
     match me {
         // `:83447-83449` — sand re-tests its sandstone neighbours.
         53 => {
@@ -1830,7 +1830,7 @@ fn generic_merge_chain(
                 td::SET_HELL_SPECIAL.has(v as u16)
             });
         }
-        // `:81980-81984` — mud marks stone below the rock layer.
+        // `:83492-83495` — mud marks stone below the rock layer.
         59 => {
             if y as f64 > world.rock_layer {
                 merge(&mut n, -2, |v| v == 1);
@@ -1857,7 +1857,7 @@ fn generic_merge_chain(
                 });
             }
         }
-        // `:81998-82002` — mossy/hardened mud mark mud.
+        // `:83507-83514` — mossy/hardened mud mark mud.
         211 | 225 | 226 => {
             // `WorldGen.cs:83508` — the 4-ref `TileMergeAttempt(59, 60)`
             // folds a jungle-grass neighbour into the mud base on the sides
@@ -1875,7 +1875,7 @@ fn generic_merge_chain(
         189 => frametest(&mut n, world, x, y, num, show_invisible, |v| {
             td::SET_MERGES_WITH_CLOUDS.has(v as u16)
         }),
-        // `:82010-82028` + `:83521-83528` — cloud bricks mark the cloud 189;
+        // `:83521-83540` + `:83578-83580` — cloud bricks mark the cloud 189;
         // case 196 folds 460 and case 460 folds 196 (late `TileMergeAttempt`
         // calls, after the half-brick block — c3025).
         196 | 460 | 717 | 718 | 719 => {
@@ -1896,10 +1896,10 @@ fn generic_merge_chain(
         147 => frametest(&mut n, world, x, y, num, show_invisible, |v| {
             td::SET_ICES_SLUSH.has(v as u16)
         }),
-        // `:82033-82038` — ice/snow bricks mark the slush 147.
+        // `:83544-83550` — ice/snow bricks mark the slush 147.
         161 | 163 | 164 | 200 | 224 => merge(&mut n, -2, |v| v == 147),
-        // `:82084-82123` — the desert pair families mark their siblings and
-        // re-test the partner pair (`:83595-83633`).
+        // `:83595-83634` — the desert pair families mark their siblings and
+        // re-test the partner pair.
         407 => merge(&mut n, -2, |v| v == 404),
         404 => {
             merge(&mut n, -2, |v| v == 396);
@@ -1949,7 +1949,7 @@ fn generic_merge_chain(
     if me == 747 {
         merge(&mut n, -2, |v| v == 53);
     }
-    // `:82164-82175` + `:83671-83686` — 170 and 738 mark the snow set; the
+    // `:83671-83686` — 170 and 738 mark the snow set; the
     // snow 147 re-tests both (`TileID.Sets.Snow`).
     if td::SET_SNOW.has(me) {
         frametest(&mut n, world, x, y, num, show_invisible, |v| v == 170);
@@ -1965,8 +1965,8 @@ fn generic_merge_chain(
             td::TILE_MOSS.has(v) || td::SET_TILE_MOSS_BRICK.has(v)
         });
     }
-    // `WorldGen.cs:82135-82142` — stone (already normalised to 1 by the
-    // `Main.tileStone` fold at :81416-81419) folds moss neighbours, and brick
+    // `WorldGen.cs:83637-83653` — stone (already normalised to 1 by the
+    // `Main.tileStone` fold at :82925-82928) folds moss neighbours, and brick
     // 38 folds moss-brick neighbours. Both arms are siblings of the moss/dirt
     // chain above in the C#; neither kind can be in both, so order is inert.
     if me == 1 {
@@ -1975,21 +1975,21 @@ fn generic_merge_chain(
     if me == 38 {
         merge(&mut n, num, |v| td::SET_TILE_MOSS_BRICK.has(v));
     }
-    // `WorldGen.cs:82143-82150` — the reverse grass/ore merge. The grass side
+    // `WorldGen.cs:83654-83661` — the reverse grass/ore merge. The grass side
     // (`Conversion.Grass[num] -> Ore`) rides `grass_frame_of`; this is the
     // generic `Ore[num] -> Conversion.Grass` arm that was missing, so an ore
     // tile next to grass kept an open frame. (B1-5)
     if td::SET_ORE.has(me) {
         merge(&mut n, num, |v| td::SET_GRASS.has(v));
     }
-    // W4-g82 — `TileFrameCosmetic`'s rope arm (`WorldGen.cs:81894-81931`,
+    // W4-g82 — `TileFrameCosmetic`'s rope arm (`WorldGen.cs:83405-83442`,
     // the `else if (Main.tileRope[num])` between the dirt branch and the
     // per-type switch): the IsRope column merges, the 504 mystic-snake
     // guards, the 698 display-jar bottom anchor, the !solidTop top anchor
     // vs any-solid bottom and the up!=num side merges. For rope kinds the
     // generic families above are no-ops (no rope id is in their sets), so
     // this tail call site is observation-identical to the C#'s arm
-    // position. The :81923-81930 neighbour re-frame requests only write
+    // position. The :83434-83441 neighbour re-frame requests only write
     // the NEIGHBOURS' frames — never this cell's neighbour kinds — and the
     // port's square reframe covers them (framing_rope module doc).
     if td::TILE_ROPE.has(me) {
@@ -2146,6 +2146,24 @@ fn cactus_frame_of(world: &World, i: i32, j: i32) -> Option<(i16, i16)> {
     num -= 1;
     // `num3 = i - num2`: 0 = straight column, -1 = top leans left/right.
     let num3 = i - num2;
+    // `WorldGen.cs:56932-56950` — C# returns immediately (leaving the stored
+    // frame untouched) when any of the four pre-checked neighbours is null.
+    // The port's `t()` mapped a missing cell to -1 and still computed a frame.
+    if [(i - 2, j), (i - 1, j), (i + 1, j), (i, j - 1)]
+        .iter()
+        .any(|&(x, y)| world.tile(x, y).is_none())
+    {
+        return None;
+    }
+    // `WorldGen.cs:56956-56958` — the lower row is dereferenced unguarded;
+    // a null there throws to the catch (`:57122-57126`), which resets the
+    // frame to `(0, 0)`.
+    if [(i, j + 1), (i - 1, j + 1), (i + 1, j + 1)]
+        .iter()
+        .any(|&(x, y)| world.tile(x, y).is_none())
+    {
+        return Some((0, 0));
+    }
     let t = |w: &World, x: i32, y: i32| -> i32 {
         match w.tile(x, y) {
             Some(t) if t.active() => i32::from(t.kind),
@@ -2252,7 +2270,7 @@ fn cactus_frame_of(world: &World, i: i32, j: i32) -> Option<(i16, i16)> {
 }
 
 /// [`frame_of`] with the caller's `frameNumber` variant — the roll-vs-read
-/// split the C# makes at `WorldGen.cs:81705-81713`.
+/// split the C# makes at `WorldGen.cs:83214-83223`.
 pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16, i16)> {
     frame_of_variant_with_show_invisible(world, x, y, variant, false)
 }
@@ -2347,16 +2365,16 @@ fn frame_of_variant_with_show_invisible(
     }
     n = generic_merge_chain(world, x, y, me, num, show_invisible, n);
 
-    // The variant is the caller's stored `frameNumber` (`WorldGen.cs:81705-81729`).
+    // The variant is the caller's stored `frameNumber` (`WorldGen.cs:83214-83241`).
     // The `Main.tileLargeFrames` overrides REPLACE it with a fixed per-position
-    // pattern without re-storing (`:81719-81729` — unlike the wall side, which
+    // pattern without re-storing (`:83224-83241` — unlike the wall side, which
     // stores the lookup value). Position 3 is real: the rule tables have no
     // fourth column, so the C# `switch` `default` serves 2 and 3 identically,
-    // and the large-frame arm below then adds the 90-px row (`:84785-84792`).
+    // and the large-frame arm below then adds the 90-px row (`:86296-86303`).
     let large = td::LARGE_FRAMES[me as usize];
     let variant = match large {
         1 => {
-            // `WorldGen.cs:81719-81728`, verbatim; the C# values are 1-based.
+            // `WorldGen.cs:83228-83234`, verbatim; the C# values are 1-based.
             const LARGE_4: [[usize; 3]; 4] = [[2, 4, 2], [1, 3, 1], [2, 2, 4], [1, 1, 3]];
             LARGE_4[y.rem_euclid(4) as usize][x.rem_euclid(3) as usize] - 1
         }
@@ -2367,17 +2385,17 @@ fn frame_of_variant_with_show_invisible(
     // default (2) column.
     let lookup = variant.min(2);
 
-    // `WorldGen.cs:83394` — `TileMergeAttempt(num, Main.tileMerge[num], …)`.
+    // `WorldGen.cs:84905` — `TileMergeAttempt(num, Main.tileMerge[num], …)`.
     // The table only ever holds the six team-block pairs (`Main.cs:3617-3622`;
     // B05), which the generated `td::merges` relation does not carry.
     if let Some(partner) = tile_merge_partner(me) {
         merge(&mut n, num, |v| v == partner);
     }
 
-    // `WorldGen.cs:83395-83418` — the `-2` base-material transition table.
+    // `WorldGen.cs:84906-84929` — the `-2` base-material transition table.
     // A `tileMergeDirt`/`ChecksForMerge` tile that chose no rectangle opens
     // every non-solid slot (`TileMergeAttemptWeird(num, -1, Main.tileSolid)`,
-    // `:83400`), then the shared `-2` side/corner table produces the blend
+    // `:84911`), then the shared `-2` side/corner table produces the blend
     // rectangle. The port previously skipped this block entirely, so the `-2`
     // marker the dirt arm writes was never consumed and stone/ore/ice/sand
     // under dirt drew the plain interior frame (B01/F1).

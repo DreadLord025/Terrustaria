@@ -3000,6 +3000,9 @@ fn actually_generate_furniture(
 /// counter (2000 iterations max). `bounds` is the `:493`-inflated
 /// `dungeonBounds` (the port's `fp_light`); `wall_type` is
 /// `data.wallVariants[0]`.
+/// No-bounds convenience wrapper kept for callers without generated-feature
+/// bounds (tests); the live classic pass calls [`ground_furniture_scoped`]
+/// with `trap_bounds` (`dungeon.rs:3511`).
 pub(crate) fn ground_furniture(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -3016,10 +3019,8 @@ pub(crate) fn ground_furniture(
 /// `DungeonGlobalGroundFurniture`; `DungeonDropTrap`/`DungeonWindow` also
 /// refuse it, `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
 ///
-/// CROSS-FILE: `dungeon.rs:3149` (the classic pass call) still calls the
-/// 5-argument wrapper with no bounds; it must switch to
-/// `ground_furniture_scoped(..., &trap_bounds, ...)` (`trap_bounds` is already
-/// in scope in `generate_dungeon`, `dungeon.rs:3003`).
+/// The classic pass call in `generate_dungeon` passes the already-computed
+/// `trap_bounds` (`dungeon.rs:3297`, `:3511`).
 pub(crate) fn ground_furniture_scoped(
     world: &mut World,
     fp: &DungeonFootprint,

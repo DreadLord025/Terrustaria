@@ -749,11 +749,11 @@ pub const PHANTOM_PHOENIX: u16 = 706;
 /// `DD2_SkyDragonsFuryShot` one-shot, W4-d80).
 pub const SKY_DRAGONS_FURY_SHOT: u16 = 709;
 /// `ProjectileID.RemoteControlCar` (1105) — the RC car, aiStyle 205
-/// (`Projectile.cs:10294-10302`, `AI_205_RemoteControlCar` `:38076-38461`;
+/// (`Projectile.cs:10294-10302`, `AI_205_RemoteControlCar` `:38715-39115`;
 /// the `SoundID.RCCar` engine loop, W4-d80).
 // (const deduped into the d76 REMOTE_CONTROL_CAR definition above — same id 1105.)
 /// `ProjectileID.JimsDrone` (1020) — Jim's RC drone, aiStyle 195
-/// (`Projectile.cs:9659-9666`, `AI_195_JimsDrone` `:40923-41067`; the
+/// (`Projectile.cs:9659-9666`, `AI_195_JimsDrone` `:41601-41753`; the
 /// `SoundID.JimsDrone` engine loop, W4-d80).
 // (const deduped into the d76 JIMS_DRONE definition above — same id 1020.)
 /// `ProjectileID.CannonballHostile` (240, `ProjectileID.cs:932`) — the Dutchman

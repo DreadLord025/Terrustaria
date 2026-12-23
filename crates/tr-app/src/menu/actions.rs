@@ -573,6 +573,14 @@ impl Menu {
         // and, being `hover.or(selected)`, would shadow the keyboard cursor in
         // `Menu::draw`'s `focus` until the pointer moves.
         self.hover = None;
+        // AUDIT 4 c6569: the mouse click that navigated here ran through
+        // `update_hover`, which latches `focus_keyboard = true` while the
+        // pointer is over a row (`Main.cs:53175-53180` only recomputes
+        // `focusMenu` from the pointer every `DrawMenu`, there is no
+        // mouse-derived keyboard latch). Clear it so `draw` does not
+        // synthesise a focus highlight on the new page's first row until the
+        // keyboard (arrow keys) re-arms it.
+        self.focus_keyboard = false;
         // `Main.cs:51075-51092`: a `menuMode` change snaps every
         // `menuItemScale` slot back to 0.8 before the new page's rows draw, so
         // the previous page's focused index cannot carry full size/brightness
@@ -735,7 +743,95 @@ impl Menu {
         }
     }
 
+    /// `Main.GetInputText`'s Ctrl arm (`Main.cs:20309-20328`) and Shift arm
+    /// (`:20331-20342`) over the input screen's string (AUDIT 4 c6568):
+    /// Ctrl+Z clears, Ctrl+X copies+clears (`:20315-20319`), Ctrl+C /
+    /// Ctrl+Insert copy (`:20320-20323`), Ctrl+V and Shift+Insert paste the
+    /// sanitized OS clipboard (`PasteTextIn`, `:20397-20401`, no multi-line),
+    /// Shift+Delete copies+clears (`:20333-20337`). Returns `Some(changed)`
+    /// when the chord was consumed.
+    fn input_text_shortcut(
+        &mut self,
+        code: winit::keyboard::KeyCode,
+        control: bool,
+        shift: bool,
+        alt: bool,
+    ) -> Option<bool> {
+        use winit::keyboard::KeyCode as K;
+        let target = match self.page {
+            Page::JoinIp => &mut self.get_ip,
+            Page::JoinPort => &mut self.get_port,
+            Page::HostPassword => &mut self.server_password,
+            Page::JoinPassword => &mut self.join_password,
+            _ => return None,
+        };
+        let paste = |target: &mut String| {
+            if let Some(text) = crate::ui::clipboard::get_text() {
+                let text = crate::ui::keyboard::sanitize_clipboard_text(&text, false);
+                if !text.is_empty() {
+                    target.push_str(&text);
+                    return true;
+                }
+            }
+            false
+        };
+        if control && !alt {
+            match code {
+                K::KeyZ => {
+                    let changed = !target.is_empty();
+                    target.clear();
+                    Some(changed)
+                }
+                K::KeyX => {
+                    let changed = !target.is_empty();
+                    if changed {
+                        crate::ui::clipboard::set_text(target);
+                        target.clear();
+                    }
+                    Some(changed)
+                }
+                K::KeyC | K::Insert => {
+                    if !target.is_empty() {
+                        crate::ui::clipboard::set_text(target);
+                    }
+                    Some(false)
+                }
+                K::KeyV => Some(paste(target)),
+                _ => None,
+            }
+        } else if shift {
+            match code {
+                K::Delete => {
+                    let changed = !target.is_empty();
+                    if changed {
+                        crate::ui::clipboard::set_text(target);
+                        target.clear();
+                    }
+                    Some(changed)
+                }
+                K::Insert => Some(paste(target)),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
     pub fn key(&mut self, code: winit::keyboard::KeyCode) -> Action {
+        self.key_with_modifiers(code, false, false, false)
+    }
+
+    /// `Main.GetInputText` (`Main.cs:20290-20395`)'s Ctrl/Shift arms for the
+    /// four legacy input screens (13/131/30/31): Ctrl+Z/X/C/V, Ctrl/Shift+Insert
+    /// and Shift+Delete, handed the live modifier snapshot by the event loop
+    /// (AUDIT 4 c6568). `key` keeps the no-modifier entry point for tests.
+    pub fn key_with_modifiers(
+        &mut self,
+        code: winit::keyboard::KeyCode,
+        control: bool,
+        shift: bool,
+        alt: bool,
+    ) -> Action {
         use winit::keyboard::KeyCode as K;
         // The menuMode 27/272727 capture (`Main.cs:50569-50576`,
         // `:50464-50471`): while `setKey` is open, the first pressed key is
@@ -766,6 +862,22 @@ impl Menu {
             // store. The in-world ManageControls screen is a different UI
             // state, so it keeps the plain capture there.
             if code != K::Escape || self.in_game_keybinds {
+                return Action::None;
+            }
+        }
+        // `Main.GetInputText`'s Ctrl arm (`:20309-20328`) and Shift arm
+        // (`:20331-20342`): the clipboard/edit chords are consumed here before
+        // any row navigation (AUDIT 4 c6568).
+        if !self.connecting
+            && matches!(
+                self.page,
+                Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword
+            )
+        {
+            if let Some(changed) = self.input_text_shortcut(code, control, shift, alt) {
+                if changed {
+                    self.pending_cue = Some("Menu_Tick");
+                }
                 return Action::None;
             }
         }
@@ -899,6 +1011,7 @@ impl Menu {
                     // keyboard Back must not carry the old page's hovered
                     // index or eased row scale onto the parent.
                     self.hover = None;
+                    self.focus_keyboard = false;
                     self.item_scale = [0.8; MAX_ITEMS];
                 }
                 return Action::None;

@@ -8958,8 +8958,14 @@ impl Projectile {
     /// Phase 3 extracted it so the aiStyle-1 riders can wrap the same
     /// generic flight instead of duplicating it) вЂ” the delegation is
     /// behaviour-identical, pinned by the arrow tests below.
-    fn ai_arrow(&mut self, world: &World, npcs: &[Npc], immune: &[i32]) {
-        self.ai_style1_flight(world, true, npcs, immune);
+    fn ai_arrow(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        immune: &[i32],
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        self.ai_style1_flight(world, true, npcs, immune, rng);
     }
 
     /// `AI_001`'s type-467/468 hook (`Projectile.cs:55115-55408`): the Item34
@@ -12584,6 +12590,7 @@ impl Projectile {
         count_flight: bool,
         npcs: &[Npc],
         immune: &[i32],
+        rng: &mut dyn tr_core::loot::DropRng,
     ) {
         if count_flight {
             self.ai[0] += 1.0;
@@ -12632,8 +12639,26 @@ impl Projectile {
             let hit_x = crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h);
             let hit_y = crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h);
             if hit_x || hit_y {
+                // `:17912-17964` — the changed `lastVelocity != velocity`
+                // sets `flag`; its leftmost `&&` operand `Main.rand.Next(3)`
+                // is consumed on every blocked move.
+                let _ = rng.next_range(0, 3);
+                // `:19869-19873` — aiStyle-1's default arm: the resolved
+                // velocity (blocked axis zeroed, free axis kept) integrates
+                // once here, then `Kill()` latches `timeLeft`.
+                if hit_x {
+                    self.vel.x = 0.0;
+                }
+                if hit_y {
+                    self.vel.y = 0.0;
+                }
+                self.pos += self.vel;
+                self.kill_time_left = self.time_left;
                 self.active = false;
                 self.time_left = 0;
+                // `:19878` trailing `UpdatePosition` (`:20466`) adds the
+                // resolved velocity again on the death tick.
+                self.pos += self.vel;
             } else {
                 self.pos.x = nx;
                 self.pos.y = ny;
@@ -12708,6 +12733,10 @@ impl Projectile {
         // `SoundID.Item9` cue, the `frame` roll and the 16Г— dust 180 are
         // SKIPPED; the alpha/scale/frame writes are the state the port keeps.
         if self.kind == SKY_FRACTURE && self.alpha > 0 {
+            // `Projectile.cs:56625-56627`: SoundEngine.PlaySound(SoundID.Item9, Center)
+            // ahead of the Next(14) roll.
+            let (cx, cy) = self.center();
+            self.wants_sound = Some((2, 9, cx, cy, 0.0, 1.0));
             self.alpha = 0;
             self.scale = 1.1;
             // `:56621-56643`: the first-tick `frame = Main.rand.Next(14)` roll.
@@ -12720,10 +12749,27 @@ impl Projectile {
             }
             self.alpha = self.alpha.max(0);
         }
-        // The VenomFang's fade and its dust cue (`:57691-57708`): the
-        // `alpha -= 50` state rides; the dust 205 at `alpha == 0` is SKIPPED.
+        // The VenomFang's fade + dust 205 (`Projectile.cs:57691-57708`):
+        // `alpha -= 50` clamped at 0, then `Dust.NewDust(position, width,
+        // height, 205, velocity.X, velocity.Y, 100, default, 1.2f)` at
+        // `alpha == 0` (noGravity, velocity *= 0.3, velocity -= v * 0.4) вЂ”
+        // the POISON_FANG twin with dust 205 (`venom_fang_dust`).
         if self.kind == VENOM_FANG {
-            self.alpha = (self.alpha - 50).max(0);
+            if self.alpha > 0 {
+                self.alpha -= 50;
+            }
+            if self.alpha < 0 {
+                self.alpha = 0;
+            }
+            if self.alpha == 0 {
+                crate::projectile_trail_dust::venom_fang_dust(
+                    &crate::projectile_trail_dust::TrailSlot::of(self),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
         }
         // F017 c1564 — the PoisonFang 265's fade + dust 163
         // (`Projectile.cs:57673-57690`): `alpha -= 50` clamped at 0, then
@@ -12758,16 +12804,29 @@ impl Projectile {
         if self.kind == BULLET_SNOWMAN {
             if self.ai[1] == 0.0 {
                 self.ai[1] = 1.0;
+                // `Projectile.cs:56193-56197`: SoundEngine.PlaySound(SoundID.Item11, position).
+                self.wants_sound = Some((2, 11, self.pos.x, self.pos.y, 0.0, 1.0));
             }
             if self.alpha > 0 {
                 self.alpha -= 15;
             }
             self.alpha = self.alpha.max(0);
         }
+        // The Hornet Stinger 55 (`Projectile.cs:56439-56443`): one dust 18
+        // (alpha 0, scale 0.9, noGravity) every tick, unconditional.
+        if self.kind == HORNET_STINGER {
+            crate::projectile_trail_dust::hornet_stinger_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
         // The generic flight, then the per-kind rotation tail the C# order
         // below it: SkyFracture's `velocity.ToRotation() + ПЂ/4`
         // (`:57650-57652`).
-        self.ai_style1_flight(world, false, npcs, immune);
+        self.ai_style1_flight(world, false, npcs, immune, rng);
         if self.kind == SKY_FRACTURE {
             self.rot = self.vel.y.atan2(self.vel.x) + std::f32::consts::FRAC_PI_4;
         }
@@ -12898,8 +12957,59 @@ impl Projectile {
             } else if rng.next_range(0, 6) == 0 {
                 // The call-site census without a gore pool: the same order.
                 let _ = rng.next_range(0, 4);
+                // `Projectile.cs:24168-24171`: the anniversary re-pick is a
+                // second SelectRandom (`Next(4)`).
+                if world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+                {
+                    let _ = rng.next_range(0, 4);
+                }
                 let _ = rng.next_range(10, 31);
                 let _ = rng.next_range(-20, 21);
+            }
+        } else if !matches!(self.kind, NATURAL_FALLING_STAR | STAR_CANNON_STAR)
+            && (self.ai[1] == 1.0 || self.kind == FALLING_STAR)
+        {
+            // `Projectile.cs:24247-24258` — the `ai[1] == 1f || type == 92`
+            // arm (1049 after the generic latch, 1037 when ai[1] == 1):
+            // light 0.9, the Next(10) dust-58 gate, then the Next(20) gore
+            // gate (`Next(16, 18)` + the NewGore kicks).
+            self.light = 0.9;
+            if rng.next_range(0, 10) == 0 {
+                dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    58,
+                    self.vel.x * 0.5,
+                    self.vel.y * 0.5,
+                    150,
+                    tr_core::particles::Color::default(),
+                    1.2,
+                );
+            }
+            if rng.next_range(0, 20) == 0 {
+                let ty = rng.next_range(16, 18);
+                match gore.as_deref_mut() {
+                    Some(g) => {
+                        g.new_gore(
+                            &mut crate::projectile::DynGoreRng(rng),
+                            world,
+                            self.pos,
+                            self.vel * 0.2,
+                            ty,
+                            1.0,
+                        );
+                    }
+                    None => {
+                        let _ = rng.next_range(10, 31);
+                        let _ = rng.next_range(-20, 21);
+                    }
+                }
             }
         }
         if self.kind == STARFURY {
@@ -13067,6 +13177,9 @@ impl Projectile {
         });
         if on_screen && rng.next_range(0, 6) == 0 {
             let _ = rng.next_range(0, 4); // SelectRandom(16,17,17,17)
+            if anniversary {
+                let _ = rng.next_range(0, 4); // SelectRandom(16,16,16,17) (`:24168-24171`)
+            }
             let _ = rng.next_range(10, 31); // NewGore's Y kick
             let _ = rng.next_range(-20, 21); // NewGore's X kick
         }
@@ -13305,9 +13418,17 @@ impl Projectile {
     /// RNG: the first tick's `Next(15)` (`:46548`); past `localAI[0] > 7`
     /// the `Next(15)` dust gate (`:46562`) вЂ” a taken gate draws ONE
     /// `NextFloat` for the colour's `Color.Lerp` amount (`:46564`, the
-    /// `Main.rand.NextFloat() * 0.3f` argument). The dust body + the
-    /// `GetFirstFractalColor` hue feed skip (no pool layer).
-    fn ai_first_fractal(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
+    /// `Main.rand.NextFloat() * 0.3f` argument) then runs
+    /// `Dust.NewDustPerfect(Center, 278, ...)` on the pool (`:47395-47399`:
+    /// its `NewDust` internals, then scale 0.7 / noGravity / velocity*0.5 +
+    /// vel*2).
+    fn ai_first_fractal(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:46539-46544` вЂ” the 60-tick life.
         let num = 60.0;
         self.local_ai[0] += 1.0;
@@ -13694,7 +13815,12 @@ impl Projectile {
     ///
     /// The arm takes `npcs` вЂ” the targeting's `Main.npc` slice вЂ” exactly as
     /// the Phase-1 arm-signature contract's targeting case does.
-    fn ai_book_of_skulls(&mut self, world: &World, npcs: &[Npc]) {
+    fn ai_book_of_skulls(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
         // `:56794-56800`: inside a solid tile the skull burns 33 ticks off
         // its own life (the tile-collide false flight passes through).
         if self.time_left > 33 {
@@ -13798,7 +13924,7 @@ impl Projectile {
         }
         // 837 is off the `flag3` skip list, so the flight counter and the
         // gravity run for the skull exactly as they do for an arrow.
-        self.ai_style1_flight(world, true, npcs, &[]);
+        self.ai_style1_flight(world, true, npcs, &[], rng);
         // The per-kind rotation tail (`:57597-57602`): the skull's sprite
         // faces its flight direction without the generic +ПЂ/2 offset. The
         // C#'s `base.direction` field has no slot counterpart; it tracks
@@ -23896,6 +24022,47 @@ impl Projectile {
                 rng: &mut *rng,
             };
             crate::projectile_dust::style5_shooting_star(self, world, &mut d);
+        } else if self.ai[1] == 1.0 || kind == FALLING_STAR {
+            // `Projectile.cs:24247-24258` — the `ai[1] == 1f || type == 92`
+            // arm (1049 after the generic latch, 1037 when ai[1] == 1):
+            // light 0.9, the Next(10) dust-58 gate, then the Next(20) gore
+            // gate (`Next(16, 18)` + the NewGore kicks).
+            self.light = 0.9;
+            if rng.next_range(0, 10) == 0 {
+                dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    58,
+                    self.vel.x * 0.5,
+                    self.vel.y * 0.5,
+                    150,
+                    tr_core::particles::Color::default(),
+                    1.2,
+                );
+            }
+            if rng.next_range(0, 20) == 0 {
+                let ty = rng.next_range(16, 18);
+                match gore.as_deref_mut() {
+                    Some(g) => {
+                        g.new_gore(
+                            &mut crate::projectile::DynGoreRng(rng),
+                            world,
+                            self.pos,
+                            self.vel * 0.2,
+                            ty,
+                            1.0,
+                        );
+                    }
+                    None => {
+                        let _ = rng.next_range(10, 31);
+                        let _ = rng.next_range(-20, 21);
+                    }
+                }
+            }
         }
         // `:24063-24098` - the 1037/1049 comet trail.
         if kind == METEOR_WHIP_METEOR || kind == METEOR_STORM_METEOR {
@@ -24161,8 +24328,8 @@ impl Projectile {
     /// dust (one dust 18, noGravity) is the pool-wide dust skip (no RNG in
     /// the pool — the slice-A precedent), so the `UpdateProjectiles` stream
     /// stays untouched by construction.
-    fn ai_hornet_stinger(&mut self, world: &World) {
-        self.ai_style1_flight(world, false, &[], &[]);
+    fn ai_hornet_stinger(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+        self.ai_style1_flight(world, false, &[], &[], rng);
     }
 
     /// W4-g5 — `AI()`'s aiStyle-18 block (`Projectile.cs:25392-25456`),
@@ -28911,6 +29078,13 @@ pub struct ProjectilePool {
     /// `UpdateProjectiles` stream BEFORE the hit-sound drain — the C#'s
     /// mid-strike draw order under the S1-E-21c batch convention.
     pending_npc_damage_texts: Vec<(crate::combat_text::Rect, i32, bool, bool)>,
+    /// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s bolts
+    /// (`WhipTagEffect_ElectricEel.cs:47`: `owner.TryHittingNPC(nPC, 20, 0f,
+    /// null, 5478, 0, 0)`): `(npc slot, damage, owner)` queued by the proc arm
+    /// (`tag_damage_for` -> `tag_effects::modify_hit`) and applied by the
+    /// world-sim pass tail (the `drain_npc_hit_sounds` convention; the pool
+    /// cannot borrow `app.npcs` mutably mid-walk).
+    pending_chain_hits: Vec<(usize, i32, u8)>,
     /// W4-d116 — the landed strikes' Destroyer-probe roll intents
     /// (`NPC.cs:81488` → `:89266-89285`): the struck NPC index per landed
     /// hit on a body. The world sim rolls `probe_launch_on_hit` AFTER the
@@ -29747,6 +29921,7 @@ impl ProjectilePool {
             pending_proj_sounds_prepitched: Vec::new(),
             pending_striking_sounds: Vec::new(),
             pending_npc_damage_texts: Vec::new(),
+            pending_chain_hits: Vec::new(),
             pending_probe_rolls: Vec::new(),
             pending_wall_break_sounds: Vec::new(),
             pending_proj_tracked: Vec::new(),
@@ -32090,6 +32265,13 @@ impl ProjectilePool {
         std::mem::take(&mut self.pending_npc_hit_sounds)
     }
 
+    /// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s `TryHittingNPC`
+    /// bolts (`WhipTagEffect_ElectricEel.cs:47`): `(npc slot, damage, owner)`
+    /// per accepted chain target, drained by the world-sim pass tail.
+    pub fn drain_chain_hits(&mut self) -> Vec<(usize, i32, u8)> {
+        std::mem::take(&mut self.pending_chain_hits)
+    }
+
     /// F347 c1686 — `NPC.StrikeNPC`'s landed-hit sound arm
     /// (`NPC.cs:82482-82546`): resolve the cue through
     /// [`Npc::strike_hit_cue`] (the type-1 slime voice switch with its
@@ -32297,9 +32479,11 @@ impl ProjectilePool {
         npc_idx: u16,
         base: i32,
         crit: bool,
+        npcs: &[Npc],
         player: Option<&crate::player::Player>,
         rng: &mut dyn tr_core::loot::DropRng,
-    ) -> (i32, bool) {
+        chain_hits: &mut Vec<(usize, i32, u8)>,
+    ) -> (i32, bool, bool) {
         let p = &self.slots[slot];
         // `WhipTagEffect.CanRunHitEffects` (`:75-86`): owned + the four-way
         // shot test (`minion || MinionShot || sentry || SentryShot`). The
@@ -32309,21 +32493,86 @@ impl ProjectilePool {
         let gate = p.is_summon_shot
             || crate::projectile::can_run_whip_hit_effects(p.minion, p.sentry, p.kind);
         if !gate || p.owner == 255 {
-            return (base, crit);
+            return (base, crit, false);
         }
         let Some(player) = player else {
-            return (base, crit);
+            return (base, crit, false);
         };
         let mut changes = tr_core::whip::TagDamageChanges::none();
-        for tag_type in player.tag_effects.active_types() {
-            player
-                .tag_effects
-                .modify_hit(npc_idx as usize, tag_type, &mut changes, rng);
+        let active = player.tag_effects.active_types();
+        // `TagEffectState.ModifyHit` (`TagEffectState.cs:97-107`) hands the
+        // hit NPC to `ModifyProcHit` (`WhipTagEffect_SwordWhip.cs:18-27`,
+        // `WhipTagEffect_ElectricEel.cs:20-53`): snapshot the hit NPC and the
+        // `Main.npc` scan candidates from the live pool in slot order.
+        let real_life_of = |npcs: &[Npc], i: usize| -> i32 {
+            if npcs[i].has_real_life() {
+                match Npc::carrier_index(npcs, i) {
+                    Some(c) => c as i32,
+                    None => i as i32,
+                }
+            } else {
+                -1
+            }
+        };
+        let hit = npcs.get(npc_idx as usize).map(|n| {
+            let (nw, nh) = n.size();
+            let (cx, cy) = n.center();
+            tr_core::whip::ProcHitNpc {
+                who_am_i: npc_idx as usize,
+                hitbox: tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32),
+                center: Vec2::new(cx, cy),
+                real_life: real_life_of(npcs, npc_idx as usize),
+            }
+        });
+        if let Some(hit) = hit {
+            let chain: Vec<tr_core::whip::ProcChainNpc> = npcs
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    let (nw, nh) = n.size();
+                    tr_core::whip::ProcChainNpc {
+                        who_am_i: i,
+                        can_be_chased: n.can_be_chased_by(),
+                        hitbox: tr_core::whip::Rect::new(
+                            n.x as i32,
+                            n.y as i32,
+                            nw as i32,
+                            nh as i32,
+                        ),
+                        real_life: real_life_of(npcs, i),
+                    }
+                })
+                .collect();
+            let owner = p.owner;
+            // `owner.TryHittingNPC(nPC, damage, 0f, null, 5478, 0, 0)`
+            // (`WhipTagEffect_ElectricEel.cs:47`, `Player.cs:20556-20575`):
+            // the bolt targets are queued and struck at the world-sim pass
+            // tail (the `drain_npc_hit_sounds` convention — the pool cannot
+            // borrow `app.npcs` mutably mid-walk).
+            let mut on_bolt = |target: &tr_core::whip::ProcChainNpc,
+                               _v: Vec2,
+                               _v2: Vec2,
+                               dmg: i32,
+                               _rng: &mut dyn tr_core::loot::DropRng| {
+                chain_hits.push((target.who_am_i, dmg, owner));
+            };
+            for tag_type in active {
+                player.tag_effects.modify_hit(
+                    npc_idx as usize,
+                    tag_type,
+                    &mut changes,
+                    rng,
+                    &hit,
+                    &chain,
+                    &mut on_bolt,
+                );
+            }
         }
         let crit = changes.crit.unwrap_or(crit);
         (
             crate::tag_effects::apply_tag_damage(base, &changes, p.bonus_tag_damage, p.kind),
             crit,
+            changes.add_projectile_tag_damage,
         )
     }
     /// `TagEffectStack.OnHit` (`Projectile.cs:13658` в†’ `TagEffectStack.cs:115-121`):
@@ -35529,9 +35778,10 @@ impl ProjectilePool {
     /// `NextFloat` BEFORE its gore (the argument evaluation order). Then
     /// the `Next(wet ? 90 : 5)` attraction gate (`:53581`); a taken DRY
     /// gate spends one gore's kicks, a taken WET gate spends the kicks +
-    /// `NextFloatDirection` + `NextFloat` (`:53586`). The gore BODIES skip
-    /// (no gore layer); `ChildSafety.Disabled = true` statically
-    /// (`ChildSafety.cs:33`) so the dangerous-gore re-roll never fires.
+    /// `NextFloatDirection` + `NextFloat` (`:53586`). The gore BODIES ride
+    /// `projectile_gore_d::{chum_wet_ripples,chum_idle_gore}` when the pool
+    /// is handed in (census draws otherwise); `ChildSafety.Disabled = true`
+    /// statically (`ChildSafety.cs:33`) so the dangerous-gore re-roll never fires.
     ///
     /// Skips (ANALYSIS): the `netUpdate` write is kept (the pool's cadence
     /// reads it). The `:53503-53514` tile-null guards + the discarded
@@ -39126,8 +39376,18 @@ fn colliding_special_arm(
             // the summon/sentry gate (`WhipTagEffect.CanRunHitEffects`)
             // rejects every ported shot until M4-PROJ-8, the synthetic tests
             // set the slot flag directly. The tag's forced crit wins.
-            let (mut dmg, mut hit_crit) =
-                self.tag_damage_for(slot, idx as u16, damage, crit, player.as_deref(), rng);
+            let mut chain_hits: Vec<(usize, i32, u8)> = Vec::new();
+            let (mut dmg, mut hit_crit) = self.tag_damage_for(
+                slot,
+                idx as u16,
+                damage,
+                crit,
+                npcs,
+                player.as_deref(),
+                rng,
+                &mut chain_hits,
+            );
+            self.pending_chain_hits.extend(chain_hits);
             // `:12934-12937`: the Eye-of-Cthulhu yoyo's homing dash (1130)
             // never crits.
             if self.slots[slot].kind == EYE_OF_CTHULHU_DASH {
@@ -43433,9 +43693,19 @@ fn colliding_special_arm(
                     POULDER => 322,
                     _ => 1,
                 };
-                boulder::family_dust_loop(
-                    &mut self.slots[slot], 30, 1.9, dust_type, 1.4, rng, dust, dust_ctx, world,
-                );
+                // c17929 — a 727 killed by its X-bounce `Kill()` already ran
+                // the 30× type-40 family loop at the C# point (`bounce_ladder`,
+                // before the spike burst draws); the `ai[2]` latch skips the
+                // duplicate body here.
+                if kind == ROLLING_CACTUS
+                    && self.slots[slot].ai[2] == boulder::ROLLING_DEATH_CONSUMED
+                {
+                    // duplicate suppressed (inline X-bounce death arm)
+                } else {
+                    boulder::family_dust_loop(
+                        &mut self.slots[slot], 30, 1.9, dust_type, 1.4, rng, dust, dust_ctx, world,
+                    );
+                }
             }
             // `:74950-74957` — the owner-gated item drops: the 1057 drops the
             // Boulder pet item 5523, the 1014 the Life Crystal 29.
@@ -45410,7 +45680,8 @@ fn colliding_special_arm(
             // `projectile_gore_m/n/o`: the frost bomb (1077), the five fluid
             // bombs (784/903, 787/904, 790/905, 799/906, 910/911), the bomb
             // bundle (793/809), the rocket corners (779/783/862/863), the
-            // cluster (776/804), the 133 dynamite, the 139/341 sticky
+            // cluster (776-782/803/804), the 133-138/303/338/339/930
+            // dynamite, the 139-144/340/341 sticky
             // bomb, the 773 scarab (dig direction unresolved in this seam —
             // the module's documented caller seam), the big-bomb row without
             // the 29 already wired above (108/470/637/1002/1086/1087) and
@@ -45443,23 +45714,23 @@ fn colliding_special_arm(
                     );
                 }
             }
-            776 | 804 => {
+            776 | 777 | 778 | 780 | 781 | 782 | 803 | 804 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_n::cluster_bomb_gores(
                         &self.slots[slot], g, rng, world,
                     );
                 }
             }
-            // The 930 Santank rocket is a plain launcher rocket (its 8-gore
-            // census rides `rocket_kill_census`, F043 c1657), not repeated here.
-            133 => {
+            // C# `:79835` — the dynamite/Snowman rocket family (incl. the 303
+            // and the 930 Santank rocket).
+            133..=138 | 303 | 338 | 339 | 930 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_n::dynamite_gores(
                         &self.slots[slot], g, rng, world,
                     );
                 }
             }
-            139 | 341 => {
+            139..=144 | 340 | 341 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_n::sticky_bomb_gores(
                         &self.slots[slot], g, rng, world,
@@ -48747,7 +49018,7 @@ fn colliding_special_arm(
                         // `AI_001` `Projectile.cs:54002-57798`); every
                         // other kind keeps the generic flight untouched.
                         1 => match self.slots[i].kind {
-                            BOOK_OF_SKULLS => self.slots[i].ai_book_of_skulls(world, npcs),
+                            BOOK_OF_SKULLS => self.slots[i].ai_book_of_skulls(world, npcs, rng),
                             // S1-P-i21 — the Razorpine needle (336) and the
                             // Blizzard icicle (337): their own `AI_001` branches
                             // (`Projectile.cs:57116-57128`/`:56938-56955`),
@@ -48863,7 +49134,10 @@ fn colliding_special_arm(
                                     npcs,
                                     num_updates,
                                     local_owner,
+                                    owner,
                                     rng,
+                                    dust,
+                                    dust_ctx,
                                 )
                             }
                             // W4-f20 slice D — the 7 rowed aiStyle-1 kinds
@@ -49066,6 +49340,7 @@ fn colliding_special_arm(
                                     world,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
+                                    rng,
                                 );
                             }
                             // The Cultist's fireball (467) and its clone (468):
@@ -49098,6 +49373,7 @@ fn colliding_special_arm(
                                     false,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
+                                    rng,
                                 );
                             }
                             // `AI_001`'s 605/920/921/926/937 arm
@@ -49110,6 +49386,7 @@ fn colliding_special_arm(
                                     world,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
+                                    rng,
                                 );
                             }
                             // F042 c1613 — the Stynger bolt 246's own AI_001
@@ -49128,6 +49405,7 @@ fn colliding_special_arm(
                                 world,
                                 &npcs[..],
                                 &self.local_immunity[i * 256..(i + 1) * 256],
+                                rng,
                             ),
                         },
                         3 => {
@@ -54708,7 +54986,7 @@ fn colliding_special_arm(
                             self.slots[i].kill_step(world);
                         }
                         // W4-d80 — aiStyle 195, Jim's drone
-                        // (`AI_195_JimsDrone` `:40923-41067`): the input-bit
+                        // (`AI_195_JimsDrone` `:41601-41753`): the input-bit
                         // pack, the altitude/held-item kill gates, the
                         // tilt/thrust physics, the engine-loop sound, the
                         // timeLeft=2 keep-alive and the ground-probe dust.
@@ -55980,9 +56258,21 @@ fn colliding_special_arm(
                 // pre-fix order ran wet BEFORE `AI()`, so a wet kill skipped
                 // the AI entirely and the AI never saw the post-wet state).
                 // `wet_block`'s kills take the pool's kill convention.
+                // The aiStyle-25 boulder arm runs the generic wet machine
+                // INSIDE `boulder_step` at the C# `Update` point (AI → wet →
+                // Shimmer → oldPosition → HandleMovement, `:16785-17025`), so
+                // the post-arm `wet_block` / `Shimmer` are skipped for the
+                // boulder kinds (a post-move re-probe would overwrite the
+                // pre-move flags the next tick's AI must read).
+                let boulder_wet =
+                    crate::projectile_ai_boulder::BOULDER_KINDS.contains(&self.slots[i].kind);
                 let was_active_before_wet = self.slots[i].active;
                 {
-                    let killed = crate::projectile_wet::wet_block(&mut self.slots[i], world);
+                    let killed = if boulder_wet {
+                        false
+                    } else {
+                        crate::projectile_wet::wet_block(&mut self.slots[i], world)
+                    };
                     if killed {
                         self.slots[i].kill_time_left = self.slots[i].time_left;
                         self.slots[i].time_left = 0;
@@ -56026,7 +56316,7 @@ fn colliding_special_arm(
                         };
                         self.pending_dust_bursts.push(burst);
                     }
-                    if self.slots[i].shimmer_wet {
+                    if !boulder_wet && self.slots[i].shimmer_wet {
                         self.slots[i].shimmer(world);
                     }
                 }
@@ -58028,6 +58318,7 @@ mod s1_e_21h_sound_tests {
     #[test]
     fn s1_e_21h_d75_p6_the_barrel_bounce_floors_and_thuds() {
         let mut w = air();
+        let mut rng = tr_core::UnifiedRandom::new(7);
         // A wall column at tile x=10 (px 160..176), rows 4..8.
         for y in 4..8 {
             let i = w.index(10, y);
@@ -58053,7 +58344,7 @@ mod s1_e_21h_sound_tests {
         };
         assert_eq!(p.collision_params(), (14.0, 14.0, 6.0, 6.0));
         let last = p.vel;
-        p.ai_arrow(&w, &[], &[]); // the generic flight's block-kill
+        p.ai_arrow(&w, &[], &[], &mut rng); // the generic flight's block-kill
         assert!(!p.active, "the arrow convention kills on the block");
         p.barrel_bounce(&w, last, 180);
         assert!(p.active, "the bounce, not the arrow kill");
@@ -58077,7 +58368,7 @@ mod s1_e_21h_sound_tests {
             ..Default::default()
         };
         let last = q.vel;
-        q.ai_arrow(&w, &[], &[]);
+        q.ai_arrow(&w, &[], &[], &mut rng);
         q.barrel_bounce(&w, last, 180);
         assert!(q.active);
         assert_eq!(q.vel.x, -5.0, "the soft floor");
@@ -58103,7 +58394,7 @@ mod s1_e_21h_sound_tests {
             ..Default::default()
         };
         let last = r.vel;
-        r.ai_arrow(&w, &[], &[]);
+        r.ai_arrow(&w, &[], &[], &mut rng);
         r.barrel_bounce(&w, last, 180);
         assert!(r.active);
         assert_eq!(r.vel.y, -5.0, "the Y soft floor");
@@ -79413,7 +79704,7 @@ mod magic_ai_tests {
         let mut rng = CountRng { draws: 0, next_roll: 0 };
         p.ai001_slime_shot(&mut rng);
         assert_eq!(rng.draws, 7, "605 taken gate: Next(3) + 6 NewDust internals");
-        p.ai_arrow(&w, &[], &[]);
+        p.ai_arrow(&w, &[], &[], &mut rng);
         assert_eq!(
             p.wants_sound.map(|s| (s.2, s.3)),
             Some((10.0, 20.0)),
@@ -79440,7 +79731,7 @@ mod magic_ai_tests {
         let mut rng = CountRng { draws: 0, next_roll: 1 };
         q.ai001_slime_shot(&mut rng);
         assert_eq!(rng.draws, 0, "921 is outside the dust gate");
-        q.ai_arrow(&w, &[], &[]);
+        q.ai_arrow(&w, &[], &[], &mut rng);
         assert_eq!(q.ai[0], 5.0);
         assert!((q.vel.y - 0.15).abs() < 1e-6);
         assert!(
@@ -109106,6 +109397,7 @@ mod f087_audit_fixes_tests {
     #[test]
     fn f087_c1570_book_of_skulls_270_837_block() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(7);
         let mut p = Projectile {
             active: true,
             kind: BOOK_OF_SKULLS,

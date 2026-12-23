@@ -308,7 +308,7 @@ impl App {
     /// key path calls this on the Inventory press edge; the flag reaches
     /// the worker through the job's atomic (`WorldGenerator.cs:433-437`).
     /// `UIWorldGenDebug.Open()`/`Close()` (`UIWorldLoad.cs:50-53`'s F5 arm →
-    /// `UIWorldGenDebug.cs:854-879`): the debug pass-list overlay toggles over
+    /// `UIWorldGenDebug.cs:847-872`): the debug pass-list overlay opens over
     /// the loading screen. The port lands the driver as an overlay (W4-f23
     /// closeout item 1), so the toggle flips `App.worldgen_debug_open`; the
     /// `DebugOptions.enableDebugCommands` gate is the caller's (`TR_DEBUG`).
@@ -318,8 +318,8 @@ impl App {
     /// once the state swaps, so a second F5 does nothing; the close is the
     /// generation-end `SetDebugWorldGenUIVisibility(false)`
     /// (`WorldGenerator.cs:462`), cleared in `update_world_load` below. The
-    /// port keeps the flip as the menu stand-in for Open — the open-only write
-    /// at the `flow.rs` call site is still pending (cross-file).
+    /// port keeps the flip as the menu stand-in for Open; the `flow.rs` F5
+    /// call site is guarded by `!worldgen_debug_open`, so it is open-only.
     pub(crate) fn worldgen_debug_toggle(&mut self) {
         self.worldgen_debug_open = !self.worldgen_debug_open;
     }

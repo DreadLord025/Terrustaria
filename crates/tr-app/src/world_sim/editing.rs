@@ -14198,7 +14198,7 @@ pub(crate) struct HitCell {
 }
 
 /// The rolled outcome of the C# `case 225` Hive arm
-/// (`WorldGen.cs:65469-65492`) — the RNG state before the app applies the
+/// (`WorldGen.cs:66101-66125`) — the RNG state before the app applies the
 /// honey write and spawns the bees.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HiveBreakRoll {
@@ -14214,8 +14214,8 @@ pub(crate) struct HiveBreakRoll {
     pub bees: Vec<(u16, f32, f32)>,
 }
 
-/// `WorldGen.KillTile_GetItemDrops`'s `case 225` block (`WorldGen.cs:65469-
-/// 65492`), VERBATIM draw order:
+/// `WorldGen.KillTile_GetItemDrops`'s `case 225` block (`WorldGen.cs:66101-
+/// 66125`), VERBATIM draw order:
 /// 1. `Main.rand.Next(3) == 0` → the honey arm (one draw, then stop).
 /// 2. `dropItem = 1124;`
 /// 3. `Main.rand.Next(2) == 0` (the C# `Main.netMode != 1` gate folds to true
@@ -14313,8 +14313,8 @@ pub(crate) fn resolve_hive_break(
         npcs.push(bee);
     }
     let id = roll.item.expect("the non-honey arm always drops the Hive 1124");
-    // `Item.NewItem(..., i * 16, j * 16, 16, 16, 1124)` (`WorldGen.cs:65469-
-    // 65492`) → the rect centre `(i * 16 + 8, j * 16 + 8)` (`Item.cs:41841-
+    // `Item.NewItem(..., i * 16, j * 16, 16, 16, 1124)` (`WorldGen.cs:66101-
+    // 66125`) → the rect centre `(i * 16 + 8, j * 16 + 8)` (`Item.cs:41841-
     // 41843`); the caller spawns it through `spawn_item_drop_centre` (c2709).
     Some((id, 1, hit.x as f32 * TILE_PX + 8.0, hit.y as f32 * TILE_PX + 8.0))
 }
@@ -14323,7 +14323,7 @@ pub(crate) fn resolve_hive_break(
 /// `KillTile_DropItems` rolls (`WorldGen.cs:63860-63864`), the `Check*`
 /// `Item.NewItem` records (:86508/:49424/:43494/:47121/:57972), every pot
 /// event's `SpawnThingsFromPot` loot (:57011-57014), every cascade-killed
-/// herb's rolls (:65674-65698) and every 2x1 pile's loot block
+/// herb's rolls (:66310-66334) and every 2x1 pile's loot block
 /// (:47130-47245). `(item, stack, px, py)` in spawn order — PIXEL positions.
 /// Plus the Coin Portal projectile requests. Free of `App` — the RNG streams
 /// come in as parameters (`genRand` = the seeded `FastRandom` stand-in,
@@ -14515,7 +14515,7 @@ fn break_drop_events_with(
         }
     }
     // The killed tree cells' wood and acorns (`WorldGen.KillTile_GetTreeDrops`,
-    // `WorldGen.cs:66189-66261`, and the palm arm of `KillTile_GetItemDrops`,
+    // `WorldGen.cs:66826-66898`, and the palm arm of `KillTile_GetItemDrops`,
     // `:65232-65266`).
     for event in &kill.tree_events {
         match event {
@@ -14672,22 +14672,20 @@ fn break_drop_events_with(
             }
             continue;
         }
-        let mut gen_stream =
-            tr_core::tile_light::FastRandom::new(main_rng.next() as u64);
         if pile.kind == 488 {
             // `Item.NewItem(…, 9, WorldGen.genRand.Next(10, 21))` (:49553).
-            let count = gen_stream.next_range(10, 21).max(1) as u32;
+            let count = main_rng.next_range(10, 21).max(1) as u32;
             let (px, py) = rect_px(pile.x, pile.y);
             events.push((9, count, px, py));
             continue;
         }
-        for (id, count) in pile_loot(pile.frame_x, &mut gen_stream) {
+        for (id, count) in pile_loot(pile.frame_x, main_rng) {
             let (px, py) = rect_px(pile.x, pile.y);
             events.push((id, count.max(1) as u32, px, py));
         }
     }
     // W4-f41 closeout: the broken Pigronata's loot block (`CheckChand`'s
-    // `type == 454` arm, `WorldGen.cs:52880-52963`) — `Main.rand` only, the
+    // `type == 454` arm, `WorldGen.cs:53419-53501`) — `Main.rand` only, the
     // break's stage stream, at the trigger cell. The C# spawns the coins in
     // 32x32 / 52x52 rects around the cell; both centre at (+16, +16)
     // (`Item.cs:41841-41843`, c24274/c24278).
@@ -14700,7 +14698,7 @@ fn break_drop_events_with(
     (events, portals)
 }
 
-/// `CheckChand`'s Pigronata loot block (`WorldGen.cs:52880-52963`), all
+/// `CheckChand`'s Pigronata loot block (`WorldGen.cs:53419-53501`), all
 /// `Main.rand`: `Next(9)` picks the outcome — 0/1 nothing; 2/3/4 a
 /// `Next(10,31)` silver budget split into `Next(2,11)` stacks; 5/6 a
 /// `Next(60,80)` silver budget in `Next(3,16)` stacks + one Flask of Party
@@ -14760,7 +14758,7 @@ fn pigronata_loot(rng: &mut UnifiedRandom) -> Vec<(u16, u32)> {
     drops
 }
 
-/// `WorldGen.KillTile_GetTreeDrops` (`WorldGen.cs:66189-66261`) — the killed
+/// `WorldGen.KillTile_GetTreeDrops` (`WorldGen.cs:66826-66898`) — the killed
 /// trunk cell's wood and the canopy marker's acorn.
 ///
 /// The C# rolls in this order: the acorn roll (`genRand.Next(2)`, the canopy
@@ -14822,8 +14820,8 @@ fn trunk_tree_drops(
     drops
 }
 
-/// `KillTile_GetItemDrops`'s gem-tree cases (`WorldGen.cs:65699-65746`)
-/// through `SetGemTreeDrops` (`:66094-66108`), all `Main.rand`: the
+/// `KillTile_GetItemDrops`'s gem-tree cases (`WorldGen.cs:66335-66383`)
+/// through `SetGemTreeDrops` (`:66730-66744`), all `Main.rand`: the
 /// `Next(10) == 0` gem-or-stone roll, then the canopy marker's
 /// (`frameX >= 22 && frameY >= 198`) `Next(2) == 0` gemcorn roll, then — in
 /// the case body AFTER `SetGemTreeDrops` returns — the stone's
@@ -14855,7 +14853,7 @@ fn gem_tree_drops(
     drops
 }
 
-/// `KillTile_GetItemDrops`'s `case 71: case 72:` (`WorldGen.cs:65642-65652`),
+/// `KillTile_GetItemDrops`'s `case 71: case 72:` (`WorldGen.cs:66278-66288`),
 /// `Main.rand` only: `Next(40) == 0` → the Mushroom Grass Seeds 194, else
 /// `Next(2) == 0` → the Glowing Mushroom 183, else nothing. The second roll
 /// runs whenever the first misses (the C# `else if`).
@@ -14885,17 +14883,10 @@ fn sword_pile_roll(frame_x: i32, rng: &mut UnifiedRandom) -> Option<u16> {
     })
 }
 
-/// The per-cell slice of `KillTile_GetItemDrops` (`WorldGen.cs:63964-66092`)
-/// for the dying cell: 78 → 222 (:64711-64713), 380 → `3215 + frameY / 18`
-/// (:65211-65213), the herb stages 83/84 → the RNG rolls (:65674-65698);
-/// 27/28/82 and the piles are the empty case group (:65759-65815) — their
-/// loot is the cascade record / the pot event — and registered furniture
-/// drops through its `Check*` record only (no per-cell double spawn). The
-/// unregistered legacy kinds keep the `registry::tile_drop` fallback (dirt →
-/// 2, stone → 3, the cactus arm).
-/// `Item.headType/bodyType/legType` (`Main.cs:6735-6748`): the item whose
-/// `headSlot/bodySlot/legSlot` equals the mannequin's stored slot. Part 0/1/2
-/// selects head/body/legs; slot 0 and out-of-range slots drop nothing.
+/// `Item.headType/bodyType/legType` (`Main.cs:7024-7035`, built in
+/// `Initialize_Items`: `Item.headType[item.headSlot] = item.type`): the item
+/// whose `headSlot/bodySlot/legSlot` equals the mannequin's stored slot. Part
+/// 0/1/2 selects head/body/legs; slot 0 and out-of-range slots drop nothing.
 fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
     if slot <= 0 {
         return None;
@@ -14910,6 +14901,16 @@ fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
     Some(d.id)
 }
 
+/// The per-cell slice of `KillTile_GetItemDrops` (`WorldGen.cs:64593-66728`)
+/// for the dying cell: 78 → 222 (:65342-65344), 380 → `3215 + frameY / 18`
+/// (:65842-65845), the herb stages 83/84 → the RNG rolls (:66310-66334), the
+/// frameX/RNG/state arms 13/50/52/62/129/144/149/239/324/382/419/519/528/571/
+/// 650/693 (`:65612-66169` / `:65747-65841` / `:65909-65942` / `:65984-66064`);
+/// 27/28/82 and the piles are the empty case group (:66384-66727) — their
+/// loot is the cascade record / the pot event — and registered furniture
+/// drops through its `Check*` record only (no per-cell double spawn). The
+/// unregistered legacy kinds keep the `registry::tile_drop` fallback (dirt →
+/// 2, stone → 3, the cactus arm).
 fn cell_drops(
     hit: &HitCell,
     staff_of_regrowth: bool,
@@ -14921,7 +14922,7 @@ fn cell_drops(
         78 => vec![(222, 1)],
         380 => vec![((3215 + i32::from(hit.frame_y) / 18) as u16, 1)],
         // `case 314: dropItem = Minecart.GetTrackItem(tileCache);`
-        // (`WorldGen.cs:64582-64584`, `Minecart.cs:1508-1517`): the track
+        // (`WorldGen.cs:65213-65215`, `Minecart.cs:1508-1517`): the track
         // piece drops by its FRONT frame's type — 0 → 2340 Minecart Track,
         // 1 → 2492 Pressure Track, 2 → 2739 Booster Track. The `by_tile`
         // fallback would leak 2340 for every frame (the first placing item).
@@ -14941,7 +14942,7 @@ fn cell_drops(
         // suppressed here (the records carry their drops).
         5 | 71 | 72 | 80 | 323 | 583..=589 | 596 | 616 | 634 => Vec::new(),
         // The exposed-gems tile 178 drops the gem of its style column
-        // (`KillTile_GetItemDrops`, `WorldGen.cs:65493-65518`:
+        // (`KillTile_GetItemDrops`, `WorldGen.cs:66126-66151`:
         // `switch (tileCache.frameX / 18)` → 0 Amethyst 181, 1 Topaz 180,
         // 2 Sapphire 177, 3 Emerald 179, 4 Ruby 178, 5 Diamond 182,
         // 6 Amber 999). The hit cell carries `frame_x` (the C# `tileCache`),
@@ -14958,7 +14959,7 @@ fn cell_drops(
             _ => Vec::new(),
         },
         // The dye plants 227 drop by `frameX / 34`
-        // (`KillTile_GetItemDrops`, `WorldGen.cs:65048-65055`):
+        // (`KillTile_GetItemDrops`, `WorldGen.cs:65679-65686`):
         // `num = frameX / 34; dropItem = 1107 + num`, and styles 8-11 are the
         // Strange Plants `3385 + num - 8`. The frame_y-only `registry::
         // tile_drop` fallback dropped 1107 for EVERY style (the W4-g42 tail).
@@ -14970,7 +14971,7 @@ fn cell_drops(
                 vec![((1107 + num) as u16, 1)]
             }
         }
-        // C3-O2: `case 225` (`WorldGen.cs:65469-65492`) — the Hive block's
+        // C3-O2: `case 225` (`WorldGen.cs:66101-66125`) — the Hive block's
         // arm is CONDITIONAL and RNG-driven (1/3 leaves full honey and drops
         // nothing; otherwise the Hive 1124 + the 210/211 bee spawns), so it
         // cannot live in this pure per-cell table. [`hive_break_roll`] /
@@ -15283,14 +15284,14 @@ fn cell_drops(
 /// spawns the items). The `IsShakeable` set (`TileID.cs:488`) is
 /// 5/72/323/583-589/596/616/634:
 /// - the trunk kinds 5/596/616/634 ride `KillTile_GetTreeDrops`
-///   (`:65214-65231` → `:66189-66261`): the canopy acorn roll + the
+///   (`:65214-65231` → `:66826-66898`): the canopy acorn roll + the
 ///   family wood + the bonus-wood roll — the SAME resolver the axe break
 ///   uses ([`trunk_tree_drops`]), axe power 0 (the pet holds no axe;
 ///   `Player.FindClosest` reads the local player's held slot, the
 ///   `break_tile` precedent).
-/// - the gem trees 583-589 ride `SetGemTreeDrops` (`:65699-65747` →
-///   `:66094-66108`, [`gem_tree_drops`]).
-/// - the mushroom tree 72 rides `case 71/72` (`:65642-65652`,
+/// - the gem trees 583-589 ride `SetGemTreeDrops` (`:66335-66383` →
+///   `:66730-66744`, [`gem_tree_drops`]).
+/// - the mushroom tree 72 rides `case 71/72` (`:66278-66288`,
 ///   [`mushroom_tree_drops`]).
 /// - the palm 323 rides its `:65232-65266` arm (the ground-walk wood
 ///   conversion + the canopy acorn).
@@ -15340,7 +15341,7 @@ pub(crate) fn dd2_shake_tile_drops(
             drops
         }
         583..=589 => {
-            // `:65699-65747` — the gem/seed pairs per kind.
+            // `:66335-66383` — the gem/seed pairs per kind.
             let (gem, seed) = match kind {
                 583 => (180, 4851),
                 584 => (181, 4852),
@@ -15396,7 +15397,7 @@ pub(crate) fn dd2_shake_tile_drops(
     }
 }
 
-/// `IsAlchemyPlantHarvestable` (`WorldGen.cs:66143-66174`): the per-style
+/// `IsAlchemyPlantHarvestable` (`WorldGen.cs:66779-66811`): the per-style
 /// bloom window — 0 Daybloom by day, 1 Moonglow by night, 3 Deathweed on a
 /// blood moon (or the new moon), 4 Waterleaf in the rain (`Main.cloudAlpha`
 /// included), 5 Fireblossom past 40500 ticks unless it rains while shallow.
@@ -15430,7 +15431,7 @@ fn is_alchemy_plant_harvestable(style: i32, y: i32, ctx: &DropCtx) -> bool {
     false
 }
 
-/// `IsHarvestableHerbWithSeed` (`WorldGen.cs:66118-66141`): the immature 82
+/// `IsHarvestableHerbWithSeed` (`WorldGen.cs:66754-66777`): the immature 82
 /// never seeds; 84 always; 83 only inside its bloom window.
 fn is_harvestable_herb_with_seed(kind: u16, style: i32, y: i32, ctx: &DropCtx) -> bool {
     match kind {
@@ -15441,7 +15442,7 @@ fn is_harvestable_herb_with_seed(kind: u16, style: i32, y: i32, ctx: &DropCtx) -
 }
 
 /// The per-cell herb rolls of `KillTile_GetItemDrops`'s `case 83: case 84:`
-/// arm (`WorldGen.cs:65674-65698`): the herb `313 + num` (6 → 2358) always
+/// arm (`WorldGen.cs:66310-66334`): the herb `313 + num` (6 → 2358) always
 /// drops (stack 1, `1..3` with the Staff of Regrowth); the seeds `307 + num`
 /// (6 → 2357) drop `1..6` with the staff, else `1..4` when
 /// `IsHarvestableHerbWithSeed`, else never. All rolls are `Main.rand`
@@ -16904,6 +16905,16 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
     if item_gate_blocks(held.kind, held.count) {
         return false;
     }
+    // W4-d16 / c25006 — `CheckUsability` (`Projectile.cs:54387-54393` via
+    // `ItemCheck_CheckUsabilityOfProjectiles` `Player.cs:52954-52957`) +
+    // the pulley gate (`Player.cs:52719-52722`): a live same-owner
+    // aiStyle-160 kite refuses EVERY kite use, the 723 anchor placement
+    // included (the C# `altFunctionUse == 2 && IsAKite && holdStyle != 0`
+    // arm also clears `flag3`, `Player.cs:43949-43953`), so a held RMB
+    // tick can no longer place an anchor while a kite is out.
+    if kites::kite_use_refused(app, held) {
+        return false;
+    }
     let Some(kind) = registry::place_tile(held.kind) else {
         return false;
     };
@@ -17022,35 +17033,14 @@ fn flatten_torch_supports(app: &mut App, tx: i32, ty: i32) {
             continue;
         };
         if s.half_brick() || s.slope() != 0 {
-            // The chest closure captures the DISJOINT `world_chests` field
-            // (the try_pounding_tile_tick precedent) — `chest_holds_items`
-            // borrows all of `app` and would conflict with `&mut app.world`.
-            let chests = &app.world_chests;
-            let holds = |x: i32, y: i32| {
-                chests
-                    .iter()
-                    .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.kind > 0 && s.count > 0))
-            };
-            // W4-g83: the flatten's reframe dispatch rides the UpdatePlayers
-            // stream (contract §2).
-            if !td::SET_PLATFORMS.has(s.kind)
-                && tr_core::edit::slope_tile(
-                    &mut app.world,
-                    sx,
-                    sy,
-                    0,
-                    false,
-                    holds,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                )
-            {
-                app.audio.play_place_sound(
-                    (0, 1),
-                    sx as f32 * TILE_PX,
-                    sy as f32 * TILE_PX,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-                app.world_key = None;
+            // c24337/c24338 — `WorldGen.SlopeTile` (`WorldGen.cs:82277-82312`)
+            // lifts every live player whose box intersects the flattened cell
+            // when the resulting slope is 0 (`:82294-82305`), and the client
+            // sends the 17/14 slope edit (`Player.cs:41520-41523`); the shared
+            // `slope_quiet` helper already folds the core slope write, the
+            // UpdatePlayers Dig cue, the player lift and the edit request in.
+            if !td::SET_PLATFORMS.has(s.kind) {
+                slope_quiet(app, sx, sy, 0);
             }
             return;
         }
@@ -17082,14 +17072,14 @@ fn staff_of_regrowth(kind: u16) -> bool {
 /// herb auto-replants (`try_replanting_herbs`). The harvest's drops ride the
 /// same `break_tile` kill path as every other break source. Returns the C#
 /// `canPlace` at the method's return: the staff's own branch sets it true
-/// only over 0/1/38 (:41045-41048; an inactive cell reads as type 0), so no
-/// grass is placed into a cell the staff just harvested.
+/// only over the raw type 0/1/38 (:41045-41048, no `active()` shortcut), so
+/// no grass is placed into a cell the staff just harvested.
 fn adjust_plants(app: &mut App, tx: i32, ty: i32) -> bool {
     // :41045-41048 — `if (flag) { if (type == 0 || 1 || 38) canPlace = true; }`
     let can_place = app
         .world
         .tile(tx, ty)
-        .map_or(true, |t| !t.active() || matches!(t.kind, 0 | 1 | 38));
+        .map_or(true, |t| matches!(t.kind, 0 | 1 | 38));
     if let Some(t) = app.world.tile(tx, ty).copied() {
         if t.active() {
             match t.kind {
@@ -17171,11 +17161,13 @@ fn cut_plants_for_placement(app: &mut App, tx: i32, ty: i32, create_tile: u16) -
     }
 }
 
-/// `Player.TryReplantingHerbs` (`Player.cs:45824-45830`): the support below
+/// `Player.TryReplantingHerbs` (`Player.cs:46300-46306`): the support below
 /// must be active and 78/380/579 (579 = RockGolemHead — the decompile's
 /// text, kept 1:1; `PlaceAlch`'s soil sets refuse it, so the gate alone
 /// never plants on 579), then a direct `WorldGen.PlaceTile(x, y, 82, …,
-/// herbStyle)` — no item consumed, no sound.
+/// herbStyle)` with `mute: false` (`Player.cs:46302`) — no item consumed, and
+/// the successful placement plays the tile-82 Dig cue (default arm,
+/// `WorldGen.cs:60860-60878`) whose `Main.rand` draws ride `UpdatePlayers`.
 fn try_replanting_herbs(app: &mut App, tx: i32, ty: i32, herb_style: i32) {
     let supported = app
         .world
@@ -17184,7 +17176,21 @@ fn try_replanting_herbs(app: &mut App, tx: i32, ty: i32, herb_style: i32) {
     if !supported {
         return;
     }
-    if edit::place_item_tile(&mut app.world, tx, ty, 82, herb_style, 1) {
+    if edit::place_item_tile_with_rng(
+        &mut app.world,
+        tx,
+        ty,
+        82,
+        herb_style,
+        1,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    ) {
+        app.audio.play_place_sound(
+            edit::place_tile_sound(82),
+            tx as f32 * TILE_PX,
+            ty as f32 * TILE_PX,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         app.request_edit(tx, ty, 1, 82);
         app.world_key = None;
     }
@@ -17217,13 +17223,15 @@ fn is_bottom_of_tree_trunk_no_roots(world: &World, x: i32, y: i32) -> bool {
 /// felled-base replant — `TileObject.CanPlace(tileTargetX, tileTargetY, 20,
 /// 0, direction)` then `TileObject.Place` + `SquareTileFrame`. No item is
 /// consumed (the axe is a tool, not the acorn); the placement rolls ride the
-/// world's placement stream (the `place_item_tile` seam, S1-F-7b).
+/// active `UpdatePlayers` stream (`Main.rand`, `TileObject.cs:787`).
 fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
     let Some(def) = tr_core::tileobject::def_for_tile(20) else {
         return;
     };
     let dir = app.player.as_ref().map_or(1, |p| p.facing);
-    let mut rand = std::mem::take(&mut app.world.place_rng);
+    // c24344 — `TileObject.CanPlace`'s `Main.rand.Next(RandomStyleRange)`
+    // (`TileObject.cs:787-797`) draws on the ACTIVE `Main.rand` stream during
+    // `Player.ItemCheck`, not on the legacy `World::place_rng` stand-in.
     let instance = tr_core::tileobject::can_place(
         &app.world,
         tx,
@@ -17232,10 +17240,9 @@ fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
         0,
         dir,
         None,
-        &mut rand,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         app.world.tile_object_random_cache,
     );
-    app.world.place_rng = rand;
     let Some(instance) = instance else {
         return;
     };
@@ -17245,7 +17252,7 @@ fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
     // (the C# calls it before the `if (flag)` net/placement-hook tail) and is
     // the TILE-only 3×3 reframe: `reframe_tiles_area`, never the wall-framing
     // `reframe_area` (`SquareWallFrame` is a separate method).
-    tr_core::framing::reframe_tiles_area(&mut app.world, tx, ty, 2, true);
+    tr_core::framing::reframe_tiles_area(&mut app.world, tx, ty, 1, true);
     if placed {
         // `TileObjectData.CallPostPlacementPlayerHook(tileTargetX, tileTargetY,
         // 20, 0, direction, objectData.alternate, objectData)`
@@ -17281,36 +17288,26 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         app.inventory[app.selected].kind,
         app.player.as_ref().map(|p| p.facing),
     );
-    // B5-5 — `PlaceThing_Tiles_PlaceIt` (`Player.cs:40111-40113`) applies
+    // B5-5 — `PlaceThing_Tiles_PlaceIt` (`Player.cs:40507-40511`) applies
     // `GetLegacyTileStyle` only on the legacy (`!newObjectType`) route.
     let legacy_route = !tr_core::tileobject::routes_through_tile_object(kind, style);
     if legacy_route {
         style = legacy_tile_style(app, kind, style, dir);
     }
     // S1-P-i42 — `PlaceThing_Tiles_PlaceIt`'s biome-torch conversion
-    // (`Player.cs:40129-40132`): with the Torch God's favour unlocked AND the
+    // (`Player.cs:40526-40529`): with the Torch God's favour unlocked AND the
     // biome-swap toggle ON (`UsingBiomeTorches` = `unlockedBiomeTorches &&
     // builderAccStatus[11] == 0`, `Player.cs:3950-3958`) and a PLAIN torch
     // (style 0), the placed style becomes the biome's (`BiomeTorchPlaceStyle`,
-    // `:40236-40289`). The `DrawTorchBiomeSwapIcon` click flips the toggle
-    // (W4-g21 batch 5 host 73, `Main.cs:42585`). The hold-light family already
-    // reads the same unlock (`player_lights.rs`); this is the placement half.
-    // The ZoneShimmer / ZoneUndergroundDesert arms read fields the port's
-    // `Zones` does not carry — skipped in place, the remaining arms (incl.
-    // temple + remix) keep their C# order (the player_lights
-    // `biome_torch_hold_style` precedent).
-    // (`Player.cs:40129-40132`): with the Torch God's favour unlocked
-    // (`UsingBiomeTorches`) and a PLAIN torch (style 0), the placed style
-    // becomes the biome's (`BiomeTorchPlaceStyle`, `:40236-40289`). The
-    // hold-light family already reads the same unlock (`player_lights.rs`);
-    // this is the placement half. The ZoneShimmer / ZoneUndergroundDesert
-    // arms read fields the port's `Zones` does not carry — skipped in place,
-    // the remaining arms (incl. temple + remix) keep their C# order (the
-    // player_lights `biome_torch_hold_style` precedent). W4-f33: the gate
-    // reads the `UsingBiomeTorches` PROPERTY (`:3950-3959` — the unlock AND
-    // the builder toggle `builderAccStatus[11] == 0`), not the raw unlock
-    // flag; with the toggle unported the two agree, but the property is
-    // the C# gate (the 5043 use sets both, `:45231-45232`).
+    // `Player.cs:40633-40686`). The `DrawTorchBiomeSwapIcon` click flips the
+    // toggle (W4-g21 batch 5 host 73, `Main.cs:42585`). The hold-light family
+    // already reads the same unlock (`player_lights.rs`); this is the
+    // placement half. W4-f33: the gate reads the `UsingBiomeTorches` PROPERTY
+    // (`:3950-3959` — the unlock AND the builder toggle
+    // `builderAccStatus[11] == 0`), not the raw unlock flag; with the toggle
+    // unported the two agree, but the property is the C# gate (the 5043 use
+    // sets both, `:45231-45232`). All twelve arms are live (`Zones` carries
+    // shimmer + underground_desert now).
     if kind == 4 && style == 0 {
         if let Some(p) = app.player.as_ref() {
             if p.using_biome_torches() {
@@ -17319,13 +17316,13 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         }
     }
     // W4-f33c — `FigureOutWhatToPlace`'s campfire half
-    // (`Player.cs:43426-43429`, the gate BOTH the preview (:43408) and the
-    // live placement (:39748) read): `UsingBiomeTorches && tileToCreate ==
+    // (`Player.cs:43838-43841`, the gate BOTH the preview (:43820) and the
+    // live placement (:40142) read): `UsingBiomeTorches && tileToCreate ==
     // 215 && previewPlaceStyle == 0` → `BiomeCampfirePlaceStyle`
-    // (`:40348-40401`). The campfire rides the TileObject route (`D_215`,
+    // (`:40745-40798`). The campfire rides the TileObject route (`D_215`,
     // `uses_custom_can_place`), so the conversion runs HERE — ahead of
     // `place_item_tile`'s `CanPlace` — not in the torch family's legacy
-    // `PlaceThing_Tiles_PlaceIt` arm (`:40129-40132`, style already fixed
+    // `PlaceThing_Tiles_PlaceIt` arm (`:40526-40529`, style already fixed
     // by the time the object route places). The converted style picks the
     // frameX column `TileLightScanner.cs:1062-1151` lights — this is the
     // biome-light half of the favour.
@@ -18101,9 +18098,10 @@ pub(crate) fn apply_edit(
     tile: u16,
     rng: &mut UnifiedRandom,
 ) -> Option<edit::WallBreak> {
-    // The wire stand-ins carry no style byte yet (`C2s::Edit`/`S2c::Edit`
-    // have only `tile`), so both callers pass 0 — the C# `num192`
-    // (`MessageBuffer.cs:1177`, `:1225`).
+    // The style-less callers pass 0 — the C# `num192`
+    // (`MessageBuffer.cs:1177`, `:1225`); the `17` wire pair now carries the
+    // byte (`C2s::Edit`/`S2c::Edit::style`) and the netglue `17` arms route
+    // it to `apply_edit_styled`.
     apply_edit_styled(world, x, y, kind, tile, 0, rng)
 }
 
@@ -19569,11 +19567,11 @@ mod tests {
 
     /// BUG-16: the killed trunk cell's drop — the wood of the tree's family
     /// and the canopy marker's acorn (`WorldGen.KillTile_GetTreeDrops`,
-    /// `WorldGen.cs:66189-66261`).
+    /// `WorldGen.cs:66826-66898`).
     #[test]
     fn bug_16_the_trunk_drop_is_the_family_wood_and_the_acorn() {
-        let mut rng = tr_core::UnifiedRandom::new(0);
-        let mut gen_stream = tr_core::tile_light::FastRandom::new(1);
+        // `genRand` IS `Main.rand` (`WorldGen.cs:4349`): one UnifiedRandom.
+        let mut rng = tr_core::UnifiedRandom::new(1);
         // A plain trunk cell: the wood of the tree's family, no acorn (the
         // acorn roll is the canopy marker's only — `frameX >= 22 && frameY >= 198`).
         let drops = trunk_tree_drops(
@@ -19581,7 +19579,6 @@ mod tests {
             0,
             0,
             0,
-            &mut gen_stream,
             &mut rng,
         );
         assert_eq!(drops[0].0, 9, "the forest tree drops Wood");
@@ -19590,29 +19587,25 @@ mod tests {
             "a plain trunk cell never drops an acorn"
         );
         // The jungle family drops Rich Mahogany (`GetTreeType`'s switch).
-        let mut rng = tr_core::UnifiedRandom::new(0);
-        let mut gen_stream = tr_core::tile_light::FastRandom::new(3);
+        let mut rng = tr_core::UnifiedRandom::new(3);
         let drops = trunk_tree_drops(
             tr_core::tree::TreeType::Jungle,
             0,
             0,
             0,
-            &mut gen_stream,
             &mut rng,
         );
         assert_eq!(drops[0].0, 620, "the jungle tree drops Rich Mahogany");
         // The canopy marker rolls the acorn (half the time, for every family
         // but the mushroom and the jungle).
         let mut acorns = 0;
-        for seed in 0..24u64 {
-            let mut rng = tr_core::UnifiedRandom::new(0);
-            let mut gen_stream = tr_core::tile_light::FastRandom::new(seed);
+        for seed in 0..24i32 {
+            let mut rng = tr_core::UnifiedRandom::new(seed);
             let drops = trunk_tree_drops(
                 tr_core::tree::TreeType::Forest,
                 22,
                 198,
                 0,
-                &mut gen_stream,
                 &mut rng,
             );
             assert_eq!(drops[0].0, 9, "the canopy cell drops wood too");
@@ -19623,15 +19616,13 @@ mod tests {
         assert!(acorns > 0, "the canopy marker rolls acorns");
         // The jungle never does (`TreeTypeDropsAcorns`, `WorldGen.cs:63112`).
         let mut jungle_acorns = 0;
-        for seed in 0..24u64 {
-            let mut rng = tr_core::UnifiedRandom::new(0);
-            let mut gen_stream = tr_core::tile_light::FastRandom::new(seed);
+        for seed in 0..24i32 {
+            let mut rng = tr_core::UnifiedRandom::new(seed);
             let drops = trunk_tree_drops(
                 tr_core::tree::TreeType::Jungle,
                 22,
                 198,
                 0,
-                &mut gen_stream,
                 &mut rng,
             );
             if drops.iter().any(|(id, _)| *id == 27) {
@@ -19642,7 +19633,7 @@ mod tests {
     }
 
     /// S1-P-i30: the gem-tree drop order (`SetGemTreeDrops`,
-    /// `WorldGen.cs:66094-66108` + the case bodies `:65699-65746`): the
+    /// `WorldGen.cs:66730-66744` + the case bodies `:66335-66383`): the
     /// `Next(10)` gem-or-stone roll, the canopy marker's `Next(2)` gemcorn
     /// roll, then the stone's `Next(1, 3)` stack — all `Main.rand`, in that
     /// order. A non-marker stone cell spends exactly TWO draws (the gem roll
@@ -19687,7 +19678,7 @@ mod tests {
     }
 
     /// S1-P-i30: the mushroom-tree drop (`case 71/72`,
-    /// `WorldGen.cs:65642-65652`): `Next(40) == 0` → the seeds 194, else
+    /// `WorldGen.cs:66278-66288`): `Next(40) == 0` → the seeds 194, else
     /// `Next(2) == 0` → the mushroom 183, else nothing. The second roll runs
     /// only when the first misses (the `else if`).
     #[test]
@@ -21805,7 +21796,7 @@ mod tests {
         assert_eq!(registry::tile_drop(225, 0), None);
     }
 
-    /// C3-O2: `case 225`'s draw order (`WorldGen.cs:65469-65492`). The 1/3
+    /// C3-O2: `case 225`'s draw order (`WorldGen.cs:66101-66125`). The 1/3
     /// honey arm is exactly ONE `Next(3)`; the item arm always drops the Hive
     /// 1124, draws `Next(2)`, then the optional `Next(3)` count roll and the
     /// per-bee `Next(210,212)` + two velocity throws (plus NewNPC's goodWorld
@@ -21912,7 +21903,7 @@ mod tests {
     }
 
     // W4-c29 doc-sweep lane 40: the exposed-gems 178 per-cell break-drop slice
-    // (`KillTile_GetItemDrops`, `WorldGen.cs:65493-65518`) — the gem of the
+    // (`KillTile_GetItemDrops`, `WorldGen.cs:66126-66151`) — the gem of the
     // style column (`frameX / 18`), read from the hit cell's `frame_x`.
     #[test]
     fn test_w4_c29_break_drop_events_exposed_gems_drop_the_style_gem() {
@@ -21982,7 +21973,7 @@ mod tests {
     }
 
     /// W4-g42 tail D3: the dye plants 227 drop by `frameX/34` style
-    /// (`KillTile_GetItemDrops` `case 227`, `WorldGen.cs:65048-65055`):
+    /// (`KillTile_GetItemDrops` `case 227`, `WorldGen.cs:65679-65686`):
     /// `1107 + num`, styles 8-11 → the Strange Plants `3385 + num - 8`. The
     /// teal mushroom (style 0 → 1107) grows in the glowing-mushroom biome; the
     /// old `by_tile` fallback dropped 1107 for EVERY style.
@@ -27148,7 +27139,7 @@ mod tests {
 
     // ---- W4-f41 closeout: the Pigronata loot rolls --------------------------
 
-    /// `CheckChand`'s `type == 454` arm (`WorldGen.cs:52880-52963`): the
+    /// `CheckChand`'s `type == 454` arm (`WorldGen.cs:53419-53501`): the
     /// `Next(9)` outcome table — 0/1 nothing, 2/3/4 silver rain, 5/6 silver
     /// rain + Flask of Party, 7 silver rain + one gold, 8 the jackpot (100
     /// silver + 30-90 Party Bullets + flask + gold). Mirrored-oracle: a twin
@@ -27361,14 +27352,13 @@ mod tests {
         ctx: &DropCtx,
         style: i32,
         y: i32,
-        gen_seed: u64,
+        _gen_seed: u64,
         seed: u64,
         liquid: u8,
         wall: u16,
     ) -> (Vec<(u16, i32)>, bool) {
         let mut main = tr_core::UnifiedRandom::new(seed as i32);
-        let mut gen_stream = tr_core::tile_light::FastRandom::new(gen_seed);
-        spawn_things_from_pot(ctx, style, 10, y, 10, y, liquid, wall, &mut gen_stream, &mut main)
+        spawn_things_from_pot(ctx, style, 10, y, 10, y, liquid, wall, &mut main)
     }
 
     /// A `DropCtx` with the vanilla depth bands and no special flags.
@@ -27395,16 +27385,24 @@ mod tests {
     }
 
     /// The first `Main.rand` seed whose replay of the portal roll
-    /// (`Next(range)`), the potion arm's `Next(45)` and `Next(7)` lands
-    /// `num11` on `want` — the C# draw order with `expertMode`'s shift.
+    /// (`Next(range)`), the dungeon-key `Next(35)`, the potion arm's two
+    /// `Next(45)` draws and the `Next(7)` lands `num11` on `want` — the C#
+    /// draw order with `expertMode`'s shift.
     fn main_seed_for_num11(want: i32, range: i32, expert: bool) -> u64 {
         for seed in 0u64..1_000_000 {
             let mut main = tr_core::UnifiedRandom::new(seed as i32);
             if main.next_range(0, range) == 0 {
                 continue; // the Coin Portal
             }
+            let _ = main.next_range(0, 35); // the dungeon key roll
             if main.next_range(0, 45) == 0 {
-                continue; // the potion arm's main roll
+                continue; // the potion arm's genRand roll
+            }
+            if expert && main.next_range(0, 45) == 0 {
+                continue; // the potion arm's Main.rand roll under expert
+            }
+            if !expert {
+                let _ = main.next_range(0, 45);
             }
             let mut num11 = main.next_range(0, 7);
             if expert {
@@ -27540,9 +27538,7 @@ mod tests {
         );
         w.seeds |= tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY;
         let mut probe = UnifiedRandom::new(77);
-        let seed = probe.next() as u64;
-        let mut gen_fast = tr_core::tile_light::FastRandom::new(seed);
-        let bonus = gen_fast.next_range(2, 5) as u32;
+        let bonus = probe.next_range(2, 5) as u32;
         let mut rng = UnifiedRandom::new(77);
         assert_eq!(
             dd2_shake_tile_drops(&w, 10, 10, 0, false, &mut rng),
@@ -27596,9 +27592,11 @@ mod tests {
     /// (`WorldGen.cs:57718-57727`) and getGoodWorld bomb (`:57752-57756`).
     #[test]
     fn c2715_pot_beenade_and_good_world_bomb() {
+        // `genRand` is `Main.rand` (`WorldGen.cs:4349`): the Beenade gate is the
+        // FIRST draw off the one stream.
         let mut been_seed = None;
         for s in 1u64..10_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(s);
+            let mut g = UnifiedRandom::new(s as i32);
             if g.next_range(0, 50) == 0 {
                 been_seed = Some(s);
                 break;
@@ -27608,7 +27606,7 @@ mod tests {
         let mut ctx = pot_ctx();
         ctx.tenth_anniversary = true;
         ctx.not_the_bees = true;
-        let (loot, _portal) = run_pot(&ctx, 0, 300, been_seed, 77, 0, 0);
+        let (loot, _portal) = run_pot(&ctx, 0, 300, 0, been_seed, 0, 0);
         assert_eq!(
             loot.first().map(|d| d.0),
             Some(1130),
@@ -27616,29 +27614,22 @@ mod tests {
         );
         assert!((12..=20).contains(&loot[0].1));
         let classic = pot_ctx();
-        let (classic_loot, _) = run_pot(&classic, 0, 300, been_seed, 77, 0, 0);
+        let (classic_loot, _) = run_pot(&classic, 0, 300, 0, been_seed, 0, 0);
         assert_ne!(classic_loot.first().map(|d| d.0), Some(1130));
 
-        // getGoodWorld bomb: genRand.Next(6) == 0 after the key miss.
-        let mut bomb_seed = None;
-        for s in 1u64..10_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(s);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 6) == 0 {
-                bomb_seed = Some(s);
-                break;
-            }
-        }
-        let bomb_seed = bomb_seed.expect("a Next(35)!=0 Next(6)==0 seed exists");
-        let main_seed = (1i32..100_000)
+        // getGoodWorld bomb: portal miss, key miss, then Next(6) == 0.
+        let bomb_seed = (1u64..100_000)
             .find(|&s| {
-                let mut m = UnifiedRandom::new(s);
+                let mut m = UnifiedRandom::new(s as i32);
                 tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0
+                    && m.next_range(0, 35) != 0
+                    && m.next_range(0, 6) == 0
             })
-            .expect("a non-portal Main.rand seed exists");
+            .expect("a portal/key-miss Next(6)==0 seed exists");
         let mut good = pot_ctx();
         good.get_good = true;
         good.max_tiles_x = 100;
-        let (loot, portal) = run_pot(&good, 0, 300, bomb_seed, main_seed as u64, 0, 0);
+        let (loot, portal) = run_pot(&good, 0, 300, 0, bomb_seed, 0, 0);
         assert!(!portal);
         assert!(loot.is_empty(), "the bomb arm returns before the loot table");
         let pending: Vec<_> = good.pending_pot_projectiles.borrow().iter().copied().collect();
@@ -27656,35 +27647,32 @@ mod tests {
     /// (`WorldGen.cs:57757-57820`) and centre rope (`:57821-57826`).
     #[test]
     fn c2715_pot_remix_slime_and_rope() {
-        // Gen seed: key miss, then remix Next(5) == 0.
-        let mut remix_seed = None;
-        for s in 1u64..10_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(s);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 5) == 0 {
-                remix_seed = Some(s);
-                break;
-            }
-        }
-        let remix_seed = remix_seed.expect("a key-miss Next(5)==0 seed exists");
-        // Main seed: portal miss, Next(2)==0 -> item 75.
-        let item_seed = (1i32..100_000)
+        // One UnifiedRandom stream (`genRand` == `Main.rand`): portal miss,
+        // key miss (35), remix gate (5) == 0, then Next(2) == 0 -> item 75.
+        let item_seed = (1u64..1_000_000)
             .find(|&s| {
-                let mut m = UnifiedRandom::new(s);
-                tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0 && m.next_range(0, 2) == 0
+                let mut m = UnifiedRandom::new(s as i32);
+                tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0
+                    && m.next_range(0, 35) != 0
+                    && m.next_range(0, 5) == 0
+                    && m.next_range(0, 2) == 0
             })
             .expect("main seed for the item 75 arm");
         let mut ctx = pot_ctx();
         ctx.remix_world = true;
         ctx.max_tiles_x = 100;
-        let (loot, portal) = run_pot(&ctx, 0, 300, remix_seed, item_seed as u64, 0, 0);
+        let (loot, portal) = run_pot(&ctx, 0, 300, 0, item_seed, 0, 0);
         assert!(!portal);
         assert_eq!(loot, vec![(75, 1)]);
 
-        // Deep band slime: portal miss, Next(2)!=0, Next(9)==0 -> Purple (-7).
-        let slime_seed = (1i32..100_000)
+        // Deep band slime: portal miss, key miss, Next(5)==0, Next(2)!=0,
+        // Next(9)==0 -> Purple (-7).
+        let slime_seed = (1u64..1_000_000)
             .find(|&s| {
-                let mut m = UnifiedRandom::new(s);
+                let mut m = UnifiedRandom::new(s as i32);
                 tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0
+                    && m.next_range(0, 35) != 0
+                    && m.next_range(0, 5) == 0
                     && m.next_range(0, 2) != 0
                     && m.next_range(0, 9) == 0
             })
@@ -27692,7 +27680,7 @@ mod tests {
         let mut ctx2 = pot_ctx();
         ctx2.remix_world = true;
         ctx2.max_tiles_x = 100;
-        let (loot, portal) = run_pot(&ctx2, 0, 500, remix_seed, slime_seed as u64, 0, 0);
+        let (loot, portal) = run_pot(&ctx2, 0, 500, 0, slime_seed, 0, 0);
         assert!(loot.is_empty());
         assert!(!portal);
         let npcs: Vec<_> = ctx2.pending_pot_npcs.borrow().iter().copied().collect();
@@ -27700,35 +27688,30 @@ mod tests {
         assert_eq!(npcs[0].variant, crate::npc::SlimeVariant::Purple);
         assert_eq!((npcs[0].bottom_x, npcs[0].bottom_y), (176.0, 8032.0));
 
-        // Centre rope: gen Next(35)!=0 and Next(5)!=0; x=10 in the band of a
-        // 20-wide world, y=900 > maxTilesY - 220 (780).
-        let mut rope_seed = None;
-        for s in 1u64..10_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(s);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 5) != 0 {
-                rope_seed = Some(s);
-                break;
-            }
-        }
-        let rope_seed = rope_seed.expect("a non-remix-branch seed exists");
-        let rope_main = (1i32..100_000)
+        // Centre rope: portal miss, key miss, remix gate Next(5) != 0; x=10 in
+        // the band of a 20-wide world, y=900 > maxTilesY - 220 (780).
+        let rope_seed = (1u64..1_000_000)
             .find(|&s| {
-                let mut m = UnifiedRandom::new(s);
+                let mut m = UnifiedRandom::new(s as i32);
                 tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0
+                    && m.next_range(0, 35) != 0
+                    && m.next_range(0, 5) != 0
             })
             .expect("main seed for the rope arm");
         let mut ctx3 = pot_ctx();
         ctx3.remix_world = true;
         ctx3.max_tiles_x = 20;
-        let (loot, portal) = run_pot(&ctx3, 0, 900, rope_seed, rope_main as u64, 0, 0);
+        let (loot, portal) = run_pot(&ctx3, 0, 900, 0, rope_seed, 0, 0);
         assert!(!portal);
-        let mut replay = UnifiedRandom::new(rope_main);
+        let mut replay = UnifiedRandom::new(rope_seed as i32);
         let _ = tr_core::loot::roll_luck(&mut replay, 0.0, 500);
+        let _ = replay.next_range(0, 35);
+        let _ = replay.next_range(0, 5);
         let stack = replay.next_range(20, 41);
         assert_eq!(loot, vec![(965, stack)]);
     }
 
-    // DW-3.2: the herb harvest matrix (`KillTile_GetItemDrops` :65674-65698).
+    // DW-3.2: the herb harvest matrix (`KillTile_GetItemDrops` :66310-66334).
     #[test]
     fn test_DW_3_2_herb_drop_matrix() {
         let day = herb_ctx(true, 0, false, false, 0.0, 0.0);
@@ -27759,7 +27742,7 @@ mod tests {
         assert_eq!(drops[1].0, 2357);
     }
 
-    // DW-3.2: `IsAlchemyPlantHarvestable` per style (`WorldGen.cs:66143-66174`).
+    // DW-3.2: `IsAlchemyPlantHarvestable` per style (`WorldGen.cs:66779-66811`).
     #[test]
     fn test_DW_3_2_is_alchemy_plant_harvestable_matrix() {
         let day = herb_ctx(true, 0, false, false, 0.0, 0.0);
@@ -27828,7 +27811,7 @@ mod tests {
     }
 
     /// W4-e20 research-71 §6 census — the track break drop
-    /// (`WorldGen.cs:64582-64584` → `Minecart.GetTrackItem`
+    /// (`WorldGen.cs:65213-65215` → `Minecart.GetTrackItem`
     /// `Minecart.cs:1508-1517`): a pressure piece (front 21) drops 2492, a
     /// booster (front 30) drops 2739, a plain rail (front 1) drops 2340 —
     /// NOT the `by_tile` fallback's blanket 2340.
@@ -28889,10 +28872,10 @@ mod tests {
             let i = w.index(30, 260 - dy);
             w.tiles[i].flags &= !FLAG_ACTIVE;
         }
-        // A wall inside the radius-2 square with its canonical (0, 0) frame:
-        // `reframe_area` would rewrite it to the mask lookup, the C#
-        // `SquareTileFrame` never touches walls.
-        let i = w.index(28, 258);
+        // A wall inside the 3×3 square (`SquareTileFrame`, radius 1) with its
+        // canonical (0, 0) frame: `reframe_area` would rewrite it to the mask
+        // lookup, the C# `SquareTileFrame` never touches walls.
+        let i = w.index(29, 259);
         w.tiles[i].wall = 1;
         assert_eq!((w.tiles[i].wall_col(), w.tiles[i].wall_row()), (0, 0));
         let mut app = flow_app(None, vec![], vec![]);
@@ -28900,7 +28883,7 @@ mod tests {
         try_replanting_tree(&mut app, 30, 260);
         let base = app.world.tile(30, 260).unwrap();
         assert!(base.active() && base.kind == 20, "the sapling replanted");
-        let wall = *app.world.tile(28, 258).unwrap();
+        let wall = *app.world.tile(29, 259).unwrap();
         assert_eq!(wall.wall, 1, "the wall itself survives");
         assert_eq!(
             (wall.wall_col(), wall.wall_row()),
@@ -29457,7 +29440,7 @@ mod tests {
     }
 
     // Beyond the DW list: the dontStarve fruit arm — `GetFruitForPot`
-    // (:57018-57087) behind its `flag3` gate, the pair on the genRand stream.
+    // (:57574-57643) behind its `flag3` gate, the pair on the genRand stream.
     #[test]
     fn fruit_branch_dont_starve_picks_the_style_pair() {
         let mut ctx = pot_ctx();
@@ -34751,14 +34734,6 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     app.world.dd2_betsy_spawned = false;
     app.world.dd2_latches = tr_core::dd2::DownedLatches::default();
     app.world.dd2_spawn_hold = tr_core::dd2::SPAWN_HOLD_START;
-    // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
-    // latches `OngoingDifficulty` for the whole run (every later wave/kill
-    // read uses the latch).
-    app.world.dd2_difficulty = tr_core::dd2::find_tier(
-        app.world.hard_mode,
-        app.world.downed_mech_boss_any(),
-        app.world.downed_golem,
-    );
     crate::world_sim::npcs::wipe_dd2_entities(app, true);
     // `DD2Event.cs:278-283` — `WorldGen.BroadcastText("DungeonDefenders2.
     // InvasionStart", INFO_START_INVASION_COLOR)` + the progress dial seed;

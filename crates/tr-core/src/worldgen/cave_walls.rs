@@ -58,6 +58,8 @@ fn solid_cave_walls(world: &World, x: i32, y: i32) -> bool {
     match t.kind {
         162 | 232 => false,
         226 => true,
+        190 if !world.tile_solid_190 => false,
+        192 if !world.tile_solid_192 => false,
         _ => TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind),
     }
 }

@@ -40,15 +40,13 @@ pub fn database() -> &'static ItemDropDatabase {
 /// `ItemDropDatabase.cs:41-53`). The C# keeps the rows on the bestiary entry;
 /// the port derives them on demand from the same database the executor runs.
 ///
-/// Documented deviation (c0706): the C# `DropRateInfo` also carries
-/// `List<IItemDropRuleCondition> conditions` (`DropRateInfo.cs:5-28`), filled
-/// by each rule's `ReportDroprates` (e.g. `ItemDropWithConditionRule.cs:20-28`,
-/// `LeadingConditionRule.cs:22-26`) and rendered into the bestiary line notes.
-/// The port's `DropRateInfo` (`tr-core/src/loot.rs:322-328`) carries only the
-/// item/stack/rate fields, and `report_droprates` passes no condition objects
-/// (the empty-notes seam in `ui/bestiary.rs`, `bestiary_notes(&[])`). Full
-/// parity needs the condition field on `DropRateInfo` plus every rule's
-/// `report_droprates` in `tr-core/src/loot.rs` (outside this job's files).
+/// `DropRateInfo` carries the same `conditions` list as C#
+/// (`DropRateInfo.cs:5-28`): the `ReportDroprates` overrides
+/// (`DropBasedOn*`, `ItemDropWithConditionRule`, `LeadingConditionRule`,
+/// `MechBossSpawnersDropRule`) append their condition tags to the feed and
+/// every row copies it (`tr-core/src/loot.rs`). The `CanShowItemDropInUI`
+/// row filter and `GetConditionDescription` notes in the bestiary UI are the
+/// remaining consumer (not wired yet).
 pub fn drop_rows(net_id: i32) -> Vec<tr_core::loot::DropRateInfo> {
     database().report_droprates(net_id)
 }

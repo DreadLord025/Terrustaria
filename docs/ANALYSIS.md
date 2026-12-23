@@ -5572,8 +5572,11 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   the root is `menu/pages.rs` (`Act::Nav(Page::HostPassword)`), which this
   task's ownership excluded; wiring the row to set `App.menu_server` and
   open the character select is the remaining half.
-* **World metadata stand-ins.** Favourites are a `<world>.trfav` marker file
-  (`Main.LocalFavoriteData` has no port); the "Created:" panel reads the file's
+* **World metadata stand-ins.** Favourites use the vanilla central
+  `SavePath/favorites.json` (`Main.cs:368`, `IO/FavoritesFile.cs:27-36`,
+  `{Type: {GetFileName(): bool}}`, UTF-8 with BOM); a legacy per-file
+  `.trfav` marker is only a read fallback and is cleared on erase; the
+  "Created:" panel reads the file's
   **creation** stamp (`File::created`, falling back to `modified`), not its
   mtime (K5-8); creation is rendered in UTC (the shared `civil_from_days`
   stand-in documented in `season.rs`; vanilla's `DateTime` is local);
@@ -5587,11 +5590,15 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   and report `UI.WorldSizeUnknown` for everything else, including an invalid
   world's 1x1 (`WorldFileData.cs:329-348`, K5-14);
   `erase_world` deletes the orphan `.map` (vanilla leaves it,
-  plan-ordered) and the port's per-file `.trfav` favourite marker (the C#
-  keeps favourites in the central `LocalFavoriteData`, so this is a
-  deliberate stand-in deviation — a same-name replacement must not inherit
-  the star, K5-13); erases delete outright — no recycle bin
+  plan-ordered) and drops the file's `favorites.json` entry including any
+  legacy per-file `.trfav` favourite marker — a same-name replacement must not
+  inherit the star, K5-13); erases delete outright — no recycle bin
   (`FileUtilities.Delete`).
+* **Character favourite re-list is eager.** `CardAction::ToggleFavorite`
+  re-sorts `App.players` inside the click handler, whereas C# only calls
+  `UIList.UpdateOrder` (a no-op on the unchanged `_orderInList`) and re-lists
+  on the next `UICharacterSelect.Draw` via `UpdateFavoritesCache` ->
+  `UpdatePlayersList` (`UICharacterSelect.cs:146-157,166-170,175-217`).
 * **No cloud favourite buttons, `Rename` at card Left 52** вЂ”
   `SocialAPI.Cloud == null` in the port, exactly the branch the original
   takes without a cloud account.
@@ -9376,6 +9383,27 @@ classes (S1-E-14, 2026-11-17)" below).
 The unknown item ids (the ~20 warn-only OneFromOptions sets) emit and
 resolve - the executor drops only registry-known items, so they surface
 as the registry scale-up work.
+
+### Deliberate deviation F8 - the chain builders return the parent, not C# `ruleToChain`
+
+C# `Chains.OnFailedRoll`/`OnSuccess`/`OnFailedConditions`
+(`Chains.cs:93-109`) append the attempt to `rule.ChainedRules` and
+`return ruleToChain`, so the fluent form `rule.OnSuccess(a).OnFailedRoll(b)`
+attaches `b` to `a`: the serial chain `root -> a -> b`. The port's
+`ChainSugar` trait (`loot.rs:1544-1592`) and free `chain_on_*` builders
+(`loot.rs:1606-1663`) mutate the receiver and return the PARENT root:
+Rust hands the whole rule tree to `register_to_npc` in one box, so returning
+the tail would drop the root and its chain. The C# serial chain is therefore
+written RIGHT-nested: `chain_on_success(root, chain_on_failed_roll(a, b))`
+(test `right_nested_chains_are_serial_like_the_fluent_csharp`, `loot.rs:3442-3473`,
+locks the `root -> a -> b` firing order). A LEFT-nested
+`chain_on_*(chain_on_*(root, a), b)` attaches both as siblings on `root`
+(the AUDIT 3 c3095 / F074 flattening bug) and must not be used; the fluent
+trait form is only safe as one call per value (the current call sites are
+single calls / right-nested free builders; production `loot_db_gen.rs` uses
+no fluent trait calls). Accepted deviation (AUDIT 4 c28550/c28552/c28553):
+the API is kept as-is because the alternative (returning `ruleToChain`)
+requires a chain-cursor wrapper that owns the root, an architectural change.
 
 ## Loot rule classes (S1-E-14, 2026-11-17)
 
@@ -19765,6 +19793,14 @@ The envelope and the ported bodies are 1:1; the deviations:
 - **`SkyEntity` grew `net_seed`/`net_sent`** so the host can relay the exact
   spawn; the `SkyKind` в†’ `SkyEntityType` mapping is the port's declaration
   order until the C#'s `SkyEntityType.cs` values are pinned.
+- **Oversize module bodies are dropped instead of throwing.** C# builds a
+  `NetPacket` with the default `maxSize = 65530` (`NetModule.cs:9-13`) and
+  `ShrinkToFit` throws `IndexOutOfRangeException` past `Length`
+  (`NetPacket.cs:41-48`) inside `NetManager.SendData` (`NetManager.cs:182`),
+  so no packet is sent. The port's `module_body` (`app/netmodules.rs`) drops a
+  body over `MAX_PACKET - 5` (65530) to an empty body, and the
+  `C2s`/`S2c::encode` `NetModule` arms emit no envelope frame for it (nothing
+  reaches the socket).
 - **The NetText module's keyed/format `NetworkText` modes are not resolved**:
   a non-zero mode byte keeps the raw text (the substitution list is skipped).
 - **The unmapped module ids ride reserved** (0 Liquid, 4 Bestiary, 5/7
@@ -30244,7 +30280,12 @@ Deviations:
   stand-ins for one C# stream (the S1-A-11/S1-L-6c residual).
 - **The quickCraft / remote-craft half is out** вЂ” the C#'s request queue
   (`CraftingRequests.CraftViaRequest`, `:142-174`) is the multiplayer path and
-  the port's MP has no crafting requests.
+  the port's MP has no crafting requests. The client's module-12 response arm
+  (`App::client_module`, `CRAFTING_REQUESTS` — `CraftingRequests.cs:69-72`
+  `HandleResponse`) validates the `bool` and drops it: with no `_pendingCrafts`
+  queue (and no `CraftViaRequest` send path) there is nothing to dequeue, grant
+  or refund. This is an explicit accepted deviation, consistent with the
+  unreachable host request path (`host_crafting_request`).
 
 The recipe table grew with it: the generator's tail branch broke out of the
 expansion loop **before** copying the text that precedes
@@ -95298,9 +95339,15 @@ approximations still standing:
   `drawPlayer.bodyRotation` (`PlayerDrawLayers.cs:676/959/198`). Sleeping
   `fullRotation` rotates the whole assembled set afterwards
   (`apply_player_rotation`), so only in-world body tilt is missing.
-- **Wing sub-effects.** Main bands, frames, rows and style offsets are ported,
-  but the decorative passes are approximated: 22 `ItemFlame` trail, 28
-  `Extra[38]` overlay, 40 `k = 8..14` sub-bands, 45 rainbow trail + 4 rotated
+- **Wing sub-effects.** Main bands, frames, rows and style offsets are ported.
+  22 `ItemFlame[1866]` trail and 40 `k = num7..num8` comet sub-bands are ported
+  (p00786): style 22 emits the 7 trail sprites (shadow 0, not grappling) with
+  the `itemFlamePos` jitter at zero (C# `PrepareDrawForFrame` Main.rand RNG
+  omitted), style 40 emits 6 grounded / 8 airborne cropped comet bands, and 44
+  emits the `Extra[171]` `PlayerRainbowWings` overlay as a second sprite after
+  the base band (the `HallowBoss` misc-shader hue pass is not available, so the
+  overlay draws the raw `Extra_171` sheet with `White * stealth` + cWings dye).
+  Still approximated: 45 rainbow trail + 4 rotated
   copies, 50 second `GetImmuneAlphaPure` pass, 31/36 orbit rings, 38
   `shadowPos` trail, 43 RNG-jittered copy (drawn twice at one anchor), 51
   `GetLunaGlowColor` (needs `miscCounter`, port uses a fixed 0.9 remap), 38
@@ -95661,3 +95708,24 @@ passes 0). Three C# arms are deliberately NOT modelled:
   first merge (the port's single `EMPTY_SLOT` cannot distinguish a fresh
   `new Item()` — maxStack 0 — from a `SetDefaults(0)` air slot — maxStack
   9999). Recorded here per the audit fix plan; visible behaviour matches.
+
+## Audit 4 net-death/peer-copy conventions (c2801, c2802, c2803, c2797, c2798)
+
+- **117/118 on the host's copy of a peer (c2801 / c2802 / c2803).** C#
+  `MessageBuffer.cs:3969-3988` (117, `Hurt` `:3982`) and `:3990-4007` (118,
+  `KillMe` `:4001`) run the full `Player.Hurt` / `Player.KillMe` on the
+  server's `Main.player[remote]` copy (defense, dodge, i-frames, drops,
+  `GetRespawnTime`, death counters, PvP coin skip). The port keeps the hp
+  part only for `remote_players` snapshots: 117 subtracts the wire damage
+  clamped at 0 (`app/netglue.rs::apply_player_hurt`), 118 sets `hp = 0` and
+  `dead = true` (`apply_player_death`). The peer snapshot carries no synced
+  defense/dodge/i-frame state (`net.rs::PlayerNet`), so the authoritative
+  values ride the owning client's `13`/`16` sync; the death text line on
+  this path is now generated and broadcast (`death::death_text_for_peer`,
+  `NetModule{TEXT}` author 255, color `(225,25,25)`).
+- **156 `RespawnLeashedEntity` (c2797 / c2798).** `TELeashedEntityAnchorWithItem.InsertItem`
+  (`TELeashedEntityAnchorWithItem.cs:32-36`) stores `itemType` then calls
+  `RespawnLeashedEntity`; the LeashedEntity lifecycle (despawn/create
+  kite/critter, `LeashedEntity.AddNewEntity`) is the unported M7-TE-2
+  subsystem (see the g51 table above and research/359), so the handler
+  stores `TeData::Anchor` only.

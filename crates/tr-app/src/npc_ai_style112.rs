@@ -1,14 +1,14 @@
 //! The aiStyle-112 family — the Fairy Critters
-//! (`NPC.AI_112_FairyCritter`, `NPC.cs:48088-48650`, dispatched at
-//! `:41068-41071`). W4-d33, research/25 row 112, CODE-ONLY MODE (no
+//! (`NPC.AI_112_FairyCritter`, `NPC.cs:48668-49234`, dispatched at
+//! `:41533-41536`). W4-d33, research/25 row 112, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has THREE vanilla members: the FairyCritterPink 583 /
-//! Green 584 / Blue 585 (`ID/NPCID.cs:11843-11847`; the shared
-//! `SetDefaults` row `NPC.cs:16583-16607`). The census of
-//! `this.aiStyle = 112;` returns exactly that one row (`:16587`) — no
+//! Green 584 / Blue 585 (`ID/NPCID.cs:12237-12241`; the shared
+//! `SetDefaults` row `NPC.cs:16623-16647`). The census of
+//! `this.aiStyle = 112;` returns exactly that one row (`:16627`) — no
 //! projectile-space user. WIRED by W4-d33 (the 583-585 kinds + the
 //! axis' 112 arm): `Npc::ai_112_fairy` feeds the session player + the
 //! sim-stamped `fairy_neighbors` pool + the `time_for_visuals` parity
@@ -20,12 +20,12 @@
 //! The treasure-hunting critter: a state machine on `ai[2]` —
 //! 0 the spawn hop, 1 the fly-to-player, 2 the follow, 3 the treasure
 //! circle, 4 the fly-to-treasure, 5 the sparkle-despawn, 6 the idle
-//! hover, 7 the leave. The 18000-tick timeout (`:48092-48109`,
+//! hover, 7 the leave. The 18000-tick timeout (`:48672-48689`,
 //! non-client, `ai[2] > 1`) flips to 7 facing AWAY from the player
 //! (the `playerCX < centerX → direction 1` write is verbatim — it
 //! faces away, not toward).
 //!
-//! State 0 (`:48112-48152`): lavaImmune/noTileCollide false; the
+//! State 0 (`:48692-48732`): lavaImmune/noTileCollide false; the
 //! ai[0]/ai[1] centre latch; the `localAI[0] == 0` launch —
 //! `(Lerp(2,4,NextFloat) * (Next(2)*2-1), Lerp(1,2,NextFloat) *
 //! (Next(2)*2-1)) * 0.7` (X first: NextFloat, Next(2), NextFloat,
@@ -33,14 +33,14 @@
 //! TargetClosest; the alive player within 250 px flips to 1 facing
 //! away, the vx sign-flip to `direction*2`, ai[3]=0.
 //!
-//! State 1 (`:48153-48236`): the collideX facing flip + vx re-arm, the
+//! State 1 (`:48733-48816`): the collideX facing flip + vx re-arm, the
 //! collideY `oldVelocity.Y > 0 ? 1 : -1` snap; the 4.5 cruise (the
 //! Sign-mismatch OR under-speed gate, the 0.04 accel, the against-sign
 //! 0.4/0.2 double-accel, the over-speed clamp); the 21-column × 8-row
 //! ground scan (the direction<0 col -= 20 shift, the <row+5 near
 //! flag), the 0.05 fall / -0.2 lift / -0.3 near-lift, caps 3/-5.
 //!
-//! State 2 (`:48237-48322`): noTileCollide true; the dead player
+//! State 2 (`:48817-48902`): noTileCollide true; the dead player
 //! drops to 1; the non-client `CenteredRectangle(target.Center,
 //! (w+60, h/2))` hitbox intersect runs the treasure search — found →
 //! state 3 at the coords, else state 6; the closest-point chase
@@ -49,17 +49,17 @@
 //! 2/-4); the InWorld-gated SolidTile stuck counter (+2 to 400 / -1
 //! to 0).
 //!
-//! State 3 (`:48323-48369`): the ai[3]==15 chime (`PlaySound(27)`),
+//! State 3 (`:48903-48950`): the ai[3]==15 chime (`PlaySound(27)`),
 //! the ≤15 ×0.9 damp, then the treasure circle — the phase 0 / +π/8
 //! (≤65) / -π/8 (≤130) / 0, the height 22/14/18/22, the
 //! `GetFairyCircleOffset(t+1/65) - GetFairyCircleOffset(t)` velocity;
 //! ai[3] ≥ 210 → state 4 + TargetClosest.
 //!
-//! State 6 (`:48370-48412`): the >100-px drop to 2; the
+//! State 6 (`:48951-48993`): the >100-px drop to 2; the
 //! !SolidCollision noTileCollide=false + collide flips; the >20-px
 //! ±0.04 pull + |vy|>2 damp; the non-client treasure search → 3.
 //!
-//! State 4 (`:48413-48532`): the dead-player drop to 1; the 5×5
+//! State 4 (`:48994-49115`): the dead-player drop to 1; the 5×5
 //! treasure-rect intersect → 5; the >300-px leash (the <400
 //! !SolidCollision collide window, the DirectionFrom ×-0.1 push past
 //! 360 with the `Next(30)==0` chime, the <330 closest-point ×0.1 pull,
@@ -68,8 +68,8 @@
 //! ±1); the UNGATED SolidTile stuck counter (the C# catch returns
 //! false out-of-bounds — the port's bounds check).
 //!
-//! State 5 (`:48533-48588`): localAI[1]=0; the dead `flag2` ore-tile
-//! validity read (`:48537-48542` — computed, never read, documented);
+//! State 5 (`:49116-49172`): localAI[1]=0; the dead `flag2` ore-tile
+//! validity read (`:49121-49125` — computed, never read, documented);
 //! the ai[3]==15 chime + ≤15 damp; the cos-modulated circle (the
 //! `(int)(t/50)` step, `cos(step)*2π/16` phase, `cos(step*2)*10+8`
 //! height, the 0.02 offset step); ai[3] > 200 non-client →
@@ -78,10 +78,10 @@
 //! `SendData(112)` relays on [`Style112Outcome::net_sends`] for the
 //! session net drain (`NPC.cs:49164-49169`).
 //!
-//! State 7 (`:48589-48596`): the 0.05×direction X accel clamped ±10,
+//! State 7 (`:49173-49181`): the 0.05×direction X accel clamped ±10,
 //! the -0.025 Y drift clamped ±5, EncourageDespawn(10).
 //!
-//! The tail (`:48598-48649`): `dontTakeDamage =
+//! The tail (`:49182-49234`): `dontTakeDamage =
 //! dontTakeDamageFromHostiles = ai[2] > 1`; the same-style Manhattan
 //! `width*1.5` separation (±0.05 Y only); the !flag velocity facing
 //! (`spriteDirection = -direction`); the `(int)timeForVisualEffects %
@@ -94,7 +94,7 @@
 //! +300/+200 inflated hitbox, `HandleSpecialEvent(22)` — the outcome
 //! seam).
 //!
-//! [`fairy_effects`] (`NPC.cs:48652-48683`): the 40-dust type-278
+//! [`fairy_effects`] (`NPC.cs:49236-49267`): the 40-dust type-278
 //! burst — each `Color.Lerp` on ONE NextFloat, velocity ×1.5 then the
 //! i≥30 ×3.5 / i≥20 ×2 bands, `fadeIn = Next(0,17)*0.1`, noGravity;
 //! the `SoundID.Item4` chime.
@@ -110,9 +110,9 @@
 //!
 //! ## FindFrame cases 583-585
 //!
-//! `NPC.cs:69835-69848`: `rotation = vx * 0.1`; `++frameCounter >= 4`
+//! `NPC.cs:70750-70763`: `rotation = vx * 0.1`; `++frameCounter >= 4`
 //! advances the row, wrapping at `Main.npcFrameCount[583..585] = 4`
-//! (`Main.cs:67142`, the 580-589 row). [`fairy_find_frame`] ports the
+//! (`Main.cs:2107`, the 580-589 row). [`fairy_find_frame`] ports the
 //! counter pair (the style73 convention).
 #![allow(dead_code)] // WIRED by W4-d33 (axis 112 → style112_step, the cs_id feed); the defaults row + witnesses stay as the audit cross-check
 
@@ -128,7 +128,7 @@ use tr_core::tiledata::{
 use tr_core::{UnifiedRandom, World};
 
 /// The shared type-583/584/585 `SetDefaults` row
-/// (`NPC.cs:16583-16607`), verbatim — only `catchItem` differs.
+/// (`NPC.cs:16623-16647`), verbatim — only `catchItem` differs.
 pub struct FairyCritterDefaults {
     pub width: i32,
     pub height: i32,
@@ -146,7 +146,7 @@ pub struct FairyCritterDefaults {
     pub rarity: i32,
 }
 
-/// `NPC.cs:16583-16607` — `else if (this.type == 583 || 584 || 585)`.
+/// `NPC.cs:16623-16647` — `else if (this.type == 583 || 584 || 585)`.
 pub const FAIRY_CRITTER: FairyCritterDefaults = FairyCritterDefaults {
     width: 18,
     height: 20,
@@ -161,11 +161,11 @@ pub const FAIRY_CRITTER: FairyCritterDefaults = FairyCritterDefaults {
     rarity: 2,
 };
 
-/// `Main.npcFrameCount[583..=585]` = 4 (`Main.cs:67142`, the 580-589
+/// `Main.npcFrameCount[583..=585]` = 4 (`Main.cs:2107`, the 580-589
 /// row: `6, 9, 6, 4, 4, 4, 14, 4, 25, 13`).
 pub const FAIRY_CRITTER_FRAME_COUNT: u32 = 4;
 
-/// The per-type glow colours (`:48618-48630`): (primary, secondary).
+/// The per-type glow colours (`:49202-49214`): (primary, secondary).
 /// XNA `Color.HotPink`/`LightPink`, `LimeGreen`/`LightSeaGreen`,
 /// `RoyalBlue`/`LightBlue`.
 pub const FAIRY_COLORS: [(Color, Color); 3] = [
@@ -180,7 +180,7 @@ pub const FAIRY_COLORS: [(Color, Color); 3] = [
     ),
 ];
 
-/// One `Main.npc[k]` slot as the separation scan sees it (`:48601`).
+/// One `Main.npc[k]` slot as the separation scan sees it (`:49183-49196`).
 #[derive(Clone, Copy, Debug)]
 pub struct FairyNeighbor {
     /// `k != whoAmI` — the self skip, precomputed by the wiring.
@@ -205,11 +205,11 @@ pub struct Style112Env<'a> {
     /// `Main.netMode`.
     pub net_mode: i32,
     /// `Main.timeForVisualEffects` — the glow dust's parity gate
-    /// (`:48631`, the `(int)` cast then `% 2`).
+    /// (`:49215`, the `(int)` cast then `% 2`).
     pub time_for_visuals: f64,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
-    /// `Main.LocalPlayer` for the bestiary check (`:48644-48648`):
+    /// `Main.LocalPlayer` for the bestiary check (`:49226-49233`):
     /// `(position.X, position.Y, width, height, dead)`. `None` when
     /// the port has no session player.
     pub local_player: Option<(f32, f32, i32, i32, bool)>,
@@ -232,7 +232,7 @@ pub enum Style112NetSend {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style112Outcome {
-    /// The state-5 expiry (`:48575`): `active = false` — the caller
+    /// The state-5 expiry (`:49159`): `active = false` — the caller
     /// owes the pool removal. The single-player FairyEffects burst
     /// already ran INSIDE the step; the server branch's `life = 0` also
     /// lands inside the step, and its `SendData(23)`/`SendData(112)`
@@ -246,17 +246,17 @@ pub struct Style112Outcome {
     /// The last `noTileCollide` write (the per-state flips; the `Npc`
     /// slot has no field — the style24 `no_gravity` seam).
     pub no_tile_collide: Option<bool>,
-    /// The last `lavaImmune` write (`:48091` true, the state-0/1
+    /// The last `lavaImmune` write (`:48671` true, the state-0/1
     /// false).
     pub lava_immune: Option<bool>,
-    /// `dontTakeDamageFromHostiles` (`:48598`) — the `Npc` slot has
+    /// `dontTakeDamageFromHostiles` (`:49182`) — the `Npc` slot has
     /// no field; `dontTakeDamage` rides the existing `Npc` field.
     pub dont_take_damage_from_hostiles: bool,
     /// `Lighting.AddLight(Center, color.ToVector3() * 0.7)`
-    /// (`:48641`) — `(x, y, [r, g, b])` for the caller's light feed.
+    /// (`:49225`) — `(x, y, [r, g, b])` for the caller's light feed.
     pub light: Option<(f32, f32, [f32; 3])>,
     /// `AchievementsHelper.HandleSpecialEvent(localPlayer, 22)`
-    /// (`:48647`) — the bestiary-nearby request.
+    /// (`:49231`) — the bestiary-nearby request.
     pub bestiary_event: bool,
     /// The state-5 server despawn relays (`NPC.cs:49167-49168`):
     /// pushed only when `net_mode == 2`, in C# order — `SendData(23,
@@ -295,7 +295,7 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// `Utils.CenteredRectangle(Vector2, Vector2)` (`Utils.cs:947-950`):
+/// `Utils.CenteredRectangle(Vector2, Vector2)` (`Utils.cs:961-964`):
 /// the `(int)` truncation on all four fields.
 fn centered_rectangle(center: Vec2, size: Vec2) -> (i32, i32, i32, i32) {
     (
@@ -311,7 +311,7 @@ fn rect_intersects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
-/// `Utils.ClosestPointInRect` (`Utils.cs:1581-1601`): the per-axis
+/// `Utils.ClosestPointInRect` (`Utils.cs:1645-1665`): the per-axis
 /// clamp to the rect's inclusive edges.
 fn closest_point_in_rect(r: (i32, i32, i32, i32), p: Vec2) -> Vec2 {
     Vec2::new(
@@ -320,7 +320,7 @@ fn closest_point_in_rect(r: (i32, i32, i32, i32), p: Vec2) -> Vec2 {
     )
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`): the
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): the
 /// strict test; a null tile is SOLID, an out-of-bounds index throws
 /// into the catch → FALSE (the port's bounds check).
 fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
@@ -338,7 +338,7 @@ fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `NPC.GetBirdFlightRecommendation` (`NPC.cs:48685-48708`): the
+/// `NPC.GetBirdFlightRecommendation` (`NPC.cs:49269-49292`): the
 /// direction-shifted column scan — solid-or-liquid within `up_range`
 /// rows flags up; any hit clears down. Draw-free.
 fn bird_flight_recommendation(
@@ -355,7 +355,7 @@ fn bird_flight_recommendation(
     let mut i = ty;
     while i < ty + down_scan_range && tx >= 0 && tx < world.width && i >= 0 && i < world.height {
         let Some(t) = world.tile(tx, i) else {
-            break; // the null-tile break (`:48694-48697`)
+            break; // the null-tile break (`:49278-49281`)
         };
         if (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0 {
             if i < ty + up_range {
@@ -369,17 +369,21 @@ fn bird_flight_recommendation(
     (go_downwards, go_upwards)
 }
 
-/// `NPC.GetFairyCircleOffset` (`NPC.cs:48710-48713`):
+/// `NPC.GetFairyCircleOffset` (`NPC.cs:49294-49297`):
 /// `((2π·t + π/2).ToRotationVector2() + (0,-1)) * (6·-direction,
-/// height)` then `RotatedBy(phase)`.
+/// height)` then `RotatedBy(phase)`. `ToRotationVector2` widens the
+/// float angle to double for `Math.Cos`/`Math.Sin`, then casts to
+/// float (`Utils.cs:1733-1736`).
 fn fairy_circle_offset(elapsed: f32, phase: f32, height: f32, direction: i32) -> Vec2 {
     let a = std::f32::consts::PI * 2.0 * elapsed + std::f32::consts::FRAC_PI_2;
-    let v = Vec2::new(a.cos(), a.sin() - 1.0) * Vec2::new(6.0 * -direction as f32, height);
+    let a64 = a as f64;
+    let v = Vec2::new(a64.cos() as f32, a64.sin() as f32 - 1.0)
+        * Vec2::new(6.0 * -direction as f32, height);
     let (x, y) = rotated_by(v.x, v.y, phase as f64, 0.0, 0.0);
     Vec2::new(x, y)
 }
 
-/// `NPC.GetFairyTreasureCoords` (`NPC.cs:48715-48772`): the 152×102
+/// `NPC.GetFairyTreasureCoords` (`NPC.cs:49299-49356`): the 152×102
 /// tile window `px-75..=px+76` × `py-50..=py+51` (the C# loops to the
 /// inflated rect's inclusive `Right`/`Bottom`, one past its width/height),
 /// clamped 40 from the world edges, the
@@ -392,7 +396,7 @@ fn fairy_treasure_coords(npc: &Npc, world: &World) -> Option<(i32, i32)> {
     let px = center.x as i32 >> 4;
     let py = center.y as i32 >> 4;
     // `value.Inflate(75, 50)` on the 1×1 rect, intersected with the
-    // world rect inflated -40 (`:48719-48724`).
+    // world rect inflated -40 (`:49303-49308`).
     let left = (px - 75).max(40);
     let top = (py - 50).max(40);
     let right = (px + 76).min(world.width - 40);
@@ -413,7 +417,7 @@ fn fairy_treasure_coords(npc: &Npc, world: &World) -> Option<(i32, i32)> {
             }
             let mut priority = ORE_FINDER_PRIORITY[t.kind as usize] as i32;
             if SET_ORE.has(t.kind) {
-                // `:48739-48756` — the 7×7 same-type count.
+                // `:49321-49341` — the 7×7 same-type count.
                 let mut count = 0;
                 for k in i - 3..=i + 3 {
                     for l in j - 3..=j + 3 {
@@ -446,7 +450,7 @@ fn fairy_treasure_coords(npc: &Npc, world: &World) -> Option<(i32, i32)> {
 
 /// The target slot's candidate — the style16 `target_of` fallback.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    // `Main.player[this.target]` (`:48139`) indexes the fixed 256-slot C#
+    // `Main.player[this.target]` (`:48719`) indexes the fixed 256-slot C#
     // array, so the read can never miss; the port's slot-indexed slice may
     // be shorter (or empty in a test / front-end tick), so a stale slot
     // falls back to 0 and a missing slot to the inactive C# dummy
@@ -467,7 +471,7 @@ fn player_center(p: &TargetCandidate) -> Vec2 {
 
 /// `NPC.GetTargetData` for the fairy (NOT in `UsesNewTargeting` —
 /// player-only): the target player's centre/box, or the `default`
-/// (0,0,0,0) + `None` type when invalid (`NPC.cs:6901-6912`).
+/// (0,0,0,0) + `None` type when invalid (`NPC.cs:6932-6943`).
 fn fairy_target(npc: &Npc, env: &Style112Env<'_>) -> (Vec2, Vec2, bool) {
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
         let p = &env.players[npc.target as usize];
@@ -483,7 +487,7 @@ fn fairy_target(npc: &Npc, env: &Style112Env<'_>) -> (Vec2, Vec2, bool) {
 }
 
 /// The shared state-0/2/4 dead-player drop to state 1
-/// (`:48143-48149` / `:48249-48255` / `:48425-48431`).
+/// (`:48722-48729` / `:48828-48835` / `:49005-49012`).
 fn drop_to_fly(npc: &mut Npc, target_cx: f32, center: Vec2) {
     npc.ai[2] = 1.0;
     npc.facing = if !(target_cx > center.x) { 1 } else { -1 };
@@ -494,7 +498,7 @@ fn drop_to_fly(npc: &mut Npc, target_cx: f32, center: Vec2) {
     npc.net_update = true;
 }
 
-/// `NPC.FairyEffects` (`NPC.cs:48652-48683`): the 40-dust type-278
+/// `NPC.FairyEffects` (`NPC.cs:49236-49267`): the 40-dust type-278
 /// burst + the Item4 chime. `color_index` is `type - 583`; C# selects
 /// the pair by EQUALITY (`:49238-49250`) — 1 → green, 2 → blue, and
 /// anything else (the out-of-family / negative index) stays HotPink.
@@ -544,17 +548,17 @@ pub fn fairy_effects(
         .push((2, 4, position.x as i32 as f32, position.y as i32 as f32));
 }
 
-/// One fixed step of the aiStyle-112 arm (`NPC.cs:48088-48650`), in C#
+/// One fixed step of the aiStyle-112 arm (`NPC.cs:48668-49234`), in C#
 /// order. `npc_type` is the vanilla id (583/584/585) until the roster
 /// kinds land. The caller owns the movement integration and drains
 /// [`Style112Outcome`].
 pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) -> Style112Outcome {
     let mut out = Style112Outcome::default();
     let mut circle_facing = false; // flag — the circle states keep the facing
-    out.lava_immune = Some(true); // `:48091`
+    out.lava_immune = Some(true); // `:48671`
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:48092-48109` — the 18000-tick timeout.
+    // `:48672-48689` — the 18000-tick timeout.
     if env.net_mode != 1 && npc.ai[2] > 1.0 {
         let timeout = 18000;
         npc.local_ai[1] += 1.0;
@@ -569,7 +573,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
     }
     match npc.ai[2] as i32 {
         0 => {
-            // `:48112-48152` — the spawn hop.
+            // `:48692-48732` — the spawn hop.
             out.lava_immune = Some(false);
             out.no_tile_collide = Some(false);
             if npc.ai[0] == 0.0 && npc.ai[1] == 0.0 {
@@ -611,7 +615,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         1 => {
-            // `:48153-48236` — the fly-to-player.
+            // `:48733-48816` — the fly-to-player.
             out.lava_immune = Some(false);
             out.no_tile_collide = Some(false);
             if npc.collide_x {
@@ -634,7 +638,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                     npc.vx = npc.facing as f32 * cruise;
                 }
             }
-            // `:48186-48214` — the 21×8 ground scan.
+            // `:48766-48794` — the 21×8 ground scan.
             let mut col = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32; // num13
             let span = 20; // num14
             if npc.facing < 0 {
@@ -674,7 +678,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         2 => {
-            // `:48237-48322` — the follow.
+            // `:48817-48902` — the follow.
             out.no_tile_collide = Some(true);
             let (t_pos, t_size, is_player) = fairy_target(npc, env);
             let t_center = t_pos + t_size / 2.0;
@@ -743,7 +747,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         3 => {
-            // `:48323-48369` — the treasure circle.
+            // `:48903-48950` — the treasure circle.
             out.no_tile_collide = Some(true);
             if npc.ai[3] == 15.0 {
                 out.sounds
@@ -785,7 +789,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         6 => {
-            // `:48370-48412` — the idle hover.
+            // `:48951-48993` — the idle hover.
             out.no_tile_collide = Some(true);
             let p = target_of(npc, env.players);
             let pc = player_center(p);
@@ -830,7 +834,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         4 => {
-            // `:48413-48532` — the fly-to-treasure.
+            // `:48994-49115` — the fly-to-treasure.
             out.no_tile_collide = Some(true);
             let (t_pos, t_size, is_player) = fairy_target(npc, env);
             let t_center = t_pos + t_size / 2.0;
@@ -925,7 +929,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                                 npc.vy = -1.0;
                             }
                         }
-                        // `:48523` — the UNGATED SolidTile (the catch
+                        // `:49106` — the UNGATED SolidTile (the catch
                         // returns false out-of-bounds).
                         if solid_tile_ij(env.world, px, py) {
                             npc.ai[3] = (npc.ai[3] + 2.0).min(400.0);
@@ -937,10 +941,10 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         5 => {
-            // `:48533-48588` — the sparkle-despawn.
+            // `:49116-49172` — the sparkle-despawn.
             npc.local_ai[1] = 0.0;
             out.no_tile_collide = Some(true);
-            // `:48537-48542` — flag2 (the ore-tile validity read) is
+            // `:49121-49125` — flag2 (the ore-tile validity read) is
             // computed and NEVER read — the documented dead local.
             if npc.ai[3] == 15.0 {
                 out.sounds
@@ -989,7 +993,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
         7 => {
-            // `:48589-48596` — the leave.
+            // `:49173-49181` — the leave.
             out.no_tile_collide = Some(true);
             npc.vx += 0.05 * npc.facing as f32;
             npc.vx = npc.vx.clamp(-10.0, 10.0);
@@ -999,11 +1003,11 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         }
         _ => {}
     }
-    // `:48598` — the invulnerability pair.
+    // `:49182` — the invulnerability pair.
     let shielded = npc.ai[2] > 1.0;
     npc.dont_take_damage = shielded;
     out.dont_take_damage_from_hostiles = shielded;
-    // `:48599-48612` — the same-style separation (Y only).
+    // `:49183-49196` — the same-style separation (Y only).
     for n in env.neighbors {
         if !n.is_self
             && n.active
@@ -1017,7 +1021,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             }
         }
     }
-    // `:48613-48617` — the velocity facing (the circle states keep it).
+    // `:49197-49201` — the velocity facing (the circle states keep it).
     if !circle_facing {
         npc.facing = if npc.vx >= 0.0 { 1 } else { -1 };
         npc.sprite_dir = -npc.facing;
@@ -1031,7 +1035,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         _ => FAIRY_COLORS[0],
     };
     let num17 = 4.0f32;
-    // `:48613` — `(int)Main.timeForVisualEffects % 2 == 0`. The C# double
+    // `:49215` — `(int)Main.timeForVisualEffects % 2 == 0`. The C# double
     // holds an integral tick (it is `++`'d by 1.0), so the cast is exact
     // and the gate is a strict 2-tick alternation. The port's stamp is
     // `anim_time * 60` (an f32-backed sum), which lands at k +/- ~1e-7;
@@ -1068,7 +1072,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
     }
-    // `:48641` — the light contribution (ToVector3 = /255, ×0.7).
+    // `:49225` — the light contribution (ToVector3 = /255, ×0.7).
     out.light = Some((
         center.x,
         center.y,
@@ -1078,7 +1082,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             c1.b as f32 / 255.0 * 0.7,
         ],
     ));
-    // `:48642-48649` — the bestiary-nearby achievement check.
+    // `:49226-49233` — the bestiary-nearby achievement check.
     if env.net_mode != 2 {
         if let Some((lx, ly, lw, lh, dead)) = env.local_player {
             if !dead {
@@ -1095,9 +1099,9 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
     out
 }
 
-/// `NPC.FindFrame` cases 583-585 (`NPC.cs:69835-69848`) — the counter
+/// `NPC.FindFrame` cases 583-585 (`NPC.cs:70750-70763`) — the counter
 /// pair (the style73 convention). The frame pass ALSO writes
-/// `rotation = vx * 0.1` (`:69838`) — the wiring caller applies it.
+/// `rotation = vx * 0.1` (`:70753`) — the wiring caller applies it.
 pub fn fairy_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
     let mut counter = frame_counter + 1.0;
     let mut row = frame_row;
@@ -1166,7 +1170,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:16583-16607` — the shared row, field by field.
+    /// `NPC.cs:16623-16647` — the shared row, field by field.
     #[test]
     fn w4_d33_s112_the_defaults_row() {
         let d = &FAIRY_CRITTER;
@@ -1187,7 +1191,7 @@ mod tests {
         );
     }
 
-    /// `:48121-48127` — the launch draws NextFloat, Next(2),
+    /// `:48701-48707` — the launch draws NextFloat, Next(2),
     /// NextFloat, Next(2) in X-then-Y order; the ×0.7 scale applies.
     #[test]
     fn w4_d33_s112_the_launch_draw_order() {
@@ -1226,7 +1230,7 @@ mod tests {
         assert_eq!(n.ai[1], 110.0);
     }
 
-    /// `:48140-48150` — the alive player within 250 px flips to state
+    /// `:48720-48730` — the alive player within 250 px flips to state
     /// 1 facing AWAY; the against-sign vx re-arms to direction*2.
     #[test]
     fn w4_d33_s112_the_near_player_flip() {
@@ -1258,7 +1262,7 @@ mod tests {
         assert_eq!(n.ai[3], 0.0);
     }
 
-    /// `:48166-48185` — the 4.5 cruise: the under-speed accel, the
+    /// `:48746-48765` — the 4.5 cruise: the under-speed accel, the
     /// against-sign 0.2 double-accel, the over-speed clamp.
     #[test]
     fn w4_d33_s112_the_cruise_arms() {
@@ -1301,7 +1305,7 @@ mod tests {
         assert_eq!(n.vx, 5.0, "the gate skips the matched over-speed");
     }
 
-    /// `:48715-48772` — the treasure search finds the lure-able tile
+    /// `:49299-49356` — the treasure search finds the lure-able tile
     /// (the chest 21) and returns its coords; the empty world finds
     /// nothing.
     #[test]
@@ -1320,7 +1324,7 @@ mod tests {
         assert_eq!(fairy_treasure_coords(&n, &w), None);
     }
 
-    /// `:48325-48368` — the circle: the ai[3]==15 chime, the ≤15
+    /// `:48905-48949` — the circle: the ai[3]==15 chime, the ≤15
     /// damp, the 210-tick expiry to state 4.
     #[test]
     fn w4_d33_s112_the_circle_chime_and_expiry() {
@@ -1362,7 +1366,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:48573-48585` + `:48652-48683` — the state-5 expiry: the
+    /// `:49157-49170` + `:49236-49267` — the state-5 expiry: the
     /// death flag + the 40-dust FairyEffects burst (each dust draws the
     /// Lerp NextFloat, the six NewDust internals, then Next(0,17)) +
     /// the Item4 chime. The LIVE dust ctx is used so the burst body
@@ -1425,7 +1429,7 @@ mod tests {
         assert!(!out.died);
     }
 
-    /// `:48092-48109` — the 18000-tick timeout flips to 7 facing away.
+    /// `:48672-48689` — the 18000-tick timeout flips to 7 facing away.
     #[test]
     fn w4_d33_s112_the_timeout_leave() {
         let w = air();
@@ -1457,7 +1461,7 @@ mod tests {
         assert!(n.vy < 0.0);
     }
 
-    /// `:48598-48617` — the shield pair, the Y-only separation, the
+    /// `:49182-49201` — the shield pair, the Y-only separation, the
     /// velocity facing with spriteDirection = -direction.
     #[test]
     fn w4_d33_s112_the_tail_shield_and_separation() {
@@ -1501,8 +1505,8 @@ mod tests {
         let out = style112_step(&mut n, 583, &mut env);
         assert!(n.dont_take_damage);
         assert!(out.dont_take_damage_from_hostiles);
-        // `:48593` + `:48603-48605` — the state-7 drift is −0.025; the
-        // sibling at y 105 is BELOW the body (y 100), so the `:48603`
+        // `:49177` + `:49187-49189` — the state-7 drift is −0.025; the
+        // sibling at y 105 is BELOW the body (y 100), so the `:49187`
         // branch pushes further UP (−0.05) → −0.075.
         assert!((n.vy - (-0.075)).abs() < 1e-6, "vy {}", n.vy);
         assert_eq!(n.facing, -1, "vx < 0");
@@ -1539,7 +1543,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:69835-69848` — the 4-tick row advance wraps at 4.
+    /// `NPC.cs:70750-70763` — the 4-tick row advance wraps at 4.
     #[test]
     fn w4_d33_s112_the_find_frame_wraps_at_four() {
         assert_eq!(fairy_find_frame(0, 2.0), (0, 3.0));
@@ -1609,7 +1613,7 @@ mod tests {
         let c = menu_ctx();
         let neighbors: [FairyNeighbor; 0] = [];
 
-        // Timeout path (`:48092-48109`): centre.x 109.0,
+        // Timeout path (`:48672-48689`): centre.x 109.0,
         // pcx = 98.75 + 21/2 = 109.25 > 109 → facing -1; integer
         // halving gives 108.75 < 109 → facing 1.
         let mut odd = cand(98.75, 20.0);
@@ -1639,7 +1643,7 @@ mod tests {
             "pcx 109.25 > center.x 109 (the float half)"
         );
 
-        // State 0 (`:48140-48150`): the 250-px trigger reads BOTH float
+        // State 0 (`:48720-48730`): the 250-px trigger reads BOTH float
         // halves. pc_new = center + (-a, -a) with a = 249.8/√2 (float
         // distance 249.8 < 250); the old integer halves shift pc by
         // (-0.5, -0.5) → distance 250.5 and the flip never fires.

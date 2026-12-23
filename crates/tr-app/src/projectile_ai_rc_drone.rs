@@ -15,12 +15,12 @@
 //! RC car's does not (`:70855-70864` — only the 1020 arm stops).
 //!
 //! ZERO gameplay draws on the sound path — the variation/pitch picks ride the
-//! two audio-only statics. The AI machines' dust BODIES stay skipped, but
-//! every `Dust.NewDust*` internal now spends its six `Main.rand` draws on the
-//! same `UpdateProjectiles` stream as the explicit gates (B479-2: the jump
-//! toggle, the wall exhaust, the landing puffs and the drone's ground probe).
-//! The pool's own pressure-band draws (`Dust.cs:114-148`) stay unmodelled —
-//! this seam has no `DustPool`.
+//! two audio-only statics. The AI machines' dust bodies spawn on the live
+//! `DustPool` through the `projectile_dust::ProjDust` seam, so every
+//! `Dust.NewDust*` call runs its pool-pressure band rolls (`Dust.cs:121-155`)
+//! and its six `Main.rand` internals on the same `UpdateProjectiles` stream
+//! as the explicit gates (B479-2: the jump toggle, the wall exhaust, the
+//! landing puffs and the drone's ground probe).
 //!
 //! CODE-ONLY MODE (W4-d80): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked).
@@ -555,18 +555,18 @@ pub(crate) fn ai_jims_drone(
         p.time_left = 0;
         return;
     }
-    // `:40962-40967` — unpack the input bits; rotation = ai[1].
+    // `:41645-41650` — unpack the input bits; rotation = ai[1].
     let bits = p.ai[0] as u8;
     p.rot = p.ai[1];
     let flag3 = bits & 1 != 0; // left
     let flag4 = bits & 2 != 0; // right
     let flag5 = bits & 4 != 0; // up (thrust)
-    // `:40968-40972` — the steer-age counter (resets when neither left/right).
+    // `:41651-41655` — the steer-age counter (resets when neither left/right).
     p.local_ai[0] += 1.0;
     if !flag3 && !flag4 {
         p.local_ai[0] = 0.0;
     }
-    // `:40973-40983` — the throttle target: 0 grounded, 10 airborne, 100
+    // `:41656-41666` — the throttle target: 0 grounded, 10 airborne, 100
     // thrusting; localAI[1] lerps toward it at 0.2.
     let flag6 = p.vel.y == 0.0;
     let mut num2 = if flag6 { 0.0f32 } else { 10.0 };
@@ -574,13 +574,13 @@ pub(crate) fn ai_jims_drone(
         num2 = 100.0;
     }
     p.local_ai[1] += (num2 - p.local_ai[1]) * 0.2;
-    // W4-d80 `:40984-40997`: the engine-loop envelope + the tracked
+    // W4-d80 `:41667-41682`: the engine-loop envelope + the tracked
     // ensure/follow (`SoundID.JimsDrone`).
     let (vol, pitch) = engine_envelope(p.local_ai[0], p.local_ai[1]);
     p.wants_tracked = Some(ProjTrackedCue::EngineLoop { style: "JimsDrone", vol, pitch });
-    // `:40984-40997` — the sound volume/pitch envelope feeds the EngineLoop
+    // `:41667-41682` — the sound volume/pitch envelope feeds the EngineLoop
     // cue (W4-d80, draw-free).
-    // `:40998-41020` — the tilt/thrust machine.
+    // `:41683-41707` — the tilt/thrust machine.
     let mut num5 = 0.15f32;
     if flag6 {
         // Grounded: damp the tilt ×0.7, drag X ×0.97; thrust adds the
@@ -602,7 +602,7 @@ pub(crate) fn ai_jims_drone(
             p.vel += vector * 0.5;
         }
     }
-    // `:41021-41030` — gravity, the ai[1] rotation latch, the fall drag and
+    // `:41708-41717` — gravity, the ai[1] rotation latch, the fall drag and
     // the 16 speed cap.
     p.vel.y += num5;
     p.ai[1] = p.rot;
@@ -613,9 +613,9 @@ pub(crate) fn ai_jims_drone(
     if len > 16.0 {
         p.vel *= 16.0 / len;
     }
-    // `:41031-41032` — AddLight skipped; the timeLeft = 2 keep-alive.
+    // `:41718-41719` — AddLight skipped; the timeLeft = 2 keep-alive.
     p.time_left = 2;
-    // `:41033-41065` — the airborne ground-probe dust. The 3-step (16 px)
+    // `:41720-41752` — the airborne ground-probe dust. The 3-step (16 px)
     // TileCollision probe accumulates the free-fall distance; a floor within
     // 48 px opens the two-dust window.
     if !flag6 {
@@ -1062,7 +1062,7 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
     }
 }
 
-/// The 205's speed→frame-delay ladder (`:38170-38207` / `:38360-38397`):
+/// The 205's speed→frame-delay ladder (`:38818-38863` / `:39014-39059`):
 /// `sentinel` below 0.02 (wall `:38818` 999999, ground `:39015` 99999999),
 /// then 16/12/10/8/6/3/2/1 at the cited thresholds.
 fn frame_delay(speed: f32, sentinel: i32) -> i32 {
@@ -1278,7 +1278,7 @@ mod tests {
         assert_eq!(d.penetrate, -1, "`:9665`");
     }
 
-    /// The engine envelope (`:38254-38266`): the steer-age ramp × the
+    /// The engine envelope (`:38902-38917`): the steer-age ramp × the
     /// engine-speed floor, the pitch remap. Hand-derived fixtures.
     #[test]
     fn w4_d80_the_engine_envelope() {
@@ -1321,12 +1321,12 @@ mod tests {
             matches!(p.wants_tracked, Some(ProjTrackedCue::EngineLoop { style: "RCCar", .. })),
             "the engine-loop cue queued"
         );
-        assert_eq!(p.time_left, 2, "the keep-alive (`:38459`)");
+        assert_eq!(p.time_left, 2, "the keep-alive (`:39113`)");
     }
 
     /// The 205 AI latches its own `oldPosition` (`Projectile.cs:17023`) at the
     /// tail: the pool's latch is 149/150-only (`projectile.rs:44145`), so the
-    /// next tick's `:38146` wall probe (the `flag12` wall-exit boost) reads a
+    /// next tick's `:38793` wall probe (the `flag12` wall-exit boost) reads a
     /// real previous box instead of `Vec2::ZERO` (a07-rc-01-3).
     #[test]
     fn w4_d80_the_rc_car_latches_the_old_position() {
@@ -1342,7 +1342,7 @@ mod tests {
         assert_ne!(p.old_position, Vec2::ZERO, "no longer the unlatched default");
     }
 
-    /// The RC car altitude kill (`:38086-38090`): position.Y - height <= 640.
+    /// The RC car altitude kill (`:38733-38737`): position.Y - height <= 640.
     #[test]
     fn w4_d80_the_rc_car_altitude_kill() {
         let w = world();
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(!p.active, "the altitude kill");
     }
 
-    /// The RC car wrong-held-item kill (`:38091-38094`).
+    /// The RC car wrong-held-item kill (`:38738-38741`).
     #[test]
     fn w4_d80_the_rc_car_wrong_item_kills() {
         let w = world();
@@ -1414,7 +1414,7 @@ mod tests {
     }
 
     /// The drone queues the engine-loop cue; the altitude / held-item kill
-    /// gates fire first (`:40933-40941`).
+    /// gates fire first (`:41616-41624`).
     #[test]
     fn w4_d80_the_drone_queues_the_engine_loop() {
         let w = world();
@@ -1429,10 +1429,10 @@ mod tests {
             matches!(p.wants_tracked, Some(ProjTrackedCue::EngineLoop { style: "JimsDrone", .. })),
             "the engine-loop cue queued"
         );
-        assert_eq!(p.time_left, 2, "the keep-alive (`:41032`)");
+        assert_eq!(p.time_left, 2, "the keep-alive (`:41719`)");
     }
 
-    /// The drone altitude kill (`:40933-40937`).
+    /// The drone altitude kill (`:41616-41620`).
     #[test]
     fn w4_d80_the_drone_altitude_kill() {
         let w = world();
@@ -1445,7 +1445,7 @@ mod tests {
         assert!(!p.active, "the altitude kill");
     }
 
-    /// The drone wrong-held-item kill (`:40938-40941`).
+    /// The drone wrong-held-item kill (`:41621-41624`).
     #[test]
     fn w4_d80_the_drone_wrong_item_kills() {
         let w = world();

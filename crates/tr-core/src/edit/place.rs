@@ -22,7 +22,11 @@ use crate::UnifiedRandom;
 /// [`place_tile_with_entities`] instead.
 pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     let mut rng = super::kill::legacy_gen_rng(world);
-    place_tile_with_entities(world, x, y, kind, true, &mut rng)
+    // The direct `WorldGen.PlaceTile(i, j, Type, style: 0)` route: share the
+    // item dispatcher's legacy arm chain (alch/19/380/314/4/129/137/227 and
+    // the 61/71/184/518/519/529/571/549 arms), then the legacy single-tile
+    // core (`place_tile_with_entities`).
+    place_legacy_tile(world, x, y, kind, 0, &mut rng, &[])
 }
 
 /// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
@@ -933,11 +937,11 @@ fn place_item_tile_impl(
     // route exactly as vanilla (`CustomPlace` false, or the 82/227/4 exclusions).
     if crate::tileobject::routes_through_tile_object(kind, style) {
         if let Some(def) = crate::tileobject::def_for_tile(kind) {
-            // S1-F-7b: `Main.rand` = the world's placement stream
-            // (`World::place_rng`), `randomCache` = the world's stickiness
-            // cache (`TileObject.cs:787`/:819, :764-792). The stream is taken
-            // out for the read-only `can_place` call and restored after.
-            let mut rand = std::mem::take(&mut world.place_rng);
+            // S1-F-7b / c24344: `Main.rand` = the caller's ACTIVE stream (`rng`;
+            // the live item route threads `UpdatePlayers` — the C#
+            // `Main.rand.Next(RandomStyleRange)` at `TileObject.cs:787` draws
+            // from Main.rand during ItemCheck), `randomCache` = the world's
+            // stickiness cache (`tile_object_random_cache`).
             let instance = crate::tileobject::can_place(
                 world,
                 x,
@@ -946,10 +950,9 @@ fn place_item_tile_impl(
                 style,
                 dir,
                 None,
-                &mut rand,
+                rng,
                 world.tile_object_random_cache,
             );
-            world.place_rng = rand;
             let Some(instance) = instance else {
                 return false;
             };
@@ -1025,6 +1028,20 @@ fn place_item_tile_impl(
             return false;
         }
     }
+    place_legacy_tile(world, x, y, kind, style, rng, players)
+}
+
+/// The `WorldGen.PlaceTile` legacy arm chain (`WorldGen.cs:59939-60859`) shared
+/// by the item-use route and the direct [`place_tile`] wrapper (style 0).
+fn place_legacy_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
+) -> bool {
     // Legacy `WorldGen.PlaceTile` dispatcher (`WorldGen.cs:59939`,
     // the case arms at `:60277-60287`/`:60347-60352`/`:60639-60642` and
     // `:60813-60843`): `Main.tileAlch` kinds go to `PlaceAlch`, tile 380 has
@@ -1081,7 +1098,7 @@ fn place_item_tile_impl(
         return place_track(world, x, y, style);
     }
     if kind == 4 {
-        return place_torch(world, x, y, style);
+        return place_torch_collect(world, x, y, style, kills);
     }
     if kind == 129 {
         return place_crystal_shard(world, x, y, style);
@@ -1197,7 +1214,7 @@ fn place_item_tile_impl(
         let Some(prev) = legacy_pre_clear(world, x, y, 549) else {
             return false;
         };
-        crate::growth::place_underwater_plant_runtime(world, x, y, 549u16, rng);
+        crate::growth::place_underwater_plant_runtime(world, 549u16, x, y, rng);
         return finish_legacy_arm_tail(world, x, y, prev);
     }
     // `WorldGen.cs:60248-60275` — the 71 mushroom-grass arm: the deep column
@@ -1280,8 +1297,16 @@ fn place_item_tile_impl(
         }
         return finish_legacy_arm_tail(world, x, y, prev);
     }
+    // `WorldGen.cs:59970` `Collision.EmptyTile(i, j)`: the player half of the
+    // occupancy veto over the caller's live `(x, y, width, height)` hitboxes
+    // (`Collision.cs:1363-1374`; `players` empty = legacy pass-through).
+    let cx = (x as f32) * 16.0;
+    let cy = (y as f32) * 16.0;
+    let entity_free = !players.iter().any(|&(px, py, pw, ph)| {
+        px < cx + 16.0 && px + pw > cx && py < cy + 16.0 && py + ph > cy
+    });
     // Legacy single-tile route (`WorldGen.PlaceTile`).
-    place_tile_with_entities(world, x, y, kind, true, rng)
+    place_tile_with_entities(world, x, y, kind, entity_free, rng)
 }
 
 /// `WorldGen.SquareTileFrame(x, y)` (`WorldGen.cs:81694-81705`, default
@@ -1567,14 +1592,33 @@ pub fn place_object_with_landed(
     random: i32,
     dir: i32,
 ) -> Option<bool> {
+    // The `Main.rand` / randomCache seam — the `place_item_tile` precedent:
+    // the stream is taken out for the read-only `can_place` and restored.
+    let mut rand = std::mem::take(&mut world.place_rng);
+    let landed = place_object_with_landed_rng(world, x, y, kind, style, random, dir, &mut rand);
+    world.place_rng = rand;
+    landed
+}
+
+/// [`place_object_with_landed`] with an explicit `Main.rand` stream: during
+/// worldgen `Main.rand` IS `WorldGen.genRand`, the per-pass stream
+/// (`WorldGenerator.cs:497-499`), so the `CanPlace` `RandomStyleRange` draw
+/// must advance it rather than `World::place_rng`.
+pub fn place_object_with_landed_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    random: i32,
+    dir: i32,
+    rand: &mut crate::unified_random::UnifiedRandom,
+) -> Option<bool> {
     // `:51956-51959` - `type >= TileID.Count` refuses.
     if kind as usize >= crate::tiledata::TILE_COUNT {
         return None;
     }
     let def = crate::tileobject::def_for_tile(kind)?;
-    // The `Main.rand` / randomCache seam — the `place_item_tile` precedent:
-    // the stream is taken out for the read-only `can_place` and restored.
-    let mut rand = std::mem::take(&mut world.place_rng);
     let instance = crate::tileobject::can_place(
         world,
         x,
@@ -1583,10 +1627,9 @@ pub fn place_object_with_landed(
         style,
         dir,
         None,
-        &mut rand,
+        rand,
         world.tile_object_random_cache,
     );
-    world.place_rng = rand;
     let mut instance = instance?; // `:51959-51962` (`CanPlace`'s null-data refusal)
     instance.random = random; // `:51964` - the forced roll overrides CanPlace's
     let landed = crate::tileobject::place(world, &instance);
@@ -1619,6 +1662,20 @@ pub fn place_object_with_landed(
 /// also reads `tile.checkingLiquid()` — the port's tile flags carry no
 /// checking bit (`tile.rs`), so that half folds to false (ANALYSIS).
 pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+    place_torch_collect(world, x, y, style, &mut Vec::new())
+}
+
+/// [`place_torch`] with the caller's kill collector: a torch removed by
+/// `CheckTorch` during the tail `SquareTileFrame` (`WorldGen.cs:87772`
+/// `KillTile(x, y)` -> `KillTile_DropItems` `case 4`) is folded into `kills`
+/// as an `ObjectDrop` record so its item still spawns.
+fn place_torch_collect(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -1729,7 +1786,9 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
                 framing::reframe_walls_area(world, x, y, 1, true);
             }
             world.recompute_column_surface(x);
-            let _ = framing::reframe_tiles_area(world, x, y, 1, true);
+            for tk in framing::reframe_tiles_area(world, x, y, 1, true) {
+                push_torch_kill(kills, tk);
+            }
             return true;
         }
         return false;
@@ -1758,8 +1817,52 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // re-walks the same 3x3 (frame-important centre, reset=false ring), so one
     // 3x3 pass yields the same state and the `CheckTorch` kill order.
     world.recompute_column_surface(x);
-    let _ = framing::reframe_tiles_area(world, x, y, 1, true);
-    world.tile(x, y).is_some_and(|t| t.active())
+    let reframe_kills = framing::reframe_tiles_area(world, x, y, 1, true);
+    let kept = world.tile(x, y).is_some_and(|t| t.active());
+    for tk in reframe_kills {
+        push_torch_kill(kills, tk);
+    }
+    kept
+}
+
+/// Folds a `CheckTorch` removal into the caller's kill records: the torches
+/// `CheckTorch` removes (`WorldGen.cs:87772`) ride as `ObjectDrop`s
+/// (`tile_kind`, `style = frame_y / 22`) — the same shape
+/// `edit/kill.rs::actuation_square_frame` and `edit/shift.rs::fold_torch_kills`
+/// push so the app resolves the style torch item.
+fn push_torch_kill(kills: &mut Vec<super::TileKill>, tk: crate::torch::TorchKill) {
+    kills.push(super::TileKill {
+        kind: tk.kind,
+        object_drops: vec![super::ObjectDrop {
+            prefix: None,
+            tile_kind: tk.kind,
+            x: tk.x,
+            y: tk.y,
+            item: None,
+            style: i32::from(tk.frame_y) / 22,
+        }],
+        ..Default::default()
+    });
+}
+
+/// [`place_item_tile_kills_with_rng_players`] with BOTH the placement result
+/// and the kill records surfaced: `PlaceTile` can return false while still
+/// spawning a drop (the torch arm's `CheckTorch` -> `KillTile(x, y)`,
+/// `WorldGen.cs:87772`), so the app must resolve `kills` even when `placed`
+/// is false (the item is still kept, `Player.cs:40532-40541`).
+pub fn place_item_tile_kills_with_rng_players_full(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
+) -> (bool, Vec<super::TileKill>) {
+    let mut kills = Vec::new();
+    let placed = place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players);
+    (placed, kills)
 }
 
 /// `WorldGen.PlaceTile` case 4's side-support conjunction (`:59835`):

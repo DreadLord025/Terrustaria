@@ -787,7 +787,7 @@ macro_rules! drain_hurt_tail {
                     // hurt position (`:4522`); the NetMessage 43 send (`:4523-4526`)
                     // is MP-only. Same `UpdatePlayers` stream as the other player-tick
                     // spawns (S1-A-10); the placement draws run inside `spawn`.
-                    if let Some(amount) = $p.take_mana_effect() {
+                    while let Some(amount) = $p.take_mana_effect() {
                         let text = amount.to_string();
                         let size = match $app.lookups.combat_text_font.as_ref() {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -1878,6 +1878,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         p,
                         &mut app.audio,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        Some((&mut app.dust, &spawn_ctx)),
+                        &app.world,
                     );
                 }
                 crate::projectile_harpy_charm::update_harpy_charm_mut(
@@ -1973,6 +1975,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         p,
                         &mut app.audio,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        Some((&mut app.dust, &spawn_ctx)),
+                        &app.world,
                     );
                 }
                 // `Player.cs:24743` — Update_HarpyCharm right after
@@ -2485,6 +2489,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     p,
                     &mut app.audio,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    Some((&mut app.dust, &spawn_ctx)),
+                    &app.world,
                 );
             }
             // W4-f20 F7 — `Player.Update_HarpyCharm` (`Player.cs:28651-28662`,
@@ -3011,46 +3017,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 input.up,
                 reversed_armor_bonuses,
             );
-            // `Player.cs:28447-28450` + `Minecart.HitTrackSwitch`
-            // (`Minecart.cs:1298-1305`): the pressure-track trip fires
-            // `Wiring.HitSwitch` at the magnet tile and announces it as `59`
-            // (`Minecart.cs:1304`).
-            if let Some((i, j)) = p.take_switch_trip() {
-                // The §8.1 stamp (parts form): the track trip can shift a
-                // wired trapdoor/gate on the magnet's line.
-                app.wiring.set_entity_boxes(
-                    crate::world_sim::wiring::collect_entity_boxes(
-                        Some(&*p),
-                        &app.npcs,
-                        &app.remote_players,
-                    ),
-                );
-                app.wiring.hit_switch(&mut app.world, i, j);
-                switch_sends.push((i, j));
-                // S1-E-21i — the track switch's Mech-28 click rides the
-                // `UpdatePlayers` stream (`Minecart.HitTrackSwitch` runs in
-                // the player tick, `Main.cs:18034`).
-                for (px, py) in app.wiring.take_switch_clicks() {
-                    app.audio.play_switch_click(
-                        px as f32,
-                        py as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                // W4-c42 — the track trip's wired door cues (same stream).
-                for (open, px, py) in app.wiring.take_door_cues() {
-                    app.audio.play_door_sound(
-                        open,
-                        px as f32,
-                        py as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                // The §8.2 echoes: SP discards (the netMode-0 return).
-                for (n, x, y, d) in app.wiring.take_door_echoes() {
-                    door_echoes.push((n as u8, x, y, d));
-                }
-            }
+            // c26656 — the pressure-track trip (`Player.cs:28447-28450` +
+            // `Minecart.HitTrackSwitch`) now drains at its C# slot near the
+            // pass tail: before the `FloorVisuals` (`:28481`) drain, after the
+            // splash block.
             // The wheel-spark drain: the tick queued fully-rolled dust-213
             // particles (`Minecart.WheelSparks` → `DelegateMethods.Minecart.Sparks`)
             // and the C# sound sites' cues; each request becomes the pool's
@@ -3173,6 +3143,35 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     &app.world,
                     &b,
+                );
+            }
+            // audit-4 c26672/c26673 — `QuickMount`'s no-space tink +
+            // `DoFailedDismountDust` (`Player.cs:25068` → `:6042-6043`, inside
+            // the input block before `selectedItemState.Update`/the stoned
+            // edge and the fall/petrify Hurt): the case-0 Dig draws
+            // (`Next(3)` variation + `Next(-10, 11)` pitch) and the failed-
+            // dismount dust burst (`FailedNoSpaceCount * 20`) land on
+            // `UpdatePlayers` right here — after hair-dye/mana-heat/teleport
+            // visuals (`:24771`/`:24808`/`:24870`) and before the fall/petrify
+            // hurt lane (`:25533`) and the stoned transition (`:25405`).
+            if let Some((sx, sy)) = p.take_no_space_sound() {
+                app.audio.play_no_space_sound(
+                    sx,
+                    sy,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            let failed_dismount = p.take_failed_dismount_dust();
+            if !failed_dismount.is_empty() {
+                crate::mount_dust::drain_mount_dust(
+                    failed_dismount,
+                    &app.player_name,
+                    p,
+                    &mut app.gore,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
                 );
             }
             // `drain_hurt_tail!` replays the queued `Player.Hurt` draws in the
@@ -3319,6 +3318,49 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if let Some(burst) = p.take_vortex_stealth_dust() {
                 crate::player_dust::drain_vortex_stealth(app, burst);
             }
+            // audit-4 c26666/c26667/c26668 — `TryToPoop` runs at the TOP of
+            // `UpdateLifeRegen` (`Player.cs:19341-19344`), BEFORE the
+            // shiny-stone sparkle gate (`:19377-19389`) and the crimson-chunk
+            // dust (`:19400-19411`). The 5395 Poop Block drop at the player's
+            // MountedCenter: `RequestNewItem`'s default velocity draws
+            // (`Item.cs:41941-41942`: Next(-30,31)*0.1, Next(-40,-15)*0.1)
+            // ride the `UpdatePlayers` stream here, then
+            // `GrabDelayForAllPlayers`' 100-tick delay. a08-l01-2 — the C#
+            // also spawns the `ParticleOrchestraType.Digestion` burst at
+            // `MountedCenter` with `MovementVector = new Vector2(-direction, 0)`
+            // (`Player.cs:19034-19038`) immediately BEFORE the
+            // `RequestNewItem` (`:19039`), so its `Spawn_Digestion` draws
+            // (`Next(4)` + the type-216 puffs + `Next(30)` + the gore arm)
+            // land on `RngKey::UpdatePlayers` ahead of the two item-velocity
+            // draws (and ahead of the regen dusts below).
+            if let Some((stack, mcx, mcy)) = p.take_poop() {
+                if let Some(movement) = p.pending_digestion.take() {
+                    let ctx = app.spawn_ctx();
+                    crate::orch_dust_town::digestion(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &ctx,
+                        &app.world,
+                        Vec2::new(mcx, mcy),
+                        movement.x,
+                    );
+                }
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                let vx = rng.next_range(-30, 31) as f32 * 0.1;
+                let vy = rng.next_range(-40, -15) as f32 * 0.1;
+                let mut drop = crate::item::ItemDrop::new(
+                    5395,
+                    stack.max(1) as u32,
+                    0, // prefix: 0 — no draw
+                    mcx - crate::item::SIZE * 0.5,
+                    mcy - crate::item::SIZE * 0.5,
+                    vx,
+                    vy,
+                    0.0,
+                );
+                drop.apply_grab_delay(crate::item::GRAB_DELAY_ALL);
+                app.items.push(drop);
+            }
             if let Some(b) = p.take_shiny_sparkle_dust() {
                 crate::player_dust2::shiny_stone_sparkle(
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -3377,48 +3419,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-f32 — the TryToPoop drop drain (`Player.cs:18997-19040`): the
-            // 5395 Poop Block at the player's MountedCenter, stack rolled
-            // inside `update_survival` on the `UpdatePlayers` stream;
-            // `RequestNewItem`'s default velocity draws (`Item.cs:41941-
-            // 41942`: Next(-30,31)*0.1, Next(-40,-15)*0.1) ride the same
-            // stream here, then `GrabDelayForAllPlayers`' 100-tick delay.
-            // a08-l01-2 — the C# also spawns the
-            // `ParticleOrchestraType.Digestion` burst at `MountedCenter`
-            // with `MovementVector = new Vector2(-direction, 0)`
-            // (`Player.cs:19034-19038`) immediately BEFORE the
-            // `RequestNewItem` (`:19039`), so its
-            // `Spawn_Digestion` draws (`Next(4)` + the type-216 puffs +
-            // `Next(30)` + the gore arm) land on `RngKey::UpdatePlayers`
-            // ahead of the two item-velocity draws.
-            if let Some((stack, mcx, mcy)) = p.take_poop() {
-                if let Some(movement) = p.pending_digestion.take() {
-                    let ctx = app.spawn_ctx();
-                    crate::orch_dust_town::digestion(
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &mut app.dust,
-                        &ctx,
-                        &app.world,
-                        Vec2::new(mcx, mcy),
-                        movement.x,
-                    );
-                }
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                let vx = rng.next_range(-30, 31) as f32 * 0.1;
-                let vy = rng.next_range(-40, -15) as f32 * 0.1;
-                let mut drop = crate::item::ItemDrop::new(
-                    5395,
-                    stack.max(1) as u32,
-                    0, // prefix: 0 — no draw
-                    mcx - crate::item::SIZE * 0.5,
-                    mcy - crate::item::SIZE * 0.5,
-                    vx,
-                    vy,
-                    0.0,
-                );
-                drop.apply_grab_delay(crate::item::GRAB_DELAY_ALL);
-                app.items.push(drop);
-            }
+            // c12963 — `Player.cs:26162-26176`: the Chlorophyte Spore cloud
+            // request (`boost` slot between UpdateLifeRegen `:26161` and
+            // UpdateManaRegen `:26179`) is queued in `update_survival_regen`
+            // (RNG draws already done there). `Spawn_Chlorophyte` is RNG-free
+            // and adds a randomized-frame particle to
+            // `ParticleSystem_World_OverPlayers` — the documented
+            // particle-renderer skip (research/15), so the drain consumes the
+            // request in the C# slot and drops it.
+            let _ = p.pending_spore_cloud.take();
             // c26656 — `UpdateManaRegen` (`Player.cs:26179` → `:19664-19670`):
             // the full-bar mana trigger — the unpositioned case-25 chime (no
             // draws), then 5 type-45 dust over the player's box (alpha 255,
@@ -3773,33 +3782,52 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // before the wet/splash block (`:27977+`); the touch roll rides the
             // `UpdatePlayers` stream (`Main.cs:18034`).
             if !p.shimmering {
-                let touch = crate::touch_damage::apply_touch_damage(
-                    &mut app.world,
+                let touch_w = p.width as i32;
+                // `Player.GetHurtTile` (`Player.cs:29193`): the cart's body sits
+                // 16 px higher — the LIVE mount predicate (`!mount.Active ||
+                // !mount.Cart ? height : height - 16`), not the legacy
+                // `cart_mounted` latch (audit-4 c26670).
+                let touch_h = if p.mount.is_active() && crate::mount::is_cart(p.mount.kind())
+                {
+                    p.body_height() as i32 - 16
+                } else {
+                    p.body_height() as i32
+                };
+                if let Some(ta_start) = crate::touch_damage::begin_touch_damage(
+                    &app.world,
                     p,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    p.width as i32,
-                    // `Player.GetHurtTile` (`Player.cs:29193`): the cart's body
-                    // sits 16 px higher, so the scan's box is that much shorter.
-                    if p.cart_mounted {
-                        p.body_height() as i32 - 16
-                    } else {
-                        p.body_height() as i32
-                    },
-                );
-                // `WorldGen.KillTile`'s item drop (`Player.cs:29256`) - the
-                // thorns drop nothing in the vanilla, but the drop path is the
-                // source's own (`registry::tile_drop`); the roll rides the same
-                // `UpdatePlayers` stream as the touch pass above.
-                if let Some((x, y, Some(item))) = touch.destroyed {
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    crate::world_sim::items::spawn_item_drop_fields(
-                        &mut app.items,
-                        rng,
-                        item,
-                        1,
-                        x,
-                        y,
+                    touch_w,
+                    touch_h,
+                ) {
+                    // audit-4 c26669 — `Player.cs:29223`: `Hurt` runs inline
+                    // inside `ApplyTouchDamage`, so its queued draws (mana
+                    // text, solar blast, hurt text, retaliate, hurt sound
+                    // `Next(3)`, hit dust...) replay HERE, BEFORE the
+                    // `TouchDamageBleeding` `Main.rand.Next(600, 1200)` roll
+                    // (`:29236`).
+                    drain_hurt_tail!(app, p, spawn_ctx, npc_buff_drain);
+                    let touch = crate::touch_damage::finish_touch_damage(
+                        &mut app.world,
+                        p,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        ta_start,
                     );
+                    // `WorldGen.KillTile`'s item drop (`Player.cs:29256`) - the
+                    // thorns drop nothing in the vanilla, but the drop path is the
+                    // source's own (`registry::tile_drop`); the roll rides the same
+                    // `UpdatePlayers` stream as the touch pass above.
+                    if let Some((x, y, Some(item))) = touch.destroyed {
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        crate::world_sim::items::spawn_item_drop_fields(
+                            &mut app.items,
+                            rng,
+                            item,
+                            1,
+                            x,
+                            y,
+                        );
+                    }
                 }
             }
             // The touch/lava hurt lane (`Player.cs:27807` / `:27902`) follows
@@ -3849,6 +3877,49 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     sy,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
+            }
+            // c26656 — `Player.cs:28447-28450` + `Minecart.HitTrackSwitch`
+            // (`Minecart.cs:1298-1305`): the pressure-track trip fires
+            // `Wiring.HitSwitch` at the magnet tile and announces it as `59`
+            // (`Minecart.cs:1304`). C# slot: after the collision pass and the
+            // splash block (`:27977-28041`), just before `FloorVisuals`
+            // (`:28481`), so it drains here instead of ahead of the early
+            // emitter lanes.
+            if let Some((i, j)) = p.take_switch_trip() {
+                // The §8.1 stamp (parts form): the track trip can shift a
+                // wired trapdoor/gate on the magnet's line.
+                app.wiring.set_entity_boxes(
+                    crate::world_sim::wiring::collect_entity_boxes(
+                        Some(&*p),
+                        &app.npcs,
+                        &app.remote_players,
+                    ),
+                );
+                app.wiring.hit_switch(&mut app.world, i, j);
+                switch_sends.push((i, j));
+                // S1-E-21i — the track switch's Mech-28 click rides the
+                // `UpdatePlayers` stream (`Minecart.HitTrackSwitch` runs in
+                // the player tick, `Main.cs:18034`).
+                for (px, py) in app.wiring.take_switch_clicks() {
+                    app.audio.play_switch_click(
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // W4-c42 — the track trip's wired door cues (same stream).
+                for (open, px, py) in app.wiring.take_door_cues() {
+                    app.audio.play_door_sound(
+                        open,
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // The §8.2 echoes: SP discards (the netMode-0 return).
+                for (n, x, y, d) in app.wiring.take_door_echoes() {
+                    door_echoes.push((n as u8, x, y, d));
+                }
             }
             // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28481`,
             // `:23884-24220`): the landing burst / running puffs after the
@@ -4068,25 +4139,30 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 p.height,
                 app.local_id.min(254) as u8,
             );
-            // S1-E-21i — the weighted plates' clicks: `PressurePlateHelper.
-            // Update` runs under its own `UpdatePressurePlates` swap
-            // (`Main.cs:18043-18045`), so the press/release trips' pitch
-            // draws ride that stream, not the player's.
+            // audit-4 c26671 — the weighted plates' clicks: `PressurePlateHelper.
+            // UpdatePlayerPosition` runs inside `Player.Update` (`Player.cs:28487`,
+            // under the `Main.cs:18034` `UpdatePlayers` swap) and `PokeLocation`
+            // calls `Wiring.HitSwitch` synchronously (`PressurePlateHelper.cs:156-
+            // 162`), so the press/release trips' pitch draws ride `UpdatePlayers`.
+            // `UpdatePressurePlates` (`Main.cs:18043-18045`) only wraps the
+            // load-time `PressurePlateHelper.Update` wakeup
+            // (`wiring.rs::update_pressure_plate_wakeup`).
             for (px, py) in app.wiring.take_switch_clicks() {
                 app.audio.play_switch_click(
                     px as f32,
                     py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-c42 — the weighted plates' wired door cues (the
-            // UpdatePressurePlates stream, the click precedent).
+            // W4-c42 / c26671 — the weighted plates' wired door cues (same
+            // `UpdatePlayers` stream: `HitSwitch` → `HitWire` →
+            // `WorldGen.OpenDoor`/`CloseDoor` run synchronously in the poke).
             for (open, px, py) in app.wiring.take_door_cues() {
                 app.audio.play_door_sound(
                     open,
                     px as f32,
                     py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
             // The §8.2 echoes: SP discards (the netMode-0 return).
@@ -4113,33 +4189,28 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if p.take_pet_achievement() {
                 let _ = app.achievements.complete_condition("PET_THE_PET", "Do");
             }
-            // S1-P-i41 — the QuickMount no-space tink (`Player.cs:6042`):
-            // S1-P-i41 - the QuickMount no-space tink (`Player.cs:6042`):
-            // case 0's Dig variation + pitch draws ride the `UpdatePlayers`
-            // stream (the player tick runs under the `Main.cs:18034` swap).
-            if let Some((sx, sy)) = p.take_no_space_sound() {
-                app.audio.play_no_space_sound(
-                    sx,
-                    sy,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
+            // S1-P-i41 / c26672 — the QuickMount no-space tink (`Player.cs:6042`)
+            // now drains at the `QuickMount` slot above (beside the
+            // teleport-visuals drain, ahead of the stoned transition and the
+            // hurt lanes), not here.
             // W4-c14 - the petrify-transition Dig-0 (`Player.cs:25405`):
             // the same case-0 contract, both transition edges.
             // S1-P-i41 — the third-fail no-space teleport (`Player.cs:6048-6055`):
-            // the forced dismount ran inside `quick_mount`, the spot
-            // scan + teleport need `&World` (the `pending_dismount` convention).
+            // the forced dismount + `PlayerNoSpaceTeleport` run at the external
+            // `quick_mount` slot (`update_player` head, c13348); this tail drain
+            // stays as the safety net for any request queued inside the tick.
             if p.take_no_space_teleport() {
                 p.player_no_space_teleport(&app.world);
                 // `Shellphone_Spawn`'s fallback may queue the force-clear.
                 force_clear = p.take_force_clear();
             }
             // W4-f6 wiring — the mount dust drain (`Mount.DoSpawnDust`
-            // `Mount.cs:6374`/`6448` + `DoFailedDismountDust`
-            // `Player.cs:6043`/`Mount.cs:6394`): drained at the FloorVisuals
+            // `Mount.cs:6374`/`6448`): drained at the FloorVisuals
             // slot above (audit-4 c6924) in C# order — the tick prefix
-            // (FailedDismount/Spawn/UpdateEffects) before the normal floor
-            // burst, the PlayerFrame extras after it.
+            // (Spawn/UpdateEffects) before the normal floor
+            // burst, the PlayerFrame extras after it. The `FailedDismount`
+            // half (`Player.cs:6043`, `DoFailedDismountDust`) drains at the
+            // QuickMount slot above (c26673).
             // W4-g11 - the `Player.Teleport` effect pair (`Player.cs:37791`/
             // `:37836`): the movement core queued it (the no-space teleport
             // above, the Shellphone fallback). The replay needs `&mut App`

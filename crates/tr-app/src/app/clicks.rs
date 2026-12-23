@@ -19,31 +19,32 @@ use crate::ui;
 use glam::Vec2;
 use tr_core::TILE_PX;
 
-/// `AlternateClickAction.TransferFromChest`'s cursor id (`ItemSlot.cs:216`) —
+/// `AlternateClickAction.TransferFromChest`'s cursor id (`ItemSlot.cs:180`) —
 /// the shift-click arrow on a hovered chest slot.
 const CURSOR_FROM_CHEST: i32 = 8;
-/// `AlternateClickAction.TransferToChest`'s cursor id (`ItemSlot.cs:217`) —
+/// `AlternateClickAction.TransferToChest`'s cursor id (`ItemSlot.cs:182`) —
 /// the shift-click arrow on a hovered inventory slot with an open chest.
 const CURSOR_TO_CHEST: i32 = 9;
 /// The favorite override's cursor id — `Main.cursorOverride = 3`
-/// (`ItemSlot.cs:616-619`).
+/// (`ItemSlot.cs:588-591`).
 const CURSOR_FAVORITE: i32 = 3;
 /// The chat-share override's cursor id — `Main.cursorOverride = 2`
-/// (`ItemSlot.cs:611-615`, `Main.cs:39811`).
+/// (`ItemSlot.cs:583-586`).
 const CURSOR_CHAT: i32 = 2;
-/// `AlternateClickAction.Trash`'s cursor id (`ItemSlot.cs:213`): the
-/// Shift-click quick-trash (`GetAlternateClickAction`'s tail, `:679-682`).
+/// `AlternateClickAction.Trash`'s cursor id (`ItemSlot.cs:174`): the
+/// Shift-click quick-trash (`GetAlternateClickAction`'s `!DisableQuickTrash`
+/// arm, `:659-661`).
 const CURSOR_TRASH: i32 = 6;
-/// `AlternateClickAction.Sell`'s cursor id (`ItemSlot.cs:218`): the
-/// Shift-click sell while a shop is open (`GetSellOrTrash`, `:198-209`).
+/// `AlternateClickAction.Sell`'s cursor id (`ItemSlot.cs:184`): the
+/// Shift-click sell while a shop is open (`GetSellOrTrash`, `:186-197`).
 const CURSOR_SELL: i32 = 10;
-/// `AlternateClickAction.Unequip`'s cursor id (`ItemSlot.cs:215`): the
+/// `AlternateClickAction.Unequip`'s cursor id (`ItemSlot.cs:178`): the
 /// Shift-click quick-transfer of a worn armour/vanity/dye/misc cell back into
-/// the backpack (`OverrideLeftClick`'s cursor-7 arm, `:777-799`). The same id
-/// is `AlternateClickAction.TransferToBackpack` (`:214`).
+/// the backpack (`OverrideLeftClick`'s cursor-7 arm, `:749-771`). The same id
+/// is `AlternateClickAction.TransferToBackpack` (`:176`).
 const CURSOR_UNEQUIP: i32 = 7;
 
-/// `ItemSlot.ShiftInUse` (`ItemSlot.cs:328-338`): the physical Shift keys are
+/// `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`): the physical Shift keys are
 /// `Main.keyState.PressingShift()`'s port (`app.keys` tracks the pressed
 /// codes, `app/loop.rs:117`/:402). The `ShiftForcedOn` gamepad/test static is
 /// out.
@@ -51,16 +52,16 @@ fn shift_in_use(app: &App) -> bool {
     app.keys.contains(&KeyCode::ShiftLeft) || app.keys.contains(&KeyCode::ShiftRight)
 }
 
-/// `ItemSlot.ControlInUse` (`ItemSlot.cs:340` —
+/// `ItemSlot.ControlInUse` (`ItemSlot.cs:312` —
 /// `Main.keyState.PressingControl()`): the physical Control keys, read live
 /// from the same pressed-codes set as [`shift_in_use`].
 fn control_in_use(app: &App) -> bool {
     app.keys.contains(&KeyCode::ControlLeft) || app.keys.contains(&KeyCode::ControlRight)
 }
 
-/// `Main.FavoriteKey` (`Main.cs:67196` — `Keys.LeftAlt`; the binding string
-/// `cFavoriteKey = "LeftAlt"` sits at `Main.cs:67177`), read live like the
-/// C#'s `Main.keyState.IsKeyDown(Main.FavoriteKey)` (`ItemSlot.cs:611`) —
+/// `Main.FavoriteKey` (`Main.cs:2245` — `Keys.LeftAlt`; the binding string
+/// `cFavoriteKey = "LeftAlt"` sits at `Main.cs:2189`), read live like the
+/// C#'s `Main.keyState.IsKeyDown(Main.FavoriteKey)` (`ItemSlot.cs:581`) —
 /// the same pressed-codes set `shift_in_use` reads. The
 /// `KeyFavoriteModifier` rebind setting has no port surface.
 fn favorite_key_held(app: &App) -> bool {
@@ -92,18 +93,18 @@ pub(crate) fn local_player_has_pending_inventory_actions(app: &App) -> bool {
     app.fake_cursor.item_type() != 0
 }
 
-/// `ItemSlot.LeftClick`'s action-0 movement (`ItemSlot.cs:934-1017`) — the
+/// `ItemSlot.LeftClick`'s action-0 movement (`ItemSlot.cs:886-990`) — the
 /// one copy behind the inventory grid (context 0) and the chest grid
-/// (context 3, `PickItemMovementAction` `:1505-1507`'s action 0): take into
+/// (context 3, `PickItemMovementAction` `:1480-1482`'s action 0): take into
 /// an empty cursor, place onto an empty slot, swap different kinds, stack
 /// into a same-kind partial up to the kind's `maxStack`
 /// (`registry::max_stack`, the C#'s `Item.maxStack`). The C#'s
-/// swap-then-`CanStack`-merge order (`MouseItemSwap` `:1255-1263` + the merge
-/// `:980-998`) produces these same four outcomes at every boundary, equal
+/// swap-then-`CanStack`-merge order (`MouseItemSwap` `:1227-1235` + the merge
+/// `:952-971`) produces these same four outcomes at every boundary, equal
 /// stacks included. Returns the `SoundEngine.PlaySound(7)` condition
-/// (`:1004-1011` — an item sits on either side after the move).
+/// (`:976-983` — an item sits on either side after the move).
 ///
-/// `MouseItemSwap`'s favorite half (`:1255-1263`: both sides clear
+/// `MouseItemSwap`'s favorite half (`:1227-1235`: both sides clear
 /// `favorited` unless `retainFavoriteOnMoveAt[context]` — a chest move is a
 /// clear, `chest::retain_favorite_on_move_at`). The port tracks favorites
 /// positionally (`App.favorite_slots`, app/mod.rs:316), not on the
@@ -119,8 +120,8 @@ fn left_click_movement(held: &mut ItemSlot, target: &mut ItemSlot) -> bool {
         *target = *held;
         *held = EMPTY_SLOT;
     } else if target.kind == held.kind && target.prefix == held.prefix && target.count < max {
-        // The merge gate is `Item.CanStack` (`ItemSlot.cs:1000`'s case-0
-        // merge, `Item.cs:49865-49871`) — same type AND same prefix; a
+        // The merge gate is `Item.CanStack` (`ItemSlot.cs:952`'s case-0
+        // merge, `Item.cs:42057-42064`) — same type AND same prefix; a
         // prefixed stack never blends into an unprefixed one.
         let moved = (max - target.count).min(held.count);
         target.count += moved;
@@ -146,7 +147,7 @@ fn row_favorite_index(context: i32, k: usize) -> usize {
 }
 
 /// `ItemID.CopperCoin..PlatinumCoin` — the four kinds the ctx-1 row takes
-/// (`ItemSlot.PickItemMovementAction` `:1369-1371`).
+/// (`ItemSlot.PickItemMovementAction` `:1469`).
 fn is_coin_kind(kind: u16) -> bool {
     (71..=74).contains(&kind)
 }
@@ -169,10 +170,12 @@ fn chat_command_arguments(rest: &str) -> &str {
 /// `ai[1] = 220`.
 fn check_local_npcs_react_to_emote(app: &mut App) {
     let player_id = app.local_id as f32;
-    let (px, py, talkable) = match app.player.as_ref() {
+    let (px, py, pw, ph, talkable) = match app.player.as_ref() {
         Some(p) => (
             p.x,
             p.y,
+            p.width,
+            p.height,
             // `CanBeTalkedTo` = active && !dead && !ShouldNotDraw
             // (`Player.cs:3875-3884`); `ShouldNotDraw` is `invis &&
             // itemAnimation == 0` (`Player.cs:3989-4002`).
@@ -180,7 +183,10 @@ fn check_local_npcs_react_to_emote(app: &mut App) {
         ),
         None => return,
     };
-    let player_top = (px + crate::player::WIDTH * 0.5, py);
+    // `Entity.Top`/`Entity.Center` (`Entity.cs:86-91`, `:50-55`) over the
+    // live hitbox width/height (`Player.ResizeHitbox`, `Player.cs:29450-29465`).
+    let player_top = (px + pw * 0.5, py);
+    let player_center = (px + pw * 0.5, py + ph * 0.5);
     for npc in app.npcs.iter_mut() {
         if npc.hp <= 0 || npc.kind.ai_style() != 7 || !npc.kind.is_town_npc_flag() {
             continue;
@@ -190,8 +196,8 @@ fn check_local_npcs_react_to_emote(app: &mut App) {
         }
         let (nw, nh) = npc.size();
         let npc_center = (npc.x + nw * 0.5, npc.y + nh * 0.5);
-        let dx = npc_center.0 - (px + crate::player::WIDTH * 0.5);
-        let dy = npc_center.1 - (py + crate::player::HEIGHT * 0.5);
+        let dx = npc_center.0 - player_center.0;
+        let dy = npc_center.1 - player_center.1;
         let near = talkable && (dx * dx + dy * dy).sqrt() < 200.0;
         let no_los = !crate::projectile::can_hit_line(
             &app.world,
@@ -250,7 +256,10 @@ fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
     loadout.life = p.hp;
     loadout.life_max = p.max_hp;
     loadout.mana = p.mana;
-    loadout.mana_max = p.mana_max;
+    // `ManaMax = player.statManaMax` (`ScenarioTestLoadout.cs:85`) — the
+    // PERMANENT cap (`mana_max_base`), not the effective `mana_max`
+    // (`statManaMax2`, rebased from `mana_max_base` each ResetEffects).
+    loadout.mana_max = p.mana_max_base;
     // `Fill(Minions)` (`ScenarioTestLoadout.cs:86`, `:114-128`): the active
     // projectiles owned by `Main.myPlayer` whose `MinionSpawnInfo` is the
     // item-use record, in pool order.
@@ -460,7 +469,7 @@ fn fits_ammo_slot(kind: u16) -> bool {
 /// the `DualEquipArmor` bypass (`ItemID.cs:336`) and the accessory collision
 /// set, all reading the live `Player.armor` arrays.
 
-/// `ItemSlot.PickItemMovementAction` (`ItemSlot.cs:1484-1634`) — the action id
+/// `ItemSlot.PickItemMovementAction` (`ItemSlot.cs:1459-1612`) — the action id
 /// the C# assigns to the cursor's `check` item over `slot` of `context`: `-1`
 /// refuses the move, `0` is the generic move, `1` an equip, `2` a dye, `3`/`4`
 /// the shop arms, `5` the Journey duplicate. `target` is the C#'s `inv[slot]`,
@@ -492,21 +501,21 @@ pub(crate) fn pick_item_movement_action(
     let def = registry::get(check.kind);
     let mut result = -1;
     match context {
-        // `:1490-1492`
+        // `:1465-1467`
         0 => result = 0,
-        // `:1493-1498`
+        // `:1468-1473`
         1 => {
             if air || is_coin_kind(check.kind) {
                 result = 0;
             }
         }
-        // `:1499-1504`
+        // `:1474-1479`
         2 => {
             if fits_ammo_slot(check.kind) {
                 result = 0;
             }
         }
-        // `:1505-1507`
+        // `:1480-1482`
         3 => result = 0,
         // `:1483-1492` — `ChestUI.IsBlockedFromTransferIntoChest`
         // (`ChestUI.cs:1283-1294`): a favorited money trough (3213) into the
@@ -521,22 +530,22 @@ pub(crate) fn pick_item_movement_action(
                 result = 0;
             }
         }
-        // `:1515-1520` — `CanHavePrefixes` (`GetRollablePrefixes() != null`,
-        // `Item.cs:487-490`; `prefix::rollable_prefixes`).
+        // `:1493-1498` — `CanHavePrefixes` (`GetRollablePrefixes() != null`,
+        // `Item.cs:489-490`; `prefix::rollable_prefixes`).
         5 => {
             if air || crate::prefix::can_have_prefixes(check.kind) {
                 result = 1;
             }
         }
-        // `:1521-1523`
+        // `:1499-1501`
         6 => result = 0,
-        // `:1524-1529`
+        // `:1502-1507`
         7 => {
             if def.is_some_and(|d| d.material) || air {
                 result = 0;
             }
         }
-        // `:1530-1538` — `CanEquipInArmorSlot` over the live player + armour
+        // `:1508-1516` — `CanEquipInArmorSlot` over the live player + armour
         // set (S1-P-i48: the duplicate/collision halves and the
         // `DualEquipArmor` bypass are modelled in `equip_swap`).
         8 | 9 | 10 | 11 => {
@@ -548,9 +557,9 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1560-1565`
+        // `:1538-1543`
         12 | 25 | 27 | 33 => result = 2,
-        // `:1566-1579` — the shop buy/sell ladder.
+        // `:1544-1557` — the shop buy/sell ladder.
         15 => {
             let max = registry::max_stack(check.kind);
             if air && target.kind > 0 {
@@ -565,7 +574,7 @@ pub(crate) fn pick_item_movement_action(
                 result = 4;
             }
         }
-        // `:1580-1585` — `Main.projHook[shoot]`: the item's `shoot`
+        // `:1558-1563` — `Main.projHook[shoot]`: the item's `shoot`
         // (`ItemDef.projectile`) is an aiStyle-7 hook projectile.
         16 => {
             if air
@@ -5017,6 +5026,7 @@ impl App {
             items,
             player,
             new_and_shiny,
+            favorite_slots,
             ..
         } = self;
         let vault_enabled = player.as_ref().is_some_and(|p| p.void_vault_enabled);
@@ -5042,7 +5052,7 @@ impl App {
                         let moved = left.min(max - s.count);
                         s.count += moved;
                         left -= moved;
-                        crate::item::do_coins(&mut slots[..], i);
+                        crate::item::do_coins_fav(&mut slots[..], i, Some(&mut *favorite_slots));
                         if left == 0 {
                             break;
                         }
@@ -5062,7 +5072,7 @@ impl App {
                                 new_and_shiny[i] = true;
                             }
                             left = 0;
-                            crate::item::do_coins(&mut slots[..], i);
+                            crate::item::do_coins_fav(&mut slots[..], i, Some(&mut *favorite_slots));
                             break;
                         }
                     }
@@ -5111,6 +5121,7 @@ impl App {
                             Some(&mut carry),
                             audio,
                             rng,
+                            Some(&mut *favorite_slots),
                         );
                         left -= taken;
                     }
@@ -5751,6 +5762,7 @@ impl App {
                                         &fav,
                                         &mut self.audio,
                                         &mut rng,
+                                        &mut self.favorite_slots,
                                     );
                                     for i in 0..crate::bank::BANK_SLOTS {
                                         if p.vault_favorites[i] {
@@ -8884,6 +8896,11 @@ impl App {
             // toggle on, the scroll at the top.
             Action::Achievements => {
                 self.achievements_open = true;
+                // `OnActivate` -> `InitializePage` + `UpdateOrder`
+                // (`UIAchievementsMenu.cs:179,190`): snapshot the
+                // completed-first/id row order once at the open.
+                self.achievements_order =
+                    ui::achievements::sorted_row_snapshot(&self.achievements);
                 self.achievements_scroll = 0.0;
                 self.achievements_categories = [true; 4];
                 self.achievements_scroll_drag = None;
@@ -10034,7 +10051,7 @@ mod tests {
     }
 
     /// S1-H-6: `context_accepts` must reflect `ItemSlot.PickItemMovementAction`
-    /// (`ItemSlot.cs:1484-1634`) instead of accepting every context past 1/2.
+    /// (`ItemSlot.cs:1459-1612`) instead of accepting every context past 1/2.
     #[test]
     fn context_accepts_matches_the_pick_item_movement_action_table() {
         // ctx 7 (GuideItem, `:1524-1529`): the material flag (or air) is the
@@ -11744,7 +11761,8 @@ mod tests {
             p.hp = 250;
             p.max_hp = 400;
             p.mana = 60;
-            p.mana_max = 100;
+            p.mana_max_base = 100;
+            p.mana_max = 140; // effective cap (statManaMax2) — not what Prepare records
             p.buffs.buff_type[0] = 1;
             p.buffs.buff_time[0] = 600;
         }

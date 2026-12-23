@@ -179,10 +179,10 @@ pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
 
 // --- arms ------------------------------------------------------------------
 
-/// `DoSurfaceIsDesert` (`WorldGen.cs:2355-2591`), the normal (non-noSurface)
-/// arm only: the per-column band `worldSurface + Next(3)` conversions. The
-/// noSurface arm is a row-major scan keyed on the ice bands — not ported
-/// (no `noSurface` world state; documented at the module doc). Called from
+/// `DoSurfaceIsDesert` (`WorldGen.cs:2355-2586`): the `noSurface` row-major
+/// ice-band arm (`:2356-2505`, [`surface_is_desert_no_surface`]) returns
+/// before the normal per-column band `worldSurface + Next(3)`
+/// conversions (`:2507-2585`). Called from
 /// `cleanup::final_cleanup` (the C#'s Final Cleanup head, `:22146-22149`,
 /// W4-d106 R6) on a fresh `pass_rng("DoSurfaceIsDesert")` copy. `ws` is the
 /// real `Main.worldSurface` layer anchor (`gv.layers()`).
@@ -194,9 +194,15 @@ pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
 /// sources/targets are disjoint; the 23/199/109 arms re-skin the 7×7 `53`
 /// neighbourhood to 112/234/116 (`:2545-2583`), and the wall clear is gated
 /// on `active && type == 53` (`:2585`).
-pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64, _micro: MicroSeedFlags, _active: u32) {
-    // `:2357-2360` — the skyblock early-out.
+pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64, micro: MicroSeedFlags, _active: u32) {
+    // `:2352-2355` — the skyblock early-out.
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
+    // `:2356-2505` — the noSurface row-major ice-band arm; returns before the
+    // normal per-column loop at `:2507` (c31267).
+    if micro.contains(MicroSeedFlags::NO_SURFACE) {
+        surface_is_desert_no_surface(world, rng);
         return;
     }
     for x in 0..world.width {
@@ -262,6 +268,186 @@ pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64
                 }
             }
             y += 1;
+        }
+    }
+}
+
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): active, `tileSolid`,
+/// not `tileSolidTop`, not a half-brick/slope, not actuated-off.
+fn solid_tile_plain(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+            && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+    })
+}
+
+/// The rim-restoration conversion of the `noSurface` desert arm
+/// (`WorldGen.cs:2455-2466`): `397 -> 147`, `396 -> 161`, `53 -> 224`.
+fn desert_rim_convert(world: &mut World, x: i32, y: i32) {
+    let kind = kind_at(world, x, y);
+    if kind == 397 {
+        set_kind(world, x, y, 147);
+    } else if kind == 396 {
+        set_kind(world, x, y, 161);
+    } else if kind == 53 {
+        set_kind(world, x, y, 224);
+    }
+}
+
+/// `DoSurfaceIsDesert`'s `noSurface` arm (`WorldGen.cs:2356-2505`), the
+/// row-major ice-band scan: repaints the 147/161 band walls (216 solid / 187
+/// hollow with the random neighbour speckle), converts the band tiles to
+/// 397/396, adds the remix cactus/rim arm and restores the row rim.
+fn surface_is_desert_no_surface(world: &mut World, rng: &mut super::Rng) {
+    let (width, height) = (world.width, world.height);
+    let world_surface = world.world_surface;
+    let rock_layer = world.rock_layer;
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    // `Main.UnderworldLayer` = `maxTilesY - 200`.
+    let underworld_layer = height - 200;
+    for i in 5..(height - 5) {
+        // `:2360-2375` — the x span of tiles 147/161 on this row.
+        let mut num = width + 10;
+        let mut num2 = -10i32;
+        for j in 0..width {
+            let kind = kind_at(world, j, i);
+            if kind == 147 || kind == 161 {
+                if j > num2 {
+                    num2 = j;
+                }
+                if j < num {
+                    num = j;
+                }
+            }
+        }
+        for k in 5..(width - 5) {
+            if k >= num && k <= num2 {
+                // `:2380-2402` — the band interior repaint. The C# `&&`/`||`
+                // short-circuit order fixes the draw sequence: `Next(3)` once,
+                // then the remix `Next(-1,2)`, then the two `Next(3)` speckles.
+                let first = (i as f64) >= world_surface - rng.range(0, 3) as f64;
+                if first
+                    && k > num
+                    && k < num2
+                    && (!remix || !((i as f64) > rock_layer + rng.range(-1, 2) as f64))
+                {
+                    let wall = wall_at(world, k, i);
+                    if wall == 0 || wall == 40 || wall == 71 {
+                        if solid_tile_plain(world, k, i) || wall == 40 || wall == 71 {
+                            if let Some(t) = world.tile_mut(k, i) {
+                                t.wall = 216;
+                            }
+                        } else {
+                            if let Some(t) = world.tile_mut(k, i) {
+                                t.wall = 187;
+                            }
+                            if rng.range(0, 3) == 0 {
+                                if let Some(t) = world.tile_mut(k, i - 1) {
+                                    t.wall = 187;
+                                }
+                            }
+                            if rng.range(0, 3) == 0 {
+                                if let Some(t) = world.tile_mut(k, i + 1) {
+                                    t.wall = 187;
+                                }
+                                if rng.range(0, 3) == 0 {
+                                    if let Some(t) = world.tile_mut(k, i + 2) {
+                                        t.wall = 187;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // `:2403-2410` — the band tile conversion.
+                let kind = kind_at(world, k, i);
+                if kind == 147 {
+                    set_kind(world, k, i, 397);
+                } else if kind == 161 {
+                    set_kind(world, k, i, 396);
+                }
+                // `:2411-2436` — the remix cactus arm or the speckle/place arm.
+                if remix && (i as f64) > rock_layer + rng.range(-1, 2) as f64 {
+                    if active_at(world, k, i - 1) {
+                        continue;
+                    }
+                    let num3 = rng.range(5, 8);
+                    let mut l = i;
+                    while l < underworld_layer
+                        && l <= i + num3
+                        && solid_tile3(world, k, l)
+                        && solid_tile3(world, k, l + 1)
+                    {
+                        let kind = kind_at(world, k, l);
+                        if matches!(kind, 147 | 161 | 397 | 396) {
+                            set_kind(world, k, l, 53);
+                        }
+                        l += 1;
+                    }
+                } else if rng.range(0, 2) == 0
+                    && !active_at(world, k, i - 1)
+                    && !active_at(world, k + 1, i - 1)
+                    && !active_at(world, k, i - 2)
+                    && !active_at(world, k + 1, i - 2)
+                {
+                    if rng.range(0, 2) == 0 {
+                        super::desert::place_tile(world, rng, k, i - 1, 485, 0);
+                    } else {
+                        super::desert::place_tile(world, rng, k, i - 1, 484, 0);
+                    }
+                }
+            } else {
+                // `:2438-2502` — the rim restoration (no draws).
+                let wall = wall_at(world, k, i);
+                if wall != 187 && wall != 216 {
+                    continue;
+                }
+                if !active_at(world, k, i) && kind_at(world, k, i) == 0 {
+                    set_kind(world, k, i, 147);
+                }
+                // `:2448-2451` — `KillTile(k, i)` for the desert cacti.
+                let kind = kind_at(world, k, i);
+                if kind == 484 || kind == 485 {
+                    if let Some(t) = world.tile_mut(k, i) {
+                        t.kind = 0;
+                        t.flags &= !crate::tile::FLAG_ACTIVE;
+                    }
+                }
+                // `:2452-2468` — the left run.
+                let mut num4 = k;
+                while num4 > 0
+                    && active_at(world, num4, i)
+                    && matches!(kind_at(world, num4, i), 397 | 396 | 53 | 404)
+                {
+                    desert_rim_convert(world, num4, i);
+                    num4 -= 1;
+                }
+                // `:2469-2483` — the right run.
+                let mut num4 = k + 1;
+                while num4 < width
+                    && active_at(world, num4, i)
+                    && matches!(kind_at(world, num4, i), 397 | 396 | 53 | 404)
+                {
+                    desert_rim_convert(world, num4, i);
+                    num4 += 1;
+                }
+                // `:2484-2500` — the vertical run above the rim.
+                let mut num5 = i - 1;
+                while num5 > 0
+                    && (i == (rock_layer / 2.0) as i32
+                        || matches!(kind_at(world, k, num5), 397 | 396 | 53 | 404))
+                {
+                    desert_rim_convert(world, k, num5);
+                    num5 -= 1;
+                }
+                if let Some(t) = world.tile_mut(k, i) {
+                    t.wall = 0;
+                }
+            }
         }
     }
 }

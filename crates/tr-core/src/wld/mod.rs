@@ -6,7 +6,7 @@
 //! v329 v2 shape. The header+flags and tile sections are decoded in full;
 //! the eight remaining sections live in [`sections`], whose registry drives both
 //! the pointer verification on load and the prologue/sections/footer assembly
-//! on save (`SaveWorld_Version2:1150`).
+//! on save (`SaveWorld_Version2:1167`).
 
 use std::path::Path;
 
@@ -27,28 +27,47 @@ const FILE_METADATA_SIZE: usize = 20;
 /// `GetAllMetadata:198` (`num > 329`) and `ValidateWorld:3048` accept up to
 /// 329 inclusive; 1.4.5.8's 326 is obsolete (c3180 / a20-082).
 const FORMAT_VERSION: i32 = 329;
-/// `SaveWorld_Version2:1152`: eleven section end-offsets.
+/// `SaveWorld_Version2:1169`: eleven section end-offsets.
 const SECTION_COUNT: usize = 11;
 /// Offset of the pointer table inside the prologue: 4 (version) + 20
-/// (metadata) + 2 (count) (`SaveHeaderPointers:1208-1217`).
+/// (metadata) + 2 (count) (`SaveHeaderPointers:1225-1236`).
 const POINTER_TABLE_OFFSET: usize = 26;
 /// `FileType.World` (`IO/FileType.cs`): the value stored in the metadata head.
 const FILE_TYPE_WORLD: u8 = 2;
 /// `FileMetadata.MAGIC_NUMBER` (`IO/FileMetadata.cs:8`).
 const FILE_METADATA_MAGIC: u64 = 27981915666277746;
 
+/// Ceiling on the tile count a loaded `.wld` may allocate: Terraria's Large
+/// world (`8400 x 2400 = 20 160 000` tiles). The C# has no per-axis check, but
+/// `WorldGen.clearWorld()` runs inside `LoadWorld`'s try/catch
+/// (`WorldFile.cs:708-807`), so a crafted header fails the load instead of
+/// aborting the process; rejecting before `World::new`'s eager allocation
+/// keeps that contract.
+const MAX_WORLD_TILES: i64 = 8400 * 2400;
+
+fn check_world_size(width: i32, height: i32) -> Result<()> {
+    if width <= 0 || height <= 0 {
+        bail!("implausible world size {width}x{height}");
+    }
+    let tiles = i64::from(width) * i64::from(height);
+    if tiles > MAX_WORLD_TILES {
+        bail!("implausible world size {width}x{height} ({tiles} tiles exceeds {MAX_WORLD_TILES})");
+    }
+    Ok(())
+}
+
 /// `WorldFile.CreateMetadata`'s `WorldGeneratorVersion` literal
 /// (`IO/WorldFile.cs:607`; `Main.WorldGeneratorVersion` `Main.cs:230`). The
 /// reference decompile (1.4.6.2) writes `1413044240385uL`; the port now stamps
 /// that exact value (a15-tw04-1 — the old `1400159338497` was 1.4.5.8 drift and
 /// `1400159338497` appears nowhere in the reference tree). A world the port
-/// *generates* stamps it; a loaded file keeps its own (`LoadHeader:1960`).
+/// *generates* stamps it; a loaded file keeps its own (`LoadHeader:1986`).
 pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 
 /// The created world's identity stamp — `WorldFile.CreateMetadata`
 /// (`WorldFile.cs:604-608`): `CreationTime = DateTime.Now` (`:604`, the port stamps
 /// Utc — ANALYSIS "The save files' wall clock"), `WorldGeneratorVersion =
-/// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:604`).
+/// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:608`).
 ///
 /// `WorldId` is NOT stamped here: the C# rolls it mid-generation from
 /// `genRand.Next(int.MaxValue)` (`WorldGen.cs:11364`), and the pipeline
@@ -68,7 +87,7 @@ pub fn stamp_created_identity(world: &mut World, rng: &mut crate::unified_random
 
 /// The port's `Guid.NewGuid` stand-in (see [`stamp_created_identity`]): a
 /// v4-shaped GUID drawn from the supplied RNG. Also used for a pre-181
-/// `.wld`, whose `LoadHeader` synthesises a fresh GUID (`WorldFile.cs:1966-1969`).
+/// `.wld`, whose `LoadHeader` synthesises a fresh GUID (`WorldFile.cs:1988-1995`).
 fn new_identity_guid(rng: &mut crate::unified_random::UnifiedRandom) -> [u8; 16] {
     let mut guid = [0u8; 16];
     rng.next_bytes(&mut guid);
@@ -107,7 +126,7 @@ pub struct LoadedWorld {
     /// The eight sections past the tiles (`load_sections`'s output). Empty
     /// when the file's pointer table stops before them.
     pub sections: SectionData,
-    /// `WorldFile._versionNumber` (`LoadFileFormatHeader:1902`): the format
+    /// `WorldFile._versionNumber` (`LoadFileFormatHeader:1932`): the format
     /// version the load-side fix-ups gate on (the chests' `< 115` dresser
     /// pass, `LoadChests:2801-2804`).
     pub version: i32,
@@ -156,7 +175,7 @@ impl FileMetadata {
 
 /// The `.wld` prologue: version, metadata, the section table (end offsets) and
 /// the importance bitmap — everything a reader needs before the sections
-/// (`LoadFileFormatHeader:1902`).
+/// (`LoadFileFormatHeader:1928`).
 pub struct SectionTable<'a> {
     data: &'a [u8],
     version: i32,
@@ -336,7 +355,8 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     let mut generator_version = 0u64;
     let mut unique_id = [0u8; 16];
     if version >= 179 {
-        // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:216-225`): the
+        // `Main.ActiveWorldFileData.SeedText` (`WorldFileData.cs:83`; read at
+        // `WorldFile.cs:1984`): the
         // v179 arm stored an i32, every later arm a string. The raw text is
         // kept verbatim on `World.seed_text` (D1-2, via `set_seed_text` below)
         // and `seed` derives from it through `TranslateSeed` (the next block);
@@ -363,7 +383,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
             *b = r.u8()?;
         }
     } else {
-        // `LoadHeader:1962-1969`: a pre-181 file has no stored GUID; the C#
+        // `LoadHeader:1988-1995`: a pre-181 file has no stored GUID; the C#
         // synthesises `Guid.NewGuid()` (D1-12). Two old worlds otherwise
         // share the all-zero id.
         unique_id = new_identity_guid(&mut identity_rng());
@@ -379,17 +399,24 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     let height = r.i32()?;
     let width = r.i32()?; // yes: Y before X in the file
     // `LoadHeader:2001-2003`: the C# stores `Main.maxTilesY`/`Main.maxTilesX`
-    // verbatim and calls `WorldGen.clearWorld()` — there is NO upper-bound
-    // refusal (`c3182 / a20-084`). Only non-positive sizes (which cannot size
-    // the grid) are rejected here.
-    if width <= 0 || height <= 0 {
-        bail!("implausible world size {width}x{height}");
-    }
+    // verbatim and calls `WorldGen.clearWorld()`. The tile count is bounded
+    // (`MAX_WORLD_TILES`) before `World::new`'s eager allocation; a crafted
+    // header then returns Err like the C# catchable load failure instead of
+    // panicking/aborting.
+    check_world_size(width, height)?;
 
     let mut world = World::new(name, width, height);
+    // `WorldGen.clearWorld` (`WorldGen.cs:6980-6983`): `LoadHeader` resets the
+    // four pre-hardmode tiers to -1 before `LoadWorldFlags`; a pre-140 file's
+    // flags reader returns before its own reset arm (`flags.rs`), so seed the
+    // quartet here and let `check_saved_ore_tiers` re-derive it.
+    world.ore_tiers.copper = -1;
+    world.ore_tiers.iron = -1;
+    world.ore_tiers.silver = -1;
+    world.ore_tiers.gold = -1;
     world.bounds = Some([left, right, top, bottom]);
     world.seed = seed;
-    // `LoadWorld:713-723`: a pre-141 file carries no CreationTime in its
+    // `LoadWorld:729-739`: a pre-141 file carries no CreationTime in its
     // header — the loader stamps the file's OS creation time (the port's Utc
     // stand-in); with no path (in-memory parse) the C# cloud arm's
     // `DateTime.Now` stand-in applies (D1-13).
@@ -397,9 +424,9 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         world.creation_time = created.unwrap_or_else(crate::clock::utc_now_binary);
     }
     // D1-2: the seed text rides the header verbatim, so a text seed survives a
-    // `.wld` re-save (`WorldFile.cs:1224` writes it back unchanged). The text
+    // `.wld` re-save (`WorldFile.cs:1241` writes it back unchanged). The text
     // is authoritative even when empty: pre-179 headers load `SetSeedToEmpty`
-    // (`WorldFile.cs:219-224`), so the writer must emit `""`, not `"0"`.
+    // (`WorldFileData.cs:357/378`), so the writer must emit `""`, not `"0"`.
     world.set_seed_text(seed_text.clone());
     world.generator_version = generator_version;
     world.unique_id = unique_id;
@@ -414,7 +441,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // lands the triple in `World`, and nothing between `:2156` and the end of
     // the walk touches it, so the post-walk position is byte-equivalent.
     fix_endless_rain_worlds(&mut world, version, &seed_text);
-    // `LoadWorld_Version2:1772-1775`: the header must end exactly at pointer 1.
+    // `LoadWorld_Version2:1798-1801`: the header must end exactly at pointer 1.
     expect_section_end(&r, &table.pointers, 1)?;
 
     // --- tile section ------------------------------------------------------
@@ -426,7 +453,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     expect_section_end(&r, &table.pointers, 2)?;
     // The sections past the tiles: pointer sanity (a pointer past EOF or going
     // backwards is a hard reject); `load_sections` re-checks each pointer it
-    // walks below (`LoadWorld_Version2:1781+`'s end-offset assertions).
+    // walks below (`LoadWorld_Version2:1793-1878`'s end-offset assertions).
     skip_sections(&r, &table)?;
 
     // --- the eight sections past the tiles (`LoadWorld_Version2:1802-1878`) --
@@ -450,7 +477,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     if version < 258 {
         convert_illuminant_paint_to_new_field(&mut world);
     }
-    // `WorldFile.cs:730`: `CheckSavedOreTiers` runs after a successful load —
+    // `WorldFile.cs:746`: `CheckSavedOreTiers` runs after a successful load —
     // a pre-216 file (or a -1 quartet) re-derives the four metals from the
     // tiles. `spawnTileY` keeps the file's value (`LoadWorldFlags:2095`); the
     // old `compute_spawn_y` override was a deviation, removed with S1-J-3b.
@@ -483,11 +510,8 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
 /// `UnifiedRandom::new(0)` through those branches in the same C# order.
 ///
 /// Legacy approximations (none changes the stream cursor):
-/// - pre-38 chest items use `ItemID.FromLegacyName` — its generated dictionary
-///   lives in the tr-app item table, so the name is consumed and the slot
-///   loads as air (`kind = 0`);
-/// - the v31..83 `NPC.setNPCName` strings are consumed but not stored (the
-///   port's NPC names come from localization);
+/// - the v31..83 `NPC.setNPCName` strings are stored on `WldNpcs::legacy_names`
+///   and applied by the app glue (`tr_app::npc::from_wld`);
 /// - `WorldGen.tileCounts` / `AddUpAlignmentCounts` are recomputed on demand
 ///   (`scene_scan.rs`, B7) instead of accumulated here.
 fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<LoadedWorld> {
@@ -503,11 +527,9 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     let bottom = r.i32()?;
     let height = r.i32()?; // maxTilesY
     let width = r.i32()?; // maxTilesX
-    // `:3499-3500`: stored verbatim, then `WorldGen.clearWorld()` — like
-    // `LoadHeader:2001-2003`, no upper-bound refusal (`c3182 / a20-084`).
-    if width <= 0 || height <= 0 {
-        bail!("implausible world size {width}x{height}");
-    }
+    // `:3499-3500`: stored verbatim, then `WorldGen.clearWorld()` — same
+    // `MAX_WORLD_TILES` guard as `LoadHeader:2001-2003`.
+    check_world_size(width, height)?;
     // `:3501-3508`: GameMode bool from 112 (expert = 1, else classic).
     let game_mode = if version >= 112 {
         i32::from(r.bool()?)
@@ -524,6 +546,13 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     };
 
     let mut world = World::new(world_name.clone(), width, height);
+    // `WorldGen.clearWorld` (`WorldGen.cs:6980-6983`, called at
+    // `WorldFile.cs:3517`): the quartet starts at -1 so the post-load
+    // `check_saved_ore_tiers` re-derives it from the tile counts.
+    world.ore_tiers.copper = -1;
+    world.ore_tiers.iron = -1;
+    world.ore_tiers.silver = -1;
+    world.ore_tiers.gold = -1;
     world.world_id = world_id;
     world.bounds = Some([left, right, top, bottom]);
     world.game_mode = game_mode;
@@ -831,13 +860,20 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
                     }
                 }
             }
-            // `:3836-3840`: actuator + inactive.
+            // `:3836-3840`: actuator + inactive. `Tile.actuator(bool)`/
+            // `Tile.inActive(bool)` (`Tile.cs:611-621`, `:696-706`) SET or
+            // CLEAR the bit, so a raw color byte's 0x40 bit is cleared again
+            // when the following bool is false.
             if version >= 42 {
                 if r.bool()? {
                     tile.flags |= FLAG_ACTUATOR;
+                } else {
+                    tile.flags &= !FLAG_ACTUATOR;
                 }
                 if r.bool()? {
                     tile.flags |= FLAG_INACTIVE;
+                } else {
+                    tile.flags &= !FLAG_INACTIVE;
                 }
             }
             // `:3841-3845`: the run count (zero before 25).
@@ -910,10 +946,10 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             if version >= 38 {
                 kind = r.i32()?;
             } else {
-                // `ItemID.FromLegacyName` (`ID/ItemID.cs:14654-14718`): the
-                // generated legacy-name dictionary lives in the tr-app item
-                // table; consume the name, load the slot as air (see the doc).
-                let _legacy_name = r.string()?;
+                // `ItemID.FromLegacyName` (`ID/ItemID.cs:14654-14718`): resolve
+                // the legacy name to its item type; unknown names load as air.
+                let legacy_name = r.string()?;
+                kind = sections::chests::legacy_item_kind(&legacy_name, version);
             }
             let prefix = if version >= 36 { r.u8()? } else { 0 };
             slots[m] = sections::WldChestSlot {
@@ -3162,7 +3198,10 @@ mod tests {
         assert_eq!(w.ore_tiers.cobalt, 221);
         assert_eq!(w.ore_tiers.mythril, 222);
         assert_eq!(w.ore_tiers.adamantite, 223);
-        assert_eq!(w.ore_tiers.copper, 7, "the classic quartet keeps the C# defaults");
+        assert_eq!(
+            w.ore_tiers.copper, 166,
+            "clearWorld resets the quartet to -1; zero ore tiles tie to tin"
+        );
         assert_eq!(w.forest_bg_styles, [1, 1, 1, 1], "setBG(0) and setBG(10..12) share style");
         assert_eq!(w.corrupt_bg_style, 2);
         assert_eq!(w.jungle_bg_style, 3);
@@ -3197,7 +3236,7 @@ mod tests {
         assert_eq!(w.ore_tiers.cobalt, 107);
         assert_eq!(w.ore_tiers.mythril, 108);
         assert_eq!(w.ore_tiers.adamantite, 111);
-        assert_eq!(w.ore_tiers.copper, 7);
+        assert_eq!(w.ore_tiers.copper, 166);
         assert_eq!((w.spawn_x, w.spawn_y), (10, 12));
         assert_eq!(w.moon_phase, 3);
         assert!(w.blood_moon);

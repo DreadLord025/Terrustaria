@@ -102,7 +102,7 @@ objects stay data: one `TileObjectDef` entry with the C# numbers in the doc comm
 - In-development features get a `TR_<FEATURE>` env pin for screenshots/tests
   (`TR_HOOK`, `TR_SHOT`, `TR_CAM`, `TR_DAY`, `TR_UI`, `TR_DEBUG=0`, …) + `tools/pixel_diff.py`;
   two identical runs must be SHA256-equal.
-- Full suite: `cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids` —
+- Full suite: `cargo test --workspace` —
   judge only the `test result: ok` lines, cargo may exit 1 on success in this repo.
 
 ## 6. Naming Conventions

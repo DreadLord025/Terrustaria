@@ -1,5 +1,5 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave N: sites 142-151 of
-//! `Kill_Bombs_DoUsualKillCode` (`:78012`-`:78199`).
+//! `Kill_Bombs_DoUsualKillCode` (`:79753`-`:79950`; fn `:79387`-`:80282`).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent). Dust bodies are the dust lanes'
@@ -10,10 +10,10 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 142 | `:78012` | 779/783/862/863 rocket corners (the wave-E row) |
-//! | 143 | `:78057` | 776-804 cluster, 4 corners at ×0.8 only |
-//! | 144-147 | `:78124`-`:78136` | 133-930 dynamite, the wave-L two-pass row |
-//! | 148-151 | `:78187`-`:78199` | 139-341 sticky bomb, 12-gore offset row |
+//! | 142 | `:79759` | 779/783/862/863 rocket corners (the wave-E row) |
+//! | 143 | `:79804` | 776-804 cluster, 4 corners at ×0.8 only |
+//! | 144-147 | `:79871`-`:79883` | 133-930 dynamite, the wave-L two-pass row |
+//! | 148-151 | `:79934`-`:79946` | 139-341 sticky bomb, 12-gore offset row |
 //!
 //! ## RNG notes specific to this wave
 //!
@@ -32,7 +32,6 @@
 //!   then ±1 signs. A distinct fn (offset + different scale values).
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_e::rocket_corner_gores;
@@ -44,8 +43,8 @@ use tr_core::loot::DropRng;
 #[cfg(test)]
 use tr_core::UnifiedRandom;
 
-/// Site 142 — the 779/783/862/863 rocket corners (`Projectile.cs:78006-
-/// 78018`): the wave-E rocket row verbatim, keep-one.
+/// Site 142 — the 779/783/862/863 rocket corners (`Projectile.cs:79753-
+/// 79765`): the wave-E rocket row verbatim, keep-one.
 pub fn rocket_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
@@ -64,8 +63,8 @@ pub fn rocket_bomb_gores(
     rocket_corner_gores(&q, gore, rng, world);
 }
 
-/// Site 143 — the 776-804 cluster's four corners (`Projectile.cs:78051-
-/// 78062`): the two-pass loop with `num49 = 2..=2` — ONE pass at scale 0.8,
+/// Site 143 — the 776-804 cluster's four corners (`Projectile.cs:79798-
+/// 79809`): the two-pass loop with `num49 = 2..=2` — ONE pass at scale 0.8,
 /// four `NewGoreDirect(anchor, Zero, Next(61,64))`, scale-before-signs ±1.
 /// `anchor` is the OLD centre minus (11, 11) (`Resize(22, 22)` at `:79769`).
 pub fn cluster_bomb_gores(
@@ -79,7 +78,7 @@ pub fn cluster_bomb_gores(
     // hands the un-resized 14x14 slot, so re-derive it (identity after a
     // resize).
     let anchor = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
-    // `:78051-78062` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    // `:79798-79809` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for (sx, sy) in signs {
         let ty = rng.next_range(61, 64);
@@ -92,7 +91,7 @@ pub fn cluster_bomb_gores(
 }
 
 /// Sites 144-147 — the 133-930 dynamite's eight-gore two-pass block
-/// (`Projectile.cs:78117-78140`): the wave-L `kill312_gores` row verbatim,
+/// (`Projectile.cs:79864-79887`): the wave-L `kill312_gores` row verbatim,
 /// keep-one.
 pub fn dynamite_gores(
     p: &Projectile,
@@ -100,7 +99,7 @@ pub fn dynamite_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    // `:78097-78103` - C# recentres to 22x22 before the gores, so its
+    // `:79845-79850` - C# recentres to 22x22 before the gores, so its
     // `base.position` is the old centre minus (11, 11). The shared
     // `kill312_gores` reads `p.pos`, so hand it the recentred copy.
     let mut q = p.clone();
@@ -109,7 +108,7 @@ pub fn dynamite_gores(
 }
 
 /// Sites 148-151 — the 139-341 sticky bomb's twelve-gore three-pass block
-/// (`Projectile.cs:78176-78203`): `num67` 0..2, scales 0.33/0.66/1.0, each
+/// (`Projectile.cs:79923-79950`): `num67` 0..2, scales 0.33/0.66/1.0, each
 /// four corners at the OFFSET position `pos + (width/2 - 24, height/2 -
 /// 24)` (INTEGER division), `NewGore`, scale-before-signs ±1. The caller
 /// resized to 80×80 first.
@@ -160,7 +159,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:78051-78062` — the cluster: ONE pass at ×0.8, four
+    /// `Projectile.cs:79798-79809` — the cluster: ONE pass at ×0.8, four
     /// corners scale-before-signs.
     #[test]
     fn w4_g16_the_cluster_bomb_single_pass_at_eight_tenths() {
@@ -170,7 +169,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(99);
         cluster_bomb_gores(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(99);
-        // `:78053-78055` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
+        // `:79800-79802` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
         let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         // anchor = old centre - 11 = (100 + 80/2 - 11) = 129.
         let anchor = Vec2::new(129.0, 129.0);
@@ -186,7 +185,7 @@ mod tests {
         assert_eq!(gore.slots()[..4].iter().filter(|g| g.active).count(), 4);
     }
 
-    /// `Projectile.cs:78176-78203` — the sticky bomb: 12 gores at the
+    /// `Projectile.cs:79923-79950` — the sticky bomb: 12 gores at the
     /// offset position, three passes 0.33/0.66/1.0.
     #[test]
     fn w4_g16_the_sticky_bomb_offset_three_passes() {

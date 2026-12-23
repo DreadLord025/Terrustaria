@@ -1,4 +1,4 @@
-//! The `WorldGen.TileRunner` blob walker (`WorldGen.cs:76770-77142`).
+//! The `WorldGen.TileRunner` blob walker (`WorldGen.cs:77820-78271`).
 //!
 //! The random-walk routine vanilla uses for every ore vein, chasm, mud patch
 //! and hellstone column: a point walks with a clamped velocity while carving a
@@ -8,22 +8,22 @@
 //! [`crate::seeds::SeedFlags`] so a classic world replays the pre-M5-SEED-1
 //! ledger exactly (`world_hash`'s two pinned constants are the contract):
 //!
-//! * the `!GenVars.mudWall` strength/steps modifiers (`:76772-76788`) — the
+//! * the `!GenVars.mudWall` strength/steps modifiers (`:77900-77916`) — the
 //!   drunk pair `±80%` on both, the remix `±50%` on strength, and the For The
 //!   Worthy `±120%` on strength plus `Next(3)` extra steps for every
 //!   `type != 57`;
-//! * the `num3` liquid-type lottery (`:76805-76821`) and its two resets
-//!   (`:76828-76830`, `:76860-76863`);
-//! * the drunk 1-in-30 position teleport (`:76823-76827`) and the drunk ash
-//!   candidate skip (`:76866`);
-//! * the drunk `(!drunk || Next(3) != 0)` ladder gate (`:77003`);
-//! * the drunk extra X-velocity nudge (`:77088-77091`).
+//! * the `num3` liquid-type lottery (`:77933-77948`) and its two resets
+//!   (`:77956-77959`, `:77988-77991`);
+//! * the drunk 1-in-30 position teleport (`:77951-77955`) and the drunk ash
+//!   candidate skip (`:77994`);
+//! * the drunk `(!drunk || Next(3) != 0)` ladder gate (`:78131`);
+//! * the drunk extra X-velocity nudge (`:78216-78219`).
 //!
-//! Ported earlier for the M5-BIOME passes (the wall arm `:76875-76888`, the
-//! `type < 0` liquid path `:76889-76913` including the remix `oceanDepths`
-//! lava split `:76899-76909`, the 367/368 shell walls `:76914-76921`, the
-//! `type == 59` branches `:76963/:76995-76999/:77123-77141`, the `flag4`
-//! protection chain `:78050-78101`).
+//! Ported earlier for the M5-BIOME passes (the wall arm `:78003-78016`, the
+//! `type < 0` liquid path `:78017-78041` including the remix `oceanDepths`
+//! lava split `:78027-78033`, the 367/368 shell walls `:78042-78049`, the
+//! `type == 59` branches `:78091/:78123-78127/:78251-78270`, the `flag4`
+//! protection chain `:78050-78104`).
 //!
 //! One arm is a seam rather than live code:
 //!
@@ -58,14 +58,13 @@ use crate::tiledata::{SET_CAN_BE_CLEARED_DURING_GENERATION, SET_ORE, TILE_SOLID,
 use crate::tileobject::tile_cut;
 use crate::world::World;
 
-/// The defaulted `TileRunner` parameters (`WorldGen.cs:76770`): ore calls use
+/// The defaulted `TileRunner` parameters (`WorldGen.cs:77820`): ore calls use
 /// every default; the hellstone columns pass `add_tile`/`speed`/`no_y_change`;
 /// the M5-BIOME mud runners pass `mud_wall` and the `GenVars` depth anchors.
 /// The depth-anchor defaults (0.0) are inert only for callers that never read
 /// them (ore runners, every kind other than 59 / negative). Every negative-kind
-/// caller threads the real `GenVars` anchors (the JunglePass finishing touches);
-/// a kind-59 caller that still omits `water_line` (the mushroom patch) reads
-/// 0.0 and needs the pipeline's `GenVars` value threaded.
+/// and kind-59 caller threads the real `GenVars` anchors (the JunglePass
+/// finishing touches, the mushroom patch and the cave diggers).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TileRunnerOpts {
     pub add_tile: bool,
@@ -74,16 +73,16 @@ pub(crate) struct TileRunnerOpts {
     pub no_y_change: bool,
     pub over_ride: bool,
     pub ignore_tile_type: i32,
-    /// `GenVars.mudWall` (`WorldGen.cs:76772`, `:76875`): arms the mud/jungle
+    /// `GenVars.mudWall` (`WorldGen.cs:77900`, `:78003`): arms the mud/jungle
     /// wall lining inside the runner disc.
     pub mud_wall: bool,
-    /// `Main.rockLayer` — read by the kind-59 downward force (`:77133`).
+    /// `Main.rockLayer` — read by the kind-59 downward force (`:78261`).
     pub rock_layer: f64,
-    /// `GenVars.waterLine` — read by the kind-59 liquid clear (`:76995`) and
-    /// the type -2 water fill (`:76895`).
+    /// `GenVars.waterLine` — read by the kind-59 liquid clear (`:78123`) and
+    /// the type -2 water fill (`:78023`).
     pub water_line: f64,
-    /// `GenVars.lavaLine` — read by the wall-arm depth split (`:76877`) and
-    /// the type -2 lava fill (`:76895`, `:76906`).
+    /// `GenVars.lavaLine` — read by the wall-arm depth split (`:78005`) and
+    /// the type -2 lava fill (`:78023`, `:78031`).
     pub lava_line: f64,
     /// `GenVars.UndergroundDesertLocation` (`WorldGen.cs:78062`): the kind-59
     /// containment of the sand case — an active sand cell inside this rect is
@@ -92,10 +91,10 @@ pub(crate) struct TileRunnerOpts {
     /// `GenVars.underground_desert` by every mud-59 caller (`biomes.rs`).
     pub underground_desert: Option<super::desert::Rect>,
     /// M5-SEED-1: the classic secret-seed flags the runner's own arms read
-    /// (`WorldGen.cs:76774-76788` — the drunk/remix/for-the-worthy strength
-    /// and steps modifiers; `:76805-76821` — the `num3` liquid-type lottery;
-    /// `:76823-76866` — the drunk teleport, resets and ash skip; `:77003`
-    /// — the drunk ladder gate; `:77088-77091` — the drunk X nudge).
+    /// (`WorldGen.cs:77902-77915` — the drunk/remix/for-the-worthy strength
+    /// and steps modifiers; `:77933-77948` — the `num3` liquid-type lottery;
+    /// `:77951-77994` — the drunk teleport, resets and ash skip; `:78131`
+    /// — the drunk ladder gate; `:78216-78219` — the drunk X nudge).
     /// `Default` = a classic world, so every existing call site is
     /// byte-identical until it sets the flags.
     pub flags: crate::seeds::SeedFlags,
@@ -104,7 +103,7 @@ pub(crate) struct TileRunnerOpts {
 impl TileRunnerOpts {
     /// The caller-side constructor that carries the world's seed flags:
     /// vanilla's drunk/for-the-worthy/remix modifiers fire on **every**
-    /// `TileRunner` call (`WorldGen.cs:76772-76788`), not only the ore
+    /// `TileRunner` call (`WorldGen.cs:77902-77915`), not only the ore
     /// passes, so each caller seeds its opts from the generated world
     /// (`World.seeds`, the publication of `GenOptions::flags`).
     pub(crate) fn for_world(world: &World) -> Self {
@@ -134,13 +133,13 @@ impl Default for TileRunnerOpts {
     }
 }
 
-/// `TileID.Sets.NonSolidSaveSlopes` (`TileID.cs:496`) — the eight non-solid
+/// `TileID.Sets.NonSolidSaveSlopes` (`TileID.cs:179`) — the eight non-solid
 /// kinds that keep their slopes through a runner write.
 const NON_SOLID_SAVE_SLOPES: [i32; 8] = [131, 351, 336, 340, 342, 341, 343, 344];
 
-/// `TileID.Sets.SaveSlopes` (`TileID.cs:468-471`): filled in `PostSetupContent`
+/// `TileID.Sets.SaveSlopes` (`TileID.cs:429-432`): filled in `PostSetupContent`
 /// — every solid tile plus the eight non-solid kinds above. The runner's
-/// slope-clear flag reads it (`WorldGen.cs:76802`: `type >= 0 &&
+/// slope-clear flag reads it (`WorldGen.cs:77930`: `type >= 0 &&
 /// !TileID.Sets.SaveSlopes[type]`), so solid runner kinds keep their slopes.
 /// Shared with the Tile Cleanup pass's whole-world slope clear (W4-d106 R3,
 /// `cleanup.rs` — the generated `SET_SAVE_SLOPES` bitset is empty because the
@@ -150,19 +149,19 @@ pub(crate) fn save_slopes(kind: i32) -> bool {
     (kind >= 0 && TILE_SOLID.has(kind as u16)) || NON_SOLID_SAVE_SLOPES.contains(&kind)
 }
 
-/// `WallID.MudUnsafe` = 15 (`WorldGen.cs:76881`) — the mud-body lining placed
+/// `WallID.MudUnsafe` = 15 (`WorldGen.cs:78009`) — the mud-body lining placed
 /// in the deep half of the wall band.
 const WALL_MUD_UNSAFE: u16 = 15;
-/// `WallID.JungleUnsafe` = 64 (`WorldGen.cs:76886`) — the shallow half. The
+/// `WallID.JungleUnsafe` = 64 (`WorldGen.cs:78014`) — the shallow half. The
 /// same id as `biomes.rs::WALL_JUNGLE`; kept local so this leaf mechanic does
 /// not depend on the pass modules.
 const WALL_JUNGLE_UNSAFE: u16 = 64;
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`, decl `:4154`) = 380 — the
-/// margin the `num3` beach reset (`:76860-76863`) excludes.
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`) = 380 — the
+/// margin the `num3` beach reset (`:77988-77991`) excludes.
 const BEACH_DISTANCE: i32 = 380;
 
-/// The speed-up ladder thresholds (`WorldGen.cs:77003-77086`): the C# nests one
+/// The speed-up ladder thresholds (`WorldGen.cs:78131-78214`): the C# nests one
 /// `if (num > t)` level per threshold, each level advancing the walker an extra
 /// step and re-rolling both velocity components. The flat table walks the same
 /// thresholds in the same order, so the draw sequence is identical.
@@ -170,13 +169,13 @@ const LADDER_THRESHOLDS: [f64; 12] = [
     50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0,
 ];
 
-/// The ebonstone-family protection (`WorldGen.cs:76947-76957`): the runner
+/// The ebonstone-family protection (`WorldGen.cs:78075-78084`): the runner
 /// never replaces these existing tiles.
 fn protected_stone_family(existing: u16) -> bool {
     matches!(existing, 45 | 147 | 189 | 190 | 196 | 460 | 717 | 718 | 719)
 }
 
-/// `WorldGen.PlaceWall` (`WorldGen.cs:75125-75144`): the boundary guard, then
+/// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`): the boundary guard, then
 /// a write only onto an empty wall. `SquareWallFrame` is a visual frame pass
 /// the port defers — the same convention as every other worldgen wall write.
 fn place_wall(world: &mut World, k: i32, l: i32, wall: u16) {
@@ -191,13 +190,13 @@ fn place_wall(world: &mut World, k: i32, l: i32, wall: u16) {
 }
 
 /// `Main.tile[x, y].wall` with out-of-bounds reading as 0. The clamped walker
-/// rect (`:76842-76857`) keeps every neighbour read of the wall arm
-/// (`:76875-76887`) inside the array; the `Option` is belt-and-braces.
+/// rect (`:77966-77985`) keeps every neighbour read of the wall arm
+/// (`:78003-78015`) inside the array; the `Option` is belt-and-braces.
 fn wall_at(world: &World, x: i32, y: i32) -> u16 {
     world.tile(x, y).map_or(0, |t| t.wall)
 }
 
-/// The mud-wall arm's write (`WorldGen.cs:76881`/`:76886` → `PlaceWall`,
+/// The mud-wall arm's write (`WorldGen.cs:78009`/`:78014` → `PlaceWall`,
 /// `:75967-75975`, empty-wall-only). Vanilla reaches the arm with wall 0
 /// below ~`worldSurface + 10` — `Dirt Wall Backgrounds` (`:11894-11929`) is
 /// the only pre-jungle wall writer and stops there — while the port's
@@ -309,11 +308,11 @@ pub(crate) fn tile_runner(
     // c3420: the dual-dungeon half of `CanBeClearedDuringGeneration`
     // (`:81677-81684`); `None` on a classic world, so the guard is inert.
     let dual = DualDungeonVeto::for_world(world);
-    // The `!GenVars.mudWall` strength/steps modifiers (`WorldGen.cs:76772-76788`):
+    // The `!GenVars.mudWall` strength/steps modifiers (`WorldGen.cs:77902-77915`):
     // an `if`/`else if` chain, so exactly one branch fires (or none) and its
     // draws precede every other use of `strength`/`steps`. The C# mutates the
     // *parameters* — the bindings below do the same, and the per-iteration
-    // `num = strength * (num2 / steps)` (`:76839`) reads the modified values.
+    // `num = strength * (num2 / steps)` (`:77964`) reads the modified values.
     let mut strength = strength;
     let mut steps = steps;
     if !opts.mud_wall {
@@ -331,7 +330,7 @@ pub(crate) fn tile_runner(
     let mut num2 = steps as f64;
     let (mut x, mut y) = (i as f64, j as f64);
     // The initial velocity always draws, even when speedX/speedY override it
-    // right after (`WorldGen.cs:76795-76801`).
+    // right after (`WorldGen.cs:77923-77929`).
     let mut vel_x = rng.range(-10, 11) as f64 * 0.1;
     let mut vel_y = rng.range(-10, 11) as f64 * 0.1;
     if opts.speed_x != 0.0 || opts.speed_y != 0.0 {
@@ -339,12 +338,12 @@ pub(crate) fn tile_runner(
         vel_y = opts.speed_y;
     }
     // The runner kind keeps its slope cleared unless `SaveSlopes` holds it:
-    // `flag = type >= 0 && !TileID.Sets.SaveSlopes[type]` (`:76802`) with
+    // `flag = type >= 0 && !TileID.Sets.SaveSlopes[type]` (`:77930`) with
     // `SaveSlopes` = every solid tile + the eight non-solid kinds
-    // (`TileID.cs:468-471`, `:496`).
+    // (`TileID.cs:429-432`, `:179`).
     let clears_slope = kind >= 0 && !save_slopes(kind);
 
-    // The `num3` liquid-type lottery (`:76805-76821`). The not-the-bees +
+    // The `num3` liquid-type lottery (`:77933-77948`). The not-the-bees +
     // don't-starve arm draws `Next(3)` *and, on a hit, skips* the `Next(4)`
     // below — the `else if` chains off the whole condition, not its last
     // term. A classic world takes the else-if directly, so its ledger is the
@@ -369,14 +368,14 @@ pub(crate) fn tile_runner(
     }
 
     while num > 0.0 && num2 > 0.0 {
-        // The drunk position teleport (`WorldGen.cs:76823-76827`): the 1-in-30
+        // The drunk position teleport (`WorldGen.cs:77951-77955`): the 1-in-30
         // gate draws on every iteration of a drunk world, and a hit draws a
         // fresh `±5`-tile offset for *both* axes.
         if flags.contains(SeedFlags::DRUNK) && rng.range(0, 30) == 0 {
             x += rng.range(-100, 101) as f64 * 0.05;
             y += rng.range(-100, 101) as f64 * 0.05;
         }
-        // The tenth-anniversary `num3` reset (`:76828-76830`).
+        // The tenth-anniversary `num3` reset (`:77956-77959`).
         if num3 == 1
             && flags.contains(SeedFlags::TENTH_ANNIVERSARY)
             && x > world.width as f64 * 0.45
@@ -385,7 +384,7 @@ pub(crate) fn tile_runner(
         {
             num3 = 0;
         }
-        // The mud early exit (`:76832-76835`).
+        // The mud early exit (`:77960-77963`).
         if kind == 59 && y < 0.0 && num2 > 0.0 {
             num2 = 0.0;
         }
@@ -406,14 +405,14 @@ pub(crate) fn tile_runner(
             bottom = world.height - 1;
         }
         for k in left..right {
-            // The beach `num3` reset (`:76860-76863`): the outer ±`beachDistance`
+            // The beach `num3` reset (`:77988-77991`): the outer ±`beachDistance`
             // margin cancels the lottery, so the type -2 fill reverts to water
             // there. `num3` is 0 on a classic world either way.
             if k < BEACH_DISTANCE + 50 || k >= world.width - BEACH_DISTANCE - 50 {
                 num3 = 0;
             }
             for l in top..bottom {
-                // The drunk ash skip (`:76866-76868`): drunk worlds never touch
+                // The drunk ash skip (`:77994-77997`): drunk worlds never touch
                 // an ash candidate above the hell band.
                 if flags.contains(SeedFlags::DRUNK)
                     && l < world.height - 300
@@ -424,15 +423,18 @@ pub(crate) fn tile_runner(
                 let Some(tile) = world.tile(k, l) else {
                     continue;
                 };
-                // The frame-important guard (`:76871`) skips without a draw;
-                // `Main.tileFrameImportant` defaults to false for out-of-range
-                // ids just like the port's `get`.
+                // The frame-important guard (`:77999`) skips without a draw;
+                // `Main.tileFrameImportant` is the full compiled table
+                // (`tileobject::FRAME_IMPORTANT`); the per-world mirror is only
+                // the partial `boot_statics` subset, so OR it in for test-local
+                // entries. Out-of-range ids default to false just like the `get`.
                 let frame_guard = tile.active()
-                    && world
-                        .frame_important
-                        .get(tile.kind as usize)
-                        .copied()
-                        .unwrap_or(false)
+                    && (crate::tileobject::frame_important(tile.kind)
+                        || world
+                            .frame_important
+                            .get(tile.kind as usize)
+                            .copied()
+                            .unwrap_or(false))
                     && !tile_cut(tile.kind);
                 let ignored = opts.ignore_tile_type >= 0
                     && tile.active()
@@ -442,7 +444,7 @@ pub(crate) fn tile_runner(
                 }
                 // The Manhattan wobble draws per candidate tile and tests
                 // against the *original* strength, not the shrinking `num`
-                // (`:76871`).
+                // (`:77999`).
                 let wobble = rng.range(-10, 11) as f64;
                 let manhattan = (k as f64 - x).abs() + (l as f64 - y).abs();
                 if manhattan >= strength * 0.5 * (1.0 + wobble * 0.015) {

@@ -280,9 +280,10 @@ pub fn apply_summon_effect_arm(
 /// `Player.cs:9946-9949` head); the C# skip is `Player.cs:9942-9945`'s
 /// `buffType[j] <= 0 || buffTime[j] <= 0`, evaluated BEFORE the decrement:
 /// a pre-existing zero-timer slot is skipped, not armed/refreshed. The live
-/// twins (`buff_frame_wiring.rs:257` / `player.rs:8965`) still use `< 0` —
-/// cross-file fix pending. 62 keeps its own timer; every kept summon slot
-/// refreshes to 18000 (`Player.cs:10577` etc.).
+/// twins (`buff_frame_wiring.rs` / `player.rs`) use `< 0`; `update_buffs_tick`
+/// marks an already-dead slot -1 so `time == 0` there is the 1 -> 0 expiry
+/// tick and the mismatch is resolved (c4467-c4476). 62 keeps its own timer;
+/// every kept summon slot refreshes to 18000 (`Player.cs:10577` etc.).
 pub fn run_summon_buff_chain(
     slots: &mut BuffSlots,
     e: &mut SummonEffects,

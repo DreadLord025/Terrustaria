@@ -414,6 +414,25 @@ pub(crate) fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2
     )
 }
 
+/// `Main.gameMenu`: a legacy menu or a front-end screen, EXCEPT the in-world
+/// virtual keyboard (`ChestRename` / `SignEdit`). `IngameFancyUI.OpenVirtualKeyboard`
+/// (`IngameFancyUI.cs:86-160`) only sets `Main.editSign` / `Main.editChest` /
+/// `Main.inFancyUI` — it is a `Main.InGameUI` overlay and never sets
+/// `Main.gameMenu`, so it must not take the menu-only branches (`Main.cs:63642`).
+fn game_menu(menu_present: bool, front: Option<&crate::app::flow::FrontScreen>) -> bool {
+    menu_present
+        || (front.is_some()
+            && !matches!(
+                front,
+                Some(crate::app::flow::FrontScreen::Keyboard(s))
+                    if matches!(
+                        s.tail,
+                        crate::app::flow::KeyboardTail::ChestRename
+                            | crate::app::flow::KeyboardTail::SignEdit
+                    )
+            ))
+}
+
 /// The `Main.cs:17513` / `:17522` emitter pair — `Main.snowing()` then
 /// `Sandstorm.EmitDust()`: every UNPAUSED update, ABOVE the stepper gate
 /// (`:17553`) and BEFORE `DoUpdateInWorld` (`:17555` -> `UpdateWorld_Dust`
@@ -450,7 +469,8 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
     // The spawn ctx rides the disjoint field borrows (the whole-App
     // `spawn_ctx` would clash with the destructure's `&mut` fields).
     let ctx = crate::app::spawn_ctx_from(
-        app.menu.is_some() || app.front.is_some(),
+        // `Main.gameMenu` (`Dust.cs:78-81`); the in-world keyboard is not a menu.
+        game_menu(app.menu.is_some(), app.front.as_ref()),
         app.game_paused,
         *camera,
         screen,
@@ -809,19 +829,19 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // from the stored (last-scan) metrics, exactly like `Main.Draw` reads
     // `Main.SceneMetrics` before the next scan.
     let quantised = (world.time / 60.0).floor() * 60.0;
-    // `Main.cs:61983`'s input: the view top edge + half the backbuffer (the
-    // same formula the draw pass uses; the zoom is the world chain's).
-    let atmo_zoom = App::forced_minimum_zoom((screen.x, screen.y)) * *zoom;
-    let atmo = crate::render::sky::atmosphere_factor(
-        camera.y - screen.y / (2.0 * atmo_zoom) + screen.y / 2.0,
-        world.world_surface,
-        world.width,
-    );
+    // `Main.cs:63687` runs `UpdateAtmosphereTransparencyToSkyColor` AFTER
+    // `SetBackColor` (`:63675`) and `ApplyColorOfTheSkiesToTiles` (`:63686`),
+    // so both consume the stored `Main.atmo` of the previous frame: the draw
+    // pass refreshes `App::atmo` from the zoom-free `atmo_input_y` (the
+    // truncated unscaled `screenPosition.Y + screenHeight / 2`, `:64357-64358`)
+    // with the `:64914-64917` menu/server `atmo = 1f` override (`draw.rs`
+    // `c0125`/`c0126`). Do not recompute it here from a zoomed view Y.
+    let atmo = app.atmo;
     // `Main.cs:63642-63646`: the menu / listen-server `EvilTileCount`
     // overwrite from `bgAlphaFrontLayer[1]` + `bgDelay = 1000` before
-    // `SetBackColor` (F568 c3144).
-    let in_game_menu_or_server = app.menu.is_some()
-        || app.front.is_some()
+    // `SetBackColor` (F568 c3144). `Main.gameMenu` excludes the in-world
+    // virtual keyboard (`IngameFancyUI.OpenVirtualKeyboard` never sets it).
+    let in_game_menu_or_server = game_menu(app.menu.is_some(), app.front.as_ref())
         || matches!(app.net, crate::app::NetRole::Host(_));
     if in_game_menu_or_server {
         *bg_delay = 1000;

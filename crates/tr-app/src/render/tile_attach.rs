@@ -61,14 +61,11 @@
 //!   greedy merge until the family merge (§2.2: gate = d56, coalescer
 //!   = g29).
 //! * The section-framing flags feed false (the framing family's seam).
-//! * `layer_inputs` hardcodes `draw_to_screen: false` / `off_screen_range:
-//!   192` (the target path). C# sets `Main.drawToScreen =
-//!   Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`) — true in
-//!   Retro/Trippy (`Lighting.cs:77-87`), where `drawOffSet =
-//!   Vector2.Zero` (`TileDrawing.cs:6676`). Threading the fused pass's
-//!   `LightMode::Retro | Trippy` predicate needs a `draw_to_screen` field
-//!   on `ShadowInputs` and a one-line bind in `tiles.rs` (c2211,
-//!   cross-file follow-up).
+//! * `layer_inputs` threads `draw_to_screen` from `ShadowInputs`, bound in
+//!   `tiles.rs` from the fused pass's `LightMode::Retro | Trippy`
+//!   predicate = `Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`,
+//!   `Lighting.cs:77-87`), and feeds `off_screen_range` 0 when true
+//!   (`TileDrawing.cs:6676` `drawOffSet = Vector2.Zero`) else 192.
 
 use crate::render::special_points::{
     self, SpecialPoints,
@@ -109,9 +106,14 @@ pub(crate) struct ShadowInputs {
     /// (a SEPARATE stream; `leaf_rng` is never passed here).
     pub sparkle_seed: u64,
     pub disco: [u8; 3],
-    /// `Main.martianLight` (`Main.cs:1231`) — the live bounce the fused pass
+    /// `Main.martianLight` (`Main.cs:1330`) — the live bounce the fused pass
     /// already receives (`LightParams`-adjacent `draw_tiles` argument).
     pub martian_light: f32,
+    /// `Main.drawToScreen` = `Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`,
+    /// `Lighting.cs:77-87`): the fused pass's `LightMode::Retro | Trippy`
+    /// predicate, bound in `tiles.rs`. True ⇒ `GetScreenDrawArea(!drawToScreen)`
+    /// gets `drawOffSet = Vector2.Zero` (`TileDrawing.cs:6676`).
+    pub draw_to_screen: bool,
     /// `TileDrawing._isActiveAndNotPaused` = `!WorldUpdateStepper.
     /// DrawnThisUpdate` (`TileDrawing.cs:474`, `FocusHelper.cs:27`).
     pub allow_emit_effects: bool,
@@ -159,7 +161,7 @@ pub(crate) struct ShadowSeams<'a> {
     /// `foliage::emit_liquid_drops(world, y, x, kind, water_style,
     /// zone_corrupt, zone_crimson, zone_hallow, &mut rand, &mut main_rand,
     /// &mut gore)` DIRECTLY per cell (the body is UNWIRED on this branch;
-    /// the C# emits inside the Draw switch :688-694 BEFORE the `continue`,
+    /// the C# emits inside the Draw switch :693-699 BEFORE the `continue`,
     /// so draining the recorded cells later would re-order the ONE
     /// `_rand` — the plan preserves the row-major gate order).
     pub drip_plan: Vec<(i32, i32, u16)>,
@@ -239,21 +241,16 @@ impl<'a> ShadowSeams<'a> {
             into_render_targets: false,
             gfx_quality: self.inputs.gfx_quality,
             dev_light_tiles_cheat: false,
-            // `Main.martianLight` (`TileDrawing.cs:498-499`): the live value
+            // `Main.martianLight` (`TileDrawing.cs:503-504`): the live value
             // the fused pass reads, threaded through `ShadowInputs`.
             martian_light: self.inputs.martian_light,
-            // TileDrawing.cs:501 `GetScreenDrawArea(!Main.drawToScreen, ...)`.
-            // c2211 (PARTIAL, cross-file): C# sets `Main.drawToScreen =
-            // Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`), true in
-            // Retro/Trippy (`Lighting.cs:77-87`) where `drawOffSet =
-            // Vector2.Zero` (`TileDrawing.cs:6676`). The shadow still feeds
-            // the target-path `drawToScreen == false` (192 px pad) — the
-            // fused pass's `style.mode` predicate lives in `tiles.rs`
-            // (`tiles.rs:929-932`) and the `ShadowInputs` literal is there
-            // too (`tiles.rs:3748`), so the flag cannot be threaded from
-            // this file alone.
-            draw_to_screen: false,
-            off_screen_range: 192,
+            // TileDrawing.cs:501 `GetScreenDrawArea(!Main.drawToScreen, ...)`:
+            // `Main.drawToScreen = Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`,
+            // `Lighting.cs:77-87`), true in Retro/Trippy where `drawOffSet =
+            // Vector2.Zero` (`TileDrawing.cs:6676`). The flag is threaded from
+            // the fused pass's `LightMode` predicate (`ShadowInputs`).
+            draw_to_screen: self.inputs.draw_to_screen,
+            off_screen_range: if self.inputs.draw_to_screen { 0 } else { 192 },
             scaled_position: [min.x, min.y],
             scaled_size: [half.x * 2.0, half.y * 2.0],
             screen_position: [unscaled_min.x, unscaled_min.y],
@@ -362,14 +359,26 @@ impl TilePassSeams for ShadowSeams<'_> {
             }
         }
         // The LiquidDrops arm (research/136 C5, contract §8.5): the C#
-        // emits INSIDE the Draw switch (:688-694, kinds 373/374/375/461/
+        // emits INSIDE the Draw switch (:693-699, kinds 373/374/375/461/
         // 709) BEFORE the `continue`, so the `Next(num*2)` gate draws on
         // the ONE `_rand` in row-major cell order. g68's
         // `foliage::emit_liquid_drops` is UNWIRED on this branch — the
-        // shadow plans the direct-bind call order (`drip_plan`); the
-        // recorded `liquid_drop_cells` stay the census input. Draining
-        // the recorded cells later would re-order the stream (C5).
+        // shadow plans the direct-bind call order (`drip_plan`) and
+        // consumes the gate roll exactly like `EmitLiquidDrops`
+        // (`TileDrawing.cs:7741-7759`: a wet tile short-circuits before
+        // the roll), so `self.rng` reaches PostDrawTiles at C#'s stream
+        // position. The recorded `liquid_drop_cells` stay the census
+        // input; draining the recorded cells later would re-order the
+        // stream (C5).
         if class == special_points::CellClass::LiquidDrops {
+            let num: i32 = match tile.kind {
+                374 => 120,
+                375 | 461 => 180,
+                _ => 60,
+            };
+            if tile.liquid == 0 {
+                self.rng.next_max(num * 2);
+            }
             self.drip_plan.push((x, y, tile.kind));
         }
     }
@@ -439,7 +448,7 @@ impl TilePassSeams for ShadowSeams<'_> {
 
 /// Run the four C# calls in frame order — `Draw(false)` →
 /// `PostDrawTiles(false)` → `Draw(true)` → `PostDrawTiles(true)`
-/// (`Main.cs:63280`/`:63295` + `:21758-21761`) — over the live world.
+/// (`Main.cs:58570-58601` + `:22177-22180`) — over the live world.
 /// Returns the seams so the caller can log/inspect the plans.
 pub(crate) fn run_shadow<'a>(
     world: &'a World,
@@ -522,6 +531,7 @@ mod tests {
             martian_light: 0.0,
             allow_emit_effects: true,
             master_color: 0.0,
+            draw_to_screen: false,
         }
     }
 
@@ -542,8 +552,8 @@ mod tests {
         let first_critter = log.find("critterCage").expect("non-solid head");
         let solid_clear = log.find("layer DisplayDollTileEntityPositions").expect("solid head");
         assert!(first_critter < solid_clear);
-        assert_eq!(log.matches("critterCage").count(), 1, "non-solid only (:472-475)");
-        assert_eq!(log.matches("legacy ChestPositions").count(), 2, "every Draw (:477)");
+        assert_eq!(log.matches("critterCage").count(), 1, "non-solid only (:477-480)");
+        assert_eq!(log.matches("legacy ChestPositions").count(), 2, "every Draw (:482)");
         assert_eq!(log.matches("layer SpecialBlockCounts").count(), 1);
         assert_eq!(log.matches("post DrawMultiTileVines").count(), 1);
         assert_eq!(log.matches("post EndBatch").count(), 1);
@@ -563,10 +573,10 @@ mod tests {
 
     /// `layer_inputs` camera mapping (`Camera.cs:8`/`:12`): the scaled pair
     /// is the zoomed view rect, the unscaled pair is `Main.screenPosition`
-    /// (centre - `UnscaledSize * 0.5`, `Main.cs:64280`, no zoom). The shadow
-    /// currently feeds the target-path `drawToScreen == false` arm (the
-    /// 192 px pad); c2211's Retro/Trippy `drawToScreen == true` arm needs the
-    /// `draw_to_screen` flag threaded from `tiles.rs` (cross-file follow-up).
+    /// (centre - `UnscaledSize * 0.5`, `Main.cs:64280`, no zoom). The
+    /// `draw_to_screen` flag follows `ShadowInputs` (`Main.cs:63436-63443`):
+    /// false → the target-path 192 px pad, true → the Retro/Trippy
+    /// `drawOffSet = Vector2.Zero` arm (`TileDrawing.cs:6676`).
     #[test]
     fn w4_g31_attach_layer_inputs_split_scaled_and_unscaled_camera() {
         let w = world(128, 128);
@@ -582,10 +592,15 @@ mod tests {
         // Scaled: centre - screen / (2 * zoom).
         assert_eq!(li.scaled_position, [400.0, 400.0]);
         assert_eq!(li.scaled_size, [160.0, 160.0]);
-        // TileDrawing.cs:501 + Main.cs:63436-63443 (shadow hardcodes the
-        // target-path false arm: c2211 cross-file follow-up).
+        // TileDrawing.cs:501 + Main.cs:63436-63443 (the non-Retro arm).
         assert!(!li.draw_to_screen);
         assert_eq!(li.off_screen_range, 192);
+        // Retro/Trippy: `drawToScreen == true`, zero offscreen pad.
+        inp.draw_to_screen = true;
+        let seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        let li = seams.layer_inputs(true);
+        assert!(li.draw_to_screen);
+        assert_eq!(li.off_screen_range, 0);
     }
 
     /// The registry + drain binds: a vine cell crawled into bucket 4
@@ -681,11 +696,13 @@ mod tests {
 
     /// The drip seam (contract §8.5 / research/136 C5): every classified
     /// LiquidDrops cell lands in `drip_plan` in ROW-MAJOR order (the C#
-    /// emits inside the Draw switch :688-694 BEFORE the `continue` — the
+    /// emits inside the Draw switch :693-699 BEFORE the `continue` — the
     /// direct-bind order g68's `emit_liquid_drops` must be called in), and
     /// the registry's `liquid_drop_cells` holds the SAME cells (the
-    /// census input stays). No RNG moves in the shadow: the plan is the
-    /// order pin, the gate rolls bind at the pixel merge.
+    /// census input stays). The `Next(num*2)` gate roll is consumed on the
+    /// shadow `_rand` in the same walk (c20737), so the later nature-pass
+    /// plans keep C#'s stream position; the gore spawn stays at the pixel
+    /// merge.
     #[test]
     fn w4_g31_attach_drip_plan_preserves_the_switch_arm_order() {
         let mut w = world(128, 128);
@@ -709,6 +726,37 @@ mod tests {
         // the world has ONLY drip cells active, so zero singles counted.
         assert_eq!(s.reg.single_tiles, 0);
         assert!(s.summary().contains("drips=4"));
+    }
+
+    /// c20737: the LiquidDrops arm mirrors `EmitLiquidDrops`'s
+    /// `_rand.Next(num * 2)` gate (`TileDrawing.cs:7741-7759`) on the ONE
+    /// shadow `_rand` in the Draw walk: a dry cell (liquid == 0) consumes
+    /// one roll (373/709 → 60, 374 → 120, 375/461 → 180), a wet cell
+    /// short-circuits before the roll.
+    #[test]
+    fn w4_g31_attach_drip_gate_advances_the_shared_rand() {
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let inp = inputs();
+        let mut black = DrawBlackHelper::new(tile_pass::LAYER_TILES, [0.0, 0.0], 0.0);
+        // Dry 373 (vine tip): one `Next(120)` roll on the shadow `_rand`.
+        let mut dry = world(128, 128);
+        put(&mut dry, 30, 30, 373, 0, 0);
+        let mut seams = ShadowSeams::new(&dry, &wind, &light, &inp);
+        seams.classify_and_draw_cell(30, 30, &mut black);
+        let mut expected = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        expected.next_max(120);
+        assert_eq!(seams.rng.next(), expected.next(), "dry drip consumes Next(num*2)");
+        // Wet 373: `liquid != 0` short-circuits before the roll.
+        let mut wet = world(128, 128);
+        put(&mut wet, 30, 30, 373, 0, 0);
+        let i = wet.index(30, 30);
+        wet.tiles[i].liquid = 1;
+        let mut seams = ShadowSeams::new(&wet, &wind, &light, &inp);
+        seams.classify_and_draw_cell(30, 30, &mut black);
+        let mut fresh = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        assert_eq!(seams.rng.next(), fresh.next(), "wet drip skips the roll");
+        assert_eq!(seams.drip_plan, vec![(30, 30, 373)]);
     }
 
     /// The tiles.rs attach site: exactly one gated call, AFTER the

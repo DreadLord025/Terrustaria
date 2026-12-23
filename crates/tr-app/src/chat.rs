@@ -1841,7 +1841,7 @@ impl ChatMonitor {
                 // the Death color. The host relayed a peer's `net::PlayerNet`
                 // counters through `deaths`.
                 let count = deaths.map_or_else(
-                    || player.map_or(0, |p| p.deaths_pve),
+                    || player.map_or(0, |p| p.deaths_pve.max(0) as u32),
                     |d| d.0.max(0) as u32,
                 );
                 let key = if count == 1 {
@@ -1863,7 +1863,7 @@ impl ChatMonitor {
             "PVPDeath" => {
                 // `PVPDeathCommand` (`:11-18`): the PVP counter, same keys.
                 let count = deaths.map_or_else(
-                    || player.map_or(0, |p| p.deaths_pvp),
+                    || player.map_or(0, |p| p.deaths_pvp.max(0) as u32),
                     |d| d.1.max(0) as u32,
                 );
                 let key = if count == 1 {
@@ -1894,10 +1894,8 @@ impl ChatMonitor {
                     Some((pve, pvp_count)) => {
                         (if pvp { pvp_count } else { pve }).max(0) as u32
                     }
-                    None => player.map_or(0, |p| if pvp {
-                        p.deaths_pvp
-                    } else {
-                        p.deaths_pve
+                    None => player.map_or(0, |p| {
+                        (if pvp { p.deaths_pvp } else { p.deaths_pve }).max(0) as u32
                     }),
                 };
                 let mut rows: Vec<(String, u32)> = if self.command_roster.is_empty() {

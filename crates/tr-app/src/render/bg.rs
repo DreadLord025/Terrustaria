@@ -5,12 +5,12 @@
 //!
 //! The `ugBackTransition` cross-fade overlays are WIRED (W4-g72 closeout):
 //! `UgOld` resolves the old-style sheet table once per frame
-//! (`Main.cs:53804-53810`'s second switch run) and every pass draws its
+//! (`Main.cs:55266-55274`'s second switch run) and every pass draws its
 //! overlay while `transition > 0` — the per-cell twins through
 //! `push_cave_cell`'s fade arm (tint via `bg_target::ug_crossfade_tint`,
 //! row pitch `backgroundHeight[oldBackTexture[slot]]`), the surface row and
 //! the dirt sheet as SECOND whole loops re-phased against the OLD sheet's
-//! width (`Main.cs:53768-53797` / `:53651-53694`, the dirt one corner-lit).
+//! width (`Main.cs:55230-55260` / `:55113-55155`, the dirt one corner-lit).
 //! The magma FIELD (slot 5) never fades in the C# — census in
 //! `draw_background_draw_magma_layer`. Non-classic old sheets are
 //! atlas-blocked (d35 research/113 §8.4) and their overlays skip.
@@ -22,14 +22,16 @@ use tr_core::lighting::LightMap;
 use tr_core::{TILE_PX, World};
 use tr_render::SpriteRenderer;
 
-/// `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:50383`,
-/// `:51643`): the "Parallax" slider (`Main.bgScroll`, `Main.cs:2429`) maps to
+/// `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:4665`,
+/// `:51753`): the "Parallax" slider (`Main.bgScroll`, `Main.cs:2625`) maps to
 /// the underground backdrop's scroll factor. A fresh config lands on 60, not 0:
-/// `static Main()` seeds `caveParallax = 0.88f` (`Main.cs:66809`); with no
+/// `Main` seeds `caveParallax = 0.88f` (`Main.cs:1212`); with no
 /// stored keys `bgScroll = (int)((1f - 0.88f) * 500f)` = 60 and both
 /// `Get("Parallax", ...)` / `Get("BackgroundParallax", ...)` keep it
-/// (`Main.cs:4405-4408`) — the 0.88 backdrop factor, "Parallax: 60" on screen.
-pub(crate) fn cave_parallax(bg_scroll: u8) -> f32 {
+/// (`Main.cs:4662-4665`; written back at `:4406`) — the 0.88 backdrop factor,
+/// "Parallax: 60" on screen. `bgScroll` is an `int` (`Main.cs:2625`) fed to the
+/// formula unclamped, so persisted 300/500 survive as-is.
+pub(crate) fn cave_parallax(bg_scroll: i32) -> f32 {
     1.0 - bg_scroll as f32 / 500.0
 }
 
@@ -61,8 +63,9 @@ fn round_half_even(v: f32) -> f32 {
     }
 }
 
-/// The `ugBackTransition` cross-fade inputs (`Main.cs:53075-53082` and its six
-/// twins — W4-g72 closeout WIRED). `sheet` is the OLD style's resolved slot
+/// The `ugBackTransition` cross-fade inputs (`Main.cs:54711-54719`,
+/// `:54751-54759`, `:54789-54797` and its twins — W4-g72 closeout WIRED).
+/// `sheet` is the OLD style's resolved slot
 /// sheet (`None` while the per-biome sheets are atlas-blocked, d35 research/113
 /// §8.4 — the overlay skips, never a wrong sheet).
 #[derive(Clone, Copy)]
@@ -77,10 +80,11 @@ struct UgFade<'a> {
 
 /// The OLD-style sheet table + fade, resolved once per `DrawBackground` frame
 /// (`Main.DrawBackground_UpdateBackgroundStyles` runs its switch twice,
-/// `Main.cs:53804-53810` — `undergroundBackground` then
+/// `Main.cs:55266-55274` — `undergroundBackground` then
 /// `oldUndergroundBackground`). `h[slot]` is the resolved OLD sheet's
 /// `backgroundHeight`: the dirt/rock overlay draws carry
-/// `backgroundHeight[oldBackTexture[slot]] * j` (`Main.cs:53632`, `:53313`),
+/// `backgroundHeight[oldBackTexture[slot]] * j` (`Main.cs:55149`, `:55094`,
+/// `:54775`, `:54796`),
 /// so an UNRESOLVED old sheet (atlas-blocked) falls back to the NEW pass's
 /// pitch — the overlay skips anyway, the pitch never matters then. The
 /// single-row passes (surface row, rock band, magma band, hell floor) have no
@@ -110,9 +114,9 @@ impl<'a> UgOld<'a> {
 /// How a cave-backdrop cell resolves its light (J5-11). The C# dirt pass
 /// branches on `Main.drawToScreen`: with the target path (`false`, the port's
 /// only path) it uses `Lighting.GetCornerColors` — four PER-VERTEX colours on
-/// one 16x16 quad (`Main.cs:53463`). The rock and magma passes instead split a
-/// cell into `Lighting.GetColor9Slice` (`Main.cs:53161`, `:52915`) or
-/// `Lighting.GetColor4Slice` (`Main.cs:53262`, `:53007`) sub-quads, each with a
+/// one 16x16 quad (`Main.cs:54925-54928`). The rock and magma passes instead split a
+/// cell into `Lighting.GetColor9Slice` (`Main.cs:54623`, `:54377`) or
+/// `Lighting.GetColor4Slice` (`Main.cs:54724`, `:54469`) sub-quads, each with a
 /// single flat tint; the flat sheet passes (surface transition, `Background_4`
 /// band) keep `Lighting.GetColor`'s single tint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,18 +125,18 @@ enum CaveLight {
     Flat,
     /// Four per-corner colours from `LightMap::corner4`
     /// (`Lighting.GetCornerColors`), with the bottom corners ×0.9
-    /// (`Main.cs:53464-53465`).
+    /// (`Main.cs:54926-54927`).
     Corners,
     /// Nine sub-quads (4/8/4 px) from `LightMap::slice9`
-    /// (`Lighting.GetColor9Slice`, `Main.cs:53161`, `:52915`): a neighbour
+    /// (`Lighting.GetColor9Slice`, `Main.cs:54623`, `:54377`): a neighbour
     /// slice applies only while that neighbour tile is inactive.
     Slice9,
     /// Four 8×8 sub-quads from `LightMap::quad4`
-    /// (`Lighting.GetColor4Slice`, `Main.cs:53262`, `:53007`).
+    /// (`Lighting.GetColor4Slice`, `Main.cs:54724`, `:54469`).
     Slice4,
 }
 
-/// The 9-slice sub-quad grid (`Main.cs:53166-53240`, `:52916-52995`):
+/// The 9-slice sub-quad grid (`Main.cs:54624-54702`, `:54378-54457`):
 /// `(offset_x, offset_y, width, height, neighbour_dx, neighbour_dy)`, in order
 /// of `Lighting.GetColor9Slice`'s row-major slice array.
 fn nine_slice_layout(m: usize) -> (f32, f32, f32, f32, i32, i32) {
@@ -150,20 +154,31 @@ fn nine_slice_layout(m: usize) -> (f32, f32, f32, f32, i32, i32) {
     }
 }
 
-/// The 4-slice sub-quad grid (`Main.cs:53272-53280`, `:53017-53025`): four
+/// The 4-slice sub-quad grid (`Main.cs:54731-54742`, `:54476-54488`): four
 /// 8×8 quadrants, TL/TR/BL/BR, the layout of `Lighting.GetColor4Slice`'s
 /// row-major slice array.
 const FOUR_SLICE_OFFSETS: [[f32; 2]; 4] = [[0.0, 0.0], [8.0, 0.0], [0.0, 8.0], [8.0, 8.0]];
 
 /// `Lighting.GetColor`'s per-channel byte (`Lighting.cs:222-249`):
-/// `(int)(c * GlobalBrightness * 255)` clamped to 255. Every cave tint
-/// (flat, 9-/4-slice, corner) starts from this byte, not the raw float.
+/// `float num = GlobalBrightness * 255f; (int)(c * num)` clamped to 255 —
+/// the brightness fold is grouped BEFORE the colour multiply. Every flat cave
+/// tint (`flat_cave_tint`, `ug_old_sheet_tint`, `cave_slice_mode`, `own`) and
+/// every corner byte (`GetCornerColors`, whose `sum * (GlobalBrightness *
+/// 63.75f)` equals `(sum / 4) * (GlobalBrightness * 255f)` because both
+/// 0.25 and 4 are powers of two) starts from this byte, not the raw float.
 fn lit_byte(v: f32, brightness: f32) -> i32 {
-    (v * brightness * 255.0).min(255.0) as i32
+    (v * (brightness * 255.0)).min(255.0) as i32
+}
+
+/// `Lighting.GetColor9Slice` / `GetColor4Slice`'s per-channel byte
+/// (`Lighting.cs:260-262`, `:396-398`): `(int)(255f * c * GlobalBrightness)`
+/// — left-associative, unlike `GetColor`'s precomputed `GlobalBrightness * 255f`.
+fn lit_byte_slice(v: f32, brightness: f32) -> i32 {
+    ((255.0 * v) * brightness).min(255.0) as i32
 }
 
 /// Pick the rock/magma cell's light mode exactly as the C# thresholds do
-/// (`Main.cs:54615-54619` / `:54369-54373`).
+/// (`Main.cs:54619-54621` / `:54369-54375`).
 ///
 /// The gate is `Lighting.NotRetro`, every `Lighting.GetColor` byte `< 230`,
 /// no `ugBackTransition` (rock only) and no `localShimmerAlpha` (rock only).
@@ -271,7 +286,7 @@ fn push_cave_span(
 /// the `+ 0.5` nudge keeps that helper's re-cast from dropping a LSB.
 fn ug_old_sheet_tint(light: [f32; 3], brightness: f32, dim: f32, transition: f32) -> [f32; 4] {
     let channel = |v: f32| -> u8 {
-        let lit = (v * brightness * 255.0) as u8; // `Lighting.GetColor` byte
+        let lit = lit_byte(v, brightness) as u8; // `Lighting.GetColor` byte
         let shaded = (lit as f32 * 0.9) as u8; // `* backgroundColor` (0.9)
         (shaded as f32 * dim) as u8 // `* (1 - localShimmerAlpha)`
     };
@@ -332,8 +347,9 @@ fn push_cave_cell(
     row_j: i32,
     light_mode: CaveLight,
     world: &World,
-    // `Main.shimmerAlpha` (`Main.cs:53322-25`, `:53641-43`, `:53718-20`,
-    // `:53761-64`): every FLAT arm multiplies the whole colour (alpha too) by
+    // `Main.shimmerAlpha` (`Main.cs:54260`) / `localShimmerAlpha` uses
+    // (`:54786`, `:54921`, `:55103-55105`, `:55180-55182`, `:55223-55225`):
+    // every FLAT arm multiplies the whole colour (alpha too) by
     // `1 - localShimmerAlpha`. The slice/corner arms are gated to shimmer 0.
     shimmer: f32,
 ) {
@@ -380,7 +396,30 @@ fn push_cave_cell(
             );
         }
         CaveLight::Corners => {
-            // `Main.cs:53463-53465`: four `GetCornerColors` vertex colours on
+            // `Main.cs:54921` / `:54925-54927`: the corner path runs only while
+            // the centre cell's `Lighting.GetColor` byte is non-zero
+            // (`localShimmerAlpha == 0f && (color.R > 0 || color.G > 0 ||
+            // color.B > 0)`); a dark centre takes the flat arm (`:55098-55107`,
+            // black at shimmer 0) and draws no old-sheet overlay.
+            if !light_any_nonzero(c, bg_brightness) {
+                push_cave_span(
+                    r,
+                    wpos,
+                    size,
+                    tex.w,
+                    tex.uv[0],
+                    tex.uv[1],
+                    du,
+                    dv,
+                    sx,
+                    sy,
+                    16.0,
+                    16.0,
+                    flat_cave_tint(c, bg_brightness, shimmer),
+                );
+                return;
+            }
+            // `Main.cs:54925-54927`: four `GetCornerColors` vertex colours on
             // the cell quad, bottom corners ×`backgroundColor` 0.9. The dirt
             // pass always stays inside the sheet (`num = backgroundWidth - 32`),
             // so the corners quad keeps the clamped source rect (no split).
@@ -424,9 +463,9 @@ fn push_cave_cell(
                     slice_sub_quad_tint(
                         own,
                         [
-                            lit_byte(slice[0], bg_brightness),
-                            lit_byte(slice[1], bg_brightness),
-                            lit_byte(slice[2], bg_brightness),
+                            lit_byte_slice(slice[0], bg_brightness),
+                            lit_byte_slice(slice[1], bg_brightness),
+                            lit_byte_slice(slice[2], bg_brightness),
                         ],
                     )
                 };
@@ -454,9 +493,9 @@ fn push_cave_cell(
                 let tint = slice_sub_quad_tint(
                     own,
                     [
-                        lit_byte(slice[0], bg_brightness),
-                        lit_byte(slice[1], bg_brightness),
-                        lit_byte(slice[2], bg_brightness),
+                        lit_byte_slice(slice[0], bg_brightness),
+                        lit_byte_slice(slice[1], bg_brightness),
+                        lit_byte_slice(slice[2], bg_brightness),
                     ],
                 );
                 push_cave_sub_quad(
@@ -466,7 +505,7 @@ fn push_cave_cell(
             return;
         }
     }
-    // `Main.cs:53075-53082`: the OLD style's sheet draws over the new one while
+    // `Main.cs:54789-54797`: the OLD style's sheet draws over the new one while
     // `ugBackTransition > 0`, every channel (incl. alpha) byte-truncated by the
     // transition. The tint is the same lit colour the base cell just drew
     // (`color7 = color6` AFTER the 0.9 multiply and the `1 - localShimmerAlpha`
@@ -644,13 +683,13 @@ fn underground_bg_layout(
     }
 }
 
-/// `Main.offScreenRange` (`Main.cs:58175`): the underground passes render into a
+/// `Main.offScreenRange` (`Main.cs:59802`): the underground passes render into a
 /// target padded by this on every side (`WorldSceneLayerTarget.cs:49-57`) and draw
 /// everything `+drawOffset` into it. The port renders the unpadded viewport, so
 /// `pass_prologue` subtracts the pad from the tiling phase (the target's
 /// `-offScreenRange` composite offset) and grows `bgLoops` by
 /// `2 * offScreenRange / block_w`; the pad also survives in the visibility padding
-/// of the dirt sheet (`Main.cs:53411`).
+/// of the dirt sheet (`Main.cs:54873`).
 const OFF_SCREEN_RANGE: f32 = 192.0;
 
 /// The tiling state shared by the underground passes (`Main.bgStartX`, `Main.bgStartY`,
@@ -671,8 +710,8 @@ struct BgPassState {
 /// (`bgStartX = (int)(-IEEERemainder(screenPosition.X * bgParallax + block, block)
 /// - block / 2 - drawOffset.X)`, `Main.cs:54329-54330` and its per-pass twins),
 /// then derive the
-/// `num2`/`num4` source-rect jitter with the `-8 -> 8` snap (`Main.cs:53422-53429`,
-/// `:53134-53140`, `:52887-52891`). Shared so the five passes cannot drift apart;
+/// `num2`/`num4` source-rect jitter with the `-8 -> 8` snap (`Main.cs:54594-54598`,
+/// `:54348-54352`, `:54896-54900`, `:55118-55122`, `:55212-55216`). Shared so the five passes cannot drift apart;
 /// a plain struct, no indirection in the hot path.
 struct PassPrologue {
     start_x: f32,
@@ -689,14 +728,20 @@ fn pass_prologue(screen: Vec2, screen_pos: Vec2, block_w: f32, cave_parallax: f3
     // (`Graphics/WorldSceneLayerTarget.cs:57`), so the visible phase is
     // `bgStartX + offScreenRange` — i.e. the port, drawing unpadded visible
     // coordinates, must subtract the pad from the remainder.
-    let start_x = (0.0
-        - ieee_remainder(block_w + screen_pos.x * cave_parallax, block_w)
-        - block_w * 0.5
-        - OFF_SCREEN_RANGE) as i32 as f32;
+    let rem = ieee_remainder_f64(
+        block_w as f64 + (screen_pos.x as f64) * (cave_parallax as f64),
+        block_w as f64,
+    );
+    let start_x = (0.0 - rem - (block_w as i32 / 2) as f64 - OFF_SCREEN_RANGE as f64) as i32 as f32;
     // `bgLoops = (screenWidth + (int)drawOffset.X * 2) / num + 2` (`:54330` etc):
     // the extra 2*offScreenRange of width covers the west-shifted start.
     let loops = ((screen.x + 2.0 * OFF_SCREEN_RANGE) / block_w) as i32 + 2;
-    let mut jitter = round_half_even(-ieee_remainder(start_x + screen_pos.x, 16.0));
+    // `Math.Round(0f - (float)Math.IEEERemainder((float)bgStartX + screenPosition.X, 16.0))`:
+    // the float sum is widened to double for the remainder, cast back to float
+    // and rounded half-to-even (`:54348`, `:54594`, `:54896`, `:55118`, `:55212`).
+    let mut jitter = round_half_even(
+        -(ieee_remainder_f64((start_x + screen_pos.x) as f64, 16.0) as f32),
+    );
     if jitter as i32 == -8 {
         jitter = 8.0;
     }
@@ -758,7 +803,7 @@ fn draw_background_update_background_styles(
 }
 
 /// `_drawBackground_backTexture` id → the port's decoded sheet (`LoadBackground`,
-/// `Main.cs:59039`, fills `backgroundWidth`/`backgroundHeight` from the texture).
+/// `Main.cs:60679`, fills `backgroundWidth`/`backgroundHeight` from the texture).
 /// The classic slot ids resolve from their dedicated static handles; every
 /// per-biome id resolves to its own `Background_<id>` page
 /// (`SkyAssets::underground_pages`, `Main.cs:55471-55477`) — never a classic
@@ -822,7 +867,7 @@ fn should_draw_background_tile_at(
 }
 
 /// `WorldGen.InWorld(x, y, 0)` (`WorldGen.cs:9688`): the two-arg overload used by
-/// the dirt base pass (`Main.cs:53451`).
+/// the dirt base pass (`Main.cs:54913`).
 fn in_world_0(world: &World, x: i32, y: i32) -> bool {
     x >= 0 && x < world.width && y >= 0 && y < world.height
 }
@@ -836,7 +881,7 @@ fn in_world_1(world: &World, x: i32, y: i32) -> bool {
 /// light as bytes, so a channel below one step (`1/255` after the GlobalBrightness
 /// fold) truncates to zero.
 fn light_channel_nonzero(c: f32, brightness: f32) -> bool {
-    c * brightness * 255.0 >= 1.0
+    c * (brightness * 255.0) >= 1.0
 }
 
 /// Any channel lit (`color.R > 0 || color.G > 0 || color.B > 0`).
@@ -1362,7 +1407,7 @@ fn draw_background_dirt_background(
     // `screenPosition.Y`, NOT on `bgTopY`, so it still holds while the surface line is a
     // few tiles off the top of the screen. (Main.cs:53419-53429)
     let start_y = if world.world_surface as f32 * TILE_PX < screen_pos.y - 16.0 {
-        (ieee_remainder(top, dirt.h) - dirt.h) as i32 as f32
+        (ieee_remainder_f64(top as f64, dirt.h as f64) - dirt.h as f64) as i32 as f32
     } else {
         top as i32 as f32
     };
@@ -1696,7 +1741,8 @@ fn draw_background_draw_rock_layer(
     // screen; otherwise it starts at `bgTopY`. The row pitch divides by
     // `backgroundHeight[2]` (the dirt height) in both arms.
     if rock_transition_point + screen.y < screen_pos.y - 16.0 {
-        state.start_y = (ieee_remainder(state.top_y, tex.h) - tex.h) as i32 as f32;
+        state.start_y =
+            (ieee_remainder_f64(state.top_y as f64, tex.h as f64) - tex.h as f64) as i32 as f32;
         state.loops_y = ((screen.y - state.start_y) / block_h) as i32 + 1;
     } else {
         state.start_y = state.top_y as i32 as f32;
@@ -1915,7 +1961,8 @@ fn draw_background_draw_magma_layer(
     let mut flag = false;
     // Main.cs:52868-52878.
     if magma_layer * 16.0 + (screen.y as f64) < (screen_pos.y - 16.0) as f64 {
-        state.start_y = (ieee_remainder(state.top_y, block_h) - block_h) as i32 as f32;
+        state.start_y = (ieee_remainder_f64(state.top_y as f64, block_h as f64) - block_h as f64)
+            as i32 as f32;
         state.loops_y = ((screen.y - state.start_y) / block_h) as i32 + 1;
     } else {
         state.start_y = state.top_y as i32 as f32;
@@ -3196,8 +3243,8 @@ mod underground_bg_tests {
 
     #[test]
     fn cave_parallax_maps_the_slider_range() {
-        // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:50383`,
-        // `:51643`): a 0.37 bar value stores bgScroll 37 (`:51642`), which the
+        // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:4665`,
+        // `:51753`): a 0.37 bar value stores bgScroll 37 (`:53028`), which the
         // underground backdrop then scrolls by 0.926.
         assert_eq!((0.37f32 * 100.0) as u8, 37);
         assert!((cave_parallax(37) - 0.926).abs() < 1e-6);

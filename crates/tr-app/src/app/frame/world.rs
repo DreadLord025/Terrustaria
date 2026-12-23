@@ -208,26 +208,14 @@ impl App {
     // (`Main.cs:43604-43611`), which early-returns for the ghost
     // (`:43588`): the scales freeze while the hardcore ghost flies.
     // `GUIHotbarDrawInner`'s per-slot arm (`Main.cs:44747-44757`): the
-    // selected slot grows to 1 only while it has NO active override
-    // (`!HasActiveOverride`); with an override every slot (the replaced one
-    // included) shrinks to 0.75. The C# only runs it with the inventory
-    // closed (`playerInventory` gate), so an open inventory freezes the
-    // scales.
-    if !self.inventory_open && !self.player.as_ref().is_some_and(|p| p.ghost) {
-        let overridden = self.selection.has_active_override();
-        for (i, scale) in self.hotbar_scales.iter_mut().enumerate() {
-            let target = if i == self.selected && !overridden {
-                1.0
-            } else {
-                0.75
-            };
-            if *scale < target {
-                *scale = (*scale + 0.05).min(target);
-            } else if *scale > target {
-                *scale = (*scale - 0.05).max(target);
-            }
-        }
-    }
+    // selected slot grows by 0.05 while `< 1.0` only while it has NO active
+    // override (`!HasActiveOverride`); every other slot (an override's
+    // replaced slot included) decays by 0.05 only while `> 0.75`. The C#
+    // only runs it with the inventory closed (`playerInventory` gate) and
+    // while the Ingame Options layer has not aborted `DrawInterface` before
+    // Hotbar (`Main.cs:47393-47406`), so both freeze the scales. Shared with
+    // the focus-paused draw half (`frame.rs`, c1418).
+    self.hotbar_scale_lerp();
     // S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`):
     // `if (CanPauseGame()) { DoUpdate_WhilePaused(); gamePaused = true;
     // return; } gamePaused = false;`. The click cluster above it is the
@@ -365,20 +353,9 @@ impl App {
     /// S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`). Yields the
     /// frame's `game_paused`.
     fn in_world_pause_gates(&mut self) -> bool {
-        // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17124`): the C#
-        // ticks it once per update ABOVE the pause gate (`:17194`), so an
-        // auto-paused inventory/reforge menu still counts the 60-tick
-        // top-tier lockout down. Per-update head, like the `team_cooldown`
-        // countdown (`frame.rs:215`); the world step no longer decrements it
-        // (`world_sim/npcs.rs`), which only ran while unpaused and would
-        // double-count here on a normal frame.
-        if self.reforge_cooldown > 0 {
-            self.reforge_cooldown -= 1;
-        }
-        // `Main.CheckInvasionProgressDisplay()` (`Main.cs:17183`): the
-        // near-scan + the report refresh run EVERY frame ABOVE the pause
-        // gate (not inside the step-gated `update_npcs`).
-        crate::world_sim::npcs::check_invasion_progress_display(self);
+        // `Main.reforgeCooldown--` (`Main.cs:17396-17399`) and
+        // `Main.CheckInvasionProgressDisplay()` (`Main.cs:17458`) sit ABOVE
+        // the pause gate in C#; `update_world_frame` runs them in that slot.
                 let paused = self.can_pause_game();
                 if paused {
                     self.do_update_while_paused();
@@ -891,7 +868,7 @@ impl App {
 
     /// `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
     /// the clock's own named stream carries the dawn/dusk event rolls.
-    fn time_phase(&mut self, _dt: f32) {
+    pub(super) fn time_phase(&mut self, _dt: f32) {
     // `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
     // `Main.UpdateTime` runs after the entity half, never before it.
     self.phase("time");
@@ -1210,6 +1187,9 @@ impl App {
         // (`Main.cs:6482-6509`): 60 while a dial fast-forwards, the
         // folded Journey rate otherwise.
         day_rate,
+        // The scheduling player's `whoAmI` (`NetAmbienceModule.cs:13`): the
+        // host's own slot for the scheduler's `SpawnForPlayer` relay.
+        player_id: self.local_id as u8,
     };
     if is_client {
         ambience.update_entities(dt, &ctx);
@@ -1769,9 +1749,10 @@ impl App {
     self.chat.decay();
     }
 
-    /// The gfx-quality budgets (`Main.cs:17056-17101`, S1-B-6).
+    /// The gfx-quality budgets (`Main.cs:17329-17388`, S1-B-6).
     fn gfx_quality_apply(&mut self) {
-    // The gfx-quality budgets (`Main.cs:17056-17101`, S1-B-6): the
+    self.phase("gfx_quality");
+    // The gfx-quality budgets (`Main.cs:17329-17388`, S1-B-6): the
     // `qaStyle` overrides, `maxDustToDraw`, `Gore.goreTime`, the
     // liquid pass pair and the legacy render phases.
     let mut gfx = std::mem::take(&mut self.gfx_quality);
@@ -1813,13 +1794,20 @@ impl App {
         // `AnimateBackgrounds` — the music ladder's `Main.rand` draws keep
         // their C# stream position ahead of every player/NPC draw.
         self.music_phase(screen);
-        // F-09: the gfx-quality budgets (`Main.cs:17054-17113`) are computed
+        // F-10: `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`) precedes the
+        // gfx-quality budgets (`:17329-17388`), `reforgeCooldown--`
+        // (`:17396-17399`) and `AnimateTiles` (`:17425`).
+        self.animate_backgrounds_phase();
+        // F-09: the gfx-quality budgets (`Main.cs:17329-17388`) are computed
         // long before the entity phase, so this frame's `dust_phase` reads the
         // SAME-frame `maxDustToDraw` instead of the previous frame's.
         self.gfx_quality_apply();
-        // F-10: `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`) precedes
-        // `AnimateTiles` (`:17425`).
-        self.animate_backgrounds_phase();
+        // `Main.reforgeCooldown--` (`Main.cs:17396-17399`): once per update
+        // ABOVE the focus return (`:17402-17413`) and the pause gate.
+        self.phase("reforge_cooldown");
+        if self.reforge_cooldown > 0 {
+            self.reforge_cooldown -= 1;
+        }
         // F-04: `SkyManager.Instance.Update` (`Main.cs:17414`) is pre-gate and
         // runs BEFORE `DoUpdate_AnimateWaterfalls` (`:17423`) and `AnimateTiles`
         // (`:17425`) — the C# order.
@@ -1833,7 +1821,11 @@ impl App {
         // the 5644 scrying orb's `DrawAnimationScryingOrb.Update` on
         // `Main.rand`, right after `AnimateTiles` (`:17425`).
         self.animate_item_icons_phase();
-        // F-03: `Main.UpdateWindyDayState` (`Main.cs:17406`) is pre-gate too.
+        // `Main.CheckInvasionProgressDisplay()` (`Main.cs:17458`): the
+        // near-scan + the report refresh run ABOVE the pause gate and BEFORE
+        // `UpdateWindyDayState` (`:17460`).
+        crate::world_sim::npcs::check_invasion_progress_display(self);
+        // F-03: `Main.UpdateWindyDayState` (`Main.cs:17460`) is pre-gate too.
         self.windy_day_phase();
         // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
         // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&

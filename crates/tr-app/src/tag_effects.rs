@@ -379,12 +379,27 @@ impl TagEffectStack {
     /// the tagged-hit arm and, while the proc window stands, the proc arm.
     /// Only summon/sentry shots pass `can_run_hit_effects`
     /// (`GameContent/Items/WhipTagEffect.cs:75-86`) — the caller checks it.
+    ///
+    /// The proc arm is the C# `_effect.ModifyProcHit(_owner, optionalProjectile,
+    /// npcHit, ref changes)` (`TagEffectState.cs:104`): `hit` is the struck NPC
+    /// (`whoAmI`/`Hitbox`/`Center`/`realLife`), `chain` the live pool snapshot
+    /// in slot order (`electric_eel_lightning_blast`'s scan). `on_bolt` receives
+    /// each `owner.TryHittingNPC(nPC, 20, 0f, null, 5478, 0, 0)` request with the
+    /// shared rng. The SwordWhip routes through `sword_whip_mega_slash` (its
+    /// `Main.rand.NextVector2FromRectangle` draw + 30 flat), the ElectricEel
+    /// through `electric_eel_lightning_blast` (2+2 draws per target, up to 5
+    /// chain bolts, `50 + 50·n` flat); the remaining classes keep the RNG-free
+    /// `modify_proc_hit` (Firecracker ×2.75).
+    #[allow(clippy::too_many_arguments)]
     pub fn modify_hit(
         &self,
         npc_index: usize,
         tag_type: u16,
         changes: &mut tr_core::whip::TagDamageChanges,
         rng: &mut dyn DropRng,
+        hit: &tr_core::whip::ProcHitNpc,
+        chain: &[tr_core::whip::ProcChainNpc],
+        on_bolt: &mut dyn FnMut(&tr_core::whip::ProcChainNpc, glam::Vec2, glam::Vec2, i32, &mut dyn DropRng),
     ) {
         let Some(i) = self.index_of(tag_type) else {
             return;
@@ -398,9 +413,21 @@ impl TagEffectStack {
             tr_core::whip::modify_tagged_hit(state.effect, changes, rng);
         }
         if tagged && proc_armed {
-            // The proc arm's pure arms (the SwordWhip's flat, the
-            // Firecracker's multiplier, the Eel's bolt count).
-            tr_core::whip::modify_proc_hit(state.effect, changes, 0);
+            match state.effect.class {
+                tr_core::whip::TagEffectClass::SwordWhip => {
+                    tr_core::whip::sword_whip_mega_slash(rng, hit, changes);
+                }
+                tr_core::whip::TagEffectClass::ElectricEel => {
+                    tr_core::whip::electric_eel_lightning_blast(
+                        rng,
+                        hit,
+                        chain,
+                        |npc, v, v2, dmg, r| on_bolt(npc, v, v2, dmg, r),
+                        changes,
+                    );
+                }
+                _ => tr_core::whip::modify_proc_hit(state.effect, changes, 0),
+            }
         }
     }
 
@@ -588,17 +615,28 @@ mod tests {
 
     #[test]
     fn the_tagged_shot_takes_the_bonus_and_the_proc_arms() {
+        let hit = tr_core::whip::ProcHitNpc {
+            who_am_i: 7,
+            hitbox: tr_core::whip::Rect::new(0, 0, 20, 20),
+            center: glam::Vec2::new(10.0, 10.0),
+            real_life: -1,
+        };
+        let mut no_bolt = |_: &tr_core::whip::ProcChainNpc,
+                           _: glam::Vec2,
+                           _: glam::Vec2,
+                           _: i32,
+                           _: &mut dyn DropRng| {};
         let mut s = stack();
         s.try_apply_tag_to_npc(4672, 7, NpcKind::Zombie);
         let mut changes = tr_core::whip::TagDamageChanges::none();
-        s.modify_hit(7, 4672, &mut changes, &mut FixedRoll(50));
+        s.modify_hit(7, 4672, &mut changes, &mut FixedRoll(50), &hit, &[], &mut no_bolt);
         // The BlandWhip's TagDamage 4, no crit at 50.
         assert!(changes.add_projectile_tag_damage);
         assert_eq!(changes.added_base_damage, 4);
         assert_eq!(apply_tag_damage(100, &changes, 0, 1), 104);
         // An untagged NPC takes nothing.
         let mut none = tr_core::whip::TagDamageChanges::none();
-        s.modify_hit(8, 4672, &mut none, &mut FixedRoll(50));
+        s.modify_hit(8, 4672, &mut none, &mut FixedRoll(50), &hit, &[], &mut no_bolt);
         assert!(!none.add_projectile_tag_damage);
         assert_eq!(apply_tag_damage(100, &none, 0, 1), 100);
         // The proc window: the first-hit latches (`:13907`), the proc arm
@@ -613,10 +651,125 @@ mod tests {
         fc.try_apply_tag_to_npc(4912, 7, NpcKind::Zombie);
         fc.try_enable_proc(4912, 7);
         let mut fc_changes = tr_core::whip::TagDamageChanges::none();
-        fc.modify_hit(7, 4912, &mut fc_changes, &mut FixedRoll(50));
+        fc.modify_hit(7, 4912, &mut fc_changes, &mut FixedRoll(50), &hit, &[], &mut no_bolt);
         assert_eq!(fc_changes.total_damage_multiplier, 2.75);
         fc.on_hit(7, 4912, 1);
         assert!(!fc.can_proc(4912, 7), "the Firecracker consumes");
+    }
+
+    /// Counts the `NextFloat` draws like `whip.rs`'s `ProcRng`.
+    struct CountFloats(usize);
+    impl DropRng for CountFloats {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            self.0 += 1;
+            if self.0 == 1 {
+                0.9
+            } else {
+                0.1
+            }
+        }
+    }
+
+    /// c21720/c21724 — the production proc arm runs the C# bodies
+    /// (`WhipTagEffect_SwordWhip.cs:18-27`, `WhipTagEffect_ElectricEel.cs:20-53`):
+    /// SwordWhip draws one `NextVector2FromRectangle` (2 `NextFloat`) + 30 flat;
+    /// ElectricEel scans the chain (up to 5 targets), draws 2+2 `NextFloat` per
+    /// bolt, queues a 20-damage bolt per target and adds `50 + 50·n`.
+    #[test]
+    fn the_proc_arm_draws_and_chains_like_the_csharp() {
+        // SwordWhip 4678: 2 draws on the tag crit roll? The crit roll is
+        // `Next(1, 101)` (next_range, not next_float), so the only floats are
+        // MegaSlash's two.
+        let mut s = stack();
+        s.try_apply_tag_to_npc(4678, 3, NpcKind::Zombie);
+        s.try_enable_proc(4678, 3);
+        let hit = tr_core::whip::ProcHitNpc {
+            who_am_i: 3,
+            hitbox: tr_core::whip::Rect::new(100, 200, 40, 60),
+            center: glam::Vec2::new(120.0, 230.0),
+            real_life: -1,
+        };
+        let mut r = CountFloats(0);
+        let mut changes = tr_core::whip::TagDamageChanges::none();
+        let mut no_bolt = |_: &tr_core::whip::ProcChainNpc,
+                           _: glam::Vec2,
+                           _: glam::Vec2,
+                           _: i32,
+                           _: &mut dyn DropRng| {};
+        s.modify_hit(3, 4678, &mut changes, &mut r, &hit, &[], &mut no_bolt);
+        assert_eq!(r.0, 2, "MegaSlash: 2 NextFloat");
+        assert_eq!(changes.added_flat_damage, 30, "+30 flat");
+        // ElectricEel 5478 with two eligible nearby targets.
+        let mut ee = stack();
+        ee.try_apply_tag_to_npc(5478, 3, NpcKind::Zombie);
+        ee.try_enable_proc(5478, 3);
+        let near = tr_core::whip::Rect::new(130, 220, 20, 20);
+        let chain = [
+            tr_core::whip::ProcChainNpc {
+                who_am_i: 0,
+                can_be_chased: true,
+                hitbox: near,
+                real_life: -1,
+            },
+            tr_core::whip::ProcChainNpc {
+                who_am_i: 1,
+                can_be_chased: false,
+                hitbox: near,
+                real_life: -1,
+            },
+            tr_core::whip::ProcChainNpc {
+                who_am_i: 2,
+                can_be_chased: true,
+                hitbox: near,
+                real_life: -1,
+            },
+            // A third in range stays out: the scan caps at 5 but only 2 are
+            // chaseable here (slots 0 and 2).
+        ];
+        let mut r = CountFloats(0);
+        let mut bolts: Vec<(usize, i32)> = Vec::new();
+        let mut on_bolt = |npc: &tr_core::whip::ProcChainNpc,
+                           _v: glam::Vec2,
+                           _v2: glam::Vec2,
+                           dmg: i32,
+                           _r: &mut dyn DropRng| {
+            bolts.push((npc.who_am_i, dmg));
+        };
+        let mut ee_changes = tr_core::whip::TagDamageChanges::none();
+        ee.modify_hit(3, 5478, &mut ee_changes, &mut r, &hit, &chain, &mut on_bolt);
+        assert_eq!(r.0, 8, "2 bolts x (2 + 2) NextFloat");
+        assert_eq!(bolts, vec![(0, 20), (2, 20)], "TryHittingNPC 20 damage each");
+        assert_eq!(ee_changes.added_flat_damage, 150, "50 + 50 * 2");
+    }
+
+    /// c21711-c21717 — `NPC.ResetNPCSlotData` (`NPC.cs:81725`) via
+    /// `sync_npc_slots`: a new NPC in a reused slot starts clean, while a
+    /// compacted NPC carries its mark to its new index.
+    #[test]
+    fn sync_npc_slots_resets_reused_slots_and_follows_moved_npcs() {
+        let mut s = stack();
+        // Slots 0..12 hold uids 100..111.
+        let mut uids: Vec<u32> = (0..12u32).map(|i| 100 + i).collect();
+        s.sync_npc_slots(&uids);
+        s.try_apply_tag_to_npc(4672, 5, NpcKind::Zombie);
+        s.try_enable_proc(4672, 5);
+        s.try_apply_tag_to_npc(4672, 9, NpcKind::Zombie);
+        s.sync_npc_slots(&uids);
+        assert!(s.is_npc_tagged(4672, 5));
+        assert!(s.can_proc(4672, 5));
+        // NPC 5 dies: the pool compacts, the old slot 6 moves into index 5.
+        uids.remove(5);
+        s.sync_npc_slots(&uids);
+        assert!(!s.is_npc_tagged(4672, 5), "new occupant of slot 5 starts clean");
+        assert!(!s.can_proc(4672, 5));
+        assert!(s.is_npc_tagged(4672, 8), "the old slot 9 NPC moved to index 8");
+        // NPC 9 (now at 8) dies too: the tag row is cleared.
+        uids.remove(8);
+        s.sync_npc_slots(&uids);
+        assert!(!s.is_npc_tagged(4672, 8), "freed slot cleared");
     }
 
     /// `Projectile.cs:12881-12883` — the tag add goes through

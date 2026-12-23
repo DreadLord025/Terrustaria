@@ -2473,8 +2473,8 @@ pub struct PlayerFileWrite {
     /// value is carried back verbatim (D3-6). A fresh character starts at 0.
     pub revision: u32,
     /// `PlayerFileData.Metadata.IsFavorite` (`FileMetadata.cs:26`): the dead
-    /// `.plr` bit the C# `Write` still preserves. The live star is the
-    /// `<stem>.trfav` sidecar; carrying the header bit round-trips foreign
+    /// `.plr` bit the C# `Write` still preserves. The live star is the central
+    /// `favorites.json` store; carrying the header bit round-trips foreign
     /// files (D3-6).
     pub is_favorite: bool,
     /// `PlayerFileData.GetPlayTime().Ticks` (`:54754`) тАФ the play time the
@@ -2818,9 +2818,9 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
               // `FileMetadata.Write`'s favourites flags (`FileMetadata.cs:26`): the bit
               // is dead in the vanilla too тАФ `IsFavorite` is only ever set `false`
               // (`FileMetadata.cs:41`) and the live state sits in `favorites.json`
-              // (`IO/FavoritesFile.cs:27-36`). The port's carrier is the `<stem>.trfav`
-              // sidecar beside this file ([`favorite_marker_path`]), which this writer
-              // never opens тАФ so re-saving a character cannot clear its star.
+              // (`IO/FavoritesFile.cs:27-36`). The port's live store is the same
+              // central `SavePath/favorites.json` ([`favorites_file_path`]), which this
+              // writer never opens тАФ so re-saving a character cannot clear its star.
     w.u64(file.is_favorite as u64); // D3-6: the header's favourite bit rides back
 
     // --- Player.Serialize (`Player.cs:54752-54893`) ------------------------
@@ -3131,12 +3131,11 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
 
 /// `PlayerFileData.CreateAndSave` (`Player.cs:54560`): the write to
 /// `Players/<name>.plr`.
-/// The favourite marker beside a character's `.plr`: `<stem>.trfav` in the
-/// same directory тАФ the port's stand-in for `Main.LocalFavoriteData`
-/// (`Main.cs:66548`), keyed by the file name like `IO/FavoritesFile.cs:34`.
-/// The same carrier the world uses (`ui/save_list.rs:219`), so the star never
-/// rides a file the engine re-writes wholesale (`writer` below rebuilds the
-/// metadata from defaults, which is why the in-file bit could not survive).
+/// The legacy favourite marker beside a character's `.plr`: `<stem>.trfav` in
+/// the same directory — a pre-`favorites.json` port sidecar, kept only as a
+/// read fallback and for cleanup; the live store is `favorites_file_path`
+/// (`Main.cs:368`, `IO/FavoritesFile.cs:27-36`), keyed by the file name
+/// (`IO/FavoritesFile.cs:34`).
 pub fn favorite_marker_path(path: &Path) -> PathBuf {
     path.with_extension("trfav")
 }
@@ -3323,12 +3322,12 @@ pub fn backup_path(path: &Path) -> PathBuf {
 /// reset (`:39182`). A delete error is logged, not propagated тАФ the C#
 /// `File.Delete` throw would crash the death tick; the port keeps dying.
 ///
-/// Vanilla deletes exactly two files (the `.plr` and its `.bak`) because its
-/// star lives in the central `FavoritesFile` (`IO/FileData.cs:35`). The port's
-/// `<stem>.trfav` is the per-file replacement for that store, so it is deleted
-/// here too — otherwise a same-named replacement character inherits the star
-/// (and the blocked delete click); the world lane does the same
-/// (`ui/save_list.rs:505-519`, a15-plr09-2).
+/// Vanilla deletes exactly two files (the `.plr` and its `.bak`) and leaves its
+/// star in the central `FavoritesFile` (`IO/FileData.cs:35`). The port drops
+/// the `favorites.json` entry ([`clear_favorite_entry`]) and any legacy
+/// `<stem>.trfav` marker here too — otherwise a same-named replacement
+/// character inherits the star (and the blocked delete click); the world lane
+/// does the same (`ui/save_list.rs:505-519`, a15-plr09-2).
 pub fn kill_player_files(path: &Path) {
     // `FileData.SetFavorite`/`FavoritesFile`: the star now lives in the central
     // `favorites.json` (`FavoritesFile.cs:27-36`), so drop its entry too; keep

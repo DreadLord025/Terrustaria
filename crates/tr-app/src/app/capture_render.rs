@@ -167,8 +167,15 @@ pub(crate) struct CaptureWorld<'a> {
     /// `GraveyardInfluence` (`Main.cs:56716`) and the fog power.
     pub graveyard_visual_intensity: f32,
     /// `Main.eclipseLight` — the capture's `SetBackColor` eclipse tint (the
-    /// C# `DrawCapture` does not reset it).
-    pub eclipse_light: f32,
+    /// C# `DrawCapture` does not reset it). Threaded `&mut` because
+    /// `SetBackColor` mutates the static per chunk (`Main.cs:65563-65579`).
+    pub eclipse_light: &'a mut f32,
+    /// `Main.atmo` — the C# static read by `SetBackColor`'s rain dim
+    /// (`Main.cs:65266`) and its `ModifyHorizonLight` tail BEFORE
+    /// `UpdateAtmosphereTransparencyToSkyColor` (`Main.cs:58326`) rewrites it:
+    /// each chunk sees the previous draw's value (last live frame / previous
+    /// chunk), then stores its freshly computed capture atmo.
+    pub atmo: &'a mut f32,
     /// `Main.lightning` (`rain.flash()`) — the capture's `SetBackColor`
     /// lightning flash.
     pub rain_flash: f32,
@@ -348,54 +355,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `:64891-64899`) seeds `Main.tileColor`, which `TileLightScanner`
         // reads as the surface light — the CAPTURE biome's sky, not the live
         // frame's parked `cw.params.sky`.
-        fn capture_tile_sky(cw: &CaptureWorld<'_>, settings: &CaptureSettings, atmo: f32) -> [f32; 3] {
-            use crate::capture::TileColorStyle;
-            let biome = settings.biome;
-            let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
-                TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
-                TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
-                TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
-                TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
-                TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
-            };
-            let back = tr_core::sky_color::set_back_color(&tr_core::sky_color::BackColorInputs {
-                time: cw.world.time,
-                day: cw.world.day_time,
-                moon_phase: cw.world.moon_phase,
-                blood_moon: biome.water_style == 9,
-                eclipse: cw.world.eclipse,
-                eclipse_light: cw.eclipse_light,
-                cloud_alpha: cw.rain_cloud_alpha,
-                atmo,
-                graveyard: cw.graveyard_visual_intensity,
-                corruption,
-                crimson,
-                jungle,
-                mushroom,
-                lightning: cw.rain_flash,
-                remix: cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
-                dont_starve: cw.world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
-                not_retro: true,
-                in_game_menu_or_server: false,
-            });
-            let mut sky_bytes = back.bg;
-            if !cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
-                crate::render::sky::modify_horizon_light(
-                    &mut sky_bytes,
-                    cw.world.moon_phase,
-                    cw.world.day_time,
-                    cw.world.time,
-                    atmo,
-                    cw.rain_cloud_alpha,
-                    cw.mushroom_influence,
-                    cw.world.eclipse,
-                );
-            }
-            tr_core::sky_color::apply_sky_to_tiles(sky_bytes).map(|c| c as f32 / 255.0)
-        }
         let sky_back = capture_sky_back(&self.cw, settings, area.height);
         let mut light_params = *self.cw.params;
-        light_params.sky = capture_tile_sky(&self.cw, settings, sky_back.atmo);
+        light_params.sky = sky_back.tile_sky;
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, &light_params);
         // `Main.cs:58340-58349`: unless the capture area lies strictly inside
         // the saved live view with a 16-px margin, every live type-76 snow
@@ -1633,8 +1595,14 @@ fn composite_capture(
 /// (`num4`). Shared by the direct `DrawSimpleSurfaceBackground`/
 /// `DrawSunAndMoon`/`DrawSurfaceBG` head and the lens-flare tail.
 struct CaptureSkyBack {
+    /// The freshly computed capture atmo (`UpdateAtmosphereTransparencyToSkyColor`,
+    /// `Main.cs:58326`): feeds `atmo_dim_sky` and the post-update draws
+    /// (`DrawSunAndMoon`/`DrawSurfaceBG`/lens flare).
     atmo: f32,
     tint: [f32; 3],
+    /// `Main.tileColor` = `ApplyColorOfTheSkiesToTiles` (`Main.cs:58325`) —
+    /// the undimmed sky bytes after `ModifyHorizonLight`, before `atmo_dim_sky`.
+    tile_sky: [f32; 3],
     sun: [u8; 3],
     moon: [u8; 3],
     mushroom_biome: f32,
@@ -1646,6 +1614,13 @@ fn capture_sky_back(
     chunk_height: i32,
 ) -> CaptureSkyBack {
     let biome = settings.biome;
+    // `Main.cs:58314` vs `:58326`: `SetBackColor` runs BEFORE
+    // `UpdateAtmosphereTransparencyToSkyColor`, so its rain cloud dim
+    // (`Main.cs:65266`) and its `ModifyHorizonLight` tail (`:65640` ->
+    // `NextHorizonRenderer.cs:205` `GetVisibilities`) read the PREVIOUS
+    // `Main.atmo` (last live draw / previous capture chunk), not this
+    // chunk's fresh value.
+    let prev_atmo = *cw.atmo;
     // `Main.cs:56721` / `:58326`: atmo from the live screen centre when
     // `CameraSpaceEffects` is set, else `settings.Area.Center.Y * 16` — the
     // FULL capture area's centre, the SAME value for every chunk. Using the
@@ -1682,33 +1657,51 @@ fn capture_sky_back(
         TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
         TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
     };
-    let back_inputs = tr_core::sky_color::BackColorInputs {
-        time: cw.world.time,
-        day: cw.world.day_time,
-        moon_phase: cw.world.moon_phase,
-        blood_moon: biome.water_style == 9,
-        eclipse: cw.world.eclipse,
-        eclipse_light: cw.eclipse_light,
-        cloud_alpha: cw.rain_cloud_alpha,
-        atmo,
-        graveyard: cw.graveyard_visual_intensity,
-        corruption,
-        crimson,
-        jungle,
-        mushroom,
-        lightning: cw.rain_flash,
-        remix: cw
-            .world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::REMIX),
-        dont_starve: cw
-            .world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
-        not_retro: true,
-        in_game_menu_or_server: false,
+    // `InfoToSetBackColor.BloodMoonActive = (biome.WaterStyle == 9)`
+    // (`Main.cs:58322`), while `DontStarveSeed.ModifyMinimumLightColorAtNight`
+    // (`Main.cs:65534`) reads the bare `Main.bloodMoon` — carried separately
+    // by `WorldBackColorInputs` (`sky_color.rs`). `Main.atmo` is `prev_atmo`.
+    let back_inputs = tr_core::sky_color::WorldBackColorInputs {
+        inputs: tr_core::sky_color::BackColorInputs {
+            time: cw.world.time,
+            day: cw.world.day_time,
+            moon_phase: cw.world.moon_phase,
+            blood_moon: biome.water_style == 9,
+            eclipse: cw.world.eclipse,
+            eclipse_light: *cw.eclipse_light,
+            cloud_alpha: cw.rain_cloud_alpha,
+            atmo: prev_atmo,
+            graveyard: cw.graveyard_visual_intensity,
+            corruption,
+            crimson,
+            jungle,
+            mushroom,
+            lightning: cw.rain_flash,
+            remix: cw
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::REMIX),
+            dont_starve: cw
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+            // `Lighting.NotRetro` (`Lighting.cs:63-73`): `DrawCapture` never
+            // resets `Lighting.Mode`; the live frame's predicate is
+            // `!Retro && !Trippy` (`frame/draw.rs`).
+            not_retro: !matches!(
+                cw.style.mode,
+                tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+            ),
+            in_game_menu_or_server: false,
+        },
+        main_blood_moon: cw.world.blood_moon,
     };
     let back = tr_core::sky_color::set_back_color(&back_inputs);
+    // `Main.cs:65563-65579`: `SetBackColor` mutates the static
+    // `Main.eclipseLight` (eclipse ramp / 0.01 decay) and `DrawCapture` never
+    // restores it — carry the write-back to the App (next chunk + live,
+    // as in `frame/draw.rs`).
+    *cw.eclipse_light = back.eclipse_light;
     let mut sky_bytes = back.bg;
     if !cw
         .world
@@ -1720,16 +1713,22 @@ fn capture_sky_back(
             cw.world.moon_phase,
             cw.world.day_time,
             cw.world.time,
-            atmo,
+            prev_atmo,
             cw.rain_cloud_alpha,
             cw.mushroom_influence,
             cw.world.eclipse,
         );
     }
+    // `Main.cs:58325`: `ApplyColorOfTheSkiesToTiles` uses the undimmed sky.
+    let tile_sky = tr_core::sky_color::apply_sky_to_tiles(sky_bytes).map(|c| c as f32 / 255.0);
     let tint = tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo).map(|c| c as f32 / 255.0);
+    // `Main.cs:58326`: `UpdateAtmosphereTransparencyToSkyColor` stores the new
+    // `Main.atmo` — the next capture chunk / live `SetBackColor` sees it.
+    *cw.atmo = atmo;
     CaptureSkyBack {
         atmo,
         tint,
+        tile_sky,
         sun: back.sun,
         moon: back.moon,
         // `Main.cs:58313`: `num4 = (biome.TileColor == Mushroom).ToInt()`.

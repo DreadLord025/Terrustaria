@@ -1126,12 +1126,30 @@ fn death_pipeline(
         let _ = app.achievements.complete_condition("DIE_TO_DEAD_MANS_CHEST", "Do");
     }
     // `KillMe` `:39228`: `coinsOwned = Utils.CoinsCount(inventory)` — read
-    // BEFORE any drop. `:39229-39233` books `lostCoins = coinsOwned` for
+    // BEFORE any drop. The C# total is the 59-slot coin-stack sum
+    // (`Utils.cs:1054-1079`): every coin stack in the grid, coin rows, ammo
+    // rows and cursor mirror is counted, and the port's unbacked purse residual
+    // (`app.coins - stacked`, the sell lane) is folded in as the drop walk's
+    // tail does (`max`), so a consistent purse (stacked value) books the
+    // C# value and a purse mirror behind the stacks cannot under-book it.
+    let mut stacked_owned = 0u64;
+    for slot in app
+        .inventory
+        .iter()
+        .chain(app.equip.coins.iter())
+        .chain(app.equip.ammo.iter())
+        .chain(std::iter::once(&app.mouse_item))
+    {
+        if slot.count > 0 && crate::registry::is_coin(slot.kind) {
+            stacked_owned += crate::registry::coin_value(slot.kind) * slot.count as u64;
+        }
+    }
+    let coins_owned = stacked_owned.max(app.coins);
+    // `:39229-39233` books `lostCoins = coinsOwned` for
     // EVERY difficulty first; `:39306-39317` overwrites with `DropCoins()`'s
     // dropped value for difficulty 0/3 only. The rich-grave gate (`:39326`)
     // and the death screen's "Dropped coins" line (`Main.cs:46502`) read the
     // pre-drop total.
-    let coins_owned = app.coins;
     app.lost_coins = coins_owned;
     app.lost_coin_string = value_to_coins(app.lost_coins);
     // `:39242` — `DropItems(difficulty == 0 || difficulty == 3)`: softcore/
@@ -2065,7 +2083,7 @@ mod revenge_tests {
         app.mouse_item = crate::item::ItemSlot {
             kind: 3, name: crate::registry::name(3), count: 7, prefix: 0,
         };
-        app.coins = 500;
+        app.coins = 3000; // the purse mirrors the 30-silver stack (30 × 100)
         // The starter re-grant twin: `Prefix(-1)` rolls on the SAME stream
         // after the drop draws, in slot order 3507 → 3509 → 3506.
         let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
@@ -2082,7 +2100,7 @@ mod revenge_tests {
         // `KillMe_DustExplosion` burst run AFTER DropItems (so after the
         // starter re-grant's Prefix rolls) and BEFORE the tombstone.
         killme_post_drop_draws(&mut expect);
-        // Then the tombstone roll (500 copper — no rich gate) + the
+        // Then the tombstone roll (3000 copper — no rich gate) + the
         // W4-d2 launch draws (`:39516`).
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
         while tvx > -2.0 && tvx < 2.0 {
@@ -2106,9 +2124,10 @@ mod revenge_tests {
         assert!(!kinds.contains(&3507), "the starter tool vanished, not dropped");
         // The whole carry is swept (`Player.cs:55042-55053` walks every
         // inventory slot, coin rows included), so the aggregate purse mirror
-        // ends at 0; `lostCoins` still books the PRE-drop total (`:39231`).
+        // ends at 0; `lostCoins` still books the PRE-drop total (`:39231`),
+        // which is `Utils.CoinsCount(inventory)` (`:39228`) = 30 silver × 100.
         assert_eq!(app.coins, 0, "mediumcore sweeps the purse with the carry");
-        assert_eq!(app.lost_coins, 500);
+        assert_eq!(app.lost_coins, 3000, "CoinsCount: 30 silver = 3000 copper");
         // The starter re-grant: shortsword/pickaxe/axe into 0/1/2 with the
         // NATURAL `Prefix(-1)` rolls (`:55079-55084` — the tools sit in the
         // swords/axes/picks set, they DO roll).
@@ -2221,11 +2240,43 @@ mod revenge_tests {
     #[test]
     fn w4_c46_the_hardcore_death_deletes_the_plr_and_its_bak() {
         let dir = crate::test_world_helpers::test_scratch("c46-hardcore-delete");
-        let _env = crate::app::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe { std::env::set_var("USERPROFILE", dir.to_str().unwrap()) };
-        // Opt the erase half in (test builds default it off to protect the
-        // real Players dir); the USERPROFILE pin routes it into the scratch.
-        unsafe { std::env::set_var("TR_TEST_PLR_ERASE", "1") };
+        // RAII guard: owns the env lock and restores both process-global vars
+        // on Drop, so an assertion panic between here and the end cannot leak
+        // `USERPROFILE` / `TR_TEST_PLR_ERASE` into later tests.
+        struct EnvGuard<G> {
+            _lock: G,
+            userprofile: Option<std::ffi::OsString>,
+            plr_erase: Option<std::ffi::OsString>,
+        }
+        impl<G> Drop for EnvGuard<G> {
+            fn drop(&mut self) {
+                // SAFETY: the env lock is still held; single-threaded restore
+                // of the values captured before the test overwrote them.
+                unsafe {
+                    match self.userprofile.take() {
+                        Some(v) => std::env::set_var("USERPROFILE", v),
+                        None => std::env::remove_var("USERPROFILE"),
+                    }
+                    match self.plr_erase.take() {
+                        Some(v) => std::env::set_var("TR_TEST_PLR_ERASE", v),
+                        None => std::env::remove_var("TR_TEST_PLR_ERASE"),
+                    }
+                }
+            }
+        }
+        let env_lock = crate::app::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = EnvGuard {
+            _lock: env_lock,
+            userprofile: std::env::var_os("USERPROFILE"),
+            plr_erase: std::env::var_os("TR_TEST_PLR_ERASE"),
+        };
+        // SAFETY: the env lock is held for the whole test scope.
+        unsafe {
+            std::env::set_var("USERPROFILE", dir.to_str().unwrap());
+            // Opt the erase half in (test builds default it off to protect the
+            // real Players dir); the USERPROFILE pin routes it into the scratch.
+            std::env::set_var("TR_TEST_PLR_ERASE", "1");
+        }
         // The seeded path resolves through the pin (Players/ under the
         // Terrustaria root, `save.rs:172-200`).
         let resolved = tr_core::save::default_player_path("Doomed").unwrap();
@@ -2282,8 +2333,6 @@ mod revenge_tests {
         });
         ghost.player = Some(crate::player::Player::spawn(&ghost.world));
         on_player_death(&mut ghost, 100.0, 100.0, "gone...");
-        unsafe { std::env::remove_var("USERPROFILE") };
-        unsafe { std::env::remove_var("TR_TEST_PLR_ERASE") };
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

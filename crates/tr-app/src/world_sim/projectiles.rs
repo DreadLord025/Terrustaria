@@ -1574,6 +1574,44 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             n.wants_probe = Some(anchor);
         }
     }
+    // `WhipTagEffect_ElectricEel.CreateLightningBlast`'s `TryHittingNPC`
+    // bolts (`WhipTagEffect_ElectricEel.cs:47`: `owner.TryHittingNPC(nPC, 20,
+    // 0f, null, 5478, 0, 0)` -> `Player.cs:20556-20575`): the proc arm in
+    // `tag_damage_for` queued `(target slot, 20, owner)`; the pass-tail drain
+    // applies the direct hits and arms `immune[owner] = 10`. The scan only
+    // admits `CanBeChasedBy` (!friendly) targets, so the strike's town-NPC
+    // reaction never draws on the stream.
+    for (who, dmg, owner) in app.projectiles.drain_chain_hits() {
+        let Some(n) = app.npcs.get(who) else { continue };
+        if !(n.hp > 0 && !n.dont_take_damage && !n.friendly && n.immune[owner as usize] == 0) {
+            continue;
+        }
+        let (ncx, _) = n.center();
+        let dir = app.player.as_ref().map_or(1, |pl| {
+            if pl.vx < 0.0 {
+                -1
+            } else if pl.vx > 0.0 {
+                1
+            } else {
+                pl.facing
+            }
+        });
+        let from_x = ncx - dir as f32 * 1000.0;
+        crate::npc::Npc::strike_projectile(
+            &mut app.npcs,
+            who,
+            dmg,
+            from_x,
+            0.0,
+            false,
+            Some(owner),
+            false,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+        );
+        if let Some(n) = app.npcs.get_mut(who) {
+            n.immune[owner as usize] = 10;
+        }
+    }
     // S1-E-21 wave C — the landed strikes' sound plays
     // (`NPC.cs:81476-81554` via `Projectile.Damage` `Projectile.cs:13649`):
     // the case-3 volume arms + the `Main.rand.Next(-10, 11) * 0.01` pitch

@@ -4106,6 +4106,12 @@ pub struct NpcItemDropRequest {
     /// `NewItemOwnership.GrabDelayForAllPlayers` (`WorldItem.cs:319-321`):
     /// `grabDelayTime = 100`, `grabDelayPlayer = 255` (`NPC.cs:45359`).
     pub grab_delay_all: bool,
+    /// Audit 4 p00237 c7786 — the `Item.NewItem(source, Vector2 center, ...)`
+    /// overload's float centre (`Item.cs:41846` → `:41928 worldItem.Center =
+    /// center`): the Pal reward (`NPC.cs:43521`) passes the un-truncated
+    /// `Center`; `None` = the box overload whose centre is
+    /// `(x + width/2, y + height/2)` (`Item.cs:41841-41843`).
+    pub centre: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -6834,13 +6840,15 @@ impl Npc {
     ) -> bool {
         // `:77896-77898` - the early return (`type == 690 && ai[0] == 0` is
         // the shrouded-figure arm; no ported kind carries 690). The C#'s
-        // `townNPC` flag is `is_town_npc_like()` (it includes the Old Man 37
-        // and the sellers, not just the housing residents), and the
+        // `townNPC` flag is `is_town_npc_flag()` (the `isLikeATownNPC` set
+        // minus the Skeleton Merchant 453, whose `SetDefaults` sets only
+        // `friendly` — `NPC.cs:14439-14453` — so `CheckActive`'s `townNPC`
+        // test is false for it), and the
         // `DoesntDespawnToInactivity` list returns before the decrement
         // (`:77788-77892`).
         let type_id = data::wire_net_id(self.kind) as i32;
         if (type_id == 690 && self.ai[0] == 0.0)
-            || self.kind.is_town_npc_like()
+            || self.kind.is_town_npc_flag()
             || self.doesnt_despawn_to_inactivity(found_134, found_548)
         {
             return true;
@@ -10215,7 +10223,8 @@ impl Npc {
     }
 
     /// `FindFrame`'s bat-group dust spawns (`NPC.cs:75734-75771`, cases
-    /// 150 IceBat / 151 Lavabat). Shared by the live [`Self::update_style_axis`]
+    /// 150 IceBat / 151 Lavabat, plus `:75788-75792` case 60 Hellbat).
+    /// Shared by the live [`Self::update_style_axis`]
     /// tail and the [`Self::find_frame_dust`] seam so both entries roll the
     /// same stream/pool. A no-op for every other kind.
     ///
@@ -10239,6 +10248,27 @@ impl Npc {
         // flap dust: type 6 at `vx*0.2, vy*0.2`, alpha 100, scale 2, then
         // `noGravity = true`.
         if self.kind == NpcKind::Lavabat {
+            let (w, h) = self.size();
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(self.x, self.y),
+                w as i32,
+                h as i32,
+                6,
+                self.vx * 0.2,
+                self.vy * 0.2,
+                100,
+                tr_core::particles::Color::default(),
+                2.0,
+            );
+            dust.slot_mut(idx).no_gravity = true;
+        }
+        // `NPC.cs:75788-75792` — the Hellbat (vanilla 60) unconditional
+        // flap dust: type 6 at `vx*0.2, vy*0.2`, alpha 100, scale 2, then
+        // `noGravity = true` (mirrors the Lavabat 151 path).
+        if self.kind == NpcKind::Hellbat {
             let (w, h) = self.size();
             let idx = dust.new_dust(
                 rng,
@@ -15768,6 +15798,18 @@ impl Npc {
     /// the port's kind table. The value/knockback/visual halves are the
     /// wiring's full-Transform job (ANALYSIS).
     pub fn transform_to_kind(&mut self, world: &World, player: &Player, new_kind: NpcKind) {
+        self.transform_to_kind_opt(world, Some(player), new_kind);
+    }
+
+    /// `NPC.Transform` with an optional local player: the C# has no player
+    /// precondition — `TargetClosest()` (`NPC.cs:82081`) simply scans no active
+    /// players when none exist. Audit 4 c25883.
+    pub fn transform_to_kind_opt(
+        &mut self,
+        world: &World,
+        player: Option<&Player>,
+        new_kind: NpcKind,
+    ) {
         // `NPC.cs:82068` — `bool flag = value == 0f;` is snapshotted BEFORE
         // `SetDefaults(newType)` (`:82076`) and `value = 0f` restored after
         // (`:82082-82085`); the blood-moon wrapper snapshots/restores the
@@ -15862,15 +15904,37 @@ impl Npc {
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         let scale_strength = player
-            .game_mode_difficulty_override
+            .and_then(|p| p.game_mode_difficulty_override)
             .map(|v| v + if ftw { 1.0 } else { 0.0 });
         self.apply_scale_stats(world, scale_strength, &[]);
         self.difficulty_scaled = true;
         let (_, new_h) = self.size();
         self.y -= new_h;
-        // `:82081` — Transform re-picks the target after the defaults.
-        let cand = crate::npc_target::session_candidate(player);
-        crate::npc_target::target_closest(self, world, &[cand], true, new_kind.ai_style() as i32, 0);
+        // `:82081` — Transform re-picks the target after the defaults with an
+        // empty candidate list when no local player exists (the C# scan).
+        match player {
+            Some(player) => {
+                let cand = crate::npc_target::session_candidate(player);
+                crate::npc_target::target_closest(
+                    self,
+                    world,
+                    &[cand],
+                    true,
+                    new_kind.ai_style() as i32,
+                    0,
+                );
+            }
+            None => {
+                crate::npc_target::target_closest(
+                    self,
+                    world,
+                    &[],
+                    true,
+                    new_kind.ai_style() as i32,
+                    0,
+                );
+            }
+        }
         // `:82086-82090` — the INTEGER life share, floored at 1.
         self.hp = num * self.max_hp / num2;
         if self.hp <= 0 {
@@ -16533,6 +16597,12 @@ impl Npc {
                     // (float)Main.rand.Next(80, 121) / 100f`, drawn
                     // inside this tick, after the NewNPC + the preset
                     // writes (the RNG order cite).
+                    // `NPC.cs:50062-50066` — the `NewNPC` spawn's
+                    // For-the-Worthy `Main.rand.Next(3)` (`NPC.cs:81731`)
+                    // runs BEFORE the `Next(80, 121)` scale roll.
+                    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY) {
+                        let _ = rng.next_max(3);
+                    }
                     let scale = rng.next_range(80, 121) as f32 / 100.0;
                     self.wants_fishron_trail
                         .push((x as f32, y as f32, vx, vy, target, scale));
@@ -17469,6 +17539,7 @@ impl Npc {
                 vy: item.vy,
                 has_velocity: true,
                 grab_delay_all: true,
+                centre: None,
             });
         }
         self.axis_band_integrate_fall(
@@ -18872,9 +18943,27 @@ impl Npc {
             ticker: 0,
         };
         let out = crate::npc_ai_style127::style127_step(self, ty, &mut env);
-        for sp in out.spawns {
-            self.wants_sphere
-                .push((NpcKind::GoblinArcher, sp.x as f32, sp.y as f32, sp.ai3));
+        // Audit 4 p00237 c7779/c7781 — `NPC.cs:43433-43436`:
+        // `NewNPC(111)` + `ai[1 + i] = num2 + 1` (the captor back-reference).
+        // The full-`NewNPC` request carries the backref slot so the sim's
+        // post-append pass writes `ai[1]/ai[2]` to the spawned captor's stable
+        // uid — the same shape the pooled style-127 arm uses (the old
+        // `wants_sphere` drain never wrote the Pal's back-references).
+        let producer_uid = self.uid;
+        for (slot, sp) in out.spawns.iter().enumerate() {
+            self.wants_npc_spawn.push(NpcSpawnRequest {
+                kind: NpcKind::GoblinArcher,
+                x: sp.x as f32,
+                y: sp.y as f32,
+                vx: 0.0,
+                vy: 0.0,
+                ai0: 0.0,
+                ai1: 0.0,
+                ai2: 0.0,
+                ai3: sp.ai3,
+                producer_uid,
+                backref_slot: Some(slot),
+            });
         }
         if out.died {
             self.hp = 0;
@@ -18918,6 +19007,9 @@ impl Npc {
                 vy: 0.0,
                 has_velocity: false,
                 grab_delay_all: false,
+                // c7786 — the float `Center` rides the Vector2 overload
+                // (`Item.cs:41928 worldItem.Center = center`), no `as i32`.
+                centre: Some((x, y)),
             });
         }
         // `hit_effect` is the `NPC.cs:89194-89202` generic 25x dust-31 arm
@@ -20946,7 +21038,7 @@ impl Npc {
                 self.frame_counter = counter;
                 self.sprite_dir = self.facing;
             }
-            // The DungeonSpirit's `case 288` (`NPC.cs:72676-72688`) — the
+            // The DungeonSpirit's `case 288` (`NPC.cs:73622-73633`) — the
             // 6-tick counter over the 3-frame strip
             // (`Main.npcFrameCount[288]` = 3, `Main.cs:67112`'s 280-289
             // row, index 288 = the 9th entry).
@@ -21170,12 +21262,12 @@ impl Npc {
                 }
             }
             // W4-d34 (phase 3): the Snatcher rides the case-43/56 bite cycle
-            // (`NPC.cs:74970-74994`, the shared 3-row strip); the
+            // (`NPC.cs:75920-75944`, the shared 3-row strip); the
             // CorruptGoldfish the case-57 group's wet flap / dry flop
-            // (`:74182-74226`); the Vulture the case-61 6-row flap
-            // (`:73537-73557`); the Demon the case-62/66 5-row flap
-            // (`:73887-73902`); the BlueJellyfish the case-63 4-row pulse
-            // (`:73916-73960` — the expert shock rows 4..6 never arm in
+            // (`:75129-75174`); the Vulture the case-61 6-row flap
+            // (`:74485-74505`); the Demon the case-62/66 5-row flap
+            // (`:74835-74850`); the BlueJellyfish the case-63 4-row pulse
+            // (`:74864-74908` — the expert shock rows 4..6 never arm in
             // classic).
             NpcKind::Snatcher => {
                 self.frame_counter += 1.0;
@@ -21194,8 +21286,8 @@ impl Npc {
             }
             // W4-c4 merge keep-one (148): d34's inline case-57 copy
             // dropped - c4's style16_find_frame group above owns the
-            // CorruptGoldfish (behaviour-identical bands, NPC.cs:74182-
-            // 74226 re-read).
+            // CorruptGoldfish (behaviour-identical bands, NPC.cs:75129-
+            // 75174 re-read).
             NpcKind::Vulture => {
                 self.sprite_dir = self.facing;
                 self.rotation = self.vx * 0.1;
@@ -21236,7 +21328,7 @@ impl Npc {
             }
 
             // W4-d34 (phase 4): the Crab rides the case-67 6-tick wrap over
-            // the 8-row strip (`NPC.cs:74571-74589`); the Dungeon Guardian
+            // the 8-row strip (`NPC.cs:75519-75537`); the Dungeon Guardian
             // (68) has NO FindFrame case (`Main.npcFrameCount` 68 = 1) — the
             // single frame never advances (the ForceBubble precedent).
             // Antlion/SpikeBall are g8-owned (746/747) — d34's dup arms
@@ -21260,10 +21352,10 @@ impl Npc {
             // W4-c3 merge-side E8 drop (329 s3): the 34/289 find_frame_b
             // arms dropped - d34's inline case-34 (above) and d38's inline
             // case-289 (below) own the canonical arms; both re-read
-            // byte-faithful against NPC.cs:77055-77066/:72652-72675 at
+            // byte-faithful against NPC.cs:78007-78018/:73598-73621 at
             // this splice. The module keeps its CursedSkull/GiantCursedSkull
             // entries for its own witnesses.
-            // The Water Bolt Mimic's `case 694` (`NPC.cs:77202-77289`) — the
+            // The Water Bolt Mimic's `case 694` (`NPC.cs:78155-78243`) — the
             // book strip over `Main.npcFrameCount[694]` = 30 (`Main.cs:67153`,
             // entry 694 = 30). The closed state (ai[3] 3) pins row 0; the
             // wake-up (ai[3] 4) climbs rows 0..16 on the 5-tick counter; the
@@ -21362,7 +21454,7 @@ impl Npc {
                 );
             }
             // W4-d33 restored — the fairy critters' `case 583..585`
-            // (`NPC.cs:69835-69848`): rotation = vx * 0.1; the counter
+            // (`NPC.cs:70750-70763`): rotation = vx * 0.1; the counter
             // advances the 4-row strip.
             NpcKind::FairyCritterPink
             | NpcKind::FairyCritterGreen
@@ -21374,14 +21466,14 @@ impl Npc {
                 self.frame_counter = counter;
             }
             // W4-d33 restored — the windy balloon's `case 594`
-            // (`NPC.cs:67993-67997`): spriteDirection = 1 and frame.Y =
+            // (`NPC.cs:68872-68876`): spriteDirection = 1 and frame.Y =
             // (int)ai[2] (the raw colour column on the 8-wide strip).
             NpcKind::WindyBalloon => {
                 self.sprite_dir = 1;
                 self.frame = self.ai[2] as u32;
             }
             // W4-d33 restored — the dragonflies' `case 595..601`
-            // (`NPC.cs:72722-72738`): direction flip + the 12-wrap counter,
+            // (`NPC.cs:73668-73684`): direction flip + the 12-wrap counter,
             // row = counter / 3 over the 4-row strip.
             NpcKind::BlackDragonfly
             | NpcKind::BlueDragonfly
@@ -21405,8 +21497,7 @@ impl Npc {
             // (`Main.npcFrameCount[384]` = 1, `Main.cs:67122`) rests at
             // its SetDefaults 0 and falls through to the no-op default.
             // F335 c1019: the old row-0 pin was a non-C# reset.
-            // W4-c7 — `case 355 : case 358 : case 654` (`NPC.cs:72688-
-            // 72708`): the 7-tick flap — row 0 while the counter < 4, row
+            // W4-c7 — `case 355 : case 358 : case 654` (`NPC.cs:73634-73655`): the 7-tick flap — row 0 while the counter < 4, row
             // 1 at 4..6 (reset at 7), PLUS two rows while the glow timer
             // (`localAI[2]`) is spent (the dark pose). `num` is the
             // sheet's integer row height (16 for all three: NPC_355
@@ -22659,12 +22750,13 @@ impl Npc {
             }
             // The Moon Lord family: the 396's 4x8 accumulator (the
             // rand boost), the 397's frameCounter/7, the 398's
-            // 30/6 counter (the gore burst on its first frame is
-            // unmodelled), the 400's 16/4 with the double-tick in the
+            // 30/6 counter (the first-frame gore/dust burst rides
+            // `moon_core_open_burst` in the live FindFrame tail), the
+            // 400's 16/4 with the double-tick in the
             // drift/laser states and the 401's single frame.
             NpcKind::MoonLordHead => {
                 self.frame_counter += 1.0;
-                // `:71955`'s `Main.rand.Next(10) == 0` counter boost —
+                // `NPC.cs:72898`'s `Main.rand.Next(10) == 0` counter boost —
                 // drawn in order from the caller's stream (the standalone
                 // entry draws nothing, so the boost is skipped there).
                 let boost = match rng.as_deref_mut() {
@@ -23165,18 +23257,24 @@ impl Npc {
                     self.frame += 8;
                 }
             }
-            // The Fire Imp (`NPC.cs:76979-77017`): the 10-frame strip —
+            // The Fire Imp (`NPC.cs:77931-77969`): the 10-frame strip —
             // rows 0..3 walk (5 steps each), the cast pose snaps to row 4
-            // and advances to the held row 9.
+            // and advances to the held row 9; the grounded tick flips the
+            // sprite to `direction` (`NPC.cs:77933-77936`).
             NpcKind::FireImp => {
-                self.frame_counter += 1.0;
+                // `NPC.cs:77933-77936` — `if (velocity.Y == 0f) spriteDirection = direction;`
+                if self.vy == 0.0 {
+                    self.sprite_dir = self.facing;
+                }
                 if self.cast_windup > 0 {
-                    // The snap guard covers both ends (`NPC.cs:76991-76994`'s
-                    // `frame.Y < num * 4 || frame.Y > num * 9`).
+                    // The snap guard covers both ends (`NPC.cs:77940-77944`'s
+                    // `frame.Y < num * 4 || frame.Y > num * 9`); the increment
+                    // runs AFTER the reset, so the snap tick ends at 1.0.
                     if self.frame < 4 || self.frame > 9 {
                         self.frame = 4;
                         self.frame_counter = 0.0;
                     }
+                    self.frame_counter += 1.0;
                     if self.frame_counter > 5.0 {
                         self.frame_counter = 0.0;
                         self.frame += 1;
@@ -23185,6 +23283,8 @@ impl Npc {
                         self.frame = 9;
                     }
                 } else {
+                    // `NPC.cs:77956-77968` — the walk increments first.
+                    self.frame_counter += 1.0;
                     if self.frame_counter > 5.0 {
                         self.frame_counter = 0.0;
                         self.frame += 1;
@@ -24700,12 +24800,18 @@ impl Npc {
                     }
                 } else { self.frame_counter = 0.0; self.frame = 0; }
             }
-            // W4-d38 b3 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::AngryBonesBig => self.humanoid_town_frame(),
+            // W4-d44 wire (audit 4 c11949): the residual fighter pair
+            // 294/296 rides the `find_frame_kind_b` mapper into the wave-B
+            // `find_frame_wave_b` bridge (NPC.cs:68591/:68593, the non-town
+            // humanoid fighter walk).
+            NpcKind::AngryBonesBig | NpcKind::AngryBonesBigHelmet => {
+                match crate::npc_findframe_b::find_frame_kind_b(self.kind.net_id() as i16) {
+                    Some(kind) => self.find_frame_wave_b(kind),
+                    None => self.humanoid_town_frame(),
+                }
+            }
             // W4-d38 b3 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
             NpcKind::AngryBonesBigMuscle => self.humanoid_town_frame(),
-            // W4-d38 b3 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::AngryBonesBigHelmet => self.humanoid_town_frame(),
             // W4-d38 b2 — case 281-286 (NPC.cs:77023-77054): the grounded flip,
             // row 0 standing, row 1 windup (ai[1] > 0), row 2 airborne.
             NpcKind::DiabolistWhite => {
@@ -42040,6 +42146,27 @@ pub fn from_wld(section: &tr_core::wld::sections::WldNpcs) -> Vec<Npc> {
         tower_npc.set_slime_variant(slime);
         npcs.push(tower_npc);
     }
+    // `WorldFile.cs:3971-4001` → `NPC.setNPCName` (`NPC.cs:7406-7428`): each
+    // saved old-format name goes to the first loaded NPC of that net type;
+    // further matches roll a fresh name (`getNewNPCName`). The duplicate roll
+    // uses the same deterministic `genRand` stand-in as `load_old_world`.
+    if !section.legacy_names.is_empty() {
+        let mut gen_rand = tr_core::unified_random::UnifiedRandom::new(0);
+        for (npc_type, name) in &section.legacy_names {
+            let Some((kind, _)) = kind_from_net_id(*npc_type) else {
+                continue;
+            };
+            let mut seen = false;
+            for npc in npcs.iter_mut().filter(|n| n.kind == kind) {
+                if seen {
+                    npc.given_name = crate::npc_names::new_npc_name(*npc_type, &mut gen_rand);
+                } else {
+                    npc.given_name = name.clone();
+                    seen = true;
+                }
+            }
+        }
+    }
     npcs
 }
 
@@ -53781,9 +53908,9 @@ mod tests {
 
     #[test]
     fn the_casters_pose_by_facing_and_the_imp_snaps_the_cast_strip() {
-        // `FindFrame`'s case 29/32/45 group (`NPC.cs:77019-77055`): the
+        // `FindFrame`'s case 29/32/45 group (`NPC.cs:77971-78005`): the
         // pose rows — 0 stands, 1 casts (`ai[1] > 0`), 2 airborne; the
-        // Fire Imp's case 24 (`:76979-77017`): the cast snaps to row 4 and
+        // Fire Imp's case 24 (`NPC.cs:77931-77969`): the cast snaps to row 4 and
         // holds 9, the walk cycles rows 0..3 at the 5-tick stride, the
         // snap guard covers both ends (`< 4 || > 9`).
         let mut s = bare(NpcKind::GoblinSorcerer);
@@ -53808,6 +53935,16 @@ mod tests {
         imp.frame = 2;
         imp.find_frame();
         assert_eq!(imp.frame, 4, "the cast snaps to row 4");
+        assert_eq!(imp.frame_counter, 1.0, "the snap tick post-increments the counter (C# order)");
+        assert_eq!(imp.sprite_dir, 1, "the grounded imp faces its direction");
+        imp.facing = -1;
+        imp.find_frame();
+        assert_eq!(imp.sprite_dir, -1, "the grounded flip follows a leftward facing");
+        imp.vy = -1.0;
+        imp.find_frame();
+        assert_eq!(imp.sprite_dir, -1, "the airborne tick leaves sprite_dir untouched");
+        imp.vy = 0.0;
+        imp.facing = 1;
         for _ in 0..30 {
             imp.find_frame();
         }
@@ -54446,6 +54583,25 @@ mod tests {
             });
             assert_eq!(npcs.len(), 1);
             assert_eq!(npcs[0].kind, NpcKind::ArmsDealer);
+            // `WorldFile.cs:3971-4001` → `NPC.setNPCName`: the stored name
+            // lands on the first loaded NPC of that net type, a second one
+            // gets a freshly rolled name.
+            let named = from_wld(&WldNpcs {
+                town: vec![
+                    WldTownNpc {
+                        legacy_name: Some("Merchant".into()),
+                        ..Default::default()
+                    },
+                    WldTownNpc {
+                        legacy_name: Some("Merchant".into()),
+                        ..Default::default()
+                    },
+                ],
+                legacy_names: vec![(17, "Bob".into())],
+                ..Default::default()
+            });
+            assert_eq!(named[0].given_name, "Bob");
+            assert_ne!(named[1].given_name, "Bob", "duplicate rolls a new name");
         }
 
         #[test]
@@ -73932,6 +74088,33 @@ mod f204_tests {
         );
     }
 
+    /// c7860/c7861 — `NPC.cs:75788-75792`: the Hellbat (60) spawns one type-6
+    /// dust every tick (alpha 100, scale 2, noGravity) on the shared stream.
+    #[test]
+    fn c7860_hellbat_find_frame_spawns_its_type6_dust_every_tick() {
+        let w = dust_world();
+        let ctx = permissive_dust_ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut b = bare(NpcKind::Hellbat);
+        b.vx = 2.0;
+        b.vy = 0.0;
+        let mut rng = UnifiedRandom::new(7);
+        let before = rng.clone();
+        let mut dust = tr_core::particles::DustPool::new();
+        b.find_frame_dust(&w, &mut rng, &mut dust, &ctx, &mut gore);
+        assert_ne!(rng, before, "the NewDust rolls the shared stream");
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 1, "one type-6 dust per tick");
+        assert_eq!(live[0].dust_type, 6, "type 6 `:75790`");
+        assert!(live[0].no_gravity, "noGravity `:75791`");
+        assert_eq!(live[0].alpha, 100, "alpha 100 `:75790`");
+        assert!((live[0].scale - 2.0).abs() < 1e-5, "scale 2 `:75790`");
+        // Second tick: another dust (unconditional, no gate draw).
+        let mut dust2 = tr_core::particles::DustPool::new();
+        b.find_frame_dust(&w, &mut rng, &mut dust2, &ctx, &mut gore);
+        assert_eq!(dust2.slots().iter().filter(|d| d.active).count(), 1);
+    }
+
     /// c0888 — `NPC.cs:68794-68846`: the row-8 -> 9 ignition burst (8 type-6
     /// dusts at `vector4`, alpha 100, velocity *= 3, scale 0.6, fadeIn 1.2,
     /// noGravity, noLight) fires only on the transition tick; the ai[0] < 3
@@ -74240,7 +74423,17 @@ mod f617_tests {
         let mut rng = UnifiedRandom::new(77);
         let before = rng.clone();
         n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-        assert_eq!(n.wants_sphere.len(), 2, "the two GoblinArcher captor spawns");
+        assert_eq!(
+            n.wants_npc_spawn.len(),
+            2,
+            "the two GoblinArcher captor spawns (wants_npc_spawn backref, c7779/c7781)"
+        );
+        assert!(n.wants_sphere.is_empty(), "the captors no longer ride wants_sphere");
+        for (slot, req) in n.wants_npc_spawn.iter().enumerate() {
+            assert_eq!(req.kind, NpcKind::GoblinArcher);
+            assert_eq!(req.backref_slot, Some(slot), "ai[1 + {slot}] backref slot");
+            assert_eq!(req.ai3, -((n.uid as i32) + 1) as f32, "owner uid payload");
+        }
         assert_eq!(n.local_ai[0], 1.0, "the spawn latch (:42933-42936)");
         assert_eq!(n.despawn_timer, 750, "timeLeft = activeTime (:42964)");
         assert_eq!(n.ai[0], 0.0, "the captor wait keeps state 0");
@@ -74280,7 +74473,11 @@ mod f617_tests {
         assert_eq!(n.wants_item_drop.len(), 1, "AI_127_Pal_GiveRewerd");
         let drop = n.wants_item_drop[0];
         assert_eq!(drop.item_type, 5664, "696 -> 5664 (:43516-43520)");
-        assert_eq!((drop.x, drop.y), (1603, 1859), "Center truncated");
+        assert_eq!(
+            drop.centre,
+            Some((1603.0, 1859.0)),
+            "Vector2 Center kept as f32 (Item.cs:41928; c7786)"
+        );
         assert_eq!((drop.width, drop.height), (0, 0));
         assert!(
             n.wants_ai_light.is_empty(),

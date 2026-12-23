@@ -201,7 +201,7 @@ pub fn hunter_key(n: &Npc) -> u32 {
     if !can_display_buffs(n.kind) || n.max_hp <= 1 {
         return 0;
     }
-    0x4800_0000 | appears_friendly_to_hunter_potion(n) as u32
+    0x4800_0000 | (appears_friendly_to_hunter_potion(n) as u32)
 }
 
 /// `NPC.buffColor` (`NPC.cs:92244-92251`): per-channel

@@ -36,7 +36,10 @@ fn solid_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    if t.kind == 379 {
+    if t.kind == 379
+        || (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+    {
         return false;
     }
     t.active()
@@ -52,7 +55,10 @@ fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    if t.kind == 379 {
+    if t.kind == 379
+        || (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+    {
         return false;
     }
     t.active() && td::TILE_SOLID.has(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
@@ -64,7 +70,10 @@ fn solid_allow_bottom_slope_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    if t.kind == 379 {
+    if t.kind == 379
+        || (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+    {
         return false;
     }
     t.active()

@@ -472,7 +472,14 @@ impl App {
         let params = self
             .capture_light_params
             .unwrap_or_default();
-        let style = tr_core::lighting::LightStyle::for_mode(self.light_mode);
+        let mut style = tr_core::lighting::LightStyle::for_mode(self.light_mode);
+        // `Lighting.UpdateGlobalBrightness` (`Lighting.cs:109-116`): the live
+        // local player's Darkness `blind` flag drops GlobalBrightness 1.2 ->
+        // 1.0, like the live frame (`frame/draw.rs:2389-2397`). The capture
+        // keeps `for_mode`'s White mean collapse, so only `brightness` moves.
+        if self.player.as_ref().is_some_and(|p| p.blind) {
+            style.brightness = 1.0;
+        }
         // `DrawCapture` does not reset the surface style-change flashes
         // (`WorldGen.BackgroundsCache.GetFlashPower`): the chunk draws read the
         // live powers, exactly like the frame path's `draw_sky` call.
@@ -480,9 +487,7 @@ impl App {
             std::array::from_fn(|n| self.bg_flash.get_flash_power(n));
         // `Main.caveParallax` (`Main.cs:1212`, the Parallax slider): the live
         // value `DrawBackground` reads inside `DrawCapture` (never reset).
-        let capture_cave_parallax = crate::render::bg::cave_parallax(
-            self.settings.parallax_scroll.clamp(0, 255) as u8,
-        );
+        let capture_cave_parallax = crate::render::bg::cave_parallax(self.settings.parallax_scroll);
         let cw = crate::app::capture_render::CaptureWorld {
             world: &self.world,
             lookups: &mut self.lookups,
@@ -565,7 +570,8 @@ impl App {
             // statics).
             metrics: &self.scene_metrics,
             graveyard_visual_intensity: self.scene_state.graveyard_visual_intensity,
-            eclipse_light: self.eclipse_light,
+            eclipse_light: &mut self.eclipse_light,
+            atmo: &mut self.atmo,
             rain_flash: self.rain.flash(),
             // `Main.screenPosition.Y` at `Main.cs:58299` (computed above,
             // before the disjoint field borrows).

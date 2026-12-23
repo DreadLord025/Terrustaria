@@ -19,13 +19,14 @@
 //!
 //! Deviations (the S1-A-4 seam, ANALYSIS "World chest loot"): the
 //! stocking block (`:36218-37550`) lives in the tr-app hook
-//! (`chest_stock::stock_placed_chest`) — the desert/ice family MAIN-ITEM
-//! draws (`:36459-36463`, `:36491-36503`) DO run here, inside the
-//! placement loop at their C# position, and are returned in
-//! `BuriedChestPlace::main_item` (the hook consumes the resolved preset
-//! without re-rolling); the remaining getGoodWorld `Next(num)` overrides
-//! (jungle `:36526`, hell `:36537`, style 17 `:36545`, living-tree
-//! `:36561`, style 32 `:36570`) still ride the hook. The `errorWorld`
+//! (`chest_stock::stock_placed_chest`) — ALL pre-`PlaceChest` family draws
+//! run here, inside the placement loop at their C# position, on every
+//! attempt: the desert/ice MAIN-ITEM draws (`:36459-36463`, `:36491-36503`)
+//! and the getGoodWorld `Next(num)` overrides (desert `:36460`, ice
+//! `:36500`, jungle `:36526`, hell `:36537`, style 17 `:36545`,
+//! living-tree `:36561`, style 32 `:36570`). The resolved main returns in
+//! `BuriedChestPlace::main_item` and the hook consumes that preset without
+//! re-rolling. The `errorWorld`
 //! style shuffle (`:36402-36430`) and the `noTraps` gold→mahogany swap
 //! (`:36617-36621`) DO draw here — they change the placed tile, not the
 //! loot. The `dualDungeons` desert-loot alternation
@@ -186,10 +187,11 @@ pub(crate) struct BuriedChestPlace {
 /// hell arm's success, `:36626-36633`) and `hell_items` the shuffled
 /// `GenVars.hellChestItem` table (`:36534`'s main pick);
 /// `hive_high`/`hive_low` are the `GenVars.desertHiveHigh/Low` pair the
-/// desert `flag20` reads (`:36457`). The desert and ice family main picks
-/// draw here at their C# position (`:36459`, `:36491`) and return in
-/// `BuriedChestPlace::main_item`; the remaining family getGood overrides
-/// ride the stocking hook (the module note).
+/// desert `flag20` reads (`:36457`). The desert/ice family main picks
+/// (`:36459`, `:36491`) and the getGoodWorld `Next(num)` overrides
+/// (`:36460`, `:36500`, `:36526`, `:36537`, `:36545`, `:36561`, `:36570`)
+/// draw here at their C# position before `PlaceChest` and return in
+/// `BuriedChestPlace::main_item`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_buried_chest(
     world: &mut World,

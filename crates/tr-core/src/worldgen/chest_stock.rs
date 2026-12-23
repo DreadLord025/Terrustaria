@@ -1,6 +1,7 @@
 //! The gen-time chest-stocking seam (S1-A-4): the vanilla stocks every world
 //! chest **inline with its placement** — `WorldGen.AddBuriedChest`
-//! (`WorldGen.cs:35871-37580`) rolls `genRand` at the call site, interleaved
+//! (`WorldGen.cs:36287-36291` wrapper, `:36293-37984` body) rolls `genRand`
+//! at the call site, interleaved
 //! with every other worldgen consumer, and the family flags (`flag2`/`flag3`/
 //! `flag4`/`flag6`/`flag8`/`flag13`) are world-state probes at the anchor.
 //!
@@ -25,7 +26,7 @@ use crate::rng::Xorshift64;
 use crate::world::World;
 
 /// The anchor's family flags — the port of `AddBuriedChest`'s positional
-/// dispatch (the `flag*` arms of `:36010-36205`), resolved by [`context_at`]'s
+/// dispatch (the `flag*` arms of `:36305-36622`), resolved by [`context_at`]'s
 /// probes the way the C# computes them from the world state at `(i, k)`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChestCtx {
@@ -38,12 +39,12 @@ pub struct ChestCtx {
     /// positional stand-in the legacy `tr-app` shims still call.
     pub jungle: bool,
     /// `flag6` — the living-tree family (wall 244 at the anchor,
-    /// `:36135-36144`).
+    /// `:36550-36565`).
     pub living_tree: bool,
     /// The pyramid probe (walls 187/34 — the shape-level port's sandstone
     /// 187 and the faithful `Pyramid` chamber's sandstone-brick wall 34,
     /// W4-c33; the C#'s own `flag11` is the 848/857/934 main-item test
-    /// `:36172-36175`, which the pre-set main carries). Note wall 187 also
+    /// `:36588-36591`, which the pre-set main carries). Note wall 187 also
     /// reads as `desert` — the C#'s `IsUndergroundDesert` (`:36171-36197`)
     /// accepts 187 or 216, so both probes fire on the sandstone shell exactly
     /// as the two C# arms can.
@@ -54,20 +55,29 @@ pub struct ChestCtx {
     /// (the hardened sand and the sandstone shells) in the ±15 window, not
     /// 216 alone.
     pub desert: bool,
-    /// `GenVars.desertHiveHigh`/`desertHiveLow` (`WorldGen.cs:11147-11148`,
-    /// narrowed by `UpdateDesertHiveBounds` `:10991-10997`) — the `flag20`
-    /// hive-depth split (`:36041`). Read off the world the desert pass
+    /// `GenVars.desertHiveHigh`/`desertHiveLow` (`WorldBuilding/GenVars.cs`,
+    /// narrowed by `UpdateDesertHiveBounds` `WorldGen.cs:11015-11024`) — the
+    /// `flag20` hive-depth split (`:36457`). Read off the world the desert pass
     /// published them on (B7/F4).
     pub desert_hive_high: i32,
     pub desert_hive_low: i32,
     /// The mahogany probe (wall 63 — the C#'s 467-style-10 wall family).
     pub mahogany: bool,
-    /// `flag2`'s tile-probe half — the ice floor tiles `:36064-36088` inside
-    /// the C# depth window. The two RESOLVED style disjuncts of the same gate
-    /// (`21:11` / `467:24`, which fire regardless of `num10`) are applied at
-    /// the stocking site (`chest_gen::stock_chest`, B8) because they key on
-    /// the site's chest style, not the world.
+    /// `flag2`'s tile-probe half — the ice floor tiles `:36480-36504` inside
+    /// the C# depth window (`num7 >= worldSurface + 25`, `num7 <= maxTilesY -
+    /// 205`). The two RESOLVED style disjuncts of the same gate (`21:11` /
+    /// `467:24`, which fire regardless of `num10`) and the `flag21` notTheBees
+    /// beach-band disjunct (`:36465-36479`) are applied at the stocking site
+    /// (`chest_gen::stock_chest`, B8): `flag21` rides [`ChestCtx::flag2`] from
+    /// the placement core, and the `num10 == 0` gate is the hook's
+    /// `main_item == 0`.
     pub ice: bool,
+    /// The RESOLVED C# `flag2` (`:36480-36504`) returned by the placement core
+    /// (`add_buried_chest`) — the ice arm including the `flag21` notTheBees
+    /// beach-band disjunct (`:36465-36479`). `context_at` leaves it `false`
+    /// (it is per-site placement state, not a positional probe); the placement
+    /// path fills it from `BuriedChestPlace::flag2`.
+    pub flag2: bool,
     /// The granite probe (walls 164/401).
     pub granite: bool,
     /// The idol probe (walls 464/241).
@@ -80,8 +90,6 @@ pub struct ChestCtx {
     /// W4-c33d: the stocking's flag12 is style/main based, this probe is a
     /// POSITIONAL read and gates no loot row.
     pub sky: bool,
-    /// `flag13` — the water family (the underwater chest probe).
-    pub water: bool,
 }
 
 impl ChestCtx {
@@ -94,8 +102,8 @@ impl ChestCtx {
     }
 }
 
-/// The anchor's depth band (`AddBuriedChest`'s four arms, `:36222`/`:36503`/
-/// `:36803`/`:37162`).
+/// The anchor's depth band (`AddBuriedChest`'s four arms, `:36643`/`:36919`/
+/// `:37219`/`:37578`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Band {
     Surface,
@@ -105,7 +113,8 @@ pub enum Band {
 }
 
 /// `AddBuriedChest`'s band pads: the surface arm's `worldSurface + 25` and
-/// the deep arm's `maxTilesY - 250` margins (`:36222`'s `num7` gates).
+/// the deep arm's `maxTilesY - 250` margins (`:36480`, `:36638-36643`,
+/// `:36919`, `:37219`).
 pub const SURFACE_BAND_PAD: i32 = 25;
 pub const DEEP_BAND_PAD: i32 = 250;
 
@@ -122,7 +131,12 @@ pub fn band_for(y: i32, world_surface: f64, rock_layer: f64, height: i32) -> Ban
     band_for_remix(y, world_surface, rock_layer, height, false, -1)
 }
 
-/// The band with the `remixWorldGen` arms (`:36641`, `:36919`, `:37219`).
+/// The ungated band pre-filter with the `remixWorldGen` arms (`:36641`,
+/// `:36919`, `:37219`): depth-only, so its `Surface` is returned for every
+/// `y` at/above the depth line WITHOUT the C# arm-1 gate
+/// `(flag23 && (flag | flag6)) | flag11`. The stocking hook overrides it
+/// through [`band_for_remix_gated`], which applies the gate and the full
+/// else-if chain; non-`Surface` answers here already match the C# arms.
 /// On a remix world the surface/depths are inverted: `Surface` when
 /// `num7 >= (rockLayer + (maxTilesY - 350) * 2) / 3.0`, `Mid` when
 /// `num7 > rockLayer && num7 < maxTilesY - 250`, `Deep` when
@@ -136,25 +150,38 @@ pub fn band_for_remix(
     remix: bool,
     chest_style: i32,
 ) -> Band {
+    let flag23 = if remix {
+        (y as f64) >= remix_surface_boundary(rock_layer, height)
+    } else {
+        (y as f64) < world_surface + SURFACE_BAND_PAD as f64
+    };
+    band_for_remix_gated(y, rock_layer, height, remix, chest_style, flag23)
+}
+
+/// The exact C# band chain (`WorldGen.cs:36638-36643`, `:36919`, `:37219`,
+/// `:37578`) with the arm-1 gate applied: `surface_arm` is the C#
+/// `(flag23 && (flag | flag6)) | flag11` boolean (computed by the stocking
+/// hook from `plain_wood`/`living_tree`/`flag11`). When it is false a chest
+/// at/above the surface depth line falls through to the Mid / Deep / Deepest
+/// arms instead of the depth-only `Surface` of [`band_for_remix`].
+pub fn band_for_remix_gated(
+    y: i32,
+    rock_layer: f64,
+    height: i32,
+    remix: bool,
+    chest_style: i32,
+    surface_arm: bool,
+) -> Band {
     let num7 = y as f64;
-    if remix {
-        if num7 >= remix_surface_boundary(rock_layer, height) {
-            Band::Surface
-        } else if num7 > rock_layer && num7 < height as f64 - DEEP_BAND_PAD as f64 {
-            Band::Mid
-        } else if num7 < height as f64 - DEEP_BAND_PAD as f64
-            || chest_style == 7
-            || chest_style == 14
-        {
-            Band::Deep
-        } else {
-            Band::Deepest
-        }
-    } else if num7 < world_surface + SURFACE_BAND_PAD as f64 {
+    if surface_arm {
         Band::Surface
-    } else if num7 < rock_layer {
+    } else if (!remix && num7 < rock_layer)
+        || (remix && num7 > rock_layer && num7 < height as f64 - DEEP_BAND_PAD as f64)
+    {
         Band::Mid
-    } else if num7 < height as f64 - DEEP_BAND_PAD as f64 {
+    } else if num7 < height as f64 - DEEP_BAND_PAD as f64
+        || (remix && (chest_style == 7 || chest_style == 14))
+    {
         Band::Deep
     } else {
         Band::Deepest
@@ -189,6 +216,9 @@ fn is_underground_desert(world: &World, x: i32, y: i32) -> bool {
 /// `(i, num7)` probes) — the port of `AddBuriedChest`'s world-state checks.
 /// `y` is the floor row (`num7`), not the chest's top-left (which is
 /// `num7 - 2`); the ice family reads the exact floor tile (A7-14).
+/// `flag13` (`:36575-36578`) is NOT a probe here: it is the argument test
+/// `chestTileType == 21 && num9 == 16` (the Lihzahrd/temple family), resolved
+/// by the stocking hook (`chest_gen.rs` reads `chest_style == 16`).
 pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
     let near = |wx: u16| {
         (-2..=2).any(|dx| {
@@ -210,7 +240,7 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
     };
     ChestCtx {
         jungle: near(60),
-        // `:36134-36150` (flag6): the exact anchor wall `Main.tile[i-1,
+        // `:36550-36565` (flag6): the exact anchor wall `Main.tile[i-1,
         // num7-1].wall == 244`.
         living_tree: world
             .tile(x - 1, y - 1)
@@ -222,15 +252,18 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
         desert_hive_high: world.desert_hive_high,
         desert_hive_low: world.desert_hive_low,
         mahogany: wall_near(63),
-        // `:36064` (flag2): the exact anchor floor tile, inside the C#'s
+        // `:36480` (flag2): the exact anchor floor tile, inside the C#'s
         // depth window (`num7 >= worldSurface + 25 && num7 <= maxTilesY - 205`).
         // Without the window a surface snow chest (floor 147 above the
         // `worldSurface + 25` line) wrongly read as the ice family (F1).
+        // This is the tile disjunct only; the `flag21` notTheBees disjunct
+        // (`:36465-36479`) is per-site placement state carried in `flag2`.
         ice: (y as f64) >= world.world_surface + SURFACE_BAND_PAD as f64
             && y <= world.height - 205
             && world
                 .tile(x, y)
                 .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161 | 162 | 197)),
+        flag2: false,
         granite: wall_near(164) || wall_near(401),
         idol: wall_near(464) || wall_near(241),
         // `WorldGen.IsDungeon` (`WorldGen.cs:36199-36213`): the EXACT anchor
@@ -240,12 +273,11 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
                 .tile(x, y)
                 .is_some_and(|t| crate::scene::is_dungeon_wall(t.wall)),
         // W4-g44: the verbatim IslandHouse interior is the disc wall 82
-        // (`WorldGen.cs:79222`); the cloud disc flood keeps wall 73. Both
+        // (`WorldGen.cs:80620`); the cloud disc flood keeps wall 73. Both
         // read as the positional sky probe. W4-c33d: the probe no longer
         // gates any loot row — the stocking's flag12 is the style/main
-        // test (`:36176`), computed in `chest_gen.rs::stock_chest`.
+        // test (`:36592`), computed in `chest_gen.rs::stock_chest`.
         sky: wall_near(73) || wall_near(82),
-        water: near(4869) || wall_near(24),
     }
 }
 
@@ -419,7 +451,8 @@ pub type ChestPrefixSweepHook<'a> =
 /// `place_chest`: resolve the anchor's context and band (the C#'s
 /// `AddBuriedChest` world-state probes), hand the event to the hook, and
 /// write the rolled rows into `World.chests`. Without a hook (the tr-core
-/// tests' `generate` path) the chest stays unstocked — no record, no draws.
+/// tests' `generate` path) only the empty anchor record is pushed — no
+/// stocking draws, and `World.chests` still matches the placement count.
 ///
 /// NOTE (c3236 / a19-022): the C# rolls the family main-item draws
 /// (`SelectRandom` at `:36459`/`:36491`, the getGood `Next(num)` overrides
@@ -477,6 +510,19 @@ pub fn stock_placed_chest_plain(
     plain_wood: Option<bool>,
 ) {
     let Some(hook) = hook else {
+        // a02-FS1-3: vanilla records one `Main.chest` entry per successful
+        // placement (`Chest.FindEmptyChest`/`PlaceChest`) whether or not a
+        // stocking hook exists; keep the anchor here (empty slots, so the
+        // `item[1].stack != 0` add-on gates stay closed) so `World.chests.len()`
+        // always equals the C# placement count (the Finish* add-on loops draw
+        // `Next(15)`+`Next(30)` / `Next(10)` per entry).
+        world.chests.push(crate::save::ChestRecord {
+            x,
+            y,
+            name: String::new(),
+            slots: Vec::new(),
+            max_items: 40,
+        });
         return;
     };
     // A7-9: every C# threshold (`:36222`/`:36803`/`:37162`, the hell gate,
@@ -577,10 +623,33 @@ mod tests {
         assert_eq!(band_for_remix(600, 200.0, 200.0, 1200, true, -1), Band::Mid);
         // A rock layer near the floor leaves a `[maxTilesY-250, boundary)` window:
         let (surface, rock, height) = (200.0, 1180.0, 1200);
-        // at/above the boundary is the Surface arm.
+        // at/above the boundary is the Surface arm ONLY when the arm-1 gate
+        // `(flag23 && (flag | flag6)) | flag11` holds (`:36643`); without it
+        // the chest falls through the Mid/Deep arms to Deepest (`:36919`,
+        // `:37219`, `:37578`). The ungated `band_for_remix` remains the
+        // depth-only pre-filter.
         assert_eq!(
-            band_for_remix(960, surface, rock, height, true, -1),
+            band_for_remix_gated(960, rock, height, true, -1, false),
+            Band::Deepest
+        );
+        assert_eq!(
+            band_for_remix_gated(960, rock, height, true, -1, true),
             Band::Surface
+        );
+        // The full chain with the gate false: Mid only inside the remix
+        // `num7 > rockLayer && num7 < maxTilesY - 250` window, Deep below
+        // the bedrock line (or style 7/14), else Deepest.
+        assert_eq!(
+            band_for_remix_gated(600, 200.0, 1200, true, -1, false),
+            Band::Mid
+        );
+        assert_eq!(
+            band_for_remix_gated(100, rock, height, true, -1, false),
+            Band::Deep
+        );
+        assert_eq!(
+            band_for_remix_gated(980, 400.0, 1200, true, 17, false),
+            Band::Deepest
         );
         // below the bedrock line (`num7 < maxTilesY - 250`) is Deep.
         assert_eq!(band_for_remix(100, surface, rock, height, true, -1), Band::Deep);

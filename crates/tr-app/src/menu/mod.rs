@@ -387,9 +387,11 @@ const VERSION_NUMBER: &str = "v1.4.6.2";
 
 /// `Main.DrawMenu`'s `num114` (`Main.cs:53258-53268`): `0` off the title
 /// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`).
-/// The port does not draw the social-media strip, but keeps the vanilla line
-/// position (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`,
-/// which suppresses both, is the `Menu::drunk_world` gate in `draw`.
+/// The social-media strip itself (`Main.cs:53465-53474`, the 8
+/// `TitleLinkButton` icons) is not drawn — recorded as an accepted deviation
+/// in `docs/ANALYSIS.md` (AUDIT 4 c6563) — but the vanilla line position is
+/// kept (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`, which
+/// suppresses both, is the `Menu::drunk_world` gate in `draw`.
 fn version_up_bump(page: Page) -> f32 {
     if page == Page::Main {
         32.0
@@ -410,6 +412,79 @@ const CREDITS_ANCHOR_Y: f32 = 340.0;
 /// vertically around `position.Y` (`d = peak - t`).
 fn credits_line_top(d: f32, line_spacing: f32, scale: f32) -> f32 {
     CREDITS_ANCHOR_Y + d * 0.75 - line_spacing * scale * 0.5
+}
+
+/// `CreditsRollComposer.FillSegments` (`CreditsRollComposer.cs:61-165`) for the
+/// main menu (`inGame: false`): returns the peak frame of every text line and
+/// the roll's `_endTime`. Vanilla opens with `num5 = 180` menu pre-roll frames
+/// (`:77-82`), then for every text block adds `PlaySegment_TextRoll`'s
+/// `totalTime = lines * 55 - 55` (`:328-340`), a 210-frame gap (`num3`, `:67`),
+/// the interleaved scene segment's `totalTime` (`:85` … `:159`) and a second
+/// 210-frame gap; Localization -> SpecialThanks has no scene (one 210 gap,
+/// `:153-155`), SpecialThanks -> Dedication is `num3 * 2` (`:156`),
+/// Dedication -> EndingNotes wraps the Princess scene (`:157-161`), and after
+/// EndingNotes come `num6 = 450` plus 10 frames (`:162-163`). The port's own
+/// credit block sits where EndingNotes starts and pushes EndingNotes one
+/// 210-frame gap later. The scene sprites/NPCs themselves are not drawn — their
+/// `totalTime` stays in the timeline as a placeholder so the text cadence
+/// matches C# (documented deviation).
+fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
+    const FRAMES_PER_LINE: f32 = 55.0;
+    const GAP: f32 = 210.0; // `num3` (`:67`)
+    // `totalTime` (`num - startTime`) of the PlaySegment_* scenes in
+    // FillSegments order (`CreditsRollComposer.cs:83-161`).
+    const SCENE_TIME: [f32; 14] = [
+        597.0,  // Grox_GuideRunningFromZombie (`:1102-1159`)
+        1207.0, // Grox_MerchantAndTravelingMerchantTryingToSellJunk (`:990-1100`)
+        1032.0, // Grox_DemolitionistAndArmsDealerArguingThenNurseComes (`:1438-1530`)
+        487.0,  // TinkererAndMechanic (`:1532-1570`)
+        957.0,  // Grox_DryadSayingByeToTavernKeep (`:356-461`)
+        787.0,  // Grox_WizardPartyGirlDyeTraderAndPainterPartyWithBunnies (`:1308-1436`)
+        380.0,  // ClothierChasingTruffle (`:1572-1620`)
+        967.0,  // Grox_AnglerAndPirateTalkAboutFish (`:1239-1306`)
+        622.0,  // Grox_ZoologistAndPetsAnnoyGolfer (`:1161-1237`)
+        777.0,  // Grox_SkeletonMerchantSearchesThroughBones (`:870-988`)
+        792.0,  // DryadTurningToTree (`:774-842`)
+        541.0,  // Grox_SteampunkerRepairingCyborg (`:463-563`)
+        907.0,  // Grox_SantaAndTaxCollectorThrowingPresents (`:565-642`)
+        1147.0, // Grox_WitchDoctorGoingToHisPeople (`:644-767`)
+    ];
+    // `PrincessAndEveryoneThanksPlayer` (`:167-230`): `totalTime = num5 + 85 + 60`
+    // with `num5 = 400 + 240 = 640`.
+    const PRINCESS_TIME: f32 = 785.0;
+    let mut starts = vec![0.0f32; lines.len()];
+    let mut num = 180.0f32; // `num5 = 180` when `!inGame` (`:77-82`)
+    let mut block = 0usize;
+    let mut i = 0usize;
+    let mut end_time = num;
+    while i < lines.len() {
+        let first = i;
+        i += 1;
+        while i < lines.len() && !lines[i].title {
+            i += 1;
+        }
+        let count = i - first;
+        for (k, slot) in starts[first..i].iter_mut().enumerate() {
+            *slot = num + k as f32 * FRAMES_PER_LINE;
+        }
+        // `PlaySegment_TextRoll`: `totalTime = array.Length * 55 - 55` (`:339`).
+        num += count.saturating_sub(1) as f32 * FRAMES_PER_LINE;
+        if i >= lines.len() {
+            // `num += num6` (450 when `!inGame`) and `_endTime = num + 10` (`:162-163`).
+            num += 450.0;
+            end_time = num + 10.0;
+            break;
+        }
+        num += match block {
+            0..=13 => GAP + SCENE_TIME[block] + GAP,
+            14 => GAP,                       // Localization -> SpecialThanks (`:153-155`)
+            15 => GAP * 2.0,                 // SpecialThanks -> Dedication (`:156`)
+            16 => GAP + PRINCESS_TIME + GAP, // Dedication -> EndingNotes (`:157-161`)
+            _ => GAP,                        // port credit block -> EndingNotes
+        };
+        block += 1;
+    }
+    (starts, end_time)
 }
 
 pub struct Menu {
@@ -494,7 +569,7 @@ pub struct Menu {
     pub connecting: bool,
     /// W4-g22 DOC-SWEEP — the failed world's path, parked by the load
     /// failure (`Main.worldPathName` at `WorldGen.playWorldCallBack`'s
-    /// 200/201 hop, `WorldGen.cs:6782-6789`); the Load Backup row's
+    /// 200/201 hop, `WorldGen.cs:6728-6737`); the Load Backup row's
     /// `.bad`/`.bak` moves read it (`Main.cs:48841-48842`).
     pub load_failed_path: Option<std::path::PathBuf>,
     pub name: String,
@@ -609,7 +684,7 @@ pub struct Menu {
     /// The credits page's rolling author list (`CreditsRollComposer`'s
     /// `LocalizedTextSegment`s) — `None` until the first drawn frame on
     /// [`Page::Credits`]. menuMode 3000's `DrawMenu` arm itself carries only
-    /// the Back row (`Main.cs:49693-49704`); the names are the separate
+    /// the Back row (`Main.cs:51058-51070`); the names are the separate
     /// `SkyManager.Activate("CreditsRoll")` cinematic, which the port renders
     /// as this page body.
     credits: Option<Vec<pages::CreditsLine>>,
@@ -617,6 +692,10 @@ pub struct Menu {
     /// segments at 0.75 px/frame (`Segments.cs:48-49`); the page stops once
     /// the last line has finished its 250-frame fade-out.
     credits_scroll: f32,
+    /// `CreditsRollSky._opacity` (`CreditsRollSky.cs:41-47`): on the main menu
+    /// it ramps `1/15` per frame toward 1 and multiplies every segment's alpha
+    /// through `GameAnimationSegment.DisplayOpacity` (`Segments.cs:62-63`).
+    credits_opacity: f32,
     /// Write `config.json` on every toggle (off in unit tests).
     persist: bool,
     time: f32,
@@ -702,6 +781,7 @@ impl Menu {
             pending_cue: None,
             credits: None,
             credits_scroll: 0.0,
+            credits_opacity: 0.0,
             persist: true,
             time: 0.0,
             // `Main.cs:2243-2251`: the instance defaults are scale 1.0,
@@ -786,7 +866,7 @@ impl Menu {
         me
     }
 
-    /// menuMode 9 (`Main.cs:49674-49692`): the `Delete {world}?` confirm.
+    /// menuMode 9 (`Main.cs:51039-51057`): the `Delete {world}?` confirm.
     pub fn open_confirm_delete_world(settings: Settings, name: String) -> Self {
         let mut me = Self::new(settings, String::new());
         me.page = Page::ConfirmDeleteWorld;
@@ -794,9 +874,9 @@ impl Menu {
         me
     }
 
-    /// menuMode 40 (`Main.cs:49440-49467`): `Discard your new player?` while
+    /// menuMode 40 (`Main.cs:50806-50833`): `Discard your new player?` while
     /// the draft has no name, `Discard {name}?` otherwise
-    /// (`Main.PendingPlayer.name`'s `IsNullOrEmpty` branch, `:49441-49445`).
+    /// (`Main.PendingPlayer.name`'s `IsNullOrEmpty` branch, `:50808-50815`).
     pub fn open_confirm_discard(settings: Settings, name: Option<String>) -> Self {
         let mut me = Self::new(settings, String::new());
         me.page = Page::ConfirmDiscard;
@@ -804,7 +884,7 @@ impl Menu {
         me
     }
 
-    /// menuMode 3000 (`Main.cs:49693-49704`): the credits' single Back row at
+    /// menuMode 3000 (`Main.cs:51058-51070`): the credits' single Back row at
     /// `num2 = 500`. The `SkyManager.Activate("CreditsRoll")` cinematic that
     /// vanilla runs alongside (`Main.cs:48967-48969`'s entry) is the
     /// documented deviation — the port's credits page draws over the world
@@ -815,11 +895,11 @@ impl Menu {
         me
     }
 
-    /// W4-g22 DOC-SWEEP — menuModes 200/201 (`Main.cs:48827-48880`): the
+    /// W4-g22 DOC-SWEEP — menuModes 200/201 (`Main.cs:50172-50225`): the
     /// world-load failure page, opened by the swap's Err arm the way
     /// `WorldGen.playWorldCallBack` sets `menuMode` after the double
-    /// `LoadWorld` retry fails (`WorldGen.cs:6766-6790`). `has_backup` is
-    /// the `.bak` probe (`WorldGen.worldBackup`, `:6772-6779`); the path
+    /// `LoadWorld` retry fails (`WorldGen.cs:6711-6737`). `has_backup` is
+    /// the `.bak` probe (`WorldGen.worldBackup`, `:6718-6725`); the path
     /// parks for the Load Backup row's file moves.
     pub fn open_load_failed(settings: Settings, path: std::path::PathBuf, has_backup: bool) -> Self {
         let mut me = Self::new(settings, String::new());
@@ -830,11 +910,13 @@ impl Menu {
 
 
     /// Text typed into the input screens' single row — `Main.GetInputText`
-    /// runs once per frame on 13/131/30/31 (`Main.cs:50793`, `:50898`,
-    /// `:48672`, `:48548`); backspace lands in [`Menu::key`]. The port caps
-    /// nothing: the original appends every key to these strings as-is.
+    /// runs once per frame on 13/131/30/31 (`Main.cs:52114`, `:52277`,
+    /// `:50017`, `:49894`); backspace and the Ctrl/Shift clipboard chords land
+    /// in [`Menu::key`]/[`Menu::key_with_modifiers`]. Like `GetInputText`
+    /// (`Main.cs:20359-20362`) only codes `>= 32 && != 127` append; control
+    /// characters are dropped here (AUDIT 4 c6568).
     pub fn character(&mut self, c: char) {
-        if self.connecting {
+        if self.connecting || (c as u32) < 32 || c == '\u{7f}' {
             return;
         }
         let target = match self.page {
@@ -846,16 +928,16 @@ impl Menu {
         };
         target.push(c);
         // W4-g22 — `Main.GetInputText` runs once per frame and the screen
-        // plays 12 iff the string CHANGED (`Main.cs:50794-50797` for 13,
-        // `:50899-50902` for 131, `:48549-48552` for 31, `:48673-48676`
+        // plays 12 iff the string CHANGED (`Main.cs:52115-52118` for 13,
+        // `:52278-52281` for 131, `:49895-49898` for 31, `:50018-50021`
         // for 30). An appended char always changes it.
         self.pending_cue = Some("Menu_Tick");
     }
 
     /// The first focusable row — headers are drawn only (`array[i] = true`,
-    /// `Main.cs:51790-51796`) and the C# navigator never lands on them
+    /// `Main.cs:53176-53180`) and the C# navigator never lands on them
     /// (`GamepadMainMenuHandler.MenuItemPositions` skips `array`/`array2`,
-    /// `:51776-51779`). A page whose row 0 is a title (`Page::Effects`) opens
+    /// `:53162-53164`). A page whose row 0 is a title (`Page::Effects`) opens
     /// on its first toggle instead of highlighting the header.
     pub(super) fn first_selectable(&self) -> usize {
         self.items()
@@ -886,18 +968,18 @@ impl Menu {
     /// also what the value bars read at draw time (`Main.mouseX/mouseY`).
     pub fn update_hover(&mut self, pos: Vec2) {
         self.mouse = pos;
-        // `Main.cs:51789`/`:51814` assign `focusMenu = num99` inside the
+        // `Main.cs:53175`/`:53200` assign `focusMenu = num102` inside the
         // ascending row loop without breaking, so when hit boxes overlap the
         // highest index wins — take the last match, not the first (the
         // 32.5 px rows on a 26 px pitch have a ~6.5 px overlap band).
         self.hover = self.boxes.iter().rposition(|b| {
-            // `Main.cs:51785`/`:51810` test the edges by hand and strictly:
+            // `Main.cs:53171`/`:53196` test the edges by hand and strictly:
             // `mouseX > ...` / `mouseY > ...` (the left/top pixel is NOT a
             // hit, unlike `Rectangle.Contains`).
             pos.x > b[0] && pos.x < b[0] + b[2] && pos.y > b[1] && pos.y < b[1] + b[3]
         });
         // Heading rows are drawn but not clickable: the C# hit-test answers
-        // `focusMenu = -1` for them (`Main.cs:51790-51796`), so a pointer over
+        // `focusMenu = -1` for them (`Main.cs:53176-53180`), so a pointer over
         // a title neither highlights it nor moves the cursor.
         if let Some(i) = self.hover {
             if self.items().get(i).is_some_and(|item| item.header) {
@@ -908,7 +990,7 @@ impl Menu {
             }
         }
         // `focusMenu = -1` is re-derived from the pointer every `DrawMenu`
-        // (`Main.cs:51100`): with no selectable row under the mouse the latch
+        // (`Main.cs:52479`): with no selectable row under the mouse the latch
         // must not keep the last row focused (arrow keys re-arm it).
         if self.hover.is_none() {
             self.focus_keyboard = false;
@@ -1093,12 +1175,12 @@ impl Menu {
         // (`:50818-50823`). The C# builds the row label FIRST and advances
         // afterwards, so the tick runs below, after `items()`.
 
-        // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
+        // menuMode 3000 (`Main.cs:51058-51070`): `DrawMenu` only draws the
         // Back row here; the credits themselves are the `CreditsRoll`
         // `SkyManager` layer, which `DrawBG` draws (`Main.cs:63812`) BEFORE
-        // `DrawMenu` (`:63827`). The port animates the composer's text list in
-        // this page's body, so it is pushed before the logo to sit behind it
-        // like the sky-layer roll (AUDIT 4 c6582).
+        // `DrawMenu` (`:63827`). The port draws the composer's text roll here,
+        // before the logo and unclipped, like the sky-layer background (AUDIT 4
+        // c6582; scene sprites/NPCs still unported — documented deviation).
         if self.page == Page::Credits {
             self.draw_credits(r, lookups, screen, dt);
         }
@@ -1175,7 +1257,7 @@ impl Menu {
             }
         }
 
-        // menuMode 26 (`Main.cs:51478-51577`) / 28 (`Main.cs:51578-51653`): the
+        // menuMode 26 (`Main.cs:52864-52963`) / 28 (`Main.cs:52964-53035`): the
         // value bars draw before the rows, like `DrawMenu`'s `flag2`/`flag3`
         // blocks, and drag in the same pass (Review Focus 1). The colour
         // screens' HSL block (`Main.cs:51102-51284`) sits even earlier in
@@ -1207,11 +1289,11 @@ impl Menu {
                 ]
             };
             // The `array8` hit test runs `num3 + array5` ..
-            // `num3 + array5 + measured * array7` (`Main.cs:51797-51806`).
+            // `num3 + array5 + measured * array7` (`Main.cs:53195-53218`).
             self.boxes.push(if item.left_aligned {
                 [cx + item.x, row_y, measured * item.scale, 50.0 * item.scale]
             } else {
-                // `Main.cs:51785`: the centred row's right edge is
+                // `Main.cs:53171`: the centred row's right edge is
                 // `num3 + vector3.X * 0.5f * array7` with
                 // `vector3 = MeasureString * array7`, i.e. the width is
                 // `0.5*M*s*(1+s)` — the odd `s²` quirk. The left edge is
@@ -1339,17 +1421,15 @@ impl Menu {
         }
     }
 
-    /// The credits page's body: the vanilla `CreditsRoll` text list
-    /// (`CreditsRollComposer.FillSegments`, `CreditsRollComposer.cs:61-165`)
-    /// rendered as the original upward roll. Each `LocalizedTextSegment` draws
-    /// its line at the Death font, scale 0.7, white over the hue-cycling shadow
-    /// (`Segments.cs:40-64`), peaks 55 frames after its predecessor
-    /// (`CreditsRollComposer.cs:331-336`) and rises 0.75 px/frame
-    /// (`Segments.cs:48-49`), so the line pitch is 55 × 0.75 = 41.25 px. The
-    /// per-line 250-frame triangular fade and the `hslToRgb` shadow are the
-    /// vanilla ones; the scene segments between the text blocks are not
-    /// modelled, so the categories roll back-to-back. The scroll stops once
-    /// the last line has faded (vanilla's ending-notes tail).
+    /// The credits roll: the `CreditsRoll` sky's text segments
+    /// (`Segments.LocalizedTextSegment`, `Segments.cs:40-65`) on the composer's
+    /// `FillSegments` timeline (`CreditsRollComposer.cs:61-165`). Drawn before
+    /// the logo like the sky-layer roll, without a scissor rectangle — each
+    /// line fades in from alpha 0 at centre y = 340 + 250 * 0.75 — at the Death
+    /// font, scale 0.7, white over the hue-cycling shadow, with the sky's
+    /// `DisplayOpacity` fade (`CreditsRollSky.cs:42-47`). The interleaved scene
+    /// segments contribute their `totalTime` to the timeline but their
+    /// sprites/NPCs are not drawn — documented deviation.
     fn draw_credits(
         &mut self,
         r: &mut SpriteRenderer,
@@ -1365,43 +1445,17 @@ impl Menu {
         if self.credits.is_none() {
             self.credits = Some(pages::credits_lines());
         }
-        // The rolled text column stops above the Back row at `num2 = 500`.
-        let view = [screen.x * 0.5 - 430.0, 100.0, 860.0, 370.0];
-        // `Segments.cs:51` draws at `baseScale = 0.7`; each line peaks 55
-        // frames after the previous one (`CreditsRollComposer.cs:331-336`) and
-        // the roll rises `0.75 px/frame` (`Segments.cs:48-49`): 55 × 0.75 =
-        // 41.25 px between line anchors.
-        let frames_per_line = 55.0;
-        // `CreditsRollSky.cs:73-77` puts the main-menu roll's anchor at
-        // `300 * UIScaleMatrix.M22 / Zoom.Y` (= 300 on a 900-px screen);
-        // `CreditsRollComposer.cs:70-73` starts the main-menu anchor at
-        // `UnitY * 80` and `PlaySegment_TextRoll` subtracts 40 (`:330`), so a
-        // line peaks with its CENTRE at y = 340 (`CREDITS_ANCHOR_Y`).
         let Some(lines) = self.credits.as_ref() else {
             return;
         };
-        // The composer timeline (`CreditsRollComposer.cs:61-165`): a 180-frame
-        // menu pre-roll (`:77-82`: `num5 = 180` when `!inGame`), then one text
-        // block per category whose lines peak 55 frames apart (`:331-335`); the
-        // next block starts `210` frames after the previous block's last line
-        // (`num += num3` on every `:84`, `:89`, … `:158`). The scene segments
-        // between the blocks are not modelled, so the port rolls on the
-        // text-roll cadence only (AUDIT a11-menu-05-2).
-        let mut starts = Vec::with_capacity(lines.len());
-        let mut block_start = 180.0f32;
-        let mut block_lines = 0usize;
-        for (i, line) in lines.iter().enumerate() {
-            if line.title && i > 0 {
-                block_start +=
-                    block_lines.saturating_sub(1) as f32 * frames_per_line + 210.0;
-                block_lines = 0;
-            }
-            starts.push(block_start + block_lines as f32 * frames_per_line);
-            block_lines += 1;
-        }
-        // The last line fades out 250 frames after its peak
-        // (`Segments.cs:42-45`), so the roll ends there.
-        let max_scroll = (starts.last().copied().unwrap_or(0.0) + 250.0) * 0.75;
+        // `CreditsRollSky.Update` (`CreditsRollSky.cs:41-47`): `_currentTime++`
+        // every frame and, on the main menu, `_opacity += 1/15` up to 1.
+        let step = (dt * 60.0 / 15.0).max(0.0);
+        self.credits_opacity = (self.credits_opacity + step).min(1.0);
+        let (starts, end_frames) = credits_timeline(lines);
+        // The sky deactivates once `_currentTime >= _endTime`, so the roll
+        // stops at the composer's end time (`CreditsRollComposer.cs:163`).
+        let max_scroll = end_frames * 0.75;
         // `Segments.cs:48-49`: `position.Y = peak - time`, i.e. 0.75 px/frame.
         // The menu clock's dt is the pinned 1/60 under `TR_SHOT`.
         self.credits_scroll = (self.credits_scroll + 0.75 * 60.0 * dt).min(max_scroll);
@@ -1416,8 +1470,11 @@ impl Menu {
             hue += 1.0;
         }
         let shadow_rgb = color::tint(color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255));
-
-        r.push_clip(view);
+        // `CreditsRollSky.cs:73-77`: the main-menu anchor X is the screen
+        // centre (`anchorOffset.X = 0` for `!inGame`, `:72` + `:330`).
+        let cx = screen.x * 0.5;
+        let scale = 0.7;
+        let opacity = self.credits_opacity;
         for (i, line) in lines.iter().enumerate() {
             // `float num3 = GetLerpValue(peak - 250, peak, t, clamped) *
             // GetLerpValue(peak + 250, peak, t, clamped)` (`Segments.cs:42-45`):
@@ -1428,21 +1485,18 @@ impl Menu {
             if ramp <= 0.0 {
                 continue;
             }
-            let scale = 0.7;
             // `Segments.cs:48-63`: origin = `MeasureString * 0.5` at
             // `baseScale = 0.7`, so the line is drawn about its vertical centre.
             let y = credits_line_top(d, font.line_spacing, scale);
-            let line_h = font.line_spacing * scale;
-            if y + line_h <= view[1] || y >= view[1] + view[3] {
-                continue;
-            }
-            // `float num6 = 1f - (1f - num3) * (1f - num3)` (`Segments.cs:61`).
-            let alpha = 1.0 - (1.0 - ramp) * (1.0 - ramp);
+            // `float num6 = 1f - (1f - num3) * (1f - num3)` (`Segments.cs:61`);
+            // the shadow and the text both scale by `info.DisplayOpacity`.
+            let num6 = 1.0 - (1.0 - ramp) * (1.0 - ramp);
             let w = font_width(font, &line.text, scale);
-            let x = view[0] + (view[2] - w) * 0.5;
+            let x = cx - w * 0.5;
             // `DrawColorCodedStringShadow`'s ±2 px ring, in
-            // `color * num6 * num6 * 0.25f` (`Segments.cs:52-57`, `:62`).
-            let k = alpha * alpha * 0.25;
+            // `color * num6 * num6 * 0.25f * info.DisplayOpacity`
+            // (`Segments.cs:52-57`, `:62`).
+            let k = num6 * num6 * 0.25 * opacity;
             let shadow = [
                 shadow_rgb[0] * k,
                 shadow_rgb[1] * k,
@@ -1452,12 +1506,11 @@ impl Menu {
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 push_font_text(r, font, x + dx, y + dy, scale, shadow, &line.text);
             }
-            // `Color.White * num6` (`Segments.cs:63`) for EVERY
-            // `LocalizedTextSegment`, captions included — the reference makes no
-            // title/name distinction (AUDIT a11-menu-05-4).
-            push_font_text(r, font, x, y, scale, [1.0, 1.0, 1.0, alpha], &line.text);
+            // `Color.White * num6 * info.DisplayOpacity` (`Segments.cs:63`) for
+            // EVERY `LocalizedTextSegment`, captions included — the reference
+            // makes no title/name distinction (AUDIT a11-menu-05-4).
+            push_font_text(r, font, x, y, scale, [1.0, 1.0, 1.0, num6 * opacity], &line.text);
         }
-        r.pop_clip();
     }
 
     /// One drawn frame of the input screens (`Main.cs:50869-50881` for 13,
@@ -1476,7 +1529,7 @@ impl Menu {
         }
     }
 
-    /// The menuMode 26 volume block (`Main.cs:51478-51577`): the six DeathText
+    /// The menuMode 26 volume block (`Main.cs:52864-52963`): the six DeathText
     /// labels and the three value bars, drawn before the rows like `DrawMenu`'s
     /// `flag2` block. The drag pass runs after the bar draws, mirroring the C#
     /// order — `DrawValueBar` renders the stored value, then
@@ -1490,20 +1543,20 @@ impl Menu {
         font: &assets::UiFont,
         screen: Vec2,
     ) {
-        // `float x = Main.screenWidth / 2 - 40 + 37` (`Main.cs:51479`).
+        // `float x = Main.screenWidth / 2 - 40 + 37` (`Main.cs:52866`).
         let bar_x = screen.x / 2.0 - 40.0 + 37.0;
-        // `int num83 = 370 + Main.screenWidth / 2 - 400 + 37` (`Main.cs:51486`).
+        // `int num86 = 370 + Main.screenWidth / 2 - 400 + 37` (`Main.cs:52872`).
         let label_x = 370.0 + screen.x / 2.0 - 400.0 + 37.0;
         // The label colour starts from the backdrop grey
         // `b = (255 + 2*tileColor.R)/3` (`Main.cs:49599-49600`), then the
         // shared `color10` arm halves toward white (`:52901-52911`).
         let label = color::tint(slider_label_color(self.backdrop_r));
-        // The six labels at scale 0.5 (`Main.cs:51489-51525`): the three names
-        // and their percentages, 90 px right of the names (`:51502`, `:51506`,
-        // `:51511`).
-        border_string_four_way(r, font, label_x, 350.0, label, &crate::lang::menu(98)); // [98] (`:51490`)
-        border_string_four_way(r, font, label_x, 320.0, label, &crate::lang::menu(99)); // [99] (`:51494`)
-        border_string_four_way(r, font, label_x, 380.0, label, &crate::lang::menu(119)); // [119] (`:51497`)
+        // The six labels at scale 0.5 (`Main.cs:52869-52912`): the three names
+        // and their percentages, 90 px right of the names (`:52888`, `:52892`,
+        // `:52897`).
+        border_string_four_way(r, font, label_x, 350.0, label, &crate::lang::menu(98)); // [98] (`:52876`)
+        border_string_four_way(r, font, label_x, 320.0, label, &crate::lang::menu(99)); // [99] (`:52880`)
+        border_string_four_way(r, font, label_x, 380.0, label, &crate::lang::menu(119)); // [119] (`:52883`)
         border_string_four_way(
             r,
             font,
@@ -1528,8 +1581,8 @@ impl Menu {
             label,
             &volume_percent(self.settings.ambient_volume),
         );
-        // The bars ride `num80 - 18 + {30, 60, 90}` (`Main.cs:51480`, `:51533`,
-        // `:51545`, `:51557`): music, sound, ambient.
+        // The bars ride `num83 - 18 + {30, 60, 90}` (`Main.cs:52867`, `:52919`,
+        // `:52931`, `:52943`): music, sound, ambient.
         sliders::draw_value_bar(r, lookups, bar_x, 332.0, self.settings.music_volume, self.mouse);
         sliders::draw_value_bar(r, lookups, bar_x, 362.0, self.settings.sound_volume, self.mouse);
         sliders::draw_value_bar(
@@ -1543,7 +1596,7 @@ impl Menu {
         self.drag_volume_screen(screen.x);
     }
 
-    /// The menuMode 28 parallax block (`Main.cs:51578-51653`): the five-pass
+    /// The menuMode 28 parallax block (`Main.cs:52964-53035`): the five-pass
     /// label and the value bar, drawn before the rows like `DrawMenu`'s
     /// `flag3` block.
     fn draw_parallax_chrome(
@@ -1553,17 +1606,17 @@ impl Menu {
         font: &assets::UiFont,
         screen: Vec2,
     ) {
-        // `int num92 = 370 + Main.screenWidth / 2 - 400` (`Main.cs:51586`).
+        // `int num92 = 370 + Main.screenWidth / 2 - 400` (`Main.cs:52971`).
         let label_x = 370.0 + screen.x / 2.0 - 400.0;
-        // `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`).
+        // `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:52974`).
         let text = parallax_label(self.settings.parallax_scroll);
         let label = color::tint(slider_label_color(self.backdrop_r));
-        // The manual five-pass shadow (`Main.cs:51589-51631`) is the same
+        // The manual five-pass shadow (`Main.cs:52968-53012`) is the same
         // four-black-plus-colour pattern as `DrawBorderStringFourWay`.
         border_string_four_way(r, font, label_x, 400.0, label, &text);
         // `IngameOptions.valuePosition = new Vector2(Main.screenWidth / 2 - 40,
-        // num89 + 12)` (`Main.cs:51633`); the bar value is
-        // `(float)Main.bgScroll / 100f` (`:51635`).
+        // num92 + 12)` (`Main.cs:53019`); the bar value is
+        // `(float)Main.bgScroll / 100f` (`:53021`).
         sliders::draw_value_bar(
             r,
             lookups,
@@ -1581,7 +1634,7 @@ impl Menu {
     /// rule (`Menu::toggle`), not per frame.
     fn drag_volume_screen(&mut self, screen_w: f32) {
         if self.page != Page::Volume {
-            return; // `flag2` (`Main.cs:51478`).
+            return; // `flag2` (`Main.cs:52864`).
         }
         let mut volumes = [
             self.settings.music_volume,
@@ -1613,7 +1666,7 @@ impl Menu {
     /// pattern, storing `bgScroll = (int)(value * 100f)` (`:51642`).
     fn drag_parallax_screen(&mut self, screen_w: f32) {
         if self.page != Page::Parallax {
-            return; // `flag3` (`Main.cs:51578`).
+            return; // `flag3` (`Main.cs:52964`).
         }
         // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`:50382`,
         // `:51643`) is recomputed where the backdrop reads the scroll.
@@ -4075,6 +4128,30 @@ mod tests {
         assert!((peak - (340.0 - 20.0 * 0.7)).abs() < 1e-4);
         let later = credits_line_top(100.0, 40.0, 0.7);
         assert!((later - (peak + 75.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn credits_timeline_reproduces_fill_segments_cadence() {
+        // `CreditsRollComposer.FillSegments` (`:61-165`, `!inGame`): 180-frame
+        // pre-roll, then per text block `totalTime = lines*55 - 55` + 210 +
+        // scene `totalTime` + 210; Localization -> SpecialThanks 210;
+        // SpecialThanks -> Dedication 420; Dedication -> Princess (785) ->
+        // EndingNotes; the port credit block stands in for EndingNotes and
+        // pushes it 210 later; EndingNotes tail is 450 + 10.
+        let mut lines = Vec::new();
+        for b in 0..19 {
+            lines.push(pages::CreditsLine { text: format!("block{b}"), title: true });
+            lines.push(pages::CreditsLine { text: "name".into(), title: false });
+        }
+        let (starts, end) = credits_timeline(&lines);
+        assert_eq!(starts.len(), lines.len());
+        let block_start = |b: usize| starts[b * 2];
+        assert_eq!(block_start(0), 180.0);
+        assert_eq!(block_start(1) - block_start(0), 55.0 + 210.0 + 597.0 + 210.0);
+        assert_eq!(block_start(16) - block_start(15), 55.0 + 420.0);
+        assert_eq!(block_start(17) - block_start(16), 55.0 + 210.0 + 785.0 + 210.0);
+        assert_eq!(block_start(18) - block_start(17), 55.0 + 210.0);
+        assert_eq!(end, block_start(18) + 55.0 + 450.0 + 10.0);
     }
 
     #[test]

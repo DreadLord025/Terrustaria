@@ -146,9 +146,9 @@ pub fn filter_icon_frame(f: Filter) -> Option<u32> {
 /// (`ItemDropBestiaryInfoElement.cs:48-60` — tier ≥ 2,
 /// `ContentSamples.ItemsByType[itemId].Name`, the LOCALIZED `Item.Name`).
 /// The C# `ShouldShowItem` / `CanShowItemDropInUI` condition filter
-/// (`ItemDropBestiaryInfoElement.cs:31-46`) is not reachable here: the port's
-/// `DropRateInfo` rows do not carry their conditions (`tr-core/loot.rs:271-
-/// 275`, `:318-332`).
+/// (`ItemDropBestiaryInfoElement.cs:31-46`) is not reachable here yet: the
+/// `DropRateInfo` rows carry their condition tags (`tr-core/loot.rs`), but
+/// the `CanShowItemDropInUI` evaluation needs the live mode flags.
 pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) -> bool {
     let known = unlock > UnlockState::NotKnownAtAll;
     let needle = search.to_lowercase();

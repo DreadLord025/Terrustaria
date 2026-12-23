@@ -379,6 +379,17 @@ impl SeedFlags {
             && self.contains(Self::DONT_STARVE)
             && !self.contains(Self::TENTH_ANNIVERSARY)
     }
+
+    /// `SpecialSeedFeatures.ShouldDropExtraGel` (`SpecialSeedFeatures.cs:5-15`):
+    /// `tenthAnniversaryWorld && drunkWorld && !remixWorld && !notTheBeesWorld`.
+    /// `DropBasedOnExtraGel` (`DropBasedOnExtraGel.cs:22,39`) reads it to pick
+    /// the doubled-stack `Gel` rule (`DropAttemptInfo.extra_gel`).
+    pub fn should_drop_extra_gel(self) -> bool {
+        self.contains(Self::TENTH_ANNIVERSARY)
+            && self.contains(Self::DRUNK)
+            && !self.contains(Self::REMIX)
+            && !self.contains(Self::NOT_THE_BEES)
+    }
 }
 
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the

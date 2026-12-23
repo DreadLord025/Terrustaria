@@ -492,10 +492,10 @@ pub(crate) fn reset_to_type(t: &mut Tile, kind: u16) {
     t.kind = kind;
 }
 
-/// `Gravitating Sand` / `GravitatingSandCleanup` (`WorldGen.cs:15138-15165`):
-/// every column, bottom-up, refills the air gaps under a falling tile with
-/// the falling tile above. `num2 < (int)Main.worldSurface` is the surface
-/// cutoff.
+/// `GravitatingSandCleanup` (`WorldGen.cs:15209-15238`): every column,
+/// bottom-up, refills the air gaps under a falling tile with the falling
+/// tile above (`Main.tile[i, j].ResetToType(type)`, `:15229`). `num2 <
+/// (int)Main.worldSurface` is the surface cutoff.
 pub(crate) fn gravitating_sand(world: &mut World, world_surface: f64) {
     let height = world.height as i32;
     let surface = world_surface as i32;
@@ -512,6 +512,20 @@ pub(crate) fn gravitating_sand(world: &mut World, world_surface: f64) {
                     while j < num {
                         let idx = world.index(i, j);
                         reset_to_type(&mut world.tiles[idx], kind);
+                        // `Tile.ResetToType` zeroes every header (`Tile.cs:249-259`):
+                        // the World-side extras (wall paint, Echo/Glow), the frame
+                        // numbers and the four wire colours clear with the bare tile.
+                        world.set_extras_at(idx, 0);
+                        world.set_frame_number(idx, 0);
+                        world.set_wall_frame_number(idx, 0);
+                        for color in [
+                            crate::wiring::WireColor::Red,
+                            crate::wiring::WireColor::Blue,
+                            crate::wiring::WireColor::Green,
+                            crate::wiring::WireColor::Yellow,
+                        ] {
+                            world.wires.set(i, j, color, false);
+                        }
                         j += 1;
                     }
                 }
@@ -916,19 +930,15 @@ const WATER_ABOVE_SAND_TYPES: [u16; 6] = [53, 396, 397, 404, 407, 151];
 const REMOVE_WATER_MARGIN: i32 = 400;
 
 /// `Remove Water From Sand` / `RemoveSurfaceWaterAboveSand`
-/// (`WorldGen.cs:16306-16336`): the inland sand columns lose the stray water
+/// (`WorldGen.cs:16306-16337`): the inland sand columns lose the stray water
 /// above them (a settling step after the caves) — the oceans (the outer 400
 /// columns per side, `:16311`) are excluded by design. The C# tail mutation
-/// `Main.tileSolid[192] = true` (`:16335`, `TileID.LeafBlock`) has no port
-/// counterpart: the tile sets are generated statics (`tiledata/`), so the
-/// runtime mutation belongs to that owner. Full C# lifecycle (a01-s42-5):
-/// `false` at the end of Living Trees (`:15800`), `true` here (`:16335`),
-/// `false` at the end of Smooth World (`:16708`), `true` at the end of Piles
-/// (`:19609`). Because the port runs Living Trees AFTER this pass (pinned
-/// deviation, `pipeline.rs`), no 192 tile exists during the `:16335-:16708`
-/// true-window, so the only port-side effect is that the post-living-tree
-/// tail (QuickCleanup, SpreadingGrass, ... read `tiledata::TILE_SOLID`) must
-/// see 192 as NON-solid, which the static table cannot express.
+/// `Main.tileSolid[192] = true` (`:16335`, `TileID.LeafBlock`) rides the live
+/// `World::tile_solid_192` slot (the `tiledata::TILE_SOLID` table stays
+/// static). Full C# lifecycle (a01-s42-5, audit 4 c31078): `false` at the
+/// end of Living Trees (`:15800`), `true` here (`:16335`), `false` at the
+/// end of Smooth World (`:16708`), `true` at the end of Piles (`:19609`).
+/// The worldgen solid readers of the two non-solid windows consult that slot.
 pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
     // `:16335` — `Main.tileSolid[192] = true` (Living Trees cleared it at
     // `:15800`; SmoothWorld clears it again at `:16708`).
@@ -961,7 +971,7 @@ pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
 /// `TileID.ShellPile` = 495 (`TileID.cs:1619`).
 const TILE_SHELL_PILE: u16 = 495;
 
-/// `WorldGen.PlaceOasis(X, Y)` (`WorldGen.cs:10707-10932`): the desert
+/// `WorldGen.PlaceOasis(X, Y)` (`WorldGen.cs:10727-10958`): the desert
 /// oasis basin — the sand-floor scan, the 350-tile spacing gate against
 /// `GenVars.oasisPosition`, the `Next(45, 61)` width roll, the sand-only
 /// clearance box, the ≤20-row floor walk, the wobble-radius ellipse carve
@@ -1225,7 +1235,7 @@ pub(crate) fn place_oasis(
     true
 }
 
-/// `Oasis` (`WorldGen.cs:16243-16265`): `maxTilesX / 2100 + Next(2)`
+/// `Oasis` (`WorldGen.cs:16338-16363`): `maxTilesX / 2100 + Next(2)`
 /// basins, each up to `maxTilesX * 2` placement tries at
 /// `Next(beachDistance + 300, maxTilesX - (beachDistance + 300))` /
 /// `Next(100, (int)worldSurface)`. The seed gate lives in the step
@@ -1239,7 +1249,11 @@ pub(crate) fn oasis(world: &mut World, gv: &mut GenVars, world_surface: f64, rng
     // `GenVars` with a zeroed default.
     gv.oasis_height = 20;
     let margin = BEACH_DISTANCE + 300;
-    if world.width <= margin * 2 || (world_surface as i32) <= 100 {
+    // `:16354-16355`: `Next(num2, maxTilesX - num2)` / `Next(100, (int)worldSurface)`.
+    // C# `Next(min, max)` only throws for `min > max`; at equality it returns
+    // `min` after one sample, so the guard is strict `<` (width 1360 and
+    // worldSurface 100 still run the pass).
+    if world.width < margin * 2 || (world_surface as i32) < 100 {
         return;
     }
     let num = world.width / 2100 + rng.range(0, 2);
@@ -1257,7 +1271,7 @@ pub(crate) fn oasis(world: &mut World, gv: &mut GenVars, world_surface: f64, rng
     }
 }
 
-/// `WorldGen.ShellPile(X, Y)` (`WorldGen.cs:10332-10448`): the oval shell
+/// `WorldGen.ShellPile(X, Y)` (`WorldGen.cs:10317-10429`): the oval shell
 /// blob — the sentinel walk down to the sand floor, the radius wobble per
 /// cell (`Next(70, 91) * 0.01`), the 495 core with the sand/hardened-sand
 /// support stack, the `Next(6)` outer scatter. The two `Utils.Clamp` calls
@@ -1366,17 +1380,20 @@ fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Shell Piles` / `ShellPilesMarblePilesAndSpikePits`
-/// (`WorldGen.cs:16266-16416`): the sand-adjacency scan over the
+/// (`WorldGen.cs:16364-16517`): the sand-adjacency scan over the
 /// `shellStart*` anchors, the y-shift, the five X offsets and the shell
 /// blobs. The DST marble-pile half and the FTW `AddSpikeCaves` call are
 /// seed-gated off (no draws in the port). The right branch's two offset
-/// arms write `GenVars.shellStartXLeft` — the vanilla quirk at `:16381`/
-/// `:16385` — ported verbatim.
+/// arms write `GenVars.shellStartXLeft` — the vanilla quirk at `:16482`/
+/// `:16486` — ported verbatim.
 pub(crate) fn shell_piles(world: &mut World, gv: &mut GenVars, world_surface: f64, rng: &mut Rng) {
-    // Left ocean (`:16311-16349`).
+    // Left ocean (`:16410-16461`).
     if rng.chance(2) {
-        for j in gv.shell_start_x_left - 20..=gv.shell_start_x_left + 20 {
-            for k in gv.shell_start_y_left - 10..=gv.shell_start_y_left + 10 {
+        // `:16413-16414`: the C# snapshots both anchors into locals before the
+        // loops; the GenVars writes in the body do not move the scan window.
+        let (sx, sy) = (gv.shell_start_x_left, gv.shell_start_y_left);
+        for j in sx - 20..=sx + 20 {
+            for k in sy - 10..=sy + 10 {
                 if j < 0 || k < 1 || j >= world.width || k >= world.height {
                     continue;
                 }
@@ -1451,10 +1468,12 @@ pub(crate) fn shell_piles(world: &mut World, gv: &mut GenVars, world_surface: f6
             );
         }
     }
-    // Right ocean (`:16351-16413`).
+    // Right ocean (`:16462-16513`).
     if rng.chance(2) {
-        for l in gv.shell_start_x_right - 20..=gv.shell_start_x_right + 20 {
-            for m in gv.shell_start_y_right - 10..=gv.shell_start_y_right + 10 {
+        // `:16465-16466`: the right-branch anchor locals (same snapshot rule).
+        let (sx, sy) = (gv.shell_start_x_right, gv.shell_start_y_right);
+        for l in sx - 20..=sx + 20 {
+            for m in sy - 10..=sy + 10 {
                 if l < 0 || m < 1 || l >= world.width || m >= world.height {
                     continue;
                 }
@@ -1474,7 +1493,7 @@ pub(crate) fn shell_piles(world: &mut World, gv: &mut GenVars, world_surface: f6
         gv.shell_start_y_right -= 50;
         gv.shell_start_x_right += rng.range(0, 5);
         // The vanilla quirk: the right branch's offsets adjust the LEFT
-        // anchor (`:16381`, `:16385`) — never read again in the pass, so
+        // anchor (`:16482`, `:16486`) — never read again in the pass, so
         // harmless, but ported verbatim.
         if rng.chance(2) {
             gv.shell_start_x_left += rng.range(0, 10);
@@ -1633,7 +1652,7 @@ fn water_surface_cell(world: &World, x: i32, j: i32) -> Option<i32> {
     Some(num)
 }
 
-/// `WorldGen.PlaceLilyPad` (`WorldGen.cs:59086-59200`): the lily pad 518 on
+/// `WorldGen.PlaceLilyPad` (`WorldGen.cs:59682-59798`): the lily pad 518 on
 /// the water surface — the wall gate, the ±5 density cap (3), the floor
 /// scan (3..12 rows, no cattail in the column), the soil family (the grass
 /// 2/477 → frame row 0, the hallowed 109/492/116 → 18, the jungle 60 → 36)
@@ -1740,10 +1759,10 @@ pub(crate) fn place_lily_pad(
     true
 }
 
-/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`): the cattail 519 on
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59335`): the cattail 519 on
 /// the floor under the water column — the entry gate admits an existing
 /// 71 (the dye plant), the wall gate, the ±7 per-column density cap (3),
-/// the floor scan (`catTailDistance` 8, `:86957`), the soil family (the
+/// the floor scan (`catTailDistance` 8, `:4305`), the soil family (the
 /// sand 53 only inland, the hardmode soils 199/234/662 → 54, 23/112/661 →
 /// 72, the mushroom 70 → 90), the top-slope flatten roll. Returns the
 /// stalk's base cell or the (-1, -1) sentinel.
@@ -1853,7 +1872,7 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
     (x, num)
 }
 
-/// `WorldGen.GrowCatTail` (`WorldGen.cs:58974-59084`) — the worldgen-stream
+/// `WorldGen.GrowCatTail` (`WorldGen.cs:59569-59680`) — the worldgen-stream
 /// copy (the runtime twin is `growth/decorations.rs::grow_cat_tail`): the
 /// stalk's bottom cell advances 0 → 18 → `18·Next(2,5)`, then the tip chain
 /// (90 → 108 / 126..162 with the 180..216 partner). The `KillTile` arm
@@ -2007,7 +2026,7 @@ fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u1
     num
 }
 
-/// `WorldGen.PlaceBamboo` (`WorldGen.cs:58391-58445`) — the worldgen-stream
+/// `WorldGen.PlaceBamboo` (`WorldGen.cs:58981-59037`) — the worldgen-stream
 /// copy (the runtime twin is `growth.rs::place_bamboo`): one bamboo 571
 /// stalk on the jungle grass 60 / bamboo 571 under `(x, y)` — the
 /// wall/surface guard, the 314 minecart-track veto, the 2..5 water-depth
@@ -2137,7 +2156,7 @@ fn place_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32) {
     apply_coating(world, x, y, coating);
 }
 
-/// `WorldGen.GrowCheckSeaweed(x, y)` (`WorldGen.cs:58917-58970`): the
+/// `WorldGen.GrowCheckSeaweed(x, y)` (`WorldGen.cs:59512-59567`): the
 /// seaweed growth check — the dry-out kill arm (with `KillTile`'s
 /// generation-time strip), the density gate (30 in a 9×13 box), the floor
 /// distance roll (`k - y < 17 - Next(20)`), the 549 placement.

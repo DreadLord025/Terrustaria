@@ -11,8 +11,10 @@ use crate::world::World;
 mod place;
 pub use place::{
     place_alch, place_chest, place_item_tile, place_item_tile_kills,
-    place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players, place_object,
-    place_object_with_landed, place_tile, place_tile_forced, place_torch,
+    place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players,
+    place_item_tile_kills_with_rng_players_full, place_object,
+    place_object_with_landed, place_object_with_landed_rng, place_tile, place_tile_forced,
+    place_torch,
 };
 mod wall;
 // S1-P-i33 — the wall-edit table (drop conversions, the FULL Main.wallHouse,
@@ -71,6 +73,7 @@ pub(crate) use kill::{
     remove_tile, solid_tile2, solid_tile_allow_bottom_slope, solid_tile_allow_left_slope,
     solid_tile_allow_right_slope, solid_tile_allow_top_slope, square_tile_frame_gen,
     square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime, tile_frame_at,
+    tile_frame_at_gen, tile_frame_gen_legacy,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon
@@ -479,10 +482,12 @@ pub fn interact_at_with_lang(
     if !t.active() {
         return TileInteraction::None;
     }
-    // The switch family (`Player.cs:32171-32179`): using a lever (132), a
-    // switch (136) or a timer (144) trips the wiring. The C#'s chain tests
-    // the kind literal before the dials and the furniture.
-    if matches!(t.kind, 132 | 136 | 144) {
+    // The switch family (`Player.cs:32473-32478`): using a lever (132), a
+    // switch (136) or a timer (144) trips the wiring; the 411 logic gate's
+    // `frameX < 36` arm (`Player.cs:32637-32642`) is the same
+    // `Wiring.HitSwitch` trip. The C#'s chain tests the kind literal before
+    // the dials and the furniture.
+    if matches!(t.kind, 132 | 136 | 144) || (t.kind == 411 && t.frame_x < 36) {
         return TileInteraction::HitSwitch { x: i, y: j };
     }
     // The station-buff arms (W4-e28 + W4-f34, `Player.cs:32895-32936`): the
@@ -1151,7 +1156,7 @@ pub fn shift_trapdoor(
 /// flips 388 (closed) ↔ 389 (open). `closing` picks the target kind;
 /// `forced` skips the per-row `Collision.EmptyTile` gate (the wired caller;
 /// the interaction path sends false). The success plays the pitched 8 at
-/// `(x*16+16, y*16+16)` (`:51762`, app-side via the returned cue position).
+/// `(x*16+16, y*16+16)` (`:52293`, app-side via the returned cue position).
 /// The gate's `CoordinateHeights` are {18,16,16,16,18} (the registry def,
 /// `TileObjectData.cs:2300`), full height 94 — the row walk finds the clicked
 /// cell's row inside the style block.
@@ -1160,7 +1165,7 @@ pub fn shift_trapdoor(
 /// implementation, the canonical W4-c42 body re-exported as
 /// `shift_tall_gate_wired`): the style/alternate `GetTileData(388, style, 0)`
 /// decode (a18-e3-3) and the `Wiring.SkipWire` column
-/// (`:51750-51753`, collected into [`ShiftResult::wire_skips`], a18-e3-2)
+/// (`:52279-52285`, collected into [`ShiftResult::wire_skips`], a18-e3-2)
 /// are the canonical ones. This entry only adapts the
 /// `(bool, drops, wire_skips, cues)` seam onto [`ShiftResult`]; the
 /// `full_h <= 0` guard the canonical still lacks is the remaining
@@ -1507,8 +1512,8 @@ pub fn close_door(
 /// [`Refused`]: DoorPrediction::Refused
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DoorPrediction {
-    /// A pre-validate gate (kind / lock / edge / entity / blocker) refuses:
-    /// the real body returns before touching the world.
+    /// A refusing gate (kind / lock / entity / edge / blocker) stops the
+    /// real body before its first world write.
     Refused,
     /// The gates pass but the intact-square check fails: the real body kills
     /// every matching cell of the mismatching square (drops collected) and
@@ -1988,7 +1993,7 @@ mod tests {
         }
         // a18-e5-1 — the `BlockColorAndCoating` carry is only observable when
         // the closed cells carry a non-zero cache: the re-open reads each
-        // column's closed cell (`:51576-51581`) and writes it onto BOTH rows
+        // column's closed cell (`:52105`) and writes it onto BOTH rows
         // of the 2x2. Paint + Glow + Echo, one per column.
         w.tile_mut(10, 19).unwrap().set_paint(7);
         w.tile_mut(10, 19).unwrap().flags |= crate::tile::FLAG_FULLBRIGHT;
@@ -2002,7 +2007,7 @@ mod tests {
         assert_eq!(w.tile(10, 20).unwrap().kind, 386);
         assert_eq!(w.tile(11, 20).unwrap().frame_x, 36 + 18);
         // The closed cell's paint/coating lands on its whole column, the new
-        // bottom row included (`UseBlockColors` per column, `:51572-51584`).
+        // bottom row included (`UseBlockColors` per column, `:52102-52115`).
         assert_eq!(w.tile(10, 19).unwrap().paint(), 7, "column 0 paint");
         assert_eq!(w.tile(10, 20).unwrap().paint(), 7, "column 0 bottom paint");
         assert!(
@@ -2033,7 +2038,7 @@ mod tests {
         assert_eq!(w3.tile(10, 19).unwrap().kind, 386, "nothing shifted");
     }
 
-    /// W4-g24 — `WorldGen.ShiftTallGate` (`WorldGen.cs:51723-51775`): the
+    /// W4-g24 — `WorldGen.ShiftTallGate` (`WorldGen.cs:52254-52307`): the
     /// 1x5 column flips 388↔389 from ANY member row (the CoordinateHeights
     /// row walk), frames kept; the cue at the second-row centre; an entity
     /// in any row refuses unless forced.
@@ -2142,7 +2147,7 @@ mod tests {
 
     // ---- W4-g79: the paint/coating world writes ----------------------------
 
-    /// `WorldGen.paintTile` (`WorldGen.cs:44110-44132`): an active tile takes
+    /// `WorldGen.paintTile` (`WorldGen.cs:44548-44570`): an active tile takes
     /// the colour; a same-colour repaint and an inactive cell refuse.
     #[test]
     fn w4_g79_paint_tile_writes_the_colour_and_refuses_a_repaint() {
@@ -2156,7 +2161,7 @@ mod tests {
         assert!(!paint_tile(&mut w, 10, 15, 1));
     }
 
-    /// `WorldGen.paintWall` (`WorldGen.cs:44230-44252`): a walled cell takes
+    /// `WorldGen.paintWall` (`WorldGen.cs:44668-44690`): a walled cell takes
     /// the colour; a wall-less cell and a same-colour repaint refuse.
     #[test]
     fn w4_g79_paint_wall_writes_the_colour_and_needs_a_wall() {
@@ -2170,7 +2175,7 @@ mod tests {
         assert!(!paint_wall(&mut w, 10, 20, 1));
     }
 
-    /// `WorldGen.paintCoatTile` (`WorldGen.cs:44134-44180`): the Glow (1) and
+    /// `WorldGen.paintCoatTile` (`WorldGen.cs:44572-44618`): the Glow (1) and
     /// Echo (2) bits set once, the clear (0) arm needs at least one bit, and an
     /// unknown id refuses. The Glow bit rides the tile flag, the Echo bit the
     /// extras byte.
@@ -2191,7 +2196,7 @@ mod tests {
         assert!(!paint_coat_tile(&mut w, 10, 15, 1, &mut rng()));
     }
 
-    /// `WorldGen.paintCoatWall` (`WorldGen.cs:44182-44228`): the wall's Glow
+    /// `WorldGen.paintCoatWall` (`WorldGen.cs:44620-44666`): the wall's Glow
     /// and Echo bits set once and clear together; a wall-less cell refuses.
     #[test]
     fn w4_g79_paint_coat_wall_sets_glow_and_echo_then_clears() {
@@ -2295,7 +2300,7 @@ mod tests {
         }
     }
 
-    /// W4-f41 — the party monolith dispatch (`Player.cs:32278-32284`): the
+    /// W4-f41 — the party monolith dispatch (`Player.cs:32579-32585`): the
     /// kind-literal arm answers `PartyMonolithToggle` for any active 455
     /// cell and writes NO world state (the mech cue, the manual-party
     /// toggle and the achievement edge are the app layer's).
@@ -2318,7 +2323,7 @@ mod tests {
     }
 
     /// W4-f41 final sweep — the monolith's ITEM-USE placement half
-    /// (`Item.cs:33176-33188`: 3747 `createTile = 455`, consumable,
+    /// (`Item.cs:28112-28122`: 3747 `createTile = 455`, consumable,
     /// placeStyle 0; `TileObjectData.cs:4099-4101`: Style3x3 +
     /// DrawYOffset 2 — origin (1, 2), the SWTSS+Table bottom anchor over
     /// the width, `UsesCustomCanPlace` true with NO hook): the click at
@@ -2348,7 +2353,7 @@ mod tests {
             }
         }
         // Every cell of the placed object answers the toggle dispatch
-        // (`Player.cs:32278-32284`'s kind test).
+        // (`Player.cs:32579-32585`'s kind test).
         let blocked = no_blocker as fn(i32, i32) -> bool;
         assert!(matches!(
             interact_at(&mut w, 12, 17, 1, &blocked, &mut rng()),
@@ -2402,7 +2407,7 @@ mod tests {
 
     #[test]
     fn the_bed_decodes_the_spawn_cell_and_the_halves() {
-        // `Player.cs:32657-32668`: the left-facing bed at (11, 19) spans
+        // `Player.cs:32955-33001`: the left-facing bed at (11, 19) spans
         // x 9-12; the bottom half (`frameX % 72 < 36`) targets the spawn cell
         // `x + 2`, the top half sleeps.
         let mut w = object_world();
@@ -2723,7 +2728,7 @@ mod tests {
         false
     }
 
-    /// W4-g4 — `WorldGen.ShiftTallGate` (`WorldGen.cs:51723-51775`): the
+    /// W4-g4 — `WorldGen.ShiftTallGate` (`WorldGen.cs:52254-52307`): the
     /// wired tall-gate body (the c42 canonical `edit::shift::shift_tall_gate`,
     /// re-exported as `shift_tall_gate_wired`), the ONLY implementation since
     /// the `edit::shift_tall_gate` duplicate became a delegator (a18-e3-1;
@@ -2752,7 +2757,7 @@ mod tests {
             let t = w.tile(10, y).unwrap();
             assert!(t.active() && t.kind == 389, "gate row {y} opens to 389");
         }
-        // The cue queues at the ADJUSTED top centre (`:51762`).
+        // The cue queues at the ADJUSTED top centre (`:52293`).
         assert_eq!(cues, vec![(true, 10 * 16 + 16, 14 * 16 + 16)]);
         // The open gate shifts back to closed (388) with `closing: true`.
         assert!(shift_tall_gate_wired(
@@ -2762,7 +2767,7 @@ mod tests {
             assert_eq!(w.tile(10, y).unwrap().kind, 388, "gate row {y} closes");
         }
         // a18-e6-12 — the close direction plays the SAME cue at the same site
-        // (`:51762`, one play site for both directions).
+        // (`:52293`, one play site for both directions).
         assert_eq!(
             cues,
             vec![
@@ -2794,7 +2799,7 @@ mod tests {
     }
 
     /// W4-g4 / a18-e6-7 — the `ValidateTileSquareIsActiveAndOfType` cleanup
-    /// (`WorldGen.cs:38294-38330`, the `:51744-51747` gate): a broken column
+    /// (`WorldGen.cs:38294-38341`, the `:52275-52278` gate): a broken column
     /// cell refuses the shift AND kills the remaining gate cells.
     #[test]
     fn w4_g4_shift_tall_gate_kills_a_broken_column_and_refuses() {
@@ -2820,7 +2825,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_open_door_right_leaf_frames() {
-        // `WorldGen.OpenDoor` direction +1 (`WorldGen.cs:37733-37776`): the
+        // `WorldGen.OpenDoor` direction +1 (`WorldGen.cs:38144-38193`): the
         // hinge column stays at i with `frameX = num2` (0) and the leaf opens
         // into i+1 with `frameX = num2 + 18`; `frameY` rows 0/18/36.
         let mut w = closed_door_world();
@@ -2829,7 +2834,7 @@ mod tests {
         let mut drops = Vec::new();
         assert!(open_door(&mut w, 10, 18, 1, &mut drops, None, &mut rng()));
         assert!(drops.is_empty());
-        let row_paint = [3u8, 5, 0]; // cache rows (:37676-37690)
+        let row_paint = [3u8, 5, 0]; // cache rows (:38094-38104)
         for (k, y, fy) in [(0usize, 17i32, 0i16), (1, 18, 18), (2, 19, 36)] {
             let hinge = w.tile(10, y).unwrap();
             assert!(hinge.active() && hinge.kind == 11, "hinge row {y}");
@@ -2862,7 +2867,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_open_door_left_leaf_frames() {
-        // Direction -1 (:37698-37702): the door leans left — hinge column
+        // Direction -1 (:38106-38112): the door leans left — hinge column
         // i-1 gets `frameX = 36`, column i `frameX = 54`.
         let mut w = closed_door_world();
         w.tile_mut(10, 17).unwrap().set_paint(3);
@@ -2882,7 +2887,7 @@ mod tests {
             assert_eq!((leaf.frame_x, leaf.frame_y), (54, fy), "leaf row {y}");
         }
         // The paint caches are read at column `i` before `num6` is
-        // reassigned (:37676-37690), so direction -1 carries the closed
+        // reassigned (:38094-38104), so direction -1 carries the closed
         // door's paint onto the new hinge column too.
         assert_eq!(w.tile(10, 17).unwrap().paint(), 3);
         assert_eq!(w.tile(9, 17).unwrap().paint(), 3);
@@ -2898,7 +2903,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_close_door_hinge_from_both_leaves() {
-        // Right leaf (`frameX % 72 == 0`/`18`, `:31834-31851`): the hinge is
+        // Right leaf (`frameX % 72 == 0`/`18`, `:32144-32162`): the hinge is
         // the pair's left column and becomes the closed door; the other
         // column deactivates. `frameY` is deliberately not rewritten — the
         // style-0 open rows equal the closed rows, so the frames come out as
@@ -2908,7 +2913,7 @@ mod tests {
             open_the_door(&mut w, false);
             let mut drops = Vec::new();
             // ED-12 — the close draws `genRand.Next(3)` once per hinge row
-            // (`:31886`). This witness pins the three resulting frames as a
+            // (`:32196`). This witness pins the three resulting frames as a
             // LITERAL: `UnifiedRandom::new(0)` yields `Next(3)` = 2, 2, 2 for
             // the first three draws (the .NET subtractive generator's seed-0
             // sequence; `Random(0).Next()` = 1559595546), so the closed frames
@@ -2937,7 +2942,7 @@ mod tests {
                 if k % 2 == 0 {
                     assert!(*active && *kind == 10, "hinge cell {k}");
                     assert_eq!(*fx, variants[k / 2], "hinge cell {k} (ED-12 genRand variant)");
-                    // `frameY` is not rewritten (:31880-31886): the style-0
+                    // `frameY` is not rewritten (:32182-32196): the style-0
                     // open rows 0/18/36 stay.
                     assert_eq!(*fy, (k / 2) as i16 * 18, "hinge cell {k}");
                 } else {
@@ -2999,7 +3004,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_open_door_blocked_by_solid() {
         // A real blocker in the opening column refuses the open and leaves
-        // the door untouched (:37702-37710).
+        // the door untouched (:38117-38124).
         let mut w = closed_door_world();
         for y in 17..=19 {
             set_active(&mut w, 11, y, 1);
@@ -3024,7 +3029,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_open_door_kills_cut_tiles_in_the_way() {
         // Cut tiles in the opening column die with a full `KillTile`
-        // (:37711-37718) and the open proceeds.
+        // (:38125-38132) and the open proceeds.
         let mut w = closed_door_world();
         set_active(&mut w, 11, 18, 3); // kind 3 ∈ Main.tileCut
         let mut drops = Vec::new();
@@ -3051,10 +3056,10 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_wrong_kind_returns_false() {
-        // Cross-kind calls refuse without touching the world (:37645/:31818).
+        // Cross-kind calls refuse without touching the world (:38066/:32126).
         let mut w = closed_door_world();
         let mut drops = Vec::new();
-        // An ACTIVE non-door cell refuses on the KIND guard (:37645) — the
+        // An ACTIVE non-door cell refuses on the KIND guard (:38066) — the
         // old (40, 40) probe left the world and only exercised the bounds
         // guard (a18-e6-10).
         set_active(&mut w, 12, 18, 1);
@@ -3072,7 +3077,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_style_offset_frames() {
         // A style-1 closed door (`frameY` 54/72/90, the C# `num4`/`num8`
-        // decode, :37657-37731): the open door lands in sheet row 54.
+        // decode, :38074-38142): the open door lands in sheet row 54.
         let mut w = doorway_world();
         for (dy, fy) in [(0i32, 54i16), (1, 72), (2, 90)] {
             set_object_cell(&mut w, 10, 17 + dy, 10, 0, fy);
@@ -3089,7 +3094,7 @@ mod tests {
     }
 
     /// a18-e6-8 — `WorldGen.CloseDoor`'s horizontal-style offset
-    /// (`:31830-31833`: `num6 += 54 * (frameX / 72)`): a closed door whose
+    /// (`:32138-32143`: `num6 += 54 * (frameX / 72)`): a closed door whose
     /// sheet column is 54 opens to the frameX 72/90 pair, and the close must
     /// put the hinge back on the style-54 base plus the `Next(3)` variant.
     #[test]
@@ -3101,7 +3106,7 @@ mod tests {
         }
         let mut drops = Vec::new();
         assert!(open_door(&mut w, 10, 18, 1, &mut drops, None, &mut rng()));
-        // `:37678-37682`: `num2 += 72 * (frameX / 54)` — the open pair sits
+        // `:38082-38087`: `num2 += 72 * (frameX / 54)` — the open pair sits
         // on the frameX 72/90 columns.
         for dy in 0..3i32 {
             assert_eq!(w.tile(10, 17 + dy).unwrap().frame_x, 72, "hinge row {dy}");
@@ -3122,7 +3127,7 @@ mod tests {
     }
 
     /// a18-e6-9 — the locked golden door (`IsLockedDoor`, `WorldGen.cs:
-    /// 69191-69197`): `:37649-37652` refuses the open through both entries,
+    /// 69947-69954`): `:38070-38073` refuses the open through both entries,
     /// writes nothing and drops nothing, while the click is still consumed
     /// (`DoorBlocked`).
     #[test]
@@ -3149,7 +3154,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_partial_door_validate_cleanup() {
-        // `ValidateTileSquareIsActiveAndOfType` (:37869-37917): a door with a
+        // `ValidateTileSquareIsActiveAndOfType` (:38294-38341): a door with a
         // broken cell has its remaining door cells killed (full `KillTile` —
         // the cascade records the object destruction) and the open refused.
         let mut w = closed_door_world();
@@ -3333,7 +3338,7 @@ mod tests {
     fn test_DW_4_3_open_door_survives_missing_wall() {
         // Vanilla's `OpenDoor` has no wall/support check — a door whose wall
         // was mined away still opens (the closed-door square check is
-        // type-only, `WorldGen.cs:37672-37675`).
+        // type-only, `WorldGen.cs:38090-38093`).
         let mut w = closed_door_world();
         for y in 17..=19 {
             let t = w.tile_mut(10, y).unwrap();

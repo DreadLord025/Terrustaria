@@ -63,6 +63,7 @@ pub(crate) fn void_vault_take(
     mut carry: Option<&mut [&mut ItemSlot]>,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
+    mut favorites: Option<&mut Vec<usize>>,
 ) -> u32 {
     let mut left = count;
     // The occupied stackable slots first (`GetItem_FillIntoOccupiedSlot_VoidBag`,
@@ -111,7 +112,7 @@ pub(crate) fn void_vault_take(
             // `this.inventory[i]`, the PLAYER's slot at the vault index
             // (a vanilla quirk; the occupied fill has no DoCoins).
             if let Some(slots) = carry.as_deref_mut() {
-                crate::item::do_coins(slots, j);
+                crate::item::do_coins_fav(slots, j, favorites.as_mut().map(|f| &mut **f));
             }
             return count;
         }
@@ -160,6 +161,7 @@ pub(crate) fn loot_all(
         &|_: usize| false,
         audio,
         rng,
+        &mut Vec::new(),
     );
 }
 
@@ -182,6 +184,9 @@ pub(crate) fn loot_all_with_favorites(
     is_favorite: &dyn Fn(usize) -> bool,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
+    /// `App.favorite_slots` (C# inventory index order): `do_coins_fav` drops
+    /// every slot `DoCoins` converts or airs (c5778, `Item.cs:41237`).
+    favorites: &mut Vec<usize>,
 ) {
     // `Player.GetItem`'s fill helpers, shared by every pass below. The
     // occupied merge (`GetItem_FillIntoOccupiedSlot`, `Player.cs:39485-39524`)
@@ -334,13 +339,13 @@ pub(crate) fn loot_all_with_favorites(
                     if item.count + s.count <= coin_cap {
                         s.count += item.count;
                         item = EMPTY_SLOT; // `:39503`'s `return true`
-                        crate::item::do_coins(&mut slots, i); // `:39503`
+                        crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorites)); // `:39893`
                         break;
                     }
                     let num = coin_cap - s.count;
                     item.count -= num;
                     s.count = coin_cap;
-                    crate::item::do_coins(&mut slots, i); // `:39519`
+                    crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorites)); // `:39909`
                 }
             }
         }
@@ -381,7 +386,7 @@ pub(crate) fn loot_all_with_favorites(
                     audio.play_pickup_sound(true, rng); // `:39559`
                     *slots[i] = item;
                     item = EMPTY_SLOT;
-                    crate::item::do_coins(&mut slots, i); // `:39569`
+                    crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorites)); // `:39959`
                 }
             }
         }
@@ -413,6 +418,7 @@ pub(crate) fn loot_all_with_favorites(
                         Some(&mut carry),
                         audio,
                         rng,
+                        Some(&mut *favorites),
                     );
                     item.count -= taken;
                     if item.count == 0 {
@@ -1095,6 +1101,7 @@ mod tests {
             &|i: usize| i == 40,
             &mut audio,
             &mut rng,
+            &mut Vec::new(),
         );
         assert_eq!(inventory[40].count, 5, "the favorited partial refused the merge");
         assert_eq!(container[0].count, 10, "the loot stays in the container");
@@ -1112,6 +1119,7 @@ mod tests {
             &|_: usize| false,
             &mut audio,
             &mut rng,
+            &mut Vec::new(),
         );
         assert_eq!(inventory[40].count, 15, "unfavorited the partial merges");
         assert_eq!(container[0].count, 0, "the chest drained");
@@ -1130,6 +1138,7 @@ mod tests {
             &|i: usize| i == 40,
             &mut audio,
             &mut rng,
+            &mut Vec::new(),
         );
         assert_eq!(inventory[40].count, 15, "a favorited consumable merges");
         assert_eq!(container[0].count, 0, "the chest drained");
@@ -1557,7 +1566,7 @@ mod tests {
         let before = rng.clone();
         // 999 (full, silent) + 10: slot 1 takes 989 more (one cue), then the
         // FIRST empty slot takes the whole 1011 remainder (one cue).
-        let taken = void_vault_take(&mut vault, 9, 0, 2000, 999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 2000, 999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 2000);
         assert_eq!(vault[0].count, 999);
         assert_eq!(vault[1].count, 999, "slot 1 took 989 more");
@@ -1579,7 +1588,7 @@ mod tests {
             };
         }
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 0);
         assert_eq!(rng, before, "a refusal draws nothing");
         // A whole fit into an occupied slot RETURNS — the empty pass never
@@ -1587,7 +1596,7 @@ mod tests {
         let mut vault = empty_vault();
         vault[5] = ItemSlot { kind: 9, name: "Wood", count: 10, prefix: 0 };
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 10);
         assert_eq!(vault[5].count, 20);
         assert_eq!(vault[0].count, 0, "the empty pass never ran");
@@ -1833,7 +1842,7 @@ mod tests {
         vault[1] = EMPTY_SLOT;
         let (mut audio, mut rng) = cue_rig();
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 5);
         assert_eq!(vault[0], slot(3, 0), "the non-matching phantom slot is left alone");
         assert_eq!(vault[1].kind, 9);
@@ -1846,7 +1855,7 @@ mod tests {
         vault[0] = slot(9, 0);
         vault[1] = EMPTY_SLOT;
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 5);
         assert_eq!(vault[0].kind, 9);
         assert_eq!(vault[0].count, 5, "merged into the matching phantom");
@@ -1860,7 +1869,7 @@ mod tests {
         vault[0] = slot(9, 0);
         vault[1] = EMPTY_SLOT;
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 1500, 999, false, None, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 1500, 999, false, None, &mut audio, &mut rng, None);
         assert_eq!(taken, 1500);
         assert_eq!(vault[0].count, 999, "the phantom slot filled to maxStack");
         assert_eq!(vault[1].kind, 9);
@@ -1894,6 +1903,7 @@ mod tests {
             Some(&mut carry),
             &mut audio,
             &mut rng,
+            None,
         );
         assert_eq!(taken, 5);
         assert_eq!(vault[1].kind, 9, "the empty fill landed in vault slot 1");

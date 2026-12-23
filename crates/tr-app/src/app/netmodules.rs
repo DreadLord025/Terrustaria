@@ -831,8 +831,8 @@ impl App {
                         if let Some(p) = self.player.as_ref() {
                             scratch.command_roster.push((
                                 self.player_name.clone(),
-                                p.deaths_pve.min(i16::MAX as u32) as i16,
-                                p.deaths_pvp.min(i16::MAX as u32) as i16,
+                                p.deaths_pve.min(i16::MAX as i32) as i16,
+                                p.deaths_pvp.min(i16::MAX as i32) as i16,
                             ));
                         }
                         let mut roster_slots = server.slot_ids();
@@ -1136,12 +1136,45 @@ impl App {
                 // `&mut self.ambience` — the struct update syntax is not an
                 // option across fields, so borrow the pieces.
                 let mut amb = std::mem::take(&mut self.ambience);
-                amb.spawn(&self.ambience_ctx_at(anchor), ty, sp.seed);
+                amb.spawn(&self.ambience_ctx_at(anchor, sp.player), ty, sp.seed);
                 self.ambience = amb;
             }
             module_id::PARTICLES => {
-                // The port has no particle orchestration yet; the body
-                // round-trips and drops here (documented in ANALYSIS).
+                // `NetParticlesModule.Deserialize` (`NetParticlesModule.cs:17-31`)
+                // on a peer: read the type + `ParticleOrchestraSettings`
+                // (`:19-21`) and run `ParticleOrchestrator.SpawnParticlesDirect`
+                // (`:28`) — the synchronous router (`orchestrator_dust::
+                // spawn_orchestra`). The handler runs outside every
+                // `SwapRandom`, so the draws ride the bare `Main.rand`
+                // stand-in (`rngs.global()`); `gen` is the `frame_rng` clone
+                // the pass-tail orchestra drain uses.
+                let Some(p) = Particles::read_from(&mut r) else {
+                    return;
+                };
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: Vec2::new(p.x, p.y),
+                    movement: Vec2::new(p.vx, p.vy),
+                    info: p.info,
+                    invoker: p.invoker,
+                };
+                let ctx = self.spawn_ctx();
+                let disco = self.disco;
+                let mut gen_rng = self.world.frame_rng.clone();
+                let players = [self.player.as_ref()];
+                crate::orchestrator_dust::spawn_orchestra(
+                    p.kind,
+                    &settings,
+                    self.rngs.global(),
+                    &mut gen_rng,
+                    disco,
+                    &mut self.dust,
+                    &ctx,
+                    &self.world,
+                    &players[..],
+                    self.settings.flashy_effects_world,
+                    self.scene_state.shimmer_alpha,
+                );
+                self.world.frame_rng = gen_rng;
             }
             module_id::BESTIARY => {
                 // `NetBestiaryModule.Deserialize`'s three arms
@@ -1164,18 +1197,36 @@ impl App {
                 match bk.kind {
                     // `:49-56`.
                     0 => {
+                        // `NPCKillsTracker.cs:45`: the `ContainsKey` flag — only
+                        // the first insertion of the credit id fires the 100 %
+                        // achievement (`SetKillCountDirectly` `:47-50`).
+                        let first = !self.bestiary.kills.contains_key(credit);
                         self.bestiary
                             .kills
                             .set_kill_count_directly(credit, bk.kill_count as i32);
                         // `SetKillCountDirectly`'s first-key hook
                         // (`NPCKillsTracker.cs:46-49`) — the client-side reach of
                         // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
+                        if first {
+                            let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
+                        }
+                    }
+                    // `:64-70` (Sight).
+                    1 => {
+                        self.bestiary.set_was_seen_directly(credit);
+                        // `SetWasSeenDirectly`'s first-key hook
+                        // (`NPCWasNearPlayerTracker.cs:47-50`) —
+                        // `TryGrantingBestiary100PercentAchievement`.
                         let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
                     }
-                    // `:57-63`.
-                    1 => self.bestiary.set_was_seen_directly(credit),
-                    // `:64-70`.
-                    2 => self.bestiary.set_was_chat_with_directly(credit),
+                    // `:57-63` (Chat).
+                    2 => {
+                        self.bestiary.set_was_chat_with_directly(credit);
+                        // `SetWasChatWithDirectly`'s first-key hook
+                        // (`NPCWasChatWithTracker.cs:36-39`) —
+                        // `TryGrantingBestiary100PercentAchievement`.
+                        let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
+                    }
                     _ => {}
                 }
             }
@@ -1217,8 +1268,11 @@ impl App {
             module_id::CRAFTING_REQUESTS => {
                 // `CraftingRequests.cs:69-72` — `HandleResponse`. The port's
                 // click path crafts locally and never enqueues a remote
-                // request, so there is no pending craft to grant/refund; the
-                // response is validated and dropped (documented in ANALYSIS).
+                // request (`CraftViaRequest` / `_pendingCrafts` /
+                // `FakeCursorItem` are unported — accepted deviation,
+                // ANALYSIS "The quickCraft / remote-craft half is out"), so
+                // there is no pending craft to dequeue, grant or refund; the
+                // response is validated and dropped consistently with that.
                 let Some(resp) = CraftingResponse::read_from(&mut r) else {
                     return;
                 };
@@ -1239,6 +1293,24 @@ impl App {
                         anchor_y,
                         payload,
                     } => {
+                        // `LeashedEntity.cs:84-101` (`HandleFullSync`): an
+                        // existing slot must match the registry type and
+                        // anchor (`:96-99` throws) — reject/log instead of
+                        // overwriting; a fresh slot is created as in `:91-95`.
+                        if let Some(existing) = self.net_stores.leashed.get(&slot) {
+                            if existing.kind != kind
+                                || existing.anchor_x != anchor_x
+                                || existing.anchor_y != anchor_y
+                            {
+                                log::warn!(
+                                    "net: leashed full sync mismatch slot={slot} existing={}#({},{}) new={kind}#({anchor_x},{anchor_y})",
+                                    existing.kind,
+                                    existing.anchor_x,
+                                    existing.anchor_y,
+                                );
+                                return;
+                            }
+                        }
                         self.net_stores.leashed.insert(
                             slot,
                             LeashedEntity {
@@ -1254,12 +1326,22 @@ impl App {
                         kind,
                         payload,
                     } => {
-                        let e = self
-                            .net_stores
-                            .leashed
-                            .entry(slot)
-                            .or_insert_with(LeashedEntity::default);
-                        e.kind = kind;
+                        // `LeashedEntity.cs:103-111` (`HandlePartialSync`):
+                        // only an EXISTING slot with the same type is
+                        // updated (`:105-109` throws on a missing slot or a
+                        // type mismatch) — never create one, keep the stored
+                        // anchor (`kind` is not rewritten).
+                        let Some(e) = self.net_stores.leashed.get_mut(&slot) else {
+                            log::warn!("net: leashed partial sync for unknown slot {slot}");
+                            return;
+                        };
+                        if e.kind != kind {
+                            log::warn!(
+                                "net: leashed partial sync mismatch slot={slot} existing={} new={kind}",
+                                e.kind
+                            );
+                            return;
+                        }
                         e.payload = payload;
                     }
                 }
@@ -1483,7 +1565,13 @@ impl App {
             // `SetPositionInWorldBasedOnScreenSpace` anchor (`AmbientSky.cs:47-48`).
             camera_center: self.camera,
             player_y: self.player.as_ref().map_or(self.camera.y, |p| p.y),
-            day_rate: self.world.day_rate(),
+            // `Main.dayRate` (`Main.UpdateTimeRate`, `Main.cs:6482-6508`):
+            // the bare `World::day_rate()` misses the `ModifyTimeRate` slider
+            // and `FreezeTime`; fold them like the frame builder
+            // (`app/frame/world.rs`'s `weather_day_rate(self)`).
+            day_rate: crate::world_sim::weather::weather_day_rate(self),
+            // The scheduling player's `whoAmI` (`NetAmbienceModule.cs:13`).
+            player_id: self.local_id as u8,
         }
     }
 
@@ -1512,11 +1600,13 @@ impl App {
 
     /// [`App::ambience_ctx`] with the relayed spawn's anchor swapped in —
     /// `player_center`/`player_y` are the only player-position fields the
-    /// scheduler reads.
-    pub(crate) fn ambience_ctx_at(&self, anchor: (Vec2, f32)) -> AmbienceCtx<'_> {
+    /// scheduler reads; `player_id` is the packet's anchoring `whoAmI`
+    /// (`NetAmbienceModule.cs:13`).
+    pub(crate) fn ambience_ctx_at(&self, anchor: (Vec2, f32), player_id: u8) -> AmbienceCtx<'_> {
         AmbienceCtx {
             player_center: anchor.0,
             player_y: anchor.1,
+            player_id,
             ..self.ambience_ctx()
         }
     }
@@ -1561,15 +1651,17 @@ impl App {
     /// The host's ambience broadcast: every entity the host has spawned and
     /// not yet relayed goes out as one `NetAmbienceModule`
     /// (`AmbienceServer.SpawnForPlayer`'s `BroadcastOrLoopback`,
-    /// `AmbienceServer.cs:199-202`).
-    pub(crate) fn take_unsent_ambience(&mut self) -> Vec<(SkyEntityType, i32)> {
+    /// `AmbienceServer.cs:199-202`), carrying the spawning player's `whoAmI`
+    /// (`NetAmbienceModule.SerializeSkyEntitySpawn`, `NetAmbienceModule.cs:11-
+    /// 18`).
+    pub(crate) fn take_unsent_ambience(&mut self) -> Vec<(SkyEntityType, i32, u8)> {
         let mut out = Vec::new();
         for e in &mut self.ambience.entities {
             if e.net_sent {
                 continue;
             }
             e.net_sent = true;
-            out.push((sky_kind_to_type(e.kind), e.net_seed));
+            out.push((sky_kind_to_type(e.kind), e.net_seed, e.net_player));
         }
         out
     }
@@ -1606,15 +1698,6 @@ impl App {
             });
         }
     }
-
-    /// The host's particle spawn relay (`ParticleOrchestrator
-    /// .BroadcastOrRequestParticleSpawn`, `ParticleOrchestrator.cs:79-90`).
-    pub(crate) fn broadcast_particles(server: &net::Server, p: Particles) {
-        server.broadcast(&S2c::NetModule {
-            module: module_id::PARTICLES,
-            body: p.encode(),
-        });
-    }
 }
 
 /// A tiny encode helper: the bodies above build a frame-less byte string, so
@@ -1625,13 +1708,21 @@ pub(crate) trait ModuleBody {
 }
 
 /// Strips the 3-byte frame header (`[u16 len][u8 id]`) off a module writer.
-/// [`net::NetWriter::finish`] returns an EMPTY `Vec` for an oversize frame
-/// (the `Maximum packet length exceeded` throw caught, `NetMessage.cs:1782-
-/// 1786`), so slicing `[3..]` unconditionally would panic (AUDIT a18-281);
-/// the dropped frame stays an empty body.
+/// Module packets are `NetPacket`s with the 5-byte `82` header
+/// (`[u16 len][u8 82][u16 id]`) built with the default `maxSize = 65530`
+/// (`NetModule.cs:9-13`, `NetPacket.cs:19-29`): an overlong body throws in
+/// `ShrinkToFit` (`NetPacket.cs:41-48`) inside `NetManager.SendData`
+/// (`NetManager.cs:182`), so nothing reaches the wire in C#. The port drops
+/// the oversize frame instead of throwing (deliberate deviation,
+/// `docs/ANALYSIS.md`): [`net::NetWriter::finish`] returns an EMPTY `Vec`
+/// over `MAX_PACKET`, and a body over `MAX_PACKET - 5` (65530) would overflow
+/// the envelope's 5-byte header — both become an empty body that the
+/// `C2s::encode`/`S2c::encode` `NetModule` arms drop as an empty frame
+/// (`net::write_frame`). Slicing `[3..]` unconditionally would panic
+/// (AUDIT a18-281).
 fn module_body(w: net::NetWriter) -> Vec<u8> {
     let frame = w.finish();
-    if frame.len() < 3 {
+    if frame.len() < 3 || frame.len() - 3 > net::MAX_PACKET - 5 {
         Vec::new()
     } else {
         frame[3..].to_vec()
@@ -1956,25 +2047,56 @@ mod tests {
         );
     }
 
-    /// AUDIT a18-281 — `NetWriter::finish` returns an empty `Vec` for an
-    /// oversize frame (`Maximum packet length exceeded`, `NetMessage.cs:1782-
-    /// 1786`); `ModuleBody::encode` must drop it to an empty body instead of
-    /// panicking on `[3..]`.
+    /// AUDIT a18-281 / p01331 — module packets are C# `NetPacket`s with the
+    /// 5-byte `82` header and the default `maxSize = 65530` (`NetModule.cs:9-
+    /// 13`, `NetPacket.cs:19-29`): an overlong body throws in `ShrinkToFit`
+    /// (`NetPacket.cs:41-48`) inside `NetManager.SendData` (`NetManager.cs:182`)
+    /// and nothing reaches the wire. The port drops it instead: `module_body`
+    /// caps the body at `MAX_PACKET - 5` (65530) and an empty body emits no
+    /// `NetModule` envelope frame at all.
     #[test]
     fn module_body_encode_drops_an_oversize_frame_without_panicking() {
-        let big = LeashedMessage::FullSync {
+        let body_limit = net::MAX_PACKET - 5;
+        let full_sync = |payload: usize| LeashedMessage::FullSync {
             slot: 1,
             kind: 1,
             anchor_x: 0,
             anchor_y: 0,
-            payload: vec![0u8; net::MAX_PACKET + 64],
+            payload: vec![0u8; payload],
         };
+        // The body is its 7-byte header plus the raw payload: 65530 is the
+        // largest body that fits the envelope, 65531 is dropped.
+        assert_eq!(full_sync(body_limit - 7).encode().len(), body_limit);
+        assert!(
+            full_sync(body_limit - 6).encode().is_empty(),
+            "a 65531-byte body overflows the 5-byte envelope and is dropped"
+        );
+        let big = full_sync(net::MAX_PACKET + 64);
         assert!(big.encode().is_empty(), "the oversize module frame is dropped");
         let big_text = ChatMessage {
             command: "Say".into(),
             text: "x".repeat(net::MAX_PACKET + 64),
         };
         assert!(big_text.encode().is_empty(), "the oversize chat frame is dropped");
+        // A dropped (empty) body produces NO envelope frame on either wire.
+        assert!(
+            C2s::NetModule {
+                module: module_id::TEXT,
+                body: Vec::new(),
+            }
+            .encode()
+            .is_empty(),
+            "an empty module body sends no C2s frame"
+        );
+        assert!(
+            S2c::NetModule {
+                module: module_id::TEXT,
+                body: Vec::new(),
+            }
+            .encode()
+            .is_empty(),
+            "an empty module body sends no S2c frame"
+        );
     }
 
     use crate::ui::save_list::{PlayerEntry, WorldEntry};
@@ -2372,6 +2494,90 @@ mod tests {
         assert!(
             back.text.ends_with('\n'),
             "the C# template ends every row with '\\n'"
+        );
+    }
+
+    /// AUDIT 4 / p01330 c3587-c3589 — the client LEASHED arm validates the
+    /// slot like `LeashedEntity.HandleFullSync`/`HandlePartialSync`
+    /// (`LeashedEntity.cs:84-111`): a full sync with a mismatching kind or
+    /// anchor is dropped (slot untouched), a partial sync only updates an
+    /// existing slot of the same kind and never creates one.
+    #[test]
+    fn leashed_sync_validates_existing_slot_kind_and_anchor() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = host_app();
+        let full = |slot, kind, anchor_x, anchor_y, payload: Vec<u8>| {
+            LeashedMessage::FullSync {
+                slot,
+                kind,
+                anchor_x,
+                anchor_y,
+                payload,
+            }
+            .encode()
+        };
+        let partial = |slot, kind, payload: Vec<u8>| {
+            LeashedMessage::PartialSync { slot, kind, payload }.encode()
+        };
+        app.client_module(module_id::LEASHED_ENTITY, &full(4, 2, 10, -4, vec![1, 2]));
+        let e = app.net_stores.leashed.get(&4).expect("full sync created the slot");
+        assert_eq!(
+            (e.kind, e.anchor_x, e.anchor_y, e.payload.clone()),
+            (2, 10, -4, vec![1, 2])
+        );
+        // Mismatching kind or anchor: rejected, the stored slot is untouched.
+        app.client_module(module_id::LEASHED_ENTITY, &full(4, 3, 10, -4, vec![9]));
+        app.client_module(module_id::LEASHED_ENTITY, &full(4, 2, 11, -4, vec![9]));
+        assert_eq!(
+            app.net_stores.leashed.get(&4).expect("kept").payload,
+            vec![1, 2]
+        );
+        // A partial sync for an unknown slot creates nothing.
+        app.client_module(module_id::LEASHED_ENTITY, &partial(7, 2, vec![5]));
+        assert!(!app.net_stores.leashed.contains_key(&7));
+        // A partial sync with the wrong kind leaves the payload untouched.
+        app.client_module(module_id::LEASHED_ENTITY, &partial(4, 3, vec![8]));
+        assert_eq!(
+            app.net_stores.leashed.get(&4).expect("kept").payload,
+            vec![1, 2]
+        );
+        // A matching partial sync updates the payload and keeps the anchor.
+        app.client_module(module_id::LEASHED_ENTITY, &partial(4, 2, vec![8]));
+        let e = app.net_stores.leashed.get(&4).expect("kept");
+        assert_eq!(
+            (e.kind, e.anchor_x, e.anchor_y, e.payload.clone()),
+            (2, 10, -4, vec![8])
+        );
+    }
+
+    /// AUDIT 4 / p01330 c3578-c3580 — the client PARTICLES arm decodes the
+    /// body and runs `ParticleOrchestrator.SpawnParticlesDirect`
+    /// (`NetParticlesModule.cs:17-31`) instead of dropping it: kind 28
+    /// (`ShimmerBlock`, `ParticleOrchestrator.cs:2358-2377`) consumes its
+    /// draws on the bare `Main.rand` stand-in (`rngs.global()`).
+    #[test]
+    fn client_particles_arm_dispatches_the_orchestra() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = host_app();
+        let mut pre = app.rngs.global().clone();
+        let body = Particles {
+            kind: 28,
+            x: 100.0,
+            y: 200.0,
+            vx: 1.0,
+            vy: -1.0,
+            info: 0,
+            invoker: 0,
+        }
+        .encode();
+        app.client_module(module_id::PARTICLES, &body);
+        let post = app.rngs.global().clone().next();
+        assert_ne!(
+            pre.next(),
+            post,
+            "the PARTICLES arm dispatched the orchestra (stream advanced) instead of dropping the body"
         );
     }
 }

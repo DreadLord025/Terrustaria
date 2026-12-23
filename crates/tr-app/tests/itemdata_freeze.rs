@@ -53,7 +53,11 @@ use std::path::PathBuf;
 // needs `tools/GenItemData/gen.py`, a regenerated `itemdata.rs`, those
 // consumers and a re-pin of this hash — outside this test-only job. Until
 // that cleanup lands, remember the freeze pins non-C# legacy columns too.
-const DATA_FNV1A64: u64 = 0x1ccc_099e_8e11_aa8a;
+// Re-pinned for p01431 (2026-12-23): gen.py compute_material drops the reverse
+// platform/wall heuristic (Recipe.cs:15205-15239) and NAME_OVERRIDES carries the
+// ItemID.Search display names; itemdata.rs rows 282-974 (ids 0-692) updated to
+// match fresh generator output (36 material true->false, 32 fallback names).
+const DATA_FNV1A64: u64 = 0x551e_169a_56ee_6a93;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
 /// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).

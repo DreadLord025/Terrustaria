@@ -31,7 +31,7 @@ git fetch origin
 git merge origin/main            # merge FORWARD, never sideways, never a rebuild
 #    resolve conflicts by reading the C# source for that system and deciding what
 #    the PORT needs — never --ours/--theirs wholesale, never -X ours/theirs
-cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
+cargo test --workspace
 cargo test -p tr-app --test main_anchors        # the tripwire, see §3
 git push origin <your-branch>
 
@@ -95,7 +95,7 @@ git log --oneline --all -- <dropped-file>        # find the commit that had it
 git worktree add ../TR-RELAND -b RELAND origin/main
 cd ../TR-RELAND                                   # + the two mklink junctions
 git cherry-pick <original-commit>                 # or: -m 1 <merge-commit>
-cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
+cargo test --workspace
 # then §1 steps 1-2, and re-run the anchors check
 ```
 

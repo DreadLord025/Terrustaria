@@ -23,7 +23,7 @@
 //! 2. the `flag3` counter switch (`:55945-56041`),
 //! 3. the hook group below the counter (`:56056-56709`),
 //! 4. the pre-rotation/gravity else-if chain (`:56753-57580`) — the 962 arm
-//!    (`:56912`), the 680 arm (`:57471`), the 686 ladder (`:57522`) and the
+//!    (`:57876`), the 680 arm (`:57471`), the 686 ladder (`:57522`) and the
 //!    generic `ai[0] >= 15` arm (`:57568`) are mutually exclusive,
 //! 5. the rotation tail (`:57582-57752`),
 //! 6. the upper-bound clamp (`:57753-57768`) + movement.
@@ -56,7 +56,7 @@
 //!   `:54076-54086`) and its alpha-0 dust 263 six (`:54113`), the 622's
 //!   `Next(3)` gate + body (`:56168-56176`), the 581's 2× `SelectRandom` +
 //!   body (`:56316-56325`) and the 962 ice chunk's two 5× dust-16 bursts
-//!   (`:56919-56931`, 130 draws on the first tick). The allocation's
+//!   (`:57883-57895`, 130 draws on the first tick). The allocation's
 //!   pressure-band draw alone is not modelled. Every draw is cited at its
 //!   point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing cue pick:
 //!   the Phantasmal Bolt 462's `Next(2)` Item124/125 choice (`:55272`),
@@ -671,15 +671,15 @@ pub(crate) fn step(
 
     // ---- 4. The pre-rotation/gravity else-if chain ------------------------
     // The C#'s chain (`:56753` `if 357` … `else if` …) is mutually
-    // exclusive: the 962 arm (`:56912-56937`) sits in it, so the 962 never
+    // exclusive: the 962 arm (`:57876-57901`) sits in it, so the 962 never
     // reaches the gravity tail (`:57187`/`:57520`); the 680 arm
     // (`:57471-57478`) and the 686 ladder (`:57522-57541`) sit in the
     // tail's inner chain and exclude the generic `:57568` arm.
     if p.kind == DEERCLOPS_ICE_CHUNK {
-        // `:56912-56937`: the frame picks ai[1], the localAI[0] one-shot
+        // `:57876-57901`: the frame picks ai[1], the localAI[0] one-shot
         // pins the rotation to the spawn velocity and spends the two 5×
         // dust 16 bursts' draws (`Main.rand.NextVector2Circular` /
-        // `NextFloat` / `Lerp` around each `NewDust`, `:56919-56931`): the
+        // `NextFloat` / `Lerp` around each `NewDust`, `:57883-57895`): the
         // dust BODIES stay unspawned, the stream step is reproduced —
         // 6 explicit ×5 + 8 explicit ×5 + the 10 `NewDust` bodies' six =
         // 130 draws on the first tick. The +0.15 gravity from ai[0] >= 5
@@ -691,7 +691,7 @@ pub(crate) fn step(
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
             p.rot = p.vel.y.atan2(p.vel.x);
-            // `:56919-56924` — per body: `NextVector2Circular(24, 24)` (2),
+            // `:57883-57888` — per body: `NextVector2Circular(24, 24)` (2),
             // the `Lerp`'s `NextFloat` (1), `NewDustPerfect`'s six,
             // `NextVector2Circular(0.5, 0.5)` (2) and the scale `NextFloat`
             // (1).
@@ -704,7 +704,7 @@ pub(crate) fn step(
                 let _ = rng.next_float();
                 let _ = rng.next_float();
             }
-            // `:56925-56931` — the second burst adds the
+            // `:57889-57895` — the second burst adds the
             // `NextVector2Circular(2, 2)` velocity term (`fadeIn` has no
             // draw): 8 explicit + the six.
             for _ in 0..5 {
@@ -1290,7 +1290,7 @@ mod tests {
         assert!((p.rot - expected).abs() < 1e-5);
     }
 
-    /// 962 (`:56912-56937`): the frame = ai[1] pick, the one-shot marker,
+    /// 962 (`:57876-57901`): the frame = ai[1] pick, the one-shot marker,
     /// the +0.15 gravity from ai[0] >= 5 with NO counter pin. The one-shot
     /// rotation pin is overwritten by the default rotation (`:57750`) in
     /// the same C# tick — the port matches.

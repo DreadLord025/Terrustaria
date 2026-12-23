@@ -5806,7 +5806,7 @@ fn spawn_npc_at_raw(
             // net id (-47/-49/-51/-53), 1 the small one (-46/-48/-50/-52),
             // each applied with the `SetDefaultsFromNetId` scale row
             // (`NPC.cs:8170-8249`).
-            let (kind, net_id) = match rng.next_max(4) {
+            let (kind, net_id): (NpcKind, i16) = match rng.next_max(4) {
                 0 => {
                     if rng.next_max(3) != 0 {
                         (NpcKind::Skeleton, 0)
@@ -6528,14 +6528,14 @@ fn gnome_chance(ctx: &SpawnContext) -> i32 {
 }
 
 /// `NPC.Spawner.SpawnHornet` (`NPC.cs:5296-5361`): the `Next(8)` family
-/// pick then two `Next(4)` variant rolls. Case 0..4 resolve through
-/// `NPCID.FromNetId` to 231..235 (`NetIdMap`, `NPCID.cs:10451-10460`),
-/// the default to 42 Hornet. Only 42 has an `NpcKind` row — the caller
-/// spawns 42 and treats 231-235 as the unported consume.
+/// pick then the two short-circuited `Next(4)` variant rolls. Case 0..4
+/// resolve through `NPCID.FromNetId` to 231..235 (`NetIdMap`,
+/// `NPCID.cs:10451-10460`), the default to 42 Hornet.
 fn spawn_hornet_pick(rng: &mut UnifiedRandom) -> u16 {
     let pick = rng.next_max(8);
-    let _ = rng.next_max(4);
-    let _ = rng.next_max(4);
+    if rng.next_max(4) != 0 {
+        let _ = rng.next_max(4);
+    }
     match pick {
         0 => 231,
         1 => 232,
@@ -6546,19 +6546,15 @@ fn spawn_hornet_pick(rng: &mut UnifiedRandom) -> u16 {
     }
 }
 
-/// The `SpawnHornet(spawnTileX, spawnTileY)` call: spawn the Hornet (42)
-/// when the pick lands there, else consume-and-stop.
+/// The `SpawnHornet(spawnTileX, spawnTileY)` call: spawns the `FromNetId`
+/// base kind (42/231..235, all ported; an unported id consumes and stops).
 fn spawn_hornet_arm(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
     x: i32,
     y_tile: i32,
 ) -> Option<Npc> {
-    if spawn_hornet_pick(rng) == 42 {
-        Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::Hornet)
-    } else {
-        None
-    }
+    spawn_net_id(ctx, x, y_tile, spawn_hornet_pick(rng) as i32)
 }
 
 /// `NPC.Spawner.SpawnFrog` (`NPC.cs:5628-5642`): the bound-yellow-slime /
@@ -7037,10 +7033,8 @@ fn post_devourer_arms(
     if ((tile_kind == 226 || tile_kind == 232) && ctx.flags.zone_temple)
         || (remix && ctx.flags.zone_temple)
     {
-        if rng.next_max(3) == 0 {
-            return Some(None); // 226 FlyingSnake (unported)
-        }
-        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Lihzahrd)); // 198
+        let pick = if rng.next_max(3) == 0 { 226 } else { 198 };
+        return Some(spawn_net_id(ctx, x, spawn_ty, pick));
     }
     // `:3932-3935` — the wall-86 hornet row.
     if wall_type == 86 && rng.next_max(8) != 0 {
@@ -7057,7 +7051,9 @@ fn post_devourer_arms(
             if rng.next_max(4) == 0 {
                 return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::SpikedJungleSlime)); // 204
             }
-            if rng.next_max(4) == 0 {
+            if rng.next_max(4) == 0
+                && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
+            {
                 return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::ManEater)); // 43
             }
             return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
@@ -7068,7 +7064,10 @@ fn post_devourer_arms(
         return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::JungleBat)); // 51
     }
     // `:3955-3958` — tile-60 Snatcher: 56.
-    if tile_kind == 60 && rng.next_max(8) == 0 {
+    if tile_kind == 60
+        && rng.next_max(8) == 0
+        && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
+    {
         return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Snatcher)); // 56
     }
     // `:3959-4029` — the sandstorm desert override.
@@ -7434,7 +7433,7 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
         }
         if num40 == 0 && !ctx.moon_npc_counts.contains(&290) && rng.next_max(35) == 0 {
             // 290 Paladin — the `!AnyNPCs(290)` term PRECEDES the roll in
-            // C# (`:2668`), so no draw fires while a Paladin is alive.
+            // C# (`:2688`), so no draw fires while a Paladin is alive.
             return Npc::spawn_caster(ctx.world, x, y, NpcKind::Paladin);
         }
         // `:2683-2687`: the 289 Giant Cursed Skull — the slab/tile walls
@@ -10447,14 +10446,19 @@ mod tests {
                 band_seeds += 1;
             }
             if let Some((kind, _)) = outcome_at(&cr, seed, 350 * 16) {
+                // The pre-split arms (`post_devourer_arms`, `NPC.cs:3722-4045`)
+                // run for both branches and include the shallow critters.
+                assert!(
+                    !matches!(
+                        kind,
+                        NpcKind::CochinealBeetle | NpcKind::CyanBeetle | NpcKind::RockGolem
+                    ),
+                    "seed {seed}: the remix override reached the deep-cavern ladder: {kind:?}"
+                );
                 if flags.surface {
                     surface_kinds.push(kind);
                 } else {
                     band_kinds.push(kind);
-                    assert!(
-                        matches!(kind, NpcKind::Slime | NpcKind::GiantWormHead),
-                        "seed {seed}: the remix underGround band reached a deep kind: {kind:?}"
-                    );
                 }
             }
         }
@@ -10464,15 +10468,27 @@ mod tests {
             surface_seeds > band_seeds && band_seeds > 0,
             "remix surfaceSpawn split: {surface_seeds} surface vs {band_seeds} band"
         );
+        // `surfaceSpawn` routes into the surface ladder (`:4175`): surface-only
+        // kinds (the day GoblinScout/slime, the night eyes/zombies) appear.
         assert!(
-            surface_kinds
-                .iter()
-                .any(|k| !matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            surface_kinds.iter().any(|k| !matches!(
+                k,
+                NpcKind::Slime
+                    | NpcKind::GiantWormHead
+                    | NpcKind::Snail
+                    | NpcKind::Worm
+                    | NpcKind::GoldWorm
+                    | NpcKind::GoldMouse
+            )),
             "the remix surfaceSpawn override never reached the surface ladder: {surface_kinds:?}"
         );
+        // `underGround` keeps the shallow band (`:4825`): its slime/worm tail
+        // still spawns there.
         assert!(
-            !band_kinds.is_empty(),
-            "the remix underGround band never spawned"
+            band_kinds
+                .iter()
+                .any(|k| matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            "the remix underGround band never spawned its slime/worm: {band_kinds:?}"
         );
     }
 
@@ -12070,6 +12086,43 @@ mod tests {
                 assert_ne!(n.kind, NpcKind::MartianProbe);
             }
         }
+    }
+
+    #[test]
+    fn the_skeleton_net_id_variants_apply_the_setdefaultsfromnetid_row() {
+        // `NPC.cs:7843-7856` (-15 HeavySkeleton = base 77: scale 1.15, life
+        // * 1.5384616, damage * 1.1, height 44, box 20x44) and
+        // `NPC.cs:8170-8249` (-46..-53: scale 0.9/1.1, 0.93/1.07, 0.87/1.13,
+        // 0.85/1.15 with defense/damage/life/value * scale and
+        // knockBackResist * (2 - scale)).
+        let w = ground();
+        // -47 Big Skeleton: 1.1x of the 18x40 / 60 hp / 20 dmg / 8 def /
+        // 100 value / 0.5 kb Skeleton row.
+        let big = spawn_net_id_variant(&w, 32, 100, NpcKind::Skeleton, -47).unwrap();
+        assert_eq!(big.kind, NpcKind::Skeleton);
+        assert_eq!(big.scale, 1.1);
+        assert_eq!(big.size(), (19.0, 44.0));
+        assert_eq!(big.max_hp, 66);
+        assert_eq!(big.hp, 66);
+        assert_eq!(big.damage_override, Some(22));
+        assert_eq!(big.defense(), 8);
+        assert!((big.knock_back_resist() - 0.45).abs() < 1e-5);
+        // -46 Small Skeleton: 0.9x -> 16x35, life (int)(60 * 0.9f) = 53.
+        let small = spawn_net_id_variant(&w, 32, 100, NpcKind::Skeleton, -46).unwrap();
+        assert_eq!(small.scale, 0.9);
+        assert_eq!(small.size(), (16.0, 35.0));
+        assert_eq!(small.max_hp, (60.0f32 * 0.9f32) as i32);
+        assert_eq!(small.max_hp, 53);
+        // -15 Heavy Skeleton (base 77: 260 hp / 40 dmg / 28 def / 400 value /
+        // 0.4 kb).
+        let heavy = spawn_net_id_variant(&w, 32, 100, NpcKind::ArmoredSkeleton, -15).unwrap();
+        assert_eq!(heavy.kind, NpcKind::ArmoredSkeleton);
+        assert_eq!(heavy.scale, 1.15);
+        assert_eq!(heavy.size(), (20.0, 44.0));
+        assert_eq!(heavy.max_hp, 400);
+        assert_eq!(heavy.hp, 400);
+        assert_eq!(heavy.damage_override, Some(50));
+        assert_eq!(heavy.defense(), 32);
     }
 
     // ---- S1-F-12: the invasion pick beside its ladder (`NPC.cs:1424-1541`)

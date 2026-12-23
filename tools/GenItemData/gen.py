@@ -1,12 +1,12 @@
 """Generate `crates/tr-app/src/itemdata.rs` from the decompiled Terraria sources.
 
-The vanilla item defaults are `Item.SetDefaults` (dispatcher `Item.cs:48663-48926`),
-`ResetStats` (`Item.cs:48944-49051`, the stock defaults), the five case tables
-`SetDefaults1-5` (~40 000 lines of case data), `SetFoodDefaults`
-(`Item.cs:48040-48393`), the `DefaultTo*`/`SetShopValues` helpers
-(`Item.cs:27651-48652`), the dispatcher epilogue (`Item.cs:48713-48925`),
-`netDefaults` (`Item.cs:1211-1367`), `OnCreated` (`Item.cs:48936-48942`) and
-`ItemVariants` (`GameContent/Items/ItemVariants.cs:109-146`). They are extracted
+The vanilla item defaults are `Item.SetDefaults` (dispatcher `Item.cs:40853-41116`),
+`ResetStats` (`Item.cs:41134-41241`, the stock defaults), the five case tables
+`SetDefaults1-5`, `SetFoodDefaults` (`Item.cs:40251`) and the
+`DefaultTo*`/`SetShopValues` helpers (`Item.cs:30026-40852`), the dispatcher
+epilogue (`Item.cs:40903-41116`), `netDefaults` (`Item.cs:1206-1362`),
+`OnCreated` (`Item.cs:41126-41132`) and
+`ItemVariants` (`GameContent/Items/ItemVariants.cs:110-147`). They are extracted
 mechanically here so the Rust port can never drift from the decompiled source.
 `itemdata.rs` is generated: never hand-edit it, re-run this script instead
 (`python tools/GenItemData/gen.py` from the repo root); a second run must produce
@@ -93,7 +93,7 @@ RECIPE_CS = DEC / "Recipe.cs"
 ITEMVARIANTS_CS = DEC / "GameContent" / "Items" / "ItemVariants.cs"
 DYE_INIT_CS = DEC / "Initializers" / "DyeInitializer.cs"
 
-ITEM_COUNT = 6196  # ItemID.cs:14861 — re-verified in main()
+ITEM_COUNT = 6196  # ItemID.cs:13936 — re-verified in main()
 
 
 def fail(src, line, msg):
@@ -152,8 +152,8 @@ def parse_bool_set(itemid_text, expr, src):
     return {int(x) for x in m.group(1).split(",") if x.strip()}
 
 
-def parse_int_set_values(itemid_text, expr, src):
-    """`Sets.NAME = Sets.Factory.CreateIntSet(default, k1, v1, ...);` → values ≥ 0."""
+def parse_int_set_map(itemid_text, expr, src):
+    """`Sets.NAME = Sets.Factory.CreateIntSet(default, k1, v1, ...);` -> {key: value} (values >= 0)."""
     name = expr.split(".")[-1]
     m = re.search(r"\b" + re.escape(name) + r"\s*=\s*(?:Sets\.)?Factory\.CreateIntSet\(\s*(-?\d+)\s*,"
                   r"([^)]*)\);", itemid_text)
@@ -162,7 +162,12 @@ def parse_int_set_values(itemid_text, expr, src):
     nums = [int(x) for x in m.group(2).split(",") if x.strip()]
     if len(nums) % 2:
         fail(src, 1, "odd entry count in int set " + expr)
-    return [v for (k, v) in zip(nums[0::2], nums[1::2]) if v >= 0]
+    return {k: v for (k, v) in zip(nums[0::2], nums[1::2]) if v >= 0}
+
+
+def parse_int_set_values(itemid_text, expr, src):
+    """`Sets.NAME = Sets.Factory.CreateIntSet(default, k1, v1, ...);` → values ≥ 0."""
+    return list(parse_int_set_map(itemid_text, expr, src).values())
 
 
 # ---------------------------------------------------------------------------
@@ -1242,7 +1247,7 @@ def handle_variant_branch(ctx, st, type_value, src, vm):
 
 # Special epilogue/interpreter conditions, dispatched by exact source text.
 def _cond_redirect(ctx, type_value, body, src, line):
-    # Item.cs:48917-48920 — full SetDefaults(1533 + type - 1803); resolved
+    # Item.cs:41107-41110 - full SetDefaults(1533 + type - 1803); resolved
     # generator-side by copying the already-final row of that id. SPECIAL_CONDS
     # dispatches by source text without evaluating, so the range gate repeats
     # here; the body's runtime call is a named parse-level skip.
@@ -1273,7 +1278,7 @@ def _cond_deprecated(ctx, type_value, body, src, line):
 
 
 def _cond_infected(ctx, type_value, body, src, line):
-    # `if (Main.infectedSeed) { this.shootSpeed *= 2.2f; }` (Item.cs:2180-2183).
+    # `if (Main.infectedSeed) { this.shootSpeed *= 2.2f; }` (Item.cs:2051-2054).
     # The table is world-independent, so the factor is emitted as a runtime
     # seed override (`INFECTED_SEED_SHOOT_SPEED`) instead of baked into the
     # base row — this retires the old G3-7 DEVIATION. Only the multiplicative
@@ -1968,7 +1973,7 @@ def stock_row():
         "healLife": 0,
         "holdStyle": 0,
         "knockBack": 0.0,
-        "maxStack": 9999,   # Item.CommonMaxStack (Item.cs:49966)
+        "maxStack": 9999,   # Item.CommonMaxStack (Item.cs:82)
         "rare": 0,
         "scale": 1.0,
         "shoot": 0,
@@ -2250,7 +2255,19 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
         if re.match(r"^\d+$", arg):
             return [int(arg)]
         if arg.startswith("ItemID.Sets.TextureCopyLoad["):
-            return list(texture_copy_load)
+            # C# indexes the table per loop iteration (Recipe.cs:6524-6527:
+            # `for (int i = 3665; i <= 3704; i++) requiredItem[0].SetDefaults(
+            # ItemID.Sets.TextureCopyLoad[i])`): expand over the active loop
+            # range, not the whole table (keys 3705/3706 map to 3665, which the
+            # loop never reads - returning every value fabricated 3665 as an
+            # ingredient).
+            m_tcl = re.match(r"ItemID\.Sets\.TextureCopyLoad\[(\w+)\]$", arg)
+            if m_tcl:
+                rng = next((l for l in loops if l[0] == m_tcl.group(1)), None)
+                if rng is not None:
+                    return [texture_copy_load[v] for v in range(rng[1], rng[2] + 1)
+                            if v in texture_copy_load]
+            return list(texture_copy_load.values())
         if arg.startswith("ItemID."):
             name = arg[len("ItemID."):]
             if name not in full_ids["ItemID"]:
@@ -2429,7 +2446,7 @@ def compute_material(rows, itemid_text, ids):
     """The full IsAMaterial set (Recipe.cs:15205-15239 semantics)."""
     recipe_lines = read_lines(RECIPE_CS)
     groups = parse_recipe_groups(recipe_lines)
-    texture_copy_load = parse_int_set_values(itemid_text, "Sets.TextureCopyLoad", "ItemID.cs")
+    texture_copy_load = parse_int_set_map(itemid_text, "Sets.TextureCopyLoad", "ItemID.cs")
     # scan ONLY the SetupRecipes body (Recipe.cs:604-15160) — the whole file
     # would feed class field declarations into the statement scan.
     lo, hi = find_method_span(recipe_lines, "public static void SetupRecipes()", "Recipe.cs")
@@ -3252,7 +3269,7 @@ def emit_names(names):
 
 
 def emit_on_created(on_created):
-    return ("/// `Item.OnCreated` special cases (`Item.cs:48936-48942`):\n"
+    return ("/// `Item.OnCreated` special cases (`Item.cs:41126-41132`):\n"
             "/// crafting id A yields the defaults of id B.\n"
             "pub static ON_CREATED: &[(u16, u16)] = &[%s];"
             % ", ".join("(%d, %d)" % p for p in on_created))
@@ -3261,7 +3278,7 @@ def emit_on_created(on_created):
 def emit_redirects(redirects):
     """G3-8: the 1803-1807 key-mould `this.type` re-points."""
     lines = []
-    lines.append("/// The 1803-1807 key-mould redirect (`Item.cs:48917-48920`):")
+    lines.append("/// The 1803-1807 key-mould redirect (`Item.cs:41107-41110`):")
     lines.append("/// `SetDefaults(1533 + type - 1803)` calls `ResetStats(newType)`,")
     lines.append("/// so the C# item's `type` becomes the key id (1533-1537), not the")
     lines.append("/// mould id. `ITEMS[id]`'s row is keyed by the array position, so the")
@@ -3272,8 +3289,8 @@ def emit_redirects(redirects):
                  % ", ".join("(%d, %d)" % p for p in redirects))
     lines.append("")
     lines.append("/// The 1803-1807 key-mould redirect only — NOT the full post-`SetDefaults`")
-    lines.append("/// `this.type`: the `>= ItemID.Count` clamp (`Item.cs:48671-48674`) and")
-    lines.append("/// `ItemID.Sets.Deprecated` -> 0 (`:48921-48924`, `:49884-49890`) are not")
+    lines.append("/// `this.type`: the `>= ItemID.Count` clamp (`Item.cs:40861-40864`) and")
+    lines.append("/// `ItemID.Sets.Deprecated` -> 0 (`:41112-41115`) are not")
     lines.append("/// folded (no caller today).")
     lines.append("#[allow(dead_code)]")
     lines.append("pub fn canonical_type(id: u16) -> u16 {")
@@ -3298,14 +3315,13 @@ def emit_seed_overrides(seed_overrides):
                       for i, m in sorted(by_id.items()))
     lines = []
     lines.append("/// `Main.infectedSeed`-conditional `shootSpeed` multipliers")
-    lines.append("/// (`Item.cs:2180-2183`: `this.shootSpeed *= 2.2f` for the")
+    lines.append("/// (`Item.cs:2051-2054`: `this.shootSpeed *= 2.2f` for the")
     lines.append("/// Purification Powder, id 66). The table is world-independent; the")
-    lines.append("/// F3 `Player.ItemCheck` shoot seam applies the factor at runtime.")
-    lines.append("#[allow(dead_code)] // consumer seam, applied by the F3 shoot gate")
+    lines.append("/// `Player.ItemCheck` shoot seam (`world_sim::editing::fire_non_ammo_shot`)")
+    lines.append("/// applies the factor at runtime.")
     lines.append("pub static INFECTED_SEED_SHOOT_SPEED: &[(u16, f32)] = &[%s];" % pairs)
     lines.append("")
-    lines.append("/// `Item.shootSpeed` after the infected-seed gate (`Item.cs:2180-2183`).")
-    lines.append("#[allow(dead_code)]")
+    lines.append("/// `Item.shootSpeed` after the infected-seed gate (`Item.cs:2051-2054`).")
     lines.append("pub fn shoot_speed_for_seed(def: &ItemDef, infected_seed: bool) -> f32 {")
     lines.append("    let mut v = def.shoot_speed;")
     lines.append("    if infected_seed {")
@@ -3324,110 +3340,110 @@ def emit_seed_overrides(seed_overrides):
 # values are hand-verified against the cited Item.cs lines (Phase 1 build).
 SPOT_CHECKS = [
     (2, [
-        ("tile", ("Some", 0), "Item.cs:1413 createTile = 0 (case 2, :1406-1415)"),
-        ("max_stack", 9999, "ResetStats CommonMaxStack = 9999 (Item.cs:49017, :49966)"),
-        ("use_time", 10, "Item.cs:1410 useTime = 10 (case 2)"),
-        ("use_animation", 15, "Item.cs:1409 useAnimation = 15 (case 2)"),
-        ("use_style", 1, "Item.cs:1407 useStyle = 1 (case 2)"),
-        ("auto_reuse", True, "Item.cs:1411 autoReuse = true (case 2)"),
-        ("value", 0, "ResetStats stock (Item.cs:49030)"),
+        ("tile", ("Some", 0), "Item.cs:1406 createTile = 0 (case 2, :1399-1407)"),
+        ("max_stack", 9999, "ResetStats CommonMaxStack = 9999 (Item.cs:82, :41207)"),
+        ("use_time", 10, "Item.cs:1403 useTime = 10 (case 2)"),
+        ("use_animation", 15, "Item.cs:1402 useAnimation = 15 (case 2)"),
+        ("use_style", 1, "Item.cs:1400 useStyle = 1 (case 2)"),
+        ("auto_reuse", True, "Item.cs:1404 autoReuse = true (case 2)"),
+        ("value", 0, "ResetStats stock (Item.cs:41220)"),
         ("material", True, "IsAMaterial via recipes (Recipe.cs:15224)"),
     ]),
-    # Torch — case 8, Item.cs:1488-1500 (flame/noWet, holdStyle 1, tile 4).
+    # Torch — case 8, Item.cs:1469-1481 (flame/noWet, holdStyle 1, tile 4).
     (8, [
-        ("tile", ("Some", 4), "Item.cs:1498 createTile = 4"),
-        ("hold_style", 1, "Item.cs:1495 holdStyle = 1"),
-        ("use_time", 10, "Item.cs:1494 useTime = 10"),
-        ("use_animation", 15, "Item.cs:1493 useAnimation = 15"),
+        ("tile", ("Some", 4), "Item.cs:1479 createTile = 4 (case 8, :1469-1481)"),
+        ("hold_style", 1, "Item.cs:1476 holdStyle = 1"),
+        ("use_time", 10, "Item.cs:1475 useTime = 10"),
+        ("use_animation", 15, "Item.cs:1474 useAnimation = 15"),
     ]),
-    # Cobalt drill — case 385, Item.cs:5869-5881 (SD1 range: id <= 1000
-    # routes to SetDefaults1): useTime 13 (:5872), useAnimation 25 (:5871),
-    # pick 110 (:5878), rare 4 (:5881); the drill epilogue x0.6 min 1
-    # (Item.cs:48884-48895) turns 13->7, 25->15.
+    # Cobalt drill — case 385, Item.cs:5108-5124 (SD1 range: id <= 1000
+    # routes to SetDefaults1): useTime 13 (:5111), useAnimation 25 (:5110),
+    # pick 110 (:5115), rare 4 (:5118); the drill epilogue x0.6 min 1
+    # (Item.cs:41099-41102) turns 13->7, 25->15.
     (385, [
-        ("use_time", 7, "Item.cs:5872 useTime = 13 -> x0.6 = 7"),
-        ("use_animation", 15, "Item.cs:5871 useAnimation = 25 -> x0.6 = 15"),
-        ("pick", 110, "Item.cs:5878 pick = 110"),
-        ("rare", 4, "Item.cs:5881 rare = 4"),
+        ("use_time", 7, "Item.cs:5111 useTime = 13 -> x0.6 = 7 (case 385, :5108-5124)"),
+        ("use_animation", 15, "Item.cs:5110 useAnimation = 25 -> x0.6 = 15"),
+        ("pick", 110, "Item.cs:5115 pick = 110"),
+        ("rare", 4, "Item.cs:5118 rare = 4"),
     ]),
-    # Architect Gizmo Pack — case 3061, Item.cs:27677-27683 (SD4 range:
+    # Architect Gizmo Pack — case 3061, Item.cs:23328-23333 (SD4 range:
     # 3001-3989 routes to SetDefaults4): width 30, height 30, rare 5,
-    # value buyPrice(0,20) = 200000; backSlot 8 (:27683) is a named skip.
+    # value buyPrice(0,20) = 200000; backSlot 8 (:23332) is a named skip.
     (3061, [
-        ("rare", 5, "Item.cs:27681 rare = 5"),
-        ("value", 200000, "Item.cs:27682 buyPrice(0,20) = 20 gold"),
+        ("rare", 5, "Item.cs:23330 rare = 5 (case 3061, :23328-23333)"),
+        ("value", 200000, "Item.cs:23331 buyPrice(0,20) = 20 gold"),
         ("width", 30, "legacy 1.4.5.8 width = 30 (not in 1.4.6.2 Item.cs; see ItemDef::width)"),
         ("height", 30, "legacy 1.4.5.8 height = 30"),
-        ("accessory", True, "Item.cs:27680 accessory = true"),
+        ("accessory", True, "Item.cs:23329 accessory = true"),
     ]),
     (25, [
-        ("tile", ("Some", 10), "Item.cs:1677-1687 createTile = 10"),
-        ("use_time", 10, "Item.cs:1683 useTime = 10"),
-        ("use_animation", 15, "Item.cs:1684 useAnimation = 15"),
-        ("use_style", 1, "Item.cs:1681 useStyle = 1"),
-        ("auto_reuse", False, "Item.cs:1677-1687 — no autoReuse in the case"),
-        ("value", 200, "Item.cs:1684 value = 200"),
+        ("tile", ("Some", 10), "Item.cs:1636 createTile = 10 (case 25, :1630-1638)"),
+        ("use_time", 10, "Item.cs:1634 useTime = 10"),
+        ("use_animation", 15, "Item.cs:1633 useAnimation = 15"),
+        ("use_style", 1, "Item.cs:1631 useStyle = 1"),
+        ("auto_reuse", False, "case 25 :1630-1638 — no autoReuse in the case"),
+        ("value", 200, "Item.cs:1637 value = 200"),
     ]),
     (42, [
-        ("damage", 10, "Item.cs:1873 damage = 10 (case 42, :1869-1890)"),
-        ("projectile", ("Some", 3), "Item.cs:1872 shoot = 3"),
-        ("shoot_speed", 9.0, "Item.cs:1871 shootSpeed = 9f (case 42)"),
-        ("use_time", 15, "Item.cs:1879 useTime = 15"),
-        ("use_ammo", 0, "ResetStats stock (Item.cs:48996) — thrown, no ammo"),
-        ("class", "DamageClass::Ranged", "Item.cs:1883 ranged = true"),
+        ("damage", 10, "Item.cs:1794 damage = 10 (case 42, :1790-1803)"),
+        ("projectile", ("Some", 3), "Item.cs:1793 shoot = 3"),
+        ("shoot_speed", 9.0, "Item.cs:1792 shootSpeed = 9f (case 42)"),
+        ("use_time", 15, "Item.cs:1798 useTime = 15"),
+        ("use_ammo", 0, "ResetStats stock (Item.cs:41186) — thrown, no ammo"),
+        ("class", "DamageClass::Ranged", "Item.cs:1802 ranged = true"),
     ]),
     (99, [
-        ("damage", 8, "Item.cs:2553 damage = 8 (case 99, Iron Bow)"),
-        ("shoot_speed", 6.6, "Item.cs:2554 shootSpeed = 6.6f"),
-        ("use_ammo", 40, "Item.cs:2549 useAmmo = AmmoID.Arrow (40)"),
-        ("use_time", 28, "Item.cs:2547 useTime = 28"),
-        ("use_animation", 28, "Item.cs:2546 useAnimation = 28"),
-        ("auto_reuse", False, "Item.cs:1788-1796 — no autoReuse"),
+        ("damage", 8, "Item.cs:2358 damage = 8 (case 99, :2351-2363)"),
+        ("shoot_speed", 6.6, "Item.cs:2359 shootSpeed = 6.6f"),
+        ("use_ammo", 40, "Item.cs:2356 useAmmo = AmmoID.Arrow (40)"),
+        ("use_time", 28, "Item.cs:2354 useTime = 28"),
+        ("use_animation", 28, "Item.cs:2353 useAnimation = 28"),
+        ("auto_reuse", False, "case 99 :2351-2363 — no autoReuse"),
     ]),
-    # 112 is the Flower of Fire (Item.cs:2710-2723); Muramasa is 155 — the
+    # 112 is the Flower of Fire (Item.cs:2481-2503); Muramasa is 155 — the
     # original pins here carried Muramasa data and were replaced (M3-ITEM-1).
     (112, [
-        ("damage", 48, "Item.cs:2711 damage = 48"),
-        ("mana", 9, "Item.cs:2710 mana = 9"),
-        ("use_animation", 16, "Item.cs:2720 useAnimation = 16"),
-        ("use_time", 16, "Item.cs:2721 useTime = 16"),
-        ("rare", 3, "Item.cs:2718 rare = 3"),
-        ("value", 125000, "Item.cs:2714 hellPrice = sellPrice(0,2,50) = 125000"),
-        ("knock_back", 5.5, "Item.cs:2719 knockBack = 5.5f"),
+        ("damage", 48, "Item.cs:2483 damage = 48 (case 112, :2481-2503)"),
+        ("mana", 9, "Item.cs:2482 mana = 9"),
+        ("use_animation", 16, "Item.cs:2488 useAnimation = 16"),
+        ("use_time", 16, "Item.cs:2489 useTime = 16"),
+        ("rare", 3, "Item.cs:2490 rare = 3"),
+        ("value", 125000, "Item.cs:2493 hellPrice = sellPrice(0,2,50) = 125000"),
+        ("knock_back", 5.5, "Item.cs:2492 knockBack = 5.5f"),
         ("width", 26, "width = 26 - the targeted 1.4.5.8 SetDefaults body; the 1.4.6.2 case 112 (:2481-2503) sets no width/height at all (a09-I01-4)"),
         ("height", 28, "height = 28 - same 1.4.5.8 source as width"),
-        ("class", "DamageClass::Magic", "Item.cs:2722 magic = true"),
-        ("projectile", ("Some", 15), "Item.cs:2713 shoot = 15"),
+        ("class", "DamageClass::Magic", "Item.cs:2494 magic = true"),
+        ("projectile", ("Some", 15), "Item.cs:2486 shoot = 15"),
     ]),
     # 1881 is the Red & Green Garland (the plan's "potion ~1881" guess was
-    # wrong); the potion pin moved to id 28 (Item.cs:1711-1722).
+    # wrong); the potion pin moved to id 28 (Item.cs:1660-1670).
     (1881, [
-        ("value", 500, "Item.cs case 1881: value = 500 (garland)"),
-        ("use_time", 10, "Item.cs case 1881: useTime = 10"),
-        ("use_animation", 15, "Item.cs case 1881: useAnimation = 15"),
-        ("auto_reuse", True, "Item.cs case 1881: autoReuse = true"),
+        ("value", 500, "Item.cs case 1881 (:17297-17330): value = buyPrice(0,0,5) = 500 (garland)"),
+        ("use_time", 10, "Item.cs:17325 useTime = 10"),
+        ("use_animation", 15, "Item.cs:17324 useAnimation = 15"),
+        ("auto_reuse", True, "Item.cs:17326 autoReuse = true"),
     ]),
-    # Lesser Healing Potion — Item.cs:1711-1722
+    # Lesser Healing Potion — Item.cs:1660-1670
     (28, [
-        ("heal_life", 50, "Item.cs:1712 healLife = 50"),
-        ("potion", True, "Item.cs:1720 potion = true"),
-        ("consumable", True, "Item.cs:1717 consumable = true"),
-        ("use_style", 9, "Item.cs:1713 useStyle = 9"),
-        ("use_time", 17, "Item.cs:1716 useTime = 17"),
-        ("use_animation", 17, "Item.cs:1715 useAnimation = 17"),
-        ("value", 300, "Item.cs:1721 value = 300"),
+        ("heal_life", 50, "Item.cs:1662 healLife = 50 (case 28, :1660-1670)"),
+        ("potion", True, "Item.cs:1668 potion = true"),
+        ("consumable", True, "Item.cs:1667 consumable = true"),
+        ("use_style", 9, "Item.cs:1663 useStyle = 9"),
+        ("use_time", 17, "Item.cs:1666 useTime = 17"),
+        ("use_animation", 17, "Item.cs:1665 useAnimation = 17"),
+        ("value", 300, "Item.cs:1669 value = 300"),
         ("width", 14, "legacy 1.4.5.8 width = 14 (not in 1.4.6.2 Item.cs; see ItemDef::width)"),
         ("height", 24, "legacy 1.4.5.8 height = 24"),
     ]),
-    # 4254 is a golf BALL, not a hook — DefaultToGolfBall (Item.cs:35444-35460)
-    # sets its own timings; the projHook zeroing (Item.cs:48893-48898) applies
+    # 4254 is a golf BALL, not a hook — DefaultToGolfBall (Item.cs:30026-30040)
+    # sets its own timings; the projHook zeroing (Item.cs:41177-41182) applies
     # only to hook projectiles (`Main.projHook`, i.e. `aiStyle == 7`: 73/74,
     # 230-235, 486-489, 646-649, ... — projectile 751 is not one).
     (4254, [
-        ("projectile", ("Some", 751), "Item.cs case 4254: DefaultToGolfBall(751)"),
-        ("use_style", 1, "DefaultToGolfBall — Item.cs:35448-35460"),
-        ("use_time", 15, "DefaultToGolfBall — Item.cs:35458"),
-        ("use_animation", 15, "DefaultToGolfBall — Item.cs:35457"),
+        ("projectile", ("Some", 751), "Item.cs case 4254 (:30938-30940): DefaultToGolfBall(751)"),
+        ("use_style", 1, "DefaultToGolfBall — Item.cs:30026-30040"),
+        ("use_time", 15, "DefaultToGolfBall — Item.cs:30033"),
+        ("use_animation", 15, "DefaultToGolfBall — Item.cs:30032"),
     ]),
 ]
 

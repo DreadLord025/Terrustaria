@@ -2703,19 +2703,21 @@ fn portrait_data(
             (sheet_i, h, 18.0, h, white)
         }
         // The support family: the bombers'/skeletons' 18x40 and the
-        // javelin throwers' 26x52 strips.
+        // javelin throwers' 26x52 strips — `NPC.SetFrameSize`
+        // (`NPC.cs:67530`): the bombers (555-557) divide by 17 and the
+        // skeletons (566/567) by 9 (`Main.cs:2104-2105`).
         (
             NpcKind::DD2GoblinBomberT1
             | NpcKind::DD2GoblinBomberT2
-            | NpcKind::DD2GoblinBomberT3
-            | NpcKind::DD2SkeletonT1
-            | NpcKind::DD2SkeletonT3,
+            | NpcKind::DD2GoblinBomberT3,
             _,
         ) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 14) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::DD2JavelinT1 | NpcKind::DD2JavelinT2 | NpcKind::DD2JavelinT3, _) => {
             let h = entry_sheet(lookups, entry)
@@ -2739,19 +2741,17 @@ fn portrait_data(
                 .unwrap_or(90.0);
             (sheet_i, h, 190.0, h, white)
         }
-        // The WitherBeast: the 14-frame NPC_568 strip over the 18x40 frames.
+        // The WitherBeast: the 17-frame NPC_568 strip over the 18x40 frames
+        // (`Main.npcFrameCount[568]` = 17, `Main.cs:2105`).
         (NpcKind::DD2WitherBeast, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 14) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
         }
-        // The tavernkeeper: the 16-frame NPC_550 strip over the 18x40.
+        // The tavernkeeper: the 25-frame NPC_550 strip over the 18x40
+        // (`Main.npcFrameCount[550]` = 25, `Main.cs:2104`).
         (NpcKind::DD2Bartender, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 16) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
         }
         // The crystal: the NPC_548 strip over the 40x40 frames.
         (NpcKind::DD2EterniaCrystal, _) => {
@@ -2761,7 +2761,7 @@ fn portrait_data(
             (sheet_i, h, 40.0, h, white)
         }
         // fix15 H34 — the Lunatic Cultist's own NPC_439 strip: sixteen
-        // 46x64 rows (`Main.npcFrameCount[439]` = 16, `Main.cs:67127`),
+        // 46x64 rows (`Main.npcFrameCount[439]` = 16, `Main.cs:2092`),
         // frame 0 at the `NPCID.Sets.NPCBestiaryDrawOffset[439]` row
         // (`NPCID.cs:4161-4167`: Velocity 1, scale 1, no frame override).
         (NpcKind::AncientCultist, _) => {
@@ -2786,13 +2786,12 @@ fn portrait_data(
                 .unwrap_or(364.0);
             (sheet_i, h, 174.0, h, white)
         }
-        // The Old One's Army's lane gate (M4-EVENT-18): the single 78x130
-        // NPC_549 frame — the body's own size (`NPC.cs`'s case 549).
+        // The Old One's Army's lane gate (M4-EVENT-18): the 78x130 NPC_549
+        // frame — `NPC.SetFrameSize` (`NPC.cs:67530`) divides the sheet by
+        // `Main.npcFrameCount[549]` = 8 (`Main.cs:2103`).
         (NpcKind::DD2LanePortal, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32)
-                .unwrap_or(130.0);
-            (sheet_i, h, 78.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (78.0, 130.0));
+            (sheet_i, h, w, h, white)
         }
         // The Old One's Army's tier-2/3 families (M4-EVENT-19):
         // their own sheets and `Main.npcFrameCount` rows.
@@ -3016,35 +3015,28 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (44.0, 34.0));
             (sheet_i, h, w, h, white)
         }
+        // The Moon Lord family: `NPC.SetFrameSize` (`NPC.cs:67530`) — the
+        // rows `Main.npcFrameCount` 396/397/398/400/401 = 1/4/5/4/1
+        // (`Main.cs:2088-2089`).
         (NpcKind::MoonLordHead, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(56.0);
-            (sheet_i, h, 38.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (38.0, 56.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MoonLordHand, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(66.0);
-            (sheet_i, h, 46.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 66.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MoonLordCore, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(66.0);
-            (sheet_i, h, 46.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 66.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MoonLordFreeEye, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(60.0);
-            (sheet_i, h, 60.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (60.0, 60.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MoonLordLeechBlob, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(30.0);
-            (sheet_i, h, 30.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (30.0, 30.0));
+            (sheet_i, h, w, h, white)
         }
         // `NPC.SetFrameSize` (`NPC.cs:67530`, c2401): the pirates' frames are
         // the sheet's own width x `height / npcFrameCount` (212/213 16 rows
@@ -3216,7 +3208,7 @@ fn portrait_data(
         // The small-kinds wiring wave (S1-D-3-wire-smallkinds): the four
         // wired kinds' portraits — the sheet's own row height over
         // `Main.npcFrameCount[type]` (72/250 four frames, 288 three, 384
-        // one; `Main.cs:67082`), the frame width the sheet's own.
+        // one; `Main.cs:2047-2119`), the frame width the sheet's own.
         (NpcKind::BlazingWheel, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| (s.height / 4) as f32)
@@ -3236,7 +3228,7 @@ fn portrait_data(
             (sheet_i, h, 26.0, h, white)
         }
         // W4-c3: the WaterBoltMimic's portrait - the sheet's own row
-        // height over `Main.npcFrameCount[694]` = 30 (`Main.cs:67153`),
+        // height over `Main.npcFrameCount[694]` = 30 (`Main.cs:2118`),
         // the frame width the sheet's own (the small-kinds arm's shape).
         // The 34/289 portrait arms dropped per E8 (d34/d38's arms own).
         (NpcKind::WaterBoltMimic, _) => {
@@ -3247,7 +3239,7 @@ fn portrait_data(
         }
         // W4-e26 — the luck critter portraits (E8 keep-one): the sheet's
         // own row height over `Main.npcFrameCount[type]` (361 thirteen,
-        // 604/605 eight — `Main.cs:67082`), the frame width the sheet's
+        // 604/605 eight — `Main.cs:2047-2119`), the frame width the sheet's
         // own — the small-kinds rows' shape. The Duck dropped to c10.
         (NpcKind::Frog, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3266,7 +3258,7 @@ fn portrait_data(
         }
         // W4-c4: the style-44 swimmers' portraits — the sheet's own row
         // height over `Main.npcFrameCount[type]` (224/587 four frames,
-        // 509/581 nine; `Main.cs:67082`), the frame width the sheet's own
+        // 509/581 nine; `Main.cs:2047-2119`), the frame width the sheet's own
         // (NPC_224/587 40×128, NPC_509 138×522, NPC_581 100×378 — the
         // small-kinds arms' shape).
         // E8 merge: FlyingFish's portrait is d37's arm below.
@@ -3290,7 +3282,7 @@ fn portrait_data(
         }
         // W4-c4: the style-16 swimmers' portraits — the sheet's own row
         // height over `Main.npcFrameCount[type]` (57/241/465/592/607 six
-        // frames, 157 six, 615 five, 688 six, 692 sixteen; `Main.cs:67082`),
+        // frames, 157 six, 615 five, 688 six, 692 sixteen; `Main.cs:2047-2119`),
         // the frame width the sheet's own (NPC_57/465/592/607 38×168,
         // NPC_241 36×180, NPC_157 84×168, NPC_615 66×210, NPC_688 46×252 —
         // the style-44 arms' shape). The Orca's sheet is atlas-deferred —
@@ -3321,16 +3313,14 @@ fn portrait_data(
         // NPC-module kinds (d43), not the portrait frames.
         // W4-d33 — the dragonfly family's portrait: the visible Red 599
         // card's sheet row height over `Main.npcFrameCount[599]` = 4
-        // (`Main.cs:67141`), the frame width the sheet's own — the
+        // (`Main.cs:2108`), the frame width the sheet's own — the
         // small-kinds rows' shape. The four Hide=true colours never
         // reach the grid through their own cards (the catalog folds
         // them onto 599); the arms keep the match exhaustive at the
         // shared 10x10 box (the wyvern-segment precedent).
         (NpcKind::RedDragonfly, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::BlackDragonfly, _)
         | (NpcKind::BlueDragonfly, _)
@@ -3339,23 +3329,19 @@ fn portrait_data(
         | (NpcKind::YellowDragonfly, _) => (sheet_i, 10.0, 10.0, 10.0, white),
         // The Gold 601's own visible card: the same 4-row strip shape.
         (NpcKind::GoldDragonfly, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-d33 wiring — the fairy critters' portraits: their OWN
         // visible cards' sheet row height over
-        // `Main.npcFrameCount[583..585]` = 4 (`Main.cs:67142`), the
+        // `Main.npcFrameCount[583..585]` = 4 (`Main.cs:2107`), the
         // frame width the sheet's own — the dragonfly rows' shape.
         // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
         (NpcKind::FairyCritterPink, _)
         | (NpcKind::FairyCritterGreen, _)
         | (NpcKind::FairyCritterBlue, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 20.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-d33 wiring — the windy balloon's card draws the
         // CustomTexturePath single-frame portrait
@@ -3404,7 +3390,7 @@ fn portrait_data(
         // The aiStyle-9 spit/flare family (W4-d23): the spits rest the
         // single-frame 16x16 sheet (`Main.npcFrameCount[112/666]` = 1);
         // the flare the 4-row strip over the 26x26 box
-        // (`Main.npcFrameCount[516]` = 4 — `Main.cs:67082`).
+        // (`Main.npcFrameCount[516]` = 4 - `Main.cs:2047-2119`).
         (NpcKind::VileSpit | NpcKind::VileSpitEoW, _) => (sheet_i, 16.0, 16.0, 16.0, white),
         (NpcKind::SolarFlare, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3415,7 +3401,7 @@ fn portrait_data(
         // The aiStyle-14 flyer family (W4-d23): the portraits rest the
         // sheet's own row height over `Main.npcFrameCount[type]`
         // (48 six, 62/156/634 five, 93/121/137/150/151/152/158/226/660
-        // four, 159 fifteen — `Main.cs:67082`), the frame width the
+        // four, 159 fifteen - `Main.cs:2047-2119`), the frame width the
         // sheet's own.
         (NpcKind::Harpy, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3518,7 +3504,7 @@ fn portrait_data(
         }
         // W4-d41 — the cavern crawdads'/shellies' portraits: the sheet's
         // own row height over `Main.npcFrameCount[type]` (494/495 eight
-        // frames, 496/497 twelve; `Main.cs:67082`), the frame width the
+        // frames, 496/497 twelve; `Main.cs:2047-2119`), the frame width the
         // sheet's own — the small-kinds wave's shape. The 2-variants
         // fold onto the 1-variants' entries (`entry_for_npc`), so the
         // catalog only ever shows the 1-variant rows; the arms exist
@@ -4328,10 +4314,10 @@ fn build_info_rows(
             // `UIBestiaryInfoItemLine`'s ctor pins `Height 32` in both arms
             // (`:29`); the locked icon and the text row share it (K6-3).
             let h = 32.0;
-            // `SetBestiaryNotesOnItemCache` (`:137-156`): the port's
-            // `DropRateInfo` carries no condition objects (the documented
-            // `loot.rs:292-294` gap), so the cache joins an empty list —
-            // the writer seam is live for the conditions port.
+            // `SetBestiaryNotesOnItemCache` (`:140-159`): the rows now carry
+            // their condition tags (`DropRateInfo.conditions`), but the
+            // `GetConditionDescription`/`CanShowItemDropInUI` UI consumer is
+            // still the empty template — the writer seam is live for it.
             let notes = bestiary_notes(&[]);
             g.push((
                 InfoRow::Drop {

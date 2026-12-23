@@ -2102,9 +2102,10 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
 /// the get-good seed), and the `Next(30,130)` / `Next(10)` / `Next(0,200)`
 /// column skips. `HellFort` itself places **no chest** and draws no extra
 /// `Next(3)` — the chest stock is not a hell-fort feature (removed).
-/// The `AddHellHouses` torch loop (`:32482-32529`) and the hell-furniture
-/// loops (`:32530-32788`) are not ported (a02-S3-3, `DEFERRED` — ~300 lines
-/// of `PlaceTile` furniture with its own retry ladders).
+/// The `AddHellHouses` tail (`:32482-32992`) runs right after the scan on
+/// the same stream: the torch scatter, the hell-furniture pass, the
+/// hell-painting pass and the banner/chandelier/lantern pass
+/// ([`add_hell_houses_tail`]).
 pub(crate) fn pass_hell_forts(
     world: &mut World,
     _hell_top: i32,
@@ -2165,7 +2166,548 @@ pub(crate) fn pass_hell_forts(
             x += rng.range(0, 200);
         }
     }
+    add_hell_houses_tail(world, rng);
     placed
+}
+
+/// `WorldGen.nearPicture` (`WorldGen.cs:35063-35076`): any active cell in
+/// the `(x-4..=x+3, y-3..=y+2)` box (bounds-guarded; the C# reads its
+/// null tiles raw).
+fn hell_near_picture(world: &World, x: i32, y: i32) -> bool {
+    for i in (x - 4)..=(x + 3) {
+        for j in (y - 3)..=(y + 2) {
+            if world.tile(i, j).is_some_and(|t| t.active()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `WorldGen.nearPicture2` (`WorldGen.cs:35078-35107`): a 240/241/242
+/// painting in the ±(8,5) box, or the ±(15,10) box on the dungeon walls
+/// 7/8/9.
+fn hell_near_picture2(world: &World, x: i32, y: i32) -> bool {
+    let wall = world.tile(x, y).map(|t| t.wall).unwrap_or(0);
+    let (dx, dy) = if wall != 7 && wall != 8 && wall != 9 {
+        (8, 5)
+    } else {
+        (15, 10)
+    };
+    for i in (x - dx)..=(x + dx) {
+        for j in (y - dy)..=(y + dy) {
+            if world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && matches!(t.kind, 240 | 241 | 242))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `WorldGen.RandHellPicture` (`WorldGen.cs:35583-35657`): the hell painting
+/// table (240 style 27/29/30/31/32, 242 style 14, 245 style 1/2/4, 246
+/// style 0/16/17) with the C# draw order.
+fn hell_rand_picture(rng: &mut super::Rng) -> (u16, i32) {
+    let mut num = rng.range(0, 4);
+    if num == 1 {
+        num = rng.range(0, 4);
+    }
+    match num {
+        0 => {
+            let style = match rng.range(0, 5) {
+                0 => 27,
+                1 => 29,
+                2 => 30,
+                3 => 31,
+                _ => 32,
+            };
+            (240, style)
+        }
+        1 => (242, 14),
+        2 => {
+            let style = match rng.range(0,3) {
+                0 => 1,
+                1 => 2,
+                _ => 4,
+            };
+            (245, style)
+        }
+        _ => {
+            let style = match rng.range(0, 3) {
+                0 => 0,
+                1 => 16,
+                _ => 17,
+            };
+            (246, style)
+        }
+    }
+}
+
+/// `AddHellHouses`'s tail after the fort scan (`WorldGen.cs:32482-32992`):
+/// the torch scatter (`200 * maxTilesX/4200` outer, 1000-attempt cap,
+/// `PlaceTile(4, forced: true, style 7)`), the hell-furniture pass
+/// (`4200000 / maxTilesX` sites, 100000-attempt cap, the `Next(13)` style
+/// table + the `Place4x2` beds/bathtubs), the hell-painting pass
+/// (`420000 / maxTilesX`, `RandHellPicture` + `nearPicture`/`nearPicture2`)
+/// and the banner/chandelier/lantern pass (`420000 / maxTilesX`, the
+/// three distinct `Next(16,22)` styles and the 91/34/42 roll). Every
+/// `genRand` draw follows the C# order.
+fn add_hell_houses_tail(world: &mut World, rng: &mut super::Rng) {
+    let num = (world.width as f64 * 0.25) as i32;
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let width = world.width;
+    let height = world.height;
+    // --- the torch scatter (`:32482-32529`) --------------------------------
+    let num4 = (width / 4200) as f32;
+    let mut j_torch = 0i32;
+    while (j_torch as f32) < 200f32 * num4 {
+        j_torch += 1;
+        let mut num5 = 0i32;
+        let mut flag = false;
+        while !flag {
+            num5 += 1;
+            let num6 = rng.range((width as f64 * 0.2) as i32, (width as f64 * 0.8) as i32);
+            let num7 = rng.range(height - 300, height - 20);
+            let hit = world
+                .tile(num6, num7)
+                .is_some_and(|t| t.active() && (t.kind == 75 || t.kind == 76));
+            if hit {
+                let mut num8 = 0i32;
+                if world.tile(num6 - 1, num7).is_some_and(|t| t.wall > 0) {
+                    num8 = -1;
+                } else if world.tile(num6 + 1, num7).is_some_and(|t| t.wall > 0) {
+                    num8 = 1;
+                }
+                let px = num6 + num8;
+                if !world.tile(px, num7).is_some_and(|t| t.active())
+                    && !world.tile(px, num7 + 1).is_some_and(|t| t.active())
+                {
+                    let mut flag2 = false;
+                    'torch_scan: for k in (num6 - 8)..(num6 + 8) {
+                        for l in (num7 - 8)..(num7 + 8) {
+                            if world
+                                .tile(k, l)
+                                .is_some_and(|t| t.active() && t.kind == 4)
+                            {
+                                flag2 = true;
+                                break 'torch_scan;
+                            }
+                        }
+                    }
+                    if !flag2 {
+                        trap_place_tile(world, px, num7, 4, 7, true, rng);
+                        flag = true;
+                    }
+                }
+            }
+            if num5 > 1000 {
+                flag = true;
+            }
+        }
+    }
+    // --- the hell-furniture pass (`:32530-32788`) --------------------------
+    let num9 = 4200000.0 / width as f64;
+    let mut m = 0i32;
+    while (m as f64) < num9 {
+        m += 1;
+        let mut num10 = 0i32;
+        let mut num11 = rng.range(num, width - num);
+        let mut n = rng.range(height - 250, height - 20);
+        loop {
+            let on_wall = world
+                .tile(num11, n)
+                .is_some_and(|t| (t.wall == 13 || t.wall == 14) && !t.active());
+            if on_wall {
+                break;
+            }
+            num11 = rng.range(num, width - num);
+            n = rng.range(height - 250, height - 20);
+            if drunk || remix {
+                num11 = if rng.range(0, 2) != 0 {
+                    rng.range(width - num, width - 50)
+                } else {
+                    rng.range(50, num)
+                };
+            }
+            num10 += 1;
+            if num10 > 100000 {
+                break;
+            }
+        }
+        if num10 > 100000 {
+            continue;
+        }
+        while !trap_solid(world, num11, n, true) && n < height - 20 {
+            n += 1;
+        }
+        n -= 1;
+        let mut num12 = num11;
+        let mut num13 = num11;
+        while !world.tile(num12, n).is_some_and(|t| t.active())
+            && trap_solid(world, num12, n + 1, true)
+        {
+            num12 -= 1;
+        }
+        num12 += 1;
+        while !world.tile(num13, n).is_some_and(|t| t.active())
+            && trap_solid(world, num13, n + 1, true)
+        {
+            num13 += 1;
+        }
+        num13 -= 1;
+        let num14 = num13 - num12;
+        let num15 = (num13 + num12) / 2;
+        let anchor_ok = world
+            .tile(num15, n)
+            .is_some_and(|t| !t.active() && (t.wall == 13 || t.wall == 14));
+        if !anchor_ok || !trap_solid(world, num15, n + 1, true) {
+            continue;
+        }
+        let mut num16 = rng.range(0, 13);
+        let (num17, num18) = match num16 {
+            0 | 6 | 7 | 8 => (5, 4),
+            1 => (4, 3),
+            2 | 9 => (3, 5),
+            3 => (4, 6),
+            4 | 12 => (3, 3),
+            5 | 10 => (5, 3),
+            _ => (2, 4),
+        };
+        let room_free = ((num15 - num17)..=(num15 + num17)).all(|xx| {
+            ((n - num18)..=n)
+                .all(|yy| !world.tile(xx, yy).is_some_and(|t| t.active()))
+        });
+        if !room_free {
+            num16 = -1;
+        }
+        if (num14 as f64) < (num17 as f64) * 1.75 {
+            num16 = -1;
+        }
+        match num16 {
+            0 => {
+                // `:32674-32699`
+                trap_place_tile(world, num15, n, 14, 13, false, rng);
+                let num22 = rng.range(0, 6);
+                if num22 < 3 {
+                    trap_place_tile(world, num15 + num22, n - 2, 33, 25, false, rng);
+                }
+                if world.tile(num15, n).is_some_and(|t| t.active()) {
+                    if !world.tile(num15 - 2, n).is_some_and(|t| t.active()) {
+                        trap_place_tile(world, num15 - 2, n, 15, 16, false, rng);
+                        if world.tile(num15 - 2, n).is_some_and(|t| t.active()) {
+                            for yy in [n - 1, n] {
+                                if let Some(t) = world.tile_mut(num15 - 2, yy) {
+                                    t.frame_x += 18;
+                                }
+                            }
+                        }
+                    }
+                    if !world.tile(num15 + 2, n).is_some_and(|t| t.active()) {
+                        trap_place_tile(world, num15 + 2, n, 15, 16, false, rng);
+                    }
+                }
+            }
+            1 => {
+                // `:32701-32730`
+                trap_place_tile(world, num15, n, 18, 14, false, rng);
+                let num21 = rng.range(0, 4);
+                if num21 < 2 {
+                    trap_place_tile(world, num15 + num21, n - 1, 33, 25, false, rng);
+                }
+                if world.tile(num15, n).is_some_and(|t| t.active()) {
+                    if rng.range(0, 2) == 0 {
+                        if !world.tile(num15 - 1, n).is_some_and(|t| t.active()) {
+                            trap_place_tile(world, num15 - 1, n, 15, 16, false, rng);
+                            if world.tile(num15 - 1, n).is_some_and(|t| t.active()) {
+                                for yy in [n - 1, n] {
+                                    if let Some(t) = world.tile_mut(num15 - 1, yy) {
+                                        t.frame_x += 18;
+                                    }
+                                }
+                            }
+                        }
+                    } else if !world.tile(num15 + 2, n).is_some_and(|t| t.active()) {
+                        trap_place_tile(world, num15 + 2, n, 15, 16, false, rng);
+                    }
+                }
+            }
+            2 => {
+                // `:32731-32733`
+                trap_place_tile(world, num15, n, 105, 49, false, rng);
+            }
+            3 => {
+                // `:32734-32735`
+                trap_place_tile(world, num15, n, 101, 4, false, rng);
+            }
+            4 => {
+                // `:32737-32748`
+                let flip = rng.range(0, 2) == 0;
+                trap_place_tile(world, num15, n, 15, 16, false, rng);
+                if flip {
+                    for yy in [n - 1, n] {
+                        if let Some(t) = world.tile_mut(num15, yy) {
+                            t.frame_x += 18;
+                        }
+                    }
+                }
+            }
+            5 => {
+                // `:32749-32758`
+                let dir = if rng.range(0, 2) == 0 { 1 } else { -1 };
+                super::place_helpers::place_4x2(world, num15, n, 79, dir, 8);
+            }
+            6 => {
+                // `:32759-32761`
+                trap_place_tile(world, num15, n, 87, 15, false, rng);
+            }
+            7 => {
+                // `:32762-32764`
+                trap_place_tile(world, num15, n, 88, 9, false, rng);
+            }
+            8 => {
+                // `:32765-32767`
+                trap_place_tile(world, num15, n, 89, 10, false, rng);
+            }
+            9 => {
+                // `:32768-32770`
+                trap_place_tile(world, num15, n, 104, 17, false, rng);
+            }
+            10 => {
+                // `:32771-32780`
+                let dir = if rng.range(0, 2) == 0 { 1 } else { -1 };
+                super::place_helpers::place_4x2(world, num15, n, 90, dir, 25);
+            }
+            11 => {
+                // `:32781-32783`
+                trap_place_tile(world, num15, n, 93, 23, false, rng);
+            }
+            12 => {
+                // `:32784-32786`
+                trap_place_tile(world, num15, n, 100, 25, false, rng);
+            }
+            _ => {}
+        }
+    }
+    // --- the hell-painting pass (`:32789-32888`) ---------------------------
+    let num9 = 420000.0 / width as f64;
+    let mut num23 = 0i32;
+    while (num23 as f64) < num9 {
+        num23 += 1;
+        let mut num24 = 0i32;
+        let mut num25 = rng.range(num, width - num);
+        let mut num26 = rng.range(height - 250, height - 20);
+        loop {
+            let ok = world
+                .tile(num25, num26)
+                .is_some_and(|t| (t.wall == 13 || t.wall == 14) && !t.active());
+            if ok {
+                break;
+            }
+            num25 = rng.range(num, width - num);
+            num26 = rng.range(height - 250, height - 20);
+            if drunk || remix {
+                num25 = if rng.range(0, 2) != 0 {
+                    rng.range(width - num, width - 50)
+                } else {
+                    rng.range(50, num)
+                };
+            }
+            num24 += 1;
+            if num24 > 100000 {
+                break;
+            }
+        }
+        if num24 > 100000 {
+            continue;
+        }
+        let mut num27;
+        let mut num28;
+        let mut num29;
+        let mut num30;
+        for _ in 0..2 {
+            num27 = num25;
+            num28 = num25;
+            while !world.tile(num27, num26).is_some_and(|t| t.active())
+                && world
+                    .tile(num27, num26)
+                    .is_some_and(|t| t.wall == 13 || t.wall == 14)
+                && num27 > 10
+            {
+                num27 -= 1;
+            }
+            num27 += 1;
+            while !world.tile(num28, num26).is_some_and(|t| t.active())
+                && world
+                    .tile(num28, num26)
+                    .is_some_and(|t| t.wall == 13 || t.wall == 14)
+                && num28 < width - 10
+            {
+                num28 += 1;
+            }
+            num28 -= 1;
+            num25 = (num27 + num28) / 2;
+            num29 = num26;
+            num30 = num26;
+            while num29 > 0
+                && !world.tile(num25, num29).is_some_and(|t| t.active())
+                && world
+                    .tile(num25, num29)
+                    .is_some_and(|t| t.wall == 13 || t.wall == 14)
+            {
+                num29 -= 1;
+            }
+            num29 += 1;
+            while num30 < height - 1
+                && !world.tile(num25, num30).is_some_and(|t| t.active())
+                && world
+                    .tile(num25, num30)
+                    .is_some_and(|t| t.wall == 13 || t.wall == 14)
+            {
+                num30 += 1;
+            }
+            num30 -= 1;
+            num26 = (num29 + num30) / 2;
+        }
+        num27 = num25;
+        num28 = num25;
+        while !world.tile(num27, num26).is_some_and(|t| t.active())
+            && !world.tile(num27, num26 - 1).is_some_and(|t| t.active())
+            && !world.tile(num27, num26 + 1).is_some_and(|t| t.active())
+            && num27 > 10
+        {
+            num27 -= 1;
+        }
+        num27 += 1;
+        while !world.tile(num28, num26).is_some_and(|t| t.active())
+            && !world.tile(num28, num26 - 1).is_some_and(|t| t.active())
+            && !world.tile(num28, num26 + 1).is_some_and(|t| t.active())
+            && num28 < width - 10
+        {
+            num28 += 1;
+        }
+        num28 -= 1;
+        num29 = num26;
+        num30 = num26;
+        while num29 > 0
+            && !world.tile(num25, num29).is_some_and(|t| t.active())
+            && !world.tile(num25 - 1, num29).is_some_and(|t| t.active())
+            && !world.tile(num25 + 1, num29).is_some_and(|t| t.active())
+        {
+            num29 -= 1;
+        }
+        num29 += 1;
+        while num30 < height - 1
+            && !world.tile(num25, num30).is_some_and(|t| t.active())
+            && !world.tile(num25 - 1, num30).is_some_and(|t| t.active())
+            && !world.tile(num25 + 1, num30).is_some_and(|t| t.active())
+        {
+            num30 += 1;
+        }
+        num30 -= 1;
+        num25 = (num27 + num28) / 2;
+        num26 = (num29 + num30) / 2;
+        let num33 = num28 - num27;
+        let num31 = num30 - num29;
+        if num33 <= 7 || num31 <= 5 {
+            continue;
+        }
+        if !hell_near_picture2(world, num25, num26) {
+            let (tile_type, style) = hell_rand_picture(rng);
+            if !hell_near_picture(world, num25, num26) {
+                trap_place_tile(world, num25, num26, tile_type, style, false, rng);
+            }
+        }
+    }
+    // --- the banner/chandelier/lantern pass (`:32889-32992`) ----------------
+    let mut array = [
+        rng.range(16, 22),
+        rng.range(16, 22),
+        rng.range(16, 22),
+    ];
+    while array[1] == array[0] {
+        array[1] = rng.range(16, 22);
+    }
+    while array[2] == array[0] || array[2] == array[1] {
+        array[2] = rng.range(16, 22);
+    }
+    let num9 = 420000.0 / width as f64;
+    let mut num35 = 0i32;
+    while (num35 as f64) < num9 {
+        num35 += 1;
+        let mut num36 = 0i32;
+        let mut num37;
+        let mut num38;
+        loop {
+            num37 = rng.range(num, width - num);
+            num38 = rng.range(height - 250, height - 20);
+            if drunk || remix {
+                num37 = if rng.range(0, 2) != 0 {
+                    rng.range(width - num, width - 50)
+                } else {
+                    rng.range(50, num)
+                };
+            }
+            num36 += 1;
+            let ok = world
+                .tile(num37, num38)
+                .is_some_and(|t| (t.wall == 13 || t.wall == 14) && !t.active());
+            if !(num36 <= 100000 && !ok) {
+                break;
+            }
+        }
+        if num36 > 100000 {
+            continue;
+        }
+        while !trap_solid(world, num37, num38, true) && num38 > 10 {
+            num38 -= 1;
+        }
+        num38 += 1;
+        if !world
+            .tile(num37, num38)
+            .is_some_and(|t| t.wall == 13 || t.wall == 14)
+        {
+            continue;
+        }
+        let mut num39 = rng.range(0, 3);
+        let (num40, num41) = match num39 {
+            1 => (3, 3),
+            2 => (1, 2),
+            _ => (1, 3),
+        };
+        // `:32957`: the C# re-reads the ANCHOR tile on every iteration
+        // (`Tile tile = Main.tile[num37, num38]`), regardless of num42/num43.
+        let anchor = world.tile(num37, num38).copied();
+        let anchor_active = anchor.is_some_and(|t| t.active());
+        let anchor_kind = anchor.map(|t| t.kind).unwrap_or(0);
+        for num42 in (num37 - 1)..=(num37 + num40) {
+            for _num43 in num38..=(num38 + num41) {
+                if num42 < num37 || num42 == num37 + num40 {
+                    if anchor_active && matches!(anchor_kind, 10 | 11 | 34 | 42 | 91) {
+                        num39 = -1;
+                    }
+                } else if anchor_active {
+                    num39 = -1;
+                }
+            }
+        }
+        match num39 {
+            0 => {
+                let style = array[rng.range(0, 3) as usize];
+                trap_place_tile(world, num37, num38, 91, style, false, rng);
+            }
+            1 => {
+                trap_place_tile(world, num37, num38, 34, 32, false, rng);
+            }
+            2 => {
+                trap_place_tile(world, num37, num38, 42, 32, false, rng);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The bottom platform-run span (`WorldGen.cs:33366`/`:33375`): C# runs
@@ -2901,6 +3443,8 @@ fn trap_solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && t.kind != 379
+        && !(t.kind == 190 && !world.tile_solid_190)
+        && !(t.kind == 192 && !world.tile_solid_192)
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
         && (!t.top_slope()
             || (td::SET_PLATFORMS.has(t.kind) && trap_platform_proper_top_frame(t.frame_x)))
@@ -3505,12 +4049,12 @@ fn place_trap(
     boulder_pets: &mut i32,
     shimmer: (i32, i32),
 ) -> bool {
-    // `:8924-8927`: actuallyNoTrapsForRealIMeanIt reports success without
+    // `:8874-8877`: actuallyNoTrapsForRealIMeanIt reports success without
     // placing (the pass's outer gate already skips it; kept for parity).
     if !trap_can_continue(world, x2, y2) {
         return false;
     }
-    // `:8933`: keep traps 100 tiles clear of the shimmer (`Vector2D.Distance`).
+    // `:8883`: keep traps 100 tiles clear of the shimmer (`Vector2D.Distance`).
     let (sx, sy) = shimmer;
     let (dx, dy) = ((x2 - sx) as f64, (y2 - sy) as f64);
     if (dx * dx + dy * dy).sqrt() < 100.0 {
@@ -3519,7 +4063,7 @@ fn place_trap(
     let mut num = y2;
     let mut lava_here = false;
     let mut near_underworld = false;
-    // `:8939-8942`: noTraps drops boulder solidity for the floor walk.
+    // `:8889-8892`: noTraps drops boulder solidity for the floor walk.
     let walk_solid = !seeds.no_traps;
     while !trap_solid_window(world, x2, num, walk_solid) {
         num += 1;
@@ -3533,7 +4077,7 @@ fn place_trap(
             near_underworld = true;
         }
     }
-    // `:8959-8962`: restore boulder solidity.
+    // `:8909-8912`: restore boulder solidity.
     num -= 1;
     if !seeds.no_traps && trap_is_tile_nearby(world, x2, num, 70, 20) {
         return false;
@@ -3548,7 +4092,7 @@ fn place_trap(
     {
         lava_here = true;
     }
-    // The variant roll (`:8980-9013`).
+    // The variant roll (`:8930-8963`).
     if seeds.remix {
         if kind == -1 && rng.range(0, 20) == 0 {
             kind = 2;
@@ -3578,7 +4122,7 @@ fn place_trap(
     if near_underworld && kind != 3 {
         return false;
     }
-    // The 3×3 box above the plate must be free (`:9026`) — the C# cell
+    // The 3×3 box above the plate must be free (`:8976`) — the C# cell
     // order: rows num, num-1, num-2; cols x2, x2-1, x2+1.
     for dy in [0, -1, -2] {
         for dx in [0, -1, 1] {
@@ -3596,7 +4140,7 @@ fn place_trap(
     if !trap_can_pressure_plate(world, x2, num) {
         return false;
     }
-    // `:9039-9051`: a boulder near snow/ice downgrades to a dart.
+    // `:8989-9001`: a boulder near snow/ice downgrades to a dart.
     if kind == 1 {
         for i in (x2 - 3)..=(x2 + 3) {
             for j in (num - 3)..=(num + 3) {
@@ -3612,7 +4156,7 @@ fn place_trap(
     if seeds.skyblock && kind == 2 {
         return false;
     }
-    // `:9056-9059`: noTraps drops boulder solidity for the placement.
+    // `:9006-9009`: noTraps drops boulder solidity for the placement.
     let place_solid = !seeds.no_traps;
     match kind {
         0 => place_trap_dart(world, x2, num, rng, seeds, place_solid),
@@ -3635,7 +4179,7 @@ fn place_trap_dart(
     boulder_solid: bool,
 ) -> bool {
     let num11 = num - rng.range(0, 3);
-    // Walk left to the first solid/cracked cell (`:9066-9074`).
+    // Walk left to the first solid/cracked cell (`:9016-9024`).
     let mut num10 = x2;
     loop {
         let stuck = trap_solid_window(world, num10, num11, boulder_solid)
@@ -3651,7 +4195,7 @@ fn place_trap_dart(
         }
     }
     let num12 = num10;
-    // Walk right the same way (`:9077-9085`).
+    // Walk right the same way (`:9026-9036`).
     num10 = x2;
     loop {
         let stuck = trap_solid_window(world, num10, num11, boulder_solid)
@@ -3708,7 +4252,7 @@ fn place_trap_dart(
     if world.tile(wall_x, num11).is_some_and(|t| t.wall == 350) {
         return false;
     }
-    // The plate: style 2 on a wall, else a 2..3 roll (`:9151-9158`).
+    // The plate: style 2 on a wall, else a 2..3 roll (`:9102-9109`).
     let floor_wall = world.tile(x2, num).map(|t| t.wall).unwrap_or(0);
     if floor_wall > 0 {
         trap_place_tile(world, x2, num, 135, 2, true, rng);
@@ -3717,7 +4261,7 @@ fn place_trap_dart(
         trap_place_tile(world, x2, num, 135, style, true, rng);
     }
     trap_kill(world, wall_x, num11, rng);
-    // The dart style (`:9160-9168`): bees+noTraps+!remix rolls 1..2, liquid
+    // The dart style (`:9111-9119`): bees+noTraps+!remix rolls 1..2, liquid
     // nearby forces 1.
     let mut num17 = 0i32;
     if seeds.bees && seeds.no_traps && !seeds.remix {
@@ -3754,7 +4298,7 @@ fn place_trap_boulder(
     dungeon_side: i32,
     boulder_pets: &mut i32,
 ) -> bool {
-    // The pet budget by world size (`:9207-9217`).
+    // The pet budget by world size (`:9158-9168`).
     let world_size = if world.width <= 4200 {
         0
     } else if world.width <= 6400 {
@@ -3844,7 +4388,7 @@ fn place_trap_boulder(
     trap_place_tile(world, x2, num, 135, 7, true, rng);
     trap_place_tile(world, num21, num22 + 2, 1, 0, false, rng);
     trap_place_tile(world, num21 + 1, num22 + 2, 1, 0, false, rng);
-    // The boulder-variant roll (`:9314-9360`).
+    // The boulder-variant roll (`:9265-9316`).
     let mut boulder_kind: u16 = 138;
     let mut max_value = 7i32;
     let mut max_value2 = 2i32;
@@ -3881,7 +4425,7 @@ fn place_trap_boulder(
     }
     trap_place_tile(world, num21 + 1, num22 + 1, boulder_kind, 0, false, rng);
     num22 += 2;
-    // The 2×3 actuated stone floor under the boulder (`:9368-9378`).
+    // The 2×3 actuated stone floor under the boulder (`:9318-9329`).
     for i in 0..2 {
         for j in 0..3 {
             let px = num21 + i;
@@ -3928,7 +4472,7 @@ fn place_trap_explosive(
         }
     }
     trap_kill(world, num5, num6, rng);
-    // The explosive write (`:9432-9435`): active + 141 + frameY 18*Next(2).
+    // The explosive write (`:9384-9387`): active + 141 + frameY 18*Next(2).
     let fy = (18 * rng.range(0, 2)) as i16;
     if let Some(t) = world.tile_mut(num5, num6) {
         t.flags |= FLAG_ACTIVE;
@@ -3937,7 +4481,7 @@ fn place_trap_explosive(
         t.frame_y = fy;
     }
     let style = rng.range(2, 4);
-    trap_place_tile(world, x2, num, 135, style, true);
+    trap_place_tile(world, x2, num, 135, style, true, rng);
     trap_wire_walk(world, x2, num, num5, num6);
     // `:9413-9414`: trapDiag++ then `break` — the switch falls to the
     // `return false` tail (`:9464`), so the explosive reports failure even
@@ -3996,7 +4540,7 @@ fn place_trap_geyser(
 /// `WorldGen.placeTNTBarrel(x, y)` (`WorldGen.cs:8834-8855`): drop to the
 /// first active tile (bounded by `maxTilesY - 350`), step up one, refuse on
 /// shimmer, then `PlaceTile(x, num, 654)`.
-fn place_tnt_barrel(world: &mut World, x: i32, y: i32) -> bool {
+fn place_tnt_barrel(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) -> bool {
     let mut num = y;
     while !world.tile(x, num).is_some_and(|t| t.active()) {
         num += 1;
@@ -4011,7 +4555,7 @@ fn place_tnt_barrel(world: &mut World, x: i32, y: i32) -> bool {
     {
         return false;
     }
-    trap_place_tile(world, x, num, 654, 0, false)
+    trap_place_tile(world, x, num, 654, 0, false, rng)
 }
 
 /// `Tile.ClearTile()` (`Tile.cs`): `ClearSlope` + `active(false)` +
@@ -4137,7 +4681,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
     if (solid_count as f64) < ((half_width * 2 + 1) * (height + 1)) as f64 * 0.75 {
         return false;
     }
-    // Build the chamber shell (`:36006-36059`).
+    // Build the chamber shell (`:36007-36059`).
     for n in (i - half_width - 1)..=(i + half_width + 1) {
         for m in (ceiling - height)..=ceiling {
             let was_solid = world
@@ -4239,11 +4783,11 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
         }
     }
     // Open the plug mouth and set the plate (`:36113-36117`).
-    trap_kill(world, i - 2, k);
-    trap_kill(world, i - 1, k);
-    trap_kill(world, i + 1, k);
-    trap_kill(world, i + 2, k);
-    trap_place_tile(world, i, k, 135, 7, false);
+    trap_kill(world, i - 2, k, rng);
+    trap_kill(world, i - 1, k, rng);
+    trap_kill(world, i + 1, k, rng);
+    trap_kill(world, i + 2, k, rng);
+    trap_place_tile(world, i, k, 135, 7, false, rng);
     // The actuated sand plug + wire (`:36119-36153`).
     for n in (i - half_width)..=(i + half_width) {
         let nf = n as f64;
@@ -4272,7 +4816,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
                     }
                     world.wires.set(n, m, crate::wiring::WireColor::Red, true);
                 } else if m < mouth {
-                    trap_kill(world, n, m);
+                    trap_kill(world, n, m, rng);
                 }
             }
         }
@@ -4423,7 +4967,7 @@ pub(crate) fn pass_traps(
                 } else {
                     rng.range(rock_layer as i32, world.height - 200)
                 };
-                place_tnt_barrel(world, x, y);
+                place_tnt_barrel(world, x, y, rng);
             }
         }
     }
@@ -4509,7 +5053,7 @@ fn pile_solid2(world: &World, x: i32, y: i32, no_traps: bool) -> bool {
         return false;
     }
     if no_traps && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
-        // `SetBoulderSolidity` (`:11011-11019`) touches 138/484/664/711-716
+        // `SetBoulderSolidity` (`:11035-11046`) touches 138/484/664/711-716
         // — 665 is in `Sets.Boulders` but not in the solidity toggle, and
         // 484 is already in PILE_NONSOLID.
         return false;
@@ -4689,7 +5233,7 @@ fn pile_fall(world: &World, x: i32, mut y: i32) -> i32 {
     y
 }
 
-/// The scattered small-pile tail the ladders share (`:18910-18925` etc.):
+/// The scattered small-pile tail the ladders share (`:19046-19059` etc.):
 /// `Next(1, 5)` satellites, each an (x ± 10, y − Next(5)) point fallen to
 /// ground, then `PlaceSmallPile(_, _, Next(12, 36), 0, 185)`.
 fn pile_satellites(world: &mut World, x: i32, y: i32, rng: &mut super::Rng, no_traps: bool) {
@@ -4731,7 +5275,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     let inland = world.width > beach * 2;
     // `GetPileGenerationAttempts` (`:23911-23919`).
     let attempts = if skyblock { world.width / 2 / 10 } else { world.width / 2 };
-    // The float ladder count (`:18810`): the C# float product + the
+    // The float ladder count (`:18940-18941`): the C# float product + the
     // `(float)i < num2` ceil loop, exact in f32. Captures the width only —
     // the loop bodies mutate the world.
     let width = world.width;
@@ -4768,7 +5312,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The style ladder (`:18836-18895`), C# if-chain order.
+                // The style ladder (`:18970-19029`), C# if-chain order.
                 let mut style = rng.range(0, 22);
                 if (16..=22).contains(&style) {
                     style = rng.range(0, 22);
@@ -4822,7 +5366,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                     kind = 187;
                     style = 17;
                 }
-                // `:18896-18909`: the dungeon-wall 2/3 skip, the shimmer
+                // `:19030-19044`: the dungeon-wall 2/3 skip, the shimmer
                 // veto, then the placement + success test.
                 if TRAP_DUNGEON_WALLS.contains(&wall) && rng.range(0, 3) != 0 {
                     placed = true;
@@ -4863,7 +5407,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The style ladder (`:18952-18969`).
+                // The style ladder (`:19091-19108`).
                 let mut style = rng.range(0, 22);
                 if (16..=22).contains(&style) {
                     style = rng.range(0, 22);
@@ -4915,7 +5459,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The style ladder (`:19021-19044`).
+                // The style ladder (`:19165-19188`).
                 let mut style = rng.range(7, 13);
                 if y > world.height - 300
                     || TRAP_DUNGEON_WALLS.contains(&wall)
@@ -4945,7 +5489,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if style >= 0 {
                     pile_place_tile(world, x, y, kind, style, no_traps);
                 }
-                // `:19049-19052`: `type == num19` — no active() test; the
+                // `:19193-19196`: `type == num19` — no active() test; the
                 // seat's stale kind can match and end the attempt.
                 if world.tile(x, y).is_some_and(|t| t.kind == kind) {
                     placed = true;
@@ -4974,7 +5518,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The style ladder (`:19078-19100`).
+                // The style ladder (`:19226-19248`).
                 let mut style = rng.range(7, 13);
                 if y > world.height - 300
                     || TRAP_DUNGEON_WALLS.contains(&wall)
@@ -5022,7 +5566,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 tries -= 1;
                 let mut x = rng.range(25, world.width - 25);
                 let mut y = rng.range(world_surface as i32, world.height - 20);
-                // `:19140-19144`: the wall-87 (spider) half re-roll.
+                // `:19293-19297`: the wall-87 (spider) half re-roll.
                 if world.tile(x, y).is_some_and(|t| t.wall == 87) && rng.range(0, 2) == 0 {
                     x = rng.range(25, world.width - 25);
                     y = rng.range(world_surface as i32, world.height - 20);
@@ -5040,7 +5584,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The size/style ladder (`:19159-19257`).
+                // The size/style ladder (`:19312-19410`).
                 let size = rng.range(0, 2);
                 let mut style = rng.range(0, 36);
                 if (28..=35).contains(&style) {
@@ -5117,7 +5661,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                         style = rng.range(53, 59);
                     }
                 }
-                // `:19258-19269`: the dungeon-tile skip, the dungeon-wall
+                // `:19411-19422`: the dungeon-tile skip, the dungeon-wall
                 // 2/3 skip, the shimmer veto, then PlaceSmallPile.
                 if TRAP_DUNGEON_TILES.contains(&below.kind) {
                     placed = false;
@@ -5155,7 +5699,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The size/style ladder (`:19315-19361`).
+                // The size/style ladder (`:19473-19519`).
                 let size = rng.range(0, 2);
                 let mut style = rng.range(0, 11);
                 if size == 1 {
@@ -5191,7 +5735,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                         style = rng.range(12, 19);
                     }
                 }
-                // `:19362`: the long veto chain — the dungeon wall, the
+                // `:19520`: the long veto chain — the dungeon wall, the
                 // wood/ebonstone/shadewood/pearlwood family, the ore bars,
                 // the cracked bricks, the dungeon tiles.
                 if !TRAP_DUNGEON_WALLS.contains(&cell.wall)
@@ -5227,7 +5771,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                 if !below.active() {
                     continue;
                 }
-                // The size/style ladder (`:19390-19436`) — ladder 6's with
+                // The size/style ladder (`:19552-19598`) — ladder 6's with
                 // the same constants.
                 let size = rng.range(0, 2);
                 let mut style = rng.range(0, 11);
@@ -5264,7 +5808,7 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
                         style = rng.range(12, 19);
                     }
                 }
-                // `:19437`: ladder 6's veto chain plus the full-sand-water
+                // `:19599`: ladder 6's veto chain plus the full-sand-water
                 // head `(liquid != 255 || below != 53 || wall != 0)`.
                 if (cell.liquid != u8::MAX || below.kind != 53 || cell.wall != 0)
                     && !TRAP_DUNGEON_WALLS.contains(&cell.wall)
@@ -5600,11 +6144,37 @@ mod trap_tests {
         w.tiles[i].kind = 379;
         let door_x = [60i32; 5];
         let door_y = [40i32; 10];
+        let mut rng = super::super::Rng(1);
         assert!(
-            hell_fort_try_door(&mut w, 0, 0, &door_x, &door_y, 0, 0),
+            hell_fort_try_door(&mut w, 0, 0, &door_x, &door_y, 0, 0, &mut rng),
             "379 is solid for the HellFort SolidTile probes"
         );
         assert!(w.tile(60, 39).is_some_and(|t| t.active() && t.kind == 10));
+    }
+
+    /// c31695 + c31696/c31698/c31699: `PlaceTile`'s active-cell
+    /// `ResetsHalfBrickPlacementAttempt` reset (`WorldGen.cs:60074-60079`)
+    /// clears halfBrick + frames on a non-frame-important cell before the
+    /// `case 19` arm (`:60818-60822`) writes `frameY = 18 * style`.
+    #[test]
+    fn c31695_place_tile_active_reset_and_platform_style_row() {
+        let mut w = floor_world();
+        let i = w.index(60, 39);
+        w.tiles[i] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK,
+            frame_x: 54,
+            frame_y: 36,
+            ..Default::default()
+        };
+        let mut rng = super::super::Rng(1);
+        assert!(trap_place_tile(&mut w, 60, 39, 19, 13, true, &mut rng));
+        let t = w.tile(60, 39).unwrap();
+        assert!(t.active());
+        assert_eq!(t.kind, 19);
+        assert_eq!(t.frame_y, 234);
+        assert_eq!(t.frame_x, 0);
+        assert!(!t.half_brick());
     }
 
     /// W4-g38 C2: `trap_place_1x1` — the pressure plate needs a solid floor
@@ -5767,7 +6337,7 @@ mod trap_tests {
         };
         w.tiles[i].set_paint(5);
         w.set_invisible_block(x, y, true);
-        trap_kill(&mut w, x, y);
+        trap_kill(&mut w, x, y, &mut super::super::Rng(1));
         let t = w.tile(x, y).unwrap();
         assert!(!t.active(), "active(false)");
         assert_eq!(t.kind, 0, "type zeroed");
@@ -6610,7 +7180,7 @@ fn place_small_pile_seat(
 }
 
 /// The small-pile cluster the large-pile scatters append
-/// (`:18910-18924` etc.): `Next(1, 5)` satellites at `±Next(-10, 11)` /
+/// (`:19046-19059` etc.): `Next(1, 5)` satellites at `±Next(-10, 11)` /
 /// `-Next(5)`, each dropped to its floor and `PlaceSmallPile(Next(12, 36),
 /// 0, 185)`.
 fn pile_cluster(world: &mut World, x: i32, y: i32, rng: &mut super::Rng, no_traps: bool) {

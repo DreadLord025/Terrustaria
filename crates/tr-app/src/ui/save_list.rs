@@ -1753,10 +1753,11 @@ mod tests {
         crate::player_file::write_player_file(path, &file).unwrap();
     }
 
-    /// The character favourite rides the `<stem>.trfav` sidecar, not the
-    /// `.plr`'s dead metadata bit: `IO/FavoritesFile.SaveFavorite` writes a
-    /// separate store on the click (`IO/FavoritesFile.cs:27-36`), which is why
-    /// a `.plr` re-save cannot clear the star (A8/F3).
+    /// The character favourite rides the central `SavePath/favorites.json`
+    /// (`FavoritesFile`, `Main.cs:368`), not the `.plr`'s dead metadata bit:
+    /// `IO/FavoritesFile.SaveFavorite` writes the JSON map on the click
+    /// (`IO/FavoritesFile.cs:27-36`), which is why a `.plr` re-save cannot
+    /// clear the star (A8/F3).
     #[test]
     fn the_player_favourite_marker_survives_a_resave_and_reads_back() {
         let dir = temp_dir("tr-savelist-player-fav");
@@ -1774,15 +1775,20 @@ mod tests {
 
         // The star click's write (`app/flow.rs`'s `set_favorite_marker` call).
         crate::player_file::set_favorite_marker(&path, true).unwrap();
-        assert!(crate::player_file::favorite_marker_path(&path).exists());
         assert_eq!(
-            crate::player_file::favorite_marker_path(&path),
-            dir.join("Belsin.trfav"),
-            "the marker is the `<stem>.trfav` sibling, like the world's"
+            crate::player_file::favorites_file_path(&path),
+            dir.join("favorites.json"),
+            "the store is the central `SavePath/favorites.json` (`Main.cs:368`)"
         );
+        let json = std::fs::read_to_string(dir.join("favorites.json")).expect("favorites.json");
+        assert!(
+            json.contains("\"Player\"") && json.contains("\"Belsin.plr\": true"),
+            "SaveFavorite wrote the C# map entry: {json}"
+        );
+        assert!(!crate::player_file::favorite_marker_path(&path).exists());
         let listed = list_players(Some(&dir), None, 0);
         let belsin = listed.iter().find(|p| p.name == "Belsin").expect("card");
-        assert!(belsin.is_favorite, "the star came back from the sidecar");
+        assert!(belsin.is_favorite, "the star came back from favorites.json");
 
         // A full `.plr` re-save rebuilds the metadata from zero — the star
         // must not go with it, because the carrier is the sibling file.
@@ -1803,13 +1809,16 @@ mod tests {
         assert_eq!(relisted[0].name, "Belsin");
         assert_eq!(relisted[1].name, "Aaron");
 
-        // Un-favourite removes the marker, and the next listing drops the star.
+        // Un-favourite flips the JSON entry to false, and the next listing
+        // drops the star.
         crate::player_file::set_favorite_marker(&path, false).unwrap();
+        let json = std::fs::read_to_string(dir.join("favorites.json")).expect("favorites.json");
+        assert!(json.contains("\"Belsin.plr\": false"), "{json}");
         assert!(!crate::player_file::favorite_marker_path(&path).exists());
         assert!(list_players(Some(&dir), None, 0)
             .iter()
             .all(|p| !p.is_favorite));
-        // Removing an absent marker is a no-op, not an error.
+        // Removing an absent entry is a no-op, not an error.
         crate::player_file::set_favorite_marker(&path, false).unwrap();
 
         std::fs::remove_dir_all(&dir).unwrap();

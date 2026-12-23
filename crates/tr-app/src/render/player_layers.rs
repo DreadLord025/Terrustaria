@@ -870,7 +870,7 @@ pub(crate) enum PlayerPart {
     /// `SelectedDrawnProjectile`, drawn at `DrawPlayer_27_HeldItem` /
     /// `DrawPlayer_31_ProjectileOverArm`, `PlayerDrawLayers.cs:3154/3891`).
     HeldProj,
-    /// `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4007-4031`): the
+    /// `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4130-4155`): the
     /// Beetle orb sprites — 5 trail ghosts + 1 body per live orb.
     BeetleOrb,
     /// `DrawPlayer_01_3_BackHead` (`PlayerDrawLayers.cs:310-328`): the
@@ -1344,7 +1344,7 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.eyeColor` (`Player.cs:2558`), `colorEye` (`:1031`).
     pub(crate) eye_color: [f32; 3],
     /// W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff`
-    /// (`PlayerDrawLayers.cs:4007-4031`): the live orb count, the 3-frame
+    /// (`PlayerDrawLayers.cs:4130-4155`): the live orb count, the 3-frame
     /// wing cycle and the per-orb orbit position/velocity. The layer draws
     /// only while a Beetle set is worn (`beetleOffense || beetleDefense`)
     /// and the player is not a shadow draw.
@@ -1355,18 +1355,18 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) beetle_set: bool,
     /// `Player.shield` (`Player.cs:1584`): the visible shield's
     /// `ArmorIDs.Shield` slot, −1/0 = none (`DrawPlayer_25_Shield`'s
-    /// `<= 0 || >= Count` guard, `PlayerDrawLayers.cs:2956`).
+    /// `<= 0 || >= Count` guard, `PlayerDrawLayers.cs:3059`).
     pub(crate) shield: i16,
     /// `Player.shieldRaised` — the −4y lift, the 4 orbiting ghosts and the
     /// sin pulse (`PlayerDrawLayers.cs:2961-3003`).
     pub(crate) shield_raised: bool,
     /// `Player.shieldParryTimeLeft` — the echo's push/fade fraction
-    /// (`/20`, `PlayerDrawLayers.cs:3004-3018`).
+    /// (`/20`, `PlayerDrawLayers.cs:3107-3123`).
     pub(crate) shield_parry_time_left: i32,
     /// `Main.GlobalTimeWrappedHourly` — the ghosts' orbit phase and the
     /// pulse's sine (`PlayerDrawLayers.cs:2980/:2998`).
     pub(crate) global_time: f32,
-    /// `mount.Cart` — the layer's last-two reverse (`:3020-3023`).
+    /// `mount.Cart` — the layer's last-two reverse (`:3124-3127`).
     pub(crate) cart_mounted: bool,
     /// `PlayerDrawSet.shadow` (`Player.cs:54162-54196`): the `GetImmuneAlpha*`
     /// alphaReduction. `1.0` makes the whole set transparent — the F-1 invis
@@ -1616,7 +1616,7 @@ pub(crate) fn headgear_offset(frame: u32) -> f32 {
     crate::player::offsets_player_headgear_y(frame as usize)
 }
 
-/// The shift the composite consumers apply (`PlayerDrawLayers.cs:1217-1219`,
+/// The shift the composite consumers apply (`PlayerDrawLayers.cs:1257-1261`,
 /// `:1263-1265`, `:1940-1942`, `:3579-3581`): `vector2.Y -= 2; vector +=
 /// vector2 * -(FlipVertically).ToDirectionInt()`. `ToDirectionInt(false)` is
 /// `-1` (`Utils.cs:2010-2017`), so for the un-flipped player the multiplier is
@@ -1717,7 +1717,7 @@ pub(crate) fn player_frame_uv(tex: &BgTex, row: u32) -> [f32; 4] {
     [tex.uv[0], v0, tex.uv[2], v0 + dv]
 }
 
-/// `PlayerDrawSet.cs:1766-1786`: the hair frame is the body frame shifted up
+/// `PlayerDrawSet.cs:1775-1794`: the hair frame is the body frame shifted up
 /// six rows (`bodyFrame.Y -= 336`) and cropped 2 px (`Height -= 2`). The
 /// `Player_Hair_*` strips are 14 rows (784 px), so body rows 0..6 land on hair
 /// row 0 and rows 7..19 on hair rows 1..13.
@@ -3061,7 +3061,7 @@ fn sheet_px_uv(tex: &BgTex, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
     ]
 }
 
-/// `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:4092-4119`): the
+/// `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:4218-4249`): the
 /// sleeping pose rotates every sprite's position around the player's
 /// `fullRotationOrigin` and adds the rotation to each sprite's own. (The
 /// `ignorePlayerRotation` opt-outs — the mount strip `Mount.cs:6059` and the
@@ -3291,7 +3291,7 @@ fn push_composite_armor_piece(
 /// `DrawPlayer_12_Skin_Composite` → `13_Leggings` → `14_Shoes` →
 /// `17_TorsoComposite` → `21_Head` (`LegacyPlayerRenderer.cs:195-215`): the
 /// body parts in original order. The composite torso/arm sprites take the
-/// head-gear shift (`PlayerDrawLayers.cs:1217-1219` — `Y - 2`, i.e. 2 px UP on
+/// head-gear shift (`PlayerDrawLayers.cs:1257-1261` — `Y - 2`, i.e. 2 px UP on
 /// the zero rows); legs and head do not.
 pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let mut out = Vec::with_capacity(12);
@@ -7472,7 +7472,7 @@ fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
 }
 
 /// `Mount.Draw`'s per-type `drawType 3` frame override — the Wolf (`52`,
-/// `Mount.cs:5613-5641`): while using an item the extra strip follows the
+/// `Mount.cs:5681-5709`): while using an item the extra strip follows the
 /// body row (clamped 1..4), with the `useStyle 13` / row-3 / row-0 fallback
 /// to `_frame` and the `useStyle 12` half-swing pin to frame 3.
 fn wolf_extra_frame(s: &PlayerCompositeState, frame: i32) -> i32 {
@@ -7536,7 +7536,7 @@ fn mount_frame_index(s: &PlayerCompositeState, m: MountDraw, draw_type: u8) -> i
             3 => fe,
             _ => 0,
         },
-        // `:5588-5595`: Bee — the wings strip rides `_frameExtra`.
+        // `:5656-5663`: Bee — the wings strip rides `_frameExtra`.
         5 => match draw_type {
             0 => f,
             1 => fe,
@@ -7954,7 +7954,7 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
 }
 
 /// W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff`
-/// (`PlayerDrawLayers.cs:4007-4031`): per live orb, 5 trail ghosts (j =
+/// (`PlayerDrawLayers.cs:4130-4155`): per live orb, 5 trail ghosts (j =
 /// 0..4, the tint scaled `0.5 - j*0.1`, the position offset `-beetleVel *
 /// j`) then the full-tint body, all on the 3-frame wing sheet. The gate:
 /// a Beetle set worn and not a shadow draw (the port has no shadow pass,
@@ -8202,12 +8202,12 @@ fn beetle_orb_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpr
 /// is the frame centre (`PlayerDrawSet.cs:1752`), so the anchor collapses
 /// to the 40×56 sheet box at `(x − 10, y − 10 + gfxOffY)` (the `height −
 /// bodyFrame.Height + 4` term). The cart's last-two reverse
-/// (`:3020-3023`) swaps the final two entries of the GLOBAL cache, so it runs
+/// (`:3124-3127`) swaps the final two entries of the GLOBAL cache, so it runs
 /// in [`assemble_layers`] after these sprites are appended. The `cShield`
 /// dye rides `Player.cShield` (`apply_dye`), exactly like the C#
 /// `item.shader = drawinfo.cShield` (`:3096`/`:3121`).
 pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
-    // `:2956-2959`: `shield <= 0 || shield >= ArmorIDs.Shield.Count` (13).
+    // `:3057-3062`: `shield <= 0 || shield >= ArmorIDs.Shield.Count` (13).
     if s.shield <= 0 || s.shield >= 13 {
         return Vec::new();
     }
@@ -8273,7 +8273,7 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
         // (the dead-code census, docs/research/98-doc-sweep-shields.md).
     }
     if s.shield_raised && s.shield_parry_time_left > 0 {
-        // `:3004-3018`: the parry echo — `num4 = parryTimeLeft / 20`,
+        // `:3107-3123`: the parry echo — `num4 = parryTimeLeft / 20`,
         // `num5 = 1.5·num4`; the anchor pushes away from the player centre
         // (`drawinfo.Position + Size/2`, the hitbox centre) by `num5`, the
         // scale grows `1 + num5`, alpha and RGB fade `×(1 − num4)`. The fade
@@ -8316,7 +8316,7 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
             });
         }
     }
-    // `:3020-3023`: `mount.Cart` reverses the last two entries of the whole
+    // `:3124-3127`: `mount.Cart` reverses the last two entries of the whole
     // draw cache — [`assemble_layers`] performs it on the composite list.
     out
 }
@@ -10356,7 +10356,7 @@ mod tests {
         for frame in [0u32, 6, 10, 13, 17, 19] {
             assert_eq!(headgear_offset(frame), 2.0, "raw frame {frame}");
         }
-        // Composite consumers shift by `y - 2` (`PlayerDrawLayers.cs:1217-1219`:
+        // Composite consumers shift by `y - 2` (`PlayerDrawLayers.cs:1257-1261`:
         // `vector2.Y -= 2` then `* -ToDirectionInt(false) = * 1`): the zero rows
         // lift the torso 2 px, the 2-rows stay put.
         assert_eq!(headgear_composite_shift(7), -2.0);
@@ -10605,7 +10605,10 @@ mod tests {
             .expect("beard layer");
         assert!((beard.color[0] - 0.5).abs() < 1e-6, "colorHair tint: {:?}", beard.color);
         assert!((beard.color[1] - 0.0).abs() < 1e-6);
-        assert_eq!(beard.dye, 7);
+        // `cBeard` rides `apply_dye` in `assemble_layers`.
+        let all = assemble_layers(&s, &a);
+        let dyed = all.iter().find(|l| l.part == PlayerPart::Beard).expect("beard layer");
+        assert_eq!(dyed.dye, 7);
         // `UseHairColor` false (beard 1) -> colorArmorHead (light_head, white).
         s.beard = 1;
         a.acc_beard[1] = Some(sheet());
@@ -12157,7 +12160,7 @@ mod tests {
     fn test_dw_2_6_headgear_bob_scope() {
         let a = fixture();
         // Frame 7: the zero row — the head frame's art rides 2 px up, so the
-        // torso/arms follow 2 px UP (`Y - 2 = -2`, `PlayerDrawLayers.cs:1217-1219`);
+        // torso/arms follow 2 px UP (`Y - 2 = -2`, `PlayerDrawLayers.cs:1257-1261`);
         // legs and head do not move.
         let s7 = PlayerCompositeState {
             body_frame: 7,
@@ -12623,7 +12626,7 @@ mod tests {
     #[test]
     fn the_sleep_rotation_spins_the_set_around_the_pivot() {
         // DW-2.3 — `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:
-        // 4092-4119`): every sprite's position rotates around the pivot and
+        // 4218-4249`): every sprite's position rotates around the pivot and
         // its own rotation gains the full rotation.
         let mut sprites = vec![LayerSprite {
             part: PlayerPart::TorsoSkin,
@@ -12649,7 +12652,7 @@ mod tests {
 
     #[test]
     fn the_hair_frame_is_the_body_frame_shifted_six_rows() {
-        // `PlayerDrawSet.cs:1766-1786`: `hairFrame = bodyFrame; Height -= 2;
+        // `PlayerDrawSet.cs:1775-1794`: `hairFrame = bodyFrame; Height -= 2;
         // Y -= 336` — the `Player_Hair_*` strips are 14 rows (784 px), so body
         // rows 0..6 share hair row 0 and row 19 lands on row 13. Drawing the
         // body row directly (the pre-fix draw) walked the hair out of its own
@@ -12773,7 +12776,7 @@ mod tests {
 
     #[test]
     fn w4_f50_the_beetle_orb_layer_draws_five_ghosts_and_a_body_per_orb() {
-        // `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4007-4031`):
+        // `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4130-4155`):
         // per live orb, 5 trail ghosts (the tint scaled 0.5 - j*0.1, the
         // position offset -beetleVel*j) then the full-tint body. Deviation 3.
         let orb = BgTex {
@@ -12830,7 +12833,7 @@ mod tests {
 
 /// player-draw audit (task/player-draw): pure-function tests pinning the C#
 /// draw rules (`LegacyPlayerRenderer.cs:163-259` layer order,
-/// `Main.cs:534-556` headgear offsets, `PlayerDrawLayers.cs:1217-1219`
+/// `Main.cs:534-556` headgear offsets, `PlayerDrawLayers.cs:1257-1261`
 /// composite shift). t1-t3 pin order/offsets; t4 pins the packed sheets the
 /// vanilla arms draw.
 #[cfg(test)]
@@ -13152,7 +13155,7 @@ mod player_draw_tests {
     /// t2 — C# per-frame Y offsets: the head never moves
     /// (`PlayerDrawLayers.cs:2061-2068` — no headgear shift), the legs never
     /// shift, the torso and arms sit `OffsetsPlayerHeadgear.Y - 2` higher
-    /// (`:1217-1219`: `vector2.Y -= 2` then `* -ToDirectionInt(false) = * 1`;
+    /// (`:1257-1261`: `vector2.Y -= 2` then `* -ToDirectionInt(false) = * 1`;
     /// `Main.cs:534-556`: rows 7-9/14-16 are 0, else 2).
     #[test]
     fn t2_player_frame_offsets_match_csharp() {
@@ -13176,7 +13179,7 @@ mod player_draw_tests {
             let want = if zero_headgear { 998.0 } else { 1000.0 };
             assert_eq!(
                 torso_y, want,
-                "C# Main.cs:534-556 + :1217-1219 torso shift row {}",
+                "C# Main.cs:534-556 + :1257-1261 torso shift row {}",
                 row
             );
             assert_eq!(back_y, want, "the back arm rides the torso's shift (row {})", row);
@@ -13241,7 +13244,7 @@ mod player_draw_tests {
     }
 
     /// W4-f48 lane 20 — `DrawPlayer_25_Shield`'s guard + slot
-    /// (`PlayerDrawLayers.cs:2956-2959`): `shield <= 0 || >= 13` draws
+    /// (`PlayerDrawLayers.cs:3057-3062`): `shield <= 0 || >= 13` draws
     /// nothing; a live slot draws the body sprite at the plain body anchor
     /// (the `height − bodyFrame.Height + 4` collapse), full tint.
     #[test]
@@ -13271,7 +13274,7 @@ mod player_draw_tests {
         assert!(shield_layers(&s9, &a9).is_empty());
     }
 
-    /// W4-f48 lane 20 — the raised pose (`PlayerDrawLayers.cs:2960-2994`):
+    /// W4-f48 lane 20 — the raised pose (`PlayerDrawLayers.cs:3064-3097`):
     /// the −4y lift, the four alpha-0 ghosts at radius `2.5 + 1.5·sin(2πt)`
     /// quarter-turn apart, tint `×(0.45 − 0.15·sin)`. At t = 0 the sine is
     /// 0: radius 2.5, scale 0.45, ghosts at +x/+y/−x/−y of the lifted
@@ -13310,7 +13313,7 @@ mod player_draw_tests {
         assert_eq!(out2[0].color[3], 0.0);
     }
 
-    /// W4-f48 lane 20 — the parry echo (`PlayerDrawLayers.cs:3004-3018`):
+    /// W4-f48 lane 20 — the parry echo (`PlayerDrawLayers.cs:3107-3123`):
     /// `num4 = parryTimeLeft/20`, push `×1.5·num4` away from the hitbox
     /// centre, scale `1 + 1.5·num4`, RGB fade `×(1−num4)`, alpha
     /// `×(1−num4)²` (the double multiply). At parryTimeLeft 10: num4 0.5,
@@ -13345,7 +13348,7 @@ mod player_draw_tests {
     /// W4-f48 lane 20 — the layer slot (`LegacyPlayerRenderer.cs:228-238`):
     /// `DrawPlayer_25_Shield` sits after the body stack and BEFORE the
     /// BehindFrontArm held item; the cart's last-two reverse
-    /// (`PlayerDrawLayers.cs:3020-3023`) swaps the final two shield
+    /// (`PlayerDrawLayers.cs:3124-3127`) swaps the final two shield
     /// entries (body + echo).
     #[test]
     fn w4_f48_shield_slots_before_the_held_item_and_cart_reverses() {
@@ -13367,7 +13370,7 @@ mod player_draw_tests {
         let shield_last = out.iter().rposition(|l| l.part == PlayerPart::Shield).unwrap();
         let item = out.iter().position(|l| l.part == PlayerPart::HeldItem).unwrap();
         assert!(shield_last < item, "the shield draws before the held item");
-        // The cart reverse (`PlayerDrawLayers.cs:3020-3023`) swaps the last two
+        // The cart reverse (`PlayerDrawLayers.cs:3124-3127`) swaps the last two
         // entries of the GLOBAL draw cache — `assemble_layers` performs it
         // after the shield sprites join the composite list.
         let shield_of = |v: &[LayerSprite]| -> Vec<LayerSprite> {
@@ -13646,7 +13649,7 @@ mod player_draw_tests {
     fn f6_4_back_hair_splits_into_a_front_fringe_and_a_back_strip() {
         let a = assets_all();
         let mut s = state(0, 1.0);
-        s.hair_style = 51; // backHairDraw (`Player.cs:16914`)
+        s.hair_style = 51; // backHairDraw (`Player.cs:17016`)
         s.head_armor = -1;
         let body = body_layers(&s, &a);
         let hair = body.iter().find(|l| l.part == PlayerPart::Hair).unwrap();
@@ -13751,7 +13754,7 @@ mod player_draw_tests {
         s.head_armor = 5;
         let out = assemble_layers(&s, &a);
         // 54's `hideEntirePlayerExceptHelmetsAndFaceAccessories`
-        // (`PlayerDrawSet.cs:1684-1688`) makes the head/eyes/hair transparent
+        // (`PlayerDrawSet.cs:1689-1693`) makes the head/eyes/hair transparent
         // (hideHair) while leaving the helmet/face set drawn (`:2049-2055`).
         // `hidden` requires the layer to EXIST (blanked, not dropped): the
         // vacuous `all()` over an empty iterator would also pass if a layer
@@ -13920,8 +13923,8 @@ mod player_draw_tests {
     }
 
     /// f6-mounts-p2 — `Mount.Draw` drawType 1/3: the extra strips load and
-    /// sample `_frameExtra` / the body row per mount type (`Mount.cs:5509-
-    /// 5735`), and Rudolph's drawType 3 uses `Color.White` (`:5723-5730`).
+    /// sample `_frameExtra` / the body row per mount type (`Mount.cs:5568-
+    /// 5784`), and Rudolph's drawType 3 uses `Color.White` (`:5793-5797`).
     #[test]
     fn f6m_extra_mount_strips_pick_the_vanilla_frame_and_tint() {
         let mut a = assets_all();
@@ -13933,7 +13936,7 @@ mod player_draw_tests {
         s.origin = [100.0, 200.0];
         s.light = [0.4, 0.5, 0.6];
         // Bee (5): drawType 1 (the wings) samples `_frameExtra` with the row's
-        // 12-frame strip (`Mount.cs:5588-5595`).
+        // 12-frame strip (`Mount.cs:5656-5663`).
         s.mount = Some(MountDraw {
             id: 5,
             frame: 2,
@@ -13949,7 +13952,7 @@ mod player_draw_tests {
         assert!((bee.size[1] - (224.0 / 12.0 - 2.0)).abs() < 1e-5);
         assert!((bee.uv[1] - 3.0 / 12.0).abs() < 1e-6, "frameExtra 3");
         // Wolf (52): drawType 3 follows the body row, clamped 1..4, while
-        // using (`Mount.cs:5613-5641`), falling back to `_frame` at style 13.
+        // using (`Mount.cs:5681-5709`), falling back to `_frame` at style 13.
         s.mount = Some(MountDraw {
             id: 52,
             frame: 0,
@@ -14256,7 +14259,7 @@ mod player_draw_tests {
         );
     }
 
-    /// f6-mounts-p2 — `GetHairSettings`' face arms (`Player.cs:16905-16912`):
+    /// f6-mounts-p2 — `GetHairSettings`' face arms (`Player.cs:17007-17014`):
     /// a `PreventHairDraw` face slot hides the hair, and any faceHead hides
     /// it under a worn head slot (but not under `head == 0`).
     #[test]

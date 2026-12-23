@@ -403,7 +403,8 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         }
         w.set_invisible_block(x, y, false);
         {
-            let t = &mut w.tiles[w.index(x, y)];
+            let idx = w.index(x, y);
+            let t = &mut w.tiles[idx];
             t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
             t.set_slope(0);
             t.set_paint(0);
@@ -833,6 +834,13 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
             }
         }
     }
+    // `:16699-16705` — the `addTeleporters` + `skyblock` generator arm.
+    teleporters(world, rng);
+    // `:16706-16709` — the trailing tileSolid writes: 137 is solid in the
+    // static table; 190/192 clear through the live slots until Piles restores
+    // them (`:19608-19609`).
+    world.tile_solid_190 = false;
+    world.tile_solid_192 = false;
 }
 
 /// The `Trees` generation pass (`WorldGen.cs:20102-20125`): the epic-tree
@@ -1524,11 +1532,13 @@ pub(crate) fn pass_spreading_grass_remix(
 
 // --- Surface Ore and Stone (W4-d104 pass 32) --------------------------------
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) тАФ the patch
-/// scans' floor predicate; a null tile reads solid.
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) — the patch
+/// scans' floor predicate: `active && tileSolid && !tileSolidTop &&
+/// !halfBrick && slope == 0 && !inActive`; an out-of-bounds read throws in
+/// C#, is swallowed by the catch and returns false (`:70889-70892`).
 fn solid_tile_patch(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
@@ -1574,18 +1584,18 @@ fn ore_patch(
     iron: u16,
     rng: &mut Rng,
 ) -> bool {
-    // `:10581-10585`: the tier roll.
+    // `:10601-10605`: the tier roll.
     let kind = if rng.range(0, 3) == 0 { iron } else { copper };
     let mut num = x;
     let mut num2 = y;
-    // `:10588-10595`: the drop scan.
+    // `:10606-10615`: the drop scan.
     while !solid_tile_patch(world, num, num2) {
         num2 += 1;
         if num2 as f64 > world_surface {
             return false;
         }
     }
-    // `:10596-10603`: the grass triplet + the wall veto.
+    // `:10616-10623`: the grass triplet + the wall veto.
     let grass_at = |world: &World, px: i32| {
         world
             .tile(px, num2)
@@ -1597,7 +1607,7 @@ fn ore_patch(
     if world.tile(num, num2).map(|t| t.wall).unwrap_or(0) > 0 {
         return false;
     }
-    // `:10604-10612`: the body scan.
+    // `:10624-10633`: the body scan.
     for i in (num - 10)..=(num + 10) {
         for j in (num2 + 7)..=(num2 + 30) {
             let bad = world.tile(i, j).is_none_or(|t| {
@@ -1612,14 +1622,14 @@ fn ore_patch(
             }
         }
     }
-    // `:10613-10616`: the sink + the seed write.
+    // `:10634-10637`: the sink + the seed write.
     num2 += rng.range(0, 2);
     if let Some(t) = world.tile_mut(num, num2) {
         t.kind = kind;
         t.flags |= FLAG_ACTIVE;
     }
     ore_helper(world, num, num2);
-    // `:10621-10649`: the vein walk тАФ the bound re-rolls EVERY check.
+    // `:10642-10670`: the vein walk тАФ the bound re-rolls EVERY check.
     let num3 = num2;
     while num2 < num3 + rng.range(8, 13) {
         num += rng.range(-1, 2);
@@ -1642,7 +1652,7 @@ fn ore_patch(
             ore_helper(world, num4, num5);
         }
     }
-    // `:10650-10703`: the drifting blob.
+    // `:10671-10723`: the drifting blob.
     let (mut cx, mut cy) = (num as f64, num2 as f64);
     let mut vel_x = rng.next_f64() * 0.6 - 0.3;
     let mut vel_y = rng.next_f64() * 0.5 + 0.5;
@@ -1685,7 +1695,7 @@ fn ore_patch(
         cy += vel_y;
         vel_x += rng.next_f64() * 0.2 - 0.1;
         vel_y += rng.next_f64() * 0.2 - 0.1;
-        // `WorldGen.cs:10326-10327` / `:10701-10702`: `Utils.Clamp(...)` is
+        // `WorldGen.cs:10311-10312` / `:10721-10722`: `Utils.Clamp(...)` is
         // called as a STATEMENT — the result is discarded, so vanilla does NOT
         // clamp the drift (A7-10). No statement here (a literal no-op would be
         // easy to "fix" back).
@@ -1755,7 +1765,7 @@ fn stone_patch(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut 
                 }
                 let (dx, dy) = (cx - k as f64, cy - l as f64);
                 let dist = (dx * dx + dy * dy).sqrt();
-                // The pile decor (`:10294-10306`): the air cell over a
+                // The pile decor (`:10283-10294`): the air cell over a
                 // stone floor with solid flanks.
                 let pile_seat = dist < num4 * 2.0
                     && !world.tile(k, l).is_some_and(|t| t.active())
@@ -1791,7 +1801,7 @@ fn stone_patch(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut 
         cy += vel_y;
         vel_x += rng.next_f64() * 0.2 - 0.1;
         vel_y += rng.next_f64() * 0.2 - 0.1;
-        // `WorldGen.cs:10326-10327` / `:10701-10702`: `Utils.Clamp(...)` is
+        // `WorldGen.cs:10311-10312` / `:10721-10722`: `Utils.Clamp(...)` is
         // called as a STATEMENT — the result is discarded, so vanilla does NOT
         // clamp the drift (A7-10). No statement here (a literal no-op would be
         // easy to "fix" back).
@@ -1813,6 +1823,7 @@ fn stone_patch(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut 
 pub(crate) fn pass_surface_ore_and_stone(
     world: &mut World,
     surface_low: f64,
+    gen_world_surface: f64,
     world_surface: f64,
     copper: u16,
     iron: u16,
@@ -1842,7 +1853,9 @@ pub(crate) fn pass_surface_ore_and_stone(
             {
                 num3 = rng.range(380, world.width - 380);
             }
-            let y = rng.range(surface_low as i32, world_surface as i32);
+            // `:18593` — `GenVars.worldSurface` (the running terrain height,
+            // NOT `Main.worldSurface` which is `world_surface`).
+            let y = rng.range(surface_low as i32, gen_world_surface as i32);
             let flag = ore_patch_x.iter().any(|px| (num3 - px).abs() < 200);
             if !flag && ore_patch(world, num3, y, world_surface, copper, iron, rng) {
                 if ore_patch_x.len() < 50 - 1 {
@@ -1864,7 +1877,8 @@ pub(crate) fn pass_surface_ore_and_stone(
             {
                 num5 = rng.range(380, world.width - 380);
             }
-            let y2 = rng.range(surface_low as i32, world_surface as i32);
+            // `:18625` — `GenVars.worldSurface` as above.
+            let y2 = rng.range(surface_low as i32, gen_world_surface as i32);
             let flag2 = ore_patch_x.iter().any(|px| (num5 - px).abs() < 100);
             if !flag2 && stone_patch(world, num5, y2, world_surface, rng) {
                 break;
@@ -4597,8 +4611,8 @@ mod tests {
         let mut b = build();
         let mut pa = Vec::new();
         let mut pb = Vec::new();
-        pass_surface_ore_and_stone(&mut a, 300.0, 325.0, 7, 166, &mut pa, &mut crate::worldgen::noise::Rng(42));
-        pass_surface_ore_and_stone(&mut b, 300.0, 325.0, 7, 166, &mut pb, &mut crate::worldgen::noise::Rng(42));
+        pass_surface_ore_and_stone(&mut a, 300.0, 325.0, 325.0, 7, 166, &mut pa, &mut crate::worldgen::noise::Rng(42));
+        pass_surface_ore_and_stone(&mut b, 300.0, 325.0, 325.0, 7, 166, &mut pb, &mut crate::worldgen::noise::Rng(42));
         assert_eq!(a.tiles, b.tiles, "a == b: the pass stream replays");
         assert_eq!(pa, pb, "the ore-patch ledger replays");
         assert!(
@@ -5846,7 +5860,8 @@ mod f240_tests {
         // overload's `!halfBrick()` cancels the half-brick arm as well.
         let mut half = platform_world(0);
         for x in 99..=100 {
-            half.tiles[half.index(x, 100)].flags |= FLAG_HALF_BRICK;
+            let hi = half.index(x, 100);
+            half.tiles[hi].flags |= FLAG_HALF_BRICK;
         }
         assert!(!solid_tile2_tile(&half, 99, 100));
         // Top-sloped brick 41: not in `tileTable` (`Main.cs` writes) and

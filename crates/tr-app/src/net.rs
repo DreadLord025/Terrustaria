@@ -137,7 +137,7 @@ pub mod id {
     pub const COMBAT_TEXT_STRING: u8 = 119;
     /// `84 PlayerStealth` (W4-g50, S1-I-4): `(byte)plr + (float)stealth`
     /// (`MessageID.cs:182`, `NetMessage.cs:1197-1204`,
-    /// `MessageBuffer.cs:3246-3260` — the host overrides the id to the
+    /// `MessageBuffer.cs:3338-3352` — the host overrides the id to the
     /// sender and relays). Both directions.
     pub const PLAYER_STEALTH: u8 = 84;
     /// `92 SyncExtraValue` (`MessageID.cs:198`) — `(short)` npc slot,
@@ -1673,6 +1673,14 @@ pub struct PlayerNet {
     /// (`MessageBuffer.cs:915-918`); the `16` reader derives it from
     /// `statLife <= 0` (`:1111`).
     pub dead: bool,
+    /// `Player.showLastDeath` / `Player.lastDeathPostion` /
+    /// `Player.lastDeathTime` (`Player.cs:832-836`): stamped by
+    /// `Player.KillMe` (`Player.cs:39225-39227`) for every slot, so the
+    /// map draws the peer's death marker (`Main.cs:57263-57287`,
+    /// c1695/c1696/c1698/c1703). `None` = never died.
+    pub show_last_death: bool,
+    pub last_death_position: Option<(f32, f32)>,
+    pub last_death_time: Option<std::time::SystemTime>,
     /// `Player.difficulty` (0 softcore / 1 mediumcore / 2 hardcore /
     /// 3 creative) — fed by `4 PlayerInfo`'s bitsByte24 bits 0/1/3
     /// (`NetMessage.cs:168-182`, the same decode the host's accept gate
@@ -1754,10 +1762,15 @@ pub struct PlayerNet {
     /// stored-not-simulated on the peer. `None` = never synced.
     pub loadout: Option<SyncLoadout>,
     /// `Main.player[id].host`, fed by `161 HostToken`
-    /// (`MessageBuffer.cs:4471-4476`). The port has no `Netplay.HostToken`
-    /// config, so the compare refuses every claim and this stays false
-    /// (stored-not-simulated). W4-g51 f21 cross-check.
+    /// (`MessageBuffer.cs:4579-4584`), compared against the configured
+    /// `Netplay.HostToken` (the port's `TR_HOST_TOKEN`, `crate::env::host_token`).
     pub host: bool,
+    /// `Player.spectating` (`Player.cs:1618`, default -1 = not spectating),
+    /// fed by `150 SpectatePlayer` (`MessageBuffer.cs:4467-4491`; host
+    /// `SetOrRequestSpectating` `Player.cs:17331-17374` / stop relay
+    /// `:4483-4484`, client apply `:4486-4489`). Stored-not-simulated (the
+    /// spectating camera is unported).
+    pub spectating: i16,
     /// `Main.countsAsHostForGameplay[id]`, fed by `139 SetCountsAsHostForGameplay`
     /// (`MessageBuffer.cs:4230-4237`). The flag gates a co-op peer's host-side
     /// gameplay authority (`CreativePowersHelper.cs:217`); the port stores it
@@ -1901,6 +1914,9 @@ impl Default for PlayerNet {
             deaths_pve: 0,
             deaths_pvp: 0,
             dead: false,
+            show_last_death: false,
+            last_death_position: None,
+            last_death_time: None,
             difficulty: 0,
             skin_variant: 0,
             voice_variant: 1,
@@ -1935,6 +1951,7 @@ impl Default for PlayerNet {
             trackers: None,
             loadout: None,
             host: false,
+            spectating: -1,
             counts_as_host: false,
             zone: PlayerZone {
                 player_id: 0,
@@ -6043,7 +6060,16 @@ impl C2s {
             },
             // `MessageBuffer.cs:1589-1603`: the request is one `(short)` slot.
             Self::Pickup { drop } => w.i16(*drop as i16),
-            Self::NetModule { module, body } => w.u16(*module).raw(body),
+            // An empty body is a dropped module frame (`module_body`'s
+            // oversize drop, `netmodules.rs`): emit no frame at all, matching
+            // the C# `NetPacket.ShrinkToFit` throw path where nothing is sent
+            // (`NetPacket.cs:41-48`).
+            Self::NetModule { module, body } => {
+                if body.is_empty() {
+                    return Vec::new();
+                }
+                w.u16(*module).raw(body)
+            }
             Self::NpcStrike(st) => st.write_to(w),
             // `NetMessage.cs:1125-1127` — one `(short)` slot.
             Self::CatchNpc { npc } => w.i16(*npc),
@@ -7142,6 +7168,11 @@ impl S2c {
             Self::TileBlock(b) => return b.frame(),
             Self::SectionRange(r) => return r.frame(),
             Self::NetModule { module, body } => {
+                // An empty body is a dropped module frame (`module_body`'s
+                // oversize drop, `netmodules.rs`): emit no frame at all.
+                if body.is_empty() {
+                    return Vec::new();
+                }
                 return NetWriter::open(id::NET_MODULE)
                     .u16(*module)
                     .raw(body)

@@ -991,9 +991,12 @@ impl TileEntities {
         true
     }
 
-    /// The one-slot entities' item write (`TEItemFrame.item = …`).
+    /// The one-slot entities' item write (`TEItemFrame.item = …`). The
+    /// liveness gate matches C# `TryGet<TEItemFrame>`: a removed id is not in
+    /// `ByID` (`TileEntity.cs:126`, `:159-167`), so a tombstoned slot refuses
+    /// the write instead of resurrecting.
     pub fn set_item(&mut self, id: u32, item: Option<TeItem>) -> bool {
-        let Some(entity) = self.by_id.get_mut(id as usize) else {
+        let Some(entity) = self.by_id_mut(id) else {
             return false;
         };
         if !entity.kind.has_item_slot() {
@@ -1033,35 +1036,22 @@ impl TileEntities {
         }
     }
 
-    /// `LoadTileEntities` (`WorldFile.cs:3315-3357`): the count, a record per
+    /// `LoadTileEntities` (`WorldFile.cs:3377-3419`): the count, a record per
     /// entity, then the re-validation pass — the C# drops the entities whose
-    /// cell left the world (`WorldGen.InWorld(..., 1)`, `:3334`) or whose
-    /// `CheckValidTile` fails (`:3338`), which the port reads as the bounds
+    /// cell left the world (`WorldGen.InWorld(..., 1)`, `:3396`) or whose
+    /// `CheckValidTile` fails (`:3400`), which the port reads as the bounds
     /// band plus [`TeKind::is_tile_valid`]. A truncated stream returns `None`
     /// so the caller bails instead of half-loading the books.
     ///
-    /// Deviations from the C# load:
-    /// - the C# reassigns the ids on load (`tileEntity.ID = num2++`, `:3323`)
-    ///   and then sets `TileEntitiesNextID = num` (`:3330`); the port keeps
-    ///   the **stored** id so a save round-trips them exactly, and `next_id`
-    ///   runs to `max(id) + 1` (0 when the section is empty). The drops do
-    ///   not rewind it — the C#'s next id is the read count, likewise
-    ///   unmoved by the validation pass.
-    /// - `by_id` is indexed by id (`get_by_id`/`by_id_mut` take it as the
-    ///   index), so an id that ends up with no live entity keeps its slot
-    ///   rather than shifting every later id down: a dropped record leaves
-    ///   the same cleared shell [`TileEntities::remove_at`] leaves behind (the
-    ///   payload emptied, the cell no longer mapped in `by_position`, so
-    ///   `place`/`get_at` never see it), and an id with no record at all (a
-    ///   gap in a hand-written file) leaves a void slot.
-    /// - a duplicated cell: the C# removes the earlier entity from *both*
-    ///   books before the add (`:3324-3327`), so only the last survives; the
-    ///   port's id book cannot shrink, so the earlier slot is tombstoned in
-    ///   `remove_at`'s shape (payload cleared, cell taken by the new id) and
-    ///   only the last record is reachable through `by_position`.
-    /// - an id at or past [`MAX_TILE_ENTITIES`] is dropped on its own (the C#
-    ///   keys `ByID` by id and would keep it, `TileEntity.cs:21`); one such
-    ///   record no longer fails the whole section.
+    /// The ids follow the C# load: every record in file order takes the next
+    /// sequential id (`tileEntity.ID = num2++`, `:3385`) and `next_id` is set
+    /// to the record count (`TileEntitiesNextID = num`, `:3392`); the stored
+    /// id is discarded. A duplicate cell keeps the last record in file order:
+    /// the C# removes the earlier entity from both books before the add
+    /// (`:3386-3390`), so the port tombstones the earlier slot (payload
+    /// cleared, cell taken by the new id). A record dropped by the validation
+    /// pass keeps its slot with the payload emptied (`remove_at`'s shape) and
+    /// never claims its cell.
     /// - the item holders get the `IFixLoadedData` pass on load (a banned kind
     ///   turns to air, as `on_world_loaded` does for the `.wld` path); the
     ///   stack/prefix arms still need the app's item tables.
@@ -1072,63 +1062,30 @@ impl TileEntities {
             // A short read anywhere in the section is a corrupt file.
             records.push(TileEntity::read(r)?);
         }
-        // The C# applies the duplicate-cell rule as it reads (`TryGetAt` ->
-        // `Remove` -> `Add`, `WorldFile.cs:3382-3391`), so the LAST record for
-        // a cell in FILE order owns it. Remember that winner before the id
-        // sort below reorders the records (a stable sort only keeps ties in
-        // file order, so two different ids would be swapped).
-        let mut last_at_cell: HashMap<(i16, i16), usize> = HashMap::new();
-        for (i, rec) in records.iter().enumerate() {
-            last_at_cell.insert((rec.x, rec.y), i);
-        }
-        // `write_all` emits the records in id order; a hand-written file need
-        // not be, and the books are indexed by id — sort so the slots line up.
-        // The file index rides along for the duplicate-cell winner above.
-        let mut records: Vec<(usize, TileEntity)> =
-            records.into_iter().enumerate().collect();
-        records.sort_by_key(|(_, e)| e.id);
-
         let mut out = TileEntities::default();
-        let mut iter = records.into_iter().peekable();
-        while let Some((file_idx, mut rec)) = iter.next() {
-            let id = rec.id;
-            // The books are a vector indexed by id, so an id band is only
-            // sane up to the ceiling; the vanilla per-chunk cap
-            // (`MaxEntitiesPerChunk = 1000`, `TileEntity.cs:14`) keeps real
-            // ids far below it. One record past it is dropped on its own —
-            // the C# keys `ByID` by id and would keep it (`TileEntity.cs:21`),
-            // but the port's vector cannot synthesize the million void slots
-            // up to that band, and one bad record must not fail the section.
-            if id as usize >= MAX_TILE_ENTITIES {
-                continue;
+        for (seq, mut rec) in records.into_iter().enumerate() {
+            let id = seq as u32;
+            // `LoadTileEntities` (`WorldFile.cs:3385`): the stored id is
+            // discarded; the record takes the next sequential id.
+            rec.id = id;
+            // `TryGetAt` -> `TileEntity.Remove` (`WorldFile.cs:3386-3389`):
+            // the earlier entity at the cell is dropped from both books
+            // before the add, so only the last record in file order owns the
+            // cell. The port's id book cannot shrink, so the earlier slot is
+            // tombstoned in `remove_at`'s shape (payload cleared, cell taken
+            // by the new id).
+            if let Some(&prev) = out.by_position.get(&(rec.x, rec.y)) {
+                if let Some(p) = out.by_id.get_mut(prev as usize) {
+                    p.data = TeData::None;
+                }
             }
-            // Ids with no record at all: the void slot that keeps `by_id`
-            // index-aligned with the stored ids.
-            while out.next_id < id {
-                out.by_id.push(cleared_slot(out.next_id));
-                out.next_id += 1;
-            }
-            // The re-validation pass (`WorldFile.cs:3332-3342`).
+            // The re-validation pass (`WorldFile.cs:3393-3414`).
             let (x, y) = (rec.x as i32, rec.y as i32);
-            // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3334` →
+            // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3396` →
             // `WorldGen.cs:9688-9695`): the one-tile border ring is outside
             // the loadable world, unlike `World::in_bounds`'s fluff 0.
             let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
-            // The file-order duplicate-cell winner: an earlier record for the
-            // same cell is superseded by the later one (`WorldFile.cs:3382-3391`).
-            let wins_cell = last_at_cell.get(&(rec.x, rec.y)) == Some(&file_idx);
-            if in_world && wins_cell && rec.kind.is_tile_valid(world, x, y) {
-                // `LoadTileEntities`'s `TryGetAt` → `TileEntity.Remove`
-                // (`WorldFile.cs:3324-3327`): the earlier entity at the cell
-                // is dropped from both books before the add, so only the last
-                // record survives. The port's id book cannot shrink, so the
-                // earlier slot is tombstoned in `remove_at`'s shape (payload
-                // cleared, cell taken by the new id).
-                if let Some(&prev) = out.by_position.get(&(rec.x, rec.y)) {
-                    if let Some(p) = out.by_id.get_mut(prev as usize) {
-                        p.data = TeData::None;
-                    }
-                }
+            if in_world && rec.kind.is_tile_valid(world, x, y) {
                 // The `.trwld` section is a character-file trust boundary like
                 // the `.wld` load, so the item holders get the same
                 // `FixAgainstExploit` pass `on_world_loaded` runs
@@ -1138,16 +1095,12 @@ impl TileEntities {
             } else {
                 // Dropped: the id keeps its slot with the payload emptied —
                 // `remove_at`'s shape.
-                rec.data = TeData::None;
+                rec = cleared_slot(id);
             }
             out.by_id.push(rec);
-            out.next_id = id + 1;
-            // `ByID` is keyed by id: a repeated id is corrupt, the first
-            // record wins and the rest are dropped.
-            while iter.peek().is_some_and(|(_, e)| e.id == id) {
-                iter.next();
-            }
         }
+        // `TileEntitiesNextID = num` (`WorldFile.cs:3392`).
+        out.next_id = count;
         Some(out)
     }
 }
@@ -1168,7 +1121,7 @@ const MAX_TILE_ENTITIES: usize = 1 << 20;
 /// [`MAX_TILE_ENTITIES`] would pad ~1M tombstones (≈170 MB). A server's
 /// `AssignNewID` counter (`TileEntity.cs:39-42`) starts from the loaded
 /// book's count (a `.wld` load reassigns ids sequentially,
-/// `WorldFile.cs:3323-3324`) and grows only with placements; 65 536 slots
+/// `WorldFile.cs:3384-3385`) and grows only with placements; 65 536 slots
 /// (≈11 MB worst case) sits far above any real world's book while bounding
 /// a single packet's padding. `read_all` keeps the wider
 /// [`MAX_TILE_ENTITIES`] bound for the port's own `.trwld` saves.
@@ -1188,7 +1141,7 @@ fn cleared_slot(id: u32) -> TileEntity {
     }
 }
 
-/// `Item.FixAgainstExploit` (`Item.cs:49489-49498`) on one loaded slot, the arm
+/// `Item.FixAgainstExploit` (`Item.cs:41680-41695`) on one loaded slot, the arm
 /// reachable from tr-core: a `ItemsThatShouldNotBeInInventory` kind turns to
 /// air (`TurnToAir()`, the port's `None`). The `stack > maxStack` clamp and the
 /// `prefix != 0 && !CanRollPrefix(prefix)` reset need the item max-stack and
@@ -1236,7 +1189,7 @@ fn fix_loaded_data(data: &mut TeData) {
 ///
 /// The C# enum itself is one-based (`None=0, Day=1, Night=2, … Liquid=7`) and
 /// the save/`10`-trailer byte is that enum value (`(byte)this.logicCheck`,
-/// `:384`), not the `frameY / 18` index. [`sensor_check_to_wire`] /
+/// `:385`), not the `frameY / 18` index. [`sensor_check_to_wire`] /
 /// [`sensor_check_from_wire`] are the boundary map; without them a vanilla
 /// Day sensor reads as Night and a Liquid sensor drops out of the state match.
 /// `None` has no `frameY / 18` value, so the port carries it as
@@ -1254,7 +1207,7 @@ pub const SENSOR_LIQUID: u8 = 6;
 const SENSOR_LIQUID_GRACE: i32 = 15;
 
 /// The internal index → the C# save/`10`-trailer byte
-/// (`(byte)this.logicCheck`, `TELogicSensor.cs:384`): the enum's `None` head
+/// (`(byte)this.logicCheck`, `TELogicSensor.cs:385`): the enum's `None` head
 /// plus the `frameY / 18` index. [`SENSOR_NONE`] (and the unused internal 7)
 /// writes 0; an unknown enum byte kept from a save (8..=254) goes back
 /// verbatim, as the C# casts the enum straight out with no range check.
@@ -1266,7 +1219,7 @@ pub fn sensor_check_to_wire(check: u8) -> u8 {
     }
 }
 
-/// The C# save byte → the internal index (`TELogicSensor.cs:393`): 1..=7 is
+/// The C# save byte → the internal index (`TELogicSensor.cs:394`): 1..=7 is
 /// Day..Liquid, byte 0 is `None`. Any other enum byte is corrupt but the C#
 /// keeps it as-is (`(LogicCheckType)reader.ReadByte()`, no range check) and
 /// re-emits it, so it is stored verbatim; 255 stays the port's `None` sentinel.
@@ -1383,18 +1336,35 @@ fn sensor_sanity_check(world: &World, x: i16, y: i16) -> bool {
         .is_some_and(|t| t.active() && t.kind == 423)
 }
 
-/// `TELogicSensor.Update` + `UpdateEndInternal` (`TELogicSensor.cs:103-152`):
-/// the per-sensor state scan — the Day/Night kinds trip the wire on the
-/// rising edge only, the rest on every change — then the trips fire through
-/// `HitSwitch` in one pass, with the PlayerAbove trips setting
-/// `blockPlayerTeleportationForOneIteration` for their hit. `player_boxes`
-/// are the live players' pixel hitboxes; `day_time_in` is `Main.dayTime`.
-pub fn update_logic_sensors(
+/// The deferred half of `TELogicSensor.Update`: the `tripPoints` the scan
+/// queued and the `markedIDsForRemoval` ids, fired / removed by
+/// `UpdateEndInternal` (`TELogicSensor.cs:82-104`) after every
+/// `TileEntity.Update` has run (`TileEntity.cs:52-60` `PerformUpdates`:
+/// `UpdateStart` → `foreach Update` → `UpdateEnd`).
+pub struct LogicSensorPending {
+    /// `tripPoints` (`TELogicSensor.cs:25`): `(anchor, PlayerAbove)` per
+    /// tripped sensor, in scan order.
+    pub trips: Vec<((i16, i16), bool)>,
+    /// `markedIDsForRemoval` (`TELogicSensor.cs:27`): the `Kill`ed sensors
+    /// the `UpdateEnd` pass removes (`:96-103`).
+    pub doomed: Vec<u32>,
+}
+
+/// `TELogicSensor.Update` (`TELogicSensor.cs:103-152`): the per-sensor state
+/// scan — the Day/Night kinds trip the wire on the rising edge only, the rest
+/// on every change — collecting the trips that `UpdateEndInternal` later
+/// fires through `HitSwitch` (`:85-93`, with the PlayerAbove trips setting
+/// `blockPlayerTeleportationForOneIteration` for their hit). A `Kill`'s own
+/// `HitSwitch` (`:343-368`) still fires here, during `Update`, as in the C#.
+/// `player_boxes` are the live players' pixel hitboxes; `day_time_in` is
+/// `Main.dayTime`. Pair with [`flush_logic_sensor_trips`] after the rest of
+/// the TE `Update`s (the `UpdateEnd` order).
+pub fn scan_logic_sensors(
     world: &mut World,
     wiring: &mut crate::wiring::Wiring,
     day_time_in: bool,
     player_boxes: &[(i32, i32, i32, i32)],
-) {
+) -> LogicSensorPending {
     let mut trips: Vec<((i16, i16), bool)> = Vec::new();
     let mut doomed: Vec<u32> = Vec::new();
     let entities: Vec<(i16, i16, u8, bool, i32, u32)> = {
@@ -1482,20 +1452,49 @@ pub fn update_logic_sensors(
             trips.push(((x, y), check == SENSOR_PLAYER_ABOVE));
         }
     }
-    // `UpdateEndInternal` (`:82-104`): the trips fire first (`:85-95`, the
-    // PlayerAbove trips setting `blockPlayerTeleportationForOneIteration`
-    // for their hit), then the `Kill`s collected during the scan are
-    // removed (`:96-103`).
-    for ((tx, ty), player_above) in trips {
+    LogicSensorPending { trips, doomed }
+}
+
+/// `TELogicSensor.UpdateEndInternal` (`TELogicSensor.cs:82-104`): the trips
+/// queued by [`scan_logic_sensors`] fire first (`:85-95`, the PlayerAbove
+/// trips setting `blockPlayerTeleportationForOneIteration` for their hit),
+/// then the `Kill`s collected during the scan are removed (`:96-103`).
+/// `after_trip` runs once per trip right after its `HitSwitch` returned —
+/// the sound cues that call filled (the Mech-28 click, then the wired
+/// flood's door cues) belong per trip, as every C# `HitSwitch` plays them
+/// before the next `tripPoint` (`:85-93`).
+pub fn flush_logic_sensor_trips(
+    world: &mut World,
+    wiring: &mut crate::wiring::Wiring,
+    pending: LogicSensorPending,
+    mut after_trip: impl FnMut(&mut crate::wiring::Wiring),
+) {
+    for ((tx, ty), player_above) in pending.trips {
         if player_above {
             wiring.set_block_player_teleportation(true);
         }
         wiring.hit_switch(world, tx as i32, ty as i32);
         wiring.set_block_player_teleportation(false);
+        after_trip(wiring);
     }
-    for id in doomed {
+    for id in pending.doomed {
         world.tile_entities.remove_by_id(id);
     }
+}
+
+/// `TELogicSensor.Update` + `UpdateEndInternal` (`TELogicSensor.cs:103-152`)
+/// in one call: the scan then its flush. For callers that do not run the
+/// rest of `TileEntity.PerformUpdates` between the two (the app's pass uses
+/// [`scan_logic_sensors`] + [`flush_logic_sensor_trips`] around the training
+/// dummies' `Update`, `TileEntity.cs:52-60`).
+pub fn update_logic_sensors(
+    world: &mut World,
+    wiring: &mut crate::wiring::Wiring,
+    day_time_in: bool,
+    player_boxes: &[(i32, i32, i32, i32)],
+) {
+    let pending = scan_logic_sensors(world, wiring, day_time_in, player_boxes);
+    flush_logic_sensor_trips(world, wiring, pending, |_| {});
 }
 
 /// `FigureCheckState` (`TELogicSensor.cs:277-281`): the check type rides the
@@ -1720,7 +1719,7 @@ mod tests {
 
     #[test]
     fn registration_order_matches_the_manager() {
-        // `TileEntitiesManager.RegisterAll` (`:27-40`): the ids are the
+        // `TileEntitiesManager.RegisterAll` (`:26-39`): the ids are the
         // registration order.
         assert_eq!(TeKind::TrainingDummy as u8, 0);
         assert_eq!(TeKind::ItemFrame as u8, 1);
@@ -1744,7 +1743,7 @@ mod tests {
 
     /// The `networkSend: true` shape differs from the save shape: the
     /// one-slot item kinds drop the presence byte, the dummy narrows to a
-    /// short, the logic sensor writes nothing (`TELogicSensor.cs:380-396`).
+    /// short, the logic sensor writes nothing (`TELogicSensor.cs:381-397`).
     #[test]
     fn w4_g51_the_net_codec_differs_from_the_save_codec() {
         // Item frame: the raw triple, no presence byte.
@@ -1833,7 +1832,7 @@ mod tests {
         let bytes = w.into_inner();
         assert_eq!(bytes.len(), 1 + 2 + 2);
         let back = TileEntity::read_net(&mut Reader::new(&bytes)).expect("decode");
-        // The network send carries no check byte (`TELogicSensor.cs:380-387`),
+        // The network send carries no check byte (`TELogicSensor.cs:381-388`),
         // so the decode keeps the ctor state: the port's internal `None`
         // sentinel (255; the internal 0..=6 index is Day..Liquid, mapped from
         // the C# save byte 1..=7 by `sensor_check_from_wire`).
@@ -1847,7 +1846,7 @@ mod tests {
         );
     }
 
-    /// `add_net` lands the record at the forced id (`MessageBuffer.cs:3289`)
+    /// `add_net` lands the record at the forced id (`MessageBuffer.cs:3383`)
     /// and `remove_by_id` tombstones it (`TileEntity.Remove`, `:118-133`).
     #[test]
     fn w4_g51_add_net_forces_the_id_and_remove_tombstones() {
@@ -1876,6 +1875,23 @@ mod tests {
         // tombstoned slot is no longer live either.
         assert!(book.remove_by_id(99).is_none());
         assert!(book.remove_by_id(5).is_none());
+    }
+
+    /// c29093/c29103/c29105: a removed id reads as absent from both books like
+    /// the C# `ByID.Remove` (`TileEntity.cs:126`) — `get_by_id`/`by_id_mut`
+    /// fail and `set_item` refuses the stale write instead of resurrecting the
+    /// tombstoned slot.
+    #[test]
+    fn tombstoned_ids_read_as_absent_and_refuse_set_item() {
+        let mut book = TileEntities::default();
+        let id = book.place_unchecked(TeKind::ItemFrame, 10, 10);
+        assert!(book.set_item(id, Some(TeItem { kind: 42, prefix: 0, stack: 1 })));
+        assert!(book.remove_by_id(id).is_some());
+        assert!(book.get_by_id(id).is_none());
+        assert!(book.by_id_mut(id).is_none());
+        assert!(!book.set_item(id, Some(TeItem { kind: 42, prefix: 0, stack: 1 })));
+        assert!(book.item(id).is_none());
+        assert_eq!(book.live_entities().count(), 0);
     }
 
     /// One `86` packet must not pad the dense book up to the save ceiling:
@@ -2385,12 +2401,14 @@ mod tests {
             .filter(|e| loaded.get_at(e.x, e.y) == Some(e))
             .count();
         assert_eq!(reachable, 1);
-        // Their ids keep the cleared slot `remove_at` leaves (empty payload,
-        // unclaimed cell), which is what keeps `by_id` index-aligned.
+        // The dropped records keep their sequential slots, tombstoned like
+        // `remove_at` (payload cleared, unclaimed cell); `get_by_id` treats
+        // them as absent (`ByID.Remove` in C#, `TileEntity.cs:126`).
         for id in 1..4 {
-            assert_eq!(loaded.get_by_id(id).map(|e| e.data.clone()), Some(TeData::None));
+            assert!(loaded.get_by_id(id).is_none());
+            assert_eq!(loaded.by_id[id as usize].data, TeData::None);
         }
-        // `next_id` runs past the highest stored id, drops included.
+        // `next_id` is the record count (`TileEntitiesNextID = num`, `:3392`).
         assert_eq!(loaded.next_id, 4);
         // The books stay aligned: the next placement lands on its own id.
         let k = world.index(6, 6);
@@ -2485,12 +2503,12 @@ mod tests {
             loaded.get_at(10, 10).unwrap().data,
             TeData::Item(Some(TeItem { kind: 9, prefix: 0, stack: 1 }))
         );
-        // The earlier one keeps its id slot but loses its payload, exactly the
-        // `remove_at` tombstone.
-        assert_eq!(loaded.get_by_id(1).map(|e| (e.x, e.y)), Some((10, 10)));
+        // The earlier one keeps its slot number but loses its payload, and
+        // `get_by_id` reads it as absent like the C# `ByID.Remove`.
+        assert!(loaded.get_by_id(1).is_none());
         assert_eq!(
-            loaded.get_by_id(1).map(|e| e.data.clone()),
-            Some(TeData::None),
+            loaded.by_id[1].data,
+            TeData::None,
             "the replaced record is tombstoned, not kept as a ghost"
         );
         assert_eq!(loaded.get_by_id(5).map(|e| (e.x, e.y)), Some((10, 10)));
@@ -2503,22 +2521,24 @@ mod tests {
             })))
         );
         assert_eq!(loaded.next_id, 6);
-        // A re-save drops the tombstoned half (write_all's filter).
+        // A re-save drops the tombstoned half (write_all's filter) and the
+        // load renumbers the survivors sequentially (C# `LoadTileEntities`).
         let mut again = Writer::new();
         loaded.write_all(&mut again);
         let resaved = again.into_inner();
         let mut r2 = Reader::new(&resaved);
         let reloaded = TileEntities::read_all(&mut r2, &w).expect("the records parse");
-        assert_eq!(reloaded.get_at(10, 10).map(|e| e.id), Some(5));
-        assert_eq!(reloaded.next_id, 6);
+        assert_eq!(reloaded.get_at(10, 10).map(|e| e.id), Some(4));
+        assert_eq!(reloaded.next_id, 5);
     }
 
     #[test]
-    fn an_id_past_the_books_ceiling_drops_only_that_record() {
-        // The C# keys `ByID` by id (`TileEntity.cs:21`) and keeps any id; the
-        // port's `by_id` is a vector indexed by id, so one record past
-        // `MAX_TILE_ENTITIES` is dropped instead of failing the section (a
-        // corrupt hand-written file must not make the whole world unloadable).
+    fn stored_ids_are_renumbered_and_an_out_of_range_id_is_accepted() {
+        // `LoadTileEntities` discards the stored id and assigns ids
+        // sequentially in file order (`tileEntity.ID = num2++`,
+        // `WorldFile.cs:3385`), so any stored id — including one past the
+        // port's old save ceiling — is accepted as in C#, and the last record
+        // for a cell (here the out-of-range id) wins it (`:3386-3390`).
         let mut w = World::new("t".into(), 32, 32);
         let i = w.index(5, 5);
         w.tiles[i] = Tile {
@@ -2538,21 +2558,21 @@ mod tests {
         .write(&mut buf);
         TileEntity {
             id: MAX_TILE_ENTITIES as u32,
-            x: 6,
-            y: 6,
-            kind: TeKind::ItemFrame,
-            data: TeData::Item(None),
+            x: 5,
+            y: 5,
+            kind: TeKind::TrainingDummy,
+            data: TeData::Dummy(3),
         }
         .write(&mut buf);
         let bytes = buf.into_inner();
 
-        let mut r = Reader::new(&bytes);
         let loaded =
-            TileEntities::read_all(&mut r, &w).expect("the rest of the section still loads");
+            TileEntities::read_all(&mut Reader::new(&bytes), &w).expect("the section loads");
         assert_eq!(loaded.entities().count(), 1);
-        assert_eq!(loaded.get_by_id(0).map(|e| (e.x, e.y)), Some((5, 5)));
-        assert_eq!(loaded.next_id, 1);
-        assert!(loaded.get_by_id(MAX_TILE_ENTITIES as u32).is_none());
+        assert_eq!(loaded.get_at(5, 5).map(|e| e.id), Some(1));
+        assert_eq!(loaded.get_by_id(1).unwrap().data, TeData::Dummy(3));
+        assert!(loaded.get_by_id(0).is_none());
+        assert_eq!(loaded.next_id, 2);
     }
 
     #[test]
@@ -2604,8 +2624,11 @@ mod tests {
                 stack: 7
             }))
         );
-        // The superseded half keeps its id slot with the payload cleared.
-        assert_eq!(loaded.get_by_id(5).map(|e| e.data.clone()), Some(TeData::None));
+        // The superseded half keeps its slot number with the payload cleared
+        // and is absent from `get_by_id` (`ByID.Remove`).
+        assert!(loaded.get_by_id(0).is_none());
+        assert_eq!(loaded.by_id[0].data, TeData::None);
+        assert_eq!(loaded.next_id, 2);
     }
 }
 

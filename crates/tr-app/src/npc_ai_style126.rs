@@ -11,7 +11,7 @@
 //! exactly that one hit (`:17731`) — no projectile-space user. The
 //! port's roster declares `NpcKind::StatueMimic` (`npc.rs`), maps it to
 //! 690 (`npc/data.rs`) and dispatches the arm live:
-//! `126 => self.axis_style126(...)` (`npc.rs:9053`).
+//! `126 => self.axis_style126(...)` (`npc.rs:10057`).
 //!
 //! ## The machine
 //!
@@ -64,7 +64,7 @@
 #![allow(dead_code)] // live wiring: the StatueMimic kind + the 126 dispatch arm exist
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use glam::Vec2;
 use tr_core::tiledata::{SET_PLATFORMS, TILE_SOLID};
 use tr_core::{UnifiedRandom, World};
@@ -123,13 +123,13 @@ pub struct Style126Env<'a> {
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
     pub net_mode: i32,
-    /// The current `noTileCollide`. The `Npc` slot has no field, so the
-    /// adapter (`npc.rs:15611`) re-seeds this from the kind default every
-    /// tick: the env carries it in, [`Style126Outcome::no_tile_collide`]
-    /// carries the last write out, and that write reaches the integration
-    /// step only. C#'s `noTileCollide` is a real field that survives ticks
-    /// (`NPC.cs:43935`, `:44117`, `:44162-44173`); persisting it across
-    /// ticks needs an `Npc` field — see audit `a04-s067-2` (cross-file).
+    /// The current `noTileCollide`. The adapter (`npc.rs` `axis_style126`)
+    /// passes `Npc::live_no_tile_collide` in (`npc.rs:18899`) and latches
+    /// [`Style126Outcome::no_tile_collide`] back into that field
+    /// (`npc.rs:18907`), so the write survives ticks like C#'s real
+    /// `noTileCollide` field (`NPC.cs:43935`, `:44117`, `:44162-44173`;
+    /// declared at `npc.rs:5003`, seeded from the kind default at
+    /// `npc.rs:7870`).
     pub no_tile_collide: bool,
     /// The pre-AI depth-scaled `NPC.gravity` (`UpdateNPC_UpdateGravity`,
     /// `NPC.cs:90878-90936`) the state-1 fall adds at `:44148`.
@@ -146,7 +146,8 @@ pub struct Style126Outcome {
     /// `statuemimic_jump` (`:44063`/`:44074`), `statuemimic_laugh`
     /// (`:44102`). The audio family owns the pitch draws.
     pub sounds: Vec<(&'static str, f32, f32)>,
-    /// The last `noTileCollide` write (the per-state flips).
+    /// The last `noTileCollide` write (the per-state flips); the adapter
+    /// latches it back into `Npc::live_no_tile_collide` (`npc.rs:18907`).
     pub no_tile_collide: bool,
 }
 
@@ -155,17 +156,22 @@ fn length(v: Vec2) -> f32 {
     ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
-/// The target slot's candidate — the style16 `target_of` fallback.
+/// The target slot's candidate — the style16/125 `target_of` fallback.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
+    // `Main.player[this.target]` (`NPC.cs:43955`) indexes the fixed 256-slot
+    // C# array, so the read can never miss; the port's slot-indexed slice may
+    // be shorter (or empty in a test / front-end tick), so a stale slot falls
+    // back to 0 and a missing slot to the inactive C# dummy
+    // (`npc_target::NO_TARGET`) instead of panicking.
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
-/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:70492-70509`): the
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`): the
 /// platform-aware solid — active && solid && ((platform && (half ||
 /// topSlope)) || slope == 0) && !half && !inactive; null = solid,
 /// out-of-bounds = false (the catch).
@@ -714,5 +720,47 @@ mod tests {
             assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
             assert_eq!(a.ai[0].to_bits(), b.ai[0].to_bits(), "state @{tick}");
         }
+    }
+
+    /// An empty `players` slice must not panic (the C# reads the fixed
+    /// `Main.player[target]` array, `NPC.cs:43955`): the missing slot falls
+    /// back to `NO_TARGET` as in `npc_ai_style125::target_of`.
+    #[test]
+    fn w4_d33_s126_empty_players_do_not_panic() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(126);
+        // State 0 (the lurk): the TargetClosest guard is skipped and the
+        // target read uses the dummy.
+        let mut n = mimic(100.0, 100.0);
+        let mut env = Style126Env {
+            world: &w,
+            rng: &mut rng,
+            players: &[],
+            net_mode: 0,
+            no_tile_collide: false,
+            gravity: 0.3,
+            ticker: 7,
+        };
+        let _ = style126_step(&mut n, &mut env);
+        assert_eq!(n.ai[0], 0.0, "still lurking");
+        // State 1 (the revealed hop): the countdown fires and the launch
+        // reads the dummy target.
+        let mut n = mimic(100.0, 100.0);
+        n.ai[0] = 1.0;
+        n.local_ai[2] = 1.0; // skip the scare
+        n.ai[2] = 1.0; // the countdown's last tick
+        n.vy = 0.0;
+        let mut env = Style126Env {
+            world: &w,
+            rng: &mut rng,
+            players: &[],
+            net_mode: 0,
+            no_tile_collide: false,
+            gravity: 0.3,
+            ticker: 7,
+        };
+        let _ = style126_step(&mut n, &mut env);
+        assert_eq!(n.ai[2], 20.0, "the countdown reset");
+        assert!(n.vy < -9.0, "the hop lift, vy {}", n.vy);
     }
 }

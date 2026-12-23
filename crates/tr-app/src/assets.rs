@@ -652,6 +652,9 @@ pub(crate) const WORLD_ICON_SHEETS: &[&str] = &[
     // the static fallback the port cycles.
     "UI/IconEverything",
     "UI/IconHallowEverything",
+    // The Zenith animated sheet (`GetIconElement`, `AWorldListItem.cs:175`):
+    // `Images/UI/IconEverythingAnimated`, 7x16 cells drawn by `UpdateGlitchAnimation`.
+    "UI/IconEverythingAnimated",
     // Drunk (`CorruptionCrimson`, hardmodeVariants true, evilVariants false).
     "UI/IconCorruptionCrimson",
     "UI/IconHallowCorruptionCrimson",

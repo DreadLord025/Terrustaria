@@ -1,42 +1,53 @@
 //! The search-bar element — W4-d83 (research/18b row 49): `UISearchBar`
-//! (`GameContent/UI/Elements/UISearchBar.cs:11-197`). The crafting filter's
+//! (`GameContent/UI/Elements/UISearchBar.cs:11-202`). The crafting filter's
 //! immediate draw (`crafting.rs`, the `UIWrappedSearchBar` variant, row 63)
 //! pre-dates this port; here is the base bar's *state machine*: the
 //! placeholder/contents swap, the display-trim loop, the input-taking latch.
 //! The inner `UITextBox` (row 54) and the IME/`Main.GetInputText` plumbing
 //! stay the caller's seams.
 
-/// `Utils.TrimUserString` (`Utils.cs:2839-2850`): truncate to `length`
+/// `Utils.TrimUserString` (`Utils.cs:3002-3013`): truncate to `length`
 /// **UTF-16 code units** (C# `string.Length`), backing off one unit when the
-/// cut would leave a dangling high surrogate (`:2845-2848`). Shared by the
+/// cut would leave a dangling high surrogate (`:3008-3011`). Shared by the
 /// search bars and `UITextBox.SetText` (`UITextBox.cs:44-49`).
 pub fn trim_user_string(s: &str, length: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.len() <= length {
-        return s.to_string(); // `:2841-2844`
+        return s.to_string(); // `:3004-3007`
     }
     let mut length = length;
     // `char.IsHighSurrogate(s[length - 1])` — 0xD800..=0xDBFF.
     if length > 0 && (0xD800..=0xDBFF).contains(&units[length - 1]) {
-        length -= 1; // `:2847`
+        length -= 1; // `:3010`
     }
-    String::from_utf16_lossy(&units[..length]) // `:2849` Substring
+    String::from_utf16_lossy(&units[..length]) // `:3012` Substring
 }
 
-/// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`):
+/// `Utils.TrimLastCharacter` (`Utils.cs:3015-3018`):
 /// `TrimUserString(s, s.Length - 1)` in UTF-16 units — an emoji costs two.
+/// Deliberate guard deviation: C# computes `TrimUserString("", -1)` and
+/// `Substring(0, -1)` throws `ArgumentOutOfRangeException`; every vanilla
+/// caller guards non-empty (`UITextBox.cs:58`, `UISearchBar.cs:103`), so the
+/// port saturates to `""` instead of panicking (the test pins that guard, not
+/// C# parity).
 pub fn trim_last_character(s: &str) -> String {
     let len = s.encode_utf16().count();
     trim_user_string(s, len.saturating_sub(1))
 }
 
-/// `UISearchBar` (`UISearchBar.cs:11-197`), research/18b row 49 (W4-d83).
+/// `UISearchBar` (`UISearchBar.cs:11-202`), research/18b row 49 (W4-d83).
 /// The port keeps `actualContents`, the display text the inner `UITextBox`
 /// shows (placeholder when empty), the 50-char cap and the input latch.
+/// Deliberate simplification (c23117/c23121): C# starts `actualContents` at
+/// `null` (`:17`) and the wrapper ctor's `SetContents(null, forced: true)`
+/// (`UIWrappedSearchBar.cs:86`) leaves it `null`, so a later unforced
+/// `SetContents("", false)` sees `null == ""` as false and fires
+/// `OnContentsChanged`; the port normalises the unset state to `""`, so that
+/// first empty write is a same-string no-op instead.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchBar {
     /// `actualContents` (`:17`) — the raw query, `""` when showing the
-    /// placeholder.
+    /// placeholder (C#'s `null` is normalised to `""`, see the struct doc).
     pub actual_contents: String,
     /// The inner box's `Text` — the placeholder or the (trimmed) contents.
     pub display_text: String,
@@ -48,27 +59,37 @@ pub struct SearchBar {
     pub is_writing_text: bool,
     /// The ctor's empty-content label (`_textToShowWhenEmpty`, `:13`).
     pub empty_text: String,
+    /// `_text.TextColor` (`:74`, `:79`) — assigned once per `SetContents`
+    /// branch from the pre-trim input (Gray for empty, White otherwise);
+    /// `TrimDisplayIfOverElementDimensions` (`:91-114`) never changes it.
+    pub text_color: [u8; 4],
 }
 
 impl SearchBar {
-    /// The ctor (`:48-65`): empty contents, the placeholder shown in Gray
-    /// (trimmed to the 50-unit cap — `UIWrappedSearchBar.cs:86`'s
-    /// `SetContents(null, forced: true)` reaches `UITextBox.SetText`,
-    /// `UITextBox.cs:44-49`), cap 50, ticker off (`ShowInputTicker = false`,
-    /// `:61`).
+    /// The state after the wrapper ctor: the base ctor (`:48-65`) builds the
+    /// inner box with empty text (`new UITextBox("", scale)` at `:52`, cap 50
+    /// at `:63`, ticker off at `:61`) and does NOT show the placeholder —
+    /// that happens when `UIWrappedSearchBar.cs:86` calls
+    /// `SetContents(null, forced: true)`, whose empty branch (`:72-75`) sets
+    /// `_text.TextColor = Color.Gray` and calls `_text.SetText(_textToShowWhenEmpty.Value, ...)`.
+    /// `UITextBox.SetText` trims to the 50-unit cap (`UITextBox.cs:44-49`),
+    /// so this constructor folds that forced empty `SetContents` in: the
+    /// placeholder is shown in Gray from the start.
     pub fn new(empty_text: &str, scale: f32) -> Self {
         let max_input_length = 50;
         Self {
             actual_contents: String::new(),
-            // `UISearchBar.cs:75`: `_text.SetText(_textToShowWhenEmpty.Value,
-            // _textScale, large: false)` → `UITextBox.SetText` overrides and
-            // does `Utils.TrimUserString(text ?? "", _maxLength)` first
+            // `UISearchBar.cs:75` (inside `SetContents`):
+            // `_text.SetText(_textToShowWhenEmpty.Value, _textScale, large: false)`
+            // → `UITextBox.SetText` overrides and does
+            // `Utils.TrimUserString(text ?? "", _maxLength)` first
             // (`UITextBox.cs:44-47`).
             display_text: trim_user_string(empty_text, max_input_length),
             text_scale: scale,
             max_input_length,
             is_writing_text: false,
             empty_text: empty_text.to_string(),
+            text_color: [128, 128, 128, 255], // `:74` Color.Gray
         }
     }
 
@@ -77,14 +98,13 @@ impl SearchBar {
         !self.actual_contents.trim().is_empty()
     }
 
-    /// The inner box's `TextColor` after a `SetContents` (`:74`, `:79`):
-    /// Gray while the placeholder shows, White otherwise.
+    /// The inner box's `TextColor` (`:74`, `:79`) — stored state assigned in
+    /// [`Self::set_contents`] from the pre-trim branch (Gray while the
+    /// placeholder shows, White otherwise), not re-derived from the trimmed
+    /// `actual_contents` (`TrimDisplayIfOverElementDimensions` never touches
+    /// it).
     pub fn text_color(&self) -> [u8; 4] {
-        if self.actual_contents.is_empty() {
-            [128, 128, 128, 255] // `Color.Gray`
-        } else {
-            [255, 255, 255, 255]
-        }
+        self.text_color
     }
 
     /// `SetContents` (`:67-89`): a same-string write without `forced` is a
@@ -97,23 +117,27 @@ impl SearchBar {
     /// Returns `true` when the change event fires. This is only the `:67-82`
     /// half of the body: the `:83` `TrimDisplayIfOverElementDimensions(0)`
     /// needs the caller's measurement, so [`Self::set_contents_trimmed`] is the
-    /// one-call port for callers that can measure at set time; the bestiary
-    /// still calls the untrimmed form in `app/mod.rs` and clips only the drawn
-    /// copy in `bestiary_screen_draw::draw_search_bar`
-    /// (`crafting::trim_search_display`, `a10-s12-1`) — wiring the live
-    /// callers is cross-file.
+    /// one-call port for callers that can measure at set time; the live
+    /// bestiary input path in `app/mod.rs` routes through
+    /// [`WrappedSearchBar::set_contents_trimmed`] with the box geometry and
+    /// the text measure. The null→`""` normalisation is documented on
+    /// [`SearchBar`].
     pub fn set_contents(&mut self, contents: &str, forced: bool) -> bool {
         if self.actual_contents == contents && !forced {
             return false; // `:69`
         }
         self.actual_contents = contents.to_string();
         if self.actual_contents.is_empty() {
-            // `:74-75`: `_text.SetText(_textToShowWhenEmpty.Value, ...)` —
+            // `:74-75`: `_text.TextColor = Color.Gray;` then
+            // `_text.SetText(_textToShowWhenEmpty.Value, ...)` —
             // `UITextBox.SetText` trims to the 50-unit cap (`UITextBox.cs:44-47`).
+            self.text_color = [128, 128, 128, 255]; // `:74` `Color.Gray`
             self.display_text = trim_user_string(&self.empty_text, self.max_input_length);
         } else {
+            // `:79-81`: `_text.TextColor = Color.White;` then
             // `SetText` → `Utils.TrimUserString(text, _maxLength)`
             // (`UITextBox.cs:44-49`), then the read-back (`:81`).
+            self.text_color = [255, 255, 255, 255]; // `:79` `Color.White`
             self.display_text = trim_user_string(&self.actual_contents, self.max_input_length);
             self.actual_contents = self.display_text.clone();
         }

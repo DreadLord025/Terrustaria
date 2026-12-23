@@ -877,7 +877,7 @@ pub(crate) struct SkyAssets {
     pub(crate) moon_pumpkin: Option<BgTex>,
     pub(crate) moon_snow: Option<BgTex>,
     /// `Images/Misc/Sunflare/flare1/flare2`: `NextHorizonRenderer.DrawSun`'s
-    /// five flare quads (`NextHorizonRenderer.cs:168-181`).
+    /// five flare quads (`NextHorizonRenderer.cs:171-184`).
     pub(crate) sunflare1: Option<BgTex>,
     pub(crate) sunflare2: Option<BgTex>,
     pub(crate) stars: Vec<Option<BgTex>>,
@@ -1752,7 +1752,7 @@ pub(crate) fn draw_sky(
         && star_opacity > 0.0
         && (remix_stars || 255.0 * (1.0 - cloud_alpha * atmo) - sky_r as f32 - 25.0 > 0.0);
     if !map_fullscreen && stars_visible {
-        // `:63113-63117`: the tiny-surface worlds pin bgTopY to 0.
+        // `:64829-64833`: the tiny-surface worlds pin bgTopY to 0.
         let star_top = if world.world_surface <= 30.0 { 0.0 } else { bg_top_y };
         for (i, s) in stars.iter().enumerate() {
             if s.hidden {
@@ -1795,10 +1795,10 @@ pub(crate) fn draw_sky(
                 let dim = 1.0 - shimmer_alpha;
                 color = color.map(|c| (c as f32 * dim) as u8);
             }
-            // `Main.cs:63112-63137` + `DrawStar` `:64828-64853`: the
+            // `DrawStar` `:64828-64853`: the
             // design-space position mapped onto the LOGICAL `sceneArea` and
             // shifted by its `bgTopY`; the wrap applies only to NON-falling
-            // stars (`:63119`); the background matrix scales it by `zoom`.
+            // stars (`:64835`); the background matrix scales it by `zoom`.
             let [px, py] = star_screen_pos(
                 [s.x, s.y],
                 star_top,
@@ -1807,7 +1807,7 @@ pub(crate) fn draw_sky(
                 s.falling,
             );
             let colorf = color.map(|c| c as f32 / 255.0);
-            // `:63140-63157`: the falling trail — up to 29 ghosts behind
+            // `:64856-64872`: the falling trail — up to 29 ghosts behind
             // the head at `fallSpeed * j * 0.4`, scale and colour fading
             // by `1 - j/30`.
             if s.falling {
@@ -1833,7 +1833,7 @@ pub(crate) fn draw_sky(
                     );
                 }
             }
-            // `Main.cs:63172`: `tex.Size() * scale * twinkle`, rotated about
+            // `Main.cs:64888`: `tex.Size() * scale * twinkle`, rotated about
             // the centre. The decompile builds the colour from `default`
             // and assigns only R/G/B (`:64799-64802`) — a zero alpha would
             // make every star invisible under the port's blend, so the
@@ -1945,7 +1945,7 @@ pub(crate) fn draw_sky(
                     [body.x, body.y], size, tex.uv, to_f(color2), body.rotation,
                 );
                 // `HorizonRenderer.DrawSun` (`Main.cs:64662`,
-                // `NextHorizonRenderer.cs:168-181`): five flare quads at the
+                // `NextHorizonRenderer.cs:171-184`): five flare quads at the
                 // sun position — flare1 ×3/×2 at the sunset strength, flare2
                 // ×2/×1.5/×1 at the sunrise strength, all scaled by the
                 // celestial power. The colour is (255,255,255,0) × strength:
@@ -2032,7 +2032,7 @@ pub(crate) fn draw_sky(
                 ((255.0 * num13) as i32) as f32 / 255.0,
             ];
             // The body geometry always uses `Moon[moonType]`'s width
-            // (`num6`, `:62862`) — the event sheets share the 50 px row.
+            // (`num6`, `:64576`) - the event sheets share the 50 px row.
             let moon_w = sky.moon[world.moon_type.min(8) as usize].map_or(50.0, |m| m.w);
             // Logical `sceneArea.totalWidth = screen.x / zoom` and logical
             // `bgTopY` (`Main.cs:64571-64590`, `:64678`), device-scaled by

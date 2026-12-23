@@ -1093,14 +1093,16 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     // (`MessageBuffer.cs:1315-1316`, `:1337`; `net_apply`'s
     // `host_tile_edit`/`client_tile_edit` → `replace_tile_apply`, which
     // covers the 2x2/3x2 chest/dresser/campfire export through the 17/21
-    // replay). `tile` carries the target (`value`); c2761 residual: the
-    // port's `request_edit` has no style parameter, so the 17 body's style
-    // byte is still 0 (`netglue.rs::request_edit` / `C2s::Edit` follow-up).
+    // replay). `tile` carries the target (`value`) and the `17` body's trailing
+    // byte is the computed placement `style` (`Player.cs:40300` sends
+    // `type, style`; `MessageBuffer.cs:1177` reads `num192` and `:1316` passes
+    // it to `WorldGen.ReplaceTile`). The host relays the `17` kind-21 edit so
+    // the peers re-run `ReplaceTile` over the whole area.
     // `:40301-40304` — the item-time + animation re-arm:
     // `SetItemTime((int)(bestPickaxe.useTime * pickSpeed) + (int)(HeldItem
     // .useTime * tileSpeed))` + `SetItemAnimation(bestPickaxe.useTime,
     // pickSpeed)`.
-    app.request_edit(tx, ty, 21, target);
+    app.request_replace_tile(tx, ty, target, style);
     let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
     let tile_speed = app.player.as_ref().map_or(1.0, |p| p.tile_speed_multiplier());
     let pick_use_time = i32::from(registry::get(pick_kind).map_or(0, |d| d.use_time));
@@ -1487,22 +1489,23 @@ mod tests {
     /// c2761 — the block swap rides `17` kind 21 (`Player.cs:40300`
     /// `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
     /// type, style)`): the port's `C2s::Edit` kind 21 encodes the `17` body
-    /// with the target in `value` (style 0 until `request_edit` carries the
-    /// byte) and decodes as `TileEdit` kind 21, which the 17 reader applies
-    /// via `WorldGen.ReplaceTile` (`MessageBuffer.cs:1315-1316`).
+    /// with the target in `value` and the placement `style` in the trailing
+    /// byte (`MessageBuffer.cs:1177` `num192`) and decodes as `TileEdit`
+    /// kind 21, which the 17 reader applies via `WorldGen.ReplaceTile`
+    /// with that style (`MessageBuffer.cs:1315-1316`).
     #[test]
     fn c2761_the_swap_edit_rides_17_kind_21_with_the_target() {
         use crate::net::{C2s, NetReader};
-        let frame = C2s::Edit { x: 10, y: 19, kind: 21, tile: 3 }.encode();
+        let frame = C2s::Edit { x: 10, y: 19, kind: 21, tile: 3, style: 7 }.encode();
         assert_eq!(frame[2], crate::net::id::TILE_EDIT);
         assert_eq!(
             &frame[3..],
-            &[21u8, 10, 0, 19, 0, 3, 0, 0][..],
-            "17 body: kind 21, (short)x, (short)y, value = target 3, style 0"
+            &[21u8, 10, 0, 19, 0, 3, 0, 7][..],
+            "17 body: kind 21, (short)x, (short)y, value = target 3, style 7"
         );
         match C2s::decode(frame[2], &mut NetReader::new(&frame[3..])).expect("decode") {
             C2s::TileEdit(t) => {
-                assert_eq!((t.kind, t.x, t.y, t.value, t.style), (21, 10, 19, 3, 0));
+                assert_eq!((t.kind, t.x, t.y, t.value, t.style), (21, 10, 19, 3, 7));
             }
             other => panic!("expected 17, got {}", other.msg_id()),
         }

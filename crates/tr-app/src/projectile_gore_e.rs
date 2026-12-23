@@ -205,10 +205,10 @@ pub fn rocket_corner_gores(
     }
 }
 
-/// Sites 48-51 — `Kill()`'s 1085 mirror gores (`Projectile.cs:70912-
-/// 70915`): four consecutive `NewGore(Center, -oldVelocity, 1394..1397)`.
+/// Sites 48-51 — `Kill()`'s 1085 mirror gores (`Projectile.cs:72074-
+/// 72077`): four consecutive `NewGore(Center, -oldVelocity, 1394..1397)`.
 /// `old_velocity` is the ALREADY-scaled `base.oldVelocity` (the caller ran
-/// `*= 0.2` and the position pullback at `:70905-70906`); the 10-dust loop
+/// `*= 0.2` and the position pullback at `:72066-72067`); the 10-dust loop
 /// before is the dust lane's. The types are data — only the kicks draw.
 pub fn mirror_gores(
     p: &Projectile,
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:70912-70915` — the mirror: four gores 1394-1397 at
+    /// `Projectile.cs:72074-72077` — the mirror: four gores 1394-1397 at
     /// the centre with -oldVelocity; only the kicks draw (2 per gore).
     #[test]
     fn w4_g16_the_mirror_gores_spawn_the_four_types() {

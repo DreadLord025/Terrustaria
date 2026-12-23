@@ -302,8 +302,8 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:66808-66832`): the
 /// countdown ticks down and at zero spawns the boss on the player closest
-/// to `(maxTilesX / 2, worldSurface / 2) * 16` — the port's single player
-/// stands in for `Player.FindClosest`.
+/// to `(maxTilesX / 2, worldSurface / 2) * 16` via `Player.FindClosest` over
+/// the local seat plus `remote_players` (host / single-player only).
 pub fn update_moon_lord_countdown(app: &mut App) {
     // S1-G-6: the MoonLordShake filter driver (`Main.cs:66812-66823`) runs
     // BEFORE the decrement, on the pre-decrement value, under `!Main.dedServ`
@@ -540,12 +540,18 @@ mod tests {
 
     #[test]
     fn b6d_all_four_towers_count_once_each() {
-        // `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:86708-86725`):
+        // `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:88304-88323`):
         // each of the four tower types sets its OWN flag. The duplicate
         // `NebulaTower` arm left slot 2 (vortex) never set, so a live
         // Vortex pillar read as dead on every update.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.lunar_apocalypse_is_up = true;
+        // The flags are raised by `TriggerLunarApocalypse` (`:88282`); the
+        // update only ever clears them.
+        app.world.tower_active_solar = true;
+        app.world.tower_active_vortex = true;
+        app.world.tower_active_nebula = true;
+        app.world.tower_active_stardust = true;
         for kind in TOWER_ORDER {
             app.npcs.push(tower(kind));
         }
@@ -563,9 +569,13 @@ mod tests {
     #[test]
     fn b6d_the_vortex_death_alone_never_arms_the_doom() {
         // The premature-doom witness: with Solar/Nebula/Stardust alive and
-        // only the Vortex dead, `:86744`'s all-four gate must NOT fire.
+        // only the Vortex dead, `:88342`'s all-four gate must NOT fire.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.lunar_apocalypse_is_up = true;
+        app.world.tower_active_solar = true;
+        app.world.tower_active_vortex = true;
+        app.world.tower_active_nebula = true;
+        app.world.tower_active_stardust = true;
         for kind in [
             NpcKind::SolarTower,
             NpcKind::NebulaTower,
@@ -586,7 +596,7 @@ mod tests {
 
     #[test]
     fn b6d_all_four_down_arms_the_doom() {
-        // `:86744-86746`: no tower and no Moon Lord part alive →
+        // `:88340-88342`: no tower and no Moon Lord part alive →
         // `StartImpendingDoom(3600)`.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.lunar_apocalypse_is_up = true;
@@ -597,7 +607,7 @@ mod tests {
 
     #[test]
     fn b6d_a_living_moon_lord_part_holds_the_doom() {
-        // `:86710-86712`/`:86744`: the core (398) alive keeps `flag` set —
+        // `:88306-88308`/`:88340`: the core (398) alive keeps `flag` set —
         // the countdown must not re-arm while the boss fight runs.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.lunar_apocalypse_is_up = true;
@@ -607,7 +617,7 @@ mod tests {
     }
 
     /// I9-11 — only the core (398) sets the "Moon Lord holds the doom"
-    /// flag (`WorldGen.cs:86710-86712`); a surviving head/hand/free eye must
+    /// flag (`WorldGen.cs:88306-88308`); a surviving head/hand/free eye must
     /// NOT suppress `StartImpendingDoom`.
     #[test]
     fn i9_11_only_the_core_holds_the_doom_not_the_limbs() {
@@ -628,7 +638,7 @@ mod tests {
         }
     }
 
-    /// I9-10 — `WorldGen.cs:86665`'s four `PlayerLOS` probes: a slot that is
+    /// I9-10 — `WorldGen.cs:88261`'s four `PlayerLOS` probes: a slot that is
     /// solid-free but visible to the player is refused.
     #[test]
     fn i9_10_the_slot_test_refuses_the_four_player_los_probes() {
@@ -657,7 +667,7 @@ mod tests {
     }
 
     /// I9-8 — `TriggerLunarApocalypse` ends with `MessageLunarApocalypse()`
-    /// (`WorldGen.cs:86690`): the four pillars raise, then the 43 line
+    /// (`WorldGen.cs:88286`): the four pillars raise, then the 43 line
     /// ("Celestial creatures are invading!") broadcasts in BossOrEvent.
     #[test]
     fn i9_8_the_trigger_broadcasts_the_first_pillar_message() {
@@ -665,7 +675,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
         assert!(world.lunar_apocalypse_is_up);
         assert_eq!(
             chat.messages.last().map(|m| (m.text.clone(), m.color)),
@@ -690,7 +700,7 @@ mod tests {
     }
 
     /// I9-7 — `StartImpendingDoom` broadcasts `Lang.misc[52]` in
-    /// `ChatColors.World` (`WorldGen.cs:86756`), not the invented cold line.
+    /// `ChatColors.World` (`WorldGen.cs:88352`), not the invented cold line.
     #[test]
     fn i9_7_impending_doom_uses_misc_52_and_world_colour() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -703,7 +713,7 @@ mod tests {
     }
 
     /// a20-s15-2 — `Collision.SolidTiles`' bounds refusal
-    /// (`Collision.cs:3470-3485`): a clearance box reaching past the world
+    /// (`Collision.cs:3468-3501`): a clearance box reaching past the world
     /// edge counts as solid, so the slot is refused (the old inline scan
     /// silently skipped the out-of-bounds cells instead).
     #[test]
@@ -751,7 +761,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
         assert_eq!(npcs.len(), 4, "four towers");
         // Replay the C# draw order for this 200x200 world: the no-surface arm
         // (worldSurface 50) draws jitter + both y ranges, no players lets the
@@ -773,7 +783,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
         assert_eq!(npcs.len(), 4, "four towers");
         let mut expected = UnifiedRandom::new(7);
         for pool_len in [4, 3, 2, 1] {
@@ -823,6 +833,217 @@ mod tests {
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             expected,
             "no getGoodWorld draw outside FOR_THE_WORTHY"
+        );
+    }
+
+    /// c25297 — `NPC.NewNPC`'s 200-slot cap (`NPC.cs:81742-81807`): the four
+    /// tower spawns and the Moon Lord core spawn are skipped when every slot
+    /// is occupied, while the post-loop flags/shields/message and the core's
+    /// `Announcement.HasAwoken` (`NPC.cs:81538`) still run and the
+    /// For-the-Worthy roll (`NPC.cs:81731-81741`, before the slot search)
+    /// still draws.
+    #[test]
+    fn c25297_full_npc_cap_skips_the_lunar_spawns() {
+        let mut world = World::new("t".into(), 200, 200);
+        world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut npcs: Vec<Npc> = (0..200).map(|_| tower(NpcKind::SolarTower)).collect();
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
+        assert_eq!(npcs.len(), 200, "the tower spawns observe the 200 cap");
+        assert!(world.lunar_apocalypse_is_up);
+        assert_eq!(
+            chat.messages.last().map(|m| m.text.clone()),
+            Some(crate::lang::misc(43)),
+            "the post-loop message still fires"
+        );
+        // The FTW Next(3) happens at the head of NewNPC, before the slot
+        // search: four draws still ride the caller's stream.
+        let mut expected = UnifiedRandom::new(7);
+        for pool_len in [4, 3, 2, 1] {
+            let _ = expected.next_max(pool_len);
+        }
+        for _ in 0..4 {
+            let _ = expected.next_range(-100, 101);
+            let _ = expected.next_range(50, 50);
+            let _ = expected.next_range(90, 90);
+            let _ = expected.next_max(3);
+        }
+        assert_eq!(rng, expected, "the FTW roll still draws when the cap is full");
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs = (0..200).map(|_| tower(NpcKind::SolarTower)).collect();
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        let before = app.chat.messages.len();
+        update_moon_lord_countdown(&mut app);
+        assert_eq!(app.npcs.len(), 200, "no core past the 200 cap");
+        assert_eq!(app.world.moon_lord_countdown, 0, "the countdown is spent");
+        assert_eq!(
+            app.chat.messages.len(),
+            before + 1,
+            "the announcement still fires outside NewNPC (NPC.cs:81538)"
+        );
+    }
+
+    fn with_player(x: f32, y: f32) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = x;
+        p.y = y;
+        app.player = Some(p);
+        app
+    }
+
+    /// c25303 — `Main.cs:66828` 's `netMode != 1`: a client decrements the
+    /// countdown to zero but never spawns a local Moon Lord core, pays no
+    /// For-the-Worthy draw and posts no `Announcement.HasAwoken`
+    /// (`NPC.SpawnOnPlayer` repeats the guard, `NPC.cs:81453`).
+    #[test]
+    fn c25303_the_countdown_spawn_tail_is_host_only() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        app.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        let expected = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let before = app.chat.messages.len();
+        update_moon_lord_countdown(&mut app);
+        assert_eq!(
+            app.world.moon_lord_countdown, 0,
+            "the client still decrements"
+        );
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::MoonLordCore),
+            "a client spawns no local core"
+        );
+        assert_eq!(
+            app.chat.messages.len(),
+            before,
+            "no awoken line on a client"
+        );
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            expected,
+            "a client draws no For-the-Worthy Next(3)"
+        );
+    }
+
+    /// c25304/c25306/c25307 — `NPC.cs:81537`: `(int)player2.Center.X`,
+    /// `(int)player2.Center.Y - 150`, then `NewNPC`'s `Bottom = (X, Y)`
+    /// (`NPC.cs:81749`) → `(trunc(cx) - w/2, trunc(cy) - 150 - h)`.
+    #[test]
+    fn c25304_the_core_spawn_truncates_the_player_center() {
+        let mut app = with_player(100.25, 200.25);
+        let (cx, cy) = app.player.as_ref().expect("player").center();
+        let (w, h) = NpcKind::MoonLordCore.size();
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        update_moon_lord_countdown(&mut app);
+        let core = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::MoonLordCore)
+            .expect("core");
+        assert_eq!(core.x, (cx as i32) as f32 - w * 0.5);
+        assert_eq!(core.y, ((cy as i32) - 150) as f32 - h);
+        assert_ne!(core.x, cx - w * 0.5, "the fractional centre was the bug");
+    }
+
+    /// c25305 — `Main.cs:66830` → `Player.FindClosest` (`Player.cs:4937-4962`):
+    /// the nearest active, non-dead slot of the whole roster (local seat plus
+    /// `remote_players`); a dead peer is skipped.
+    #[test]
+    fn c25305_find_closest_reads_remote_players() {
+        let mut app = with_player(5000.0, 5000.0);
+        app.remote_players.insert(
+            3,
+            crate::net::PlayerNet {
+                id: 3,
+                x: 40.0,
+                y: 60.0,
+                ..Default::default()
+            },
+        );
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        update_moon_lord_countdown(&mut app);
+        let core = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::MoonLordCore)
+            .expect("core");
+        let (w, h) = NpcKind::MoonLordCore.size();
+        let px = (40.0 + crate::player::WIDTH * 0.5) as i32;
+        let py = (60.0 + crate::player::HEIGHT * 0.5) as i32;
+        assert_eq!(core.x, px as f32 - w * 0.5, "the nearer peer is the target");
+        assert_eq!(core.y, (py - 150) as f32 - h);
+
+        // A dead peer is skipped (`active && !dead`): the local seat wins.
+        let mut app = with_player(100.25, 200.25);
+        app.remote_players.insert(
+            3,
+            crate::net::PlayerNet {
+                id: 3,
+                x: 40.0,
+                y: 60.0,
+                dead: true,
+                ..Default::default()
+            },
+        );
+        let (cx, cy) = app.player.as_ref().expect("player").center();
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        update_moon_lord_countdown(&mut app);
+        let core = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::MoonLordCore)
+            .expect("core");
+        assert_eq!(core.x, (cx as i32) as f32 - w * 0.5);
+        assert_eq!(core.y, ((cy as i32) - 150) as f32 - h);
+    }
+
+    /// c25308/c25309/c25310 — `NPC.cs:81272-81281` + `Utils.cs:961-964`: the
+    /// tablet rect origin is `(int)(ccx - 1250)` and the player rect
+    /// `(int)px - 1250`, then XNA's strict integer `Rectangle.Intersects`.
+    /// Centres 1000.5 / 3500.5 give rect.X = -249 (Right = 2251) and
+    /// r.X = 2250 → true (the old float `|dx| < 2500.0` said false).
+    #[test]
+    fn c25308_anyone_near_cultists_uses_the_c_sharp_int_rects() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let (tw, th) = NpcKind::CultistTablet.size();
+        let cultist = Npc::new(
+            NpcKind::CultistTablet,
+            1000.5 - tw * 0.5,
+            1000.5 - th * 0.5,
+            1,
+            0.0,
+        );
+        app.npcs.push(cultist);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 3500.5 - crate::player::WIDTH * 0.5;
+        p.y = 1000.5 - crate::player::HEIGHT * 0.5;
+        app.player = Some(p);
+        assert!(
+            anyone_near_cultists(&app),
+            "the 0.5-fraction boundary intersects in C#"
+        );
+        // One pixel further right: r.X = 2251 == rect.Right → strict '<' fails.
+        if let Some(p) = app.player.as_mut() {
+            p.x += 1.0;
+        }
+        assert!(
+            !anyone_near_cultists(&app),
+            "px 3501.5 -> r.X 2251, no overlap"
         );
     }
 }

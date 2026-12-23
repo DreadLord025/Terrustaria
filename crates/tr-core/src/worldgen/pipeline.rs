@@ -613,9 +613,9 @@ pub(crate) struct GenVars {
     /// fresh world starts with the C# (0, 0.35) wind instead of `Wind::new`'s
     /// ±0.8 draw (which admits 0 and is 2.3x too wide).
     pub(crate) wind_speed_target: f32,
-    /// `GenVars.worldSurface` (`TerrainPass.cs:232`): the FINAL running
+    /// `GenVars.worldSurface` (`TerrainPass.cs:235`): the FINAL running
     /// surface value (`num3` at the end of the column walk), distinct from
-    /// `Main.worldSurface` (`(int)(num6 + 25)`, `TerrainPass.cs:203`). The
+    /// `Main.worldSurface` (`(int)(num6 + 25)`, `TerrainPass.cs:206`). The
     /// Wall Variety point band keys on this one
     /// (`WorldGen.cs:16709`, `RandomWorldPoint((int)GenVars.worldSurface,…)`).
     pub(crate) world_surface_running: f64,
@@ -2829,14 +2829,20 @@ fn step_seed_finish(
         paint_the_sand_rainbow_and_sand_walls_black(world);
     }
     // `:22656-22664`: the vampire seed tail (`Main.vampireSeed` =
-    // `MicroSeedFlags::VAMPIRISM`). `RandomizeWorldSpawn()` (`:24111`) is
-    // blocked on the unported `Utils.CheckForGoodTeleportationSpot` collision
-    // search (see `do_no_surface`), so the spawn itself is not re-rolled.
+    // `MicroSeedFlags::VAMPIRISM`): `if (!GenVars.worldSpawnHasBeenRandomized)
+    // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }`.
     if opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::VAMPIRISM)
     {
         if !gv.world_spawn_has_been_randomized {
+            super::seed_tails::randomize_world_spawn(
+                world,
+                gv,
+                &mut fc_rng,
+                opts.flags,
+                opts.micro_flags,
+            );
             super::seed_tails::do_additional_changes_around_spawn_if_needed(
                 world,
                 &mut fc_rng,
@@ -2867,19 +2873,20 @@ fn step_seed_finish(
     micro_surface::run(world, &mut fc_rng, opts);
     // `WorldGen.cs:622-625`: `if (noSurface.Enabled) DoNoSurface();` — after
     // `DoStartInHardmode` (`:618-621`, the tail of `micro_surface::run`) and
-    // before the coat/paint block (`:626-641`). PARTIAL: the meteor loop is
-    // ported; `RandomizeWorldSpawn` is blocked (see the helper doc).
+    // before the coat/paint block (`:626-641`): the meteor loop plus the
+    // `RandomizeWorldSpawn` + `DoAdditionalChangesAroundSpawnIfNeeded` tail
+    // (`:1035-1039`).
     if opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
     {
-        do_no_surface(world, &mut fc_rng, opts);
+        do_no_surface(world, gv, &mut fc_rng, opts);
     }
-    // NOTE (c3339): `DoRandomSpawn` (`WorldGen.cs:642-645`) sits between
-    // `DoPaintEverythingNegative` (`:638-641`) and `DoRainbowStuff`
-    // (`:646-649`), which `micro_finish::run` bundles in a foreign file; it is
-    // additionally blocked on `RandomizeWorldSpawn` (see the F162 report).
-    micro_finish::run(world, &mut fc_rng, opts);
+    // `WorldGen.cs:642-645`: `if (randomSpawn.Enabled) DoRandomSpawn();` sits
+    // between `DoPaintEverythingNegative` (`:638-641`) and `DoRainbowStuff`
+    // (`:646-649`), so `micro_finish::run` carries the arm between the two
+    // (`gv` threaded for `GenVars.worldSpawnHasBeenRandomized`).
+    micro_finish::run(world, gv, &mut fc_rng, opts);
     // `WorldGen.cs:650-653`: `if (portalGunInChests.Enabled) DoPortalGunInChests();`
     // — after `DoRainbowStuff` (`:646-649`) and before
     // `DoWorldIsFrozenFinish` (`:654-657`).
@@ -2897,10 +2904,25 @@ fn step_seed_finish(
     {
         do_error_world_finish(world, &mut fc_rng, opts);
     }
-    // NOTE (c3339): `teamBasedSpawns` (`WorldGen.cs:662-674`,
-    // `ExtraSpawnPointManager.GenerateExtraSpawns`, `ExtraSpawnPointManager.cs:91-113`)
-    // is not ported — it needs the `Utils.CheckForGoodTeleportationSpot`
-    // collision search and the `extra_spawn_points` ledger; see the F162 report.
+    // `WorldGen.cs:662-674`: `if (teamBasedSpawns.Enabled) { settings = ...;
+    // ExtraSpawnPointManager.GenerateExtraSpawns(); }` — settings: spawnType
+    // TeamBased, surface = `!worldSpawnHasBeenRandomized &&
+    // Main.isThereAWorldSurface` (`:2998`: `worldSurface > 50.0`), remix,
+    // roundLandmasses, skyblock, extraLiquid.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+    {
+        let surface = !gv.world_spawn_has_been_randomized && world.world_surface > 50.0;
+        super::seed_tails::generate_team_based_extra_spawns(
+            world,
+            gv,
+            &mut fc_rng,
+            opts.flags,
+            opts.micro_flags,
+            surface,
+        );
+    }
     // `WorldGen.cs:675-678`: `if (Variations.noSpiders) NPC.savedStylist = true;`
     // (`noSpiders` = `noSpiderCaves && !manySpiderCaves`, `:218-228`).
     if opts.micro_flags.no_spiders() {
@@ -3168,11 +3190,9 @@ fn do_extra_liquid_finish(
 /// `isThereAWorldSurface` / active-player / ore-cap checks), so the buried
 /// picks run even though a `noSurface` world publishes `world_surface = 25.0`.
 ///
-/// PARTIAL (c3339): the `RandomizeWorldSpawn()` tail (`:1035-1039`) needs
-/// `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`, the
-/// collision-backed 5000-attempt search whose `Collision.*` helpers are not
-/// in tr-core), so it stays a documented gap (see the F162 report).
-fn do_no_surface(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+/// The `RandomizeWorldSpawn()` tail (`:1035-1039`) runs on the same stream
+/// (`seed_tails::randomize_world_spawn` + `do_additional_changes_around_spawn_if_needed`).
+fn do_no_surface(world: &mut World, gv: &mut GenVars, rng: &mut Rng, opts: &GenOptions) {
     use crate::seeds::SeedFlags;
     if opts.flags.contains(SeedFlags::SKYBLOCK) {
         return;
@@ -3199,8 +3219,11 @@ fn do_no_surface(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         );
     }
     // `:1035-1039`: `if (!remixWorldGen && !GenVars.worldSpawnHasBeenRandomized)
-    // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }` —
-    // blocked on the unported `CheckForGoodTeleportationSpot` search above.
+    // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }`.
+    if !opts.flags.contains(SeedFlags::REMIX) && !gv.world_spawn_has_been_randomized {
+        super::seed_tails::randomize_world_spawn(world, gv, rng, opts.flags, opts.micro_flags);
+        super::seed_tails::do_additional_changes_around_spawn_if_needed(world, rng, opts.flags);
+    }
 }
 
 /// `SecretSeed.DoPortalGunInChests` (`WorldGen.cs:2991-3013`): walk
@@ -3603,7 +3626,7 @@ fn step_terrain_height_map(
 ) {
     let (width, height) = (_world.width, _world.height);
     // A1-1: the Reset stand-in (`reset_genvars`) draws the beach anchors on the
-    // single Reset stream (`WorldGen.cs:11415-11440`); this step consumes them
+    // single Reset stream (`WorldGen.cs:11447-11472`); this step consumes them
     // instead of re-drawing from word 0.
     let (left_beach_end, right_beach_start) = (gv.left_beach_end, gv.right_beach_start);
     // `TerrainPass.cs:58`: `configuration.Get<int>("FlatBeachPadding")` — the
@@ -3905,7 +3928,7 @@ fn step_terrain_fill(
             lava_line,
         )
     };
-    // `TerrainPass.cs:213-216` (A1-5): the remix override — `lavaLine =
+    // `TerrainPass.cs:216-219` (A1-5): the remix override — `lavaLine =
     // (int)(Main.worldSurface * 4.0 + num4) / 5`. Both `Next` draws above
     // still run (so the FinalCleanup stream advances identically on every
     // seed). `GenVars.rockLayer = num4` (`:232`) is the RAW final running rock
@@ -5143,17 +5166,52 @@ fn step_dungeon(
     // instead of re-rolling the setup on the Dungeon stream. The fallback
     // keeps the old compatibility entry for a world whose Dunes step was
     // skipped (it cannot happen on the executed chain).
-    let (entrance_x, entrance_y, generating_dungeon_x) = match gv.dungeon_setup {
-        Some(setup) => dungeon::generate_dungeon_with_setup(
+    //
+    // `WorldGen.cs:14832-14836` (c31275/c31276): `SetupDungeonData(i, i == 0)`
+    // + `SetupDungeonDataVariables(i, genRand)` run for EVERY dungeon before
+    // `CurrentDungeon = 0`, the dungeon-0 start-row `Next(-200,200)` and the
+    // first `MakeDungeon`. Pre-roll the per-dungeon variables here (i = 0 then
+    // i = 1) on the shared Dungeon-pass `hall` stream and feed them into the
+    // crawler below.
+    let dual_setups: Vec<dungeon::DungeonGenVarSetup> = gv
+        .dual_dungeons
+        .as_ref()
+        .map(|d| d.setups.clone())
+        .unwrap_or_default();
+    let mut data_vars: Vec<dungeon::DungeonDataVariables> = Vec::new();
+    if let Some(setup0) = gv.dungeon_setup {
+        data_vars.push(dungeon::roll_dungeon_data_variables(
+            world,
+            dungeon_x,
+            &setup0,
+            &mut hall,
+        ));
+        for i in 1..dual_setups.len() {
+            let loc = gv
+                .dual_dungeons
+                .as_ref()
+                .and_then(|d| d.dungeons.get(i))
+                .map_or(dungeon_x, |d| d.dungeon_location);
+            data_vars.push(dungeon::roll_dungeon_data_variables(
+                world,
+                loc,
+                &dual_setups[i],
+                &mut hall,
+            ));
+        }
+    }
+    let (entrance_x, entrance_y, generating_dungeon_x) = match (gv.dungeon_setup, data_vars.first()) {
+        (Some(setup), Some(vars)) => dungeon::generate_dungeon_with_data_variables(
             world,
             dungeon_x,
             entrance_surface_row,
             0,
             &mut hall,
             &setup,
+            vars,
             streams.chest_stock.as_deref_mut(),
         ),
-        None => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
+        _ => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
     };
     // `:419`/`LegacyEntranceDungeonHall.cs:367-368`: the dungeon-0
     // `generatingDungeonPositionX` the Pyramids pass reads
@@ -5179,15 +5237,27 @@ fn step_dungeon(
                 continue;
             }
             let surface_row = gv.map().heights[loc as usize];
-            let _ = dungeon::generate_dungeon_with_setup(
-                world,
-                loc,
-                surface_row,
-                i as i32,
-                &mut hall,
-                &dual.setups[i],
-                streams.chest_stock.as_deref_mut(),
-            );
+            let _ = match data_vars.get(i) {
+                Some(vars) => dungeon::generate_dungeon_with_data_variables(
+                    world,
+                    loc,
+                    surface_row,
+                    i as i32,
+                    &mut hall,
+                    &dual.setups[i],
+                    vars,
+                    streams.chest_stock.as_deref_mut(),
+                ),
+                None => dungeon::generate_dungeon_with_setup(
+                    world,
+                    loc,
+                    surface_row,
+                    i as i32,
+                    &mut hall,
+                    &dual.setups[i],
+                    streams.chest_stock.as_deref_mut(),
+                ),
+            };
         }
     }
     // W4-f45: the dungeon anchor the `.wld` flags block carries
@@ -7193,7 +7263,7 @@ impl TrackGenerator {
                 // `PlaceTile(x, y, 314, mute: false, forced: true, -1, 1)`
                 // (`WorldGen.cs:60828-60830` → `Minecart.PlaceTrack` style 1:
                 // the pressure-plate front frame `_firstPressureFrame` 20).
-                track_place_pressure_rail(world, hx, hy);
+                track_place_pressure_rail(world, hx, hy, &mut rng.0);
             } else {
                 track_reset_to_type(world, hx, hy, 314);
             }
@@ -7206,11 +7276,11 @@ impl TrackGenerator {
             }
             let prev = self.history[(k - 1) as usize];
             for l in 0..8 {
-                track_world_utils_tile_frame(world, prev.x as i32, prev.y as i32 - l);
+                track_world_utils_tile_frame(world, prev.x as i32, prev.y as i32 - l, &mut rng.0);
             }
             if k == self.length - 1 {
                 for m in 0..self.player_height {
-                    track_world_utils_tile_frame(world, hx, hy - m);
+                    track_world_utils_tile_frame(world, hx, hy - m, &mut rng.0);
                 }
             }
         }
@@ -7520,7 +7590,7 @@ fn run_micro_tracks_and_lava_traps(
                     let x = rng.range(200, width - 200);
                     let y = rng.range(lava_lo, lava_hi);
                     let flag7 = !micro_in_any_potential_dungeon_bounds(gv, opts, x, y);
-                    if flag7 && place_lava_trap(world, x, y) {
+                    if flag7 && place_lava_trap(world, x, y, rng) {
                         break;
                     }
                 }
@@ -7534,7 +7604,7 @@ fn run_micro_tracks_and_lava_traps(
 /// finder — the full-lava source cell, the 11×11 ≥50 lava box, the solid
 /// floor, the ±20 red-wire veto, the 4..40 rock-ceiling cavity scan, the
 /// pressure-plate `PlaceTile(135, style 7)` and the wire/actuator column.
-fn place_lava_trap(world: &mut World, x: i32, y: i32) -> bool {
+fn place_lava_trap(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     use crate::tile::{LiquidKind, FLAG_ACTUATOR};
     use crate::wiring::WireColor;
     if actually_no_traps_for_real(world.micro_seeds) {
@@ -7628,7 +7698,7 @@ fn place_lava_trap(world: &mut World, x: i32, y: i32) -> bool {
         t.flags &= !crate::tile::FLAG_HALF_BRICK;
     }
     // `PlaceTile(x, num10, 135, mute: false, forced: true, -1, 7)`.
-    place_lava_trap_plate(world, x, num10);
+    place_lava_trap_plate(world, x, num10, rng);
     for m in num8..=num10 {
         world.wires.set(x, m, WireColor::Red, true);
         if m < num9 {
@@ -7646,7 +7716,7 @@ fn place_lava_trap(world: &mut World, x: i32, y: i32) -> bool {
 /// `Place1x1`'s default arm (`WorldGen.cs:45626-45673`): `InWorld(x,y,2)`,
 /// the `SolidTile2` floor, the empty cell, then active + kind 135 +
 /// `frameY = 18 * 7`, and the `SquareTileFrame` tail (`:60726-60737`).
-fn place_lava_trap_plate(world: &mut World, x: i32, y: i32) {
+fn place_lava_trap_plate(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
     }
@@ -7681,7 +7751,7 @@ fn place_lava_trap_plate(world: &mut World, x: i32, y: i32) {
         t.frame_y = 18 * 7;
     }
     world.revision = world.revision.wrapping_add(1);
-    track_square_tile_frame(world, x, y);
+    track_square_tile_frame(world, x, y, &mut rng.0);
 }
 
 /// `WorldGen.SquareTileFrame(i, j, resetFrame: true)` (`WorldGen.cs:81694-
@@ -7699,38 +7769,163 @@ const TRACK_SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
     (1, 1),
 ];
 
-fn track_square_tile_frame(world: &mut World, x: i32, y: i32) {
+fn track_square_tile_frame(world: &mut World, x: i32, y: i32, rng: &mut crate::UnifiedRandom) {
     for (dx, dy) in TRACK_SQUARE_FRAME_ORDER {
-        track_tile_frame(world, x + dx, y + dy, dx == 0 && dy == 0);
+        track_tile_frame(world, x + dx, y + dy, dx == 0 && dy == 0, rng);
     }
 }
 
 /// `WorldUtils.TileFrame(x, y, frameNeighbors: true)` (`WorldUtils.cs:
 /// 79-89`): the centre then the four cardinals, each `WorldGen.TileFrame`
 /// with `resetFrame: true`.
-fn track_world_utils_tile_frame(world: &mut World, x: i32, y: i32) {
-    track_tile_frame(world, x, y, true);
-    track_tile_frame(world, x + 1, y, true);
-    track_tile_frame(world, x - 1, y, true);
-    track_tile_frame(world, x, y + 1, true);
-    track_tile_frame(world, x, y - 1, true);
+fn track_world_utils_tile_frame(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut crate::UnifiedRandom,
+) {
+    track_tile_frame(world, x, y, true, rng);
+    track_tile_frame(world, x + 1, y, true, rng);
+    track_tile_frame(world, x - 1, y, true, rng);
+    track_tile_frame(world, x, y + 1, true, rng);
+    track_tile_frame(world, x, y - 1, true, rng);
+}
+
+thread_local! {
+    /// `WorldGen._preventInfiniteRopeFraming` (`WorldGen.cs:82792-82835`).
+    static TRACK_PREVENT_INFINITE_ROPE_FRAMING: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// `WorldGen.GetRopeEnds(x, y, treatEmptyAsTheRopeEnd, rangeToCheck: 5)`
+/// (`WorldGen.cs:70786-70833`).
+fn track_get_rope_ends(
+    world: &World,
+    x: i32,
+    y: i32,
+    treat_empty_as_the_rope_end: bool,
+) -> (i32, i32) {
+    let range_to_check = 5;
+    let mut top_rope_y = -1;
+    let mut bottom_rope_y = -1;
+    let mut i = 1;
+    while i <= range_to_check && world.in_bounds(x, y - i) {
+        let Some(tile) = world.tile(x, y - i) else {
+            break;
+        };
+        if !tile.active() {
+            if treat_empty_as_the_rope_end {
+                top_rope_y = y - i;
+            }
+            break;
+        }
+        if td::TILE_ROPE.has(tile.kind) {
+            top_rope_y = y - i;
+            break;
+        }
+        i += 1;
+    }
+    let num = y - top_rope_y;
+    let mut j = 1 + num;
+    while j <= range_to_check + 1 && world.in_bounds(x, top_rope_y + j) {
+        let Some(tile2) = world.tile(x, top_rope_y + j) else {
+            break;
+        };
+        if !tile2.active() {
+            if treat_empty_as_the_rope_end {
+                bottom_rope_y = top_rope_y + j;
+            }
+            break;
+        }
+        if td::TILE_ROPE.has(tile2.kind) {
+            bottom_rope_y = top_rope_y + j;
+            break;
+        }
+        j += 1;
+    }
+    (top_rope_y, bottom_rope_y)
+}
+
+/// `WorldGen.HandleRopeEndFraming(i, j)` (`WorldGen.cs:82792-82835`): the
+/// `TileFrameImportant` 314 tail (`WorldGen.cs:86801-86806`) reframes the
+/// rope ends above/below a reframed track when the neighbour cell is a
+/// track / platform / planter 380 / rope.
+fn track_handle_rope_end_framing(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut crate::UnifiedRandom,
+) {
+    track_handle_rope_end_framing_inner(world, x, y, rng);
+    TRACK_PREVENT_INFINITE_ROPE_FRAMING.with(|f| f.set(false));
+}
+
+fn track_handle_rope_end_framing_inner(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut crate::UnifiedRandom,
+) {
+    if TRACK_PREVENT_INFINITE_ROPE_FRAMING.with(|f| f.replace(true)) {
+        return;
+    }
+    // `InWorld(i, j, 1)` (`:82805`).
+    if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+        return;
+    }
+    let (Some(tile), Some(tile2)) = (
+        world.tile(x, y - 1).copied(),
+        world.tile(x, y + 1).copied(),
+    ) else {
+        return;
+    };
+    let num = tile.active()
+        && (tile2.kind == 314
+            || td::SET_PLATFORMS.has(tile.kind)
+            || tile.kind == 380
+            || td::TILE_ROPE.has(tile.kind));
+    let mut flag = false;
+    if !num {
+        flag = tile2.active()
+            && (tile2.kind == 314
+                || td::SET_PLATFORMS.has(tile2.kind)
+                || tile2.kind == 380
+                || td::TILE_ROPE.has(tile2.kind));
+    }
+    if num || flag {
+        let (top_rope_y, bottom_rope_y) = track_get_rope_ends(world, x, y, true);
+        if top_rope_y != -1 && top_rope_y != y {
+            track_tile_frame(world, x, top_rope_y, false, rng);
+        }
+        if bottom_rope_y != -1 && bottom_rope_y != y {
+            track_tile_frame(world, x, bottom_rope_y, false, rng);
+        }
+    }
 }
 
 /// `WorldGen.TileFrame(i, j, resetFrame)` (`WorldGen.cs:82837-82896`) — the
-/// single-cell frame used by the track tail. The variant-reset roll follows
-/// the port's framing stream (`world.frame_rng`, ANALYSIS "Edit reframes")
-/// rather than the pass stream; the frame-important 314 dispatch calls the
-/// port's `Minecart.FrameTrack` (`WorldGen.cs:86801-86806`). The other
-/// `TileFrameImportant` checks and the non-solid cactus/vine/table checks
-/// are the standing port framing scope (`framing.rs` reframe helpers).
-fn track_tile_frame(world: &mut World, x: i32, y: i32, reset_frame: bool) {
+/// single-cell frame used by the track tail during worldgen
+/// (`generatingWorld` is true for the whole generation, `:11099`). The 314
+/// arm is `TileFrameImportant`'s `Minecart.FrameTrack` plus
+/// `HandleRopeEndFraming` (`:86801-86806`); every other frame-important
+/// kind, the non-solid 49/80/vine checks and the ordinary cells ride the
+/// port's single-cell `TileFrameImportant` dispatch
+/// (`edit::tile_frame_at_gen`) — the cosmetic variant roll is skipped while
+/// generating (`:82889`), and the pass stream (`rng`, C# `genRand =
+/// Main.rand`) carries the `Check*` draws.
+fn track_tile_frame(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    reset_frame: bool,
+    rng: &mut crate::UnifiedRandom,
+) {
     if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
         return;
     }
     let Some(cell) = world.tile(x, y).copied() else {
         return;
     };
-    let idx = world.index(x, y);
     if !cell.active() {
         if let Some(t) = world.tile_mut(x, y) {
             t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
@@ -7740,32 +7935,22 @@ fn track_tile_frame(world: &mut World, x: i32, y: i32, reset_frame: bool) {
         world.set_invisible_block(x, y, false);
         return;
     }
-    let kind = cell.kind;
-    let important = kind == 314
-        || kind == 135
-        || world
-            .frame_important
-            .get(kind as usize)
-            .copied()
-            .unwrap_or(false);
-    if important {
-        if kind == 314 {
-            let _ = crate::minecart::frame_track(world, x, y, false, false);
-        }
+    if cell.kind == 314 {
+        let _ = crate::minecart::frame_track(world, x, y, false, false);
+        track_handle_rope_end_framing(world, x, y, rng);
         return;
     }
-    let variant = if reset_frame {
-        let rolled = world.frame_rng.next_range(0, 3) as usize;
-        world.set_frame_number(idx, rolled as u8);
-        rolled
-    } else {
-        world.frame_number(idx) as usize
-    };
-    if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
-        let t = &mut world.tiles[idx];
-        t.frame_x = fx;
-        t.frame_y = fy;
-    }
+    let mut destroy_object = false;
+    let mut kill = crate::edit::TileKill::default();
+    crate::edit::tile_frame_at_gen(
+        world,
+        x,
+        y,
+        reset_frame,
+        &mut destroy_object,
+        &mut kill,
+        rng,
+    );
 }
 
 /// `Tile.ClearEverything` (`Tile.cs:229-244`): type/wall/liquid/headers/
@@ -7817,7 +8002,12 @@ fn track_reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
 /// (`WorldGen.cs:59939-60890` → the 314 arm `:60828-60830` →
 /// `Minecart.PlaceTrack` style 1: `frameX = _firstPressureFrame`,
 /// `frameY = -1`) with the `SquareTileFrame` active tail.
-fn track_place_pressure_rail(world: &mut World, x: i32, y: i32) -> bool {
+fn track_place_pressure_rail(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut crate::UnifiedRandom,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -7847,7 +8037,7 @@ fn track_place_pressure_rail(world: &mut World, x: i32, y: i32) -> bool {
     if world.frame_important.len() > 314 {
         world.frame_important[314] = true;
     }
-    track_square_tile_frame(world, x, y);
+    track_square_tile_frame(world, x, y, rng);
     true
 }
 
@@ -7881,13 +8071,17 @@ fn step_wet_jungle(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:15812`: the pass body is `if (!Skyblock.denyAllGeneration
-    // && !SecretSeed.noSurface.Enabled)` — A6-5 (the port ran it
-    // unconditionally). `Skyblock.denyAllGeneration` is not modelled, so the
-    // `noSurface` gate is the one that moves.
-    if opts
-        .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    // `WorldGen.cs:15900` (`GenPassNameID.SurfaceWaterInJungle` at `:15898`):
+    // the pass body is `if (!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled)` — A6-5 (the port ran it
+    // unconditionally). `Skyblock.denyAllGeneration` is the skyblock flag
+    // (`skyblock_deny_all_generation`), also covered by the pass loop's
+    // `skyblock_prunes` (`SKYBLOCK_DENY_ALL_PASSES` lists "Wet Jungle",
+    // `skyblock.rs:80`); the local check keeps the step self-contained.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
     {
         return;
     }
@@ -7918,8 +8112,8 @@ fn step_muds_walls_in_jungle(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // The pass writes `GenVars.jungleMinX/jungleMaxX` (`WorldGen.cs:20854-
-    // 20855`) — the port's GenVars fields gain their writer here.
+    // The pass writes `GenVars.jungleMinX/jungleMaxX` (`WorldGen.cs:21021-
+    // 21022`) — the port's GenVars fields gain their writer here.
     let world_surface = gv.layers().world_surface;
     let (min_x, max_x) = biome_detail::pass_muds_walls_in_jungle(
         world,
@@ -7962,7 +8156,7 @@ fn step_floating_islands(
     );
 }
 
-/// The vanilla `FloatingIslandHouses` slot (`WorldGen.cs:17859-17874`):
+/// The vanilla `FloatingIslandHouses` slot (`WorldGen.cs:17985-18000`):
 /// the house build over the islands ledger, on its own world-pass slot
 /// (W4-g44). The port's discs place late in the grouped chain, so the
 /// houses follow directly (ANALYSIS "Sky lakes / floating-island
@@ -7984,9 +8178,9 @@ fn step_floating_island_houses(
     );
 }
 
-/// The `Quick Cleanup` pass (`WorldGen.cs:17875-17993`, W4-d104 pass 29):
+/// The `Quick Cleanup` pass (`WorldGen.cs:18001-18121`, W4-d104 pass 29):
 /// the full-world tidy sweep on the fresh `pass_rng()`
-/// stream. The `Skyblock.denyAllGeneration` gate (`:3084`) rides here; the
+/// stream. The `Skyblock.denyAllGeneration` gate (`:18003`) rides here; the
 /// `NotTheBees()` head (`:18007-18010`) runs before the sweep on the same
 /// pass stream.
 fn step_quick_cleanup(
@@ -8011,7 +8205,7 @@ fn step_quick_cleanup(
     micro_finish::pass_quick_cleanup(world, world_surface, rock_layer, &mut rng);
 }
 
-/// The `Hellforge` pass (`WorldGen.cs:18187-18234`, W4-d104 pass 30):
+/// The `Hellforge` pass (`WorldGen.cs:18315-18365`, W4-d104 pass 30):
 /// the hell-house forges on the fresh `pass_rng()` stream.
 /// The `Skyblock.denyAllGeneration` gate rides here.
 fn step_hellforge(
@@ -8028,12 +8222,11 @@ fn step_hellforge(
     structures::pass_hellforge(world, &mut streams.pass_rng());
 }
 
-/// The `Spreading Grass` pass (`WorldGen.cs:18237-18446`, W4-d104 pass
+/// The `Spreading Grass` pass (`WorldGen.cs:18366-18575`, W4-d104 pass
 /// 31): the classic surface sweeps. The `Skyblock.denyAllGeneration` +
-/// `notTheBees && !remix && !tenthAnniversary` gate (`:18239`) rides
-/// here. The classic arm draws no RNG — the stream slot is the remix
-/// arm's future home. The remix arm runs on this pass RNG after the
-/// classic sweeps (`WorldGen.cs:18483-18572`).
+/// `notTheBees && !remix && !tenthAnniversary` gate (`:18368`) rides
+/// here. The classic arm draws no RNG; the remix arm runs on this pass's
+/// `pass_rng()` after the classic sweeps (`WorldGen.cs:18483-18572`).
 fn step_spreading_grass(
     world: &mut World,
     gv: &mut GenVars,
@@ -8080,9 +8273,12 @@ fn step_spreading_grass(
     }
 }
 
-/// The `Surface Ore and Stone` pass (`WorldGen.cs:18447-18511`, W4-d104
+/// The `Surface Ore and Stone` pass (`WorldGen.cs:18576-18641`, W4-d104
 /// pass 32): the ore/stone patch scatters on the fresh
-/// `pass_rng()` stream. The
+/// `pass_rng()` stream. The two patch-row draws use `GenVars.worldSurface`
+/// (`gv.world_surface_running`, `:18593`/`:18625`), while the patches'
+/// drop-scan bounds use `Main.worldSurface` (`layers.world_surface`,
+/// `:10233`/`:10611`). The
 /// `Skyblock.denyAllGeneration` gate rides here.
 fn step_surface_ore_and_stone(
     world: &mut World,
@@ -8099,11 +8295,13 @@ fn step_surface_ore_and_stone(
         let l = gv.layers();
         (l.surface_low, l.world_surface)
     };
+    let gen_world_surface = gv.world_surface_running;
     let copper = world.ore_tiers.copper as u16;
     let iron = world.ore_tiers.iron as u16;
     surface::pass_surface_ore_and_stone(
         world,
         surface_low,
+        gen_world_surface,
         world_surface,
         copper,
         iron,
@@ -10681,7 +10879,7 @@ mod tests {
         assert!(cpos("Dirt To Mud") < cpos("Shinies") && cpos("Dirt To Mud") < cpos("Underworld"));
     }
 
-    /// A1-5 — `TerrainPass.cs:213-216`: after the two water/lava `Next`
+    /// A1-5 — `TerrainPass.cs:216-219`: after the two water/lava `Next`
     /// draws, a remix world overwrites the lava line with
     /// `(int)(Main.worldSurface * 4.0 + num4) / 5` with `num4` = the RAW
     /// `GenVars.rockLayer` (`w.rock_raw`), not the snapped `Main.rockLayer`
@@ -11607,7 +11805,8 @@ mod tests {
                 }
             }
         }
-        assert!(place_lava_trap(&mut world, 600, 300));
+        let mut trap_rng = Rng::from_seed(42);
+        assert!(place_lava_trap(&mut world, 600, 300, &mut trap_rng));
         let plate = world.tile(600, 326).copied().unwrap();
         assert!(plate.active() && plate.kind == 135, "pressure plate");
         assert_eq!((plate.frame_x, plate.frame_y), (0, 126), "style 7 * 18");
@@ -11623,7 +11822,7 @@ mod tests {
         }
         assert!(!world.wires.get(600, 327, crate::wiring::WireColor::Red));
         // The placed column's red wire now vetoes the ±20 scan.
-        assert!(!place_lava_trap(&mut world, 600, 300));
+        assert!(!place_lava_trap(&mut world, 600, 300, &mut trap_rng));
     }
 
     /// a19-130: the Micro Biomes tail (track counts + lava traps) runs at
@@ -12725,13 +12924,13 @@ mod tests {
         assert_eq!(gv.world_surface_running, 25.0);
         assert_eq!(gv.layers().world_surface, 25.0);
         assert_eq!(world.world_surface, 25.0);
-        // Classic control: the running surface is the last height column.
+        // Classic control: the running surface is the walk's final `num3`
+        // (`GenVars.worldSurface`, `TerrainPass.cs:235`), fractional.
         let (_world, gv) = run(M::none());
         assert_ne!(gv.world_surface_running, 25.0);
-        assert_eq!(
-            gv.world_surface_running,
-            *gv.map().heights.last().unwrap() as f64
-        );
+        let mut rng = Rng::from_seed(7);
+        let walk = replay_terrain_walk(&mut rng, 200, 200, 20, 180, 5, &GenOptions::default());
+        assert_eq!(gv.world_surface_running, walk.num3);
     }
 
     /// c3341: `TerrainPass.cs:190-194` — a `surfaceIsInSpace` world (without
@@ -12747,9 +12946,9 @@ mod tests {
         };
         let classic = GenOptions::default();
         let mut a = Rng::from_seed(42);
-        replay_terrain_walk(&mut a, 300, 100, 100, 10, 260, 0, &space);
+        replay_terrain_walk(&mut a, 300, 100, 10, 260, 0, &space);
         let mut b = Rng::from_seed(42);
-        replay_terrain_walk(&mut b, 300, 100, 100, 10, 260, 0, &classic);
+        replay_terrain_walk(&mut b, 300, 100, 10, 260, 0, &classic);
         assert_ne!(a.peek(), b.peek(), "the space arm must skip the retarget");
         // The C# walk mirror (`TerrainPass.cs:88-205`) with the space
         // `continue` at `:190-194` and the `:132-148` num3 clamp.
@@ -12758,7 +12957,9 @@ mod tests {
         let mut countdown = 10i32; // leftBeachEnd + FlatBeachPadding
         let (w, h) = (300.0f64, 100.0f64);
         let mut num3 = h * 0.3;
-        num3 *= 100.0 * 0.005;
+        num3 *= m.range(90, 110) as f64 * 0.005;
+        // `:64-65` — the `num4` head draw.
+        let _ = m.range(90, 110);
         let num9 = h * 0.23;
         // space (`num11 = 0.22`) + small world (`num10 = 0.17 + 0.02`).
         let band_lo = h * 0.19;
@@ -12797,6 +12998,53 @@ mod tests {
             // `:190-194` continue — never reaches the `:196-204` retarget.
         }
         assert_eq!(a.peek(), m.peek(), "replay matches the C# space schedule");
+    }
+
+    /// c31255 / c31257-62: `replay_terrain_walk` carries the full
+    /// `TerrainPass.cs:62-205` state — the `num3`/`num4` lines, the running
+    /// `num5..num8` quartet and the clamp-triggered `num2 = 0` resets — and
+    /// `step_terrain_fill` publishes those walked anchors (`:206-239`)
+    /// instead of the compact model's `max(0.43 H, world_surface + 65)`
+    /// stand-in.
+    #[test]
+    fn terrain_walk_tracks_num3_num4_and_publishes_walked_anchors() {
+        use crate::seeds::MicroSeedFlags as M;
+        let (width, height) = (8400, 2400);
+        let opts = GenOptions {
+            width,
+            height,
+            seed: 42,
+            ..Default::default()
+        };
+        let mut a = Rng::from_seed(42);
+        let walk = replay_terrain_walk(&mut a, width, height, 300, width - 300, 5, &opts);
+        assert_eq!(walk.surface.len(), width as usize);
+        assert_eq!(walk.rock.len(), width as usize);
+        assert!(walk.num5 <= walk.num6 && walk.num7 <= walk.num8);
+        // `:117-147`: the clamp band keeps `num3` in [0.17 H, 0.26 H]
+        // (inside the beach bands the `:136` clamp ceiling is 0.23 H).
+        let lo = height as f64 * 0.17;
+        let hi = height as f64 * 0.26;
+        assert!(walk.rock.iter().all(|r| r.is_finite() && *r > 0.0));
+        assert!(walk
+            .surface
+            .iter()
+            .all(|&s| s as f64 >= lo && s as f64 <= hi));
+        // Deterministic replay of the walked state.
+        let mut b = Rng::from_seed(42);
+        let again = replay_terrain_walk(&mut b, width, height, 300, width - 300, 5, &opts);
+        assert_eq!(walk.num3, again.num3);
+        assert_eq!(walk.num4, again.num4);
+        assert_eq!(walk.num8, again.num8);
+        // `:79-84`: noSurface pins `num3 = 25.0` for the whole walk.
+        let ns = GenOptions {
+            micro_flags: M::from_sum(M::NO_SURFACE),
+            ..Default::default()
+        };
+        let mut c = Rng::from_seed(42);
+        let nsw = replay_terrain_walk(&mut c, width, height, 300, width - 300, 5, &ns);
+        assert_eq!(nsw.num3, 25.0);
+        assert!(nsw.surface.iter().all(|&s| s == 25));
     }
 
     /// c3342: one C# pass = one `genRand` (`WorldGenerator.cs:499`) — the

@@ -445,7 +445,7 @@ pub(crate) fn fill_pickup(
     prefix: u16,
     count: u32,
 ) -> u32 {
-    fill_pickup_with_favorite(inventory, coins, ammo, kind, prefix, count, false, |_| false)
+    fill_pickup_with_favorite(inventory, coins, ammo, kind, prefix, count, false, |_| false, None)
 }
 
 /// The favorite-aware [`fill_pickup`]: `favorite` reads the vanilla slot index
@@ -462,6 +462,10 @@ pub(crate) fn fill_pickup_with_favorite(
     count: u32,
     incoming_favorited: bool,
     favorite: impl Fn(usize) -> bool,
+    /// The positional favourite set (`App.favorite_slots`, C# inventory
+    /// index order) — `do_coins_fav` drops each slot `DoCoins` converts or
+    /// airs from it (c5778: `ResetStats` clears `favorited`, `Item.cs:41237`).
+    mut favorites: Option<&mut Vec<usize>>,
 ) -> u32 {
     let mut left = count;
     // The incoming item's `SetDefaults` clamp (`Item.cs:40861-40864`): an
@@ -518,7 +522,7 @@ pub(crate) fn fill_pickup_with_favorite(
             };
             if idx != usize::MAX {
                 let mut slots = carry_slots_mut(inventory, coins, None);
-                do_coins(&mut slots, idx);
+                do_coins_fav(&mut slots, idx, favorites.as_mut().map(|f| &mut **f));
             }
         }
     }
@@ -1111,31 +1115,50 @@ pub const STAR_KINDS: [u16; 3] = [184, 1735, 1868];
 pub fn is_heart_or_star(kind: u16) -> bool {
     HEART_KINDS.contains(&kind) || STAR_KINDS.contains(&kind)
 }
-/// `Player.DoCoins` (`Player.cs:39246-39262`, S1-P-i50): a coin slot at
+/// `Player.DoCoins` (`Player.cs:39635-39651`, S1-P-i50): a coin slot at
 /// exactly 100 of copper/silver/gold (71/72/73) converts to ONE of the next
 /// denomination — `SetDefaults(type + 1)` resets the stack to 1 and the
-/// prefix to 0 (`Item.cs:49022`/`:48968`) — then merges into the first OTHER
-/// same-type slot below 54 that has room (`stack++`, the source `TurnToAir`'d,
-/// the merge re-run recursively). Platinum (74) never converts (the C# guard
-/// excludes it), and the merge scan never reaches the ammo slots 54-57.
+/// prefix to 0 (`Item.cs:2100`/`:2119`; `ResetStats` `Item.cs:41237` also
+/// clears `favorited`) — then merges into the first OTHER same-type slot
+/// below 54 that has room (`stack++`, the source `TurnToAir`'d, the merge
+/// re-run recursively). Platinum (74) never converts (the C# guard excludes
+/// it), and the merge scan never reaches the ammo slots 54-57.
 /// `i` is the C# `Player.inventory` index (grid 0..50, coins 50..54, ammo
 /// 54..58); `slots` is the port's split storage in that same order
-/// ([`carry_slots_mut`]). The recursive call is a loop: after a merge the
-/// source is air (type 0), so the C#'s continued no-break scan can only
-/// match further EMPTY slots (`type 0 == type 0`, `stack 0 < maxStack`) and
-/// bump their stack to 1 while the type stays 0 — `IsAir` (`Item.cs:385-395`)
-/// still reads them air and every consumer treats type 0 as empty, so the
-/// quirk is invisible; the port's `break` + tail-loop keeps the visible
-/// state identical (the merged slot becomes the new `i`, exactly the tail
-/// recursion).
-pub(crate) fn do_coins(slots: &mut [&mut ItemSlot], mut i: usize) {
+/// ([`carry_slots_mut`]).
+///
+/// Range quirk (accepted deviation, docs/ANALYSIS.md "DoCoins trailing
+/// air-slot stack"): the C# loop at `Player.cs:39642-39650` has no `break`.
+/// After `TurnToAir` the source is air (type 0, stack 0, maxStack 9999 from
+/// `ResetStats`, `Item.cs:41207`), so every LATER empty slot `j`
+/// (`type 0 == type 0`, `stack < maxStack`) takes `stack++` (= 1, type stays
+/// 0; its recursive `DoCoins(j)` returns at once). `IsAir`
+/// (`Item.cs:379-388`) still reads those slots air in C#, so the phantom
+/// stack is invisible to gameplay; the port keeps the air slots at
+/// `count = 0` (its `count == 0` emptiness checks rely on that) and lets the
+/// merged slot become the new `i` — the exact tail recursion. The stored
+/// stack of the trailing air slots therefore differs from C# (1 vs 0).
+pub(crate) fn do_coins(slots: &mut [&mut ItemSlot], i: usize) {
+    do_coins_fav(slots, i, None);
+}
+
+/// [`do_coins`] plus the positional favourite set (`App.favorite_slots`, in
+/// C# `Player.inventory` index order): the C# `SetDefaults(type + 1)` and
+/// `TurnToAir` -> `SetDefaults(0)` both run `ResetStats`, which writes
+/// `favorited = false` (`Item.cs:41237`), so every slot converted or aired
+/// here loses its favourite (c5778).
+pub(crate) fn do_coins_fav(
+    slots: &mut [&mut ItemSlot],
+    mut i: usize,
+    mut favorites: Option<&mut Vec<usize>>,
+) {
     loop {
-        // `:39248` — `stack != 100 || (type != 71 && type != 72 && type != 73)`.
+        // `:39637` — `stack != 100 || (type != 71 && type != 72 && type != 73)`.
         if slots[i].count != 100 || !matches!(slots[i].kind, 71 | 72 | 73) {
             return;
         }
-        // `:39252` — `SetDefaults(type + 1)`: one coin of the next
-        // denomination, prefix cleared (`ResetStats`, `Item.cs:48968`).
+        // `:39641` — `SetDefaults(type + 1)`: one coin of the next
+        // denomination, prefix cleared (`ResetStats`, `Item.cs:41237`).
         let upgraded = slots[i].kind + 1;
         *slots[i] = ItemSlot {
             kind: upgraded,
@@ -1143,7 +1166,10 @@ pub(crate) fn do_coins(slots: &mut [&mut ItemSlot], mut i: usize) {
             count: 1,
             prefix: 0,
         };
-        // `:39253-39261` — the `j < 54` merge scan, ascending.
+        if let Some(fav) = favorites.as_mut() {
+            fav.retain(|&f| f != i);
+        }
+        // `:39642-39650` — the `j < 54` merge scan, ascending.
         let mut merged = None;
         for j in 0..crate::item::INV + crate::inv::COINS {
             if j == i
@@ -1155,6 +1181,10 @@ pub(crate) fn do_coins(slots: &mut [&mut ItemSlot], mut i: usize) {
             // `inventory[j].stack++`, `inventory[i].TurnToAir()`, `DoCoins(j)`.
             slots[j].count += 1;
             *slots[i] = EMPTY_SLOT;
+            // `TurnToAir` -> `SetDefaults(0)` -> `ResetStats` `favorited = false`.
+            if let Some(fav) = favorites.as_mut() {
+                fav.retain(|&f| f != i);
+            }
             merged = Some(j);
             break;
         }
@@ -1529,16 +1559,12 @@ pub struct ItemDrop {
     /// for its own consumers.
     pub age_ticks: i32,
     /// `Main.itemFrameCounter[slot]` (`Main.cs:66999`, the 401-entry draw
-    /// counter): advanced once per active-drop fixed tick by
-    /// [`advance_item_frame_counter`]. DEVIATION (c0669): the C#
-    /// `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) runs in
-    /// `DrawItem_GetBasics` (`:39577-39623`) from the world `DrawItem`
-    /// (`:39649`) once per RENDERED frame for each visible drop; the port
-    /// advances in the 60 Hz items pass (`ItemDrop::tick_age`) for every
-    /// active drop. At 60 FPS the drawn sequence matches; at other refresh
-    /// rates the phase differs, and an offscreen drop keeps advancing
-    /// (invisible until drawn). The `itemTemplate` frame index itself is
-    /// derived by [`item_anim_frame`].
+    /// counter): advanced once per RENDERED frame for each drawn drop by
+    /// [`ItemDrop::advance_render_frame`] from the render loop before
+    /// [`ItemDrop::draw`] reads the frame, mirroring `DrawItem_AnimateSlot`
+    /// (`Main.cs:39634-39640`) in `DrawItem_GetBasics` (`:39577-39623`). The
+    /// fixed 60 Hz `tick_age` no longer advances it. The `itemTemplate` frame
+    /// index itself is derived by [`item_anim_frame`].
     pub item_frame_counter: i32,
     /// `WorldItem.instanced` (`WorldItem.cs:36`): a per-player loot split drop.
     /// The `SendData(21)` pre-switch refuses to sync it (`NetMessage.cs:92-95`)
@@ -1570,11 +1596,10 @@ fn item_frame_wrap(kind: u16) -> Option<i32> {
     })
 }
 
-/// Advance the per-slot `Main.itemFrameCounter` for one active-drop tick.
-/// The C# `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) instead runs once
-/// per RENDERED frame from `DrawItem_GetBasics` (`:39577-39623`); advancing
-/// on the fixed 60 Hz tick is the c0669 accepted cadence deviation (see the
-/// [`ItemDrop::item_frame_counter`] field note).
+/// Advance the per-slot `Main.itemFrameCounter` for one rendered frame.
+/// The C# `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) runs once per
+/// RENDERED frame from `DrawItem_GetBasics` (`:39577-39623`); the render loop
+/// calls it through [`ItemDrop::advance_render_frame`] before [`ItemDrop::draw`].
 pub(crate) fn advance_item_frame_counter(kind: u16, counter: &mut i32) {
     if let Some(wrap) = item_frame_wrap(kind) {
         *counter += 1;
@@ -1723,18 +1748,26 @@ fn rotated_by(v: [f32; 2], angle: f32) -> [f32; 2] {
 /// `Item.SetDefaults`'s non-`Color.Transparent` `item.color` rows for the
 /// `Main.DrawItem` second pass (`Main.cs:39782-39785`): 22 `[160,145,130,110]`
 /// (`Item.cs:1600`), 23 Gel `[0,80,255,100]` (`:1614`), 65
-/// `[150,150,150,0]` (`:2028`) and 319 `[123,167,163,255]` (`:4546`). The
-/// `[255,255,255,0]` rows (`:4164/4204/9438/23336/24285/33220`) equal
-/// `Color.Transparent` and are skipped; the player-colour rows 269/270/271
-/// (shirt/pants/hair), 5104-5106 (hair) and 5136/5305 (skin) need the live
-/// `Main.player[Main.myPlayer]` colours, which the world-drop record does not
-/// carry (same limitation as `ui::slot::item_color`).
-fn world_item_color(kind: u16) -> Option<[u8; 4]> {
+/// `[150,150,150,0]` (`:2028`) and 319 `[123,167,163,255]` (`:4546`); the
+/// `[255,255,255,0]` rows 282/286/823/3002/3112/4776
+/// (`:4164/4204/9438/23336/24285/33220`) — NOT `Color.Transparent` (which is
+/// `(0,0,0,0)`, the `ResetStats` `color = default` at `:41195`), the second
+/// pass draws their alpha-0 additive env-light copy; and the player-colour
+/// rows 269/270/271 (shirt/pants/hair, `:4008/4014/4020`), 5104-5106 (hair,
+/// `:34619`) and 5136/5305 (skin, `:34843`/`:35638`) read the live
+/// `Main.player[Main.myPlayer]` colours carried by `player_colors` (same rows
+/// as `ui::slot::item_color`).
+fn world_item_color(kind: u16, player_colors: crate::ui::PlayerColors) -> Option<[u8; 4]> {
     Some(match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],
         65 => [150, 150, 150, 0],
         319 => [123, 167, 163, 255],
+        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        269 => player_colors.shirt,
+        270 => player_colors.pants,
+        271 | 5104..=5106 => player_colors.hair,
+        5136 | 5305 => player_colors.skin,
         _ => return None,
     })
 }
@@ -1770,7 +1803,11 @@ impl ItemDrop {
             age: 0.0,
             phase,
             grab_delay_time: 0,
-            grab_delay_player: 255,
+            // `WorldItem.grabDelayPlayer` (`WorldItem.cs:24`) has no
+            // initializer: a fresh drop is 0. `255` is only the explicit
+            // `GrabDelayForAllPlayers` arm of `ApplySpawnOwnership`
+            // (`WorldItem.cs:319-322`, via `apply_grab_delay`).
+            grab_delay_player: 0,
             enemy_grab_delay_time: 0,
             being_grabbed: false,
             on_conveyor: false,
@@ -1884,11 +1921,13 @@ impl ItemDrop {
     /// `player::wet_collision` port — the same box maths as
     /// [`Self::wet_probe`]'s `npc_ai_slime` engine, minus the kind statics).
     /// Keep-one 144: the e19 lane's `box_is_wet` name kept (its draw-feed
-    /// caller), the doc-sweep 36 deletion retired — the probe engines agree
-    /// on real-height worlds; they diverge only on worlds ≤ 40 rows tall
-    /// (this probe clamps its scan to `height - 40` per `Collision.cs:1597`,
-    /// `npc_ai_slime::wet_collision`'s `scan_bottom` keeps `height - 1` —
-    /// the cross-file unification is still open). Only the carried-flag vs
+    /// caller), the doc-sweep 36 deletion retired — both probes clamp their
+    /// scan to `height - 40` for every world with `height >= 41`
+    /// (`Collision.cs:1597-1598`'s `Utils.Clamp(..., 0, Main.maxTilesY - 40)`),
+    /// matching on every real world; `npc_ai_slime::wet_collision`'s
+    /// `scan_bottom` falls back to `height - 1` only for synthetic worlds of
+    /// 40 rows or fewer (the cross-file unification concerns those only).
+    /// Only the carried-flag vs
     /// fresh-probe read differs (the C# light arms read the Entity flag; the
     /// draw feed re-probes — the recorded S1-E-5 draw-side convention).
     pub fn box_is_wet(&self, world: &World) -> bool {
@@ -2349,13 +2388,21 @@ impl ItemDrop {
     /// included). The C# runs it AFTER `UpdateItem_VisualEffects` (`:436`),
     /// so the `% 12` sparkle gate and the 4143 `> 300` expiry read the
     /// PRE-increment value this tick; the items pass calls this after the
-    /// visual drains (W4-g15). Also advances `item_frame_counter` per fixed
-    /// tick (c0669 cadence deviation vs the C# per-rendered-frame
-    /// `DrawItem_AnimateSlot`, `Main.cs:39634-39640`).
+    /// visual drains (W4-g15). The animation counter is NOT ticked here: the
+    /// C# `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) runs once per
+    /// RENDERED drop ([`Self::advance_render_frame`] before [`Self::draw`]).
     pub fn tick_age(&mut self) {
         if self.age_ticks < 2147483547 {
             self.age_ticks += 1;
         }
+    }
+
+    /// `Main.DrawItem_AnimateSlot` (`Main.cs:39634-39640`): the once-per-
+    /// rendered-frame increment of `Main.itemFrameCounter` for this drop
+    /// (`++counter >= ticks*frames` → 0), called by the render loop for every
+    /// drawn drop BEFORE [`Self::draw`] reads the frame (the C# increments in
+    /// `DrawItem_GetBasics`, `Main.cs:39600-39601`, before the frame pick).
+    pub fn advance_render_frame(&mut self) {
         advance_item_frame_counter(self.kind, &mut self.item_frame_counter);
     }
 
@@ -2502,6 +2549,9 @@ impl ItemDrop {
         mouse_text_color: u8,
         ess_scale: f32,
         disco: [u8; 3],
+        // `Main.LocalPlayer.miscCounter` (`Player.cs:29538-29545`, wrapped
+        // 0..300 by `Player.Update`; 0 when there is no local player).
+        misc_counter: u32,
     ) -> u32 {
         // `Main.cs:39604-39631` — the frame. Coins use the `Coin_<n>` strip
         // (`TextureAssets.Coin`, `:39593-39603`); every `itemAnimations`
@@ -2717,7 +2767,7 @@ impl ItemDrop {
         // `Main.cs:39782-39785` — a non-`Color.Transparent` `item.color`
         // draws the drop a second time tinted `item.inner.GetColor(color)`
         // over the RAW lighting `color` (`:39659`, before GetAlpha/shimmer).
-        if let Some(item_color) = world_item_color(self.kind) {
+        if let Some(item_color) = world_item_color(self.kind, player_colors) {
             let g = crate::render::te_furniture::item_get_color(item_color, lit_bytes);
             let c2 = [
                 g[0] as f32 / 255.0,
@@ -2759,10 +2809,11 @@ impl ItemDrop {
                 .and_then(|d| d.projectile)
                 .unwrap_or(0);
             let pulse = crate::ui::UiPulse {
-                // `Player.miscCounter` (`Player.cs:29540-29543`): the draw
-                // callback has no Player handle, so derive the 0..300 tick
-                // count from the app clock (`anim_time` seconds at 60 Hz).
-                misc_counter: ((anim_time.max(0.0) * 60.0) as u32) % 300,
+                // `Main.LocalPlayer.miscCounter` (`Player.cs:29538-29545`,
+                // `Main.cs:39803` `LocalPlayer.miscCounter % 100` for 5669,
+                // `Item.cs:41289` `miscCounterNormalized` for 5670/5671):
+                // the caller threads the local player's 0..300 counter in.
+                misc_counter,
                 disco,
                 global_time: anim_time % 3600.0,
                 ess_scale,
@@ -4799,7 +4850,7 @@ mod s1_p_i47_tests {
         let mut inv = empty_inv();
         inv[3] = slot(1522, 1);
         let left =
-            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 1522, 0, 1, false, |_| false);
+            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 1522, 0, 1, false, |_| false, None);
         assert_eq!(left, 0);
         assert_eq!(inv[3].count, 2, "unfavorited it merges");
         // Favorited: the same stack refuses; the empty reverse scan takes it.
@@ -4814,6 +4865,7 @@ mod s1_p_i47_tests {
             1,
             false,
             |i| i == 3,
+            None,
         );
         assert_eq!(left, 0);
         assert_eq!(inv[3].count, 1, "the favorited one-per-inventory refuses");
@@ -4850,7 +4902,7 @@ mod s1_p_i47_tests {
         );
         // fill_pickup_with_favorite threads the flag (leftover 0).
         let left =
-            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 38, 0, 1, true, |_| false);
+            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 38, 0, 1, true, |_| false, None);
         assert_eq!(left, 0);
         assert_eq!((inv[0].kind, inv[0].count), (38, 1));
     }

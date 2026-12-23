@@ -152,9 +152,10 @@ impl GlowState {
     /// The pulse loop (`ItemSlot.cs:517-524`) also drops an armed pulse once
     /// its slot's live item is air:
     /// `if (pulseEffect.itemInSlot != null && (++playerSlotPulseEffects[k].time >= PulseEffect.EffectDuration || pulseEffect.slotRef.Item.IsAir)) playerSlotPulseEffects[k] = default;`.
-    /// The C# `PulseEffect` holds a `SlotReference` into the live array; this
-    /// wrapper keeps the two-argument call in `app/frame.rs` working until it
-    /// threads the air predicate — see [`update_interface_with_air`].
+    /// The C# `PulseEffect` holds a `SlotReference` into the live array: the
+    /// production call (`app/frame.rs` frame head) goes through
+    /// [`update_interface_with_air`] with the live `Item.IsAir` predicate; this
+    /// false-predicate wrapper remains for the decay-only unit tests below.
     pub(crate) fn update_interface(&mut self) {
         self.update_interface_with_air(|_, _| false);
     }

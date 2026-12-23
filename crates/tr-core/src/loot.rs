@@ -213,7 +213,7 @@ pub struct LootNpc<'a> {
     /// `info.npc.boss` (`Conditions.LegacyHack_IsABoss`).
     pub is_boss: bool,
     pub spawned_from_statue: bool,
-    /// `NPCID.Sets.DontDropDungeonKeysOrSouls[type]`.
+    /// `NPCID.Sets.DontDropDungeonKeysOrSouls[type]` (`ID/NPCID.cs:4440`).
     pub dont_drop_keys: bool,
     /// The Twin's other half is absent (`Conditions.MissingTwin`).
     pub twin_missing: bool,
@@ -273,6 +273,14 @@ pub struct DropAttemptResult {
 /// is bestiary-side and stays out until M4-BEST-1.
 pub trait DropCondition: Send + Sync {
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool;
+    /// The condition's report tag (`DropRateInfoChainFeed.AddCondition`):
+    /// carried into `DropRateInfo.conditions` by the `ReportDroprates`
+    /// overrides (`DropBasedOn*`, `ItemDropWithConditionRule`,
+    /// `LeadingConditionRule`, `MechBossSpawnersDropRule`). `None` for a
+    /// condition outside the `Cond` vocabulary (no report tag yet).
+    fn report_tag(&self) -> Option<Cond> {
+        None
+    }
 }
 
 /// `IItemDropRuleChainAttempt` (`Chains.cs`): the three chain kinds keyed by
@@ -318,36 +326,48 @@ pub trait AsChains {
 }
 
 /// `DropRateInfo` (`DropRateInfo.cs`): one reported drop row — the
-/// bestiary's "Drops:" entries (the item, the stack range and the rate).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// bestiary's "Drops:" entries (the item, the stack range, the rate and the
+/// rule/chain conditions).
+#[derive(Clone, Debug, PartialEq)]
 pub struct DropRateInfo {
     pub item_id: i32,
     pub stack_min: i32,
     pub stack_max: i32,
     /// The drop chance as a fraction (1 = always).
     pub drop_rate: f32,
+    /// `DropRateInfo.conditions` (`DropRateInfo.cs:15,24-27`): the feed's
+    /// condition list copied at row construction (empty = C# `null`).
+    pub conditions: Vec<Cond>,
 }
 
 /// `DropRateInfoChainFeed` (`DropRateInfoChainFeed.cs`): the parent's rate
-/// carried into a rule's report — `With` multiplies it. The C# also carries
-/// the condition list; the port's rows don't model the condition objects
-/// (the bestiary prints the item and the rate).
-#[derive(Clone, Copy, Debug, Default)]
+/// and condition list carried into a rule's report — `With` multiplies the
+/// rate and copies the list (`:26-34`), `AddCondition` appends (`:11-18`).
+#[derive(Clone, Debug, Default)]
 pub struct DropRateInfoChainFeed {
     pub parent_droprate_chance: f32,
+    /// `DropRateInfoChainFeed.conditions` (`:9`, null/empty initially).
+    pub conditions: Vec<Cond>,
 }
 
 impl DropRateInfoChainFeed {
     pub fn new(chance: f32) -> Self {
         Self {
             parent_droprate_chance: chance,
+            conditions: Vec::new(),
         }
     }
 
-    /// `DropRateInfoChainFeed.With` (`:38-45`).
+    /// `DropRateInfoChainFeed.AddCondition` (`:11-18`).
+    pub fn add_condition(&mut self, condition: Cond) {
+        self.conditions.push(condition);
+    }
+
+    /// `DropRateInfoChainFeed.With` (`:26-34`).
     pub fn with(&self, multiplier: f32) -> Self {
         Self {
             parent_droprate_chance: self.parent_droprate_chance * multiplier,
+            conditions: self.conditions.clone(),
         }
     }
 }
@@ -634,13 +654,13 @@ pub fn statue_spawned_drop_rarity(kind: i32) -> f32 {
     }
 }
 
-/// `NPCID.Sets.NoEarlymodeLootWhenSpawnedFromStatue` (`NPCID.cs:10446`):
+/// `NPCID.Sets.NoEarlymodeLootWhenSpawnedFromStatue` (`ID/NPCID.cs:4801`):
 /// the six statue kinds whose pre-hardmode kills drop NOTHING.
 pub fn no_earlymode_loot_when_spawned_from_statue(kind: i32) -> bool {
     matches!(kind, 480 | 82 | 86 | 170 | 180 | 171)
 }
 
-/// `NPCLoot`'s statue loot gate (`NPC.cs:78849-78852`): a statue-spawned
+/// `NPCLoot`'s statue loot gate (`NPC.cs:79803-79806`): a statue-spawned
 /// kill refuses when (a) its kind is in `NoEarlymodeLootWhenSpawnedFromStatue`
 /// and the world is pre-hardmode, or (b) its rarity row is not -1 and the
 /// `Main.rand.NextFloat()` draw misses the rarity OR nobody interacted.
@@ -666,7 +686,7 @@ pub fn statue_loot_refused(
     false
 }
 
-/// `NPC.NPCLoot_DropMoney` (`NPC.cs:79619-80106`): the value rolls (midas,
+/// `NPC.NPCLoot_DropMoney` (`NPC.cs:80591-80722`): the value rolls (midas,
 /// the ±20-75 % spread, the six bonus chains, the blood-moon bump, the luck
 /// double-roll keeping the best/worst) then the platinum(74)/gold(73)/
 /// silver(72)/copper(71) split with the >50-count shrink rolls. `extra_value`
@@ -799,7 +819,7 @@ macro_rules! impl_chains {
     };
 }
 
-/// `DropNothing` (`ItemDropRule.cs:66`).
+/// `DropNothing` (`ItemDropRule.cs:75-78`).
 pub struct DropNothing {
     chains: Vec<ChainRule>,
 }
@@ -856,7 +876,7 @@ pub struct CommonDrop {
 }
 
 impl CommonDrop {
-    /// The `Common` factory (`ItemDropRule.cs:7-10`).
+    /// The `Common` factory (`ItemDropRule.cs:5-8`).
     pub fn new(item: i32, chance_denominator: i32, min: i32, max: i32) -> Box<Self> {
         Box::new(Self {
             item,
@@ -934,6 +954,7 @@ impl ItemDropRule for CommonDrop {
             stack_min: self.amount_min,
             stack_max: self.amount_max,
             drop_rate: num * feed.parent_droprate_chance,
+            conditions: feed.conditions.clone(),
         });
         report_chained_rules(self.chained_rules(), num, drops, feed);
     }
@@ -952,7 +973,7 @@ pub struct CommonDropWithRerolls {
 }
 
 impl CommonDropWithRerolls {
-    /// The `WithRerolls` factory (`ItemDropRule.cs:40-42`).
+    /// The `WithRerolls` factory (`ItemDropRule.cs:35-38`).
     pub fn new(item: i32, rerolls: i32, chance_denominator: i32, min: i32, max: i32) -> Box<Self> {
         Box::new(Self {
             item,
@@ -1009,6 +1030,7 @@ impl ItemDropRule for CommonDropWithRerolls {
             stack_min: self.amount_min,
             stack_max: self.amount_max,
             drop_rate: num3 * feed.parent_droprate_chance,
+            conditions: feed.conditions.clone(),
         });
         report_chained_rules(self.chained_rules(), num3, drops, feed);
     }
@@ -1028,7 +1050,7 @@ pub struct OneFromOptionsDrop {
 }
 
 impl OneFromOptionsDrop {
-    /// The `OneFromOptions` factory (`ItemDropRule.cs:57-59`).
+    /// The `OneFromOptions` factory (`ItemDropRule.cs:65-68`).
     pub fn new(chance_denominator: i32, options: &[i32]) -> Box<Self> {
         Box::new(Self {
             options: options.to_vec(),
@@ -1077,13 +1099,16 @@ impl ItemDropRule for OneFromOptionsDrop {
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
         let num = self.chance_numerator as f32 / self.chance_denominator as f32;
         let num2 = num * feed.parent_droprate_chance;
-        let drop_rate = num2 / self.options.len() as f32;
+        // C# `OneFromOptionsDropRule.cs:48`: `1f / (float)dropIds.Length * num2`
+        // (reciprocal multiply, NOT `num2 / len` — f32 rounding differs).
+        let drop_rate = (1.0f32 / self.options.len() as f32) * num2;
         for &item in &self.options {
             drops.push(DropRateInfo {
                 item_id: item,
                 stack_min: 1,
                 stack_max: 1,
                 drop_rate,
+                conditions: feed.conditions.clone(),
             });
         }
         report_chained_rules(self.chained_rules(), num, drops, feed);
@@ -1105,7 +1130,7 @@ pub struct ItemDropWithCondition {
 }
 
 impl ItemDropWithCondition {
-    /// The `ByCondition` factory (`ItemDropRule.cs:44-46`).
+    /// The `ByCondition` factory (`ItemDropRule.cs:40-43`).
     pub fn new(
         condition: Box<dyn DropCondition>,
         item: i32,
@@ -1156,18 +1181,22 @@ impl ItemDropRule for ItemDropWithCondition {
     }
 
     /// `ItemDropWithConditionRule.ReportDroprates`
-    /// (`ItemDropWithConditionRule.cs:20-27`): the row's rate carries the
-    /// condition's rate context — the port's rows don't model the
-    /// condition list.
+    /// (`ItemDropWithConditionRule.cs:20-28`): `ratesInfo.With(1f)` +
+    /// `AddCondition(condition)` feeds the row and the chains.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let mut rates = feed.with(1.0);
+        if let Some(tag) = self.condition.report_tag() {
+            rates.add_condition(tag);
+        }
         let num = self.chance_numerator as f32 / self.chance_denominator as f32;
         drops.push(DropRateInfo {
             item_id: self.item,
             stack_min: self.amount_min,
             stack_max: self.amount_max,
-            drop_rate: num * feed.parent_droprate_chance,
+            drop_rate: num * rates.parent_droprate_chance,
+            conditions: rates.conditions.clone(),
         });
-        report_chained_rules(self.chained_rules(), num, drops, feed);
+        report_chained_rules(self.chained_rules(), num, drops, &rates);
     }
 }
 impl_chains!(ItemDropWithCondition);
@@ -1225,11 +1254,15 @@ impl ItemDropRule for DropBasedOnExpertMode {
     }
 
     /// `DropBasedOnExpertMode.ReportDroprates`
-    /// (`DropBasedOnExpertMode.cs:46-55`): the expert and the normal rule
-    /// both report with the parent's rate.
+    /// (`DropBasedOnExpertMode.cs:46-55`): the expert rule reports under
+    /// `IsExpert`, the normal rule under `NotExpert` (both `With(1f)`).
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
-        self.expert.report_droprates(drops, &feed.with(1.0));
-        self.normal.report_droprates(drops, &feed.with(1.0));
+        let mut expert_feed = feed.with(1.0);
+        expert_feed.add_condition(Cond::IsExpert);
+        self.expert.report_droprates(drops, &expert_feed);
+        let mut normal_feed = feed.with(1.0);
+        normal_feed.add_condition(Cond::NotExpert);
+        self.normal.report_droprates(drops, &normal_feed);
         report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
 }
@@ -1288,11 +1321,15 @@ impl ItemDropRule for DropBasedOnMasterMode {
     }
 
     /// `DropBasedOnMasterMode.ReportDroprates`
-    /// (`DropBasedOnMasterMode.cs:46-55`): the master and the default
-    /// rule both report with the parent's rate.
+    /// (`DropBasedOnMasterMode.cs:46-55`): the master rule reports under
+    /// `IsMasterMode`, the default rule under `NotMasterMode`.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
-        self.master.report_droprates(drops, &feed.with(1.0));
-        self.normal.report_droprates(drops, &feed.with(1.0));
+        let mut master_feed = feed.with(1.0);
+        master_feed.add_condition(Cond::IsMasterMode);
+        self.master.report_droprates(drops, &master_feed);
+        let mut normal_feed = feed.with(1.0);
+        normal_feed.add_condition(Cond::NotMasterMode);
+        self.normal.report_droprates(drops, &normal_feed);
         report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
 }
@@ -1311,7 +1348,7 @@ pub struct DropLocalPerClientAndResetsMoney {
 }
 
 impl DropLocalPerClientAndResetsMoney {
-    /// The `BossBag` factory's inner rule (`ItemDropRule.cs:12-14`).
+    /// The `BossBag` factory's inner rule (`ItemDropRule.cs:10-13`).
     pub fn new(item: i32, denom: i32, min: i32, max: i32) -> Box<Self> {
         Box::new(Self {
             item,
@@ -1389,6 +1426,7 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
             stack_min: self.amount_min,
             stack_max: self.amount_max,
             drop_rate: num * feed.parent_droprate_chance,
+            conditions: feed.conditions.clone(),
         });
         report_chained_rules(self.chained_rules(), num, drops, feed);
     }
@@ -1471,6 +1509,7 @@ impl ItemDropRule for DropOneByOne {
             stack_min: min,
             stack_max: max,
             drop_rate: personal_drop_rate * feed.parent_droprate_chance,
+            conditions: feed.conditions.clone(),
         });
         report_chained_rules(self.chained_rules(), personal_drop_rate, drops, feed);
     }
@@ -1530,11 +1569,15 @@ impl ItemDropRule for DropBasedOnExtraGel {
     }
 
     /// `DropBasedOnExtraGel.ReportDroprates`
-    /// (`DropBasedOnExtraGel.cs:46-55`): the extra-gel rule and the normal
-    /// rule both report with the parent's rate.
+    /// (`DropBasedOnExtraGel.cs:46-55`): the extra-gel rule reports under
+    /// `DropExtraGel`, the normal rule under `NotDropExtraGel`.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
-        self.extra.report_droprates(drops, &feed.with(1.0));
-        self.normal.report_droprates(drops, &feed.with(1.0));
+        let mut extra_feed = feed.with(1.0);
+        extra_feed.add_condition(Cond::DropExtraGel);
+        self.extra.report_droprates(drops, &extra_feed);
+        let mut normal_feed = feed.with(1.0);
+        normal_feed.add_condition(Cond::NotDropExtraGel);
+        self.normal.report_droprates(drops, &normal_feed);
         report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
 }
@@ -1546,14 +1589,16 @@ impl_chains!(DropBasedOnExtraGel);
 /// trait so they are callable on `Box<ConcreteRule>` and `Box<dyn
 /// ItemDropRule>` alike (the C# extension methods on `IItemDropRule`).
 ///
-/// Deliberate divergence (F8): the C# extension methods append to `rule` and
+/// Deliberate divergence (F8, recorded in docs/ANALYSIS.md "The full drop
+/// database (M4-LOOT-2)"): the C# extension methods append to `rule` and
 /// `return ruleToChain` (`Chains.cs:93-109`), so a fluent reuse sees the NEW
 /// chained rule. A Rust `Box<Self>` receiver cannot return a different erased
-/// `Box<dyn ItemDropRule>` without losing `Self`, so these return the PARENT
-/// (the rule that received the chain). Discard the result when the C# result
-/// is unused; to keep chaining on the sub-rule, use the sub-rule's own handle
-/// or the free [`chain_on_success`]/[`chain_on_failed_roll`]/
-/// [`chain_on_failed_conditions`] builders' root.
+/// `Box<dyn ItemDropRule>` without losing `Self` (the returned box IS the
+/// registered root), so these return the PARENT (the rule that received the
+/// chain). Discard the result when the C# result is unused; to keep chaining
+/// on the sub-rule, use the sub-rule's own handle or the right-nested free
+/// [`chain_on_success`]/[`chain_on_failed_roll`]/
+/// [`chain_on_failed_conditions`] builders.
 pub trait ChainSugar {
     fn on_failed_roll(self: Box<Self>, rule: Box<dyn ItemDropRule>) -> Box<dyn ItemDropRule>;
     fn on_success(self: Box<Self>, rule: Box<dyn ItemDropRule>) -> Box<dyn ItemDropRule>;
@@ -1603,7 +1648,9 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
 /// builds `root -> a -> b`. The LEFT-nested form
 /// `chain_on_failed_roll(chain_on_failed_roll(root, a), b)` attaches `a` and
 /// `b` as independent siblings on `root` (the AUDIT 3 c3095 / F074
-/// flattening bug) — always right-nest.
+/// flattening bug) — always right-nest. This accepted deviation (the
+/// builders return the registered root, not C# `ruleToChain`) is recorded as
+/// F8 in docs/ANALYSIS.md.
 pub fn chain_on_success(
     rule: Box<dyn ItemDropRule>,
     sub: Box<dyn ItemDropRule>,
@@ -1672,6 +1719,9 @@ impl DropCondition for NeverTrue {
     fn can_drop(&self, _info: &mut DropAttemptInfo) -> bool {
         false
     }
+    fn report_tag(&self) -> Option<Cond> {
+        Some(Cond::NeverTrue)
+    }
 }
 
 /// `Conditions.IsExpert`.
@@ -1679,6 +1729,9 @@ pub struct IsExpert;
 impl DropCondition for IsExpert {
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         info.is_expert
+    }
+    fn report_tag(&self) -> Option<Cond> {
+        Some(Cond::IsExpert)
     }
 }
 
@@ -1688,6 +1741,9 @@ impl DropCondition for NotExpert {
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         !info.is_expert
     }
+    fn report_tag(&self) -> Option<Cond> {
+        Some(Cond::NotExpert)
+    }
 }
 
 /// `Conditions.IsMasterMode`.
@@ -1696,9 +1752,12 @@ impl DropCondition for IsMasterMode {
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         info.is_master
     }
+    fn report_tag(&self) -> Option<Cond> {
+        Some(Cond::IsMasterMode)
+    }
 }
 
-/// `Conditions.NamedNPC` (`Conditions.cs:962-984`): the npc's given name
+/// `Conditions.NamedNPC` (`Conditions.cs:957-984`): the npc's given name
 /// equals the localized `neededName` key (the special-name drops — the Guide
 /// "Andrew" green cap, the Steampunker "Whitney", the Painter "Jim").
 pub struct NamedNPC {
@@ -1707,7 +1766,7 @@ pub struct NamedNPC {
 }
 
 impl NamedNPC {
-    /// The `NamedNPC(string neededName)` constructor (`:966-970`).
+    /// The `NamedNPC(string neededName)` constructor (`:961-964`).
     pub fn new(needed_name: impl Into<String>) -> Box<Self> {
         Box::new(Self {
             needed_name: needed_name.into(),
@@ -1716,8 +1775,11 @@ impl NamedNPC {
 }
 
 impl DropCondition for NamedNPC {
+    fn report_tag(&self) -> Option<Cond> {
+        Some(Cond::NamedNPC)
+    }
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
-        // `Conditions.NamedNPC.CanDrop` (`Conditions.cs:971-977`):
+        // `Conditions.NamedNPC.CanDrop` (`Conditions.cs:966-973`):
         // `!info.npc.HasGivenName` refuses, then
         // `info.npc.GivenName == Language.GetTextValue(this.neededName)`.
         // The engine is language-free — the lookup rides `get_text_value`
@@ -1869,6 +1931,17 @@ pub enum Cond {
     NotExpert,
     IsExpert,
     IsMasterMode,
+    /// `Conditions.NotMasterMode` (`Conditions.cs:484`).
+    NotMasterMode,
+    /// `Conditions.DropExtraGel` (`Conditions.cs:448`).
+    DropExtraGel,
+    /// `Conditions.NotDropExtraGel` (`Conditions.cs:466`).
+    NotDropExtraGel,
+    /// `Conditions.MechanicalBossesDummyCondition` (`Conditions.cs:372`).
+    MechanicalBossesDummy,
+    /// Report tag for `Conditions.NamedNPC` (`Conditions.cs:957-984`); the
+    /// drop gate itself is the [`NamedNPC`] struct (which carries the key).
+    NamedNPC,
     /// `Conditions.Easymode` — `!Main.hardMode`.
     Easymode,
     IsHardmode,
@@ -1940,6 +2013,9 @@ pub enum Cond {
 }
 
 impl DropCondition for Cond {
+    fn report_tag(&self) -> Option<Cond> {
+        Some(*self)
+    }
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         let f = &info.flags;
         let n = &info.npc;
@@ -1947,6 +2023,11 @@ impl DropCondition for Cond {
             Cond::NotExpert => !info.is_expert,
             Cond::IsExpert => info.is_expert,
             Cond::IsMasterMode => info.is_master,
+            Cond::NotMasterMode => !info.is_master,
+            Cond::DropExtraGel => info.extra_gel,
+            Cond::NotDropExtraGel => !info.extra_gel,
+            Cond::MechanicalBossesDummy => true,
+            Cond::NamedNPC => false,
             Cond::Easymode => !f.hard_mode,
             Cond::IsHardmode => f.hard_mode,
             Cond::WindyEnoughForKiteDrops => f.windy,
@@ -2155,9 +2236,14 @@ impl ItemDropRule for LeadingConditionRule {
         &self.chains
     }
     /// `LeadingConditionRule.ReportDroprates` (`LeadingConditionRule.cs:22-26`):
-    /// the gate drops nothing itself; its chains report at the rate 1.
+    /// the gate drops nothing itself; its condition is added to the feed
+    /// (`ratesInfo.AddCondition(condition)`) and its chains report at rate 1.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
-        report_chained_rules(&self.chains, 1.0, drops, feed);
+        let mut rates = feed.clone();
+        if let Some(tag) = self.condition.report_tag() {
+            rates.add_condition(tag);
+        }
+        report_chained_rules(&self.chains, 1.0, drops, &rates);
     }
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         self.condition.can_drop(info)
@@ -2287,6 +2373,7 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
             stack_min: self.amount_min,
             stack_max: self.amount_max,
             drop_rate: num * feed.parent_droprate_chance,
+            conditions: feed.conditions.clone(),
         });
         report_chained_rules(self.chained_rules(), num, drops, feed);
     }
@@ -2563,20 +2650,22 @@ impl ItemDropRule for MechBossSpawnersDropRule {
 
     /// `MechBossSpawnersDropRule.ReportDroprates` (`:57-66`): the three
     /// spawner items at `0.0004 * the parent's rate`, then the chains at the
-    /// rule's own rate. The C# also adds its `dummyCondition`; the port's rows
-    /// don't model condition objects (see [`DropRateInfoChainFeed`]).
+    /// rule's own rate; the dummy condition is added to the feed first.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let mut rates = feed.clone();
+        rates.add_condition(Cond::MechanicalBossesDummy);
         let num = 0.0004f32;
-        let drop_rate = num * feed.parent_droprate_chance;
+        let drop_rate = num * rates.parent_droprate_chance;
         for item_id in [556, 544, 557] {
             drops.push(DropRateInfo {
                 item_id,
                 stack_min: 1,
                 stack_max: 1,
                 drop_rate,
+                conditions: rates.conditions.clone(),
             });
         }
-        report_chained_rules(self.chained_rules(), num, drops, feed);
+        report_chained_rules(self.chained_rules(), num, drops, &rates);
     }
 }
 impl_chains!(MechBossSpawnersDropRule);
@@ -2657,6 +2746,7 @@ impl ItemDropRule for FromOptionsWithoutRepeatsDropRule {
                 stack_min: 1,
                 stack_max: 1,
                 drop_rate,
+                conditions: feed.conditions.clone(),
             });
         }
         report_chained_rules(self.chained_rules(), 1.0, drops, feed);
@@ -2910,6 +3000,28 @@ mod report_tests {
         assert_eq!(other.len(), 1);
         assert_eq!(other[0].item_id, 24);
         assert!((other[0].drop_rate - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn report_rows_carry_the_rule_conditions() {
+        // `DropBasedOnExpertMode.cs:46-55`: IsExpert / NotExpert.
+        let mut drops = Vec::new();
+        normalvs_expert(1309, 8000, 5600)
+            .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 2);
+        assert_eq!(drops[0].conditions, vec![Cond::IsExpert]);
+        assert_eq!(drops[1].conditions, vec![Cond::NotExpert]);
+        // `ItemDropWithConditionRule.cs:20-28`: AddCondition(condition).
+        let mut drops = Vec::new();
+        by_condition(Cond::IsHardmode, 5, 2, 1, 1, 1)
+            .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops[0].conditions, vec![Cond::IsHardmode]);
+        // `LeadingConditionRule.cs:22-26` + `With` copies the list.
+        let mut drops = Vec::new();
+        chain_on_success(leading_condition(Cond::RemixSeed), common(1325, 250, 1, 1))
+            .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].conditions, vec![Cond::RemixSeed]);
     }
 }
 

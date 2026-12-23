@@ -174,7 +174,7 @@ fn slider_from_wire(id: u16, cache: f32) -> Option<f32> {
 /// The ported value → the wire cache (`ModifyTimeRate.Save:972` /
 /// `DifficultySliderPower.Save:1181`'s inverse: the cache whose
 /// `UpdateInfoFromSliderValueCache` reads back as the ported value).
-fn slider_to_wire(id: u16, value: f32) -> f32 {
+pub fn slider_to_wire(id: u16, value: f32) -> f32 {
     match id {
         8 => remap(value, TIME_RATE_MIN, TIME_RATE_MAX, 0.0, 1.0),
         12 => difficulty_cache_from_strength(value),

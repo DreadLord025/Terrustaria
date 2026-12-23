@@ -565,19 +565,34 @@ pub(crate) fn finish_tenth_anniversary_world(
             convert_sky_islands(world, 2, true, &mut rng.0); // :24512
         }
         paint_the_dungeon(world, 24, 24); // :24514
+        // `Main.onlyShimmerOceanWorldsGeneration` (`Main.cs:2885-2895`):
+        // `drunkWorldGen && tenthAnniversaryWorldGen && !remixWorldGen &&
+        // !everythingWorldGen && !notTheBees` — the same flag test as
+        // `pipeline::only_shimmer_ocean_worlds` / `audio::
+        // shimmer_ocean_generation`. On that mode C# skips the living-tree,
+        // cloud and pyramid paints (`:24515-24528`).
+        let shimmer_ocean = opts.flags.contains(SeedFlags::DRUNK)
+            && opts.flags.contains(SeedFlags::TENTH_ANNIVERSARY)
+            && !opts.flags.contains(SeedFlags::REMIX)
+            && !opts.flags.contains(SeedFlags::ZENITH)
+            && !opts.flags.contains(SeedFlags::NOT_THE_BEES);
         // `:24515-24518` — `!onlyShimmerOceanWorldsGeneration && !SecretSeed
-        // .noSurface.Enabled`; the shimmer-ocean mode has no port state (reads
-        // false), the no-surface micro-seed is real.
-        if !opts
-            .micro_flags
-            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        // .noSurface.Enabled`.
+        if !shimmer_ocean
+            && !opts
+                .micro_flags
+                .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
         {
             paint_the_living_trees(world, 12, 12); // :24517
         }
         paint_the_temple(world, 10, 5, opts); // :24519
-        paint_the_clouds(world, 12, 12); // :24520-24523
+        if !shimmer_ocean {
+            paint_the_clouds(world, 12, 12); // :24520-24523
+        }
         paint_the_sand(world, 7, 7); // :24524
-        paint_the_pyramids(world, 12, 12); // :24525-24528
+        if !shimmer_ocean {
+            paint_the_pyramids(world, 12, 12); // :24525-24528
+        }
     }
 
     // The 1-in-4 boulder conversion (`:24530-24546`) — the C#'s `&&` chain

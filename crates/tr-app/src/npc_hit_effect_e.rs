@@ -57,7 +57,7 @@
 //!
 //! Witnesses: WRITTEN NOT RUN (code-only mode, no cargo per the lane
 //! directive). See docs/research/211-npc-gore-wave-e-claims.md.
-#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E5 + E8-E10 + E12-E15 are live at their hosts; E6/E7/E11/E16/E17 await their host machines
+#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E6 + E8-E10 + E12-E15 + E17 are live at their hosts (E6 via npc_ai_slime::ai_001_slimes_with_gore, E17 via npc::buff_apply_vfx); E16's gore is spawned inline by npc_hit_dust::replay_hit_dust; E7 (Betsy phase-6 sweep) and E11 (TaxCollector 229 ai[0]==11 grumble) await their host machines
 
 use crate::npc::Npc;
 use glam::Vec2;
@@ -294,8 +294,10 @@ pub fn dd2_skeleton_walk_drip(
 
 // ---- batch 2 (E11-E17) ----
 
-/// E11 — the TownBunny 656 ear-flick gore (`NPC.cs:69831-69838`,
-/// `FindFrame`'s `ai[0]==11` last-row hold): the `Next(30)==0` gate, then
+/// E11 — the 229 TaxCollector grumble-state gore (`NPC.cs:69831-69838`,
+/// `FindFrame`'s `ai[0]==11` last-row hold; the C# enters state 11 only for
+/// `type == 229`, `NPC.cs:55967-55971` — the old "TownBunny 656" label was
+/// wrong): the `Next(30)==0` gate, then
 /// ONE gore of type `Next(580,583)` at
 /// `Center + UnitX * -direction * 8`, velocity ZERO, default scale 1f.
 /// Post-writes (no draws): `velocity /= 2`, then
@@ -358,7 +360,9 @@ pub fn moon_lord_core_open_gores(
 /// the projected post-strike hp: call BEFORE the damage is applied (the
 /// `life -= num` is at `:82368`, the realLife branch at `:82361-82362`);
 /// `num` is the final damage int (`:82222`). Returns whether the narrow
-/// gate (type == 346 AND the crossing) fired.
+/// gate (type == 346 AND the crossing) fired. The live strike path spawns
+/// the same 517 inline: `npc_hit_dust::HitDustSnapshot::santa_half_hp_gore`
+/// + `replay_hit_dust` (the gore rides the batched `wants_hit_dust` drain).
 pub fn santa_nk1_half_hp_gore(
     npc: &Npc,
     gore: &mut GorePool,

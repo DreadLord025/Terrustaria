@@ -115,6 +115,14 @@ fn server_host_name() -> String {
         .unwrap_or_else(|| "localhost".to_string())
 }
 
+/// `Main.player[whoAmI].host = !string.IsNullOrWhiteSpace(Netplay.HostToken)
+/// && Netplay.HostToken == text` (`MessageBuffer.cs:4581-4582`): a blank
+/// configured token refuses every claim; otherwise the claim must match it
+/// exactly.
+fn host_token_matches(configured: &str, claimed: &str) -> bool {
+    !configured.trim().is_empty() && configured == claimed
+}
+
 /// The `SendSection` (`NetMessage.cs:2846-2871`) stream's disjoint field
 /// bundle. The `net_tick` approach stream runs inside `match &self.net` (the
 /// server borrow) and cannot take `&mut App`; this borrows exactly the fields
@@ -2466,13 +2474,10 @@ impl App {
                             && !any_danger
                             && !crate::world_sim::lunar::anyone_near_cultists(self)
                         {
-                            // `WorldGen.StartImpendingDoom` (`WorldGen.cs:86750-86761`)
-                            // broadcasts `103` (`MaxMoonLordCountdown`/`MoonLordCountdown`);
-                            // the caller then pushes `7` (`MessageBuffer.cs:2884-2885`).
-                            server.broadcast(&S2c::MoonlordCountdown(net::MoonlordCountdown {
-                                max: 720,
-                                countdown: 720,
-                            }));
+                            // `WorldGen.StartImpendingDoom` (`WorldGen.cs:88346-88357`)
+                            // broadcasts `103` itself (`MaxMoonLordCountdown`/
+                            // `MoonLordCountdown`); the caller then pushes `7`
+                            // (`MessageBuffer.cs:2884-2885`).
                             crate::world_sim::lunar::start_impending_doom(self, 720);
                             server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
@@ -3132,20 +3137,20 @@ impl App {
                 crate::app::net_apply::host_talk_npc(self, server, id, t.npc);
             }
             // `case 41` тАФ a client's aimed-item rotation/animation
-            // (`MessageBuffer.cs:2271-2289`). The host forces the subject to
-            // the sender (`:2274-2277`), stores both fields (`:2281-2282`),
+            // (`MessageBuffer.cs:2344-2362`). The host forces the subject to
+            // the sender (`:2346-2350`), stores both fields (`:2352-2354`),
             // re-derives `channel` from the sender's selected inventory item
-            // (`:2283`) and relays (`:2286`).
+            // (`:2355-2356`) and relays (`:2359`).
             C2s::ItemAnim(mut a) => {
-                a.player_id = id as u8; // `:2276`
+                a.player_id = id as u8; // `:2349`
                 let entry = self.remote_players.entry(id).or_default();
                 entry.item_rotation = a.rotation;
                 entry.item_animation = a.animation;
                 // a14-g19-1: the 41 body's trailing `(short)itemAnimationMax`.
                 entry.item_animation_max = a.animation_max;
-                entry.channel = Self::peer_channel(entry); // `:2283`
+                entry.channel = Self::peer_channel(entry); // `:2355`
                 entry.reuse_delay = Self::peer_reuse_delay(entry); // `:2356`
-                server.broadcast_except(&S2c::ItemAnim(a), id); // `:2286`
+                server.broadcast_except(&S2c::ItemAnim(a), id); // `:2359`
             }
             // `case 43` тАФ a client's mana-restore amount
             // (`MessageBuffer.cs:2307-2324`). The host forces the subject to
@@ -3180,7 +3185,7 @@ impl App {
                             server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
                     }
-                    // `:2587-2589` BigMimicSpawnSmoke (`NPC.cs:78447-78468`):
+                    // `:2586-2588` BigMimicSpawnSmoke (`NPC.cs:78447-78468`):
                     // `Main.npc[b12].BigMimicSpawnSmoke()` on the host runs
                     // `if (Main.netMode == 2) { NetMessage.SendData(51, -1,
                     // -1, null, whoAmI, 4f); return; }` (`NPC.cs:78449-78452`)
@@ -3234,12 +3239,12 @@ impl App {
                 }
             }
             // `case 55` тАФ a PvP debuff aimed at a peer
-            // (`MessageBuffer.cs:2594-2611`). The gate (`:2599`): BOTH the
+            // (`MessageBuffer.cs:2676-2693`). The gate (`:2681`): BOTH the
             // target and the sender hostile, and `Main.pvpBuff[type]`. The
             // id is NOT forced тАФ the target stays as written. The host sends
-            // to the target alone (`:2603`); the port's host keeps a local
+            // to the target alone (`:2685`); the port's host keeps a local
             // player, so a buff aimed at it applies locally (the target
-            // client's `:2607` half).
+            // client's `:2689` half).
             C2s::PlayerBuffPvp(b) => {
                 let target_hostile = if b.player_id as u32 == self.local_id {
                     self.player.as_ref().is_some_and(|p| p.hostile)
@@ -3258,23 +3263,23 @@ impl App {
                             p.buffs.add_buff_from_net_pvp(b.buff_type as i32, b.time);
                         }
                     } else {
-                        server.send(b.player_id as u32, &S2c::PlayerBuffPvp(b)); // `:2603`
+                        server.send(b.player_id as u32, &S2c::PlayerBuffPvp(b)); // `:2685`
                     }
                 }
             }
-            // `case 62` тАФ a client's dodge fired
-            // (`MessageBuffer.cs:2879-2908`). The host forces the subject to
-            // the sender (`MessageBuffer.cs:2961-2990`) and relays to the others (`:2987`).
-            // The C# host also runs the dodge on its non-simulated remote
-            // `Player` copy (`:2887-2902`) тАФ the survivors there are the
-            // 120/80 immunity window (the buff strip + Hallowed cooldown
-            // are `whoAmI == myPlayer`-gated, `Player.cs:38026-38029`) and
-            // the dust/gore bursts. The port keeps no remote `Player` (the
-            // peer record is a render snapshot; the bursts are S1-E-1), so
-            // that half is parked with the `:2577` hostile-shot follow-up;
-            // the relay is the live half. W4-c27.
+            // `case 62` тАФ a client's dodge fired (`MessageBuffer.cs:2961-2990`).
+            // The host forces the subject to the sender (`:2965-2968`), runs
+            // the matching dodge method on that `Main.player[whoAmI]` copy
+            // (`:2969-2984`) and relays to the others (`:2987`).
+            // The host copy is the port's `remote_players[id]` record:
+            // `apply_remote_dodge` arms the 120/80 immunity window, the Brain
+            // of Confusion 300-tick counter (kind 4) and the kind 1/5
+            // dust+gore bursts on the message-time `Main.rand` stream. The
+            // `whoAmI == Main.myPlayer` gates only wrap the buff strip /
+            // Hallowed cooldown / `SendData(62)` tails (`Player.cs:38378-38381,
+            // 38402-38406, 38465-38468, 38513-38516`).
             C2s::SyncDodge(mut d) => {
-                d.player_id = id as u8; // `:2885`
+                d.player_id = id as u8; // `:2967`
                 // `MessageBuffer.cs:2961-2990`: the host runs the matching
                 // dodge method on the sender's `Main.player[whoAmI]` copy
                 // (`:2969-2984`: NinjaDodge/ShadowDodge/BrainOfConfusionDodge/
@@ -3310,13 +3315,16 @@ impl App {
                 );
             }
             // `case 92` тАФ the coin-credit delta (W4-g50,
-            // `MessageBuffer.cs:3535-3554`): the `0..=maxNPCs` slot gate
+            // `MessageBuffer.cs:3535-3555`): the `0..=maxNPCs` slot gate
             // (`:3541`), the host adds the DELTA to the NPC's accumulated
             // `extraValue` (`:3550`) and relays the TOTAL with the same
             // ping position (`:3551`).
             C2s::NpcExtraValue(e) => {
-                if e.npc < 0 || e.npc as usize > self.npcs.len() {
-                    return; // `num230 >= 0 && num230 <= Main.maxNPCs` (`:3541`)
+                // `num230 >= 0 && num230 <= Main.maxNPCs` (`:3541`): the bound
+                // is the fixed 201-slot `Main.npc` array (`Main.maxNPCs` = 200),
+                // not the live-NPC list length; `get_mut` stays the slot guard.
+                if e.npc < 0 || e.npc as usize > MAX_NPCS {
+                    return;
                 }
                 let Some(npc) = self.npcs.get_mut(e.npc as usize) else {
                     return;
@@ -3406,6 +3414,40 @@ impl App {
                 let Some(id) = placed else {
                     return;
                 };
+                // `TileEntity.Place` runs `OnPlaced` (`TileEntity.cs:105-106`)
+                // → `TELogicSensor.OnPlaced` → `FigureCheckState` (`:46-49`,
+                // `:277-281`): `FigureCheckType` reads the live player boxes
+                // (`FillPlayerHitboxes`, `:62-80`) for `PlayerAbove` and
+                // `GetFrame` writes the LED `frameX = On ? 18 : 0` and the
+                // check's `frameY` row (`:283-313`). `place` only holds
+                // `&World` (empty boxes, no frame writes), so the host runs
+                // the `OnPlaced`-complete half here before the `86` broadcast.
+                if kind == tr_core::tile_entities::TeKind::LogicSensor {
+                    let mut player_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
+                    if let Some(pl) = self.player.as_ref() {
+                        if !pl.dead && !pl.ghost {
+                            player_boxes.push((
+                                pl.x as i32,
+                                pl.y as i32,
+                                pl.width as i32,
+                                pl.height as i32,
+                            ));
+                        }
+                    }
+                    for peer in self.remote_players.values() {
+                        if !peer.dead && !peer.control_flags_b.get(6) {
+                            player_boxes.push(peer.hitbox());
+                        }
+                    }
+                    tr_core::tile_entities::figure_check_state(
+                        &mut self.world,
+                        p.x,
+                        p.y,
+                        &player_boxes,
+                        self.world.day_time,
+                    );
+                    self.world_key = None;
+                }
                 self.broadcast_tile_entity(server, id);
             }
             // `case 96` тАФ the portal-gun owner's self teleport (W4-g50,
@@ -4193,10 +4235,13 @@ impl App {
             } => {
                 self.host_send_section(server, id, section_x as i32, section_y as i32);
             }
-            // `case 150`'s host half (`MessageBuffer.cs:4361-4384`):
-            // `SetOrRequestSpectating` / the stop-relay need the unported
-            // spectating system (`Player.spectating`); parked (S1-I-4).
-            C2s::SpectatePlayer(_) => {}
+            // `case 150` (`MessageBuffer.cs:4467-4491`): the host forces the
+            // subject to the sender (`:4470-4473`); `target >= 0` runs
+            // `Player.SetOrRequestSpectating` (`Player.cs:17331-17374`),
+            // `target < 0` clears `spectating` and relays the stop (`:4483-4484`).
+            C2s::SpectatePlayer(sp) => {
+                self.host_spectate_player(server, id, sp.target);
+            }
             // `case 138` тАФ NO reader case in the C#: the frame falls to the
             // `default` arm (`MessageBuffer.cs:4477-4482`), which only boots
             // a State-0 sender (the port's accept gate already refuses
@@ -4209,16 +4254,14 @@ impl App {
             C2s::ItemUseSound { player_id: _ } => {
                 server.broadcast_except(&S2c::ItemUseSound { player_id: id as u8 }, id);
             }
-            // `case 161` (`MessageBuffer.cs:4471-4476`): the host compares
-            // the claim against `Netplay.HostToken` and sets `player.host`.
-            // The port has no HostToken config (the dedicated-server host
-            // authority is unported) тАФ the compare is against the empty
-            // string, so `host` stays false; the claim is stored-not-
-            // simulated on the peer snapshot. W4-g51 f21 cross-check.
-            C2s::HostToken(_token) => {
-                // `!string.IsNullOrWhiteSpace(Netplay.HostToken) && == text`
-                // тАФ the empty configured token refuses every claim.
-                self.remote_players.entry(id).or_default().host = false;
+            // `case 161` (`MessageBuffer.cs:4579-4584`): the host compares the
+            // claim against `Netplay.HostToken` and sets `player.host =
+            // !string.IsNullOrWhiteSpace(Netplay.HostToken) && Netplay.HostToken
+            // == text`. The configured token is the port's `TR_HOST_TOKEN`
+            // (`crate::env::host_token`); unset/blank refuses every claim.
+            C2s::HostToken(token) => {
+                let host = host_token_matches(&crate::env::host_token(), &token);
+                self.remote_players.entry(id).or_default().host = host;
             }
             // `case 89/123/133/149` тАФ the TryPlacing quadruplet: one shared
             // body (f21's byte-equality pin), the per-kind `TryPlacing`
@@ -4452,7 +4495,9 @@ impl App {
     /// the local hurt sound тАФ the port's hurt path plays none inline); a peer
     /// snapshot takes the raw damage off its hp (the C# runs the full Hurt
     /// on every `Main.player` slot, the port keeps the hp part тАФ the 16/13
-    /// convention). The defense/dodge halves ride the local sim only.
+    /// convention). The defense/dodge halves ride the local sim only
+    /// (deliberate deviation: `docs/ANALYSIS.md` "Audit 4 net-death/peer-copy
+    /// conventions").
     fn apply_player_hurt(&mut self, subject: u8, h: &net::PlayerHurtV2) {
         // `MessageBuffer.cs:3974` reads the `PlayerDeathReason` and
         // `:3982` hands `Hurt` the packet's
@@ -4628,6 +4673,18 @@ impl App {
                 // host's copy of the sender must carry the flag for the peers'
                 // `13` snapshots even though it is not simulated.
                 p.dead = true;
+                // `Player.KillMe`'s death-marker stamp (`Player.cs:39225-39227`):
+                // `lastDeathPostion = Center`, `lastDeathTime = DateTime.Now`,
+                // `showLastDeath = true` — `Center` is the body centre
+                // (`position + (width/2, height/2)`), and the map draws the
+                // peer's `MapDeath` marker from it (`Main.cs:57263-57287`;
+                // c1695/c1696/c1698/c1703).
+                p.last_death_position = Some((
+                    p.x + crate::player::WIDTH * 0.5,
+                    p.y + crate::player::HEIGHT * 0.5,
+                ));
+                p.last_death_time = Some(std::time::SystemTime::now());
+                p.show_last_death = true;
             }
         }
     }
@@ -4679,13 +4736,6 @@ impl App {
         self.world.dd2_betsy_spawned = false;
         self.world.dd2_latches = tr_core::dd2::DownedLatches::default();
         self.world.dd2_spawn_hold = tr_core::dd2::SPAWN_HOLD_START;
-        // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
-        // latches `OngoingDifficulty` for the whole run.
-        self.world.dd2_difficulty = tr_core::dd2::find_tier(
-            self.world.hard_mode,
-            self.world.downed_mech_boss_any(),
-            self.world.downed_golem,
-        );
         // `DD2Event.StartInvasion` (`DD2Event.cs:266-270`): the points pool
         // restarts at 0 (a14-g08-3).
         self.world.total_invasion_points = 0.0;
@@ -6055,6 +6105,103 @@ impl App {
     /// `IsAPickup` drop, at capacity the greater `timeSinceItemSpawned`, else
     /// the C# overflow slot `400` (`Main.item[400]`, `Item.cs:42001-42026`);
     /// `EmergencyStacking` stays unported (docs/ANALYSIS.md).
+    /// `case 150`'s host half (`MessageBuffer.cs:4476-4485`):
+    /// `target >= 0` runs `Player.SetOrRequestSpectating` (`Player.cs:
+    /// 17331-17374`); `target < 0` sets `spectating = -1` and relays
+    /// `SendData(150, -1, whoAmI, null, whoAmI, target)` to the others.
+    fn host_spectate_player(&mut self, server: &net::Server, id: u32, target: i16) {
+        let who = id as u8;
+        if target < 0 {
+            self.remote_players.entry(id).or_default().spectating = -1;
+            server.broadcast_except(
+                &S2c::SpectatePlayer(net::SpectatePlayer {
+                    player_id: who,
+                    target,
+                }),
+                id,
+            );
+            return;
+        }
+        // `SetOrRequestSpectating(target)` (`Player.cs:17331-17374`).
+        let target = if target == i16::from(who) { -1 } else { target };
+        let current = self.remote_players.get(&id).map_or(-1, |p| p.spectating);
+        if target == current {
+            return;
+        }
+        self.remote_players.entry(id).or_default().spectating = target;
+        if !self.can_spectate(who, target) {
+            // `SpectateNextClosestPlayer()` (`:17326-17329`).
+            let next = self.closest_spectatable(who);
+            if next == target {
+                return;
+            }
+            self.remote_players.entry(id).or_default().spectating = next;
+            server.broadcast(&S2c::SpectatePlayer(net::SpectatePlayer {
+                player_id: who,
+                target: next,
+            }));
+            return;
+        }
+        // `:17368-17372`: `RemoteClient.CheckSection` is the unported section
+        // gate; `SendData(150, -1, -1, null, whoAmI, target)` goes to ALL.
+        server.broadcast(&S2c::SpectatePlayer(net::SpectatePlayer {
+            player_id: who,
+            target,
+        }));
+    }
+
+    /// `Player.CanSpectate` (`Player.cs:17232-17252`) over the host's slots
+    /// (the host's own `local_id` player, else `remote_players`). The
+    /// `SpectatingLingerAfterDeath` 180-tick dead-time linger is unported
+    /// (peers carry no dead time).
+    fn can_spectate(&self, who: u8, target: i16) -> bool {
+        if target < 0 || target == i16::from(who) {
+            return true;
+        }
+        let t = target as u32;
+        if t == self.local_id {
+            return self.player.as_ref().is_some_and(|p| !p.dead);
+        }
+        self.remote_players
+            .get(&t)
+            .is_some_and(|p| !p.dead && p.hp > 0)
+    }
+
+    /// `Player.ClosestSpectatablePlayerTo(SpectatingCameraPosition)`
+    /// (`Player.cs:17275-17292`): the nearest other spectatable player to
+    /// the requester's centre (`SpectatingCameraPosition` with
+    /// `spectating < 0` is `position`, `:4073-4075`).
+    fn closest_spectatable(&self, who: u8) -> i16 {
+        let (ox, oy) = if who as u32 == self.local_id {
+            self.player.as_ref().map_or((0.0, 0.0), |p| p.center())
+        } else {
+            self.remote_players
+                .get(&(who as u32))
+                .map_or((0.0, 0.0), |p| (p.x, p.y))
+        };
+        let mut best = -1i16;
+        let mut best_d = f32::MAX;
+        for i in 0..255i16 {
+            if i == i16::from(who) || !self.can_spectate(who, i) {
+                continue;
+            }
+            let (cx, cy) = if i as u32 == self.local_id {
+                self.player.as_ref().map_or((0.0, 0.0), |p| p.center())
+            } else {
+                match self.remote_players.get(&(i as u32)) {
+                    Some(p) => (p.x, p.y),
+                    None => continue,
+                }
+            };
+            let d = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy);
+            if d < best_d {
+                best_d = d;
+                best = i;
+            }
+        }
+        best
+    }
+
     fn placing_drop_slot(&self) -> i16 {
         crate::world_sim::items::pick_drop_slot_to_spawn(&self.items, self.net_mode()) as i16
     }
@@ -6886,11 +7033,18 @@ impl App {
             if let Some(msg) = Self::item_send_gate(slot, it) {
                 server.send(id, &msg);
             }
+            // `NetMessage.cs:681-690`: the join burst writes the live
+            // `playerIndexTheItemIsReservedFor` (`self.net_reserved` is the
+            // port's stand-in); `number2` defaults to 0 so `hold` stays 0.
             server.send(
                 id,
                 &S2c::ItemOwner(Box::new(net::ItemOwner {
                     slot,
-                    reserved_for: 255,
+                    reserved_for: self
+                        .net_reserved
+                        .get(&slot)
+                        .map(|&(who, _)| who)
+                        .unwrap_or(255),
                     hold: 0,
                     grab_delay_player: it.grab_delay_player,
                     grab_delay: it.grab_delay_time.max(0) as u32,
@@ -7050,42 +7204,13 @@ impl App {
             }),
         );
         // `MessageBuffer.cs:871` → `BestiaryUnlocksTracker.OnPlayerJoining`
-        // → `NPCWasNearPlayerTracker.OnPlayerJoining`
-        // (`NPCWasNearPlayerTracker.cs:134-143`): every sighted credit goes to
-        // the joining slot as `NetBestiaryModule.SerializeSight(net id)`, the
-        // net id looked up in `ContentSamples.NpcNetIdsByPersistentIds` (the
-        // NPC's own `NPCID.Search.GetName` key, built at `ContentSamples.cs:
-        // 849-858` before `ModifyNPCIds`). Then `NPCKillsTracker.OnPlayerJoining`
-        // (`NPCKillsTracker.cs:98-107`): every recorded credit's current count
-        // as `NetBestiaryModule.SerializeKillCount`.
-        let sight_snapshot: Vec<String> = self.bestiary.sights.iter().cloned().collect();
-        for credit in sight_snapshot {
-            let npc_net = crate::lang_tables::NPC_ID
-                .iter()
-                .find(|(_, name)| *name == credit.as_str())
-                .map(|(id, _)| *id)
-                .or_else(|| {
-                    crate::bestiary::ENTRIES
-                        .iter()
-                        .find(|e| e.credit_id == credit.as_str())
-                        .map(|e| e.net_id)
-                });
-            let Some(net_id) = npc_net else {
-                continue;
-            };
-            server.send(
-                id,
-                &S2c::NetModule {
-                    module: crate::app::netmodules::module_id::BESTIARY,
-                    body: crate::app::netmodules::BestiaryKill {
-                        kind: 1,
-                        npc_net_id: net_id as i16,
-                        kill_count: 0,
-                    }
-                    .encode(),
-                },
-            );
-        }
+        // (`BestiaryUnlocksTracker.cs:41-46`): `Kills.OnPlayerJoining`, then
+        // `Sights.OnPlayerJoining` (`NPCWasNearPlayerTracker.cs:134-143`,
+        // `NetBestiaryModule.SerializeSight`, kind 1), then
+        // `Chats.OnPlayerJoining` (`NPCWasChatWithTracker.cs:90-99`,
+        // `SerializeChat`, kind 2). Each credit's net id is looked up in
+        // `ContentSamples.NpcNetIdsByPersistentIds` (`ENTRIES`'s
+        // `credit_id` → `net_id`, the same lookup the kill rows use).
         let snapshot: Vec<(String, i32)> = self
             .bestiary
             .kills
@@ -7111,17 +7236,58 @@ impl App {
                 },
             );
         }
+        for (kind, credits) in [
+            (1u8, self.bestiary.sight_ids().collect::<Vec<_>>()),
+            (2u8, self.bestiary.chat_ids().collect::<Vec<_>>()),
+        ] {
+            for credit in credits {
+                let Some(entry) = crate::bestiary::ENTRIES
+                    .iter()
+                    .find(|e| e.credit_id == credit)
+                else {
+                    continue;
+                };
+                server.send(
+                    id,
+                    &S2c::NetModule {
+                        module: crate::app::netmodules::module_id::BESTIARY,
+                        body: crate::app::netmodules::BestiaryKill {
+                            kind,
+                            npc_net_id: entry.net_id as i16,
+                            kill_count: 0,
+                        }
+                        .encode(),
+                    },
+                );
+            }
+        }
         // `MessageBuffer.cs:918-921` (case 8 tail): the C# continues with
         // `CreativePowerManager.Instance.SyncThingsToJoiningPlayer(whoAmI)`
-        // (module 6 `NetCreativePowers` + module 10
-        // `NetCreativePowerPermissions`), `Main.PylonSystem.OnPlayerJoining
-        // (whoAmI)` (module 8 `NetTeleportPylon`), then `49 InitialSpawn`.
-        // Modules 6/8/10 are unported and reserved in `netmodules.rs`
-        // (`module_id::CREATIVE_POWERS` / `TELEPORT_PYLON` /
-        // `CREATIVE_PERMISSIONS`, M6-CREATIVE follow-up; `tr_core::pylons` is
-        // single-player only) and the client apply arms do not exist, so no
-        // frames are sent for them here (`host_stream_sections` sends `49`
-        // next). Documented gap - a18-132 (F315 PARTIAL).
+        // (module 10 `NetCreativePowerPermissions` per power, then module 6
+        // `NetCreativePowers` for every `IOnPlayerJoining` power),
+        // `Main.PylonSystem.OnPlayerJoining(whoAmI)` (module 8
+        // `NetTeleportPylon`, one `PylonWasAdded` per pylon), then `49
+        // InitialSpawn`.
+        for (module, body) in self.creative_powers.join_sync_frames() {
+            server.send(id, &S2c::NetModule { module, body });
+        }
+        for pylon in tr_core::pylons::scan_pylons(&self.world) {
+            // `NetTeleportPylonModule.SerializePylonWasAddedOrRemoved`
+            // (`NetTeleportPylonModule.cs:16-24`): `[byte PylonWasAdded=0]
+            // [short x][short y][byte type]`.
+            let mut body = Vec::with_capacity(6);
+            body.push(0);
+            body.extend_from_slice(&pylon.x.to_le_bytes());
+            body.extend_from_slice(&pylon.y.to_le_bytes());
+            body.push(pylon.pylon_type.style());
+            server.send(
+                id,
+                &S2c::NetModule {
+                    module: crate::app::netmodules::module_id::TELEPORT_PYLON,
+                    body,
+                },
+            );
+        }
     }
 
     /// W4-g52 тАФ the per-tick `RemoteClient.CheckSection` stamp
@@ -7146,13 +7312,56 @@ impl App {
             return;
         };
         for (id, p) in &self.remote_players {
+            // `Main.cs:66439-66442`: only an active player (the spawn /
+            // `IN_WORLD` transition) is section-checked.
+            if server.state(*id) != slot_state::IN_WORLD {
+                continue;
+            }
             server.ensure_sections(*id, w, h);
             let psx = net::section_x(p.x as i32 / TILE_PX as i32);
             let psy = net::section_y(p.y as i32 / TILE_PX as i32);
             for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
                 for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
+                    // `RemoteClient.cs:174-179`: the pre-stamp
+                    // `IsSectionActive` gate drives `NetSectionActivated` →
+                    // `WorldItem.SyncItemsInSection` (160 ItemPosition).
+                    let was_active = server.is_section_active(*id, sx, sy, now);
                     server.mark_section_checked(*id, sx, sy, now);
+                    if !was_active {
+                        Self::host_sync_items_in_section(&self.items, server, *id, sx, sy);
+                    }
                 }
+            }
+        }
+    }
+
+    /// `WorldItem.SyncItemsInSection` (`WorldItem.cs:1887-1899`), the
+    /// `RemoteClient.NetSectionActivated` subscriber: every live drop whose
+    /// centre lies in the section's 3200x2400 px rect inflated by 16 gets a
+    /// `160 ItemPosition` for that client.
+    fn host_sync_items_in_section(
+        items: &[item::ItemDrop],
+        server: &net::Server,
+        id: u32,
+        sx: i32,
+        sy: i32,
+    ) {
+        let x0 = sx * net::SECTION_W * TILE_PX as i32 - 16;
+        let y0 = sy * net::SECTION_H * TILE_PX as i32 - 16;
+        let x1 = x0 + net::SECTION_W * TILE_PX as i32 + 32;
+        let y1 = y0 + net::SECTION_H * TILE_PX as i32 + 32;
+        for (i, it) in items.iter().enumerate() {
+            let c = it.center();
+            let (px, py) = (c.x as i32, c.y as i32);
+            if px >= x0 && px < x1 && py >= y0 && py < y1 {
+                server.send(
+                    id,
+                    &S2c::ItemPosition(net::ItemPosition {
+                        slot: i as i16,
+                        x: it.pos.x,
+                        y: it.pos.y,
+                    }),
+                );
             }
         }
     }
@@ -7168,13 +7377,17 @@ impl App {
         let (w, h) = (self.world.width, self.world.height);
         let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         server.ensure_sections(id, w, h);
-        let psx = net::section_x(x as i32 / TILE_PX as i32).clamp(0, gx - 1);
-        let psy = net::section_y(y as i32 / TILE_PX as i32).clamp(0, gy - 1);
+        let psx = net::section_x(x as i32 / TILE_PX as i32);
+        let psy = net::section_y(y as i32 / TILE_PX as i32);
         let now = self.game_update_count;
         let mut missing = 0;
         for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
             for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
+                let was_active = server.is_section_active(id, sx, sy, now);
                 server.mark_section_checked(id, sx, sy, now);
+                if !was_active {
+                    Self::host_sync_items_in_section(&self.items, server, id, sx, sy);
+                }
                 if !server.is_section_sent(id, sx, sy) {
                     missing += 1;
                 }
@@ -7212,9 +7425,14 @@ impl App {
         let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         let mut out = Vec::new();
         for (id, p) in &self.remote_players {
+            // `Main.cs:66439-66442`: only an active (`IN_WORLD`) player's
+            // sections are checked/streamed.
+            if server.state(*id) != slot_state::IN_WORLD {
+                continue;
+            }
             server.ensure_sections(*id, w, h);
-            let psx = net::section_x(p.x as i32 / tr_core::TILE_PX as i32).clamp(0, gx - 1);
-            let psy = net::section_y(p.y as i32 / tr_core::TILE_PX as i32).clamp(0, gy - 1);
+            let psx = net::section_x(p.x as i32 / tr_core::TILE_PX as i32);
+            let psy = net::section_y(p.y as i32 / tr_core::TILE_PX as i32);
             // `CheckSection_ForClient`'s fluff box (`RemoteClient.cs:158-176`):
             // count the missing sections first тАФ the `9` announces the count.
             let mut missing = 0;
@@ -7636,6 +7854,16 @@ impl App {
         if !from_range || rec.active {
             t.kind = rec.kind;
         }
+        if !from_range {
+            // `NetMessage.cs:2400`: the `10` path starts from
+            // `tile.ClearEverything()` (`Tile.cs:110-121`), which zeroes
+            // `frameX`/`frameY` and `bTileHeader2`/`bTileHeader3` (the port's
+            // `wall_frame`); the `20` path never clears them. The inactive
+            // record then keeps 0/0 (c2891/c2892).
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.wall_frame = 0;
+        }
         t.wall = rec.wall;
         if !from_range || rec.active {
             t.frame_x = if rec.frame_important {
@@ -7768,7 +7996,7 @@ impl App {
         (-1, -1)
     }
 
-    /// `MessageBuffer.cs:2283` тАФ `player.channel =
+    /// `MessageBuffer.cs:2355` тАФ `player.channel =
     /// player.inventory[player.selectedItem].channel`: the `41` reader
     /// re-derives the channel flag from the peer's selected item. The peer's
     /// inventory rides `5 PlayerInventory` into `PlayerNet.inventory`; an
@@ -8755,8 +8983,8 @@ impl App {
                                 |p| {
                                     (
                                         p.team.clamp(0, u8::MAX as i32) as u8,
-                                        p.deaths_pve.min(i16::MAX as u32) as i16,
-                                        p.deaths_pvp.min(i16::MAX as u32) as i16,
+                                        p.deaths_pve.min(i16::MAX as i32) as i16,
+                                        p.deaths_pvp.min(i16::MAX as i32) as i16,
                                         p.respawn_timer,
                                     )
                                 },
@@ -8843,7 +9071,7 @@ impl App {
                         p.hair = pi.hair;
                         p.hair_dye = pi.hair_dye;
                         p.hide_visible_accessory = pi.hide_visible_accessory;
-                        p.hide_misc = pi.hide_misc;
+                        p.hide_misc = std::array::from_fn(|i| (pi.hide_misc >> i) & 1 != 0);
                         p.hair_color = pi.hair_color;
                         p.skin_color = pi.skin_color;
                         p.eye_color = pi.eye_color;
@@ -10437,11 +10665,13 @@ impl App {
             // `case 59` тАФ a peer tripped a switch: replay it locally
             // (`MessageBuffer.cs:2764-2776`).
             S2c::HitSwitch(hs) => {
-                // `MessageBuffer.cs:2768-2770`: the replay's cannon owner is
-                // `local_id` (a14-g04-8); the trailing no-arg
-                // `SetCurrentUser()` lands the net-mode sentinel 255
-                // (`Wiring.cs:77-88`, a18-278).
-                self.wiring.set_current_user(self.local_id as i32);
+                // `MessageBuffer.cs:2768-2770`: on a client the packet is read
+                // from `buffer[256]` whose `whoAmI` is 256 (`Netplay.cs:1058-
+                // 1059`), and `Wiring.SetCurrentUser` clamps `plr > 255` to 255
+                // (`Wiring.cs:79-82`), so the replay runs with `CurrentUser =
+                // 255` (c3009-c3011). The trailing no-arg `SetCurrentUser()`
+                // lands the same net-mode sentinel 255 (`Wiring.cs:77-88`).
+                self.wiring.set_current_user(255);
                 self.wiring
                     .hit_switch(&mut self.world, hs.x as i32, hs.y as i32);
                 self.wiring.set_current_user(255);
@@ -10627,8 +10857,17 @@ impl App {
             // client stores the team byte and breaks before the host-only
             // relay/chat (`:2411-2414`).
             S2c::TeamChange(tc) => {
-                let peer = self.remote_players.entry(tc.player_id as u32).or_default();
-                peer.team = tc.team as i32; // `:2336`
+                // `MessageBuffer.cs:2407-2409` writes `Main.player[num128].team`
+                // for ANY slot, including `Main.myPlayer` (c3012); only the
+                // host-only relay/chat below is skipped on a client (`:2411-2414`).
+                if tc.player_id as u32 == self.local_id {
+                    if let Some(p) = self.player.as_mut() {
+                        p.team = tc.team as i32;
+                    }
+                } else {
+                    let peer = self.remote_players.entry(tc.player_id as u32).or_default();
+                    peer.team = tc.team as i32; // `:2409`
+                }
             }
             // `case 57` тАФ the world-evil census bytes
             // (`MessageBuffer.cs:2631-2638`): client-only, stores
@@ -10980,7 +11219,7 @@ impl App {
                     }
                 }
             }
-            // `case 62` тАФ a dodge on the wire (`MessageBuffer.cs:2879-2908`,
+            // `case 62` тАФ a dodge on the wire (`MessageBuffer.cs:2961-2990`,
             // the `netMode == 1` half keeps the wire id). Ours runs the
             // ported handlers (the `Player.cs:38375-38517` bodies via
             // `player.rs` тАФ the client IS the subject's `myPlayer`, so the
@@ -11008,7 +11247,7 @@ impl App {
                 }
             }
             // `case 84` тАФ a peer's stealth value (W4-g50,
-            // `MessageBuffer.cs:3246-3260`): the subject is the wire's id
+            // `MessageBuffer.cs:3338-3352`): the subject is the wire's id
             // byte (the host already forced it to the sender); the port
             // stores it on the peer snapshot тАФ the stealth-armour draw
             // reads it when that system lands.
@@ -11022,8 +11261,8 @@ impl App {
                 }
             }
             // `case 92` тАФ the town NPC's accumulated coin credit (W4-g50,
-            // `MessageBuffer.cs:3442-3461`): the client assigns the TOTAL
-            // (`:3453`) and pings the coins at the wire position (`:3452`'s
+            // `MessageBuffer.cs:3535-3555`): the client assigns the TOTAL
+            // (`:3546`) and pings the coins at the wire position (`:3545`'s
             // `moneyPing`, `NPC.cs:90052-90073` тАФ the case-38 cue then the
             // 20-dust burst on the bare `Main.rand` stream, the message-time
             // replay convention S1-E-21i). The slot is the HOST's NPC index
@@ -11031,7 +11270,7 @@ impl App {
             // convention), rebuilt into the render list by the dirty flag.
             S2c::NpcExtraValue(e) => {
                 if e.npc < 0 {
-                    return; // `num228 >= 0 && num228 <= Main.maxNPCs` (`:3448`)
+                    return; // `num230 >= 0 && num230 <= Main.maxNPCs` (`:3541`)
                 }
                 let Some(npc) = self.net_npcs.get_mut(&(e.npc as u32)) else {
                     return;
@@ -11214,9 +11453,9 @@ impl App {
                 crate::app::net_apply::client_talk_npc(self, t.player_id, t.npc);
             }
             // `case 41` тАФ a peer's aimed-item rotation/animation
-            // (`MessageBuffer.cs:2271-2289`, the `netMode == 1` half keeps the
+            // (`MessageBuffer.cs:2344-2362`, the `netMode == 1` half keeps the
             // wire id): stored on the peer record, `channel` re-derived from
-            // the peer's selected inventory item (`:2283`).
+            // the peer's selected inventory item (`:2355`).
             S2c::ItemAnim(a) => {
                 let entry = self
                     .remote_players
@@ -11265,6 +11504,10 @@ impl App {
                     self.revenge_markers.push(crate::revenge::RevengeMarker {
                         location: Vec2::new(m.x, m.y),
                         kind,
+                        // The wire id is the plain kind's type (the folded
+                        // client path does not carry the negative slime
+                        // variant id), so the marker keeps the Blue default.
+                        slime: crate::npc::SlimeVariant::Blue,
                         npc_type: m.npc_type,
                         npc_ai_style: m.npc_ai_style,
                         hp_percent: m.npc_hp_percent,
@@ -11311,12 +11554,18 @@ impl App {
                         .loadout = Some(l);
                 }
             }
-            // `case 150` (`MessageBuffer.cs:4361-4384`): the host's
-            // `SetOrRequestSpectating` / stop-relay and the client's
-            // `spectating` apply need the unported spectating system
-            // (`Player.spectating`, `Player.cs:1634`); both arms park with it
-            // (S1-I-4).
-            S2c::SpectatePlayer(_) => {}
+            // `case 150` (`MessageBuffer.cs:4486-4489`): a peer's spectate
+            // target applies to `Player.spectating`; the local player's own
+            // `spectating >= 0` arm needs the unported spectating camera (the
+            // local `Player` has no `spectating` field), so only peers store.
+            S2c::SpectatePlayer(sp) => {
+                if sp.player_id as u32 != self.local_id {
+                    self.remote_players
+                        .entry(sp.player_id as u32)
+                        .or_default()
+                        .spectating = sp.target;
+                }
+            }
             // `case 153`'s client half (`MessageBuffer.cs:4408-4417`):
             // `GetHurtByDebuff(damage)` (`NPC.cs:91864-91888`) тАФ the DoT
             // drain bypasses StrikeNPC (no i-frames, no knockback). The
@@ -12427,6 +12676,13 @@ impl App {
                     });
                 }
             }
+        }
+        // `MessageBuffer.cs:298-301`: a joining client whose
+        // `Netplay.HostToken` is non-blank claims it (`161`) before the `6`
+        // handshake.
+        let host_token = crate::env::host_token();
+        if !host_token.trim().is_empty() {
+            client.send(&C2s::HostToken(host_token));
         }
         // `case 6` тАФ empty body.
         client.send(&C2s::WorldRequest);
@@ -14309,9 +14565,9 @@ impl App {
                         items: self.world.travel_shop.iter().map(|&t| t as i16).collect(),
                     }));
                 }
-                for (ty, seed) in ambience_spawns {
+                for (ty, seed, player) in ambience_spawns {
                     let body = crate::app::netmodules::AmbienceSpawn {
-                        player: 0,
+                        player,
                         seed,
                         kind: crate::app::netmodules::sky_entity_type_byte(ty),
                     }
@@ -19040,7 +19296,7 @@ mod handshake_tests {
     /// `55 AddPlayerBuffPvP` intent (`add_buff_remote_pvp`), the outbox drain
     /// sends `C2s::PlayerBuffPvp`, and the host validates the hostile pair +
     /// `Main.pvpBuff[type]` and applies it to its local player
-    /// (`Player.cs:5264-5270`, `MessageBuffer.cs:2594-2611`).
+    /// (`Player.cs:5264-5270`, `MessageBuffer.cs:2676-2693`).
     #[test]
     fn the_remote_pvp_buff_sends_55_and_lands_on_the_host() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -21756,7 +22012,7 @@ mod handshake_tests {
 
     /// W4-g55 `147 SyncLoadout` тАФ a local `TrySwitchingLoadout` sends the `147`
     /// (`Player.cs:5671`); the host forces the subject to the sender
-    /// (`MessageBuffer.cs:4332`) and stores the peer's loadout
+    /// (`MessageBuffer.cs:4434-4449`) and stores the peer's loadout
     /// (stored-not-simulated тАФ no per-peer equipment arrays).
     #[test]
     fn w4_g55_a_client_loadout_switch_reaches_the_host_snapshot() {
@@ -23313,6 +23569,15 @@ mod message_family_tests {
         // claim string and sets `player.host = !string.IsNullOrWhiteSpace(
         // Netplay.HostToken) && Netplay.HostToken == text`; the port's
         // configured token is empty, so every claim is refused.
+        // `161 HostToken` (`MessageBuffer.cs:4579-4584`): `player.host =
+        // !string.IsNullOrWhiteSpace(Netplay.HostToken) && Netplay.HostToken
+        // == text`. The `TR_HOST_TOKEN` pin is unset in tests, so every claim
+        // is refused; the compare itself is pinned below.
+        assert!(!host_token_matches("", ""), "an empty configured token refuses");
+        assert!(!host_token_matches("   ", "   "), "a blank configured token refuses");
+        assert!(!host_token_matches("tok", "other"), "a mismatch refuses");
+        assert!(host_token_matches("tok", "tok"), "the exact configured token grants host");
+        assert!(!host_token_matches("tok", "tok "), "the compare is exact");
         host_app
             .remote_players
             .entry(client_app.local_id)
@@ -25324,7 +25589,7 @@ mod message_family_tests {
         );
     }
 
-    /// `case 84` (`MessageBuffer.cs:3246-3260`): the host forces the subject
+    /// `case 84` (`MessageBuffer.cs:3338-3352`): the host forces the subject
     /// to the sender and relays; the client stores the peer's stealth.
     #[test]
     fn w4_g50_the_84_stealth_relays_to_the_peer_snapshot() {
@@ -25332,7 +25597,7 @@ mod message_family_tests {
         let peer = client_app.local_id;
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::PlayerStealth(net::PlayerStealth {
-                player_id: 250, // the host overrides it (`:3251`)
+                player_id: 250, // the host overrides it (`:3343`)
                 stealth: 0.25,
             }));
         }
@@ -25348,7 +25613,7 @@ mod message_family_tests {
         // witness that the forced id + value landed.
     }
 
-    /// `case 92` (`MessageBuffer.cs:3442-3461`): the host adds the DELTA and
+    /// `case 92` (`MessageBuffer.cs:3535-3555`): the host adds the DELTA and
     /// relays the TOTAL; the client assigns it and pings the coins.
     #[test]
     fn w4_g50_the_92_extra_value_accumulates_and_relays_the_total() {
@@ -26405,7 +26670,7 @@ mod message_family_tests {
     fn w4_g50_the_117_self_hurt_drops_the_local_hp() {
         let (mut host_app, mut client_app) = in_world_pair();
         // The `117` reader runs `Main.player[num27].Hurt` on the HOST's copy
-        // of the sender (`MessageBuffer.cs:3879`); the sender already ran its
+        // of the sender (`MessageBuffer.cs:3982`); the sender already ran its
         // own Hurt before sending, and the relay excludes it (`:3882`). The
         // witness is therefore the host's peer snapshot.
         let me = client_app.local_id as u8;
@@ -26561,7 +26826,7 @@ mod message_family_tests {
     fn w4_g50_the_118_death_kills_the_local_player() {
         let (mut host_app, mut client_app) = in_world_pair();
         // The host forces the subject to the sender (`MessageBuffer.cs:3892`)
-        // and runs `KillMe` on its copy of that player (`:3898`); the sender's
+        // and runs `KillMe` on its copy of that player (`:4001`); the sender's
         // own copy already died locally and the relay excludes it.
         let me = client_app.local_id as u8;
         let peer = host_app.remote_players.entry(me as u32).or_default();
@@ -30974,6 +31239,7 @@ mod w4_g52_relay_tests {
             // Destroyer head (134/39), so only `wire_net_id` (135) is the
             // body's own C# `NPC.type` (L7-2 final regression).
             kind: crate::npc::NpcKind::TheDestroyerBody,
+            slime: crate::npc::SlimeVariant::Blue,
             hp_percent: 0.5,
             base_value: 10.0,
             coins_value: 5_000,
@@ -32709,6 +32975,88 @@ mod f213_fix_tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert_eq!(sender_saw, 0, "the 22 excludes the sender (a18-120)");
+    }
+
+    // c0277/c2780-c2784: a non-forced 39 runs `WorldItem.FindOwner`
+    // (`WorldItem.cs:192-280`): after the reservation reset the host searches
+    // the nearest eligible living player (here the second client) and
+    // `ReserveFor` (`WorldItem.cs:282-294`) reserves the drop for them with
+    // `hold = 15` broadcast to EVERY client, sender included; the live
+    // grab-delay pair is carried untouched.
+    #[test]
+    fn f213_c0271_release_ownership_find_owner_reserves_nearest_player() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        let mut second = join_client(&mut host_app, "second");
+        pump3(&mut host_app, &mut client_app, &mut second, 10);
+        let sender = client_app.local_id;
+        let other = second.local_id;
+        host_app.items.clear();
+        host_app.net_reserved.clear();
+        // The host player and the releasing sender sit out of range; the
+        // second client is right next to the drop.
+        if let Some(p) = host_app.player.as_mut() {
+            p.x = 5000.0;
+            p.y = 5000.0;
+        }
+        if let Some(p) = host_app.remote_players.get_mut(&sender) {
+            p.x = 4000.0;
+            p.y = 4000.0;
+        }
+        let near = host_app
+            .remote_players
+            .get_mut(&other)
+            .expect("second peer on the host");
+        near.x = 100.0;
+        near.y = 100.0;
+        let mut drop = item::ItemDrop::new(48, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        drop.grab_delay_time = 10;
+        drop.grab_delay_player = sender as u8;
+        host_app.items.push(drop);
+        host_app.net_reserved.insert(0, (sender as u8, 100));
+        while second.net_events_for_test().is_some() {}
+        while client_app.net_events_for_test().is_some() {}
+        send_from_client(
+            &client_app,
+            C2s::ReleaseItemOwnership(net::ReleaseItemOwnership {
+                slot: 0,
+                force_assign_to_server: false,
+            }),
+        );
+        let mut saw = Vec::new();
+        for _ in 0..10 {
+            host_app.poll_net();
+            while let Some(ev) = second.net_events_for_test() {
+                if let net::ClientEvent::Frame(net::S2c::ItemOwner(o)) = ev {
+                    saw.push(*o);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(saw.len(), 1, "ReserveFor broadcasts one 22");
+        assert_eq!(
+            saw[0].reserved_for, other as u8,
+            "FindOwner reserves the nearest eligible player"
+        );
+        assert_eq!(saw[0].hold, 15, "ReserveFor's default hold");
+        assert_eq!(saw[0].grab_delay_player, sender as u8, "live grabDelayPlayer");
+        assert_eq!(saw[0].grab_delay, 10, "live grabDelayTime");
+        assert_eq!(
+            host_app.net_reserved.get(&0).copied(),
+            Some((other as u8, 15)),
+            "the host stores the new owner + hold"
+        );
+        let mut sender_saw = Vec::new();
+        for _ in 0..10 {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(net::S2c::ItemOwner(o)) = ev {
+                    sender_saw.push(*o);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(sender_saw.len(), 1, "ReserveFor includes the sender");
+        assert_eq!(sender_saw[0].reserved_for, other as u8);
     }
 
     // c0272: NetMessage.cs:2846-2904 -- SendSection's tail SyncNPCsForSection

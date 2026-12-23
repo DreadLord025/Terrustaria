@@ -2,13 +2,13 @@
 //!
 //! **Census correction (the lane's claim doc, research/190):** `Item.cs`
 //! carries ZERO `Dust.NewDust*` call sites (verified by direct-file scan,
-//! 49 981 lines). The item USE / PICKUP / SPAWN dust lives in
+//! 42 151 lines). The item USE / PICKUP / SPAWN dust lives in
 //! `WorldItem.cs` — the world-drop entity — exactly as research/15's
 //! per-file table records (`WorldItem.cs | 17 | 1 | none | MISSING`).
 //! This module ports the eight live production `Dust.NewDust*` sites this
 //! lane owns (sparkle, star burn, 4143 expiry, 3822 despawn, meteorite,
-//! pixie, star `% 12`, bag `% 12`) + documents the one `Gore.NewGore`
-//! sibling (`:651-654`, the gore lane's).
+//! pixie, star `% 12`, bag `% 12`) + the one `Gore.NewGore` sibling
+//! (`:662-665`).
 //!
 //! **Pool contract (W4-d50):** every spawn rides the verbatim
 //! `tr_core::particles::DustPool::new_dust` / `new_dust_perfect`
@@ -19,7 +19,7 @@
 //!
 //! **RNG contract (S1-A-10):** one slot per C# call-pass — every draw here
 //! rides the `UpdateItems` stream (`Main.SwapRandom("UpdateItems")` wraps
-//! `WorldItem.UpdateItem`, `Main.cs:17779-17781`), in `Main.item` slot order.
+//! `WorldItem.UpdateItem`, `Main.cs:18059-18062`), in `Main.item` slot order.
 //! No new streams are created. The `ShimmerEffect` burst is the one site the
 //! C# runs from `GetShimmered` — still inside the same `UpdateItems` swap.
 //!
@@ -30,26 +30,27 @@
 //!
 //! Site map (line-ordered, the eight live production dust sites this file
 //! owns — the entry/exit liquid splash pairs now live in `world_sim/items.rs`):
-//! * `:461`  — `UpdateShimmer`'s shimmered sparkle (309), 1/30 gate.
-//! * `:649`  — `DespawnIfMeetingConditions` fallen-star (75) daytime burn (15 ×10).
-//! * `:661`  — the 4143 mana-cloak-star expiry (15 ×20, CornflowerBlue→Indigo lerp).
-//! * `:670`  — the 3822 DD2-energy despawn (61, Next(18,24) count).
-//! * the four entry/exit liquid splash pairs (`:892`/`:971` shimmer 308,
-//!   `:919`/`:998` honey 152, `:932`/`:1011` water, `:946`/`:1025` lava 35) are
+//! * `:464-490` — `UpdateShimmer`'s shimmered sparkle (309), 1/30 gate.
+//! * `:656-667` — `DespawnIfMeetingConditions` fallen-star (75) daytime burn (15 ×10).
+//! * `:668-675` — the 4143 mana-cloak-star expiry (15 ×20, CornflowerBlue→Indigo lerp).
+//! * `:676-689` — the 3822 DD2-energy despawn (61, Next(18,24) count).
+//! * the four entry/exit liquid splash pairs (`:904`/`:983` shimmer 308,
+//!   `:931`/`:1010` honey 152, `:944`/`:1023` water, `:958`/`:1037` lava 35) are
 //!   RETIRED here (347 §2.1): the keeper is `world_sim/items.rs::item_splash`.
-//! * `:1217` — `UpdateItem_VisualEffects` meteorite (116) 1/250 gate (6).
-//! * `:1299` — pixie dust (501) 1/6 gate (55, `this.color`).
-//! * `:1629` — fallen-star (75) `% 12` sparkle (`NewDustPerfect` 228).
-//! * `:1641` — boss-bag `% 12` sparkle (`NewDustPerfect` 279).
-//! * `:1671` — `ShimmerEffect` transform burst (309 ×20, colour Next(6)) —
+//! * `:1229-1241` — `UpdateItem_VisualEffects` meteorite (116) 1/250 gate (6).
+//! * `:1324-1332` — pixie dust (501) 1/6 gate (55, `this.color`).
+//! * `:1656-1667` — fallen-star (75) `% 12` sparkle (`NewDustPerfect` 228).
+//! * `:1668-1680` — boss-bag `% 12` sparkle (`NewDustPerfect` 279).
+//! * `:1693-1721` — `ShimmerEffect` transform burst (309 ×20, colour Next(6)) —
 //!   WITNESS-ONLY here: production runs `shimmer.rs::shimmer_effect`.
 //!
-//! The `Gore.NewGore` siblings (`:651-654`, the fallen-star burn's 16/17 gore
-//! ×3) need the App's `GorePool`, which this lane's [`DustSink`] does not
-//! carry yet (`world_sim/items.rs` constructs it). Their RNG half is consumed
-//! here in C# order (c0679 PARTIAL): the three `Next(16, 18)` type draws plus
-//! the two `Gore.NewGore` kick draws per body (`Gore.cs:1401-1402`); the
-//! gore-body spawn itself stays the gore lane's (W4-d55/f10).
+//! The `Gore.NewGore` sibling (`:662-665`, the fallen-star burn's 16/17 gore
+//! ×3) spawns into the App's `GorePool` carried by [`DustSink`] (wired from
+//! `world_sim/items.rs`): the three `Next(16, 18)` type draws plus, inside
+//! `GorePool::new_gore`, the two kick draws per spawned body
+//! (`Gore.cs:1401-1402`; 16/17 are `ChildSafety.SafeGore`, so the `:1334-1340`
+//! re-roll does not fire, and a refused spawn — pool full / paused /
+//! generating (`Gore.cs:1366-1394`) — spends only the type draw).
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -74,10 +75,12 @@ pub(crate) struct DustSink<'a> {
     pub world: &'a World,
     pub ctx: &'a SpawnCtx,
     pub audio: &'a mut crate::audio::Audio,
+    /// The shared `Main.gore` pool (the fallen-star burn's `Gore.NewGore` ×3).
+    pub gore: &'a mut tr_core::gore::GorePool,
 }
 
 /// The four shimmer-palette colours the `Next(6)` switch picks
-/// (`WorldItem.cs:466-480`, `:897-911`, `:976-990`, `:1673-1687`): cases
+/// (`WorldItem.cs:468-489`, `:902-921`, `:981-1000`, `:1701-1720`): cases
 /// 0/1/2 are the three bright tints, the default (3/4/5) the lavender.
 fn shimmer_palette(roll: i32) -> Color {
     match roll {
@@ -99,9 +102,9 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — one `NextFloat`; the
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — one `NextFloat`; the
 /// angle is FLOAT arithmetic (`rotationRange * NextFloat()`, default range
-/// `(float)Math.PI * 2f`), then `ToRotationVector2` (`Utils.cs:1665-1668`)
+/// `(float)Math.PI * 2f`), then `ToRotationVector2` (`Utils.cs:1733-1736`)
 /// cos/sin in double of the widened float, cast back to f32. The
 /// `npc_ai_empress::next_vector2_unit` precedent.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
@@ -109,7 +112,7 @@ fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2CircularEdge` (`Utils.cs:1271-1274`) — the unit draw
+/// `Utils.NextVector2CircularEdge` (`Utils.cs:1298-1301`) — the unit draw
 /// times the half-extents, NO radius `NextFloat` (unlike `Circular`).
 fn next_vector2_circular_edge(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -120,7 +123,7 @@ fn next_vector2_circular_edge(rng: &mut UnifiedRandom, half_w: f32, half_h: f32)
 // The `UpdateShimmer` sparkle (runs before the movement half's draws).
 // ---------------------------------------------------------------------------
 
-/// `WorldItem.UpdateShimmer`'s shimmered sparkle (`WorldItem.cs:459-481`):
+/// `WorldItem.UpdateShimmer`'s shimmered sparkle (`WorldItem.cs:464-490`):
 /// a 1/30 `Next(30) == 0` gate, then one type-309 `NewDust` over the drop box,
 /// the position jitter `Next(-8,5)` ×2, `scale *= 1.1`, `velocity *= 0.3` and
 /// the `Next(6)` colour pick. Runs inside `UpdateShimmer` (the non-grabbed
@@ -133,7 +136,7 @@ pub(crate) fn shimmered_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
     if !drop.shimmered {
         return false;
     }
-    // `:459` — the gate draws even when it refuses.
+    // `:468` — the gate draws even when it refuses.
     if s.rng.next_max(30) != 0 {
         return false;
     }
@@ -142,13 +145,13 @@ pub(crate) fn shimmered_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
     let idx = s.dust.new_dust(
         s.rng, s.ctx, s.world, pos, w, h, 309, 0.0, 0.0, 0, Color::default(), 1.0,
     );
-    // `:462-465` — the post-writes (the sentinel included).
+    // `:470-474` — the post-writes (the sentinel included).
     let d = s.dust.slot_mut(idx);
     d.position.x += s.rng.next_range(-8, 5) as f32;
     d.position.y += s.rng.next_range(-8, 5) as f32;
     d.scale *= 1.1;
     d.velocity *= 0.3;
-    // `:466-480` — the colour switch.
+    // `:475-489` — the colour switch.
     let roll = s.rng.next_max(6);
     s.dust.slot_mut(idx).color = shimmer_palette(roll);
     true
@@ -158,7 +161,7 @@ pub(crate) fn shimmered_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
 // The `UpdateItem_VisualEffects` dust arms (meteorite / pixie dust).
 // ---------------------------------------------------------------------------
 
-/// `WorldItem.UpdateItem_VisualEffects`'s meteorite arm (`WorldItem.cs:1211-1222`,
+/// `WorldItem.UpdateItem_VisualEffects`'s meteorite arm (`WorldItem.cs:1229-1241`,
 /// type 116): the flicker light `Next(95,106)` (the `item_lights` head), then a
 /// `Next(250) == 0` gate whose `NewDust(6, …, scale = Next(3))` chain spawns one
 /// dust; `noGravity` when the resulting `scale > 1`. This is the dust half that
@@ -171,38 +174,39 @@ pub(crate) fn meteorite_visual(s: &mut DustSink, drop: &ItemDrop) -> Option<(i32
     if drop.kind != 116 {
         return None;
     }
-    // `:1213` — the flicker (no essScale term for 116).
+    // `:1231` — the flicker (no essScale term for 116).
     let num2 = s.rng.next_range(95, 106) as f32 * 0.01;
     let light = (
         crate::entity_lights::tile_x(drop.pos, SIZE, crate::entity_lights::XAnchor::Center),
         crate::entity_lights::tile_y(drop.pos, SIZE, crate::entity_lights::XAnchor::Center),
         [0.56 * num2, 0.43 * num2, 0.15 * num2],
     );
-    // `:1215` — the 1/250 gate.
+    // `:1233` — the 1/250 gate.
     if s.rng.next_max(250) != 0 {
         return Some(light);
     }
-    // `:1217` — the scale argument `Main.rand.Next(3)` draws BEFORE NewDust.
+    // `:1235` — the scale argument `Main.rand.Next(3)` draws BEFORE NewDust.
     let scale = s.rng.next_max(3) as f32;
     let pos = drop.pos;
     let (w, h) = (SIZE as i32, SIZE as i32);
     let idx = s.dust.new_dust(
         s.rng, s.ctx, s.world, pos, w, h, 6, 0.0, 0.0, 0, Color::default(), scale,
     );
-    // `:1218-1221` — noGravity when the landed scale > 1.
+    // `:1236-1239` — noGravity when the landed scale > 1.
     if s.dust.slot(idx).scale > 1.0 {
         s.dust.slot_mut(idx).no_gravity = true;
     }
     Some(light)
 }
 
-/// `WorldItem.UpdateItem_VisualEffects`'s pixie-dust arm (`WorldItem.cs:1295-1303`,
+/// `WorldItem.UpdateItem_VisualEffects`'s pixie-dust arm (`WorldItem.cs:1324-1332`,
 /// type 501): a `Next(6) == 0` gate, then `NewDust(55, …, alpha 200, this.color)`,
 /// `velocity *= 0.3`, `scale *= 0.5`. No `AddLight` — dust only.
 ///
-/// `this.color` is the item's `inner.color` (`WorldItem.cs:84-92`); the C# 501
-/// row sets no colour (`Item.cs:7349-7354`), so `SetDefaults`' `this.color =
-/// default` (`Item.cs:49005`, all-zero) stands — `Color::default()` is exact.
+/// `this.color` is the item's `inner.color` (`WorldItem.cs:84-94`); the C# 501
+/// row sets no colour (`Item.cs:6360-6363`), so `SetDefaults`' `this.color =
+/// default` (`Item.cs:41195`, the `Item.cs:188` field, all-zero) stands —
+/// `Color::default()` is exact.
 /// Returns whether a dust spawned.
 pub(crate) fn pixie_dust_visual(s: &mut DustSink, drop: &ItemDrop) -> bool {
     if drop.kind != 501 {
@@ -226,8 +230,8 @@ pub(crate) fn pixie_dust_visual(s: &mut DustSink, drop: &ItemDrop) -> bool {
 // The `% 12` sparkles (fallen star / boss bag).
 // ---------------------------------------------------------------------------
 
-/// The shared `% 12` sparkle body (`WorldItem.cs:1627-1634` fallen star /
-/// `:1639-1647` boss bag): a `NewDustPerfect` at
+/// The shared `% 12` sparkle body (`WorldItem.cs:1656-1667` fallen star /
+/// `:1668-1680` boss bag): a `NewDustPerfect` at
 /// `Center + (0, height*y_off) + CircularEdge(w*edge_w, height*0.6) *
 /// (0.3 + NextFloat*0.5)`, velocity `(0, -NextFloat*0.3 - 1.5)`, alpha 127,
 /// then `scale = 0.5`, `fadeIn = 1.1`, `noGravity`, `noLight` (the boss bag
@@ -273,7 +277,7 @@ fn sparkle_perfect(
     }
 }
 
-/// The fallen-star (75) `% 12` sparkle (`WorldItem.cs:1624-1635`). The light
+/// The fallen-star (75) `% 12` sparkle (`WorldItem.cs:1656-1667`). The light
 /// half is already in `entity_lights::item_light`; this is the dust half.
 /// Returns whether a dust spawned (the `% 12` gate is checked here).
 pub(crate) fn fallen_star_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
@@ -284,7 +288,7 @@ pub(crate) fn fallen_star_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
     true
 }
 
-/// The boss-bag `% 12` sparkle (`WorldItem.cs:1636-1648`). `BOSS_BAG` is the
+/// The boss-bag `% 12` sparkle (`WorldItem.cs:1668-1680`). `BOSS_BAG` is the
 /// `entity_lights` set (`ItemID.cs:1383`). The dust also zeroes `alpha`.
 pub(crate) fn boss_bag_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
     if !crate::entity_lights::BOSS_BAG.contains(&drop.kind) || drop.age_ticks % 12 != 0 {
@@ -314,13 +318,12 @@ pub(crate) fn boss_bag_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
 /// local-player reservation (`:652`) and removes the drop. Returns `true` when
 /// the burn fired (the drop should air out).
 ///
-/// c0679 PARTIAL: the 3 gore bodies need the `GorePool` the sink does not
-/// carry (`world_sim/items.rs` builds [`DustSink`]; threading the pool is the
-/// cross-file remainder). The 9 `UpdateItems` draws the calls spend ARE
-/// consumed here in C# order so the stream stays in step for every following
-/// item: `Next(16, 18)` (`:664`) then `Gore.NewGore`'s `Next(10, 31)` (Y) and
-/// `Next(-20, 21)` (X) (`Gore.cs:1401-1402`; 16/17 are `ChildSafety.SafeGore`,
-/// so the `:1334-1340` re-roll does not fire).
+/// The 3 gore bodies spawn via `s.gore.new_gore` (`Gore.NewGore`): the type
+/// draw `Next(16, 18)` (`:664`) runs first, then `new_gore` applies its guards
+/// and 600-slot scan before spending `Next(10, 31)` (Y) and `Next(-20, 21)`
+/// (X) (`Gore.cs:1391-1402`; 16/17 are `ChildSafety.SafeGore`, so the
+/// `:1334-1340` re-roll does not fire). A refused spawn (pool full / paused /
+/// generating) therefore spends only the type draw, as the C#.
 pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool, remix: bool, was_grabbed: bool) -> bool {
     // `was_grabbed` duplicates the caller's `!was_grabbed` gate, exactly as C# `:656` duplicates `:406`.
     if drop.kind != 75 || !day_time || remix || drop.shimmered || was_grabbed {
@@ -337,19 +340,20 @@ pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool
     // `WorldItem.cs:662-665`:
     //   for (int j = 0; j < 3; j++)
     //       Gore.NewGore(position, new Vector2(velocity.X, velocity.Y), Main.rand.Next(16, 18));
-    // The type draw runs for each iteration; `Gore.NewGore` then spends the
-    // two kick draws per spawned body (`Gore.cs:1401-1402`). The body spawn
-    // itself is the cross-file remainder (c0679 PARTIAL).
+    // The type argument draws first; `Gore.NewGore` itself applies its guards
+    // and 600-slot scan before the two kick draws (`Gore.cs:1391-1402`), so a
+    // refused spawn (pool full / paused / generating) spends only the type
+    // draw, exactly as the C#.
+    let vel = Vec2::new(drop.vel.x, drop.vel.y);
     for _ in 0..3 {
-        let _gore_type = s.rng.next_range(16, 18);
-        let _ = s.rng.next_range(10, 31);
-        let _ = s.rng.next_range(-20, 21);
+        let gore_type = s.rng.next_range(16, 18);
+        s.gore.new_gore(s.rng, s.world, pos, vel, gore_type, 1.0);
     }
     true
 }
 
 /// `WorldItem.DespawnIfMeetingConditions`'s 4143 mana-cloak-star expiry
-/// (`WorldItem.cs:657-664`): after 300 ticks, 20 × `NewDust(15, velocity,
+/// (`WorldItem.cs:668-675`): after 300 ticks, 20 × `NewDust(15, velocity,
 /// alpha 150, Color.Lerp(CornflowerBlue, Indigo, NextFloat), scale 1.2)`,
 /// then `TurnToAirAndSync`. The per-dust `NextFloat` colour draw rides the
 /// stream BEFORE the `NewDust` internals (the argument evaluates first).
@@ -360,7 +364,7 @@ pub(crate) fn mana_cloak_star_expiry(s: &mut DustSink, drop: &ItemDrop) -> bool 
     let pos = drop.pos;
     let (w, h) = (SIZE as i32, SIZE as i32);
     for _ in 0..20 {
-        // `:661` — the colour argument draws first.
+        // `:672` — the colour argument draws first.
         let t = s.rng.next_float();
         let color = lerp_color(CORNFLOWER_BLUE, INDIGO, t);
         s.dust.new_dust(
@@ -371,7 +375,7 @@ pub(crate) fn mana_cloak_star_expiry(s: &mut DustSink, drop: &ItemDrop) -> bool 
 }
 
 /// `WorldItem.DespawnIfMeetingConditions`'s 3822 DD2-energy despawn
-/// (`WorldItem.cs:665-678`): when no DD2 event is ongoing, `Next(18,24)`
+/// (`WorldItem.cs:676-689`): when no DD2 event is ongoing, `Next(18,24)`
 /// dust at `Center` (0×0 box, type 61, scale 1.7), each `velocity *= 8`,
 /// `velocity.Y--`, `position = Lerp(position, Center, 0.5)`, `noGravity`,
 /// `noLight`, then `TurnToAirAndSync`.
@@ -396,28 +400,28 @@ pub(crate) fn dd2_energy_despawn(s: &mut DustSink, drop: &ItemDrop, dd2_ongoing:
     true
 }
 
-/// `WorldItem.ShimmerEffect` (`WorldItem.cs:1661-1689`): the transform burst
+/// `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1721`): the transform burst
 /// — 20 × `NewDust(shimmerPositon, 1, 1, 309)`, each `scale *= 1.2` and the
 /// `Next(6)` colour pick. The `SoundID.Item176` play precedes the loop
-/// (`:1668`); the port plays it through the item-use façade, which spends the
+/// (`:1700`); the port plays it through the item-use façade, which spends the
 /// private `GetRandomPitch` `NextFloat` (variance 0, `audio.rs:2135`) AND — for
 /// this style's case-2 default pitch arm — one `Next(-6, 7)` on the caller
-/// `s.rng` (`sound.rs:415`; 176 also takes the ×0.9 volume tweak). Called from
-/// `GetShimmered`'s tail (`:1846`) — still inside the `UpdateItems` swap.
+/// `s.rng` (`sound.rs:422`; 176 also takes the ×0.9 volume tweak). Called from
+/// `GetShimmered`'s tail (`:1878`) — still inside the `UpdateItems` swap.
 ///
-/// The `netMode == 2` server branch (`:1663-1667`) is dropped (single-player).
+/// The `netMode == 2` server branch (`:1695-1699`) is dropped (single-player).
 ///
 /// TEST-ONLY duplicate: production runs `crate::shimmer::shimmer_effect`
 /// (`shimmer.rs:378`), which owns the shipped burst; this copy exists only for
 /// `w4_g15_shimmer_effect_burst`, hence the `#[cfg(test)]` gate.
 #[cfg(test)]
 pub(crate) fn shimmer_effect(s: &mut DustSink, center: Vec2) {
-    // `:1668` — Item176 (the SOUND_STYLES index, `soundid.rs:329`).
+    // `:1700` — Item176 (the SOUND_STYLES index, `soundid.rs:329`).
     let idx176 = crate::soundid::SOUND_STYLES
         .iter()
         .position(|st| st.name == "Item176")
         .expect("Item176 in the style table") as u16;
-    // `:1668` — the C# passes `(int)shimmerPositon.X/Y`; the sound walk
+    // `:1700` — the C# passes `(int)shimmerPositon.X/Y`; the sound walk
     // reads integer world pixels (`LegacySoundPlayer.cs:390`), so truncate
     // first (the `shimmer.rs:385-386` precedent).
     let (sx, sy) = (center.x as i32 as f32, center.y as i32 as f32);
@@ -457,7 +461,7 @@ mod tests {
         }
     }
 
-    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:77`) —
+    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:78`) —
     /// isolates a site's explicit argument draws for the stream witnesses.
     fn menu_ctx() -> SpawnCtx {
         SpawnCtx { game_menu: true, ..ctx() }
@@ -467,7 +471,7 @@ mod tests {
         ItemDrop::new(kind, 1, 0, x, y, 0.0, 0.0, 0.0)
     }
 
-    /// `Dust.NewDust`'s default-block draw mirror (`Dust.cs:170-175`, `:190`):
+    /// `Dust.NewDust`'s default-block draw mirror (`Dust.cs:177-197`):
     /// six draws under the no-pressure / no-ChildSafety assumption.
     fn nd_draws(rng: &mut UnifiedRandom, w: i32, h: i32) {
         let w = w.max(5);
@@ -480,7 +484,7 @@ mod tests {
         rng.next_range(-20, 21);
     }
 
-    /// The per-type tweak chain's draw (`Dust.cs:214-219`): the types in the
+    /// The per-type tweak chain's draw (`Dust.cs:221-226`): the types in the
     /// first `if` (228/279/6/61/…) draw one `Next(-10,6)` for velocity.y. The
     /// 308/33/35/152 arms draw nothing. Appended to `nd_draws` for those types.
     fn tweak_draw(rng: &mut UnifiedRandom, dust_type: i32) {
@@ -493,7 +497,7 @@ mod tests {
         }
     }
 
-    // --- The shimmered sparkle (`:459-481`). ------------------------------
+    // --- The shimmered sparkle (`:464-490`). ------------------------------
 
     /// A non-shimmered drop never draws (the gate is `shimmered`).
     #[test]
@@ -506,7 +510,7 @@ mod tests {
         let witness = UnifiedRandom::new(7);
         let d = drop_at(2, 100.0, 100.0); // not shimmered
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             shimmered_sparkle(&mut s, &d)
         };
         assert!(!fired);
@@ -526,13 +530,16 @@ mod tests {
         d.shimmered = true;
         let gate = witness.next_max(30);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             shimmered_sparkle(&mut s, &d)
         };
-        if gate != 0 {
-            assert!(!fired);
-            assert_eq!(rng, witness, "exactly the one gate draw");
-        }
+        // Seed 7 draws 11 at the 1/30 gate, so this witness always exercises the
+        // refusal arm (asserted below — never a vacuous pass); the fired arm is
+        // w4_g15_sparkle_full_draw_sequence.
+        assert_ne!(gate, 0, "seed 7 refuses at the gate");
+        assert!(!fired);
+        assert_eq!(rng, witness, "exactly the one gate draw");
+        assert!(pool.slots().iter().all(|p| !p.active), "the refusal spawns no dust");
     }
 
     /// A fired sparkle spends the gate + NewDust's six + the two position
@@ -558,7 +565,7 @@ mod tests {
         witness.next_range(-8, 5);
         witness.next_max(6);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             shimmered_sparkle(&mut s, &d)
         };
         assert!(fired);
@@ -569,7 +576,7 @@ mod tests {
         assert!(!slot.no_gravity, "309 keeps gravity");
     }
 
-    // --- The meteorite arm (`:1211-1222`). --------------------------------
+    // --- The meteorite arm (`:1229-1241`). --------------------------------
 
     /// The flicker draws `Next(95,106)` then the 1/250 gate; a menu refusal
     /// still returns the light and spends flicker + gate + the `Next(3)` scale
@@ -600,22 +607,22 @@ mod tests {
         witness.next_max(3);
         let d = drop_at(116, 160.0, 176.0);
         let light = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             meteorite_visual(&mut s, &d).expect("116 lights")
         };
         assert_eq!(rng, witness, "flicker + gate + scale arg, no NewDust draws");
         let num = flicker as f32 * 0.01;
         assert_eq!(light.2, [0.56 * num, 0.43 * num, 0.15 * num]);
-        // center (167, 183) -> tile (10, 11).
+        // center (168, 184) -> tile (10, 11).
         assert_eq!((light.0, light.1), (10, 11));
         // Menu ctx: NewDust refuses, so no dust ever spawns here.
         assert!(pool.slots().iter().all(|p| !p.active), "menu refusal: no dust");
     }
 
     /// A fired 1/250 gate spends the `Next(3)` scale argument, then all six
-    /// `NewDust` default-block draws (`Dust.cs:170-185`) and the type-6 tweak
+    /// `NewDust` default-block draws (`Dust.cs:177-197`) and the type-6 tweak
     /// draw (`Dust.cs:221-226`), spawning one type-6 dust; `scale > 1` arms
-    /// `noGravity` (`WorldItem.cs:1217-1221`).
+    /// `noGravity` (`WorldItem.cs:1236-1239`).
     #[test]
     fn w4_g15_meteorite_fired_spawns_type_6_dust() {
         let w = air();
@@ -639,7 +646,7 @@ mod tests {
         assert_eq!(witness.next_range(95, 106), flicker);
         assert_eq!(witness.next_max(250), 0);
         assert_eq!(witness.next_max(3), scale_arg);
-        // The default block's six draws (`nd_draws`) in `Dust.cs:170-185`
+        // The default block's six draws (`nd_draws`) in `Dust.cs:177-197`
         // order; the last is the scale jitter.
         let _px = witness.next_max(SIZE as i32 - 4);
         let _py = witness.next_max(SIZE as i32 - 4);
@@ -657,7 +664,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         let d = drop_at(116, 160.0, 176.0);
         let light = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             meteorite_visual(&mut s, &d).expect("116 lights")
         };
         assert_eq!(rng, witness, "flicker + gate + scale arg + NewDust six + type-6 tweak");
@@ -671,7 +678,7 @@ mod tests {
         assert_eq!(slot.alpha, 0);
         assert_eq!(slot.scale, expected_scale, "1 + jitter, × Next(3), × 0.7");
         assert!(slot.scale > 1.0, "the seed picks a scale above 1");
-        assert!(slot.no_gravity, "scale > 1 arms noGravity (WorldItem.cs:1218-1221)");
+        assert!(slot.no_gravity, "scale > 1 arms noGravity (WorldItem.cs:1236-1239)");
         assert_eq!(slot.velocity.x, vx_draw as f32 * 0.1 * 0.3, "type-6 velocity.x *= 0.3");
         assert_eq!(slot.velocity.y, tweak_vy as f32 * 0.1, "type-6 velocity.y redraw");
     }
@@ -687,41 +694,54 @@ mod tests {
         let witness = UnifiedRandom::new(7);
         let d = drop_at(2, 100.0, 100.0);
         let none = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             meteorite_visual(&mut s, &d).is_none()
         };
         assert!(none);
         assert_eq!(rng, witness);
     }
 
-    // --- The pixie-dust arm (`:1295-1303`). -------------------------------
+    // --- The pixie-dust arm (`:1324-1332`). -------------------------------
 
     /// The 1/6 gate draws even on refusal; a fired dust is type 55, alpha 200.
     #[test]
     fn w4_g15_pixie_dust_gate_and_type() {
         let w = air();
         let c = ctx();
+        // Find a seed whose first Next(6) is 0 so the fired branch really runs
+        // (seed 1's gate draw is non-zero and only reaches the refusal arm below).
+        let mut seed = 0;
+        while UnifiedRandom::new(seed).next_max(6) != 0 {
+            seed += 1;
+        }
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
-        let mut rng = UnifiedRandom::new(1);
-        let mut witness = UnifiedRandom::new(1);
-        let gate = witness.next_max(6);
+        let mut rng = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_max(6), 0, "the gate fires for this seed");
         let d = drop_at(501, 100.0, 100.0);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             pixie_dust_visual(&mut s, &d)
         };
-        if gate == 0 {
-            assert!(fired);
-            nd_draws(&mut witness, SIZE as i32, SIZE as i32);
-            assert_eq!(rng, witness, "gate + NewDust's six");
-            let slot = pool.slots().iter().find(|p| p.active).expect("a dust");
-            assert_eq!(slot.dust_type, 55);
-            assert_eq!(slot.alpha, 200);
-        } else {
-            assert!(!fired);
-            assert_eq!(rng, witness, "just the gate draw");
-        }
+        assert!(fired);
+        nd_draws(&mut witness, SIZE as i32, SIZE as i32);
+        assert_eq!(rng, witness, "gate + NewDust's six");
+        let slot = pool.slots().iter().find(|p| p.active).expect("a dust");
+        assert_eq!(slot.dust_type, 55);
+        assert_eq!(slot.alpha, 200);
+        // Refusal: a non-zero gate spends the one gate draw and spawns nothing.
+        let mut rng1 = UnifiedRandom::new(1);
+        let mut witness1 = UnifiedRandom::new(1);
+        let mut pool1 = DustPool::new();
+        assert_ne!(witness1.next_max(6), 0, "seed 1 refuses at the gate");
+        let refused = {
+            let mut s = DustSink { rng: &mut rng1, dust: &mut pool1, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
+            pixie_dust_visual(&mut s, &d)
+        };
+        assert!(!refused);
+        assert_eq!(rng1, witness1, "just the gate draw");
+        assert!(pool1.slots().iter().all(|p| !p.active), "the refusal spawns no dust");
     }
 
     /// A fired 1/6 gate spends `NewDust`'s six draws (type 55 has no per-type
@@ -751,7 +771,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         let d = drop_at(501, 100.0, 100.0);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             pixie_dust_visual(&mut s, &d)
         };
         assert!(fired);
@@ -761,13 +781,13 @@ mod tests {
         let slot = active[0];
         assert_eq!(slot.dust_type, 55);
         assert_eq!(slot.alpha, 200);
-        assert_eq!(slot.color, Color::default(), "this.color is default (Item.cs:7349-7354)");
+        assert_eq!(slot.color, Color::default(), "this.color is default (SetDefaults color = default, Item.cs:41195; case 501 sets no colour, Item.cs:6360-6363)");
         assert_eq!(slot.velocity.x, vx_draw as f32 * 0.1 * 0.3);
         assert_eq!(slot.velocity.y, vy_draw as f32 * 0.1 * 0.3);
         assert_eq!(slot.scale, expected_scale, "default scale × 0.5");
     }
 
-    // --- The `% 12` sparkles (`:1624-1648`). ------------------------------
+    // --- The `% 12` sparkles (`WorldItem.cs:1656-1680`). -------------------
 
     /// The fallen-star sparkle gates on kind 75 AND `age_ticks % 12 == 0`.
     #[test]
@@ -781,7 +801,7 @@ mod tests {
         let mut d = drop_at(75, 100.0, 100.0);
         d.age_ticks = 5; // not a multiple of 12
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_sparkle(&mut s, &d)
         };
         assert!(!fired);
@@ -789,7 +809,7 @@ mod tests {
         // A non-75 kind also refuses.
         let d2 = drop_at(2, 100.0, 100.0);
         let fired2 = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_sparkle(&mut s, &d2)
         };
         assert!(!fired2);
@@ -816,7 +836,7 @@ mod tests {
         let mut d = drop_at(75, 100.0, 100.0);
         d.age_ticks = 12;
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_sparkle(&mut s, &d)
         };
         assert!(fired);
@@ -844,10 +864,10 @@ mod tests {
         witness.next_float();
         nd_draws(&mut witness, 0, 0);
         tweak_draw(&mut witness, 279); // the per-type velocity.y draw
-        let mut d = drop_at(3318, 100.0, 100.0); // Eye of Cthulhu Boss Bag
+        let mut d = drop_at(3318, 100.0, 100.0); // King Slime Boss Bag (ItemID.cs:8180; Eye of Cthulhu is 3319)
         d.age_ticks = 24;
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             boss_bag_sparkle(&mut s, &d)
         };
         assert!(fired);
@@ -863,10 +883,11 @@ mod tests {
     // `w4_e19_the_*_splash_*` family in `world_sim/items.rs` covers the
     // window at the 16-box with the keeper drain.
 
-    // --- The despawn burns (`:639-679`). ----------------------------------
+    // --- The despawn burns (`WorldItem.cs:650-690`). ----------------------
 
-    /// The fallen-star burn gates on dayTime / !remix / !shimmered /
-    /// !beingGrabbed; a refusal draws nothing.
+    /// The fallen-star burn gates on kind 75 / dayTime / !remix / !shimmered /
+    /// !beingGrabbed (WorldItem.cs:656); a refusal draws nothing, a fired
+    /// control spawns the 10 dust + 3 gore bodies.
     #[test]
     fn w4_g15_fallen_star_burn_gates() {
         let w = air();
@@ -876,19 +897,43 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let witness = UnifiedRandom::new(7);
         let d = drop_at(75, 100.0, 100.0);
+        let mut d_shimmered = drop_at(75, 100.0, 100.0);
+        d_shimmered.shimmered = true;
         // Night: refuses.
         let night = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_burn(&mut s, &d, false, false, false)
         };
         assert!(!night);
         // Remix: refuses.
         let remix = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_burn(&mut s, &d, true, true, false)
         };
         assert!(!remix);
-        assert_eq!(rng, witness, "the gates draw nothing");
+        // Shimmered: refuses (`!shimmered`, WorldItem.cs:656).
+        let shimmered = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
+            fallen_star_burn(&mut s, &d_shimmered, true, false, false)
+        };
+        assert!(!shimmered);
+        // Being grabbed: refuses (`!beingGrabbed`, WorldItem.cs:656).
+        let grabbed = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
+            fallen_star_burn(&mut s, &d, true, false, true)
+        };
+        assert!(!grabbed);
+        assert_eq!(rng, witness, "the four gates draw nothing");
+        assert!(pool.slots().iter().all(|p| !p.active), "no dust on refusal");
+        // Fired control: day, not remix, not shimmered, not grabbed.
+        let mut control_gore = tr_core::gore::GorePool::new();
+        let fired = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut control_gore };
+            fallen_star_burn(&mut s, &d, true, false, false)
+        };
+        assert!(fired);
+        assert_eq!(pool.slots().iter().filter(|p| p.active).count(), 10, "10 burn dust");
+        assert_eq!(control_gore.slots().iter().filter(|g| g.active).count(), 3, "3 gore bodies");
     }
 
     /// A fired burn spawns 10 type-15 dust at the drop's velocity.
@@ -902,7 +947,7 @@ mod tests {
         let mut d = drop_at(75, 100.0, 100.0);
         d.vel = Vec2::new(1.0, 2.0);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_burn(&mut s, &d, true, false, false)
         };
         assert!(fired);
@@ -914,35 +959,49 @@ mod tests {
         }
     }
 
-    /// c0679 — the burn's gore siblings spend their RNG in C# order on the
-    /// `UpdateItems` stream: `WorldItem.cs:662-665` runs `Next(16, 18)` ×3,
-    /// and each `Gore.NewGore` adds `Next(10, 31)` + `Next(-20, 21)`
-    /// (`Gore.cs:1401-1402`) — 9 draws after the 10 dust. Pins the stream
-    /// alignment; the gore body spawn itself is the cross-file remainder.
+    /// The burn's gore siblings (`WorldItem.cs:662-665`): 3 × `Gore.NewGore(pos,
+    /// velocity, Next(16, 18))` — the type roll then the two kick rolls
+    /// (`Next(10, 31)` Y, `Next(-20, 21)` X, `Gore.cs:1401-1402`) per body, 9
+    /// draws after the 10 dust, spawning three active type-16/17 gore bodies
+    /// (alpha 100, scale 0.7, `Gore.cs:1435-1438`).
     #[test]
     fn w4_g15_fallen_star_burn_consumes_the_gore_draws() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
         let mut audio = crate::audio::Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
         for _ in 0..10 {
             nd_draws(&mut witness, SIZE as i32, SIZE as i32);
         }
+        let mut expected = Vec::new();
         for _ in 0..3 {
-            witness.next_range(16, 18); // `Main.rand.Next(16, 18)` (`:664`)
-            witness.next_range(10, 31); // `Gore.cs:1401`
-            witness.next_range(-20, 21); // `Gore.cs:1402`
+            let ty = witness.next_range(16, 18); // `Main.rand.Next(16, 18)` (`:664`)
+            let kick_y = witness.next_range(10, 31); // `Gore.cs:1401`
+            let kick_x = witness.next_range(-20, 21); // `Gore.cs:1402`
+            expected.push((ty, kick_y, kick_x));
         }
         let mut d = drop_at(75, 100.0, 100.0);
         d.vel = Vec2::new(1.0, 2.0);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut gore };
             fallen_star_burn(&mut s, &d, true, false, false)
         };
         assert!(fired);
         assert_eq!(rng, witness, "10 × NewDust six + 3 × (Next(16,18) + two gore kicks)");
+        let active: Vec<_> = gore.slots().iter().filter(|g| g.active).collect();
+        assert_eq!(active.len(), 3, "three gore bodies spawned");
+        for (g, (ty, kick_y, kick_x)) in active.iter().zip(expected.iter()) {
+            assert_eq!(g.gore_type, *ty);
+            assert!((16..18).contains(&g.gore_type), "gore type 16/17");
+            assert_eq!(g.position, d.pos, "position = drop position");
+            assert_eq!(g.velocity.y, d.vel.y - *kick_y as f32 * 0.1, "Y kick");
+            assert_eq!(g.velocity.x, d.vel.x + *kick_x as f32 * 0.1, "X kick");
+            assert_eq!(g.alpha, 100, "type 16/17 alpha 100 (Gore.cs:1435-1438)");
+            assert_eq!(g.scale, 0.7, "type 16/17 scale 0.7");
+        }
     }
 
     /// The 4143 expiry gates on `age_ticks > 300`; a fired expiry spawns 20
@@ -958,14 +1017,14 @@ mod tests {
         let mut d = drop_at(4143, 100.0, 100.0);
         d.age_ticks = 300; // not > 300: refuses
         let refused = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             mana_cloak_star_expiry(&mut s, &d)
         };
         assert!(!refused);
         assert_eq!(rng, witness);
         d.age_ticks = 301;
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             mana_cloak_star_expiry(&mut s, &d)
         };
         assert!(fired);
@@ -989,13 +1048,13 @@ mod tests {
         let d = drop_at(3822, 100.0, 100.0);
         // DD2 ongoing: refuses, no draw.
         let refused = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             dd2_energy_despawn(&mut s, &d, true)
         };
         assert!(!refused);
         assert_eq!(rng, witness);
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             dd2_energy_despawn(&mut s, &d, false)
         };
         assert!(fired);
@@ -1007,7 +1066,7 @@ mod tests {
         }
     }
 
-    // --- The shimmer-transform burst (`:1661-1689`). ----------------------
+    // --- The shimmer-transform burst (`WorldItem.cs:1693-1721`). ----------
 
     /// The ShimmerEffect burst spawns 20 type-309 dust, each scale ×1.2 and a
     /// colour pick; the Item176 play precedes the loop.
@@ -1021,7 +1080,7 @@ mod tests {
         let mut witness = UnifiedRandom::new(7);
         // The Item176 play spends the private `GetRandomPitch` float on
         // `sound_style_random` (not this stream) PLUS one `Next(-6, 7)` on the
-        // caller stream (the case-2 default pitch arm, `sound.rs:415`), then
+        // caller stream (the case-2 default pitch arm, `sound.rs:422`), then
         // each of the 20 dust spends NewDust's six + the colour pick.
         witness.next_range(-6, 7);
         for _ in 0..20 {
@@ -1029,7 +1088,7 @@ mod tests {
             witness.next_max(6); // the colour pick
         }
         {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             shimmer_effect(&mut s, Vec2::new(100.0, 100.0));
         }
         assert_eq!(rng, witness, "Item176 pitch + 20 × (NewDust six + colour)");
@@ -1060,7 +1119,7 @@ mod tests {
 
     /// The sentinel is written through on a menu refusal (the C# writes
     /// `Main.dust[6000]`); the sparkle's post-arms land on the sentinel slot.
-    /// `NewDust` returns BEFORE the default block on menu (`Dust.cs:77`), so
+    /// `NewDust` returns BEFORE the default block on menu (`Dust.cs:78`), so
     /// only the gate + the post-arm draws ride the stream.
     #[test]
     fn w4_g15_menu_refusal_writes_sentinel() {
@@ -1083,7 +1142,7 @@ mod tests {
         let mut d = drop_at(2, 100.0, 100.0);
         d.shimmered = true;
         let fired = {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             shimmered_sparkle(&mut s, &d)
         };
         assert!(fired, "the slot index is returned even on refusal");

@@ -47,9 +47,8 @@ record of who is working on what.
    (`git merge origin/main` inside the branch, or rebase if you prefer linear
    history) and resolve everything there, not in the final merge. Then repeat
    step 1's graphify update on the synced branch.
-5. **Verify the merge result.** `cargo test --workspace -- --skip
-   migrates_version_2_kinds_to_item_ids` must be green **on the branch after the
-   sync** (see the exit-code gotcha below). For visual work also re-take the
+5. **Verify the merge result.** `cargo test --workspace` must be green **on
+   the branch after the sync** (see the exit-code gotcha below). For visual work also re-take the
    deterministic screenshots on the merged state.
 6. **Merge into main — by ref update, never by checkout.** The primary checkout
    stays on `main`, clean, and unoccupied. From YOUR worktree, after step 4's sync:
@@ -101,7 +100,7 @@ record of who is working on what.
    git worktree add ../TR-RELAND -b RELAND origin/main
    cd ../TR-RELAND                                     # (+ the two mklink junctions)
    git cherry-pick <original-commit>                   # or -m 1 <merge-commit>
-   cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
+   cargo test --workspace
    # push through the merge procedure above, then re-run the canary
    ```
    Add a row to `anchors.txt` for every feature you land (one line: path,
@@ -183,7 +182,7 @@ primary.
    must list ONLY your task's files. Unrelated files or deletions of files you never
    touched mean the branch base or the merge is wrong — fix it before pushing.
 3. **Verify the merge after every merge.** Run the catalog command
-   (`cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids`) after
+   (`cargo test --workspace`) after
    merging `origin/main` into your branch or merging your branch into main. A
    previously-green test that now fails = the auto-resolution is wrong: `git merge
    --abort`, redo the merge, resolve the hot files (`npc.rs`, `render/entities.rs`,
@@ -383,10 +382,11 @@ merge if the change is code-shape relevant); avoid two agents racing on
 
 ## Verification before merging
 
-- `cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids` must pass —
+- `cargo test --workspace` must pass —
   **`cargo` may exit 1 on success in this project; judge only by the `test result: ok`
-  lines.** (`persist::tests::migrates_version_2_kinds_to_item_ids` is the one known
-  broken test; the `--skip` is permanent until it is fixed.)
+  lines.** (`persist::tests::migrates_version_2_kinds_to_item_ids` is no longer
+  skipped: its v2 fixture was repaired to the writer's real layout and it runs in
+  the default gate.)
 - Generated data tables must not drift: when the change touches items/recipes (or
   anything the generators read), run `python tools/gen_recipes.py --check`,
   `python tools/test_gen_recipes.py` and `python tools/GenItemData/gen.py --check`.

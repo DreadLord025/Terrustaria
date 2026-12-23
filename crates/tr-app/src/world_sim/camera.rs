@@ -474,6 +474,13 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
     if !app.follow_player || crate::env::camera_pin().is_some() {
         return;
     }
+    // `Player.ChangeDir` (`Player.cs:42504-42507`): a pulley-2 flip queued
+    // the local player's `Main.cameraX += position.X - num`; fold it in
+    // before the decay below (the C# mutates `Main.cameraX` at the ChangeDir
+    // call; nothing reads it before this draw step).
+    if let Some(p) = app.player.as_mut() {
+        state.camera_x += p.take_camera_x_shift();
+    }
     // `:62596-62623` — the `cameraX`/`cameraY` decay pair.
     let Some(p) = app.player.as_ref() else {
         return;

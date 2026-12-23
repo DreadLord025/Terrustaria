@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn c2754_the_actuator_edit_rides_17_kind_8() {
         use crate::net::{C2s, NetReader};
-        let frame = C2s::Edit { x: 10, y: 19, kind: 8, tile: 0 }.encode();
+        let frame = C2s::Edit { x: 10, y: 19, kind: 8, tile: 0, style: 0 }.encode();
         assert_eq!(frame[2], crate::net::id::TILE_EDIT);
         assert_eq!(
             &frame[3..],

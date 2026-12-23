@@ -1059,7 +1059,7 @@ pub fn draw_hud(
     hide_visible_accessory: &[bool; 10],
     // `Player.hideMisc` + the super-cart flags — the misc-page ticks
     // (`Main.cs:41226-41283`, W4-g21 batch 2 hosts 58/59).
-    hide_misc: &[bool; 2],
+    hide_misc: &[bool; 8],
     unlocked_super_cart: bool,
     enabled_super_cart: bool,
     // The quick-stack/sort buttons (`Main.cs:41833-41897`, W4-g21 batch 3).

@@ -8113,7 +8113,7 @@ fn afterglow_pre_body(
             let num68 = (n.ai[1] % 180.0) / 180.0;
             let vec9 = [n.scale, n.scale * (0.5 + num68 * 0.75)];
             let lv = (ag.num58 / 0.5).clamp(0.0, 1.0)
-                * ((ag.num58 - 0.5) / 0.5).clamp(0.0, 1.0)
+                * ((1.0 - ag.num58) / 0.5).clamp(0.0, 1.0)
                 * 0.25;
             let guv = flip_uv(t.uv, flip);
             for pass in 0..2 {
@@ -17474,6 +17474,71 @@ mod f533_tests {
         assert!((t[1] - 165.0 / 255.0).abs() < 1e-6);
         assert!((t[2] - 50.0 / 255.0).abs() < 1e-6);
         assert_eq!(t[3], 1.0);
+    }
+
+    /// c19929/c19930 — `Main.cs:25862-25880` (`else if (type == 360)`): the
+    /// Glowing Snail carries the MagmaSnail's ±3.14 `num47 = 2` and ±1 X
+    /// `num226` wall nudges, gated on `ai[2] == 0`.
+    #[test]
+    fn c19929_glowing_snail_wall_nudges() {
+        let mut n = Npc::new(NpcKind::GlowingSnail, 100.0, 100.0, 1, 0.0);
+        assert_eq!(npc_anchor_nudge(&n), 0.0);
+        assert_eq!(npc_anchor_nudge_x(&n), 0.0);
+        n.rotation = 3.14;
+        assert_eq!(npc_anchor_nudge(&n), 2.0);
+        n.rotation = -3.14;
+        assert_eq!(npc_anchor_nudge(&n), 2.0);
+        n.rotation = 1.57;
+        n.facing = -1;
+        assert_eq!(npc_anchor_nudge_x(&n), 1.0);
+        n.facing = 1;
+        assert_eq!(npc_anchor_nudge_x(&n), -1.0);
+        n.rotation = 4.71;
+        assert_eq!(npc_anchor_nudge_x(&n), -1.0);
+        n.facing = -1;
+        assert_eq!(npc_anchor_nudge_x(&n), 1.0);
+        n.ai[2] = 1.0;
+        assert_eq!(npc_anchor_nudge(&n), 0.0, "ai[2] != 0 gates num47");
+        assert_eq!(npc_anchor_nudge_x(&n), 0.0, "ai[2] != 0 gates num226");
+    }
+
+    /// c19926/c19931 — the afterglow switch params (`Main.cs:23628-23835`)
+    /// for the highlighted kinds.
+    #[test]
+    fn c19931_afterglow_params_match_the_switch() {
+        let p521 = afterglow_params(
+            &Npc::new(NpcKind::AncientCultistSquidhead, 0.0, 0.0, 1, 0.0),
+            [0.5, 0.5, 0.5],
+            0.0,
+        )
+        .unwrap();
+        assert_eq!((p521.num52, p521.num53, p521.num55, p521.value4), (10, 2, 10, 0.3));
+        let p661 = afterglow_params(
+            &Npc::new(NpcKind::PrismaticLacewing, 0.0, 0.0, 1, 0.0),
+            [0.5, 0.5, 0.5],
+            0.0,
+        )
+        .unwrap();
+        assert_eq!((p661.num57, p661.num59), (6, 6.0));
+        assert!((p661.num58 - 1.0).abs() < 1e-6, "cos pulse peaks at t=0");
+        let p546 = afterglow_params(
+            &Npc::new(NpcKind::Tumbleweed, 0.0, 0.0, 1, 0.0),
+            [0.5, 0.5, 0.5],
+            0.0,
+        )
+        .unwrap();
+        assert_eq!((p546.num52, p546.num53, p546.num55), (8, 2, 24));
+        let p620 = afterglow_params(
+            &Npc::new(NpcKind::GoblinShark, 0.0, 0.0, 1, 0.0),
+            [0.5, 0.5, 0.5],
+            0.0,
+        )
+        .unwrap();
+        assert_eq!((p620.num52, p620.num53, p620.num55, p620.num57), (6, 2, 18, 4));
+        assert!(
+            afterglow_params(&Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0), [0.5; 3], 0.0)
+                .is_none()
+        );
     }
 
     /// F533 c2110 (a16-099): `Main.cs:26007-26041` — the 685 oldPos[9]

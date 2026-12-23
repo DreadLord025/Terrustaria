@@ -831,6 +831,18 @@ pub(crate) fn square_tile_frame_gen_legacy(world: &mut World, x: i32, y: i32) {
     square_tile_frame_gen(world, x, y, &mut rng);
 }
 
+/// Single-cell `WorldGen.TileFrame(i, j)` (`WorldGen.cs:82837-82897`) with the
+/// [`legacy_gen_rng`] stand-in and the worldgen generating flag — for
+/// worldgen-pass call sites whose C# calls the single-cell form (e.g.
+/// `DungeonGlobalPlatforms.cs:168/181`), NOT the 3x3 `SquareTileFrame`.
+pub(crate) fn tile_frame_gen_legacy(world: &mut World, x: i32, y: i32) {
+    let _gen = enter_depth(&GEN_OR_LOADING_DEPTH, 64);
+    let mut rng = legacy_gen_rng(world);
+    let mut destroy_object = false;
+    let mut kill = TileKill::default();
+    tile_frame_single(world, x, y, &mut destroy_object, &mut kill, &mut rng);
+}
+
 /// [`square_tile_frame_gen_legacy`] WITHOUT the generating/loading flag — the
 /// runtime callers (Plantera bulb creation, the minecart fail tick) where
 /// `isGeneratingOrLoadingWorld` is false.
@@ -1156,6 +1168,16 @@ fn kill_tile_cascading(
     // active neighbour, then the 481-483 range gate. The hit cell's own
     // debris projectile is `type - 481 + 736`.
     let mut source_deactivated = false;
+    // Reborrow the observer once for the whole loop body: calling `hook` (or
+    // recursing with it) through a `&mut` created inside the loop trips the
+    // borrowck loop-back-edge rule. The no-op closure keeps the reference
+    // non-optional for the duration of the chain.
+    let mut hook_noop = |_: &World, _: &mut UnifiedRandom, _: i32, _: i32, _: &Tile| {};
+    let mut hook_ref: &mut dyn FnMut(&World, &mut UnifiedRandom, i32, i32, &Tile) =
+        match hook.as_mut() {
+            Some(h) => &mut **h,
+            None => &mut hook_noop,
+        };
     if !net_client_kill() && (481..=483).contains(&kind) {
         for (idx, (dx, dy)) in [
             (-1, 0),
@@ -1195,10 +1217,7 @@ fn kill_tile_cascading(
                 // Observer at the child's `KillTile` entry position:
                 // `KillTile_PlaySounds` + the child's dust loop run here,
                 // before the child's own chain rolls (the C# order).
-                let mut next_hook = hook.as_deref_mut();
-                if let Some(h) = next_hook.as_deref_mut() {
-                    h(&*world, &mut *rng, nx, ny, &neighbour);
-                }
+                hook_ref(&*world, &mut *rng, nx, ny, &neighbour);
                 if let Some(inner) = kill_tile_cascading(
                     world,
                     nx,
@@ -1207,7 +1226,7 @@ fn kill_tile_cascading(
                     destroy_object,
                     rng,
                     chest_holds_items,
-                    next_hook,
+                    Some(&mut *hook_ref),
                 ) {
                     merge_cascade_record(&mut kill, inner);
                 }
@@ -2003,6 +2022,36 @@ pub(crate) fn tile_frame_at(
     tile_frame_single(world, x, y, destroy_object, kill, rng);
 }
 
+/// Single-cell `WorldGen.TileFrame(i, j, resetFrame)` for worldgen callers
+/// (the Micro Biomes track tail, `WorldGen.cs:82837-82896`): the same
+/// dispatch as [`tile_frame_at`] with the C# `resetFrame` forwarded to the
+/// centre `TileFrameImportant` visit and the generating/loading depth set
+/// (`WorldGen.generatingWorld` is true for the whole worldgen chain). The
+/// `TileFrameCosmetic` arm stays skipped (the dispatch never runs it), which
+/// is the C# `!generatingWorld` guard (`:82889`).
+pub(crate) fn tile_frame_at_gen(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    reset_frame: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    let _gen = enter_depth(&GEN_OR_LOADING_DEPTH, 64);
+    square_tile_frame_ordered(
+        world,
+        x,
+        y,
+        destroy_object,
+        kill,
+        rng,
+        &|_, _| false,
+        reset_frame,
+        true,
+    );
+}
+
 fn square_tile_frame_ordered(
     world: &mut World,
     x: i32,
@@ -2034,7 +2083,7 @@ fn square_tile_frame_ordered(
         // centre `TileFrame(i, j, resetFrame)` (`WorldGen.cs:81700`); every
         // other entry and the single-cell `TileFrame` calls keep the default
         // `resetFrame: false` (`:82837`).
-        let cell_reset = reset_frame && !single_cell && dx == 0 && dy == 0;
+        let cell_reset = reset_frame && dx == 0 && dy == 0;
         // `TileFrame` guard (:82839) — no framing within 5 tiles of the edge,
         // so no cascade either (objects cannot legitimately stand there:
         // `CanPlace`'s 5-tile margin, `TileObject.cs:215`).

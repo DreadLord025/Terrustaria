@@ -152,15 +152,17 @@ pub struct Rain {
     /// slot (`Rain.cs:192-199`), so the pool keeps fixed slots, never compacts.
     drops: Vec<Drop>,
     sparkles: Vec<Sparkle>,
-    /// F-13 (deep_worldsim) — a recorded deviation: the C#'s
-    /// `Rain.NewRain`/`Rain.Update` draw the bare `Main.rand` stream
-    /// (`Rain.cs:56-57,123,162-165,207-210`), while the port keeps its own
-    /// `UnifiedRandom` stream here (seeded from the world seed) for the drop
-    /// machine and the splash pool rolls. The generator IS the C#
+    /// F-13 (deep_worldsim) — the C#'s `Rain.NewRain`/`Rain.Update` draw the
+    /// bare `Main.rand` stream (`Rain.cs:56-57,123,162-165,207-210`). The
+    /// production entry points route the drop machine and the splash pool
+    /// rolls onto that shared stream (`update_with_rng` /
+    /// `new_rain_forced` are handed `app.rngs.global()` /
+    /// `app.rngs.stream(UpdatePlayers)`); this private `UnifiedRandom` is
+    /// only the legacy no-App entry's fallback (`update`, `update_drops`,
+    /// `EventRng::None`). The generator IS the C#
     /// `Terraria.Utilities.UnifiedRandom` (`UnifiedRandom.cs:28-89`), so
     /// `range`/`rand01`/the `DustRng` seam produce the C# values draw-for-draw
-    /// from the same state; only the stream position relative to `Main.rand`
-    /// differs (documented in docs/ANALYSIS.md).
+    /// from the same state.
     rng: tr_core::UnifiedRandom,
     forced: Option<f32>,
     accum: f32,
@@ -734,10 +736,44 @@ impl Rain {
         world: &World,
         inputs: &RainInputs,
         dt: f32,
+        pool: Option<(
+            &mut tr_core::particles::DustPool,
+            &tr_core::particles::SpawnCtx,
+        )>,
+    ) {
+        let mut local = std::mem::replace(&mut self.rng, UnifiedRandom::new(0));
+        self.advance(world, inputs, dt, pool, &mut local);
+        self.rng = local;
+    }
+
+    /// [`Self::update`] on the bare `Main.rand` stream the C# `Rain.MakeRain`/
+    /// `Rain.Update` draw from (`Rain.cs:56-57,123,162-165,207-210`):
+    /// production passes `app.rngs.global()`, so the drop spawn / impact gate /
+    /// splash `Dust.NewDust` rolls advance the shared stream like vanilla.
+    pub(crate) fn update_with_rng(
+        &mut self,
+        world: &World,
+        inputs: &RainInputs,
+        dt: f32,
+        pool: Option<(
+            &mut tr_core::particles::DustPool,
+            &tr_core::particles::SpawnCtx,
+        )>,
+        rng: &mut UnifiedRandom,
+    ) {
+        self.advance(world, inputs, dt, pool, rng);
+    }
+
+    fn advance(
+        &mut self,
+        world: &World,
+        inputs: &RainInputs,
+        dt: f32,
         mut pool: Option<(
             &mut tr_core::particles::DustPool,
             &tr_core::particles::SpawnCtx,
         )>,
+        rng: &mut UnifiedRandom,
     ) {
         let step = 1.0 / TICKS_PER_SEC;
         let mut acc = self.accum + dt.min(0.25);
@@ -747,6 +783,7 @@ impl Rain {
                 world,
                 inputs,
                 pool.as_mut().map(|(p, c)| (&mut **p, &**c)),
+                rng,
             );
             acc -= step;
             steps += 1;
@@ -759,6 +796,7 @@ impl Rain {
         world: &World,
         i: &RainInputs,
         pool: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+        rng: &mut UnifiedRandom,
     ) {
         if let Some(f) = self.forced {
             self.intensity = f;
@@ -791,10 +829,10 @@ impl Rain {
         // (`IsSelectedApplication && !gamePaused`, `FocusHelper.cs:57`), the
         // frame's snapshot in `self.allow_rain` (`a17-rain-02-4`).
         if self.allow_rain {
-            self.update_drops(world, i, pool);
+            self.update_drops_rng(world, i, pool, rng);
         }
         if self.allow_rain && self.intensity > 0.0 {
-            self.spawn(world, i);
+            self.spawn(world, i, rng);
         }
         // The splash particles are `DustPool` slots now (g67's lane,
         // transplanted) — the shared `update_dust` pass ticks them
@@ -1596,7 +1634,19 @@ impl Rain {
         &mut self,
         world: &World,
         i: &RainInputs,
+        pool: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+    ) {
+        let mut local = std::mem::replace(&mut self.rng, UnifiedRandom::new(0));
+        self.update_drops_rng(world, i, pool, &mut local);
+        self.rng = local;
+    }
+
+    fn update_drops_rng(
+        &mut self,
+        world: &World,
+        i: &RainInputs,
         mut pool: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+        rng: &mut UnifiedRandom,
     ) {
         // `:115/:120`: `screenPosition.Y + screenHeight + 100f` — the C# uses
         // the UNSCALED `Main.screenPosition` (the camera centre minus half the
@@ -1642,9 +1692,17 @@ impl Rain {
                     // and is fixed here (docs/research/83). The gate rolls
                     // even when the dust would cull or no pool is handed;
                     // the spawn is g67's real DustPool recipe (§3 union).
-                    if (self.range(0, 100) as f32) < i.gfx_quality * 100.0 {
+                    if (rng.next_range(0, 100) as f32) < i.gfx_quality * 100.0 {
                         if let Some((p, ctx)) = pool.as_mut() {
-                            self.spawn_splash(p, ctx, world, i.water_style as i32, d.pos, d.vel);
+                            self.spawn_splash(
+                                p,
+                                ctx,
+                                world,
+                                i.water_style as i32,
+                                d.pos,
+                                d.vel,
+                                rng,
+                            );
                         }
                     }
                 }
@@ -1666,7 +1724,7 @@ impl Rain {
     /// snow-tile suppression `(1 - (snow/threshold)^2)` and `atmo^9`.
     /// RNG order per attempt: x-window roll, y roll, then (on an open tile)
     /// the scale roll and the frame roll — exactly `Rain.cs:56-57` + `:207-210`.
-    fn spawn(&mut self, world: &World, i: &RainInputs) {
+    fn spawn(&mut self, world: &World, i: &RainInputs, rng: &mut UnifiedRandom) {
         // `:32`: netMode 2 / gamePaused / gameMenu fold out (the pause gate
         // owns the cluster); ZoneRain + shimmer gate verbatim.
         if !i.zone_rain || i.shimmer_alpha > 0.0 {
@@ -1694,12 +1752,13 @@ impl Rain {
             if i.player_velocity.y < 0.0 {
                 num3 += (i.player_velocity.y.abs() * 30.0) as i32;
             }
-            // `:56-57`: the two window rolls (X then Y — the C# order).
-            let mut x = self.range_signed(
+            // `:56-57`: the two window rolls (X then Y — the C# order); both on
+            // the bare `Main.rand` stream (`Rain.cs:56-57`).
+            let mut x = rng.next_range(
                 view_min.x as i32 - num3,
                 view_min.x as i32 + i.screen.x as i32 + num3,
             ) as f32;
-            let y = view_min.y - self.range(20, 100) as f32;
+            let y = view_min.y - rng.next_range(20, 100) as f32;
             // `:58-59`: the wind lead and the player-velocity lead.
             x -= i.wind_speed_current * 15.0 * 40.0;
             x += i.player_velocity.x * 40.0;
@@ -1734,13 +1793,13 @@ impl Rain {
             }
             // `:88-89`: `NewRain(GetRainFallVelocity(), vector)` — the budget
             // rolls no RNG; the scale + frame rolls fire only on a taken slot.
-            self.new_rain(Vec2::new(x, y), i);
+            self.new_rain(Vec2::new(x, y), i, rng);
         }
     }
 
     /// `Rain.NewRain` (`Rain.cs:169-212`): the slot budget then the drop
     /// fields. `GetRainFallVelocity` (`:94-97`) is `(windSpeedCurrent * 18, 14)`.
-    fn new_rain(&mut self, position: Vec2, i: &RainInputs) {
+    fn new_rain(&mut self, position: Vec2, i: &RainInputs, rng: &mut UnifiedRandom) {
         // `:171-175`: `num2 = (int)(maxRain * cloudAlpha)`, capped at maxRain.
         let mut num2 = (MAX_DROPS as f32 * self.intensity) as i32;
         if num2 > MAX_DROPS as i32 {
@@ -1778,11 +1837,11 @@ impl Rain {
         let Some(s) = slot else {
             return;
         };
-        // `:205-210`: the drop fields — scale roll then frame roll.
-        let scale = 1.0 + self.range_signed(-20, 21) as f32 * 0.01;
+        // `:205-210`: the drop fields — scale roll then frame roll (`Main.rand`).
+        let scale = 1.0 + rng.next_range(-20, 21) as f32 * 0.01;
         // `:96`: `GetRainFallVelocity` — the LIVE wind, no sine term.
         let vel = Vec2::new(i.wind_speed_current * 18.0, 14.0) * scale;
-        let kind = (i.water_style * 3 + self.range(0, 3)) as u8;
+        let kind = (i.water_style * 3 + rng.next_max(3) as u32) as u8;
         self.drops[s] = Drop {
             active: true,
             pos: position,
@@ -1838,7 +1897,7 @@ impl Rain {
         // NOT Rain's private rng.
         let scale = 1.0 + rng.next_range(-20, 21) as f32 * 0.01;
         let vel = velocity * scale;
-        let kind = (i.water_style * 3 + rng.next_max(3)) as u8;
+        let kind = (i.water_style * 3 + rng.next_max(3) as u32) as u8;
         self.drops[s] = Drop {
             active: true,
             pos: position,
@@ -1866,10 +1925,11 @@ impl Rain {
         water_style: i32,
         pos: Vec2,
         vel: Vec2,
+        rng: &mut UnifiedRandom,
     ) {
         // `Dust.dustWater()` (`Dust.cs:410-426`): the per-water-style splash id.
         let idx = pool.new_dust(
-            &mut self.rng,
+            rng,
             ctx,
             world,
             pos - vel,

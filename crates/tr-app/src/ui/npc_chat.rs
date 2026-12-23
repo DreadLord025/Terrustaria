@@ -84,17 +84,7 @@ pub(crate) fn interactions(sign_open: bool, edit_sign: bool) -> Vec<String> {
 }
 
 /// The interaction rows the port renders (`NPCInteractions.Initialize`
-/// registration order, `NPCInteractions.cs:513-530`): `CloseChat` (`:515`)
-/// always, then `ReportHappiness` (`:529`) when its Condition holds
-/// (`:291-298`: `!NPC.CanShowHomelessText(talkNPC)` AND
-/// `currentShoppingSettings.HappinessReport != ""`). The other buttons
-/// (shop/housing/reforge/…) stay deferred (module header).
-/// `_neededInteractionLines = ceil(count / 4)` (`NPCChatPanel.cs:174`,
-/// `AllowedInteractionsPerLine = 4` `:30`) — 1 line for either count.
-fn happiness_interaction_lines(happiness: bool) -> usize {
-    let count = 1 + usize::from(happiness);
-    count.div_ceil(4)
-}
+/// registration order, `NPCInteractions.cs:487-531`).
 
 /// The Happiness button's label (`ReportHappiness.GetText`,
 /// `NPCInteractions.cs:300-303`): `Language.GetTextValue("UI.NPCCheckHappiness")`.
@@ -118,17 +108,233 @@ pub(crate) fn pet_label() -> String {
     crate::lang::text("UI.PetTheAnimal")
 }
 
-/// The live row plus the town-pet `PetAnimal` button (`NPCInteractions.cs:521`,
-/// registered between `AnglerQuest` `:520` and `OldManCurse` `:522`). The live
-/// draw (`draw_interactions`) and click (`app/clicks.rs`) build the row inline
-/// in the same order; this builder is the headless twin.
-#[allow(dead_code)] // headless twin — the live paths build the row inline
-pub(crate) fn interactions_with_pet(sign_open: bool, edit_sign: bool, pet: bool) -> Vec<String> {
-    let mut rows = interactions(sign_open, edit_sign);
-    if pet {
-        rows.push(pet_label());
+/// The per-frame inputs `PrepareInteractions`' Condition filter reads
+/// (`NPCChatPanel.cs:164-175`, `NPCInteractions.cs:15-482`): the talk NPC
+/// (`TalkNPCType`), the sign latch, the Dryad's Stardew gate, the town-pet /
+/// happiness / homeless gates and the few world flags some buttons read.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct InteractionCtx {
+    pub sign_open: bool,
+    pub edit_sign: bool,
+    pub talk_kind: Option<crate::npc::NpcKind>,
+    pub talk_type: i32,
+    pub stardew: bool,
+    pub pet: bool,
+    pub happiness: bool,
+    pub can_show_homeless: bool,
+    pub angler_quest_finished: bool,
+    pub hard_mode: bool,
+    pub is_day: bool,
+    pub transformed_zoologist: bool,
+}
+
+/// One `NPCInteraction` entry, in `NPCInteractions.Initialize` registration
+/// order (`NPCInteractions.cs:487-532`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NpcChatInteraction {
+    OpenShop(u32),
+    TaxCollectorCollectTaxes,
+    NurseHeal,
+    CloseChat,
+    OpenSign,
+    StardewValleyBit,
+    DryadPurification,
+    AnglerQuest,
+    PetAnimal,
+    OldManCurse,
+    GuideTip,
+    PartyGirlMusicSwap,
+    GuideReverseCrafting,
+    TinkererReforge,
+    StylistHairWindow,
+    DyeTraderRarePlant,
+    TavernkeepAdvice,
+    ReportHappiness,
+    RequestHome,
+}
+
+/// The `OpenShop` registrations (`NPCInteractions.cs:489-513`):
+/// `(TalkNPCType, shopIndex, customTextKey)`.
+const SHOP_INTERACTIONS: &[(i32, u32, Option<&str>)] = &[
+    (17, 1, None),
+    (19, 2, None),
+    (20, 3, None),
+    (38, 4, None),
+    (54, 5, None),
+    (107, 6, None),
+    (108, 7, None),
+    (124, 8, None),
+    (142, 9, None),
+    (160, 10, None),
+    (178, 11, None),
+    (207, 12, None),
+    (208, 13, None),
+    (209, 14, None),
+    (227, 15, None),
+    (228, 16, None),
+    (229, 17, None),
+    (353, 18, None),
+    (368, 19, None),
+    (453, 20, None),
+    (550, 21, None),
+    (588, 22, None),
+    (633, 23, None),
+    (663, 24, None),
+    (227, 25, Some("GameUI.PainterDecor")),
+];
+
+/// `PrepareInteractions` (`NPCChatPanel.cs:164-175`): walk
+/// `NPCInteractions.All` in registration order and keep every entry whose
+/// `Condition()` holds.
+pub(crate) fn live_interactions(ctx: &InteractionCtx) -> Vec<NpcChatInteraction> {
+    let mut out = Vec::new();
+    for &(ty, shop, _) in SHOP_INTERACTIONS {
+        if ctx.talk_type == ty {
+            out.push(NpcChatInteraction::OpenShop(shop));
+        }
     }
-    rows
+    // `NPCInteractions.cs:514-531` — the named actions in registration order.
+    if ctx.talk_type == 441 {
+        out.push(NpcChatInteraction::TaxCollectorCollectTaxes);
+    }
+    if ctx.talk_type == 18 {
+        out.push(NpcChatInteraction::NurseHeal);
+    }
+    out.push(NpcChatInteraction::CloseChat); // `Condition() => true` (`:275`)
+    if ctx.sign_open {
+        out.push(NpcChatInteraction::OpenSign);
+    }
+    if ctx.talk_type == 20 && ctx.stardew {
+        out.push(NpcChatInteraction::StardewValleyBit);
+    }
+    if ctx.talk_type == 20 && !ctx.stardew {
+        out.push(NpcChatInteraction::DryadPurification);
+    }
+    if ctx.talk_type == 369 {
+        out.push(NpcChatInteraction::AnglerQuest);
+    }
+    if ctx.pet {
+        out.push(NpcChatInteraction::PetAnimal);
+    }
+    if ctx.talk_type == 37 && !ctx.is_day {
+        out.push(NpcChatInteraction::OldManCurse);
+    }
+    if ctx.talk_type == 22 {
+        out.push(NpcChatInteraction::GuideTip);
+    }
+    if ctx.talk_type == 208 {
+        out.push(NpcChatInteraction::PartyGirlMusicSwap);
+    }
+    if ctx.talk_type == 22 {
+        out.push(NpcChatInteraction::GuideReverseCrafting);
+    }
+    if ctx.talk_type == 107 {
+        out.push(NpcChatInteraction::TinkererReforge);
+    }
+    if ctx.talk_type == 353 {
+        out.push(NpcChatInteraction::StylistHairWindow);
+    }
+    if ctx.talk_type == 207 && ctx.hard_mode {
+        out.push(NpcChatInteraction::DyeTraderRarePlant);
+    }
+    if ctx.talk_type == 550 {
+        out.push(NpcChatInteraction::TavernkeepAdvice);
+    }
+    if ctx.happiness {
+        out.push(NpcChatInteraction::ReportHappiness);
+    }
+    if ctx.can_show_homeless {
+        out.push(NpcChatInteraction::RequestHome);
+    }
+    out
+}
+
+/// `NPCInteraction.GetText()` for one live entry (`NPCInteractions.cs`).
+pub(crate) fn interaction_label(kind: NpcChatInteraction, edit_sign: bool) -> String {
+    match kind {
+        NpcChatInteraction::OpenShop(25) => crate::lang::text("GameUI.PainterDecor"),
+        NpcChatInteraction::OpenShop(_) => crate::lang::inter(28),
+        NpcChatInteraction::TaxCollectorCollectTaxes => crate::lang::inter(89),
+        NpcChatInteraction::NurseHeal => crate::lang::inter(54),
+        NpcChatInteraction::CloseChat => crate::lang::inter(52),
+        NpcChatInteraction::OpenSign => crate::lang::inter(if edit_sign { 47 } else { 48 }),
+        NpcChatInteraction::StardewValleyBit => crate::dryad_stardew::give_cola_button_text(),
+        NpcChatInteraction::DryadPurification => crate::lang::inter(49),
+        NpcChatInteraction::AnglerQuest => crate::lang::inter(64),
+        NpcChatInteraction::PetAnimal => pet_label(),
+        NpcChatInteraction::OldManCurse => crate::lang::inter(50),
+        NpcChatInteraction::GuideTip => crate::lang::inter(51),
+        NpcChatInteraction::PartyGirlMusicSwap => crate::lang::text("GameUI.Music"),
+        NpcChatInteraction::GuideReverseCrafting => crate::lang::inter(25),
+        NpcChatInteraction::TinkererReforge => crate::lang::inter(19),
+        NpcChatInteraction::StylistHairWindow => crate::lang::text("GameUI.HairStyle"),
+        NpcChatInteraction::DyeTraderRarePlant => crate::lang::inter(107),
+        NpcChatInteraction::TavernkeepAdvice => crate::lang::text("UI.BartenderHelp"),
+        NpcChatInteraction::ReportHappiness => happiness_label(),
+        NpcChatInteraction::RequestHome => crate::lang::text("UI.NPCHousing"),
+    }
+}
+
+/// `NPCInteraction.ShowExclamation` (`NPCInteraction.cs:7`): only
+/// `StardewValleyBit` (`:81`), `AnglerQuest` (`:135`, while the day's quest
+/// is open) and `RequestHome` (`:316`) raise the bubble.
+pub(crate) fn interaction_show_exclamation(kind: NpcChatInteraction, ctx: &InteractionCtx) -> bool {
+    match kind {
+        NpcChatInteraction::StardewValleyBit | NpcChatInteraction::RequestHome => true,
+        NpcChatInteraction::AnglerQuest => !ctx.angler_quest_finished,
+        _ => false,
+    }
+}
+
+/// The live interaction row with each entry's `ShowExclamation` flag.
+fn interaction_row(ctx: &InteractionCtx) -> Vec<(String, bool)> {
+    live_interactions(ctx)
+        .into_iter()
+        .map(|k| (interaction_label(k, ctx.edit_sign), interaction_show_exclamation(k, ctx)))
+        .collect()
+}
+
+/// `RequestHome.Interact`'s text half (`NPCInteractions.cs:328-369`):
+/// `TownNPCMood_{Name}[Transformed].NoHome` (or the pet/slime chatter
+/// category), a blank line, then `HousingText.HousingRequirements`
+/// (`_Truffle` with `{NPCName}` for the Truffle).
+pub(crate) fn request_home_text(ctx: &InteractionCtx) -> String {
+    let Some(kind) = ctx.talk_kind else {
+        return String::new();
+    };
+    let net_id = kind.net_id();
+    let mut category = crate::lang_tables::NPC_ID
+        .iter()
+        .find(|(id, _)| *id == kind.cs_id() as i32)
+        .map(|(_, n)| format!("TownNPCMood_{n}"))
+        .unwrap_or_default();
+    if kind == crate::npc::NpcKind::Zoologist && ctx.transformed_zoologist {
+        category.push_str("Transformed");
+    }
+    if net_id == 638 {
+        category = "DogChatter".to_string();
+    } else if net_id == 637 {
+        category = "CatChatter".to_string();
+    } else if net_id == 656 {
+        category = "BunnyChatter".to_string();
+    } else if crate::npc_ai_town::is_town_slime(net_id) {
+        category = format!("Slime{}Chatter", crate::npc_chat::slime_chat_colour(kind.cs_id()));
+    }
+    let mut text = crate::lang::text(&format!("{category}.NoHome"));
+    text.push_str("\n\n");
+    if net_id == 160 {
+        let subs = [(
+            "NPCName",
+            tr_core::localization::Substitution::Text(crate::lang::npc_name(net_id)),
+        )];
+        text.push_str(&crate::lang::text_format_with(
+            "HousingText.HousingRequirements_Truffle",
+            &subs,
+        ));
+    } else {
+        text.push_str(&crate::lang::text("HousingText.HousingRequirements"));
+    }
+    text
 }
 
 /// The panel's box (`NPCChatPanel.cs:65-68` via the selection half's
@@ -213,109 +419,6 @@ fn interaction_rects_for_panel(
     out
 }
 
-/// The panel box in the JFL/g58 happiness lane.
-pub(crate) fn happiness_panel_rect(
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    happiness: bool,
-) -> [f32; 4] {
-    let base = chat_box_rect(screen.x as i32, screen.y as i32);
-    let lines = panel_lines(lookups, chat_text).len();
-    let h = chat_box_height(lines, happiness_interaction_lines(happiness));
-    [base.x as f32, base.y as f32, base.w as f32, h as f32]
-}
-
-/// One interaction button's hit rect (`NPCChatPanel.cs:93-117`): the row
-/// origin is `panelArea.BottomLeft() + (30, -22·lines + max(0, 2·(lines−1))
-/// − 4)`, each rect 22 tall and as wide as its label measured at scale 0.9
-/// (shrunk to fit 260 px, `:113-117`); the next button starts at
-/// `x + width + 30` (`:135`), wrapping every 4 (`:103-107`).
-fn button_rect(
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    happiness: bool,
-    index: usize,
-) -> [f32; 4] {
-    let panel = happiness_panel_rect(lookups, screen, chat_text, happiness);
-    let il = happiness_interaction_lines(happiness) as f32;
-    let row_x = panel[0] + 30.0;
-    let row_y = panel[1] + panel[3] - 22.0 * il + (2.0 * (il - 1.0)).max(0.0) - 4.0;
-    let labels = [crate::lang::inter(52), happiness_label()];
-    let count = 1 + usize::from(happiness);
-    let mut x = row_x;
-    let mut y = row_y;
-    let mut rect = [x, y, 100.0, 22.0];
-    for (i, label) in labels.iter().enumerate().take(count) {
-        if i % 4 == 0 {
-            x = row_x;
-            y = (i / 4) as f32 * 22.0 + row_y;
-        }
-        let w0 =
-            text::ui_font_width(lookups, label, 0.9).unwrap_or(label.chars().count() as f32 * 8.0 * 0.9);
-        let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
-        // `:117` — `rectangle.Width = (int)(stringSize.X * num4)`.
-        rect = [x, y, (w0 * shrink).trunc(), 22.0];
-        if i == index {
-            return rect;
-        }
-        x += rect[2] + 30.0; // `:135`
-    }
-    rect
-}
-
-/// The Close button's hit rect — interaction index 0.
-/// Happiness-style Close button rect (JFL/g58).
-pub(crate) fn happiness_close_button_rect(
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    happiness: bool,
-) -> [f32; 4] {
-    button_rect(lookups, screen, chat_text, happiness, 0)
-}
-
-pub(crate) fn happiness_button_rect(
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    happiness: bool,
-) -> Option<[f32; 4]> {
-    happiness.then(|| button_rect(lookups, screen, chat_text, happiness, 1))
-}
-
-/// W4-f30 — the interaction row's button rects (`NPCChatPanel.DrawButtons`,
-/// `NPCChatPanel.cs:93-135`): the row origin is the Close rect's origin; the
-/// buttons lay left-to-right, each `width + 30` apart (`:135`). CloseChat is
-/// registered first (`NPCInteractions.cs:516`) and StardewValleyBit second
-/// (`:518`), so Close is index 0; when the Dryad's Stardew bit shows
-/// (`stardew` true), the "Purify" button is index 1, shifted right by
-/// Close's width + 30 (`:135` — `rectangle.X += rectangle.Width + 30`).
-/// Returns `(stardew_rect, close_rect)` — the stardew rect is zero-width
-/// when absent.
-#[allow(dead_code)] // the f30 Purify+Close pair; `interaction_rects` lays the live row
-pub(crate) fn button_rects(
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    stardew: bool,
-) -> ([f32; 4], [f32; 4]) {
-    let close = close_button_rect(lookups, screen, chat_text);
-    if !stardew {
-        return ([0.0, 0.0, 0.0, 0.0], close);
-    }
-    let label = crate::dryad_stardew::give_cola_button_text();
-    let w0 = text::ui_font_width(lookups, &label, 0.9)
-        .unwrap_or(label.chars().count() as f32 * 8.0 * 0.9);
-    let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
-    let sw = (w0 * shrink).trunc();
-    // Close stays at the row origin (index 0); Purify follows at Close's
-    // right edge + 30 (`:135`).
-    let purify = [close[0] + close[2] + 30.0, close[1], sw, 22.0];
-    (purify, close)
-}
-
 /// One crop of a sheet pushed at 1:1 — the panel's `ChatBack` splices draw
 /// SOURCE rects (`NPCChatPanel.cs:71-72`), not stretched wholes.
 fn push_crop(
@@ -354,22 +457,16 @@ pub(crate) fn draw_panel(
     lookups: &Lookups,
     screen: Vec2,
     chat_text: &str,
-    happiness: bool,
     pulse: UiPulse,
     mouse: Vec2,
-    sign_open: bool,
-    edit_sign: bool,
     blinker: &mut super::chest::TextBlinker,
-    stardew: bool,
-    pet: bool,
+    ctx: &InteractionCtx,
+    ime_composition: &str,
 ) -> bool {
     let lines = panel_lines(lookups, chat_text);
-    // `PrepareInteractions`' live count (`NPCChatPanel.cs:164-175`): Close +
-    // the sign's Edit/Save + Purify + Pet + Happiness, in registration order.
-    let live = interactions(sign_open, edit_sign).len()
-        + usize::from(stardew)
-        + usize::from(pet)
-        + usize::from(happiness);
+    // `PrepareInteractions`' live count (`NPCChatPanel.cs:164-175`): every
+    // conditioned `NPCInteractions.All` entry ([`live_interactions`]).
+    let live = live_interactions(ctx).len();
     let panel = panel_rect_for_lines(screen, lines.len(), live);
     let (x, y, _w, h) = (panel[0], panel[1], panel[2], panel[3]);
     // `:71-72` — the top splice (source `(0, 0, ChatBack.Width(), h−30)`)
@@ -402,23 +499,61 @@ pub(crate) fn draw_panel(
     let num = (m * 2 + 255) / 3; // `:63`
     let text_tint = [num as f32 / 255.0; 4];
     const SHADOW_RING: [[f32; 2]; 4] = [[2.0, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]];
-    let talking = !sign_open;
+    let talking = !ctx.sign_open;
+    let alpha = num as f32 / 255.0;
     for (i, line) in lines.iter().enumerate() {
         let lx = x + 20.0;
         let ly = y + 20.0 + i as f32 * 30.0;
         // `:228` fades the shadow with the text alpha; `:234` keeps it opaque.
         if talking {
-            text::draw_border_string_faded(
-                r,
-                lookups,
-                text::BorderFont::Ui,
-                lx,
-                ly,
-                1.0,
-                &SHADOW_RING,
-                text_tint,
-                line,
-            );
+            // `ChatManager.DrawColorCodedStringWithShadow` (`:335-355`,
+            // `:241-246`): parse the line into `TextSnippet`s (colour `[c/..]`,
+            // `[a:..]`, item `[i:..]`, glyph `[g:..]`), draw the four shadow
+            // passes in `baseColor.MultiplyRGBA(Color.Black)` = `(0,0,0,A)`
+            // spread 2, then each snippet in its own colour.
+            let spans = crate::chat::parse_message(line, [num as u8; 3]);
+            for [dx, dy] in SHADOW_RING {
+                let mut sx = lx;
+                for span in &spans {
+                    match span.kind {
+                        crate::chat::ChatSnippetKind::Glyph(_) => sx += 26.0,
+                        crate::chat::ChatSnippetKind::Item => sx += 24.0,
+                        _ => {
+                            sx += text::hud_text_run(
+                                r,
+                                lookups,
+                                sx + dx,
+                                ly + dy,
+                                1.0,
+                                [0.0, 0.0, 0.0, alpha],
+                                &span.text,
+                            );
+                        }
+                    }
+                }
+            }
+            let mut sx = lx;
+            for span in &spans {
+                match span.kind {
+                    crate::chat::ChatSnippetKind::Glyph(_) => {
+                        sx += 26.0;
+                        continue;
+                    }
+                    crate::chat::ChatSnippetKind::Item => {
+                        super::draw_chat_item_icon(r, lookups, span, sx, ly, 1.0);
+                        sx += 24.0;
+                        continue;
+                    }
+                    _ => {}
+                }
+                let c = [
+                    span.color[0] as f32 / 255.0,
+                    span.color[1] as f32 / 255.0,
+                    span.color[2] as f32 / 255.0,
+                    alpha,
+                ];
+                sx += text::hud_text_run(r, lookups, sx, ly, 1.0, c, &span.text);
+            }
         } else {
             text::draw_border_string(
                 r,
@@ -433,18 +568,52 @@ pub(crate) fn draw_panel(
             );
         }
     }
-    // The sign-edit caret (`DrawText` `:236-262`, W4-f22): only while
-    // `Main.editSign` and the last line exists; the x rides the last
-    // line's measured width, the blinker is `++count >= 20` toggle
-    // (`:254-258` — the same 20-frame half-period as the chest editor's),
-    // the "|" draws at state 1 (`:259-261`). The IME composition half
-    // (`:242-253`) has no port route.
-    if edit_sign && !lines.is_empty() {
+    // The sign-edit caret (`DrawText` `:236-264`, W4-f22 + the IME half):
+    // only while `Main.editSign` and the last line exists; the x rides the
+    // last line's measured width, the composition string (`:244-255`) draws
+    // in `imeCompositionStringColor` at the measured caret x (wrapping to
+    // `amountOfLines * 30` past 460 px) and advances the caret x by its
+    // width, the blinker is `++count >= 20` toggle (`:256-260` — the same
+    // 20-frame half-period as the chest editor's), the "|" draws at state 1
+    // (`:261-264`). The platform `IImeService.CompositionString` feed and
+    // `Main.SetIMEPanelAnchor` window anchor still have no port route (the
+    // chat input passes `""` for the same reason, C2546), so the caller
+    // supplies `ime_composition` (empty today).
+    if ctx.edit_sign && !lines.is_empty() {
         let last = &lines[lines.len() - 1];
         let last_w = text::ui_font_width(lookups, last, 1.0)
             .unwrap_or(last.chars().count() as f32 * 8.0);
-        let cx = x + 20.0 + last_w;
-        let cy = y + 20.0 + (lines.len() - 1) as f32 * 30.0;
+        let mut cx = x + 20.0 + last_w;
+        let mut cy = y + 20.0 + (lines.len() - 1) as f32 * 30.0;
+        if !ime_composition.is_empty() {
+            let cw = text::ui_font_width(lookups, ime_composition, 1.0)
+                .unwrap_or(ime_composition.chars().count() as f32 * 8.0);
+            // `:248` — `if (x + vector2.X - vector.X > 460f) vector2 =
+            // vector + new Vector2(0f, amountOfLines * 30)`.
+            if last_w + cw > 460.0 {
+                cx = x + 20.0;
+                cy = y + 20.0 + lines.len() as f32 * 30.0;
+            }
+            let ime_rgb = super::IME_COMPOSITION_STRING_COLOR;
+            let ime_color = [
+                ime_rgb[0] as f32 / 255.0,
+                ime_rgb[1] as f32 / 255.0,
+                ime_rgb[2] as f32 / 255.0,
+                alpha,
+            ];
+            text::draw_border_string_faded(
+                r,
+                lookups,
+                text::BorderFont::Ui,
+                cx,
+                cy,
+                1.0,
+                &SHADOW_RING,
+                ime_color,
+                ime_composition,
+            );
+            cx += cw;
+        }
         blinker.advance();
         if blinker.on {
             // `:263` draws the caret with `DrawColorCodedStringWithShadow`
@@ -462,18 +631,7 @@ pub(crate) fn draw_panel(
             );
         }
     }
-    draw_interactions(
-        r,
-        lookups,
-        panel,
-        pulse,
-        mouse,
-        sign_open,
-        edit_sign,
-        stardew,
-        pet,
-        happiness,
-    );
+    draw_interactions(r, lookups, panel, pulse, mouse, ctx);
     super::in_rect(mouse, panel)
 }
 
@@ -490,54 +648,20 @@ fn draw_interactions(
     panel: [f32; 4],
     pulse: UiPulse,
     mouse: Vec2,
-    sign_open: bool,
-    edit_sign: bool,
-    stardew: bool,
-    pet: bool,
-    happiness: bool,
+    ctx: &InteractionCtx,
 ) {
     // W4-f30 + W4-f22 union: ONE interaction row. `NPCChatPanel.
     // PrepareInteractions` (`:164-175`) preserves `NPCInteractions.All`'s
-    // registration order: CloseChat (`NPCInteractions.cs:515`), OpenSign
-    // (`:516`), StardewValleyBit (`:517`), ... PetAnimal (`:521`), ...
-    // ReportHappiness (`:529`). `DrawButtons` (`:98-156`) walks that list
-    // left-to-right, so this row is Close, then the sign's Edit/Save, then
-    // Purify, then Pet, then Happiness.
-    let row = interaction_row(sign_open, edit_sign, stardew, pet, happiness);
+    // registration order (shops, TaxCollector, Nurse, Close, OpenSign,
+    // Stardew/Purify, Angler, Pet, OldMan, Guide, PartyGirl, ...,
+    // ReportHappiness, RequestHome). `DrawButtons` (`:98-156`) walks that
+    // list left-to-right; [`interaction_row`] is the same walk.
+    let row = interaction_row(ctx);
     let labels: Vec<String> = row.iter().map(|(label, _)| label.clone()).collect();
     let rects = interaction_rects_for_panel(lookups, panel, &labels);
     for ((label, show_exclamation), rect) in row.iter().zip(rects.iter()) {
         draw_interaction(r, lookups, *rect, label, pulse, mouse, *show_exclamation);
     }
-}
-
-/// The live interaction row with each entry's `ShowExclamation` flag
-/// (`NPCInteraction.cs:7`, default `false`): CloseChat/OpenSign
-/// (`NPCInteractions.cs:515-516`), PetAnimal (`:521`) and RequestHappiness
-/// (`:529`) leave it `false`; `StardewValleyBit` (`:81`) is `true`. (The other
-/// `true` buttons — `AnglerQuest` `:135`, `RequestHome` `:316` — are not
-/// ported.)
-fn interaction_row(
-    sign_open: bool,
-    edit_sign: bool,
-    stardew: bool,
-    pet: bool,
-    happiness: bool,
-) -> Vec<(String, bool)> {
-    let mut row: Vec<(String, bool)> = interactions(sign_open, edit_sign)
-        .into_iter()
-        .map(|label| (label, false))
-        .collect();
-    if stardew {
-        row.push((crate::dryad_stardew::give_cola_button_text(), true));
-    }
-    if pet {
-        row.push((pet_label(), false));
-    }
-    if happiness {
-        row.push((happiness_label(), false));
-    }
-    row
 }
 
 /// `DrawButtons`' exclamation-icon position (`NPCChatPanel.cs:136-139`):
@@ -560,6 +684,7 @@ fn draw_notification_icon(
     lookups: &Lookups,
     pos: [f32; 2],
     global_time: f32,
+    rotation_multiplier: f32,
 ) {
     let Some(sheet) = lookups.ui_quickicon1 else {
         return;
@@ -571,7 +696,8 @@ fn draw_notification_icon(
     let amount = (std::f32::consts::TAU * (global_time % 1.0)).sin() * 0.5 + 0.5;
     let rot = (global_time % 2.0 / 2.0 * std::f32::consts::TAU).sin()
         * std::f32::consts::TAU
-        * 0.035;
+        * 0.035
+        * rotation_multiplier;
     // `Color.Lerp(color, value2, amount)` with `value2.A /= 2`: rgb stays 1,
     // alpha lerps 1 → 0.5 (the byte `/2` is 127/255).
     let a = 1.0 + (127.0 / 255.0 - 1.0) * amount;
@@ -588,86 +714,6 @@ fn draw_notification_icon(
 /// (`:121`), the origin `(0, stringSize.Y·0.5)` at the rect's
 /// left/centre-Y (`:120-122`) with the hover x-shift
 /// `−(1.2−0.9)·width·0.5` (`:125`).
-/// The Happiness button's draw (JFL/g58).
-#[allow(dead_code)] // kept for the merge lane — `draw_interaction` covers the live row
-fn happiness_interaction_button(
-    r: &mut SpriteRenderer,
-    lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
-    happiness: bool,
-    index: usize,
-    pulse: UiPulse,
-    mouse: Vec2,
-) {
-    let rect = button_rect(lookups, screen, chat_text, happiness, index);
-    let label = if index == 0 {
-        crate::lang::inter(52)
-    } else {
-        happiness_label()
-    };
-    // The shared border/measure helpers take `&str`; keep the owned label
-    // alive for the whole draw.
-    let label = label.as_str();
-    let hovered = super::in_rect(mouse, rect);
-    let b = (pulse.text * 255.0) as i32;
-    let chat_color = [
-        b as f32 / 255.0,
-        (b as f64 / 1.1) as i32 as f32 / 255.0, // `:102` тАФ `(int)(b/1.1)`
-        (b / 2) as f32 / 255.0,
-        b as f32 / 255.0,
-    ];
-    // `Color.Brown` = (165, 42, 42) тАФ the hovered shadow (`:121`).
-    let shadow = if hovered {
-        [165.0 / 255.0, 42.0 / 255.0, 42.0 / 255.0, 1.0]
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    };
-    let scale = if hovered { 1.2 } else { 0.9 };
-    let w0 = text::ui_font_width(lookups, label, 0.9).unwrap_or(label.chars().count() as f32 * 8.0 * 0.9);
-    let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
-    let mut px = rect[0];
-    if hovered {
-        // `:125` тАФ `(int)((1.2 тИТ 0.9) ┬╖ rectangle.Width ┬╖ 0.5)`.
-        px -= ((1.2 - 0.9) * rect[2] * 0.5).floor();
-    }
-    // `origin = (0, stringSize.Y ┬╖ 0.5)` (`:120`) where stringSize is
-    // measured at 0.9 (`:112`); XNA applies origin ├Ч draw scale, so the
-    // top-left y is centre-Y тИТ h(0.9)┬╖0.5┬╖(scale┬╖shrink).
-    let lh = text::ui_font_height(lookups, 0.9).unwrap_or(8.0 * 0.9);
-    let py = rect[1] + rect[3] * 0.5 - lh * 0.5 * scale * shrink;
-    // `ChatManager.DrawColorCodedStringShadow` (`:132`): four passes at
-    // `ShadowDirections ┬╖ spread` тАФ ┬▒X/┬▒Y ├Ч 2 (`ChatManager.cs:200-205`,
-    // `:376-382`) тАФ in Brown hovered / Black idle (`:121`), then the
-    // colour pass (`DrawColorCodedString`, `:133`).
-    for [dx, dy] in [[2.0, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]] {
-        text::draw_border_string(
-            r,
-            lookups,
-            text::BorderFont::Ui,
-            px + dx,
-            py + dy,
-            scale * shrink,
-            &[],
-            shadow,
-            label,
-        );
-    }
-    text::draw_border_string(
-        r,
-        lookups,
-        text::BorderFont::Ui,
-        px,
-        py,
-        scale * shrink,
-        &[],
-        chat_color,
-        label,
-    );
-}
-
-/// One interaction button's draw — the `DrawButtons` loop body
-/// (`NPCChatPanel.cs:108-135`).
 /// One interaction button's draw — the `DrawButtons` loop body (f22).
 /// `show_exclamation` is `NPCInteraction.ShowExclamation`
 /// (`NPCInteraction.cs:7`): the Stardew bit's tinted bubble draws at
@@ -742,7 +788,9 @@ fn draw_interaction(
         // Utils.DrawNotificationIcon(spriteBatch, vector3 + new
         // Vector2(stringSize.X * num4, 0f) + new Vector2(8f, 0f), 0f);`
         let pos = exclamation_icon_pos(rect, px, w0, shrink, hovered);
-        draw_notification_icon(r, lookups, pos, pulse.global_time);
+        // `NPCChatPanel.cs:138` passes rotationMultiplier `0f`, so the bubble
+        // stays upright and only its alpha pulses (`Utils.cs:450`).
+        draw_notification_icon(r, lookups, pos, pulse.global_time, 0.0);
     }
 }
 

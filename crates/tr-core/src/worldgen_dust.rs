@@ -224,19 +224,19 @@ fn paint_color(color: u8) -> Color {
 }
 
 
-/// Site 44074 — `WorldGen.paintEffect(x, y, color, oldColor)`
-/// (`WorldGen.cs:44064-44085`): `color == 0` falls back to `oldColor`,
+/// Site 44512 — `WorldGen.paintEffect(x, y, color, oldColor)`
+/// (`WorldGen.cs:44502-44523`): `color == 0` falls back to `oldColor`,
 /// then TEN type-143 dusts at `(x*16, y*16)`, box 16×16, speeds 0,
 /// alpha 50, the paint colour; after EACH spawn `genRand.Next(2) == 0`
-/// sets noGravity + scale ×1.2, else scale ×0.5. The gate rides `gen`
-/// (the C#'s genRand), the spawn internals ride `rng` (Main.rand).
+/// sets noGravity + scale ×1.2, else scale ×0.5. C# `genRand` aliases
+/// `Main.rand` (`WorldGen.cs:4349`), so the gate draws from the same
+/// `rng` stream right after each `NewDust`'s internals.
 pub fn paint_effect_dust(
     x: i32,
     y: i32,
     color: u8,
     old_color: u8,
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
@@ -258,11 +258,11 @@ pub fn paint_effect_dust(
             new_color,
             1.0,
         );
-        // The genRand gate is a post-spawn write: the draw always runs,
-        // only the write skips a refused spawn (`slot_mut` has no
-        // sentinel on a `DustPool::with_slots(n)` scratch pool).
-        let no_gravity = gen_rng.next_max(2) == 0;
-        if idx != DUST_SENTINEL {
+        // The genRand gate (`WorldGen.cs:4349`: genRand => Main.rand) is a
+        // post-spawn write drawing from the same `rng`: the draw always
+        // runs, only the write skips a scratch pool without slot 6000.
+        let no_gravity = rng.next_max(2) == 0;
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
             let d = dust.slot_mut(idx);
             if no_gravity {
                 d.no_gravity = true;
@@ -274,7 +274,7 @@ pub fn paint_effect_dust(
     }
 }
 
-/// `WorldGen.coatingColor(coating)` (`WorldGen.cs:44036-44044`): the
+/// `WorldGen.coatingColor(coating)` (`WorldGen.cs:44474-44482`): the
 /// two coating colours, everything else transparent.
 pub fn coating_color(coating: u8) -> Color {
     match coating {
@@ -284,20 +284,20 @@ pub fn coating_color(coating: u8) -> Color {
     }
 }
 
-/// Site 44097 — `WorldGen.paintCoatEffect(x, y, paintCoatId, oldColors)`
-/// (`WorldGen.cs:44087-44108`): TEN type-143 dusts, alpha 50; the base
+/// Site 44535 — `WorldGen.paintCoatEffect(x, y, paintCoatId, oldColors)`
+/// (`WorldGen.cs:44525-44546`): TEN type-143 dusts, alpha 50; the base
 /// colour is `coatingColor(paintCoatId)`, but when `paintCoatId == 0`
 /// and the old-coat list is non-empty each dust picks
 /// `oldColors[Main.rand.Next(oldColors.Count)]` (the pick draw runs
 /// BEFORE the spawn internals, per iteration). The post-spawn
-/// `genRand.Next(2)` gate is `paintEffect`'s, verbatim.
+/// `genRand.Next(2)` gate is `paintEffect`'s, verbatim, on the same
+/// `rng` stream (`genRand => Main.rand`, `:4349`).
 pub fn paint_coat_effect_dust(
     x: i32,
     y: i32,
     paint_coat_id: u8,
     old_colors: &[Color],
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
@@ -322,11 +322,11 @@ pub fn paint_coat_effect_dust(
             new_color,
             1.0,
         );
-        // The genRand gate is a post-spawn write: the draw always runs,
-        // only the write skips a refused spawn (`slot_mut` has no
-        // sentinel on a `DustPool::with_slots(n)` scratch pool).
-        let no_gravity = gen_rng.next_max(2) == 0;
-        if idx != DUST_SENTINEL {
+        // The genRand gate (`WorldGen.cs:4349`: genRand => Main.rand) is a
+        // post-spawn write drawing from the same `rng`: the draw always
+        // runs, only the write skips a scratch pool without slot 6000.
+        let no_gravity = rng.next_max(2) == 0;
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
             let d = dust.slot_mut(idx);
             if no_gravity {
                 d.no_gravity = true;
@@ -338,8 +338,8 @@ pub fn paint_coat_effect_dust(
     }
 }
 
-/// The shared five-type-50 burst — `KillActuator` (`:58032-58035`) and
-/// `KillWire`/`2`/`3`/`4` (`:58132-58135` and peers) carry the identical
+/// The shared five-type-50 burst — `KillActuator` (`:58621-58624`) and
+/// `KillWire`/`2`/`3`/`4` (`:58721-58724` and peers) carry the identical
 /// loop: FIVE type-50 dusts at `(i*16, j*16)`, box 16×16, defaults, no
 /// explicit draws (only the pool internals roll).
 fn five_type50(
@@ -368,8 +368,8 @@ fn five_type50(
     }
 }
 
-/// Site 58034 — `WorldGen.KillActuator`'s dust (`WorldGen.cs:58032-
-/// 58035`): the actuator bit comes off (the edit lane's
+/// Site 58623 — `WorldGen.KillActuator`'s dust (`WorldGen.cs:58621-
+/// 58624`): the actuator bit comes off (the edit lane's
 /// `edit::kill_actuator`), the sound (0) and the item drop (849) are the
 /// caller's, then the five type-50 puffs.
 pub fn kill_actuator_dust(
@@ -383,9 +383,9 @@ pub fn kill_actuator_dust(
     five_type50(i, j, rng, dust, ctx, world);
 }
 
-/// Sites 58134/58164/58194/58224 — `WorldGen.KillWire` / `KillWire2` /
-/// `KillWire3` / `KillWire4`'s dust (`WorldGen.cs:58132-58135`,
-/// `:58162-58165`, `:58192-58195`, `:58222-58225`): the four wire
+/// Sites 58723/58753/58783/58813 — `WorldGen.KillWire` / `KillWire2` /
+/// `KillWire3` / `KillWire4`'s dust (`WorldGen.cs:58721-58724`,
+/// `:58751-58754`, `:58781-58784`, `:58811-58814`): the four wire
 /// colours' removals carry the SAME five type-50 puffs (the port's
 /// `edit::kill_wire` is one colour-parameterised function, so this is
 /// one too). Sound (0) + item drop (530) stay the caller's.
@@ -400,8 +400,8 @@ pub fn kill_wire_dust(
     five_type50(i, j, rng, dust, ctx, world);
 }
 
-/// Site 60287 — `WorldGen.PlaceTile`'s kind-22/140 dust arm
-/// (`WorldGen.cs:60283-60289`): inside the `!mute` block, after the
+/// Site 60884 — `WorldGen.PlaceTile`'s kind-22/140 dust arm
+/// (`WorldGen.cs:60880-60886`): inside the `!mute` block, after the
 /// placement sound switch, kinds 22 (`TileID.Demonite`, the ore) and 140
 /// (`TileID.DemoniteBrick`) spawn THREE type-14 dusts at `(i*16, j*16)`,
 /// box 16×16, defaults. The caller gates on `!mute && (kind == 22 ||
@@ -462,7 +462,7 @@ mod tests {
         }
     }
 
-    /// W4-g14 — site 37624: twelve type-11 dusts (4 × 3 cells), the
+    /// W4-g14 — site 38040: twelve type-11 dusts (4 × 3 cells), the
     /// anchors on the 16px grid, no explicit draws — a mirrored stream
     /// through the same pool calls lands identical records.
     #[test]
@@ -491,21 +491,19 @@ mod tests {
         streams_agree(&mut rng, &mut mirror);
     }
 
-    /// W4-g14 — site 44074: ten type-143 dusts, alpha 50, the paint
-    /// colour; the genRand gate splits noGravity×1.2 vs ×0.5 — the
-    /// mirror replays the SAME two-stream order (internals on rng,
-    /// gate on gen) and every record matches.
+    /// W4-g14 — site 44512: ten type-143 dusts, alpha 50, the paint
+    /// colour; the genRand gate splits noGravity×1.2 vs ×0.5 — genRand
+    /// aliases Main.rand (`WorldGen.cs:4349`), so the mirror replays the
+    /// SAME single stream (internals then gate, interleaved per dust).
     #[test]
-    fn w4_g14_paint_effect_two_stream_order() {
+    fn w4_g14_paint_effect_single_stream_order() {
         let w = world();
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(11);
-        let mut gen_rng = UnifiedRandom::new(23);
         let mut mpool = DustPool::new();
         let mut mrng = UnifiedRandom::new(11);
-        let mut mgen = UnifiedRandom::new(23);
-        paint_effect_dust(3, 4, 0, 9, &mut rng, &mut gen_rng, &mut pool, &c, &w);
+        paint_effect_dust(3, 4, 0, 9, &mut rng, &mut pool, &c, &w);
         let want_color = paint_color(9); // color==0 falls back to oldColor
         for _ in 0..10 {
             let idx = mpool.new_dust(
@@ -513,7 +511,7 @@ mod tests {
                 16, 16, 143, 0.0, 0.0, 50, want_color, 1.0,
             );
             let d = mpool.slot_mut(idx);
-            if mgen.next_max(2) == 0 {
+            if mrng.next_max(2) == 0 {
                 d.no_gravity = true;
                 d.scale *= 1.2;
             } else {
@@ -530,10 +528,9 @@ mod tests {
             assert_eq!(pool.slot(i).position, mpool.slot(i).position);
         }
         streams_agree(&mut rng, &mut mrng);
-        streams_agree(&mut gen_rng, &mut mgen);
     }
 
-    /// W4-g14 — site 44097: the id-0 old-coat pick draws one
+    /// W4-g14 — site 44535: the id-0 old-coat pick draws one
     /// `Next(count)` per dust BEFORE the internals; a non-zero id draws
     /// nothing extra and every dust carries `coatingColor(id)`.
     #[test]
@@ -543,11 +540,9 @@ mod tests {
         let old = [coating_color(1), coating_color(2)];
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(31);
-        let mut gen_rng = UnifiedRandom::new(37);
         let mut mpool = DustPool::new();
         let mut mrng = UnifiedRandom::new(31);
-        let mut mgen = UnifiedRandom::new(37);
-        paint_coat_effect_dust(2, 2, 0, &old, &mut rng, &mut gen_rng, &mut pool, &c, &w);
+        paint_coat_effect_dust(2, 2, 0, &old, &mut rng, &mut pool, &c, &w);
         for _ in 0..10 {
             let pick = old[mrng.next_max(2) as usize];
             let idx = mpool.new_dust(
@@ -555,7 +550,7 @@ mod tests {
                 16, 16, 143, 0.0, 0.0, 50, pick, 1.0,
             );
             let d = mpool.slot_mut(idx);
-            if mgen.next_max(2) == 0 {
+            if mrng.next_max(2) == 0 {
                 d.no_gravity = true;
                 d.scale *= 1.2;
             } else {
@@ -568,30 +563,27 @@ mod tests {
             assert_eq!(pool.slot(i).scale, mpool.slot(i).scale);
         }
         streams_agree(&mut rng, &mut mrng);
-        streams_agree(&mut gen_rng, &mut mgen);
         // The fixed-id path: no pick draws, every dust the id's colour.
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(31);
-        let mut gen2 = UnifiedRandom::new(37);
-        paint_coat_effect_dust(2, 2, 1, &old, &mut rng2, &mut gen2, &mut pool2, &c, &w);
+        paint_coat_effect_dust(2, 2, 1, &old, &mut rng2, &mut pool2, &c, &w);
         for i in 0..10 {
             assert_eq!(pool2.slot(i).color, coating_color(1));
         }
         // "A non-zero id draws nothing extra" (`WorldGen.cs:44530-44534`:
         // the `oldColors[Main.rand.Next(...)]` pick is inside the
         // `paintCoatId == 0` guard). Replay the fixed-id body — spawn
-        // internals on rng, gate on gen, NO pick — on mirror streams and
-        // compare the tails: a stray (or missing) pick would desync.
+        // internals then gate, NO pick, one stream — on a mirror stream
+        // and compare the tails: a stray (or missing) pick would desync.
         let mut mpool2 = DustPool::new();
         let mut mrng2 = UnifiedRandom::new(31);
-        let mut mgen2 = UnifiedRandom::new(37);
         for _ in 0..10 {
             let idx = mpool2.new_dust(
                 &mut mrng2, &c, &w, Vec2::new(32.0, 32.0),
                 16, 16, 143, 0.0, 0.0, 50, coating_color(1), 1.0,
             );
             let d = mpool2.slot_mut(idx);
-            if mgen2.next_max(2) == 0 {
+            if mrng2.next_max(2) == 0 {
                 d.no_gravity = true;
                 d.scale *= 1.2;
             } else {
@@ -604,11 +596,10 @@ mod tests {
             assert_eq!(pool2.slot(i).position, mpool2.slot(i).position);
         }
         streams_agree(&mut rng2, &mut mrng2);
-        streams_agree(&mut gen2, &mut mgen2);
     }
 
     /// W4-d54 (research/66 §3 — neither lane had one) — the color-30
-    /// alpha-150 paint arm (`WorldGen.cs:44026-44032`): `paintColor(30)`
+    /// alpha-150 paint arm (`WorldGen.cs:44464-44470`): `paintColor(30)`
     /// is (200,200,200,150), every other colour keeps White's alpha
     /// 255; the `color == 0` fold takes `oldColor` first, so
     /// `paintEffect(0, old=30)` spawns ten alpha-150-coloured dusts.
@@ -621,15 +612,14 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(11);
-        let mut gen_rng = UnifiedRandom::new(23);
-        paint_effect_dust(3, 4, 0, 30, &mut rng, &mut gen_rng, &mut pool, &c, &w);
+        paint_effect_dust(3, 4, 0, 30, &mut rng, &mut pool, &c, &w);
         assert_eq!(active(&pool).len(), 10);
         for i in 0..10 {
             assert_eq!(pool.slot(i).color, Color::new(200, 200, 200, 150));
         }
     }
 
-    /// W4-g14 — sites 58034/58134/58164/58194/58224: the actuator and
+    /// W4-g14 — sites 58623/58723/58753/58783/58813: the actuator and
     /// the four wire colours all spawn five type-50 puffs with no
     /// explicit draws; same seed ⇒ identical records across the five
     /// entry points.
@@ -655,7 +645,7 @@ mod tests {
         streams_agree(&mut rng, &mut brng);
     }
 
-    /// W4-g14 — site 60287: the PlaceTile 22/140 arm spawns three
+    /// W4-g14 — site 60884: the PlaceTile 22/140 arm spawns three
     /// type-14 dusts, no explicit draws; a mirrored stream lands the
     /// same records.
     #[test]
@@ -682,7 +672,7 @@ mod tests {
         streams_agree(&mut rng, &mut m);
     }
 
-    /// W4-g14 — sites 29649/29657: the full ash-shake draw census on a
+    /// W4-g14 — sites 29951/29959: the full ash-shake draw census on a
     /// short column (height 4, hitTree false). Per row the mirror
     /// replays: gate1 (row >= -2: Next(3)), 5 × (RandomVector2 +
     /// internals + Circular), gate2 (row >= -2.8: Next(3)), 10 ×

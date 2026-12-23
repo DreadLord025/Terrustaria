@@ -1025,15 +1025,16 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     ) {
         let kill_line = lines.next().unwrap_or("");
         let mut parts = kill_line.split_whitespace();
-        let count: usize = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        // c1226: the C# `NPCKillsTracker.Load` reads `count` then `string key`
+        // + `int value` pairs positionally with no per-pair recovery
+        // (`NPCKillsTracker.cs:73-81`); a malformed/truncated pair throws and
+        // the whole player load fails (`Player.cs:55830-55845`,
+        // `StatusID.UnknownError`), so a bad pair rejects the sidecar instead
+        // of skipping itself and keeping the tail.
+        let count: usize = parts.next()?.parse().ok()?;
         for _ in 0..count {
-            let Some(id) = parts.next() else { break };
-            // A malformed pair skips only itself instead of truncating the
-            // tail: the writer escapes nothing, so one bad token must not
-            // discard the later pairs (the earlier ones are kept).
-            let Some(value) = parts.next().and_then(|v| v.parse().ok()) else {
-                continue;
-            };
+            let id = parts.next()?;
+            let value: i32 = parts.next()?.parse().ok()?;
             kills.push((id.to_string(), value));
         }
     }
@@ -1082,8 +1083,8 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     }
     // Version 7/8/9/10 SUPERSET (the module header's contract).
     // v8/v9/v10/v11: the FIRST post-dye line is POSITIONALLY the unlock
-    // line when it has the unlock shape (every token 0/1 — c1228/a13-222;
-    // a line like the `405 405` life pair is not consumed) — token 1 the
+    // line — every token 0/1 (c1228/c12904; a line like the `405 405` life
+    // pair fails the load) — token 1 the
     // aegis flag (`Player.cs:55980`), token 2 the gummy worm (`:55983`),
     // token 3 the ambrosia (`:55984`), token 4 the aegis crystal
     // (`:55979`), token 5 the arcane crystal (`:55981`), token 6 the
@@ -1155,37 +1156,35 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         let mut post: Vec<Vec<&str>> = lines
             .map(|l| l.split_whitespace().collect::<Vec<_>>())
             .collect();
-        // v8/v9/v10/v11: consume the unlock line positionally WHEN IT HAS
-        // THE UNLOCK SHAPE — at least two tokens, every token 0/1, at most
-        // 7 tokens (the six flags + the reserved DD2 token) (c1228/a13-222;
-        // c12877: every v8+ writer emits 2/3/6 tokens, so a lone 1-token
-        // 0/1 line is the bread flag, never the unlock line). The C# reads the six flags positionally
-        // (`Player.cs:55979-55984`) and a missing field throws the whole
-        // load to `UnknownError` (`:55830-55845`); a v8-v11 sidecar without
-        // the unlock line (its first post-dye line is the `statLifeMax`
-        // pair `405 405`) must not swallow that pair as "all flags false"
-        // and hand the mana pair the life slot. Its token 7+ is a reserved
-        // future unlock flag (DD2) — skip it.
+        // v8/v9/v10/v11: the unlock line is REQUIRED positionally — at
+        // least two tokens, every token 0/1, at most 7 tokens (the six
+        // flags + the reserved DD2 token) (c1228/c12904; c12877: every v8+
+        // writer emits 2/3/6 tokens, so a lone 1-token 0/1 line is the
+        // bread flag, never the unlock line). The C# reads the six flags
+        // positionally (`Player.cs:55979-55984`) and a missing field throws
+        // the whole load to `UnknownError` (`:55830-55845`), so a v8-v11
+        // sidecar without the unlock line is rejected by the `?` below
+        // instead of swallowing the `405 405` life pair as "all flags
+        // false". Its token 7+ is a reserved future unlock flag (DD2) — skip it.
         let v7_flags = version == "7";
         if matches!(version, "8" | "9" | "10" | "11" | "12") {
             while post.first().is_some_and(|t| t.is_empty()) {
                 post.remove(0);
             }
-            if let Some(unlock) = post.first().filter(|t| {
+            let unlock = post.first().filter(|t| {
                 (2..=7).contains(&t.len()) && t.iter().all(|tok| *tok == "0" || *tok == "1")
-            }) {
-                used_aegis_fruit = unlock.first().is_some_and(|t| *t == "1");
-                used_gummy_worm = unlock.get(1).is_some_and(|t| *t == "1");
-                used_ambrosia = unlock.get(2).is_some_and(|t| *t == "1");
-                // The v10 crystal trio (g90b/a6): tokens 4/5/6 in the
-                // vanilla `.plr` relative order (`:55504`/`:55506`/
-                // `:55507`). A v9 three-token line back-reads all three
-                // false (research/122 §3.1/§4.4).
-                used_aegis_crystal = unlock.get(3).is_some_and(|t| *t == "1");
-                used_arcane_crystal = unlock.get(4).is_some_and(|t| *t == "1");
-                used_galaxy_pearl = unlock.get(5).is_some_and(|t| *t == "1");
-                post.remove(0);
-            }
+            })?;
+            used_aegis_fruit = unlock.first().is_some_and(|t| *t == "1");
+            used_gummy_worm = unlock.get(1).is_some_and(|t| *t == "1");
+            used_ambrosia = unlock.get(2).is_some_and(|t| *t == "1");
+            // The v10 crystal trio (g90b/a6): tokens 4/5/6 in the
+            // vanilla `.plr` relative order (`:55504`/`:55506`/
+            // `:55507`). A v9 three-token line back-reads all three
+            // false (research/122 §3.1/§4.4).
+            used_aegis_crystal = unlock.get(3).is_some_and(|t| *t == "1");
+            used_arcane_crystal = unlock.get(4).is_some_and(|t| *t == "1");
+            used_galaxy_pearl = unlock.get(5).is_some_and(|t| *t == "1");
+            post.remove(0);
         }
         // The v7 lossless recognitions (research/135 §2 + the f33 fold).
         // No other pushed v7 writer produces either shape: g89 flag-only
@@ -2388,10 +2387,11 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c12877: every v8+ writer emits at least TWO unlock tokens (v8 2, v9
-    /// 3, v10+ 6); a lone 1-token 0/1 post-dye line under version 8 is the
-    /// bread flag (`Player.cs:55969` is a separate positional boolean from
-    /// the fruit `:55980`), never the unlock line.
+    /// c12877/c12904: every v8+ writer emits at least TWO unlock tokens (v8 2,
+    /// v9 3, v10+ 6) and the C# reads the unlock block positionally
+    /// (`Player.cs:55979-55984`); a lone 1-token 0/1 line AFTER the valid
+    /// unlock line is the bread flag (`Player.cs:55969` is a separate
+    /// positional boolean from the fruit `:55980`), never the unlock line.
     #[test]
     fn a_one_token_v8_line_reads_as_bread_not_the_unlock_line() {
         let dir = crate::test_world_helpers::test_scratch("persist-v8-1tok");
@@ -2404,15 +2404,15 @@ mod tests {
         for _ in 0..10 {
             line.push_str("0 ");
         }
-        line.push_str("\n1\n");
+        line.push_str("\n0 1\n1\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("v8 sidecar");
         assert!(
             !s.used_aegis_fruit,
             "a 1-token line is not the unlock line under v8+"
         );
+        assert!(s.used_gummy_worm, "the v8 two-token unlock line reads");
         assert!(s.ate_artisan_bread, "the 1-token 0/1 line is the bread flag");
-        assert!(!s.used_gummy_worm, "no second token — the worm absent");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -3160,12 +3160,13 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c1226 (a13-223): a malformed kill pair skips only itself — the C#
+    /// c1226 (a13-223): a malformed kill pair rejects the sidecar — the C#
     /// `NPCKillsTracker.Load` reads `count` then `string key` + `int value`
-    /// pairs (`NPCKillsTracker.cs:73-81`), so the sidecar keeps the same
-    /// `id value` order and one bad token must not drop the later pairs.
+    /// pairs positionally with no per-pair recovery (`NPCKillsTracker.cs:
+    /// 73-81`), so a bad token throws and the whole player load fails
+    /// (`Player.cs:55830-55845`, `StatusID.UnknownError`).
     #[test]
-    fn c1226_a_malformed_kill_pair_does_not_drop_the_tail() {
+    fn c1226_a_malformed_kill_pair_rejects_the_sidecar() {
         let dir = crate::test_world_helpers::test_scratch("persist-kills-tail");
         let path = dir.join("tr-persist-kills-tail.trwld");
         let mut line = String::from("6\n1.0 2.0 100\n");
@@ -3180,52 +3181,37 @@ mod tests {
         }
         line.push('\n');
         std::fs::write(player_path(&path), line).unwrap();
-        let s = load(&path).expect("v6 sidecar");
-        assert_eq!(
-            s.kills,
-            vec![("Pinky".to_string(), 4)],
-            "the malformed pair is skipped, the tail survives"
+        assert!(
+            load(&path).is_none(),
+            "the malformed kill pair fails the whole load, the tail is not kept"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c1228 (a13-222): a v8-v11 sidecar WITHOUT the unlock line must not
-    /// consume the life pair as "all flags false" and hand the mana pair the
-    /// life slot: the C# reads the six flags positionally
+    /// c1228/c12904 (a13-222): a v8-v11 sidecar WITHOUT the unlock line is
+    /// rejected — the C# reads the six flags positionally
     /// (`Player.cs:55979-55984`) and a missing field fails the whole load
-    /// (`:55830-55845`), so the reader only treats line 1 as the unlock line
-    /// when every token is `0`/`1`.
+    /// (`:55830-55845`), so the reader requires the unlock line for v8+ and
+    /// never consumes the `405 405` life pair as "all flags false".
     #[test]
-    fn c1228_a_v11_sidecar_without_the_unlock_line_keeps_the_maxima_pairs() {
+    fn c1228_a_v11_sidecar_without_the_unlock_line_is_rejected() {
         let dir = crate::test_world_helpers::test_scratch("persist-v11-no-unlock");
         let path = dir.join("tr-persist-v11-no-unlock.trwld");
         let mut line = String::from("11\n1.0 2.0 405\n");
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
+        // No unlock line: life pair, mana pair, bread, index pair, torch pair.
         line.push_str("\n0\n0 0 0\n0 \n");
         for _ in 0..10 {
             line.push_str("0 ");
         }
-        // No unlock line: life pair, mana pair, bread, index pair, torch pair.
         line.push_str("\n405 405\n40 80\n0\n0 0\n0 0\n");
         std::fs::write(player_path(&path), line).unwrap();
-        let s = load(&path).expect("the v11 sidecar still loads");
-        assert_eq!(
-            s.life_max,
-            Some((405, 405)),
-            "the life pair is not swallowed as the unlock line"
+        assert!(
+            load(&path).is_none(),
+            "a v8-v11 sidecar missing the positional unlock line fails the load"
         );
-        assert_eq!(s.mana_max, Some((40, 80)), "the mana pair keeps its slot");
-        assert!(!s.used_aegis_fruit, "no unlock line — flags stay false");
-        assert!(!s.used_gummy_worm);
-        assert!(!s.used_ambrosia);
-        assert!(!s.used_aegis_crystal);
-        assert!(!s.used_arcane_crystal);
-        assert!(!s.used_galaxy_pearl);
-        assert!(!s.ate_artisan_bread);
-        assert!(!s.unlocked_biome_torches);
-        assert!(!s.using_biome_torches);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -3246,8 +3232,8 @@ mod tests {
         for _ in 0..10 {
             line.push_str("0 ");
         }
-        // No unlock line, no set lines: life pair, bread, index/share pair.
-        line.push_str("\n405 405\n0\n1 32\n");
+        // Unlock line, no set lines: life pair, bread, index/share pair.
+        line.push_str("\n0 0 0 0 0 0\n405 405\n0\n1 32\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("the truncated v11 sidecar still loads");
         assert_eq!(s.life_max, Some((405, 405)));

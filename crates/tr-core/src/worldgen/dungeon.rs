@@ -1,8 +1,8 @@
 //! The dungeon crawler — `DungeonCrawler.MakeDungeon` (`DungeonCrawler
-//! .cs:340-508`) + `LegacyDungeonLayoutProvider` (`LayoutProviders/
+//! .cs:351-529`) + `LegacyDungeonLayoutProvider` (`LayoutProviders/
 //! LegacyDungeonLayoutProvider.cs:17-101`) + `LegacyDungeonHall.LegacyHall`
-//! (`Halls/LegacyDungeonHall.cs:63-745`) + `LegacyDungeonRoom.LegacyRoom`
-//! (`Rooms/LegacyDungeonRoom.cs:87-233`).
+//! (`Halls/LegacyDungeonHall.cs:66-881`) + `LegacyDungeonRoom.LegacyRoom`
+//! (`Rooms/LegacyDungeonRoom.cs:104-308`).
 //!
 //! The port's faithful slice: the setup rolls (`SetupDungeonGenVarVariables`
 //! :54-213 — the color triple blue/green/pink with the brick tiles
@@ -135,11 +135,10 @@ impl DungeonColor {
 /// right dungeon `Next((int)(0.8 * maxTilesX), rightBeachStart -
 /// dungeonBeachPadding)` with `dungeonBeachPadding = 50` (`GenVars.cs:208`).
 ///
-/// The port's spans step still pins the deterministic rightmost column
-/// (`worldgen/biomes.rs:98`), so this is a pure, unwired helper: wiring it
-/// moves the classic dungeon column and requires re-pinning both world
-/// hashes (the A5/A6 `dungeonSide` lane). It exists so the formula is
-/// ported and tested rather than left as a prose note.
+/// Test-only oracle: the live draw is `reset_genvars` assigning
+/// `gv.dungeon_location` from `dither_snake::roll_dungeon_location`
+/// (`pipeline.rs`), which feeds the spans step's dungeon column. The helper
+/// keeps the formula ported and tested rather than left as a prose note.
 #[allow(dead_code)]
 pub(crate) fn dungeon_location_draw(
     side_left: bool,
@@ -334,7 +333,7 @@ impl DungeonGenVarSetup {
 
 /// The dungeon stream. The C# uses `WorldGen.genRand` for the setup/layout
 /// and a fresh `new UnifiedRandom(RandomSeed)` per hall/room
-/// (`LegacyDungeonHall.cs:63`, `LegacyDungeonRoom.cs:90`); the port's
+/// (`LegacyDungeonHall.cs:66`, `LegacyDungeonRoom.cs:104`); the port's
 /// `crate::UnifiedRandom` is the exact Knuth subtractive stream (A1-1), so
 /// [`HallSeed`] is a thin wrapper that keeps the compact draw helpers used
 /// across the dungeon modules while preserving the C# draw-for-draw
@@ -361,7 +360,7 @@ impl HallSeed {
         }
     }
 
-    /// Wrap the pass's own stream directly — `DungeonCrawler.cs:342`
+    /// Wrap the pass's own stream directly — `DungeonCrawler.cs:361`
     /// `UnifiedRandom genRand = WorldGen.genRand`. The dungeon is a vanilla
     /// `GenPass`, so `WorldGen.genRand` is the pass's fresh
     /// `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`) continued through
@@ -431,7 +430,7 @@ fn underworld_layer(max_y: i32) -> i32 {
     max_y - 200
 }
 
-/// One generated `LegacyDungeonRoom` (`Rooms/LegacyDungeonRoom.cs:87-233`):
+/// One generated `LegacyDungeonRoom` (`Rooms/LegacyDungeonRoom.cs:104-308`):
 /// the walk's start/end centres, the union of its inner/outer hitboxes, and
 /// the strength. The feature passes (`TryGenerateChestInRoom`, the
 /// `CalculatePlatformsAndDoors` edge scan) read these instead of a live
@@ -453,7 +452,7 @@ pub struct DungeonRoomRecord {
     pub style: u8,
 }
 
-/// One generated `LegacyDungeonHall` (`Halls/LegacyDungeonHall.cs:60-747`).
+/// One generated `LegacyDungeonHall` (`Halls/LegacyDungeonHall.cs:66-881`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DungeonHallRecord {
     pub start: (f64, f64),
@@ -498,6 +497,11 @@ struct DungeonPlatformRecord {
     /// `None`/5 for a hallway end (`DungeonGlobalPlatforms.cs:48-61` keeps
     /// the default `num3 = 5`).
     height_fluff: i32,
+    /// `DungeonPlatformData.PlacePotsChance` — 0.25 for the entrance-hall
+    /// shelf records (`LegacyEntranceDungeonHall.cs:330`), 0 elsewhere. Drives
+    /// `IsAShelf` and the `NextDouble() < chance -> GenerateDungeonPot` scatter
+    /// (`DungeonGlobalPlatforms.cs:188-201`).
+    place_pots_chance: f64,
 }
 
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
@@ -575,39 +579,208 @@ fn change_wall_type(t: &mut Tile, wall: u16, reset: bool) {
     t.wall = wall;
 }
 
-/// `DungeonHall.CanPlaceTileAt` (`Halls/DungeonHall.cs:217-236`) for a
-/// classic dungeon. `GetTierForDungeonTile` (`DungeonUtils.cs:2015`) is
-/// `(type > 0 && Main.tileDungeon[type]) ? 1 : -1`.
-fn hall_can_place_tile(world: &World, x: i32, y: i32, brick: u16, cracked: u16) -> bool {
+/// The per-dungeon style context the hall/room place gates read
+/// (`DungeonCrawler.cs:111-183`): the `dungeonGenerationStyles` list, the
+/// augmented `isDungeonTile`/`isDungeonWall` membership sets and the dual
+/// flag. Built once per `generate_dungeon_with_data_variables` call for the
+/// dungeon being generated (`CurrentDungeon % 2` picks the quad).
+struct DungeonPlaceCtx {
+    styles: Vec<super::dungeon_room_content::RoomStyle>,
+    sets: super::dungeon_room_content::DungeonTileSets,
+    dual: bool,
+}
+
+impl DungeonPlaceCtx {
+    fn build(world: &World, brick: u16, cracked: u16, wall: u16, current_dungeon: i32) -> Self {
+        use super::dungeon_room_content as rc;
+        let dual = world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        let color = match brick {
+            43 => DungeonColor::Green,
+            44 => DungeonColor::Pink,
+            _ => DungeonColor::Blue,
+        };
+        let style0 = rc::current_dungeon_style(
+            brick,
+            cracked,
+            wall,
+            color.window_glass_wall(),
+            color.window_closed_glass_wall(),
+            color.window_edge_wall(),
+        );
+        let styles: Vec<rc::RoomStyle> = if dual {
+            // `:111-127` — `GenVars.CurrentDungeon % 2` picks the quad.
+            if current_dungeon % 2 == 0 {
+                let evil = if world.crimson { rc::CRIMSON } else { rc::CORRUPTION };
+                vec![rc::CAVERN, evil, rc::JUNGLE, style0]
+            } else {
+                vec![rc::SNOW, rc::DESERT, rc::HALLOW, rc::TEMPLE]
+            }
+        } else {
+            vec![style0]
+        };
+        let sets = rc::DungeonTileSets::build(&styles, dual);
+        Self { styles, sets, dual }
+    }
+}
+
+/// `DungeonUtils.GetTierForDungeonTile` (`DungeonUtils.cs:2015-2062`): the
+/// classic arm is `(type > 0 && Main.tileDungeon[type]) ? 1 : -1`; the dual
+/// arm walks `dungeonGenerationStyles` and returns the per-style-index tiers.
+fn tier_for_dungeon_tile(
+    styles: &[super::dungeon_room_content::RoomStyle],
+    dual: bool,
+    tile_type: u16,
+    gen_style_id: i32,
+    include_cracked: bool,
+    include_extras: bool,
+) -> f64 {
+    use super::dungeon_room_content::{
+        tile_is_in_style, BEEHIVE, CRYSTAL, LIVING_MAHOGANY, LIVING_WOOD, SHIMMER, SPIDER,
+    };
+    if dual {
+        for (i, s) in styles.iter().enumerate() {
+            let i = i as f64;
+            if s.style == 1 && tile_is_in_style(&SPIDER, tile_type, include_cracked, include_extras) {
+                return i + 0.25;
+            }
+            if s.style == 1
+                && (gen_style_id == -1 || gen_style_id == 13)
+                && tile_is_in_style(&LIVING_WOOD, tile_type, include_cracked, include_extras)
+            {
+                return i + 0.5;
+            }
+            if s.style == 1 && tile_is_in_style(&SHIMMER, tile_type, include_cracked, include_extras) {
+                return i + 0.75;
+            }
+            if s.style == 8
+                && (gen_style_id == -1 || gen_style_id == 14)
+                && tile_is_in_style(&LIVING_MAHOGANY, tile_type, include_cracked, include_extras)
+            {
+                return i + 0.33;
+            }
+            if s.style == 8 && tile_is_in_style(&BEEHIVE, tile_type, include_cracked, include_extras) {
+                return i + 0.66;
+            }
+            if s.style == 6 && tile_is_in_style(&CRYSTAL, tile_type, include_cracked, include_extras) {
+                return i + 0.5;
+            }
+            if s.style == 0 && super::dungeon_features::is_dungeon_tile(tile_type) {
+                return i;
+            }
+            // `dungeonGenerationStyleData.TileIsInStyle(tileType)`: default
+            // `includeCracked: true, includeExtras: false`.
+            if tile_is_in_style(s, tile_type, true, false) {
+                return i;
+            }
+        }
+        if super::dungeon_features::is_dungeon_tile(tile_type) {
+            return -0.5;
+        }
+        return -1.0;
+    }
+    if tile_type > 0 && super::dungeon_features::is_dungeon_tile(tile_type) {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+/// `DungeonUtils.GetTierForDungeonWall` (`DungeonUtils.cs:2064-2111`): the
+/// classic arm is `(wall > 0 && Main.wallDungeon[wall]) ? 1 : -1`; the dual
+/// arm walks `dungeonGenerationStyles` with the per-style-index tiers.
+fn tier_for_dungeon_wall(
+    styles: &[super::dungeon_room_content::RoomStyle],
+    dual: bool,
+    wall_type: u16,
+    gen_style_id: i32,
+    include_windows: bool,
+    include_extras: bool,
+) -> f64 {
+    use super::dungeon_room_content::{
+        wall_is_in_style, BEEHIVE, CRYSTAL, LIVING_MAHOGANY, LIVING_WOOD, SHIMMER, SPIDER,
+    };
+    if dual {
+        for (i, s) in styles.iter().enumerate() {
+            let i = i as f64;
+            if s.style == 1 && wall_is_in_style(&SPIDER, wall_type, include_windows, include_extras) {
+                return i + 0.25;
+            }
+            if s.style == 1
+                && (gen_style_id == -1 || gen_style_id == 13)
+                && wall_is_in_style(&LIVING_WOOD, wall_type, include_windows, include_extras)
+            {
+                return i + 0.5;
+            }
+            if s.style == 1 && wall_is_in_style(&SHIMMER, wall_type, include_windows, include_extras) {
+                return i + 0.75;
+            }
+            if s.style == 8
+                && (gen_style_id == -1 || gen_style_id == 14)
+                && wall_is_in_style(&LIVING_MAHOGANY, wall_type, include_windows, include_extras)
+            {
+                return i + 0.33;
+            }
+            if s.style == 8 && wall_is_in_style(&BEEHIVE, wall_type, include_windows, include_extras) {
+                return i + 0.66;
+            }
+            if s.style == 6 && wall_is_in_style(&CRYSTAL, wall_type, include_windows, include_extras) {
+                return i + 0.5;
+            }
+            if s.style == 0 && super::dungeon_features::is_dungeon_wall(wall_type) {
+                return i;
+            }
+            // `dungeonGenerationStyleData.WallIsInStyle(wallType)`: default
+            // `includeWindows: false, includeExtras: false`.
+            if wall_is_in_style(s, wall_type, false, false) {
+                return i;
+            }
+        }
+        if super::dungeon_features::is_dungeon_wall(wall_type) {
+            return -0.5;
+        }
+        return -1.0;
+    }
+    if wall_type > 0 && super::dungeon_features::is_dungeon_wall(wall_type) {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+/// `DungeonHall.CanPlaceTileAt` (`Halls/DungeonHall.cs:217-236`): the cell's
+/// wall gate (`IsConsideredDungeonWall` over the current dungeon's augmented
+/// set) plus `IsHigherOrEqualTieredDungeonTile(cur, brick, -1, style)`.
+fn hall_can_place_tile(ctx: &DungeonPlaceCtx, world: &World, x: i32, y: i32, brick: u16, cracked: u16) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if super::dungeon_features::is_dungeon_wall(t.wall) {
+    if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, t.wall, false) {
         if t.active() {
-            // IsHigherOrEqualTieredDungeonTile(cur, brick, -1, 0).
-            let cur_dungeon = super::dungeon_features::is_dungeon_tile(t.kind);
-            if !cur_dungeon {
+            // `IsHigherOrEqualTieredDungeonTile(data, tile.type, brick, -1, 0)`.
+            let cur = tier_for_dungeon_tile(&ctx.styles, ctx.dual, t.kind, -1, false, false);
+            let new = tier_for_dungeon_tile(&ctx.styles, ctx.dual, brick, 0, false, false);
+            if !(cur >= new) {
                 return t.kind != cracked;
             }
             return false;
         }
         return false;
     }
-    let _ = brick;
     true
 }
 
 /// `DungeonRoom.CanPlaceTileAt` (`Rooms/DungeonRoom.cs:365-372`): the cell's
-/// wall gate. For a classic dungeon
-/// `IsHigherOrEqualTieredDungeonWall(cur, brickWall, style, style)` is true
-/// iff the current wall is already a dungeon wall (`Main.wallDungeon`).
-fn room_can_place_tile(t: &Tile, wall: u16) -> bool {
+/// wall gate — `IsHigherOrEqualTieredDungeonWall(cur, wall, style, style,
+/// includeWindows: false, includeExtras: true)`.
+fn room_can_place_tile(ctx: &DungeonPlaceCtx, t: &Tile, wall: u16) -> bool {
     if t.wall == 350 {
         return false;
     }
-    let cur_tier = super::dungeon_features::is_dungeon_wall(t.wall);
-    let new_tier = super::dungeon_features::is_dungeon_wall(wall);
-    !(cur_tier && new_tier)
+    let cur = tier_for_dungeon_wall(&ctx.styles, ctx.dual, t.wall, 0, false, true);
+    let new = tier_for_dungeon_wall(&ctx.styles, ctx.dual, wall, 0, false, true);
+    !(cur >= new)
 }
 
 /// `DungeonRoom.CanRemoveTileAt` (`Rooms/DungeonRoom.cs:374-381`).
@@ -1394,6 +1567,7 @@ fn calculate_room_platforms_and_doors(
                 y: top - 1,
                 in_hallway: false,
                 height_fluff: 3,
+                place_pots_chance: 0.0,
             });
             flag2 = true;
         }
@@ -1403,6 +1577,7 @@ fn calculate_room_platforms_and_doors(
                 y: bottom + 1,
                 in_hallway: false,
                 height_fluff: 3,
+                place_pots_chance: 0.0,
             });
             flag3 = true;
         }
@@ -1472,6 +1647,7 @@ fn calculate_hall_end(
             y: point.1 as i32,
             in_hallway: true,
             height_fluff: 5,
+            place_pots_chance: 0.0,
         });
     }
 }
@@ -1610,6 +1786,62 @@ fn dungeon_start_row(world: &World, dungeon_location: i32, r: &mut HallSeed) -> 
         j = world.world_surface as i32 + 70;
     }
     j
+}
+
+/// `WorldGen.DungeonDesertCleanup` (`WorldGen.cs:35544-35581`): carves the
+/// column above the dungeon entrance on a `surfaceIsDesert` world.
+/// `y = (int)Main.worldSurface - 10 + BuriedEntranceSandDugoutYOffset -
+/// genRand.Next(25,46)`; while above `FindLowestCloud` it clears the active bit
+/// and both walls, then widens the left/right half-widths (`Next(4,5)` under
+/// 20, `Next(2,4)` under 40, `Next(1,3)` beyond). The `Next` draws ride the
+/// Dungeon-pass `genRand` (c31278).
+fn dungeon_desert_cleanup(
+    world: &mut World,
+    x: i32,
+    dugout_y_offset: i32,
+    r: &mut HallSeed,
+) {
+    let mut num = world.world_surface as i32 - 10 + dugout_y_offset - r.range_i(25, 46);
+    let mut num2 = 1i32;
+    let mut num3 = 1i32;
+    let lowest_cloud = super::micro_surface::find_lowest_cloud(
+        world,
+        world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE),
+    );
+    while num > lowest_cloud {
+        for i in (x - num2)..=(x + num3) {
+            if in_world(world, i, num, 5) {
+                if let Some(t) = world.tile_mut(i, num) {
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                    t.wall = 0;
+                }
+                if let Some(t2) = world.tile_mut(i, num + 1) {
+                    t2.wall = 0;
+                }
+            }
+        }
+        num -= 1;
+        if num2 >= 20 {
+            num2 = if num2 >= 40 {
+                num2 + r.range_i(1, 3)
+            } else {
+                num2 + r.range_i(2, 4)
+            };
+        } else {
+            num2 += r.range_i(4, 5);
+        }
+        if num3 >= 20 {
+            num3 = if num3 >= 40 {
+                num3 + r.range_i(1, 3)
+            } else {
+                num3 + r.range_i(2, 4)
+            };
+        } else {
+            num3 += r.range_i(4, 5);
+        }
+    }
 }
 
 /// `WorldGen.AreAnyTilesInSetNearby` over `TileID.Sets.Clouds`
@@ -2007,7 +2239,6 @@ fn place_doors(
 /// `DungeonGlobalPlatforms.Platforms` (`DungeonGlobalPlatforms.cs:24-218`)
 /// for the style-0 rows (no style draw; `IsAShelf` false so no scatter).
 fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platform_style: i32, r: &mut HallSeed) {
-    let _ = r;
     for p in platforms {
         if !in_world(world, p.x, p.y, 30) {
             continue;
@@ -2099,7 +2330,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
             // `DungeonGlobalPlatforms.cs:168` — `WorldGen.TileFrame(num13,
             // num14)` right after the write (so the platform frames against
             // its neighbours instead of keeping `frameX = 0`).
-            crate::edit::square_tile_frame_gen_legacy(world, num12, num13);
+            crate::edit::tile_frame_gen_legacy(world, num12, num13);
             num12 -= 1;
             if num12 <= 10 {
                 break;
@@ -2114,7 +2345,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
                 t.frame_y = (18 * num) as i16;
             }
             // `DungeonGlobalPlatforms.cs:181` — the same `TileFrame`.
-            crate::edit::square_tile_frame_gen_legacy(world, num14, num13);
+            crate::edit::tile_frame_gen_legacy(world, num14, num13);
             num14 += 1;
             if num14 >= world.width - 10 {
                 break;
@@ -2123,7 +2354,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
     }
 }
 
-/// `WorldGen.GetDungeonLootAndChestStyle` (`WorldGen.cs:35800-35848`): the
+/// `WorldGen.GetDungeonLootAndChestStyle` (`WorldGen.cs:36216-36264`): the
 /// 8-row cycle + the surface override. No draws.
 struct DungeonLootCycle {
     style: u8,
@@ -2140,7 +2371,7 @@ impl DungeonLootCycle {
         }
         let (mut item, mut chest_style) = match self.style {
             1 => (156, 2),
-            // `WorldGen.cs:35816-35824`: remix worlds get 2623, not 157.
+            // `WorldGen.cs:36232-36241`: remix worlds get 2623, not 157.
             2 => (if remix { 2623 } else { 157 }, 2),
             3 => (163, 2),
             4 => (113, 2),
@@ -2218,7 +2449,7 @@ fn can_generate_feature_area(
 }
 
 /// `DungeonUtils.GenerateDungeonRegularChest`
-/// (`DungeonUtils.cs:320-371`) for a style-0 room.
+/// (`DungeonUtils.cs:334-385`) for a style-0 room.
 #[allow(clippy::too_many_arguments)]
 fn generate_regular_chest(
     world: &mut World,
@@ -2238,7 +2469,7 @@ fn generate_regular_chest(
     let max_y = room.end.1 + num;
     let x = (min_x as f64 + (max_x - min_x) as f64 * r.next_double()) as i32;
     let y = (min_y as f64 + (max_y - min_y) as f64 * r.next_double()) as i32;
-    // `DungeonUtils.cs:325` — `feature` is the `DungeonGlobalBasicChests`.
+    // `DungeonUtils.cs:334` — `feature` is the `DungeonGlobalBasicChests`.
     if !can_generate_feature_area(
         world,
         fp,
@@ -2333,16 +2564,26 @@ fn place_basic_chests(
     }
 }
 
-/// `DungeonGlobalBiomeChests.BiomeChests`
-/// (`DungeonGlobalBiomeChests.cs:104-180`): the five (six under drunk) biome
+/// `DungeonGlobalBiomeChests.GenerateFeature` (`DungeonGlobalBiomeChests.cs:15-28`):
+/// a `DualDungeon` runs `BiomeChests_DualDungeons` (`:30-102`); every other
+/// dungeon runs `BiomeChests` (`:104-180`), the five (six under drunk) biome
 /// chests in the dungeon bounds.
 fn place_biome_chests(
     world: &mut World,
     fp: &super::dungeon_features::DungeonFootprint,
+    rooms: &[DungeonRoomRecord],
     entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
     r: &mut HallSeed,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+    {
+        place_biome_chests_dual(world, fp, rooms, entrance, entrance_type, r, stock);
+        return;
+    }
     let num = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
         6
     } else {
@@ -2427,7 +2668,7 @@ fn place_biome_chests(
                 )
             });
             done = placed.is_some();
-            // `DungeonGlobalBiomeChests.cs:126/177`: the locked biome chest's
+            // `DungeonGlobalBiomeChests.cs:131-175/177`: the locked biome chest's
             // unique weapon is the caller's `mainItemInChest`, so it rides the
             // stocking seam exactly like the regular chests — at the anchor
             // `AddBuriedChest` actually placed (`WorldGen.cs:36305-36381`: the
@@ -2451,6 +2692,177 @@ fn place_biome_chests(
             }
         }
     }
+}
+
+/// `DungeonGenerationStyles` biome-chest fields for a dual room's style id
+/// (`DungeonGenerationStyles.cs:227-678`; `DungeonGenerationStyleData.cs:43-49`):
+/// the `(chestTileType, LockedBiomeChestStyle, BiomeChestLootItemType)`
+/// `DungeonUtils.GenerateDungeonBiomeChest` reads (`DungeonUtils.cs:301-316`).
+/// `locked` defaults to `true`, so `LockedBiomeChestStyle` wins; styles whose
+/// row carries `-1` (0, 1, 7, 9, 10, 11-15) return `None` (the `num3 == 0`
+/// early-out, `:317-320`).
+fn biome_chest_style_row(style: u8) -> Option<(u16, i32, u16)> {
+    Some(match style {
+        8 => (21, 23, 1156),  // Jungle: locked 23, loot 1156
+        4 => (21, 24, 1571),  // Corruption: locked 24, loot 1571
+        5 => (21, 25, 1569),  // Crimson: locked 25, loot 1569
+        6 => (21, 26, 1260),  // Hallow: locked 26, loot 1260
+        2 => (21, 27, 1572),  // Snow: locked 27, loot 1572
+        3 => (467, 13, 4607), // Desert: locked 13, tile 467, loot 4607
+        _ => return None,
+    })
+}
+
+/// `DungeonGlobalBiomeChests.BiomeChests_DualDungeons`
+/// (`DungeonGlobalBiomeChests.cs:30-102`): the style list
+/// `[8, crimson ? 5 : 4, 6, 2, 3]` (+ `crimson ? 4 : 5` under drunk) walks
+/// each style's rooms — 50 `DualDungeons_TryGenerateBiomeChestInRoom` tries on
+/// the `BiomeDungeonRoom` slot (`array2`), then up to `30 * rooms` random
+/// picks from the style's room list (`genRand.Next(list2.Count)`, the picked
+/// room removed after the attempt, break on success).
+///
+/// The port has no `BiomeDungeonRoom` and its crawler is still the legacy
+/// provider, so every record is a non-biome room (`array2` stays empty) and
+/// its `style` is 0 — the style list finds no matching rooms and the dual arm
+/// places nothing (the C# `list2 == null` arms), while the classic 5/6 loop no
+/// longer runs on dual worlds.
+#[allow(clippy::too_many_arguments)]
+fn place_biome_chests_dual(
+    world: &mut World,
+    fp: &super::dungeon_features::DungeonFootprint,
+    rooms: &[DungeonRoomRecord],
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
+    r: &mut HallSeed,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) {
+    let mut list: Vec<u8> = vec![8, if world.crimson { 5 } else { 4 }, 6, 2, 3];
+    if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+        list.push(if world.crimson { 4 } else { 5 });
+    }
+    let flags = chest_flags(world);
+    let mut hell = 0usize;
+    // `:43-58` — `array2[style]` (BiomeDungeonRoom, always empty here) and
+    // `array[style]` (every other room), indexed by `StyleData.Style` 0..16.
+    let mut by_style: Vec<Vec<usize>> = vec![Vec::new(); 16];
+    for (i, room) in rooms.iter().enumerate() {
+        if let Some(slot) = by_style.get_mut(room.style as usize) {
+            slot.push(i);
+        }
+    }
+    for &style in &list {
+        let Some(list2) = by_style.get_mut(style as usize) else {
+            continue;
+        };
+        if list2.is_empty() {
+            continue;
+        }
+        // `:86-100` — `num3 = 30 * list2.Count`; pick `list2[Next(Count)]`,
+        // try the room's biome chest, remove the picked room, stop on success.
+        let mut num3 = 30 * list2.len() as i32;
+        while num3 > 0 && !list2.is_empty() {
+            num3 -= 1;
+            let idx = r.next(list2.len() as u32) as usize;
+            let room_idx = list2[idx];
+            let placed = try_generate_biome_chest_in_room(
+                world,
+                fp,
+                &rooms[room_idx],
+                style,
+                entrance,
+                entrance_type,
+                r,
+                &mut hell,
+                flags,
+                &mut stock,
+            );
+            list2.remove(idx);
+            if placed {
+                break;
+            }
+        }
+    }
+}
+
+/// `LegacyDungeonRoom.DualDungeons_TryGenerateBiomeChestInRoom`
+/// (`Rooms/LegacyDungeonRoom.cs:91-102`) → `DungeonUtils.GenerateDungeonBiomeChest`
+/// (`DungeonUtils.cs:291-323`): the two `NextDouble` draws over the
+/// `(strength * 0.4)` box around the room end, the
+/// `CanGenerateFeatureInArea(feature, x, y, 1)` veto, the style's biome chest
+/// row and `AddBuriedChest`.
+#[allow(clippy::too_many_arguments)]
+fn try_generate_biome_chest_in_room(
+    world: &mut World,
+    fp: &super::dungeon_features::DungeonFootprint,
+    room: &DungeonRoomRecord,
+    style: u8,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
+    r: &mut HallSeed,
+    hell: &mut usize,
+    flags: super::buried_chest::ChestSeedFlags,
+    stock: &mut Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) -> bool {
+    let num = (room.strength as f32 * 0.4) as i32;
+    let min_x = room.end.0 - num;
+    let max_x = room.end.0 + num;
+    let min_y = room.end.1 - num;
+    let max_y = room.end.1 + num;
+    let x = (min_x as f64 + (max_x - min_x) as f64 * r.next_double()) as i32;
+    let y = (min_y as f64 + (max_y - min_y) as f64 * r.next_double()) as i32;
+    if !can_generate_feature_area(
+        world,
+        fp,
+        x,
+        y,
+        1,
+        super::dungeon_features::FeatureKind::BiomeChests,
+        entrance,
+        entrance_type,
+    ) {
+        return false;
+    }
+    let Some((tile, chest_style, item)) = biome_chest_style_row(style) else {
+        return false;
+    };
+    let placed = with_pass_rng(r, |pr| {
+        super::buried_chest::add_buried_chest(
+            world,
+            x,
+            y,
+            item,
+            false,
+            chest_style,
+            false,
+            tile,
+            world.world_surface,
+            world.rock_layer,
+            flags,
+            500,
+            0,
+            hell,
+            &super::HELL_CHEST_ITEMS_CLASSIC,
+            pr,
+        )
+    });
+    if let Some(p) = placed {
+        let inner = r.take_inner();
+        let mut pr = super::noise::PassRng(inner);
+        super::chest_stock::stock_placed_chest(
+            world,
+            stock.as_deref_mut(),
+            &mut pr,
+            p.x,
+            p.y,
+            p.style,
+            p.kind,
+            p.main_item,
+            false,
+        );
+        r.restore_inner(pr.0);
+        return true;
+    }
+    false
 }
 
 fn scroll_order_door_style(colour: DungeonColor) -> i32 {
@@ -2559,7 +2971,7 @@ fn update_bounds_rect(
     }
 }
 
-/// `data.dungeonBounds.Inflate(25)` (`DungeonCrawler.cs:493`), clamped to the
+/// `data.dungeonBounds.Inflate(25)` (`DungeonCrawler.cs:513-514`), clamped to the
 /// world: the box the Lights/Traps/Furniture/Paintings/Banners/LateDual passes
 /// sample.
 fn inflate_bounds(
@@ -2616,7 +3028,7 @@ pub fn generate_dungeon(
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
 /// `SetupDungeonGenVarVariables`/`SetupDungeonDataVariables` rolls
 /// (`DungeonCrawler.cs:54-338`), the `WorldGen.cs:14768-14812` start-row search,
-/// `MakeDungeon` (`:340-475`) and the feature tail (`:477-505`).
+/// `MakeDungeon` (`DungeonCrawler.cs:351-529`) and the feature tail (`:496-526`).
 ///
 /// Draw order on the port's `Dungeon` pass stream (D1: the crawler rides
 /// `WorldGen.genRand` — the pass's fresh `UnifiedRandom(worldSeed)` continued
@@ -2651,55 +3063,42 @@ pub fn generate_dungeon(
 /// `current_dungeon` is `GenVars.CurrentDungeon` (0-based; dungeon 1 on a
 /// `dualDungeons` world): the style list (`DungeonCrawler.cs:111-127`) chooses
 /// its quad by `current_dungeon % 2`.
-pub fn generate_dungeon_with_setup(
-    world: &mut World,
+/// Per-dungeon `SetupDungeonDataVariables` (`DungeonCrawler.cs:213-349`)
+/// products pre-rolled for every dungeon at the head of the Dungeon pass
+/// (`WorldGen.cs:14832-14836`, c31275/c31276): the light styles, the (maybe
+/// reset) entrance type/settings, the precalc entrance position and the
+/// (possibly relocated) dungeon column.
+#[derive(Clone, Debug)]
+pub struct DungeonDataVariables {
+    pub styles: super::dungeon_features::DungeonLightStyles,
+    pub entrance_type: DungeonEntranceType,
+    pub pregen: PreGenEntranceSettings,
+    pub entrance_pos: Option<(i32, i32)>,
+    pub dungeon_location: i32,
+}
+
+/// `DungeonCrawler.SetupDungeonDataVariables` (`DungeonCrawler.cs:213-349`)
+/// for one dungeon: the shelf/lantern/skewed rolls, then the precalc entrance
+/// position search (Dome/Tower only). Draws on the Dungeon-pass stream `r`
+/// (`genRand`).
+pub fn roll_dungeon_data_variables(
+    world: &World,
     x0: i32,
-    surface_y: i32,
-    current_dungeon: i32,
-    r: &mut HallSeed,
     setup: &DungeonGenVarSetup,
-    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
-) -> (i32, i32, i32) {
-    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
-    let no_surface = world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    r: &mut HallSeed,
+) -> DungeonDataVariables {
     let dual = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
-    let surface_is_in_space = world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
-    let surface_is_desert = world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
-
-    // `SetupDungeonGenVarVariables` (`DungeonCrawler.cs:54-213`) now runs on the
-    // Dunes pass stream (`WorldGen.cs:11519`, before the `Count` roll) and its
-    // product arrives pre-rolled in `setup` (dungeon_2413) — read the colour /
-    // wall / entrance type / pregen seed instead of drawing them here.
     let color = setup.color;
-    let brick = color.brick_tile();
-    let cracked = color.cracked_tile();
     let wall = setup.brick_wall;
-
-    // `DungeonCrawler.cs:184-210`'s entrance type + the pregen `RandomSeed`
-    // (`:863`) are part of that Dunes-pass setup.
     let mut entrance_type = setup.entrance_type;
     let mut pregen = pregen_entrance_settings(entrance_type, dual, setup.pregen_seed);
-
-    // `SetupDungeonDataVariables` `:256-287` — shelf, lantern, skewed. These
-    // draw BEFORE the precalc search, the start-row `Next(-200,200)` and the
-    // strength/step rolls.
     let styles = super::dungeon_features::DungeonLightStyles::roll(
         wall,
         chandelier_style_for_colour(color),
         r,
     );
-
-    // `SetupDungeonDataVariables` `:288-337` — the precalc entrance-position
-    // search (Dome/Tower only; the Legacy arm skips it). A failed search resets
-    // the settings to Legacy and draws the retry's `RandomSeed` (`:335` → `:863`).
     let mut dungeon_location = x0;
     let mut entrance_pos: Option<(i32, i32)> = None;
     if pregen.precalculate_position {
@@ -2721,15 +3120,97 @@ pub fn generate_dungeon_with_setup(
             }
         }
     }
+    DungeonDataVariables {
+        styles,
+        entrance_type,
+        pregen,
+        entrance_pos,
+        dungeon_location,
+    }
+}
+
+pub fn generate_dungeon_with_setup(
+    world: &mut World,
+    x0: i32,
+    surface_y: i32,
+    current_dungeon: i32,
+    r: &mut HallSeed,
+    setup: &DungeonGenVarSetup,
+    stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) -> (i32, i32, i32) {
+    // Compatibility entry: roll `SetupDungeonDataVariables` for this dungeon
+    // alone. `step_dungeon` pre-rolls every dungeon up front
+    // (`WorldGen.cs:14832-14836`) and calls `_with_data_variables`.
+    let vars = roll_dungeon_data_variables(world, x0, setup, r);
+    generate_dungeon_with_data_variables(
+        world,
+        x0,
+        surface_y,
+        current_dungeon,
+        r,
+        setup,
+        &vars,
+        stock,
+    )
+}
+
+/// [`generate_dungeon_with_setup`] with the per-dungeon
+/// `SetupDungeonDataVariables` products already rolled (`vars`).
+pub fn generate_dungeon_with_data_variables(
+    world: &mut World,
+    _x0: i32,
+    surface_y: i32,
+    current_dungeon: i32,
+    r: &mut HallSeed,
+    setup: &DungeonGenVarSetup,
+    vars: &DungeonDataVariables,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) -> (i32, i32, i32) {
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let no_surface = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    let dual = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    let surface_is_in_space = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let surface_is_desert = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
+
+    // `SetupDungeonGenVarVariables` (`DungeonCrawler.cs:54-213`) runs on the
+    // Dunes pass stream (`WorldGen.cs:11519`), and `SetupDungeonDataVariables`
+    // (`:213-349`) arrives pre-rolled in `vars` (c31275/c31276).
+    let color = setup.color;
+    let brick = color.brick_tile();
+    let cracked = color.cracked_tile();
+    let wall = setup.brick_wall;
+    let styles = vars.styles;
+    let entrance_type = vars.entrance_type;
+    let pregen = vars.pregen;
+    let entrance_pos = vars.entrance_pos;
+    let dungeon_location = vars.dungeon_location;
     // The pregen settings feed `GenerateEntrance`
-    // (`DungeonCrawler.cs:474`); `entrance_type` already carries the type and
-    // `pregen.random_seed` is the entrance's own `UnifiedRandom` seed
-    // (`:823`), so only those two are read.
+    // (`DungeonCrawler.cs:474`); `pregen.random_seed` is the entrance's own
+    // `UnifiedRandom` seed (`:823`).
     let _ = pregen.entrance_type;
 
     // `WorldGen.cs:14769` — the layout start row (mid-crust + `Next(-200,200)`
     // + the solid search; drunk pins `worldSurface + 70`).
     let start_row = dungeon_start_row(world, dungeon_location, r);
+
+    // `WorldGen.cs:14878-14881` — `DungeonDesertCleanup(dungeonLocation)` runs
+    // right before `MakeDungeon` on a surfaceIsDesert world (c31278).
+    if surface_is_desert {
+        dungeon_desert_cleanup(
+            world,
+            dungeon_location,
+            pregen.buried_entrance_sand_dugout_y_offset,
+            r,
+        );
+    }
 
     // `MakeDungeon` `:374-381` — the four strength rolls, then the step count.
     let setup = DungeonSetup::roll(&mut |lo, hi| r.range(lo, hi), world.width);
@@ -3288,11 +3769,12 @@ pub fn generate_dungeon_with_setup(
                     &mut rng,
                 );
             } else {
-                super::dungeon_room_content::ground_furniture(
+                super::dungeon_room_content::ground_furniture_scoped(
                     world,
                     &fp_light,
                     style_list,
                     styles.wall_variants[0],
+                    &trap_bounds,
                     &mut rng,
                 );
             }
@@ -5637,15 +6119,33 @@ mod tests {
             "buried: worldSurface - 10 + BuriedEntranceYOffset"
         );
 
-        // Underground (drunk): `rockLayer - 20`.
+        // Underground (drunk): `(int)GenVars.rockLayer - 20` = the RAW
+        // `rock_raw`, not the `/6`-snapped `Main.rockLayer` (`rock_layer`).
         let mut w = flat_world(2000, 600, 300);
         w.world_surface = 300.0;
-        w.rock_layer = 450.0;
+        w.rock_raw = 450.0;
         w.seeds |= crate::seeds::SeedFlags::DRUNK;
         let mut r = HallSeed::new(0xC0FFEE);
         let found = search_entrance_position(&w, 1000, 40, 0, false, &mut r).expect("a valid spot");
         assert_eq!(found.0.0, num);
-        assert_eq!(found.0.1, 430, "underground: (int)rockLayer - 20");
+        assert_eq!(found.0.1, 430, "underground: (int)GenVars.rockLayer - 20");
+
+        // Drunk + anniversary + dual (`Main.onlyShimmerOceanWorlds`):
+        // `DungeonEntranceHasATree` is false, so the dual arm picks
+        // `(int)GenVars.worldSurfaceHigh - 20`.
+        let mut w = flat_world(2000, 600, 300);
+        w.world_surface = 300.0;
+        w.surface_high = 500.0;
+        w.rock_raw = 450.0;
+        w.seeds |= crate::seeds::SeedFlags::DRUNK;
+        w.seeds |= crate::seeds::SeedFlags::TENTH_ANNIVERSARY;
+        let mut r = HallSeed::new(0xC0FFEE);
+        let found = search_entrance_position(&w, 1000, 40, 0, true, &mut r).expect("a valid spot");
+        assert_eq!(found.0.0, num);
+        assert_eq!(
+            found.0.1, 480,
+            "dual + onlyShimmerOceanWorlds: worldSurfaceHigh - 20"
+        );
     }
 
     /// D-4: an exhausted 3000-iteration budget draws `Next(200)` 2999 times

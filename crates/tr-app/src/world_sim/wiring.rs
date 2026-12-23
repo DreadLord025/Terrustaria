@@ -1585,7 +1585,15 @@ pub(crate) fn mass_wire_operation(
     });
     let dir = app.player.as_ref().is_some_and(|p| p.facing == 1);
     let mut cut_cache = (0i32, 0i32);
-    tr_core::wiring::mass_wire_operation_inner(
+    // c25073/c25074 — the C# `MassWireOperationStep` (`Wiring.cs:3436-3504`)
+    // calls `WorldGen.Place*`/`Kill*`, each of which plays
+    // `SoundEngine.PlaySound(0, i*16, j*16)` and — Kill* only — spawns five
+    // type-50 dusts (`WorldGen.cs:58604-58624`/`58704-58724`). Both ride
+    // `Main.rand` under the caller's swap (the stage stream `drop_rng`).
+    // Collect the per-channel edits in walk order and replay that feedback
+    // before the `Item.DropCache` spawn below.
+    let mut edits: Vec<(u8, i32, i32)> = Vec::new();
+    tr_core::wiring::mass_wire_operation_inner_emit(
         &mut app.world,
         ps,
         pe,
@@ -1595,7 +1603,31 @@ pub(crate) fn mass_wire_operation(
         &mut actuator_count,
         &can_do_wire_stuff_here_world,
         &mut cut_cache,
+        &mut |kind, x, y| edits.push((kind, x, y)),
     );
+    for (kind, x, y) in edits {
+        // `PlaySound(0)` inside every Place*/Kill* (`Wiring.cs:3437-3500`;
+        // place 5/12/10/16/8, cut 6/13/11/17/9).
+        app.audio.play_place_sound(
+            (0, 1),
+            x as f32 * tr_core::TILE_PX,
+            y as f32 * tr_core::TILE_PX,
+            app.rngs.stream(drop_rng),
+        );
+        if matches!(kind, 6 | 9 | 11 | 13 | 17) {
+            let ctx = app.spawn_ctx();
+            let rng = app.rngs.stream(drop_rng);
+            if kind == 9 {
+                tr_core::worldgen_dust::kill_actuator_dust(
+                    x, y, rng, &mut app.dust, &ctx, &app.world,
+                );
+            } else {
+                tr_core::worldgen_dust::kill_wire_dust(
+                    x, y, rng, &mut app.dust, &ctx, &app.world,
+                );
+            }
+        }
+    }
     // `:437-452` — the bill: `num - wireCount` wires, `num2 - actuatorCount`
     // actuators, each a `ConsumeItem` call (a no-op when the stock ran dry).
     for _ in 0..(num - wire_count) {

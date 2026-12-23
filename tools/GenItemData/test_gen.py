@@ -308,6 +308,27 @@ def test_audit4_material_dye_hooks():
         check(rows[i]["useStyle"] == 0 and rows[i]["useTime"] == 0
               and rows[i]["useAnimation"] == 0,
               "hook %d zeroed by epilogue (Item.cs:41083-41088)" % i)
+    # p01432: walls/fake chests are never requiredItem/RecipeGroup members ->
+    # IsAMaterial false (Recipe.cs:15205-15239); 3665 appears only as the
+    # createItem of the 3665..3704 TextureCopyLoad loop (Recipe.cs:6524-6532),
+    # whose ingredient is TextureCopyLoad[i] (keys 3665..3704, never 3665).
+    for i in (3238, 3273, 3340, 3341, 3342, 3343, 3344, 3345, 3346, 3348,
+              3472, 3584, 3665):
+        check(rows[i]["material"] is False,
+              "id %d is never a requiredItem -> IsAMaterial false" % i)
+    check(rows[3347]["material"] is True, "id 3347 Desert Fossil is a requiredItem")
+    # SetFoodDefaults tail (Item.cs:40602-40612): 3195 rare (int)(11/4f)=2,
+    # 3532 rare (int)(18/4f)=4 (the audit compared only DefaultToFood/SetShopValues).
+    check(rows[3195]["rare"] == 2 and rows[3532]["rare"] == 4,
+          "food rare from SetFoodDefaults tail")
+    # 3464 Stardust Drill: SetDefaults3(2774) gives 4/25/3, then the drill
+    # epilogue scales to (int)(4*0.6)=2, (int)(25*0.6)=15, tileBoost 3-1=2
+    # (IsDrill 3464, ItemID.cs:254; Item.cs:41089-41102).
+    check((rows[3464]["useTime"], rows[3464]["useAnimation"],
+           rows[3464]["tileBoost"]) == (2, 15, 2), "3464 drill epilogue")
+    for i in (3572, 3623):
+        check((rows[i]["useStyle"], rows[i]["useTime"], rows[i]["useAnimation"])
+              == (0, 0, 0), "hook %d zeroed by epilogue (proj 646/652 aiStyle 7)" % i)
     print("ok audit4 material/dye/hook pins")
 
 

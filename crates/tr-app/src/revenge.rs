@@ -12,7 +12,7 @@
 //! `WorldGen.clearWorld` -> `RevengeManager.Reset()`, `WorldGen.cs:6928`) —
 //! the port keeps a plain Vec on the App.
 
-use crate::npc::{Npc, NpcKind};
+use crate::npc::{Npc, NpcKind, SlimeVariant};
 use glam::Vec2;
 
 /// `CoinLossRevengeSystem.MinimumCoinsForCaching` (`:315`) — 10 silver.
@@ -33,6 +33,12 @@ pub(crate) struct RevengeMarker {
     /// (`world_sim/npcs.rs:12640-12646`); the 0 rows never reach here
     /// (`should_cache`).
     pub kind: NpcKind,
+    /// The slime colour variant restored on respawn (`SpawnEnemy`
+    /// `:190-193`: `if (_npcNetID < 0) nPC.SetDefaults(_npcNetID)` — the
+    /// negative `npc.netID` of Pinky / Purple / Green / ...). Every slime
+    /// variant folds to `NpcKind::Slime` in `kind`, so the colour rides this
+    /// field; `SlimeVariant::Blue` for every other kind (and the plain 1 id).
+    pub slime: SlimeVariant,
     /// `_npcTypeAgainstDiscouragement` (`CoinLossRevengeSystem.cs:81`, ctor
     /// arg `npcType`): the live NPC type at cache time, distinct from the
     /// `RespawnEnemyID`-folded `_npcNetID`. `IsInvalid` reads it
@@ -212,22 +218,42 @@ pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
 /// `CoinLossRevengeSystem.CacheEnemy`'s gates (`:371-376`, the condition at
 /// `:373`): a boss (`npc.boss` — the per-kind table, `npc.rs:3659`, and the
 /// live `boss` field), a `realLife` link (`realLife != -1 && realLife !=
-/// whoAmI` — the port's `has_carrier()` stand-in, `npc.rs:12601`), the
-/// `RespawnEnemyID` 0 rows and the sub-10-silver carriers skip;
+/// whoAmI` — the port's `has_carrier()` stand-in, `npc.rs:12601`), the rare
+/// arm (`npc.rarity > 0` — [`crate::bestiary_data::rarity`] keyed by the
+/// NPC's own net id), the sub-10-silver carriers, the `RespawnEnemyID` 0
+/// rows and the four world-edge insets (`Main.leftWorld + 640 + 16`,
+/// `rightWorld - 640 - 32`, `topWorld + 640 + 16`,
+/// `bottomWorld - 640 - 32 - height` — `world_bounds` is
+/// `[left, top, right, bottom]`, read from `&World` at the caller);
 /// `CheckActive`'s gate (`NPC.cs:78956`) is the `extraValue > 0` driver.
 ///
-/// Documented gaps (each needs caller/world state not on `Npc`): the rare
-/// arm (`rarity > 0` — no `Npc` field/table) and the four world-edge insets
-/// (`Main.leftWorld + 656`, `rightWorld - 672`, `topWorld + 656`,
-/// `bottomWorld - 672 - height` — needs `&World` bounds at the caller,
-/// `world_sim/npcs.rs:12628`); `RevengeMarker.IsInvalid` (`:98-150` — needs
+/// The `num = npc.netID` fold (`:377`) reads the NPC's OWN net id (negative
+/// for the slime variants), not the bestiary-folded wire id.
+///
+/// Remaining documented gap: `RevengeMarker.IsInvalid` (`:98-150` — needs
 /// the live event state in the 60-tick sweep, `world_sim/npcs.rs:9031-9038`).
-pub(crate) fn should_cache(n: &Npc) -> bool {
-    n.extra_value >= MIN_COINS_FOR_CACHING as i32
-        && !n.is_boss_kind()
-        && !n.boss
-        && !n.has_carrier()
-        && respawn_enemy_id(crate::npc::wire_net_id(n.kind)) != 0
+pub(crate) fn should_cache(n: &Npc, world_bounds: [f32; 4]) -> bool {
+    // `int num = npc.netID;` (`:377`). Pinky (-4) carries `rarity = 2`
+    // (`NPC.cs:7732`), so the rarity row reads the own id too.
+    let own_net_id = crate::world_sim::npcs::npc_own_net_id(n);
+    if n.extra_value < MIN_COINS_FOR_CACHING as i32
+        || n.is_boss_kind()
+        || n.boss
+        || n.has_carrier()
+        || crate::bestiary_data::rarity(own_net_id) > 0
+        || respawn_enemy_id(own_net_id as i16) == 0
+    {
+        return false;
+    }
+    // `npc.width` / `npc.height` are the int hitbox (`(float)npc.width` in
+    // the C#), so truncate the port's f32 box.
+    let [left, top, right, bottom] = world_bounds;
+    let (w, h) = n.size();
+    let (w, h) = (w as i32 as f32, h as i32 as f32);
+    n.x >= left + 640.0 + 16.0
+        && n.x + w <= right - 640.0 - 32.0
+        && n.y >= top + 640.0 + 16.0
+        && n.y <= bottom - 640.0 - 32.0 - h
 }
 
 #[cfg(test)]
@@ -268,13 +294,37 @@ mod tests {
 
     #[test]
     fn cache_gate_needs_ten_silver_and_no_boss() {
-        let mut n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        // A 4000x4000 world: the insets are 656 (left/top) and 672 (right/bottom).
+        let bounds = [0.0f32, 0.0f32, 4000.0, 4000.0];
+        let mut n = Npc::new(NpcKind::Zombie, 1000.0, 1000.0, 1, 0.0);
         n.extra_value = 999;
-        assert!(!should_cache(&n), "9.99 silver skips");
+        assert!(!should_cache(&n, bounds), "9.99 silver skips");
         n.extra_value = 1_000;
-        assert!(should_cache(&n));
+        assert!(should_cache(&n, bounds));
         n.kind = NpcKind::EyeOfCthulhu;
-        assert!(!should_cache(&n), "bosses skip");
+        assert!(!should_cache(&n, bounds), "bosses skip");
+        // `npc.rarity > 0` (`CoinLossRevengeSystem.cs:373`): Pinky (netID -4)
+        // has rarity 2 (`NPC.cs:7732`), keyed by the OWN net id (-4), while
+        // the plain Blue Slime (1) stays rarity 0.
+        n.kind = NpcKind::Slime;
+        n.slime = SlimeVariant::Pinky;
+        assert!(!should_cache(&n, bounds), "rarity > 0 skips");
+        n.slime = SlimeVariant::Blue;
+        assert!(should_cache(&n, bounds), "Blue Slime (rarity 0) caches");
+        // The four world-edge insets (`:373`): `position.X < leftWorld + 656`,
+        // `position.X + width > rightWorld - 672`, `position.Y < topWorld +
+        // 656`, `position.Y > bottomWorld - 672 - height`.
+        n.x = 655.0;
+        assert!(!should_cache(&n, bounds), "x < leftWorld + 656 skips");
+        n.x = 3312.0; // 3312 + 24 > 3328
+        assert!(!should_cache(&n, bounds), "x + width > rightWorld - 672 skips");
+        n.x = 1000.0;
+        n.y = 655.0;
+        assert!(!should_cache(&n, bounds), "y < topWorld + 656 skips");
+        n.y = 3312.0; // > 3328 - 18
+        assert!(!should_cache(&n, bounds), "y > bottomWorld - 672 - height skips");
+        n.y = 1000.0;
+        assert!(should_cache(&n, bounds), "inside every inset caches again");
     }
 
     /// c2272 (a05-384): `CacheEnemy`'s `realLife != -1 && realLife !=
@@ -283,20 +333,21 @@ mod tests {
     /// never caches, its head (its own carrier) still does.
     #[test]
     fn cache_gate_skips_real_life_links_like_the_csharp() {
-        let mut n = Npc::new(NpcKind::DevourerTail, 0.0, 0.0, 1, 0.0);
+        let bounds = [0.0f32, 0.0f32, 4000.0, 4000.0];
+        let mut n = Npc::new(NpcKind::DevourerTail, 1000.0, 1000.0, 1, 0.0);
         n.extra_value = 2_000;
         n.worm_id = 9;
         n.seg_index = 2;
-        assert!(!should_cache(&n), "realLife != whoAmI: worm links never cache");
+        assert!(!should_cache(&n, bounds), "realLife != whoAmI: worm links never cache");
         n.seg_index = 0;
-        assert!(should_cache(&n), "the head is its own carrier (realLife == whoAmI)");
+        assert!(should_cache(&n, bounds), "the head is its own carrier (realLife == whoAmI)");
         n.seg_index = 2;
         n.worm_id = 0;
-        assert!(should_cache(&n), "an unlinked kind keeps the pre-wiring behaviour");
-        let mut b = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        assert!(should_cache(&n, bounds), "an unlinked kind keeps the pre-wiring behaviour");
+        let mut b = Npc::new(NpcKind::Zombie, 1000.0, 1000.0, 1, 0.0);
         b.extra_value = 2_000;
         b.boss = true;
-        assert!(!should_cache(&b), "the live NPC.boss field gates too");
+        assert!(!should_cache(&b, bounds), "the live NPC.boss field gates too");
     }
 
     /// c2269 (a05-385): the `RespawnEnemyID` fold table (`NPCID.cs:4470-4514`)
@@ -317,6 +368,7 @@ mod tests {
         let m = RevengeMarker {
             location: Vec2::new(1000.0, 2000.0),
             kind: NpcKind::Zombie,
+            slime: SlimeVariant::Blue,
             npc_type: i32::from(crate::npc::wire_net_id(NpcKind::Zombie)),
             npc_ai_style: NpcKind::Zombie.ai_style() as i32,
             hp_percent: 1.0,

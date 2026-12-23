@@ -74,7 +74,7 @@
 //!   `PlaceSmallPile` boulder-seat veto + `anyLava` guard, the
 //!   spider pass's `shroomCount > 1` retry veto + `ILied` tail dispatch +
 //!   remix y-bands, the webs pass's DST row-50 start + `ILied` honey arm and
-//!   `SpiderWallRemover` (`:77279-77344`, WIRED by the W4-g41 follow-up —
+//!   `SpiderWallRemover` (`:78435-78514`, WIRED by the W4-g41 follow-up —
 //!   its `FinishNotTheBees` host is ported in `not_the_bees.rs`) land with it.
 //!   Census: `docs/research/93-spider-cave-census.md`.
 //! - M5-SEED-1 ports the for-the-worthy arms of this file against the world's
@@ -90,9 +90,10 @@
 //!   pair (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
 //!   (`:17510-17516`) is now ported; the drunk arm skips it (the port's
 //!   drunk path is a single draw, exactly the C#).
-//! - no `GenVars.shimmerPosition`/`shimmerSafetyDistance` in the port
-//!   (shimmer is not a worldgen liquid yet) — the moss pass's shimmer
-//!   exclusion arm (`WorldGen.cs:17585`, `:17604`, `:17614`) is skipped.
+//! - the moss pass's shimmer exclusion is ported: `gv.shimmer_position`
+//!   (published by `step_shimmer` before `step_moss`) and
+//!   `SHIMMER_SAFETY_DISTANCE` (150) gate arms B/C/D
+//!   (`WorldGen.cs:17707`, `:17728`, `:17739`).
 //! - the `Webs And Honey` hive arm keys on wall 86 (`WallID.HiveUnsafe`),
 //!   which the port's beehive pass does not paint (`structures.rs:404` uses
 //!   its own walls), so that arm is a no-op until the beehive wall lands.
@@ -943,7 +944,7 @@ fn write_stalactite(world: &mut World, x: i32, y: i32, frame_x: i32, frame_y: i3
 
 // --- the Stalac pass (W4-d106 R4) ---------------------------------------------
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the ±380 beach
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) — the ±380 beach
 /// margins above the ocean level. Shared with `cleanup::final_cleanup`
 /// (W4-d106 R6's sand-fall gate).
 pub(crate) fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
@@ -953,15 +954,15 @@ pub(crate) fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> b
     x < 380 || x > world.width - 380
 }
 
-/// The support-type test the Stalac slope-clear arms read (`WorldGen.cs:22080`
-/// / `:22084`): stone 1 / snow 147 / ice 161 / ebonstone 25 / crimstone 203,
+/// The support-type test the Stalac slope-clear arms read (`WorldGen.cs:22273`
+/// / `:22277`): stone 1 / snow 147 / ice 161 / ebonstone 25 / crimstone 203,
 /// or any `tileStone` / `tileMoss` kind. Reads the tile TYPE regardless of
 /// active state (the C# does).
 fn speleothem_support(kind: u16) -> bool {
     matches!(kind, 1 | 147 | 161 | 25 | 203) || td::TILE_STONE.has(kind) || td::TILE_MOSS.has(kind)
 }
 
-/// `Stalac` (`GenPassNameID.SpeleothemsAndGemTrees`, `WorldGen.cs:22038-22120`)
+/// `Stalac` (`GenPassNameID.SpeleothemsAndGemTrees`, `WorldGen.cs:22227-22313`)
 /// — W4-d106 R4. The gem-tree scatter + the stalactite/stalagmite placement
 /// over the underground, plus the surface snow/ice/evil speleothems. Runs on
 /// one name-seeded [`UnifiedRandom`] (the gem-tree grower
@@ -1943,7 +1944,7 @@ fn no_spider_caves_i_lied_more_spider_caves(world: &World) -> bool {
         .contains(crate::seeds::MicroSeedFlags::MANY_SPIDER_CAVES)
 }
 
-/// `Gem Caves` (`WorldGen.cs:17428-17471`).
+/// `Gem Caves` (`WorldGen.cs:17542-17586`).
 pub(crate) fn pass_gem_caves(
     world: &mut World,
     rng: &mut Rng,
@@ -2102,7 +2103,7 @@ pub(crate) fn pass_moss(
     let mut neon_moss_type = NEON_MOSS[neon];
     let mut caves = 0u32;
     // Arm A — the neon moss biomes. W4-c29: the C#'s `num2`/`num3` ledger
-    // (`:17554-17566`) — a rejected anchor bumps `num2` (the consecutive-reject
+    // (`:17675-17693`) — a rejected anchor bumps `num2` (the consecutive-reject
     // streak) and only advances `num3` (the placed count) once the streak
     // passes `maxTilesX`; an accepted anchor RESETS `num2` and advances `num3`
     // at once. The draft advanced the placed count on every attempt, so a
@@ -2254,7 +2255,7 @@ pub(crate) fn pass_moss(
             targets -= 1.0;
         }
     }
-    // Arm E — the lava moss (`:17624-17658`).
+    // Arm E — the lava moss (`:17746-17779`).
     let mut budget = world.width as f64 * 0.065;
     // `:17746-17750` — the remix lava-moss budget doubles.
     if remix {
@@ -3467,7 +3468,7 @@ mod tests {
             row += 10;
         }
         // A blue dungeon brick inside the 101x101 box rejects the anchor; an
-        // empty box accepts it (`:17545` + `Main.tileDungeon`).
+        // empty box accepts it (`:17666` + `Main.tileDungeon`).
         let idx = w.index(1000, 560);
         w.tiles[idx].kind = 41;
         w.tiles[idx].flags |= FLAG_ACTIVE;
@@ -3547,7 +3548,7 @@ mod tests {
         assert_eq!(rng.next_u32(), replay.next_u32(), "no draw on refusal");
     }
 
-    /// The full pass (`:20729-20768`): the scatter plants gems on the free
+    /// The full pass (`:20891-20931`): the scatter plants gems on the free
     /// underground cells; the weighted styles spread across the bands.
     #[test]
     fn the_random_gems_pass_scatters_the_gems() {
@@ -3637,7 +3638,7 @@ mod tests {
         assert_eq!(rng.next_u32(), replay.next_u32(), "no draw on refusal");
     }
 
-    /// The full pass (`:20769-20812`): the long moss grows on the free
+    /// The full pass (`:20932-20979`): the long moss grows on the free
     /// neighbours of the moss tiles.
     #[test]
     fn the_moss_grass_pass_grows_the_long_moss() {

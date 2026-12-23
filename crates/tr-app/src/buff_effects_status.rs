@@ -342,8 +342,10 @@ pub fn run_status_buff_chain(
         // `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
         // continue;` (checked BEFORE the `:9946-9949` decrement): a slot
         // already at timer 0 (e.g. left by the purge's no-rescan sweep) is
-        // skipped, not armed. The live wiring twins (`player.rs:8965` /
-        // `buff_frame_wiring.rs:257`) still use `< 0` — cross-file fix pending.
+        // skipped, not armed. The live wiring twins (`player.rs` / 
+        // `buff_frame_wiring.rs`) use `< 0`; `buffs::update_buffs_tick` marks
+        // an already-dead slot -1, so `time == 0` there is exactly the 1 -> 0
+        // expiry tick and the mismatch is resolved (c4467-c4476).
         if slots.buff_type[j] <= 0 || slots.buff_time[j] <= 0 {
             j += 1;
             continue;

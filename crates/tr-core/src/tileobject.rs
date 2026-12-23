@@ -3962,11 +3962,12 @@ mod tests {
     }
 
     #[test]
-    fn s1_f_7b_place_item_tile_rides_the_world_place_rng() {
-        // The registry consumer (`edit::place_item_tile`, Player.cs:39773)
-        // passes `World::place_rng` as Main.rand: one `next_max(3)` per
-        // sunflower placement, deterministic per world seed, and the
-        // non-random defs draw nothing.
+    fn s1_f_7b_place_item_tile_rides_the_caller_rng() {
+        // The registry consumer (`edit::place_item_tile_with_rng`,
+        // Player.cs:39773) draws its `Main.rand.Next(3)` from the CALLER's
+        // active stream (c24344: `UpdatePlayers` on the live route): one
+        // `next_max(3)` per sunflower placement, in order, and the legacy
+        // `World::place_rng` stand-in is left untouched.
         let sunflower_kind = 27u16;
         let mut a = sunflower_world();
         a.seed = 777;
@@ -3974,29 +3975,51 @@ mod tests {
         let mut b = sunflower_world();
         b.seed = 777;
         b.seed_frame_rng();
+        let place_rng_before = a.place_rng.clone();
+        let mut rng_a = crate::unified_random::UnifiedRandom::new(777);
+        let mut rng_b = crate::unified_random::UnifiedRandom::new(777);
         let mut witness = crate::unified_random::UnifiedRandom::new(777);
         for x in [10, 14, 18] {
             let expected = witness.next_max(3);
-            assert!(crate::edit::place_item_tile(&mut a, x, 19, sunflower_kind, 0, 1));
-            assert!(crate::edit::place_item_tile(&mut b, x, 19, sunflower_kind, 0, 1));
+            assert!(crate::edit::place_item_tile_with_rng(
+                &mut a, x, 19, sunflower_kind, 0, 1, &mut rng_a
+            ));
+            assert!(crate::edit::place_item_tile_with_rng(
+                &mut b, x, 19, sunflower_kind, 0, 1, &mut rng_b
+            ));
             assert_eq!(a.tile(x, 19).unwrap().frame_x, (36 * expected) as i16);
-            assert_eq!(a.tiles, b.tiles, "same seed, same placements");
-            assert_eq!(a.place_rng, witness, "one draw per placement, in order");
+            assert_eq!(a.tiles, b.tiles, "same rng, same placements");
+            assert_eq!(rng_a, witness, "one draw per placement, in order");
+            assert_eq!(
+                a.place_rng, place_rng_before,
+                "place_rng is not the item stream"
+            );
         }
         // The production randomCache stays None (the onlyCheck writeback is
         // not ported — TileObject.cs:826-837), so every placement draws fresh.
         assert_eq!(a.tile_object_random_cache, None);
         // A non-random def (bench 18) spends no draw.
-        let before = a.place_rng.clone();
-        assert!(crate::edit::place_item_tile(&mut a, 24, 19, 18, 0, 1));
-        assert_eq!(a.place_rng, before, "no RandomStyleRange, no draw");
+        let before = rng_a.clone();
+        assert!(crate::edit::place_item_tile_with_rng(
+            &mut a, 24, 19, 18, 0, 1, &mut rng_a
+        ));
+        assert_eq!(rng_a, before, "no RandomStyleRange, no draw");
         // The framing stream is untouched by placement draws.
         let mut c = sunflower_world();
         c.seed = 777;
         c.seed_frame_rng();
         let frame_before = c.frame_rng.clone();
-        assert!(crate::edit::place_item_tile(&mut c, 10, 19, sunflower_kind, 0, 1));
-        assert_eq!(c.frame_rng, frame_before, "place_rng is a separate stream");
+        let mut rng_c = crate::unified_random::UnifiedRandom::new(777);
+        assert!(crate::edit::place_item_tile_with_rng(
+            &mut c,
+            10,
+            19,
+            sunflower_kind,
+            0,
+            1,
+            &mut rng_c
+        ));
+        assert_eq!(c.frame_rng, frame_before, "frame_rng is a separate stream");
     }
 
     // ---- M1.4-TO-4 phase 1 (DW-1.2): the herb/pot/pile registry slice ------

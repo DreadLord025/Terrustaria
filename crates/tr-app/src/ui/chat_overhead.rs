@@ -5,12 +5,14 @@
 //! `spriteBatch.Begin`/`DrawPlayerChatBubbles`/`End` block).
 //!
 //! The state half rides [`crate::player::OverheadMessage`]
-//! (`Player.cs:765-784`): `ChatHelper.DisplayMessage`'s author arm
+//! (`Player.cs:749-768`): `ChatHelper.DisplayMessage`'s author arm
 //! (`ChatHelper.cs:86-87`) arms it, `Player.Update` ticks the 400-tick
 //! timer (`Player.cs:24554-24557`).
 //!
-//! Deferred (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"):
-//! the `[c:...]` snippet markup (flat text like `chat.rs`), the gravity-flip
+//! `NewMessage` parses the markup into `snippets` (`ParseMessage`,
+//! `Player.cs:764`) and this pass draws/measures them like
+//! `ChatManager.LayoutSnippets`/`GetStringSize`. Deferred
+//! (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"): the gravity-flip
 //! anchor arm (`gravDir` stays 1) and the F11 gate: the caller
 //! (`ui/mod.rs:1182`) still draws this pass before its `if hide_ui` branch —
 //! moving the call behind that branch (c2452) is a cross-file `ui/mod.rs`
@@ -45,8 +47,9 @@ pub(crate) fn chat_draw_position(p: &Player, camera: Vec2, zoom: f32, screen: Ve
 /// `(0, messageSize.Y/2)`, then minus `messageSize/2`, floored —
 /// `(anchor − messageSize/2).Floor()` with the extra half-height Y lift.
 /// `messageSize` is `ChatManager.GetStringSize(MouseText, snippets, One)`
-/// (`Player.cs:781`, `ChatManager.cs:184-198`) — one flat snippet measures
-/// like `DynamicSpriteFont.MeasureString` (`ui::text_wrap::measure_string`).
+/// (`Player.cs:765`, `ChatManager.cs:184-198`) — item and glyph snippets are
+/// 24/26 px `UniqueDraw` boxes, plain snippets measure like
+/// `DynamicSpriteFont.MeasureString` (`ui::text_wrap::measure_string`).
 pub(crate) fn overhead_origin(anchor: Vec2, size: Vec2) -> Vec2 {
     let lifted = Vec2::new(anchor.x, anchor.y - size.y * 0.5);
     (lifted - size * 0.5).floor()
@@ -532,7 +535,7 @@ fn overlay_peer_player(world: &tr_core::World, rp: &crate::net::PlayerNet) -> Pl
     for i in 0..10usize {
         p.dye_slots[i] = slot_kind(79 + i as i16);
     }
-    p.hide_misc = [rp.hide_misc & 1 != 0, rp.hide_misc & 2 != 0];
+    p.hide_misc = std::array::from_fn(|i| (rp.hide_misc >> i) & 1 != 0);
     p
 }
 

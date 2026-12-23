@@ -847,6 +847,103 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             return true;
         }
     }
+    // `Player.cs:32692-32701`: a right-click on a torch (`TileID.Sets.Torches`
+    // — the 4 set — or the 50 frameX==90 variant) runs `WorldGen.KillTile(myX,
+    // myY)`, consumes the click (`flag2 = true`) and arms the quick-grapple
+    // lock.
+    let torch = app
+        .world
+        .tile(tx, ty)
+        .filter(|t| t.active())
+        .is_some_and(|t| td::SET_TORCHES.has(t.kind) || (t.kind == 50 && t.frame_x == 90));
+    if torch {
+        super::break_tile(app, tx, ty);
+        if let Some(p) = app.player.as_mut() {
+            p.gamepad_enable_grapple_cooldown(); // `:32700`
+        }
+        app.world_key = None;
+        return true;
+    }
+    // `Player.cs:32586-32590`: the fireworks rocket (tile 216) runs
+    // `WorldGen.LaunchRocket(myX, myY, fromWiring: false)` (`WorldGen.cs:
+    // 62757-62779`): the variant from `frameY / 40`, the anchor up one on a
+    // `frameY % 40 == 18`, projectile `167 + num2` straight up (150 damage,
+    // knockback 7) and both fixture cells deactivated.
+    let clicked = app
+        .world
+        .tile(tx, ty)
+        .filter(|t| t.active())
+        .map(|t| (t.kind, t.frame_x, t.frame_y));
+    if let Some((216, _frame_x, frame_y)) = clicked {
+        let mut num = i32::from(frame_y);
+        let mut num2 = 0i32;
+        while num >= 40 {
+            num -= 40;
+            num2 += 1;
+        }
+        let mut y = ty;
+        if num == 18 {
+            y -= 1;
+        }
+        let kind = 167 + num2 as u16;
+        let (hw, hh) =
+            crate::projectile::proj_data(kind).map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+        app.projectiles.spawn_with_data_ai_owned(
+            kind,
+            app.local_id as u8,
+            tx as f32 * 16.0 + 8.0 - hw,
+            y as f32 * 16.0 + 4.0 + 2.0 - hh,
+            0.0,
+            -8.0,
+            150,
+            7.0,
+            0.0,
+            0.0,
+        );
+        for cy in [y, y + 1] {
+            if let Some(mt) = app.world.tile_mut(tx, cy) {
+                mt.flags &= !tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        app.world_key = None;
+        return true;
+    }
+    // `Player.cs:32632-32636`: the fireworks box (tile 335) runs
+    // `WorldGen.LaunchRocketSmall(myX, myY, fromWiring: false)`
+    // (`WorldGen.cs:62781-62797`): the anchor shifts left/up on its own 18
+    // frame, then `415 + Main.rand.Next(4)` straight up (the draw is on the
+    // `UpdatePlayers` stream — the tile use runs inside `Player.ItemCheck`).
+    if let Some((335, frame_x, frame_y)) = clicked {
+        let mut x = tx;
+        let mut y = ty;
+        if frame_x == 18 {
+            x -= 1;
+        }
+        if frame_y == 18 {
+            y -= 1;
+        }
+        let kind = 415
+            + app
+                .rngs
+                .stream(crate::app::RngKey::UpdatePlayers)
+                .next_range(0, 4) as u16;
+        let (hw, hh) =
+            crate::projectile::proj_data(kind).map_or((2.0, 2.0), |d| (d.w * 0.5, d.h * 0.5));
+        app.projectiles.spawn_with_data_ai_owned(
+            kind,
+            app.local_id as u8,
+            x as f32 * 16.0 + 16.0 - hw,
+            y as f32 * 16.0 + 2.0 - hh,
+            0.0,
+            -8.0,
+            0,
+            0.0,
+            0.0,
+            0.0,
+        );
+        app.world_key = None;
+        return true;
+    }
     let direction = app.player.as_ref().map(|p| p.facing).unwrap_or(1);
     // W4-g24 — the trapdoor/tall-gate arms (`TileInteractionsUse`'s
     // 386/387 branch `Player.cs:32290-32303` and the 388/389 branch
@@ -3423,8 +3520,8 @@ mod tests {
 
     #[test]
     fn the_golem_altar_consumes_a_cell_and_summons() {
-        // `TileInteractionsUse`'s altar arm (`Player.cs:32755-32790`) +
-        // `NPC.SpawnOnPlayer`'s case-245 column scan (`NPC.cs:80475-80531`):
+        // `TileInteractionsUse`'s altar arm (`Player.cs:33072-33104`) +
+        // `NPC.SpawnOnPlayer`'s case-245 column scan (`NPC.cs:81451-81513`):
         // the Power Cell 1293 in the inventory with hardmode and Plantera
         // down pays one cell and puts the Golem at the altar column's
         // `(up + up + down) / 3`; a missing gate refuses free.
@@ -3913,7 +4010,7 @@ mod tests {
         assert_eq!(app.world.tile(10, 18).map(|t| t.kind), Some(10), "the door closed");
     }
 
-    /// I9-21 — `Player.cs:32401-32422` + `DD2Event.cs:1765-1801`: a
+    /// I9-21 — `Player.cs:32702-32748` + `DD2Event.cs:1765-1801`: a
     /// right-click on the Eternia Crystal Stand (466) consumes the press and,
     /// during the Old One's Army, a live 548 whose Bottom is within 36 px of
     /// the clicked tile shortens the wave break (`TimeLeftBetweenWaves > 60`

@@ -5,8 +5,9 @@
 #   pwsh tools/test.ps1 test -p tr-core          # any cargo subcommand
 #   pwsh tools/test.ps1 nextest run -p tr-app --bin terraria-rust
 #
-# The default skips `persist::tests::migrates_version_2_kinds_to_item_ids`
-# (the one known-broken test; see AGENTS.md). A plain `cargo test` is fine
+# The default runs the whole workspace; `persist::tests::
+# migrates_version_2_kinds_to_item_ids` now runs too (its fixture was repaired
+# and the permanent skip was removed; see AGENTS.md). A plain `cargo test` is fine
 # once the fixtures exist; use this wrapper on a fresh checkout or after
 # deleting `assets/test/`.
 #
@@ -24,8 +25,7 @@ if ($cargoArgs.Count -eq 0) {
         'nextest', 'run',
         '--workspace',
         '--no-fail-fast',
-        '--test-threads', '4',
-        '-E', 'not test(migrates_version_2_kinds_to_item_ids)'
+        '--test-threads', '4'
     )
 }
 

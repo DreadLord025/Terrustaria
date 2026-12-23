@@ -100,24 +100,23 @@ pub(crate) fn cycle_previous(order: &[&str], current: &str) -> String {
     }
 }
 
-/// The `Main.cUp..cMount` defaults (`Main.cs:1979-2005`), seeded by the
-/// static initializer (`Main.cs:67163-67176`) and restored by
-/// `ResetKeyBindings` (`Main.cs:52459-52475`).
+/// The `Main.cUp..cMount` defaults (`Main.cs:2161-2187`), restored by
+/// `ResetKeyBindings` (`Main.cs:53909-53925`).
 pub(super) fn default_keybinds() -> [String; 14] {
-    // The one table (`Main.cs:67163-67176` seeded into the menuMode 27 row
-    // order, `:50505-50520`) — `crate::input_map` owns it so the Reset row and
-    // the input pass cannot drift.
+    // The one table (`Main.cs:51866-51870` menuMode 27 row order) —
+    // `crate::input_map` owns it so the Reset row and the input pass cannot
+    // drift.
     crate::input_map::default_binds()
 }
 
-/// The `Main.cMap*` defaults (`Main.cs:67190-67195`), restored inline by the
-/// menuMode 272727 Reset row (`Main.cs:50451-50456`).
+/// The `Main.cMap*` defaults (`Main.cs:2233-2243`), restored inline by the
+/// menuMode 272727 Reset row (`Main.cs:51809-51819`).
 pub(super) fn default_map_binds() -> [String; 6] {
     crate::input_map::default_map_binds()
 }
 
 
-/// The menuMode 131 Accept gate (`Main.cs:50905-50923`): `array2[2]` stays
+/// The menuMode 131 Accept gate (`Main.cs:52283-52301`): `array2[2]` stays
 /// `true` unless `Convert.ToInt32(Main.getPort)` lands in `1..=65535`.
 /// `Convert.ToInt32` accepts surrounding whitespace and a sign
 /// (`NumberStyles.Integer`), so the port trims before parsing.
@@ -289,14 +288,14 @@ impl Menu {
     fn main_items(&self) -> Vec<Item> {
         vec![
             // `Lang.menu[12]`/`[13]`/`[131]` + `UI.ResourcePacks`, `Lang.menu[14]`,
-            // `UI.Credits`, `Lang.menu[15]` (`Main.cs:48908-48971`).
+            // `UI.Credits`, `Lang.menu[15]` (`Main.cs:50260-50325`).
             Item::new(crate::lang::menu(12), Act::Out(Action::Singleplayer)),
             Item::new(crate::lang::menu(13), Act::Nav(Page::Multiplayer)),
-            // `Lang.menu[131]` (`Main.cs:48928-48935`): `menuMode = 888`,
+            // `Lang.menu[131]` (`Main.cs:50275-50281`): `menuMode = 888`,
             // `Main.MenuUI.SetState(Main.AchievementsMenu)` — the
             // achievements menu overlay (M6-ACH-2).
             Item::new(crate::lang::menu(131), Act::Out(Action::Achievements)),
-            // menuMode 11 row 4 (`Main.cs:48949-48957`): the no-Steam else
+            // menuMode 0 row 3 (`Main.cs:50297-50302`): the no-Steam else
             // branch — `UI.ResourcePacks` opens `OpenResourcePacksMenu(null)`
             // (W4-d84 row 5; the Steam `UI.Workshop` hub row needs Steam).
             Item::new(
@@ -304,8 +303,8 @@ impl Menu {
                 Act::Out(Action::ResourcePacks),
             ),
             Item::new(crate::lang::menu(14), Act::Nav(Page::Settings)),
-            // Row 5 (`Main.cs:48964-48971`): `UI.Credits` sets
-            // `menuMode = 3000` (`:48967-48969`); the
+            // Row 5 (`Main.cs:50312-50318`): `UI.Credits` sets
+            // `menuMode = 3000` (`:50316-50317`); the
             // `SkyManager.Activate("CreditsRoll")` cinematic is the
             // documented deviation — the port's credits page draws the
             // world backdrop + the Back row.

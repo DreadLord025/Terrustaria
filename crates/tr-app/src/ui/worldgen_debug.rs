@@ -709,15 +709,21 @@ mod tests {
         let sky = feed_with(SeedFlags::from(SeedFlags::SKYBLOCK), MicroSeedFlags::none());
         let sky_rows = pass_rows(&sky);
         let dunes_sky = *sky_rows.iter().find(|r| r.name == "Dunes").unwrap();
-        assert!(!dunes_sky.enabled, "skyblock denyAll prunes Dunes");
+        // Dunes is added unconditionally (`WorldGen.cs:11551`) and runs its
+        // dungeon-setup prefix before its own `!Skyblock.denyAllGeneration`
+        // gate (`:11553-11560`), so skyblock keeps it enabled (body-gated).
+        assert!(dunes_sky.enabled, "skyblock keeps Dunes enabled (body gate)");
         let mut sky = sky;
         let before = pass_state(&dunes_sky, &sky, "");
         assert!(!before.completed && !before.skipped);
         // Skyblock: steps 0,1 (Terrain), 2 (plan spans), 3 (Skyblock) apply
-        // before the pruned Dunes step.
+        // before the Dunes step; Dunes itself is the fifth applied step.
         sky.completed_steps = 4;
         let reached = pass_state(&dunes_sky, &sky, "");
-        assert!(!reached.enabled && reached.completed && reached.skipped);
+        assert!(reached.enabled && !reached.completed && !reached.skipped);
+        sky.completed_steps = 5;
+        let done = pass_state(&dunes_sky, &sky, "");
+        assert!(done.enabled && done.completed && !done.skipped);
     }
 
     /// Every row resolves its icon through `GetPassIcon(pass.Name)`

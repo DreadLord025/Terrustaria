@@ -101,6 +101,12 @@ pub(crate) struct ArrivalState {
     /// True on the tick the 7200-check body ran (so the homeless arm knows
     /// whether `priority_before_check` is this tick's snapshot).
     pub(crate) check_ran: bool,
+    /// c25807 — the daytime homeless roll (`Main.cs:66896`
+    /// `Next((int)(27000.0 / dayRate)) == 0`), pre-drawn in the `npcs` phase
+    /// ahead of the Old Man FTW `Next(3)` and the party `Next(40)` so the
+    /// `UpdateTime` stream order matches `Main.UpdateTime`; consumed by
+    /// `weather::update_world_time`'s homeless arm.
+    pub(crate) pending_homeless_roll: Option<bool>,
     /// `Main.townNPCCanSpawn`, indexed by [`LADDER`] position so the table
     /// stays checkable in the ladder's order (`NpcKind` has no stable index).
     pub(crate) can_spawn: [bool; LADDER.len()],
@@ -119,6 +125,7 @@ impl ArrivalState {
             prioritized: None,
             priority_before_check: None,
             check_ran: false,
+            pending_homeless_roll: None,
             can_spawn: [false; LADDER.len()],
         }
     }

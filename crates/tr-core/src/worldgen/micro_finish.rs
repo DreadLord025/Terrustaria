@@ -45,8 +45,14 @@ pub(crate) fn run_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
 
 /// The `FinalizeSecretSeeds` paint/coat arms, in the C#'s dispatch order
 /// (`WorldGen.cs:626-649`: echo and illuminant first, then gray, negative,
-/// rainbow).
-pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+/// `DoRandomSpawn` (`:642-645`, between negative `:638-641` and rainbow
+/// `:646-649`), rainbow).
+pub(crate) fn run(
+    world: &mut World,
+    gv: &mut super::pipeline::GenVars,
+    rng: &mut Rng,
+    opts: &GenOptions,
+) {
     let micro = opts.micro_flags;
     let count = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
@@ -60,6 +66,13 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
     if micro.contains(MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE) {
         paint_everything_negative(world, rng, micro, count);
+    }
+    // `WorldGen.cs:642-645`: `if (randomSpawn.Enabled) DoRandomSpawn();` →
+    // `DoRandomSpawn` (`:1883-1890`): `if (!GenVars.worldSpawnHasBeenRandomized)
+    // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }`.
+    if micro.contains(MicroSeedFlags::RANDOM_SPAWN) && !gv.world_spawn_has_been_randomized {
+        super::seed_tails::randomize_world_spawn(world, gv, rng, opts.flags, micro);
+        super::seed_tails::do_additional_changes_around_spawn_if_needed(world, rng, opts.flags);
     }
     if micro.contains(MicroSeedFlags::RAINBOW_STUFF) {
         rainbow_stuff(world, rng, micro);

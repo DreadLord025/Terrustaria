@@ -154,8 +154,8 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
         }
         // The sky scan + the sand/gemstone proximity refusal
         // (`:11866-11889`): a refused active tile does NOT abort the column —
-        // the C# keeps the `k` loop running (`:11866-11889`; the `break` at
-        // `:11886` sits in the placement arm), and the
+        // the C# keeps the `k` loop running (the `break` at `:11886` sits in
+        // the placement arm), and the
         // already-set refusal flag latches, so no deeper tile can place either.
         let mut refused = false;
         for k in 0..world_surface as i32 {
@@ -305,15 +305,15 @@ pub(crate) fn pass_dirt_wall_backgrounds(world: &mut World, rng: &mut Rng, layer
     }
 }
 
-/// The `Clay` pass (`WorldGen.cs:11959-12007`): three clay-40 TileRunner
+/// The `Clay` pass (`WorldGen.cs:11996-12044`): three clay-40 TileRunner
 /// bands — `area * 2E-05` blobs above `worldSurfaceLow`, `area * 5E-05` in
 /// `[worldSurfaceLow, worldSurfaceHigh + 1)`, `area * 2E-05` in
 /// `[worldSurfaceHigh, rockLayerHigh + 1)` (remix replaces the last two
 /// with one `area * 7E-05` band `[rockLayer - 25, maxTilesY - 350)`) — then
 /// the surface tidy sweep: under every column's first active tile above
 /// `worldSurface - 1`, clay in the next five rows reverts to dirt
-/// (`:11989-12005`). The runner's own `case 53` protection keeps clay out
-/// of sand (`tile_runner.rs`, `WorldGen.cs:76934`). Draw order per blob:
+/// (`:12026-12042`). The runner's own `case 53` protection keeps clay out
+/// of sand (`tile_runner.rs`, `WorldGen.cs:78061-78074`). Draw order per blob:
 /// x → y → strength → steps.
 pub(crate) fn pass_clay(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let (width, height) = (world.width, world.height);
@@ -324,7 +324,7 @@ pub(crate) fn pass_clay(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let surface_high = layers.surface_high as i32;
     let rock_high = layers.rock_high as i32;
     // (y-band lo/hi, strength lo/hi, steps lo/hi, density) — the C#'s three
-    // loops (`:11964-11987`); the hi bounds keep the C#'s +1s verbatim.
+    // loops (`:12001-12023`); the hi bounds keep the C#'s +1s verbatim.
     let bands: [(i32, i32, i32, i32, i32, i32, f64); 3] = if remix {
         // `WorldGen.cs:12010` reads `(int)GenVars.rockLayer` — the raw
         // pre-snap value (`world.rock_raw`), not the /6-snapped
@@ -362,7 +362,7 @@ pub(crate) fn pass_clay(world: &mut World, rng: &mut Rng, layers: &Layers) {
             );
         }
     }
-    // The surface tidy sweep (`:11989-12005`): the first active tile of
+    // The surface tidy sweep (`:12026-12042`): the first active tile of
     // each column (scanning rows 1..worldSurface-1) clears clay in the
     // five rows starting AT it. No RNG.
     for m in 5..width - 5 {
@@ -381,17 +381,17 @@ pub(crate) fn pass_clay(world: &mut World, rng: &mut Rng, layers: &Layers) {
     }
 }
 
-/// `GenVars.smallHolesBeachAvoidance` (`WorldGen.cs:11204`):
+/// `GenVars.smallHolesBeachAvoidance` (`WorldGen.cs:11230`):
 /// `beachSandRandomCenter + 20` = (275 + 5 + 40) + 20 = 340
-/// (`:11191-11192`). Shared by Small Holes and Dirt Layer Caves.
+/// (`:11217-11218`). Shared by Small Holes and Dirt Layer Caves.
 const SMALL_HOLES_BEACH_AVOIDANCE: i32 = 340;
 
-/// The `Small Holes` pass (`WorldGen.cs:12008-12066`): `area * 0.0015`
+/// The `Small Holes` pass (`WorldGen.cs:12045-12104`): `area * 0.0015`
 /// PAIRED diggers — one `Next(5) == 0` lottery per pair picks the type for
 /// BOTH runners (-2 water fill on a hit, -1 air otherwise), then the small
 /// (2..5, 2..20) and the large (8..15, 7..30) runners each roll their own
 /// point through the beach + spawn-middle rejection loop. The
-/// tenth-anniversary arm's `while` condition (`:12027`) is the C#'s
+/// tenth-anniversary arm's `while` condition (`:12065`) is the C#'s
 /// verbatim `x < 0.2·w && x > 0.8·w` — unsatisfiable, so the loop never
 /// re-rolls; kept as the literal condition here (never true). Both depth
 /// arms read `GenVars.worldSurface` (the running last-column surface), not
@@ -420,13 +420,13 @@ pub(crate) fn pass_small_holes(
     let rock_layer = layers.rock_layer;
     let count = ((width * height) as f64 * 0.0015) as i32;
     for _ in 0..count {
-        // The per-pair type lottery (`:12018-12022`).
+        // The per-pair type lottery (`:12056-12060`).
         let kind = if rng.range(0, 5) == 0 { -2 } else { -1 };
-        // --- the small runner (`:12023-12048`) ---
+        // --- the small runner (`:12061-12086`) ---
         let mut x = rng.range(0, width);
         let mut y = rng.range(surface_high as i32, height);
         if !remix && anniversary {
-            // The C#'s unsatisfiable condition, verbatim (`:12027`).
+            // The C#'s unsatisfiable condition, verbatim (`:12065`).
             while (x as f64) < width as f64 * 0.2
                 && (x as f64) > width as f64 * 0.8
                 && (y as f64) < gen_world_surface
@@ -447,7 +447,7 @@ pub(crate) fn pass_small_holes(
             steps = (steps as f64 * 0.9) as i32;
         }
         dig(world, rng, x, y, strength, steps, kind, layers, gv);
-        // --- the large runner (`:12049-12063`) ---
+        // --- the large runner (`:12087-12101`) ---
         let mut x = rng.range(0, width);
         let mut y = rng.range(surface_high as i32, height);
         while small_holes_rejected(x, y, width, surface_high, gen_world_surface) {
@@ -464,7 +464,7 @@ pub(crate) fn pass_small_holes(
     }
 }
 
-/// The Small Holes rejection gate (`WorldGen.cs:12035`, `:12051`): the
+/// The Small Holes rejection gate (`WorldGen.cs:12073`, `:12089`): the
 /// beach margins above `worldSurfaceHigh`, or the spawn middle
 /// `(0.45, 0.55)` above `GenVars.worldSurface` (strict inequalities here).
 fn small_holes_rejected(
@@ -482,8 +482,9 @@ fn small_holes_rejected(
 }
 
 /// One `TileRunner(type)` dig with the depth anchors the -2 water fill
-/// reads (`WorldGen.cs:76895-76909`: `GenVars.waterLine`/`lavaLine`) — the
-/// lane's shared runner call for the negative-kind diggers.
+/// reads (`WorldGen.cs:78023-78038`: `GenVars.waterLine`/`lavaLine` and
+/// `Main.rockLayer`) — the lane's shared runner call for the negative-kind
+/// diggers.
 #[allow(clippy::too_many_arguments)]
 fn dig(
     world: &mut World,
@@ -508,6 +509,7 @@ fn dig(
         &TileRunnerOpts {
             water_line: gv.water_line as f64,
             lava_line: gv.lava_line as f64,
+            rock_layer: layers.rock_layer,
             ..TileRunnerOpts::for_world(world)
         },
     );
@@ -639,6 +641,7 @@ pub(crate) fn pass_rock_layer_caves(
                         no_y_change: true,
                         water_line: gv.water_line as f64,
                         lava_line: gv.lava_line as f64,
+                        rock_layer: layers.rock_layer,
                         ..TileRunnerOpts::for_world(world)
                     },
                 );
@@ -681,7 +684,7 @@ mod tests {
     }
 
     /// The blobs land in the C# band: seeds roll in
-    /// `[worldSurface, rockLayer)` (`WorldGen.cs:11704`), so no sand sits
+    /// `[worldSurface, rockLayer)` (`WorldGen.cs:11738`), so no sand sits
     /// more than one walker's reach (strength ≤ 69 → radius ≤ 34, plus the
     /// ≤ 1-tile-per-step drift) above the world-surface line.
     #[test]
@@ -717,7 +720,7 @@ mod tests {
     }
 
     /// A6-1 witness: remix Sand Patches must spend the classic `y` draw FIRST
-    /// and then overwrite it (`WorldGen.cs:11704-11708`). Width 1 keeps the
+    /// and then overwrite it (`WorldGen.cs:11737-11742`). Width 1 keeps the
     /// spawn-middle rejection inert (`x == 0` is never inside `(0.46, 0.54)`),
     /// so the ledger is exactly x → classic y → remix y. The old
     /// `if remix { remix } else { classic }` form skipped the classic word and
@@ -747,9 +750,9 @@ mod tests {
     }
 
     /// Mount Caves: on the vanilla-width canvas the pass raises dirt above
-    /// the flat surface and publishes its anchors (`WorldGen.cs:11847-11849`).
-    /// The anchors sit ≥100 apart (the spacing gate `:11815`) and outside
-    /// the ±90 spawn middle (`:11808`).
+    /// the flat surface and publishes its anchors (`WorldGen.cs:11882-11885`).
+    /// The anchors sit ≥100 apart (the spacing gate `:11851`) and outside
+    /// the ±90 spawn middle (`:11844`).
     #[test]
     fn mount_caves_raise_dirt_and_publish_spaced_anchors() {
         let (w, h) = (4200, 400);
@@ -775,7 +778,7 @@ mod tests {
         }
     }
 
-    /// The sand proximity refusal (`WorldGen.cs:11838`): a sand tile inside
+    /// The sand proximity refusal (`WorldGen.cs:11874`): a sand tile inside
     /// the ±50×±25 window of the column's first active tile refuses the
     /// mountain. A world paved with sand at the surface raises nothing.
     #[test]
@@ -795,7 +798,7 @@ mod tests {
 
     /// Dirt Wall Backgrounds: the wall paints start one row BELOW the
     /// first fully-solid 2×3 block (the latch trips after the row's paint,
-    /// `WorldGen.cs:11884-11891`) and stop at `worldSurface + num ≤
+    /// `WorldGen.cs:11915-11928`) and stop at `worldSurface + num ≤
     /// worldSurface + 10`; a snow column carries wall 40, a jungle wall 64
     /// cell keeps its wall.
     #[test]
@@ -840,9 +843,9 @@ mod tests {
         assert!(painted > 0, "no walls painted");
     }
 
-    /// Clay: the blobs land (the 4200×1200 canvas gives 100 + 252 + 100
+    /// Clay: the blobs land (the 1000×400 canvas gives 8 + 20 + 8
     /// runners) and the tidy sweep leaves no clay in the five rows under
-    /// any column's first active tile (`WorldGen.cs:11989-12005`).
+    /// any column's first active tile (`WorldGen.cs:12026-12042`).
     #[test]
     fn clay_blobs_land_and_the_surface_sweep_clears_the_top_rows() {
         let (w, h) = (1000, 400);
@@ -913,8 +916,8 @@ mod tests {
 
     /// Small Holes: the diggers open air below `worldSurfaceHigh` and the
     /// 1-in-5 lottery fills some pockets with liquid OUTSIDE the
-    /// `[waterLine, lavaLine]` band (`WorldGen.cs:12019-12021`; the
-    /// runner's -2 arm gates on `l < waterLine || l > lavaLine`, `:76895`).
+    /// `[waterLine, lavaLine]` band (`WorldGen.cs:12056-12060`; the
+    /// runner's -2 arm gates on `l < waterLine || l > lavaLine`, `:78023`).
     #[test]
     fn small_holes_dig_air_and_fill_water_pockets() {
         let (w, h) = (1000, 400);
@@ -932,7 +935,7 @@ mod tests {
             .count();
         assert!(air > 0, "no holes dug");
         // The -2 arm fills water above the water line or below the lava
-        // line (`:76895`: `l < GenVars.waterLine || l > GenVars.lavaLine`).
+        // line (`:78023`: `l < GenVars.waterLine || l > GenVars.lavaLine`).
         let water = (layers.surface_high as i32..200)
             .chain(301..h)
             .flat_map(|y| (0..w).map(move |x| (x, y)))

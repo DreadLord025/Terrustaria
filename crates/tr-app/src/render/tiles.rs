@@ -1038,7 +1038,7 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
         for (i, hide) in p.hide_visible_accessory.iter_mut().enumerate() {
             *hide = (rp.hide_visible_accessory >> i) & 1 != 0;
         }
-        p.hide_misc = [rp.hide_misc & 1 != 0, rp.hide_misc & 2 != 0];
+        p.hide_misc = std::array::from_fn(|i| (rp.hide_misc >> i) & 1 != 0);
         let slot_kind = |slot: i16| -> u16 {
             rp.inventory
                 .get(&slot)
@@ -5126,6 +5126,10 @@ pub(crate) fn draw_tiles(
             martian_light,
             allow_emit_effects: emit_effects,
             master_color: 0.0,
+            // `Main.drawToScreen = Lighting.UpdateEveryFrame` (`Main.cs:
+            // 63436-63443`, `Lighting.cs:77-87`): the fused pass's own
+            // Retro/Trippy predicate (`line 1454` above).
+            draw_to_screen,
         };
         let shadow = crate::render::tile_attach::run_shadow(
             world, wind, light, &shadow_inputs,
@@ -5287,6 +5291,7 @@ pub(crate) fn draw_tiles(
                 params.mouse_text_color,
                 *ess_scale,
                 params.disco,
+                player.map_or(0, |pl| pl.misc_counter),
             );
         }
     }
@@ -6097,9 +6102,10 @@ fn tile_light_tier_bytes(
 ///
 /// `light` is the caller's RAW (pre-`GlobalBrightness`) byte map; `style.shade`
 /// multiplies by `brightness` once later. The non-multiplicative arms (the
-/// 61/703 + 83 byte writes, the 84 pulse blend and the 262..=268 `Main.shine`
-/// +100 add) are therefore evaluated in brightness-applied byte space and
-/// divided back to raw space here (a16-t07-4 / a16-068).
+/// 61/703 + 83 byte writes, the 84 pulse blend, the 481-483 cracked-brick
+/// breathe and the 262..=268 `Main.shine` +100 add) are therefore evaluated
+/// in brightness-applied byte space and divided back to raw space here
+/// (a16-t07-4 / a16-068 / c21016).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cell_light(
     kind: u16,
@@ -6189,7 +6195,8 @@ pub(crate) fn cell_light(
         }
     }
     let tile_solid = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
-    // `GetFinalLight` (`TileDrawing.cs:4358-4402`): the tint multiply,
+    // `GetFinalLight` (`TileDrawing.cs:4394-4427`, `actColor` `:4418-4421`):
+    // the tint multiply,
     // fullbright white, actuation ghost and `Main.shine`/tileShine2. The
     // minecart path's non-white tint is the only caller-side variant and is
     // not used by the tile arms.
@@ -7632,6 +7639,30 @@ mod tests {
         // The dark-merge gate counts the glow record (:971 flag) — the
         // shared `tile_draw_gate` receives `glow.is_some()` (J1-1).
         assert!(body.contains("glow.is_some(),"));
+    }
+
+    /// c5243 witness: the live pass runs the second-switch glow record for
+    /// tree kinds too — ash-tree 634 emits `GlowMask[315]`
+    /// (`TileDrawing.cs:6181-6185`) with the 20x20 first-switch metrics
+    /// (`:4696-4716`) while the dedicated trunk arm keeps its sprite.
+    #[test]
+    fn c5243_tree_kinds_run_the_glow_switch() {
+        let src = include_str!("tiles.rs");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let arm = &body
+            [body
+                .find("} else if is_tree && marker.is_none() {")
+                .expect("c5243 tree glow arm")
+                ..body
+                    .find("(tr_core::drawdata::TileDrawData::default(), None)")
+                    .expect("tree fallback arm")];
+        assert!(
+            arm.contains("crate::drawdata_cases_a::glow_switch(")
+                && arm.contains("dd.width = 20;")
+                && arm.contains("(dd, glow)"),
+            "tree kinds must run the second-switch glow record (ash tree 634 -> GlowMask[315])"
+        );
     }
 
     /// S1-G-1f draw-feed witness: the animator's rows/counters feed the

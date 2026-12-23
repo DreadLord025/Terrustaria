@@ -53,6 +53,7 @@ use SkyEntityType::*;
 /// maps around (`AmbientSky.cs:45-49`) — distinct from `player_center`, which
 /// `VirtualCamera` (`Graphics/VirtualCamera.cs:13`) uses. `player_y` is the
 /// pixel Y for the height gates.
+#[derive(Clone, Copy)]
 pub(crate) struct AmbienceCtx<'a> {
     pub world: &'a tr_core::World,
     pub day_time: bool,
@@ -93,6 +94,12 @@ pub(crate) struct AmbienceCtx<'a> {
     /// feeds 60 on a dial fast-forward, 5 while every player sleeps, else 1
     /// (BG-21 landed).
     pub day_rate: i32,
+    /// `(byte)player.whoAmI` (`NetAmbienceModule.cs:13`) of the player the
+    /// spawn is anchored to (`AmbienceServer.SpawnForPlayer`,
+    /// `AmbienceServer.cs:200-202`): the local slot for the scheduler's
+    /// `FindPlayerThatCanSeeBackgroundAmbience` pick, or the relayed packet's
+    /// player on a client (`NetAmbienceModule.cs:34`).
+    pub player_id: u8,
 }
 
 /// One ambient sky entity: the `SkyEntity` base fields (`AmbientSky.cs:19-33`)
@@ -136,6 +143,10 @@ pub(crate) struct SkyEntity {
     /// The spawn seed, relayed to clients by the `82` ambience module
     /// (`NetAmbienceModule`).
     pub net_seed: i32,
+    /// The spawning player's `whoAmI` the `82` packet carries
+    /// (`NetAmbienceModule.SerializeSkyEntitySpawn`'s `(byte)player.whoAmI`,
+    /// `NetAmbienceModule.cs:13`).
+    pub net_player: u8,
     /// Whether this spawn has been broadcast to the clients already.
     pub net_sent: bool,
 }
@@ -467,16 +478,54 @@ impl SkyEntity {
     }
 }
 
+/// One `Main.player[]` entry the `AmbienceServer` scheduler reads
+/// (`AmbienceServer.cs:87-187`): the active flag, `player.Center` (the
+/// `VirtualCamera` spawn anchor) and `position.Y` (the height gates). `local`
+/// marks the port's local player — its `Zone*` flags are the scene-metrics
+/// fields on [`AmbienceCtx`]; a remote peer snapshot (`PlayerNet`) carries no
+/// zone flags, so the per-player secondary conditions read `false` for it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AmbiencePlayer {
+    /// `Player.whoAmI` (host slot id; the local fallback uses 0).
+    pub id: u32,
+    /// `Player.active`.
+    pub active: bool,
+    /// `Player.Center`.
+    pub center: Vec2,
+    /// `Player.position.Y` (hitbox top, `AmbienceServer.cs:191`).
+    pub y: f32,
+    /// This entry is the port's local player (its zones live on the ctx).
+    pub local: bool,
+}
+
 /// The `AmbientSky : CustomSky` manager (`AmbientSky.cs:16-1538`) plus the
-/// `AmbienceServer` scheduler (`AmbienceServer.cs:9-204`). The C# "Ambience"
-/// sky activation flag collapses into "the entity list is non-empty".
+/// `AmbienceServer` scheduler (`AmbienceServer.cs:9-204`). `sky_active` mirrors
+/// membership of Ambience in `SkyManager._activeSkies` (set by
+/// `AmbientSky.Spawn`'s `Activate`, cleared in the tick whose entity walk
+/// empties `_entities`, `AmbientSky.cs:1394-1397`); the entity walk and
+/// `_frameCounter` only run while it is set.
 pub(crate) struct Ambience {
     /// The seed of the last `spawn` call — stamped onto the entities it
     /// creates so the net tick can relay them (`NetAmbienceModule`).
     spawn_seed: i32,
-    /// `AmbientSky._entities` (`:1348`, a `SlotVector<SkyEntity>(500)` — the
-    /// live set is what matters; spawn order is kept).
+    /// `AmbientSky._entities` (`:1348`, a `SlotVector<SkyEntity>(500)`). The
+    /// port keeps a spawn-ordered `Vec` (documented deviation: C# enumerates
+    /// the slot vector in reused slot-index order, see ANALYSIS).
     pub(crate) entities: Vec<SkyEntity>,
+    /// `AmbientSky._isActive` / membership in `SkyManager._activeSkies`
+    /// (`AmbientSky.cs:1346`, `SkyManager.cs:31-44`): true from a successful
+    /// `Spawn`'s `Activate` until the tick the entity list empties.
+    sky_active: bool,
+    /// The active `Main.player[]` entries (`AmbienceServer`): the port's local
+    /// player plus `remote_players` snapshots, refreshed by the frame before
+    /// the scheduler runs. Empty = local-only fallback through the ctx.
+    players: Vec<AmbiencePlayer>,
+    /// `NetAmbienceModule.Deserialize`'s `Main.QueueMainThreadAction` queue
+    /// (`NetAmbienceModule.cs:34-37`): regular/forced spawns drawn by the
+    /// scheduler construct at the end of the tick (`drain_pending_spawns`,
+    /// `Main.cs:17063-17065`), reading the post-`DoUpdate` player/wind/time
+    /// state. `(type, seed, chosen player id)`.
+    pending_spawns: Vec<(SkyEntityType, i32, Option<u32>)>,
     /// `AmbientSky._frameCounter` (`:1350`): the global clock entities measure
     /// their lifetime against.
     frame_counter: i32,
@@ -493,9 +542,12 @@ pub(crate) struct Ambience {
     /// `AmbienceServer._forcedSpawns` (`:28`): queued
     /// `(SkyEntityType, targetPlayer)` pairs, -1 = any eligible player.
     forced_spawns: Vec<(SkyEntityType, i32)>,
-    /// The 60 Hz accumulator (`Main.Update` runs the scheduler once per tick,
-    /// `Main.cs:17214`).
-    accumulator: f32,
+    /// The 60 Hz accumulator of the pre-gate `SkyManager.Update` entity walk
+    /// (`Main.cs:17414`, `Main.cs:17214`).
+    entity_accumulator: f32,
+    /// The 60 Hz accumulator of the post-gate `AmbienceServer.Update`
+    /// (`Main.cs:17489-17491`).
+    scheduler_accumulator: f32,
     /// The `TR_AMBIENCE` test pin: the next forced spawn uses this seed
     /// instead of drawing the scheduler stream, keeping the entity's
     /// attributes reproducible for screenshots.
@@ -513,12 +565,22 @@ impl Ambience {
         Self {
             entities: Vec::new(),
         spawn_seed: 0,
+            sky_active: false,
+            players: Vec::new(),
+            pending_spawns: Vec::new(),
             frame_counter: 0,
             updates_until_next_attempt: i32::MIN,
             forced_spawns: Vec::new(),
-            accumulator: 0.0,
+            entity_accumulator: 0.0,
+            scheduler_accumulator: 0.0,
             pinned_seed: None,
         }
+    }
+
+    /// Refresh the `Main.player[]` list the scheduler reads
+    /// (`FindPlayerThatCanSeeBackgroundAmbience`, `SpawnForcedEntities`).
+    pub(crate) fn set_players(&mut self, players: Vec<AmbiencePlayer>) {
+        self.players = players;
     }
 
     /// `AmbienceServer`'s constructor (`AmbienceServer.cs:57-59`): the world
@@ -568,26 +630,15 @@ impl Ambience {
         self.updates_until_next_attempt = i32::MAX;
     }
 
-    /// The per-frame entry point: fixed-step 60 Hz like the original's update
-    /// cadence (the rain accumulator precedent), so a variable display rate
-    /// does not drift the frame counter. The scheduler's draws ride the bare
-    /// `Main.rand` stand-in (`Main.cs:17214-17216` runs `AmbienceServer.Update`
-    /// outside every `SwapRandom` block — `NamedRngs::global()`).
+    /// The combined per-frame entry point (tests / direct callers): fixed-step
+    /// 60 Hz like the original's update cadence (the rain accumulator
+    /// precedent), so a variable display rate does not drift the frame
+    /// counter. One tick runs the entity walk (`AmbientSky.Update`, `:1371-1400`)
+    /// then the scheduler (`AmbienceServer.Update`, `:96-128`) and drains the
+    /// tick's queued spawns. The scheduler's draws ride the bare `Main.rand`
+    /// stand-in (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
+    /// every `SwapRandom` block — `NamedRngs::global()`).
     pub(crate) fn update(&mut self, dt: f32, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
-        self.advance(dt, ctx, Some(rng));
-    }
-
-    /// c1863: the entity-only half. `AmbientSky.Update` runs inside
-    /// `SkyManager.Instance.Update` (`Main.cs:17414`) for EVERY netMode; only
-    /// `AmbienceServer.Update` (`Main.cs:17489`) is gated on `netMode != 1`.
-    /// A multiplayer client (`netMode == 1`) still ticks its relayed sky
-    /// entities (`NetAmbienceModule.cs:34-37` -> `AmbientSky.Spawn`), so the
-    /// entity walk must not sit behind the scheduler gate.
-    pub(crate) fn update_entities(&mut self, dt: f32, ctx: &AmbienceCtx) {
-        self.advance(dt, ctx, None);
-    }
-
-    fn advance(&mut self, dt: f32, ctx: &AmbienceCtx, mut rng: Option<&mut UnifiedRandom>) {
         // The `AmbienceServer` ctor's `ResetSpawnTime()` (`AmbienceServer.cs:57-59`):
         // the port cannot draw from `new()` (no RNG there), so the owed
         // constructor draw is paid on the first update, before any entity or
@@ -596,30 +647,106 @@ impl Ambience {
         // constructs via [`Self::new_at_world_load`] at world load).
         // Only the exact `i32::MIN` sentinel means "owed": a negative countdown
         // from `-= day_rate` (`AmbienceServer.cs:99-103`) must fall through to
-        // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#. The
-        // entity-only path carries no scheduler RNG, so it pays nothing.
+        // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#.
         if self.updates_until_next_attempt == i32::MIN {
-            if let Some(r) = rng.as_mut() {
-                self.reset_spawn_time(ctx, &mut **r);
-            }
+            self.reset_spawn_time(ctx, rng);
         }
-        self.accumulator += dt;
         const STEP: f32 = 1.0 / 60.0;
-        while self.accumulator >= STEP {
-            self.accumulator -= STEP;
-            self.step_once(ctx, rng.as_mut().map(|r| &mut **r));
+        self.entity_accumulator += dt;
+        self.scheduler_accumulator += dt;
+        while self.entity_accumulator >= STEP || self.scheduler_accumulator >= STEP {
+            if self.entity_accumulator >= STEP {
+                self.entity_accumulator -= STEP;
+                self.tick_entities(ctx);
+            }
+            if self.scheduler_accumulator >= STEP {
+                self.scheduler_accumulator -= STEP;
+                self.update_scheduler(ctx, rng);
+                self.drain_pending_spawns(ctx);
+            }
         }
     }
 
-    /// One 60 Hz tick: `AmbientSky.Update` (`:1343-1367`) ×`max(1, dayRate)`
-    /// then (when the scheduler RNG is present) `Main.AmbienceServer.Update()`
-    /// (`Main.cs:17214-17216`). The entities are walked FIRST, so a spawn
-    /// created this tick gets its first update on the following tick, as in
-    /// `Main.Update`.
-    fn step_once(&mut self, ctx: &AmbienceCtx, rng: Option<&mut UnifiedRandom>) {
+    /// c1863 + c0104: the pre-gate `SkyManager.Instance.Update` half
+    /// (`Main.cs:17414`, `SkyManager.cs:24-46` → `AmbientSky.Update`
+    /// `:1371-1400`). Runs for EVERY netMode and BEFORE `UpdateWindyDayState`
+    /// (`Main.cs:17460`), so the entity walk reads the previous tick's
+    /// storm/happy-windy flags; only `AmbienceServer.Update`
+    /// (`Main.cs:17489`) is gated on `netMode != 1`.
+    pub(crate) fn update_entities(&mut self, dt: f32, ctx: &AmbienceCtx) {
+        const STEP: f32 = 1.0 / 60.0;
+        self.entity_accumulator += dt;
+        while self.entity_accumulator >= STEP {
+            self.entity_accumulator -= STEP;
+            self.tick_entities(ctx);
+        }
+    }
+
+    /// c0104: the post-gate `AmbienceServer.Update` half (`Main.cs:17489`).
+    /// The frame calls this from `ambience_phase` and drains the queued
+    /// spawns at the end of the world tick (`drain_pending_spawns`, the
+    /// `ConsumeAllMainThreadActions` slot); direct callers get both here.
+    pub(crate) fn update_scheduler_phase(
+        &mut self,
+        dt: f32,
+        ctx: &AmbienceCtx,
+        rng: &mut UnifiedRandom,
+    ) {
+        if self.updates_until_next_attempt == i32::MIN {
+            self.reset_spawn_time(ctx, rng);
+        }
+        const STEP: f32 = 1.0 / 60.0;
+        self.scheduler_accumulator += dt;
+        while self.scheduler_accumulator >= STEP {
+            self.scheduler_accumulator -= STEP;
+            self.update_scheduler(ctx, rng);
+            self.drain_pending_spawns(ctx);
+        }
+    }
+
+    /// `Main._mainThreadActions` consume (`Main.cs:17040-17047`,
+    /// `:17063-17065`): `NetAmbienceModule.Deserialize` queues
+    /// `AmbientSky.Spawn(player, type, seed)` and it runs AFTER `DoUpdate`, so
+    /// the constructors read the end-of-tick player/wind/time state
+    /// (c0111). The queued player id resolves its spawn anchor
+    /// (`Main.player[playerId]` `Center`/`position.Y`); the fallback keeps
+    /// the ctx fields (local-only tests).
+    pub(crate) fn drain_pending_spawns(&mut self, ctx: &AmbienceCtx) {
+        if self.pending_spawns.is_empty() {
+            return;
+        }
+        for (ty, seed, player_id) in std::mem::take(&mut self.pending_spawns) {
+            let chosen = player_id.and_then(|id| self.players.iter().find(|p| p.id == id).copied());
+            let (spawn_ctx, who) = match chosen {
+                Some(p) => (
+                    AmbienceCtx {
+                        player_center: p.center,
+                        player_y: p.y,
+                        player_id: p.id as u8,
+                        ..*ctx
+                    },
+                    p.id as u8,
+                ),
+                None => (*ctx, ctx.player_id),
+            };
+            self.spawn_for(&spawn_ctx, ty, seed, who);
+        }
+    }
+
+    /// `AmbientSky.Update` (`AmbientSky.cs:1371-1400`) ×`max(1, dayRate)`
+    /// (`SkyManager.Update`, `SkyManager.cs:24-46`). The sky updates only
+    /// while it sits in `SkyManager._activeSkies`: `Spawn` activates it
+    /// (`:1533-1536`), the tick that empties `_entities` deactivates it
+    /// (`:1394-1397`), and `SkyManager` removes it after that update — so
+    /// `_frameCounter++` does not run for the remaining `dayRate` iterations
+    /// nor for later ticks until the next `Spawn`.
+    fn tick_entities(&mut self, ctx: &AmbienceCtx) {
         // The `MoonLord`/`MonolithMoonLord` conflict (`:1350-1353`) has no
         // ported counterpart sky yet — those skies cannot run in M1.
         for _ in 0..ctx.day_rate.max(1) {
+            if !self.sky_active {
+                break;
+            }
             self.frame_counter += 1;
             let frame_count = self.frame_counter;
             for entity in &mut self.entities {
@@ -642,12 +769,21 @@ impl Ambience {
                 }
             }
             self.entities.retain(|e| e.is_active);
-            // `:1361-1364`: an empty entity list deactivates the sky — the
-            // port's update/draw simply sees no entities.
+            if self.entities.is_empty() {
+                // `:1394-1397`: an empty entity list deactivates the sky.
+                self.sky_active = false;
+            }
         }
-        if let Some(rng) = rng {
-            self.update_scheduler(ctx, rng);
-        }
+    }
+
+    /// One 60 Hz tick: `AmbientSky.Update` ×`max(1, dayRate)` then
+    /// `AmbienceServer.Update` and the spawn drain. The entities are walked
+    /// FIRST, so a spawn created this tick gets its first update on the
+    /// following tick, as in `Main.Update`.
+    fn step_once(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
+        self.tick_entities(ctx);
+        self.update_scheduler(ctx, rng);
+        self.drain_pending_spawns(ctx);
     }
 
     /// `AmbienceServer.Update` (`:96-128`). Draw census (re-read 2026-11-14):
@@ -679,7 +815,8 @@ impl Ambience {
         }
         // `FindPlayerThatCanSeeBackgroundAmbience` (`:170-178`): `Next(num)`
         // is consumed only when a visible player exists (`num != 0`); the
-        // port is single player, so `num` is 1 and the pick is always 0.
+        // port's scheduler runs on the local player's context (single-player
+        // ambience simulation), so `num` is 1 and the pick is `ctx.player_id`.
         if !self.player_sees_ambience(ctx) {
             return;
         }
@@ -750,7 +887,16 @@ impl Ambience {
                 // The unpinned seed is `SerializeSkyEntitySpawn`'s bare
                 // `Main.rand.Next()` (`NetAmbienceModule.cs:13`).
                 let seed = self.pinned_seed.take().unwrap_or_else(|| rng.next());
-                self.spawn(ctx, ty, seed);
+                // `:159-162`: an explicit `targetPlayer` spawns for that
+                // slot (`Main.player[targetPlayer]`); `-1` uses the
+                // `FindPlayerThatCanSeeBackgroundAmbience` pick (the context
+                // player, `ctx.player_id`).
+                let player = if target == -1 {
+                    ctx.player_id
+                } else {
+                    target.clamp(0, 255) as u8
+                };
+                self.spawn_for(ctx, ty, seed, player);
             }
         }
     }
@@ -809,6 +955,22 @@ impl Ambience {
     /// constructor's RNG draw order is normative — keep it in sync with the
     /// C# lines cited per arm.
     pub(crate) fn spawn(&mut self, ctx: &AmbienceCtx, ty: SkyEntityType, seed: i32) {
+        self.spawn_for(ctx, ty, seed, ctx.player_id);
+    }
+
+    /// [`Self::spawn`] for `AmbienceServer.SpawnForPlayer(player, type)`
+    /// (`AmbienceServer.cs:200-203`): `player` is the `whoAmI` the
+    /// `NetAmbienceModule` packet is anchored to (`NetAmbienceModule.cs:13`).
+    /// The scheduler's `FindPlayerThatCanSeeBackgroundAmbience` pick is the
+    /// context player (`ctx.player_id`, the local slot); an explicit forced
+    /// spawn target overrides it.
+    fn spawn_for(
+        &mut self,
+        ctx: &AmbienceCtx,
+        ty: SkyEntityType,
+        seed: i32,
+        player: u8,
+    ) {
         if ty == BoneSerpent {
             // No case in `AmbientSky.Spawn` (`:1394-1480`): the packet is
             // silently ignored, exactly as the original does.
@@ -868,6 +1030,7 @@ impl Ambience {
         // per entity, all with seed 0.
         for (i, e) in self.entities[first..].iter_mut().enumerate() {
             e.net_seed = seed;
+            e.net_player = player;
             e.net_sent = i != 0;
         }
         // `AmbientSky._entities` is a `SlotVector<SkyEntity>(500)` (`:1320`);
@@ -996,6 +1159,7 @@ fn base_fading(fade_in: f32, fade_out: f32, brightness: f32, framing_speed: i32)
         is_active: true,
         state: EntityState::Plain,
         net_seed: 0,
+        net_player: 0,
         net_sent: false,
     }
 }
@@ -1575,6 +1739,7 @@ mod tests {
             camera_center: Vec2::new(1000.0 * 16.0 + 7.0, player_y - 21.0),
             player_y,
             day_rate: 1,
+            player_id: 0,
         }
     }
 

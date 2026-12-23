@@ -239,7 +239,7 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             // decrements nothing, but the Actuator IS `consumable`
             // (`Item.cs:11331`) and `ApplyItemTime` (:46885) sets
             // `itemTime == itemTimeMax`, so the generic consumable block
-            // (`Player.cs:43280-43325`, same tick, after `ItemCheck_OwnerOnlyCode`)
+            // (`Player.cs:43691-43736`, same tick, after `ItemCheck_OwnerOnlyCode`)
             // burns one — not ranged/coin, `CanConsumeConsumableItem` true
             // (:5496), no `ForceConsumption` override (:413). The v1 port kept
             // the stack whole; that was WRONG.
@@ -247,7 +247,15 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             // c2783: the `stack > 0` guard precedes `PlaceActuator`: a
             // degenerate 0-count slot places nothing, plays no feedback and
             // arms no cadence.
+            //
+            // c25076: C# keeps the drained slot at kind 849 / count 0 through
+            // the swing (`item.stack--` leaves the type, `:43728-43735`) and
+            // only `TurnToAir`s it at the animation-zero head (`:43234-43238`:
+            // `itemAnimation == 0 && item.IsAir && type != 0`).
             if app.inventory[app.selected].count == 0 {
+                if app.swing <= 0.0 {
+                    app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+                }
                 return false;
             }
             if !edit::place_actuator(&mut app.world, tx, ty) {
@@ -255,9 +263,6 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             }
             let slot = &mut app.inventory[app.selected];
             slot.count = slot.count.saturating_sub(1);
-            if slot.count == 0 {
-                *slot = crate::item::EMPTY_SLOT;
-            }
             wire_placed_feedback(app, tx, ty);
             true
         }

@@ -1100,7 +1100,7 @@ A task is done when its row's **verify** column is satisfied. The house rules
 
 1. **C# first.** Read the C# implementation and its callers before writing any
    Rust; keep the C# line citations in the code you port.
-2. **Tests:** `cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids`
+2. **Tests:** `cargo test --workspace`
    must be green **on the branch after the sync**. Note: cargo may exit 1 on
    success in this project — judge by the `test result: ok` lines only.
 3. **Determinism:** any change to an RNG stream, the fixed-step order or the

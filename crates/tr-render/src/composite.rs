@@ -96,14 +96,30 @@ fn composite_globals(screen: [f32; 2], cam: [f32; 2], zoom: f32, time: f32) -> G
     }
 }
 
-/// The composite camera for the vertex stage's
-/// `screen = (world - cam) * zoom + screen * 0.5`: XNA's
-/// `GameViewMatrix.TransformationMatrix` translation
-/// (`SpriteViewMatrix.cs:149-156`) is `cam = screen / (2 * zoom)`; a
-/// degenerate zero zoom falls back to the caller's camera.
+/// C# `SpriteViewMatrix.Rebuild`'s zoom snap: `Round(zoom * 128) / 128`
+/// (`SpriteViewMatrix.cs:149`, banker's rounding like `Utils.Round`).
+fn composite_zoom(zoom: f32) -> f32 {
+    (zoom * 128.0).round_ties_even() / 128.0
+}
+
+/// The layer-composite camera for the vertex stage's
+/// `screen = (world - cam) * zoom + screen * 0.5`, matching XNA's
+/// `GameViewMatrix.TransformationMatrix` (`SpriteViewMatrix.cs:149-156`):
+/// `zoomq = Round(zoom * 128) / 128` and `translation = Round(screen/2 -
+/// screen/(2*zoomq))`, so the matrix maps `q` to `(q - translation) * zoomq`
+/// (zoom about the screen centre). Equating `(q - cam) * zoomq + screen/2`
+/// gives `cam = translation + screen/(2*zoomq)` (about `screen/2`); the XNA
+/// 1/256 px offset is omitted like the world range. A degenerate zero zoom
+/// falls back to the caller's camera.
 fn composite_cam(screen: [f32; 2], zoom: f32, camera: [f32; 2]) -> [f32; 2] {
-    if zoom > 0.0 {
-        [screen[0] * 0.5 / zoom, screen[1] * 0.5 / zoom]
+    let z = composite_zoom(zoom);
+    if z > 0.0 {
+        let half = [screen[0] * 0.5, screen[1] * 0.5];
+        let t = [
+            (half[0] - half[0] / z).round_ties_even(),
+            (half[1] - half[1] / z).round_ties_even(),
+        ];
+        [t[0] + half[0] / z, t[1] + half[1] / z]
     } else {
         camera
     }
@@ -140,10 +156,10 @@ impl SpriteRenderer {
     /// `position` is the site's destination — already the C# screen-relative
     /// `target.Position - screenPosition` (the caller computes it with
     /// [`crate::targets::layer_composite_position`]), so it is projected with
-    /// the half-screen origin at `zoom`, not with the world view centre;
-    /// `camera` is the degenerate-zoom fallback, `screen` the backbuffer.
-    /// The target's own size drives the quad; the uv range is XNA's 0..1 with
-    /// no half-texel inset (`composite_globals`).
+    /// the zoom about the screen centre (C# `GameViewMatrix`, not the world
+    /// view centre); `camera` is the degenerate-zoom fallback, `screen` the
+    /// backbuffer. The target's own size drives the quad; the uv range is
+    /// XNA's 0..1 with no half-texel inset (`composite_globals`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_target_with(
         &mut self,
@@ -164,6 +180,7 @@ impl SpriteRenderer {
             compositor,
             gpu,
             &sampler,
+            true,
             dst,
             view,
             target_size,
@@ -176,7 +193,7 @@ impl SpriteRenderer {
         );
     }
 
-    /// [`Self::draw_target_with`] through the LINEAR clamp sampler:
+    /// [`Self::draw_target_with`] through the ANISOTROPIC clamp sampler:
     /// `CaptureCamera._downscaleSampleState = SamplerState.AnisotropicClamp`
     /// (`CaptureCamera.cs:107`) is the sampler of the capture's only
     /// downscale draw (`_spriteBatch.Begin(..., _downscaleSampleState, ...)`
@@ -197,11 +214,12 @@ impl SpriteRenderer {
         time: f32,
         load: wgpu::LoadOp<wgpu::Color>,
     ) {
-        let sampler = self.linear_sampler.clone();
+        let sampler = self.anisotropic_sampler.clone();
         self.draw_target_bound(
             compositor,
             gpu,
             &sampler,
+            false,
             dst,
             view,
             target_size,
@@ -216,13 +234,17 @@ impl SpriteRenderer {
 
     /// The shared target-composite body; `sampler` selects the atlas
     /// `PointClamp` ([`Self::draw_target_with`]) or the capture downscale's
-    /// linear clamp ([`Self::draw_target_scaled_with`]).
+    /// anisotropic clamp ([`Self::draw_target_scaled_with`]), and `game_view`
+    /// selects the C# `GameViewMatrix` zoom-about-centre camera (layer
+    /// composites) or the identity top-left anchored one (capture downscale,
+    /// `CaptureCamera.cs:198-199`).
     #[allow(clippy::too_many_arguments)]
     fn draw_target_bound(
         &mut self,
         compositor: &mut TargetCompositor,
         gpu: &Gpu,
         sampler: &wgpu::Sampler,
+        game_view: bool,
         dst: &wgpu::TextureView,
         view: &wgpu::TextureView,
         target_size: (u32, u32),
@@ -234,17 +256,33 @@ impl SpriteRenderer {
         load: wgpu::LoadOp<wgpu::Color>,
     ) {
         let device = &gpu.device;
-        // The C# batch maps a drawn coordinate `q` through
-        // `GameViewMatrix.TransformationMatrix` = `(q - translation) * zoom`
-        // with `translation = screen/2 - screen/(2*zoom)`
-        // (`SpriteViewMatrix.cs:149-156`), i.e. a composite drawn at
-        // `q = Position - screenPosition` lands at
-        // `(q - screen/(2*zoom)) * zoom + screen/2` — exactly the vertex
-        // stage's `(world - cam) * zoom + screen*0.5` with
-        // `cam = screen/(2*zoom)`. `position` is already that screen-relative
-        // `q`, so the world view centre here would subtract the camera a
-        // second time and push the layer off-screen (`Main.cs:63901`).
-        let cam = composite_cam(screen, zoom, camera);
+        let (zoom, cam) = if game_view {
+            // The C# batch maps a drawn coordinate `q` through
+            // `GameViewMatrix.TransformationMatrix` = `(q - translation) * zoomq`
+            // with `zoomq = Round(zoom*128)/128` (`SpriteViewMatrix.cs:149`) and
+            // `translation = Round(screen/2 - screen/(2*zoomq))` (`:150-151`),
+            // so the zoom is about the screen centre: `(q - translation)*zoomq
+            // = q*zoomq - (screen/2)*(zoomq - 1)`. The vertex stage's
+            // `(world - cam) * zoomq + screen*0.5` reproduces that with
+            // `cam = translation + screen/(2*zoomq)` ≈ `screen/2`
+            // (`composite_cam`). `position` is already that screen-relative
+            // `q`, so the world view centre here would subtract the camera a
+            // second time and push the layer off-screen (`Main.cs:63901`).
+            (
+                composite_zoom(zoom),
+                composite_cam(screen, zoom, camera),
+            )
+        } else {
+            // `CaptureCamera.cs:198-199` draws the downscale under the identity
+            // matrix: `[0, FB]` maps onto `[0, size]` (`zoom = size/FB`), which
+            // needs the top-left anchored `cam = screen/(2*zoom)`.
+            let cam = if zoom > 0.0 {
+                [screen[0] * 0.5 / zoom, screen[1] * 0.5 / zoom]
+            } else {
+                camera
+            };
+            (zoom, cam)
+        };
         gpu.queue.write_buffer(
             &compositor.globals_buf,
             0,
@@ -368,11 +406,22 @@ mod tests {
 
     #[test]
     fn composite_cam_matches_xna_game_view_translation() {
-        // SpriteViewMatrix.cs:149-156: translation = screen/2 - screen/(2*zoom)
-        // → cam = screen/(2*zoom); at zoom 1.5 the screen centre maps to it.
+        // SpriteViewMatrix.cs:149-156: zoomq = Round(zoom*128)/128,
+        // translation = Round(screen/2 - screen/(2*zoomq)), matrix
+        // (q - translation) * zoomq → the screen centre stays at screen/2.
+        // zoom 1.5: translation = [320, 180], cam = translation + screen/(2*1.5)
+        // = [960, 540] (the old screen/(2*zoom) = [640, 360] shifted the
+        // composite by (screen/2)*(zoom - 1) = 480 px, 270 px vertically).
+        let cam = composite_cam([1920.0, 1080.0], 1.5, [0.0, 0.0]);
+        assert_eq!(cam, [960.0, 540.0]);
+        // The centre q = [960, 540] projects onto itself.
+        for (q, c) in [960.0f32, 540.0].into_iter().zip(cam) {
+            let mapped = (q - c) * 1.5 + q;
+            assert!((mapped - q).abs() < 1e-3, "centre {q} -> {mapped}");
+        }
         assert_eq!(
-            composite_cam([1920.0, 1080.0], 1.5, [0.0, 0.0]),
-            [640.0, 360.0]
+            composite_cam([1920.0, 1080.0], 1.0, [0.0, 0.0]),
+            [960.0, 540.0]
         );
         assert_eq!(
             composite_cam([1920.0, 1080.0], 0.0, [7.0, 9.0]),

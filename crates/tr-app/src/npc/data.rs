@@ -9707,9 +9707,9 @@ impl NpcKind {
             NpcKind::TravellingMerchant => 5,// 368
             NpcKind::Angler => 4,            // 369
             NpcKind::SkeletonMerchant => 4,  // 453
-            NpcKind::Golfer => 4,            // 441
+            NpcKind::Golfer => 4,            // 588
             NpcKind::DD2Bartender => 4,      // 550
-            NpcKind::Zoologist => 4,         // 588
+            NpcKind::Zoologist => 4,         // 633
             NpcKind::Princess => 2,          // 663
             NpcKind::OldMan => 0,            // 37
             NpcKind::TownCat

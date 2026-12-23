@@ -787,6 +787,7 @@ fn place_clusters_area_gen(
                     t.liquid = 0;
                     t.frame_x = 0;
                     t.frame_y = 0;
+                    t.wall_frame = 0; // `bTileHeader2/3` (`Tile.cs:254-255`)
                 }
             }
             if let Some(wall_kind) = wall {
@@ -860,6 +861,10 @@ fn add_tile_variance(
     for i in -20..desc.hive.w + 20 {
         for j in -20..desc.hive.h + 20 {
             let (x, y) = (i + desc.hive.x, j + desc.hive.y);
+            // `InWorld(x, y, 1)` (`:409`).
+            if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
+                continue;
+            }
             let Some(t) = world.tile(x, y) else { continue };
             if t.kind != TILE_SAND {
                 continue;
@@ -918,9 +923,9 @@ fn add_tile_variance(
                     kind = TILE_PALWORLD_DIGTOISE_SLEEPING;
                     style = 0;
                 }
-                place_tile(world, x, y - 1, kind, style);
+                place_tile(world, rng, x, y - 1, kind, style);
             } else if flag && rng.chance(5) {
-                place_tile(world, x, y - 1, TILE_ROLLING_CACTUS, 0);
+                place_tile(world, rng, x, y - 1, TILE_ROLLING_CACTUS, 0);
             } else if (flag ^ flag2) && rng.chance(5) {
                 // `WorldGen.PlaceTile(..., 165, mute: true, forced: true)`
                 // dispatches to `PlaceTight` (`WorldGen.cs:60525-60529`): the
@@ -936,7 +941,7 @@ fn add_tile_variance(
                 );
             } else if flag && rng.chance(5) {
                 let style = 29 + rng.range(0, 6);
-                place_tile(world, x, y - 1, TILE_PILE, style);
+                place_tile(world, rng, x, y - 1, TILE_PILE, style);
             }
         }
     }
@@ -950,13 +955,18 @@ fn add_tile_variance(
 /// 5-tile edge clamp and the multi-cell frames (a01-s39-1/-2); the 165
 /// stalactite arm is `PlaceTight` and rides
 /// [`super::spider_gem_moss::place_tight`] at the call site (a01-s38-2).
-fn place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+pub(crate) fn place_tile(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: u16, style: i32) {
     match kind {
         484 => super::place_helpers::place_2x2(world, x, y, 484, 0),
         751 => super::place_helpers::place_2x2(world, x, y, 751, 0),
         187 => super::place_helpers::place_3x2(world, x, y, 187, style),
         485 => {
-            let _ = crate::edit::place_object(world, x, y, 485, style, -1, -1);
+            // `PlaceObject` -> `CanPlace` spends `Main.rand.Next(4)`
+            // (`RandomStyleRange = 4`, `TileObject.cs:791-792`); in worldgen
+            // `Main.rand` is the pass stream, not `world.place_rng`.
+            let _ = crate::edit::place_object_with_landed_rng(
+                world, x, y, 485, style, -1, -1, &mut rng.0,
+            );
         }
         _ => {}
     }

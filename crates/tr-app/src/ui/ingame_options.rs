@@ -3154,6 +3154,11 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         // per-activation latch; the Back colour/hover pair
                         // must not survive from a previous open (F7/F4).
                         app.achievements_open = true;
+                        // `OnActivate` -> `InitializePage` + `UpdateOrder`
+                        // (`UIAchievementsMenu.cs:179,190`): snapshot the
+                        // retained row order at the open.
+                        app.achievements_order =
+                            crate::ui::achievements::sorted_row_snapshot(&app.achievements);
                         app.achievements_categories = [true; 4];
                         app.achievements_scroll = 0.0;
                         app.achievements_scroll_drag = None;

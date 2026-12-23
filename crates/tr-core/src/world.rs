@@ -824,13 +824,6 @@ pub struct World {
     /// `DD2Event.Ongoing` (the Old One's Army) — the crystal summon
     /// raises it, the win/loss clears it.
     pub dd2_event_ongoing: bool,
-    /// `DD2Event.OngoingDifficulty` (`DD2Event.cs:253-267`): latched ONCE by
-    /// `StartInvasion` from `FindProperDifficulty` (`:263`; an override at
-    /// `:264-267`). Every later wave budget / roster / kill-worth read
-    /// (`GetInvasionStatus` `:523`, `GetEnemiesForWave` `:539`,
-    /// `GetMonsterPointsWorth` `:549`, `SpawnMonsterFromGate` `:559`) uses
-    /// this latch; 0 = never latched (recompute from the world gates).
-    pub dd2_difficulty: i32,
     /// `NPC.waveNumber` — the Old One's Army's wave (1-3 tiers).
     pub dd2_wave: i32,
     /// `NPC.waveKills` — the current wave's kill count.
@@ -1501,7 +1494,6 @@ impl World {
             downed_pirates: false,
             downed_martians: false,
             dd2_event_ongoing: false,
-            dd2_difficulty: 0,
             // `DD2Event`'s statics start 0/0; `StartInvasion` writes
             // `waveNumber = 1` (`DD2Event.cs:275`) and the 300-tick hold
             // (`:288`, `SetEnemySpawningOnHold`), so a fresh world is 0.

@@ -678,9 +678,10 @@ impl Wind {
     /// hitbox in world pixels (`TopLeft`/`BottomRight`, the intersection
     /// against the integer `player.Hitbox` `Entity.cs:171-176`), the
     /// velocity and the camera rect (`CenteredRectangle(Camera.Center,
-    /// Camera.UnscaledSize)`). The C# scans `Main.myPlayer` in single-player
-    /// and all 255 slots on a client (`:75-86`); the port's roster is the
-    /// one local player.
+    /// Camera.UnscaledSize)`). `WindGrid.ScanPlayers` (`:73-86`) calls it
+    /// for the local slot in single-player and for all 255 slots on a
+    /// client; the draw caller scans its local player plus the remote
+    /// player snapshots.
     pub fn scan_player(
         &mut self,
         world: &World,

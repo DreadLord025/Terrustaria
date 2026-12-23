@@ -86,7 +86,12 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
     let ftw = world
         .seeds
         .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
-    let tile_solid = |kind: u16| TILE_SOLID.has(kind) && !(ftw && kind == 56);
+    let tile_solid = |kind: u16| {
+        TILE_SOLID.has(kind)
+            && !(ftw && kind == 56)
+            && !(kind == 190 && !world.tile_solid_190)
+            && !(kind == 192 && !world.tile_solid_192)
+    };
     for k in j..world.height {
         let floor_solid = world
             .tile(i, k)

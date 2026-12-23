@@ -610,31 +610,29 @@ mod tests {
     }
 
     /// `WorldGen.cs:44502-44523` — ten type-143 blocks on `Main.rand`,
-    /// each followed by ONE `genRand.Next(2)`; the two streams never
-    /// interleave. Both post arms fire across the replay.
+    /// each followed by ONE `genRand.Next(2)`; C# `genRand` aliases
+    /// `Main.rand` (`:4349`), so both draw from the same stream,
+    /// interleaved. Both post arms fire across the replay.
     #[test]
     fn w4_d54_paint_effect_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
         let mut rng = UnifiedRandom::new(54);
         let mut probe = UnifiedRandom::new(54);
-        let mut gen_rng = UnifiedRandom::new(7);
-        let mut gen_probe = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         let mut saw_big = false;
         let mut saw_small = false;
         for i in 0..100 {
-            paint_effect_dust(10, 20, 9, 0, &mut rng, &mut gen_rng, &mut dust, &ctx, &w);
+            paint_effect_dust(10, 20, 9, 0, &mut rng, &mut dust, &ctx, &w);
             for _ in 0..10 {
                 block(&mut probe, 143, 16, 16);
-                if gen_probe.next_max(2) == 0 {
+                if probe.next_max(2) == 0 {
                     saw_big = true;
                 } else {
                     saw_small = true;
                 }
             }
-            assert_eq!(rng.peek(), probe.peek(), "paint main stream @{i}");
-            assert_eq!(gen_rng.peek(), gen_probe.peek(), "paint gen stream @{i}");
+            assert_eq!(rng.peek(), probe.peek(), "paint stream @{i}");
             drain(&mut dust);
         }
         assert!(saw_big && saw_small, "both Next(2) arms exercised");
@@ -649,11 +647,10 @@ mod tests {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
         let mut rng = UnifiedRandom::new(54);
-        let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
-        paint_effect_dust(10, 20, 0, 30, &mut rng, &mut gen_rng, &mut dust, &ctx, &w);
+        paint_effect_dust(10, 20, 0, 30, &mut rng, &mut dust, &ctx, &w);
         // Replay the first spawn: the block's scale roll is the LAST
-        // Next(-20,21); re-derive it.
+        // Next(-20,21), then the same-stream Next(2) gate.
         let mut replay2 = UnifiedRandom::new(54);
         replay2.next_max(12);
         replay2.next_max(12);
@@ -661,8 +658,7 @@ mod tests {
         replay2.next_range(-20, 21);
         replay2.next_max(3);
         let scale = 1.0 + replay2.next_range(-20, 21) as f32 * 0.01;
-        let mut gen_replay = UnifiedRandom::new(7);
-        let big = gen_replay.next_max(2) == 0;
+        let big = replay2.next_max(2) == 0;
         let d = dust.slot(0);
         assert_eq!(d.color, Color::new(200, 200, 200, 150));
         assert_eq!(d.alpha, 50);
@@ -673,12 +669,11 @@ mod tests {
         // red at alpha 255 (the color-30 alpha arm is the ONLY one).
         let mut dust2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(54);
-        let mut gen2 = UnifiedRandom::new(7);
-        paint_effect_dust(10, 20, 1, 30, &mut rng2, &mut gen2, &mut dust2, &ctx, &w);
+        paint_effect_dust(10, 20, 1, 30, &mut rng2, &mut dust2, &ctx, &w);
         assert_eq!(dust2.slot(0).color, Color::new(255, 0, 0, 255));
     }
 
-    /// `WorldGen.cs:44090-44107` — coat 0 with a non-empty old-colour
+    /// `WorldGen.cs:44525-44546` — coat 0 with a non-empty old-colour
     /// list draws `Next(count)` BEFORE each spawn; coats 1/2 draw
     /// nothing extra and carry the fixed coating colours.
     #[test]
@@ -689,20 +684,17 @@ mod tests {
         for coat in [0u8, 1, 2, 3] {
             let mut rng = UnifiedRandom::new(54);
             let mut probe = UnifiedRandom::new(54);
-            let mut gen_rng = UnifiedRandom::new(7);
-            let mut gen_probe = UnifiedRandom::new(7);
             let mut dust = DustPool::new();
             for i in 0..50 {
-                paint_coat_effect_dust(10, 20, coat, &olds, &mut rng, &mut gen_rng, &mut dust, &ctx, &w);
+                paint_coat_effect_dust(10, 20, coat, &olds, &mut rng, &mut dust, &ctx, &w);
                 for _ in 0..10 {
                     if coat == 0 {
                         probe.next_max(2); // Next(oldColors.Count)
                     }
                     block(&mut probe, 143, 16, 16);
-                    gen_probe.next_max(2);
+                    probe.next_max(2); // genRand.Next(2) on the same stream
                 }
-                assert_eq!(rng.peek(), probe.peek(), "coat {coat} main @{i}");
-                assert_eq!(gen_rng.peek(), gen_probe.peek(), "coat {coat} gen @{i}");
+                assert_eq!(rng.peek(), probe.peek(), "coat {coat} stream @{i}");
                 drain(&mut dust);
             }
         }

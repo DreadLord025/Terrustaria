@@ -565,15 +565,15 @@ pub fn walk_down_slope(
     }
     let mut vy = vel[1];
     // `:1693-1698` — the scan bounds; the Y clamp's upper is
-    // `maxTilesY - 2 - 40` (the Utils.Clamp order: min first).
+    // `maxTilesY - 2 - 40` (`Utils.Clamp`, `Utils.cs:223-234`).
     let value = ((pos[0] / 16.0) as i32).clamp(0, world.width - 1);
     let value2 = (((pos[0] + width) / 16.0) as i32).clamp(0, world.width - 1);
     let raw3 = ((pos[1] + height + 4.0) / 16.0) as i32;
-    // The Utils.Clamp order: min first, then max — on a tiny world the
+    // `Utils.Clamp` checks the max before the min. On a tiny world the
     // upper goes negative and the scan rows read null tiles (the C#'s
     // `Main.tile[i, j] == null` arm; the port's `world.tile` → None).
     let upper3 = world.height - 2 - 40;
-    let value3 = if raw3 < 0 { 0 } else if raw3 > upper3 { upper3 } else { raw3 };
+    let value3 = if raw3 > upper3 { upper3 } else if raw3 < 0 { 0 } else { raw3 };
     let mut num = (value3 + 3) as f32 * 16.0;
     let mut num2 = -1i32;
     let mut num3 = -1i32;
@@ -686,12 +686,12 @@ pub fn step_up(
     }
     for i in 1..num4 + 2 {
         // `:3658` — `WorldGen.InWorld(num2, num3 - i * gravDir)` then the null check.
-        if !in_world_fluff(world, num2, num3 - i, 1) || world.tile(num2, num3 - i).is_none() {
+        if !in_world_fluff(world, num2, num3 - i, 0) || world.tile(num2, num3 - i).is_none() {
             return;
         }
     }
     // `:3663` — the sideways support cell, with the same border guard.
-    if !in_world_fluff(world, num2 - num, num3 - num4, 1)
+    if !in_world_fluff(world, num2 - num, num3 - num4, 0)
         || world.tile(num2 - num, num3 - num4).is_none()
     {
         return;
@@ -699,7 +699,7 @@ pub fn step_up(
     let mut flag = true;
     for j in 2..num4 + 1 {
         // `:3670` — the per-row `InWorld(num2, num3 - j * gravDir)` guard.
-        if !in_world_fluff(world, num2, num3 - j, 1) {
+        if !in_world_fluff(world, num2, num3 - j, 0) {
             return;
         }
         let Some(t) = world.tile(num2, num3 - j) else {
@@ -1153,8 +1153,9 @@ pub fn drown_collision(
     let num3 = value.clamp(0, world.width - 1);
     let value2 = value2.clamp(0, world.width - 1);
     // `Main.maxTilesY - 40` (`:1407-1408`) — the underworld boundary row.
-    // The C#'s `Utils.Clamp` folds a negative bound back onto itself (the
-    // scan then runs empty); the port clamps the bound at zero instead.
+    // The C#'s `Utils.Clamp` checks max before min (`Utils.cs:223-234`), so a
+    // negative upper (world under 40 rows) wins for rows above it; the port
+    // clamps the bound at zero instead.
     let bottom = world.height.saturating_sub(40).max(0);
     let value3 = value3.clamp(0, bottom);
     let value4 = value4.clamp(0, bottom);
@@ -3996,5 +3997,24 @@ mod tests {
         assert_eq!(tile_dust_amount(184, true, 110), 5);
         assert_eq!(tile_dust_amount(184, false, 0), 10);
         assert_eq!(tile_dust_amount(184, true, 0), 3);
+    }
+
+    /// `Collision.TileCollision` `hoik` gate (`Collision.cs:2412`/`:2432`):
+    /// with `hoik = false` (`Player.TileCollision` for width/height <= 16,
+    /// `Player.cs:23775-23776`) the left neighbour's right-hand ramp no longer
+    /// exempts the side hit.
+    #[test]
+    fn the_hoik_gate_blocks_the_slope_exemption_for_small_bodies() {
+        let mut w = world();
+        put(&mut w, 10, 10, 1);
+        put(&mut w, 9, 10, 1);
+        let si = w.index(9, 10);
+        w.tiles[si].set_slope(2);
+        let pos = [130.0f32, 150.0];
+        let vel = [12.0f32, 0.0];
+        let hoik = tile_collision_hoik(&w, pos, vel, 20.0, 20.0, false, false, true);
+        assert_eq!(hoik.vel, vel, "hoik=true passes the ramp side");
+        let no_hoik = tile_collision_hoik(&w, pos, vel, 20.0, 20.0, false, false, false);
+        assert_eq!(no_hoik.vel[0], 10.0, "hoik=false stops at the tile edge");
     }
 }

@@ -38,7 +38,7 @@ pub(crate) use rng::{NamedRngs, RngKey};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glam::Vec2;
@@ -640,6 +640,12 @@ pub(crate) struct App {
     /// fresh per `UIWorldCreationAdvanced` ctor, ticked once per UI update
     /// while the screen is live (W4-d85 doc-sweep).
     pub(crate) world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch,
+    /// The Select World list's per-card icon animation state — the Zenith
+    /// cards' `UpdateGlitchAnimation` walkers and the `UICyclingImage` frame
+    /// counter, reset when `UpdateWorldsList` rebuilds the cards
+    /// (`App::resort_worlds`) and ticked once per UI update while the screen
+    /// is live (`app/frame.rs`).
+    pub(crate) world_icon_state: ui::world_select::WorldIconState,
     /// L2-8 — the secret-seeds list's Back restores the SAME
     /// `UIWorldCreationAdvanced` instance (`UIWorldCreationAdvancedSecretSeeds
     /// List.cs:386-391`), so its glitch walker must not restart. Set by the
@@ -1112,8 +1118,21 @@ pub(crate) struct App {
     pub(crate) pvp_icons_forced: bool,
     pub(crate) audio: audio::Audio,
     pub(crate) music: audio::MusicSystem,
-    /// `Main.saveTime`: seconds since the last autosave (`Main.cs:19751-19765`).
-    pub(crate) autosave: f32,
+    /// `Main.saveTime`'s stopped elapsed portion (`Main.cs:19751-19765`): the
+    /// wall-clock autosave Stopwatch's battery while [`App::autosave_start`]
+    /// is `None` (`Stopwatch.Stop` adds it, `Reset` zeroes it).
+    pub(crate) autosave_elapsed: Duration,
+    /// `Main.saveTime`'s running anchor (`None` = stopped); `Some` mirrors
+    /// `Stopwatch.IsRunning` (`Main.cs:20017-20051`).
+    pub(crate) autosave_start: Option<Instant>,
+    /// Host&Play's folded 300 s toon arm fired since the last 600 s reset
+    /// (c3628: clients save the toon every 300 s, the server world every 600 s).
+    pub(crate) autosave_toon_done: bool,
+    /// Wall-clock anchor for `Main.GlobalTimeWrappedHourly`
+    /// (`Main.cs:17118-17121`): live frames derive `anim_time` from elapsed
+    /// time mod 3600; `None` until the first live frame (the headless harness
+    /// and `TR_SHOT` keep the deterministic dt sum).
+    pub(crate) anim_clock_anchor: Option<Instant>,
     /// Stack carried on the cursor while the inventory is open (`Main.mouseItem`).
     pub(crate) mouse_item: ItemSlot,
     /// `Player.delayUseItem` (`Player.cs:1828`): the swap-drop sets it
@@ -2512,9 +2531,10 @@ mod frame_key {
             world_revision: 0,
             gfx_quality: 0,
         };
-        // bit 0 = cloudAlpha > 0 (waterleaf), bit 1 = the deathweed moon
-        // gate, bit 2 = time > 40500 (fireblossom).
-        for gate in [1u32, 2, 4] {
+        // bit 0 = waterleaf gate (raining || cloudAlpha > 0), bit 1 = the
+        // deathweed moon gate, bit 2 = time > 40500 (fireblossom), bit 3 =
+        // Main.raining (the style-5 `!raining` dry gate).
+        for gate in [1u32, 2, 4, 8] {
             assert_ne!(key(0), key(gate), "gate {gate} must change the key");
         }
         assert_eq!(key(5), key(5), "unchanged gates must not");
@@ -4372,6 +4392,7 @@ impl App {
             count,
             false,
             |i| favorite_slots.contains(&i),
+            Some(&mut self.favorite_slots),
         )
     }
 
@@ -5161,6 +5182,10 @@ impl App {
     pub(crate) fn resort_worlds(&mut self) {
         let active_is_creative = self.active_player_difficulty() == 3;
         ui::world_select::sort_worlds(&mut self.worlds, active_is_creative);
+        // `UpdateWorldsList` (`UIWorldSelect.cs:153-166`) builds fresh
+        // `UIWorldListItem`s on every reorder: the per-card Zenith glitch
+        // walkers and the `UICyclingImage` frame counter restart at 0.
+        self.world_icon_state.reset(&self.worlds);
     }
 
     /// Persist the leaving select screen's `UIScrollbar.ViewPosition`:
@@ -7885,6 +7910,7 @@ impl App {
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
+            world_icon_state: ui::world_select::WorldIconState::default(),
             world_advanced_keep_glitch: false,
             publish_list_keep_scroll: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
@@ -8065,7 +8091,10 @@ impl App {
             // so a world entry never decodes the ~645 cues a second time (B17).
             audio,
             music,
-            autosave: 0.0,
+            autosave_elapsed: Duration::ZERO,
+            autosave_start: None,
+            autosave_toon_done: false,
+            anim_clock_anchor: None,
             // `SetPlayerDataToOutOfClassFields` (`Player.cs:55711-55718`):
             // `_temporaryItemSlots[0]` restores to `Main.mouseItem` — the
             // read twin of `SaveTemporaryItemSlotContents` (`:55659-55684`),

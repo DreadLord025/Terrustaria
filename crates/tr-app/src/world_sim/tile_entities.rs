@@ -6,8 +6,6 @@
 
 use crate::app::App;
 
-use crate::player;
-
 /// Fixed 60 Hz TE stepping. The sensors scan their state; the trips fire
 /// through `HitSwitch` after the scan (`UpdateEndInternal`'s order), the
 /// PlayerAbove trips blocking the teleporter iteration for their hit.
@@ -23,7 +21,6 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
     // its own all-active slice.
     let mut player_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut dummy_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-    let (pw, ph) = (player::WIDTH as i32, player::HEIGHT as i32);
     if let Some(p) = app.player.as_ref() {
         let live = (p.x as i32, p.y as i32, p.width as i32, p.height as i32);
         if !p.dead && !p.ghost {
@@ -33,14 +30,22 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         dummy_boxes.push(live);
     }
     for peer in app.remote_players.values() {
-        // `PlayerNet` carries no `ghost` / live width-height sync; `hp > 0`
-        // is the port's live gate (the same one `collect_entity_boxes` uses)
-        // and the 20×42 constants stand in for the unsynced size.
-        if peer.hp > 0 {
-            let peer_box = (peer.x as i32, peer.y as i32, pw, ph);
+        // Every peer in the map is `Main.player[i].active` (C# runs
+        // `Player.Update` for each active slot, so `getRect()`/`dead`/`ghost`
+        // are live for remote slots too). `TELogicSensor.FillPlayerHitboxes`
+        // (`TELogicSensor.cs:74`): `active && !dead && !ghost` — the peer's
+        // `ghost` is bitsByte27 bit 6 (`MessageBuffer.cs:1039`), its `dead` is
+        // the synced `Player.dead`. `TETrainingDummy.FillPlayerHitboxes`
+        // (`TETrainingDummy.cs:85-87`): `active` ONLY (dead/ghost still count).
+        // Both take `player.getRect()` = the live `width`/`height`
+        // (`Player.cs:42518-42521`, `ResizeHitbox` `:29450-29465`), which
+        // `PlayerNet::hitbox` derives from the synced state (base 20×42, the
+        // mount's `PlayerSize` override). F221 c2912 (c26950-c26952).
+        let peer_box = peer.hitbox();
+        if !peer.dead && !peer.control_flags_b.get(6) {
             player_boxes.push(peer_box);
-            dummy_boxes.push(peer_box);
         }
+        dummy_boxes.push(peer_box);
     }
     // The §8.2 door echoes defer past the step (the send-half needs `&mut App`).
     let mut door_echoes: Vec<(u8, i32, i32, i32)> = Vec::new();
@@ -48,19 +53,19 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         let day = app.world.day_time;
         let boxes = player_boxes.clone();
         let dummy_player_boxes = dummy_boxes.clone();
-        // The §8.1 stamp: the sensor trips fire `HitSwitch` after the scan
-        // — a wired trapdoor/gate on the line reads the live entity boxes.
-        // The parts form: the whole-`app` helper would capture `*app`
-        // against the `te_step` borrow.
-        let entity_boxes = crate::world_sim::wiring::collect_entity_boxes(
-            app.player.as_ref(),
-            &app.npcs,
-            &app.remote_players,
-        );
-        app.wiring.set_entity_boxes(entity_boxes);
         let world = &mut app.world;
         let wiring = &mut app.wiring;
-        tr_core::tile_entities::update_logic_sensors(world, wiring, day, &boxes);
+        // `TileEntity.PerformUpdates` (`TileEntity.cs:52-60`): `UpdateStart`
+        // (the sensor boxes, built above) → EVERY TE's `Update` → `UpdateEnd`.
+        // `TELogicSensor.Update` ONLY queues its trips (`TELogicSensor.cs:
+        // 106-152`); `UpdateEndInternal` (`:82-104`) fires them through
+        // `Wiring.HitSwitch`, whose gates read the live entity boxes — so the
+        // trip flush and the entity-box stamp come AFTER the training dummies'
+        // `Update` (which spawns NPC 488), never before it (c26953/c26954).
+        let pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
+        // `TELogicSensor.Kill` (`:338-369`) fires its `HitSwitch` during
+        // `Update`, so its switch/door cues drain here, before the dummies.
+        drain_wire_sounds(&mut app.audio, wiring, &mut app.rngs);
         // a03-TE3-3 — `TETrainingDummy.Update` (`TETrainingDummy.cs:43-75`),
         // the other `RequiresUpdates` half of `TileEntity.PerformUpdates`,
         // which had no caller. The C# `ClearBoxes` zeroes `npcSlotsFull` every
@@ -100,8 +105,24 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // copied into `ai[0]`/`ai[1]`, `netUpdate = true`, then the tie id
         // poked back into the entity.
         let npc_cap = crate::npc_ai_style59::MAX_NPCS as usize;
+        let ftw = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         let mut next_uid = app.next_npc_uid;
         for (px, py) in dummy_spawns {
+            // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`:
+            // `if (Main.getGoodWorld && Main.rand.Next(3) != 0)`) is the
+            // method's FIRST statement — BEFORE `GetAvailableNPCSlot`
+            // (`:81742`) and the `Main.maxNPCs` refusal (`:81773`) — so a
+            // capped attempt spends the draw too. The TE pass runs inside
+            // `WorldGen.UpdateWorld` under the `UpdateWorldGen` swap
+            // (`Main.cs:18082-18085`). c26957/c26958.
+            if ftw {
+                let _ = app
+                    .rngs
+                    .stream(crate::app::RngKey::UpdateWorldGen)
+                    .next_max(3);
+            }
             if app.npcs.len() >= npc_cap {
                 // `:132-136`: the capped `NewNPC` leaves this dummy untied.
                 break;
@@ -125,32 +146,29 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             tr_core::tile_entities::set_dummy_npc(world, ax as i16, ay as i16, uid as i32);
         }
         app.next_npc_uid = next_uid;
-        // S1-E-21i — the sensors' Mech-28 clicks (the logic sensor's
-        // `UpdateEndInternal` fires `HitSwitch`, `TileEntity.cs` via
-        // `tr_core::tile_entities`): `TileEntity.PerformUpdates` runs from
-        // `WorldGen.UpdateWorld` (`WorldGen.cs:72278`, `:72263`) under the
-        // `UpdateWorldGen` swap (`Main.cs:18082`), so the pitch draws
-        // ride that stream — drained right after the scan, the trips'
-        // play order matching the scan order.
-        for (px, py) in app.wiring.take_switch_clicks() {
-            app.audio.play_switch_click(
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-            );
-        }
-        // W4-c42 final (§8.4 drain-union finish): the sensor trips' wired
-        // door/trapdoor/gate cues ride the SAME UpdateWorldGen stream —
-        // this site drained only the switch clicks, so a sensor-tripped
-        // door cue lingered until the next stage's drain (wrong stream).
-        for (open, px, py) in app.wiring.take_door_cues() {
-            app.audio.play_door_sound(
-                open,
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-            );
-        }
+        // `TileEntity.UpdateEnd` (`TileEntity.cs:70-76`): the entity-box
+        // snapshot the switch gates read is taken after every TE's `Update`
+        // (the dummies spawned above are in it), then the sensor trips fire
+        // (`TELogicSensor.cs:85-93`). The parts form: the whole-`app` helper
+        // would capture `*app` against the `te_step` borrow.
+        let entity_boxes = crate::world_sim::wiring::collect_entity_boxes(
+            app.player.as_ref(),
+            &app.npcs,
+            &app.remote_players,
+        );
+        wiring.set_entity_boxes(entity_boxes);
+        // `UpdateEndInternal` (`TELogicSensor.cs:82-95`): each `tripPoint` runs
+        // end to end — `Wiring.blockPlayerTeleportationForOneIteration =
+        // Item2`, `Wiring.HitSwitch` (its Mech-28 click and the wire flood's
+        // door cues play inside that call), then the next trip. The sound
+        // cues therefore drain per trip, not all clicks then all doors
+        // (c26959). `TileEntity.PerformUpdates` runs from
+        // `WorldGen.UpdateWorld` (`WorldGen.cs:72278`) under the
+        // `UpdateWorldGen` swap (`Main.cs:18082`), so the pitch draws ride
+        // that stream.
+        tr_core::tile_entities::flush_logic_sensor_trips(world, wiring, pending, |w| {
+            drain_wire_sounds(&mut app.audio, w, &mut app.rngs)
+        });
         // The §8.2 echoes: SP discards (the C# `SendData` netMode-0
         // return); the queue must still drain so it never lingers.
         for (n, x, y, d) in app.wiring.take_door_echoes() {
@@ -161,6 +179,36 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         app.send_door_toggle(n, x, y, d);
     }
     app.te_step.cap_backlog();
+}
+
+/// Drains the wiring sound queues in emission order: the switch clicks the
+/// `HitSwitch` calls queued (Mech-28, `Wiring.cs:339`/`:375`) then the wired
+/// doors' open/close cues. Both draws ride the `UpdateWorldGen` stream
+/// (`Main.cs:18082-18085`). Called after the scan (a `Kill`'s `HitSwitch`
+/// plays during `Update`) and once per `tripPoint` in the `UpdateEnd` flush
+/// (`TELogicSensor.cs:85-93`), so the per-trip C# order is kept (c26959).
+fn drain_wire_sounds(
+    audio: &mut crate::audio::Audio,
+    wiring: &mut tr_core::wiring::Wiring,
+    rngs: &mut crate::app::rng::NamedRngs,
+) {
+    for (px, py) in wiring.take_switch_clicks() {
+        audio.play_switch_click(
+            px as f32,
+            py as f32,
+            rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        );
+    }
+    // W4-c42 final (§8.4 drain-union finish): the sensor trips' wired
+    // door/trapdoor/gate cues ride the SAME UpdateWorldGen stream.
+    for (open, px, py) in wiring.take_door_cues() {
+        audio.play_door_sound(
+            open,
+            px as f32,
+            py as f32,
+            rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -331,5 +379,108 @@ mod w4_c42_final_tests {
                 "dead={dead} ghost={ghost}: TETrainingDummy takes active players only"
             );
         }
+    }
+
+    /// c26950-c26952 — remote peers follow the C# `FillPlayerHitboxes` rules:
+    /// `TELogicSensor` takes `active && !dead && !ghost` with the live
+    /// `getRect()` (`TELogicSensor.cs:74-76`), `TETrainingDummy` every active
+    /// player, dead/ghost included (`TETrainingDummy.cs:85-87`); the peer's
+    /// size is `PlayerNet::hitbox` (base 20×42; mount 61 Pixie → 8×14,
+    /// `Player.cs:29450-29465`, `DelegateMethods.Mount.PixiePlayerSize`).
+    #[test]
+    fn c26950_remote_peer_boxes_take_dead_ghost_and_live_mount_size() {
+        let sensor_trips = |peer: crate::net::PlayerNet| {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut w = tr_core::world::World::new("t".into(), 64, 64);
+            let i = w.index(20, 20);
+            w.tiles[i] = Tile { kind: 423, frame_y: 36, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities.place_unchecked(TeKind::LogicSensor, 20, 20);
+            let mut tes = std::mem::take(&mut w.tile_entities);
+            let _ = tr_core::tile_entities::figure_sensor_state(&mut tes, &w, 20, 20, &[], true);
+            w.tile_entities = tes;
+            app.world = w;
+            app.remote_players.insert(1, peer);
+            update_tile_entities(&mut app, 1.0 / 60.0);
+            app.world.tile(20, 20).unwrap().frame_x == 18
+        };
+        let peer_at = |mount: u16| {
+            let mut p = crate::net::PlayerNet { id: 1, x: 276.0, y: 159.0, ..Default::default() };
+            if mount != 0 {
+                p.mount_type = mount;
+                p.control_flags_b.set(7, true);
+            }
+            p
+        };
+        assert!(sensor_trips(peer_at(0)), "the 20px base peer reaches the PlayerAbove box");
+        assert!(!sensor_trips(peer_at(61)), "the Pixie mount's 8px width misses it");
+        let mut dead = peer_at(0);
+        dead.dead = true;
+        assert!(!sensor_trips(dead), "a dead peer never trips TELogicSensor");
+        let mut ghost = peer_at(0);
+        ghost.control_flags_b.set(6, true);
+        assert!(!sensor_trips(ghost), "a ghost peer never trips TELogicSensor");
+
+        // `TETrainingDummy`: a dead remote peer's box is still in playerBoxes.
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        let i = w.index(20, 30);
+        w.tiles[i] = Tile { kind: 378, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tile_entities.place_unchecked(TeKind::TrainingDummy, 20, 30);
+        app.world = w;
+        let mut dead = crate::net::PlayerNet {
+            id: 1,
+            x: 20.0 * 16.0,
+            y: 30.0 * 16.0,
+            ..Default::default()
+        };
+        dead.dead = true;
+        app.remote_players.insert(1, dead);
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::TargetDummy),
+            "a dead remote peer still activates the dummy"
+        );
+    }
+
+    /// c26958 — `TETrainingDummy.Activate` → `NPC.NewNPC`: on a For-the-Worthy
+    /// world the method's first statement spends one `Main.rand.Next(3)`
+    /// (`NPC.cs:81731-81741`) on the `UpdateWorldGen` stream BEFORE the slot
+    /// check, so every dummy activation advances that stream by one draw.
+    #[test]
+    fn c26958_dummy_activate_spends_the_ftw_next3_on_the_worldgen_stream() {
+        let run = |dummy: bool| {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut w = tr_core::world::World::new("t".into(), 64, 64);
+            w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            if dummy {
+                let i = w.index(20, 30);
+                w.tiles[i] = Tile { kind: 378, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+                w.tile_entities.place_unchecked(TeKind::TrainingDummy, 20, 30);
+            }
+            app.world = w;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 20.0 * 16.0;
+            p.y = 30.0 * 16.0;
+            app.player = Some(p);
+            update_tile_entities(&mut app, 1.0 / 60.0);
+            app
+        };
+        let mut with_dummy = run(true);
+        assert!(
+            with_dummy
+                .npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::TargetDummy),
+            "the For-the-Worthy dummy activated"
+        );
+        let mut without = run(false);
+        assert_ne!(
+            *with_dummy.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+            *without.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+            "the activation spends one Next(3) on the UpdateWorldGen stream"
+        );
     }
 }

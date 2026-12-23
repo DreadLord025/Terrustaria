@@ -1,5 +1,5 @@
 //! W4-d3 — the aiStyle-25 boulder family (`AI()`'s inline block
-//! `Projectile.cs:26015-26415`, census `docs/research/26b`).
+//! `Projectile.cs:26297-26702`, census `docs/research/26b`).
 //!
 //! The 13 kinds (`SetDefaults` `Projectile.cs:1864-1901`, `:7080-7089`,
 //! `:9971-9990`): 99 Boulder / 727 RollingCactus / 1013 BouncyBoulder /
@@ -11,7 +11,7 @@
 //! `projectile/data.rs` with this module.
 //!
 //! Ported here, in the C#'s own order:
-//! * the AI arm ([`boulder_step`]'s head half, `:26015-26415`): the
+//! * the AI arm ([`boulder_step`]'s head half, `:26297-26702`): the
 //!   `localAI[2]` tick, the 1013/1048 age, the 1014 `Main.tileFrame[665]`
 //!   frame pin, the 1053 ember trail + the 1048 flight speck (the dust
 //!   BODIES, the g64 seam), the 1054 cobweb trail (`WorldGen.PlaceTile(51)`),
@@ -73,7 +73,7 @@
 //! GORE CENSUS (the directive's "rainbow-boulder gore"): the 1047 Kill arm
 //! (`:72380-72450`) spawns **zero** `Gore.NewGore` — the "rainbow shards"
 //! are dust 267/66 + RainbowRodHit particles, NOT gore. The boulder
-//! family's ONLY gore is the 1053 lava death's four gibs (`:74898-74913`,
+//! family's ONLY gore is the 1053 lava death's four gibs (`:76429-76441`,
 //! type `Next(61, 64)`, [`lava_death_gore`]).
 //!
 //! G65 COMPOSE (the W4-d3 SEAL, research/331 §3): g65's snapshot→drain
@@ -87,9 +87,12 @@
 //! drop/re-pin; its 79 half stays.
 //!
 //! Documented deviations (ANALYSIS "The boulder family (W4-d3)"):
-//! * the wet flags probe at the arm head (the bobber tick-head convention,
-//!   one-tick lag vs the C#'s post-AI `Update` probe `:16790-17007`);
-//! * the 1047 trail ring is `p.trail_len = trail_cache_length(1047)` = 25
+//! * the wet machine runs inside [`boulder_step`] at the C# `Update` point
+//!   (`AI → wet probe/latch/edges → Shimmer → oldPosition → HandleMovement`,
+//!   `:16785-17025`), and the pool skips its post-arm `wet_block` for the
+//!   boulder kinds; the particle renderer (`ParticleSystem_World_OverPlayers`,
+//!   the `_poolFlies` PooFly pool) stays unported — the PooFly request's
+//!   `LittleFlyingCritterParticle.Prepare` draws are spent inline; the 1047 trail ring is `p.trail_len = trail_cache_length(1047)` = 25
 //!   entries — the C# `TrailCacheLength[1047] = 25`
 //!   (`ProjectileID.cs:387`), the kill-arm draw census walks the same ring;
 //! * the 1054 spider spawn (`Kill_SpiderBoulder_SpawnSpider`
@@ -1174,22 +1177,46 @@ fn dig(
     p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
 }
 
-/// `WorldGen.KillTile(x, y)` (`WorldGen.cs:63517`) for one boulder-cut cell
-/// (`Projectile.cs:17955`/`:17993`), in C# order: the dust loop
-/// (`:64328-64332`, amount 0 for 484, 3 per 481-483 cell) then the full
-/// kill on the active `genRand` stream (`WorldGen.genRand == Main.rand`
-/// during `UpdateProjectiles`). The debris spawns:
-/// * 484 -> 727 RollingCactus at `(x*16 + 15.5, y*16 + 16)`, damage 35,
-///   knockback 10 (`WorldGen.cs:49235-49237` `KillTile_DropItems`'s switch);
+/// Queue one `KillTile_PlaySounds` cue set (`WorldGen.cs:67064-67212`) on the
+/// slot's cut-sound queue in C# play order: the primary cue, the extra cue
+/// (231), then the `!fail` shatter tail. The pinned
+/// [`tr_core::edit::kill_tile_sound`] table draws nothing (the cut kinds
+/// 481-484 never consume RNG in `KillTile_PlaySounds`).
+fn queue_kill_sounds(p: &mut Projectile, kind: u16, frame_x: i16, fail: bool, x: i32, y: i32) {
+    let sounds = tr_core::edit::kill_tile_sound(kind, frame_x, fail);
+    let px = x as f32 * 16.0;
+    let py = y as f32 * 16.0;
+    for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
+        p.wants_sounds.push((cue.0, i32::from(cue.1), px, py, 0.0, 1.0));
+    }
+}
+
+/// `WorldGen.KillTile(x, y)` (`WorldGen.cs:64145`) for one boulder-cut cell
+/// (`Projectile.cs:17955`/`:17993`), in C# order: the `CheckTileBreakability`
+/// gate (`:64165-64173` — `2` returns silent, `1` turns the hit into the
+/// `fail = true` tick), `KillTile_PlaySounds` (`:64184-64187`), the dust loop
+/// (`:64328-64332`, amount 0 for 484, 3 per 481-483 cell) and the full kill
+/// on the active `genRand` stream (`WorldGen.genRand == Main.rand` during
+/// `UpdateProjectiles`). Every cascaded 481-483 chain cell runs its own
+/// `KillTile` in C# (`:64460-64461`): the core cascade hook emits that child's
+/// sound + 3-dust loop at the child's entry, interleaved with the chain's
+/// `genRand.Next` rolls. The debris spawns:
+/// * 484 (2x2 boulder trap) -> the core `Check2x2` collapse records 727
+///   RollingCactus in `boulder_projectiles` at the snapped origin
+///   `(ox*16 + 15.5, oy*16 + 16)`, damage 35, knockback 10
+///   (`WorldGen.cs:49228-49266`), spawned when the remaining 2x2 cells
+///   collapse (`SquareTileFrame`), never from the cut cell unconditionally;
 /// * 481-483 -> the 736-738 dungeon shards the port's `kill_tile` records
 ///   in `brick_debris` for the hit cell and every cascaded neighbour
-///   (`WorldGen.cs:63789-63851`/`:64418-64479`), at `(i*16+8, j*16+8)`
-///   velocity `(0, 0.41)`, damage 20 (`40` = the 57-thorn shard, 15).
+///   (`WorldGen.cs:64418-64480`), at `(i*16+8, j*16+8)` velocity
+///   `(0, 0.41)`, damage 20 (`40` = the 57-thorn shard, 15).
 /// `Projectile.NewProjectile`'s `SetDefaults` half-box subtract
-/// (`Projectile.cs:10937-10938`) is applied here because the port's spawn
+/// (`Projectile.cs:10943-10944`) is applied here because the port's spawn
 /// seam takes the top-left. The requests park on the slot's generic
 /// `wants_dart_spawns` queue, drained by the pool right after the slot's
-/// sub-steps (`projectile.rs` `update_dust`).
+/// sub-steps (`projectile.rs` `update_dust`). The kill's support-popped
+/// objects / nested cells' `KillTile_DropItems` (`:64489-64493`) park on
+/// `wants_cut_kill_drops`, resolved by the world sim via `break_drop_events`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cut_tile_kill(
     p: &mut Projectile,
@@ -1207,35 +1234,38 @@ pub(crate) fn cut_tile_kill(
     if !tile.active() {
         return;
     }
-    kill_tile_dust(x, y, &tile, false, rng, gen_rng, dust, dust_ctx, &*world);
+    // `:64165-64173` — `CheckTileBreakability`: `2` is the silent refusal
+    // (returns before the sound, dust and kill), `1` sets `fail = true`
+    // (`:64166-64169`): the dust loop takes the fail amount and the tile
+    // stays (`:64338-64365`).
+    let breakability = tr_core::edit::check_tile_breakability(world, x, y);
+    if breakability == 2 {
+        return;
+    }
+    let fail = breakability == 1;
+    // `:64184-64187` — `KillTile_PlaySounds` runs BEFORE the dust loop.
+    queue_kill_sounds(p, tile.kind, tile.frame_x, fail, x, y);
+    kill_tile_dust(x, y, &tile, fail, rng, gen_rng, dust, dust_ctx, &*world);
     let kill = if let Some(ur) = rng.as_unified_random() {
-        tr_core::edit::kill_tile(world, x, y, false, ur)
+        // `:64460-64461` — the cascaded 481-483 child's own `KillTile`: its
+        // sound + dust loop run at the child's entry, before its chain.
+        let mut hook = |w: &World,
+                        ur: &mut tr_core::UnifiedRandom,
+                        nx: i32,
+                        ny: i32,
+                        nt: &tr_core::tile::Tile| {
+            queue_kill_sounds(p, nt.kind, nt.frame_x, false, nx, ny);
+            let dr: &mut dyn DropRng = ur;
+            kill_tile_dust(nx, ny, nt, false, dr, gen_rng, dust, dust_ctx, w);
+        };
+        tr_core::edit::kill_tile_with_cascade_hook(world, x, y, false, ur, &mut hook)
     } else {
         tr_core::edit::kill_tile_legacy(world, x, y, false)
     };
     let Some(kill) = kill else {
         return;
     };
-    // `KillTile_DropItems` (`WorldGen.cs:49235-49237`): the 484 boulder trap
-    // spawns the 727 RollingCactus (`Projectile.NewProjectile(..., 727, 35,
-    // 10f, Main.myPlayer)`); the new box is the 727 row (31x31).
-    if tile.kind == 484 {
-        let (bw, bh) = proj_data(ROLLING_CACTUS).map_or((0.0, 0.0), |d| (d.w, d.h));
-        p.wants_dart_spawns.push((
-            ROLLING_CACTUS,
-            x as f32 * 16.0 + 15.5 - bw * 0.5,
-            y as f32 * 16.0 + 16.0 - bh * 0.5,
-            0.0,
-            0.0,
-            35,
-            10.0,
-            0.0,
-            0.0,
-            0,
-            0.0,
-        ));
-    }
-    // `:64418-64479`: the cracked-dungeon-brick debris shards (hit cell +
+    // `:64418-64480`: the cracked-dungeon-brick debris shards (hit cell +
     // the 481-483 chain's cascaded neighbours).
     for (bx, by, ptype) in kill.brick_debris {
         let damage = if ptype == 40 { 15 } else { 20 };
@@ -1254,16 +1284,49 @@ pub(crate) fn cut_tile_kill(
             0.0,
         ));
     }
-    // BLOCKED-CROSSFILE (c1914/a07-102): the captured `TileKill`'s
-    // `object_drops` / `cell_kills` (a support-popped torch or furniture
-    // from the kill's 3x3 `SquareTileFrame` cascade) need the app's
-    // `break_drop_events` item lane, which this module cannot borrow (the
-    // pool calls `boulder_step` with only the slot). The 484/481-483 item
-    // table itself is empty (`KillTile_GetItemDrops` has no 481-484 arm).
-    let _ = (kill.object_drops, kill.cell_kills);
+    // `Check2x2`'s boulder-trap projectile tail (`WorldGen.cs:49228-49266`):
+    // the snapped-origin projectile (484 -> 727 at `(ox*16+15.5, oy*16+16)`,
+    // damage 35, knockback 10) the core records when the remaining 2x2 cells
+    // collapse; the `NewProjectile` half-box subtract (`:10943-10944`) lands
+    // the top-left.
+    for (ptype, cx, cy, damage) in kill.boulder_projectiles {
+        let (bw, bh) = proj_data(ptype).map_or((0.0, 0.0), |d| (d.w, d.h));
+        p.wants_dart_spawns.push((
+            ptype,
+            cx - bw * 0.5,
+            cy - bh * 0.5,
+            0.0,
+            0.0,
+            damage,
+            10.0,
+            0.0,
+            0.0,
+            0,
+            0.0,
+        ));
+    }
+    // `:64184-64187` for the 484 cells the `Check2x2` kill loop removes
+    // (`:49028-49038`): each nested `KillTile(484)` plays the legacy Dig cue
+    // (the 484 dust amount is 0). The `cell_kills` bucket runs in kill order.
+    for ck in &kill.cell_kills {
+        if ck.kind == 484 {
+            queue_kill_sounds(p, ck.kind, ck.frame_x, false, ck.x, ck.y);
+        }
+    }
+    // `:64489-64493` — the kill's item/object drops (a support-popped torch
+    // or furniture from the kill's 3x3 `SquareTileFrame` cascade, plus the
+    // nested cells' `KillTile_DropItems`): park them for the world sim's
+    // `break_drop_events` drain on the same tick.
+    if !kill.object_drops.is_empty() || !kill.cell_kills.is_empty() {
+        p.wants_cut_kill_drops.push(tr_core::edit::TileKill {
+            object_drops: kill.object_drops,
+            cell_kills: kill.cell_kills,
+            ..Default::default()
+        });
+    }
 }
 
-/// The blocked-move tile-cut prologue (`Projectile.cs:17910-17984`): the
+/// The blocked-move tile-cut prologue (`Projectile.cs:17926-18001`): the
 /// 484 enchanted-sword cut (unconditional) then the `Next(3)`-gated
 /// cracked-brick cut. The boulder gate folds: `CanCutTiles()` true (no
 /// boulder on the `:15329` refusal list), `friendly || hostile` true,
@@ -1275,8 +1338,9 @@ pub(crate) fn cut_tile_kill(
 /// cells of the ignore set, so a non-trap 1021/1047 owner with the
 /// dontHurtNature accessory (5309/5323) cuts neither 484 nor 481-483.
 /// The owner gate and `damage > 0` stay live. Each cut runs the C#
-/// `WorldGen.KillTile` (`cut_tile_kill`): the dust loop + full kill on the
-/// passed stream and the 727 / 736-738 debris spawn intent.
+/// `WorldGen.KillTile` (`cut_tile_kill`): the breakability gate + sound +
+/// dust loop + full kill on the passed stream, the 736-738 debris intent and
+/// the `Check2x2` 727 intent.
 fn tile_cut_prologue(
     p: &mut Projectile,
     world: &mut World,
@@ -1299,7 +1363,7 @@ fn tile_cut_prologue(
     // the cascade and write the advanced state back before every return
     // (the `editing::break_tile` convention).
     let mut gen_rng = world.frame_rng.clone();
-    // `:17910-17946` — the 484 cut (the gate precedes the scan).
+    // `:17949-17962` — the 484 cut (the gate precedes the scan).
     if gate {
         for i in x0..x1 {
             for j in y0..y1 {
@@ -1337,6 +1401,34 @@ fn tile_cut_prologue(
         }
     }
     world.frame_rng = gen_rng;
+}
+
+/// The 727 RollingCactus X-bounce `Kill()` latch (the 1047
+/// `RAINBOW_DEATH_CONSUMED` pattern): the C# `Kill()` at `Projectile.cs:19128`
+/// runs `Kill_Inner`'s 727 family arm (`:74841-74968` → the `:76369-76482`
+/// switch: num623 = 40, the 30× type-40 `Dust.NewDust` + `Next(2)` ×1.4 gate
+/// + ×1.9 corpse compound) BEFORE the spike burst's `Next(3, 6)`/`NextFloat`.
+/// `bounce_ladder` runs that loop inline at the `Kill()` point and stamps
+/// `ai[2]` so the pool's later `boulder_kill` skips the duplicate body. The
+/// 727 uses only `ai[0]` (the `:26336` first-tick latch), so `ai[2]` is free.
+pub(crate) const ROLLING_DEATH_CONSUMED: f32 = -1.0;
+
+/// `Spawn_PooFly`'s `LittleFlyingCritterParticle.Prepare(FlyType.RegularFly,
+/// pos, 300)` draws (`LittleFlyingCritterParticle.cs:44-61`, the same order
+/// `orch_dust::poo_fly` mirrors): Next(8) variant row, Next(5) variant
+/// column, `NextVector2Circular(4f, 8f)` local position (unit angle + radius
+/// = 2 floats), `RandomizeVelocity`'s `NextVector2Circular(1f, 1f)` (2
+/// floats), Next(6) lifetime roll (`300 + Next(6) * 60`). The port has no
+/// `_poolFlies` pool (`orch_dust::poo_fly` documents the particle renderer
+/// skip), so `CountParticlesInUse()` is 0 <= 50: the `num <= 50`
+/// short-circuit takes the spawn arm and the `> 50` gate's
+/// `Main.rand.NextFloat()` never draws.
+fn poo_fly_prepare_draws(rng: &mut dyn DropRng) {
+    let _ = rng.next_range(0, 8);
+    let _ = rng.next_range(0, 5);
+    let _ = next_vector2_circular(rng, 4.0, 8.0);
+    let _ = next_vector2_circular(rng, 1.0, 1.0);
+    let _ = rng.next_range(0, 6);
 }
 
 /// The per-kind bounce ladder (`Projectile.cs:18941-19277`) — runs on a
@@ -1474,7 +1566,17 @@ fn bounce_ladder(
                 spikes.extend(cactus_spike_burst(p, rng, local_owner));
             }
             if p.vel.x != last.x {
-                p.kill_now();
+                if p.active {
+                    // `:19128-19129` — the C# `Kill()` is inline here, so the
+                    // 727 family arm's 30× type-40 dust loop (`:74841-74968` →
+                    // the `:76369-76482` switch; sound 0, num623 = 40) spends
+                    // its draws BEFORE the spike burst's `Next(3, 6)` /
+                    // `NextFloat` (`:19129-19141`). The latch makes the pool's
+                    // deferred `boulder_kill` skip the duplicate body.
+                    family_dust_loop(p, 30, 1.9, 40, 1.4, rng, dust, dust_ctx, world);
+                    p.ai[2] = ROLLING_DEATH_CONSUMED;
+                    p.kill_now();
+                }
                 spikes.extend(cactus_spike_burst(p, rng, local_owner));
             }
         }
@@ -1547,15 +1649,23 @@ fn bounce_ladder(
                         -p.vel.x * 0.5, -p.vel.y * 0.5, 0, Color::default(), 1.0,
                     );
                 }
-                // `:19247-19254` — the 2+Next(2) PooFly particles: the
-                // bound is re-rolled on EVERY loop test (the C# puts
-                // `Main.rand.Next(2)` in the for-condition), interleaved with
-                // each iteration's rectangle pair; bodies skipped (the
-                // ParticleOrchestrator layer — `Spawn_PooFly`
-                // `ParticleOrchestrator.cs:2317` draws no settings RNG).
+                // `:19266-19273` — the 2+Next(2) PooFly requests: the bound is
+                // re-rolled on EVERY loop test (the C# puts `Main.rand.Next(2)`
+                // in the for-condition), then per iteration the
+                // `NextVector2FromRectangle(Hitbox)` pair (2 floats) and the
+                // synchronous `RequestParticleSpawn(clientOnly: true, PooFly,
+                // PositionInWorld = vector24 + velocity * -1f)` → `Spawn_PooFly`
+                // (`ParticleOrchestrator.cs:2326-2335`). The port has no
+                // `_poolFlies` pool, so the `num <= 50` short-circuit takes the
+                // spawn arm without the `> 50` `NextFloat` gate, and
+                // `LittleFlyingCritterParticle.Prepare` spends its 7 draws
+                // (`poo_fly_prepare_draws`) INLINE before the next loop test's
+                // `Next(2)` — the particle renderer itself is unported.
                 let mut flies = 0i32;
                 while flies < 2 + rng.next_range(0, 2) {
-                    let _ = (rng.next_float(), rng.next_float());
+                    let v24 = next_vector2_from_rect(rng, p.pos.x, p.pos.y, p.w, p.h);
+                    let _position_in_world = v24 - p.vel; // `vector24 + velocity * -1f`
+                    poo_fly_prepare_draws(rng);
                     flies += 1;
                 }
             }
@@ -1873,11 +1983,11 @@ fn boulder_movement(
     spikes
 }
 
-/// The full per-sub-step boulder tick: the gfx decay, the wet probe (the
-/// bobber tick-head convention), the AI arm, the Shimmer float, the
-/// `:17087` objType-3 plate scan, the `:17013` oldPosition latch,
-/// `HandleMovement` and the `:17016-17026` direction write. Returns the
-/// 727's spike requests.
+/// The full per-sub-step boulder tick: the gfx decay, the AI arm, the generic
+/// wet machine (`AI → wet → Shimmer`, `Projectile.cs:16785-17018`), the
+/// Shimmer float, the `:17087` objType-3 plate scan, the `:17013`
+/// oldPosition latch, `HandleMovement` and the `:17016-17026` direction
+/// write. Returns the 727's spike requests.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn boulder_step(
     p: &mut Projectile,
@@ -1902,16 +2012,26 @@ pub(crate) fn boulder_step(
         p.friendly = false;
     }
     gfx_decay(p);
-    // The wet probe (the C# `Update` tail `:16790-17007` probes AFTER the
-    // AI; the tick-head probe is the bobber's recorded one-tick lag).
-    // `ignoreWater` (the 1047, `:9926`) skips it.
-    if !p.ignore_water {
-        crate::projectile_bobber::probe_wet(p, world);
-    }
     // `:16765` — wetVelocity is snapshotted BEFORE the AI; a wet,
     // non-colliding boulder integrates this pre-AI velocity (`:20439-20445`).
     let wet_vel_start = p.vel;
     ai_boulder(p, world, npcs, player, rng, local_owner, tile_frame_665, spam_survives, dust, dust_ctx);
+    // `:16800-17018` — the generic wet machine at its C# `Update` position:
+    // `AI()` (`:16785`) → wet probe/latch/edge machine (`:16800-17018`) →
+    // `Shimmer()` (`:17019-17022`) → oldPosition (`:17023`) → `HandleMovement`
+    // (`:17025`). The probe reads the PRE-move box AFTER the AI, so the next
+    // tick's AI sees the previous tick's probe like C# (`:16785`), while this
+    // tick's Shimmer/HandleMovement see the fresh probe. The pool's post-arm
+    // `wet_block` is skipped for the boulder kinds (this arm owns the machine;
+    // a post-move re-probe would overwrite the flags with the moved box).
+    // `ignoreWater` (the 1047, `:9926`) skips the whole machine inside
+    // `wet_block`.
+    let wet_killed = crate::projectile_wet::wet_block(p, world);
+    if wet_killed {
+        p.kill_time_left = p.time_left;
+        p.time_left = 0;
+        p.active = false;
+    }
     // `:17009-17012` — the Shimmer float (the AI may have killed the slot;
     // the C# runs Shimmer on the dead slot too — its writes land on a corpse
     // nothing reads, but the port keeps the order).
@@ -2143,7 +2263,7 @@ fn place_lava(world: &mut World, x: i32, y: i32) {
     let _ = tr_core::edit::place_tile(world, x, y, merge);
 }
 
-/// `LavaBoulderExplosion` (`Projectile.cs:70538-70552`): the radius-4 lava
+/// `LavaBoulderExplosion` (`Projectile.cs:71637-71651`): the radius-4 lava
 /// flood around `((int)Center.X / 16, (int)Center.Y / 16)` (the C# truncates
 /// the centre BEFORE the tile divide), gated on `Distance < 4` +
 /// `Collision.CanHit` from the shot's box to the tile.
@@ -2168,7 +2288,7 @@ pub(crate) fn lava_boulder_explosion(p: &Projectile, world: &mut World) {
 }
 
 /// `Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks`
-/// (`Projectile.cs:70522-70536`) + `Utils.FloodFillTile`
+/// (`Projectile.cs:71617-71635`) + `Utils.FloodFillTile`
 /// (`Utils.cs:2380-2424`) + `DelegateMethods.SpreadPoopPyramid`/`SpreadTile`
 /// (`DelegateMethods.cs:468-498`): the Poulder's death spreads the 666 poop
 /// pyramid (size 2) from the centre tile (pushed up one row off a
@@ -2485,11 +2605,11 @@ fn poulder_spread_cells<F>(
     world.frame_rng = gen_rng;
 }
 
-/// The 655 bee-hive death's bee payload (`Projectile.cs:75100-75121`): the
+/// The 655 bee-hive death's bee payload (`Projectile.cs:76646-76668`): the
 /// base-2 count + three `Next(3)` bump gates, the slot-cap fold
 /// (`100 - npc_count`, the module-doc deviation), then per bee the
 /// `Next(210, 212)` kind and the two `Next(-200, 201) * 0.002` velocity
-/// kicks. The wet arm's honey drop (`:75096`, `Next(2, 6)` stack) is the
+/// kicks. The wet arm's honey drop (`:76642`, `Next(2, 6)` stack) is the
 /// caller's. Returns the bee spawns at the truncated centre.
 pub(crate) fn bee_hive_bees(
     p: &Projectile,
@@ -2551,7 +2671,7 @@ pub(crate) fn family_dust_loop(
     }
 }
 
-/// The 1053 lava death's gore body (`Projectile.cs:74898-74913`): four gores
+/// The 1053 lava death's gore body (`Projectile.cs:76429-76441`): four gores
 /// at `pos + (w/2 − 24, h/2 − 24)` (INTEGER division — the caller resized to
 /// 64×64 first), each the `Next(61, 64)` type pick THEN the `NewGore` kicks
 /// (`Next(10, 31)` Y then `Next(-20, 21)` X, `Gore.cs:1327-1328` — the G3
@@ -3034,6 +3154,46 @@ mod tests {
         let mut rng2 = ScriptRng::new(&[], &[]);
         assert!(cactus_spike_burst(&p, &mut rng2, 0).is_empty());
         assert!(rng2.draws.is_empty());
+    }
+
+    /// c17929 — the 727 X-bounce runs the inline `Kill_Inner` family arm
+    /// (`Projectile.cs:19128` → `:74841-74968` → `:76369-76482`: 30× type-40
+    /// dust with the `Next(2)` ×1.4 gate and the ×1.9 corpse compound)
+    /// BEFORE the spike burst's `Next(3, 6)`/`NextFloat` (`:19129-19141`),
+    /// and latches `ai[2]` so the pool's later `boulder_kill` skips the
+    /// duplicate dust body.
+    #[test]
+    fn c17929_the_rolling_cactus_x_bounce_kills_before_the_spike_burst() {
+        let w = world();
+        let c = ctx();
+        let mut p = proj(ROLLING_CACTUS);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        p.vel = Vec2::new(1.0, 0.0);
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(29);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        let spikes = bounce_ladder(
+            &mut p, Vec2::new(6.0, 0.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true,
+            &mut dust, &c,
+        );
+        assert!(!p.active, "the X-block Kill closed the slot");
+        assert_eq!(p.ai[2], ROLLING_DEATH_CONSUMED, "the boulder_kill duplicate latches");
+        // Mirror: the 30× type-40 loop FIRST, then Next(3, 6) + NextFloat.
+        let mut mp = proj(ROLLING_CACTUS);
+        mp.pos = Vec2::new(1600.0, 1600.0);
+        mp.vel = Vec2::new(1.0, 0.0);
+        let mut mdust = DustPool::new();
+        let mut mirror = tr_core::UnifiedRandom::new(29);
+        family_dust_loop(&mut mp, 30, 1.9, 40, 1.4, &mut mirror, &mut mdust, &c, &w);
+        let count = mirror.next_range(3, 6);
+        let _seed = mirror.next_float();
+        assert_eq!(spikes.len(), count.max(0) as usize, "the burst rolls after the death dust");
+        assert_eq!(p.vel, mp.vel, "30 × the ×1.9 corpse compound");
+        let active = (0..6000).filter(|&i| dust.slot(i).active).count();
+        assert_eq!(active, 30, "the 30-dust 727 death body");
+        for _ in 0..8 {
+            assert_eq!(rng.next_range(0, 1000), mirror.next_max(1000));
+        }
     }
 
     /// The 1055 ground bounce arms the chase (`:18962-18983`), and the
@@ -3582,7 +3742,10 @@ mod tests {
     /// The 1048 bounce ring (`:19261-19273`, this task's movement site): a
     /// hard bounce spawns 10 type-322 dust, each a NextVector2FromRectangle
     /// pair (2 floats) then the body at `v23 − One` box 2×2 speeds −vel×0.5.
-    /// The PooFly particles' count + rectangle pairs draw after (bodies skip).
+    /// The PooFly requests' count + rectangle pairs draw after, and each
+    /// spawned fly spends `LittleFlyingCritterParticle.Prepare`'s 7 draws
+    /// (Next(8), Next(5), 2+2 floats, Next(6)) inline before the next loop
+    /// test's `Next(2)`.
     #[test]
     fn w4_d3_the_poulder_bounce_ring_body() {
         let w = world();
@@ -3604,10 +3767,18 @@ mod tests {
         }
         // `:19266` — the C# bound is `2 + Main.rand.Next(2)` INSIDE the
         // for-condition, so the count is re-rolled on EVERY loop test; the
-        // mirror must re-roll identically (the module's `while` form).
+        // mirror must re-roll identically (the module's `while` form). Each
+        // iteration also spends `Spawn_PooFly`'s `Prepare` draws (the port's
+        // `_poolFlies` count is 0, so the `> 50` `NextFloat` gate short-
+        // circuits and the 7 Prepare draws follow the rectangle pair).
         let mut flies = 0i32;
         while flies < 2 + mirror.next_max(2) {
             let _ = (mirror.next_float(), mirror.next_float());
+            let _ = mirror.next_max(8);
+            let _ = mirror.next_max(5);
+            let _ = (mirror.next_float(), mirror.next_float());
+            let _ = (mirror.next_float(), mirror.next_float());
+            let _ = mirror.next_max(6);
             flies += 1;
         }
         let act: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
@@ -3799,9 +3970,19 @@ mod tests {
     #[test]
     fn w4_d3_the_tile_cut_484_spawns_the_rolling_cactus() {
         let mut w = world();
-        let idx = w.index(100, 100);
-        w.tiles[idx].kind = 484;
-        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        // 484 is a 2x2 frame-important boulder trap: the cut cell's
+        // `SquareTileFrame` sees the remaining three cells and Check2x2
+        // collapses the 2x2, spawning the 727 at the SNAPPED origin
+        // `(ox*16 + 15.5, oy*16 + 16)` (`WorldGen.cs:49228-49266`).
+        w.frame_important = vec![false; 700];
+        w.frame_important[484] = true;
+        for (tx, ty, fx, fy) in [(100, 100, 0, 0), (101, 100, 18, 0), (100, 101, 0, 18), (101, 101, 18, 18)] {
+            let idx = w.index(tx, ty);
+            w.tiles[idx].kind = 484;
+            w.tiles[idx].frame_x = fx;
+            w.tiles[idx].frame_y = fy;
+            w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         let mut p = proj(BOULDER);
         p.damage = 10;
         p.pos = Vec2::new(1600.0, 1600.0);
@@ -3811,6 +3992,9 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(3);
         tile_cut_prologue(&mut p, &mut w, &mut rng, 0, None, &mut dust, &c);
         assert!(!w.tile(100, 100).unwrap().active(), "the 484 cell is cut");
+        for (tx, ty) in [(101, 100), (100, 101), (101, 101)] {
+            assert!(!w.tile(tx, ty).unwrap().active(), "Check2x2 collapses ({tx},{ty})");
+        }
         let dust_active = (0..6000).filter(|&i| dust.slot(i).active).count();
         assert_eq!(dust_active, 0, "484 KillTile_GetTileDustAmount is 0");
         assert_eq!(p.wants_dart_spawns.len(), 1, "one 727 spawn request");
@@ -3821,6 +4005,10 @@ mod tests {
         assert_eq!(damage, 35);
         assert_eq!(kb, 10.0);
         assert_eq!((ai0, ai1, tl, ai2), (0.0, 0.0, 0, 0.0));
+        // KillTile_PlaySounds: the hit cell + the 3 nested Check2x2 KillTile
+        // (484) cells each play the legacy Dig cue (`WorldGen.cs:67182-67185`).
+        assert_eq!(p.wants_sounds.len(), 4, "484 hit + 3 nested Dig cues");
+        assert!(p.wants_sounds.iter().all(|s| (s.0, s.1) == (0, 1)));
     }
 
     /// The blocked-move cracked-brick cut (`Projectile.cs:17948-17993`):
@@ -3856,6 +4044,9 @@ mod tests {
             .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6))
             .collect();
         assert_eq!(reqs, vec![(736, 1603.0, 1603.0, 0.0, 0.41, 20, 0.0)]);
+        // `KillTile_PlaySounds` (481-483 -> SoundID.Item127, `WorldGen.cs:67132-67136`).
+        assert_eq!(p.wants_sounds.len(), 1, "one 481 cut cue");
+        assert_eq!((p.wants_sounds[0].0, p.wants_sounds[0].1), (2, 127));
         // The concrete stream: the three 481 dust bodies land in the pool
         // and advance the passed rng before the kill.
         let mut w2 = world();

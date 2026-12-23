@@ -4,19 +4,19 @@
 //! `current / max` text in `Fonts/Item_Stack`.
 //!
 //! `select_boss` reproduces `BigProgressBarSystem.TryFindingNPCToTrack` /
-//! `TryTracking` (`BigProgressBarSystem.cs:180-227`): the nearest active,
-//! on-screen (+5000 px inflated rect) NPC whose bar validates. The bar class
-//! comes from `_bossBarsByNpcNetId` (`:44-150`), so the Eater of Worlds, Brain
-//! of Cthulhu, Twins, Golem, Moon Lord, Lunar Pillars, Pirate Ship, Martian
-//! Saucer and Deerclops aggregate their parts exactly like their
+//! `TryTracking` (`BigProgressBarSystem.cs:102-119`, `:121-149`): the nearest
+//! active, on-screen (+5000 px inflated rect) NPC whose bar validates. The bar
+//! class comes from `_bossBarsByNpcNetId` (`:44-72`), so the Eater of Worlds,
+//! Brain of Cthulhu, Twins, Golem, Moon Lord, Lunar Pillars, Pirate Ship,
+//! Martian Saucer and Deerclops aggregate their parts exactly like their
 //! `*BigProgressBar.cs` implementations; every other boss with a
-//! `NPCID.Sets.BossHeadTextures` row (`NPCID.cs:10479`) uses
-//! `CommonBossBigProgressBar` (`CommonBossBigProgressBar.cs:11-36`) and its
+//! `NPCID.Sets.BossHeadTextures` row (`NPCID.cs:4867`) uses
+//! `CommonBossBigProgressBar` (`CommonBossBigProgressBar.cs:12-31`) and its
 //! own head sheet. `NeverValidProgressBar` types (Dungeon Guardian, DD2
 //! portal/crystal, the cultist clone, the free Golem head) never track.
 //!
-//! `draw_fancy_bar` is the 4-arg `DrawFancyBar` (`BigProgressBarHelper.cs:25-57`)
-//! plus the shielded 7-arg overload (`:72-126`) for the Lunar Pillars. The
+//! `draw_fancy_bar` is the 4-arg `DrawFancyBar` (`BigProgressBarHelper.cs:26-60`)
+//! plus the shielded 7-arg overload (`:78-134`) for the Lunar Pillars. The
 //! head index and shield pair ride a thread-local because the `ui::draw_hud`
 //! seam only carries `(hp, max_hp)`; `draw.rs` fills it through
 //! `set_selected` immediately before the HUD draws.
@@ -32,9 +32,9 @@ use crate::assets;
 use crate::npc::{Npc, NpcKind};
 
 /// The four `Utils.DrawBorderStringFourWay` border-pass offsets, in order
-/// (`Utils.cs:2472-2492`): left, right, up, down — each ±2 px around the draw
+/// (`Utils.cs:2629-2648`): left, right, up, down — each ±2 px around the draw
 /// point. The centre colour pass is the shared `text::draw_border_string`'s
-/// own (`Utils.cs:2490-2492`).
+/// own (`Utils.cs:2649-2653`).
 const FOUR_WAY_RING: [[f32; 2]; 4] = [
     [-2.0, 0.0],
     [2.0, 0.0],
@@ -42,23 +42,23 @@ const FOUR_WAY_RING: [[f32; 2]; 4] = [
     [0.0, 2.0],
 ];
 
-/// `Color.White` — the centre text pass (`Utils.cs:2490-2492`) and the white
-/// sprite tints (`BigProgressBarHelper.cs:49-52`).
+/// `Color.White` — the centre text pass (`Utils.cs:2649-2653`) and the white
+/// sprite tints (`BigProgressBarHelper.cs:49-55`).
 const TEXT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
-/// King Slime's head (`BossHeadTextures[50]`, `NPCID.cs:10479`) — the
+/// King Slime's head (`BossHeadTextures[50]`, `NPCID.cs:4867`) — the
 /// pre-selection fallback, so a direct `draw_fancy_bar` call keeps the old
 /// `NPC_Head_Boss_7` icon.
 pub const DEFAULT_HEAD_INDEX: i32 = 7;
 
 /// The fixed head indices the special bars draw instead of the aimed NPC's
 /// state-dependent one.
-const HEAD_EATER_OF_WORLDS: i32 = 2; // `BossHeadTextures[13]` (`EaterOfWorldsProgressBar.cs:46`)
-const HEAD_BRAIN: i32 = 23; // `BossHeadTextures[266]` (`BrainOfCthuluBigProgressBar.cs:48`)
-const HEAD_GOLEM: i32 = 5; // `BossHeadTextures[246]` (`GolemHeadProgressBar.cs:51`)
-const HEAD_MOON_LORD: i32 = 8; // `BossHeadTextures[396]` (`MoonLordProgressBar.cs:71`)
-const HEAD_PIRATE_SHIP: i32 = 26; // `BossHeadTextures[491]` (`PirateShipBigProgressBar.cs:57`)
-const HEAD_MARTIAN_SAUCER: i32 = 9; // `BossHeadTextures[395]` (`MartianSaucerBigProgressBar.cs:62`)
+const HEAD_EATER_OF_WORLDS: i32 = 2; // `BossHeadTextures[13]` (`EaterOfWorldsProgressBar.cs:50`)
+const HEAD_BRAIN: i32 = 23; // `BossHeadTextures[266]` (`BrainOfCthuluBigProgressBar.cs:49`)
+const HEAD_GOLEM: i32 = 5; // `BossHeadTextures[246]` (`GolemHeadProgressBar.cs:52`)
+const HEAD_MOON_LORD: i32 = 8; // `BossHeadTextures[396]` (`MoonLordProgressBar.cs:73`)
+const HEAD_PIRATE_SHIP: i32 = 26; // `BossHeadTextures[491]` (`PirateShipBigProgressBar.cs:58`)
+const HEAD_MARTIAN_SAUCER: i32 = 9; // `BossHeadTextures[395]` (`MartianSaucerBigProgressBar.cs:63`)
 
 /// The tracked boss bar — `BigProgressBarInfo` + `BigProgressBarCache`
 /// (`BigProgressBarInfo.cs:3-10`, `BigProgressBarCache.cs:3-23`) collapsed
@@ -90,7 +90,7 @@ impl BossBar {
     }
 
     /// The 7-arg overload's shield pair, only when a shield exists
-    /// (`BigProgressBarHelper.cs:72-126`).
+    /// (`BigProgressBarHelper.cs:78-134`).
     pub fn shield(&self) -> Option<(f32, f32)> {
         (self.shield_max > 0.0).then_some((self.shield_current, self.shield_max))
     }
@@ -102,13 +102,13 @@ impl BossBar {
 pub struct BossBarEnv {
     /// `Main.expertMode` (`BigProgressBarSystem` doesn't read it; the Eater's
     /// `GetEaterOfWorldsSegmentsCount` and the Saucer's core HP do,
-    /// `NPC.cs:50927-50934`, `MartianSaucerBigProgressBar.cs:38`.
+    /// `NPC.cs:51533-51540`, `MartianSaucerBigProgressBar.cs:39-43`.
     pub expert: bool,
     /// `Main.getGoodWorld` — the Brain's creeper count
-    /// (`NPC.cs:50936-50943`).
+    /// (`NPC.cs:51542-51549`).
     pub get_good_world: bool,
     /// `(ShieldStrengthTower*, ShieldStrengthTowerMax)` in solar / vortex /
-    /// nebula / stardust order (`NPC.cs:6795-6806`).
+    /// nebula / stardust order (`NPC.cs:6413-6419`, `:6826-6837`).
     pub tower_shields: [(i32, i32); 4],
     /// `Main.LocalPlayer.ZoneTowerSolar/Vortex/Nebula/Stardust`
     /// (`Player.cs:16818-16821`, fed by `SceneMetrics.CloseEnoughTo*Tower`
@@ -124,8 +124,8 @@ thread_local! {
     static SELECTED: Cell<Option<BossBar>> = const { Cell::new(None) };
 }
 
-/// `Main.HealthBarDrawSettings` (`Main.cs:501`, initialised to 1 at `:66668`):
-/// `0` skips the big boss bar in layer 15 (`:45804`). No ported UI writes it,
+/// `Main.HealthBarDrawSettings` (`Main.cs:582`, initialised to 1):
+/// `0` skips the big boss bar in layer 15 (`Main.cs:47028-47035`). No ported UI writes it,
 /// so it stays 1; modelled so the call site matches the source gate. K10-10.
 pub const HEALTH_BAR_DRAW_SETTINGS: u8 = 1;
 
@@ -139,7 +139,7 @@ pub fn selected() -> Option<BossBar> {
     SELECTED.with(Cell::get)
 }
 
-/// `NPC.GetBossHeadTextureIndex` (`NPC.cs:7557-7606`) through the map-head
+/// `NPC.GetBossHeadTextureIndex` (`NPC.cs:7591-7640`) through the map-head
 /// resolver (`map_npc_icons::boss_head_texture_index`), plus the two kinds the
 /// map table predates: the Empress of Light (636, head 37) and Queen Slime
 /// (657, head 38). `-1` means no head → `CommonBossBigProgressBar` refuses.
@@ -173,7 +173,7 @@ enum BarClass {
     Never,
 }
 
-/// `_bossBarsByNpcNetId` (`BigProgressBarSystem.cs:44-150`) keyed by the port
+/// `_bossBarsByNpcNetId` (`BigProgressBarSystem.cs:44-72`) keyed by the port
 /// kind (the C# table is keyed by `netID`; the port's `net_id()` folds some
 /// segments onto their head, so the explicit kind match keeps the aimed part
 /// exact).
@@ -197,22 +197,21 @@ fn bar_class(kind: NpcKind) -> BarClass {
         | NpcKind::MartianSaucerTurret
         | NpcKind::MartianSaucerCannon => BarClass::MartianSaucer,
         NpcKind::Deerclops => BarClass::Deerclops,
-        // `NeverValidProgressBar` (`BigProgressBarSystem.cs:78-145`).
+        // `NeverValidProgressBar` (`BigProgressBarSystem.cs:44-72`).
         NpcKind::GolemHeadFree
         | NpcKind::DD2EterniaCrystal
         | NpcKind::DD2LanePortal
         | NpcKind::CultistBossClone
         | NpcKind::DungeonGuardian => BarClass::Never,
         // Every other NPC rides `CommonBossBigProgressBar` (the C# default,
-        // `BigProgressBarSystem.cs:214-218`); its head lookup is the validity
-        // gate (`CommonBossBigProgressBar.cs:22-29`), so a kind with no head
+        // `BigProgressBarSystem.cs:12`, `:136`); its head lookup is the validity
+        // gate (`CommonBossBigProgressBar.cs:23-27`), so a kind with no head
         // row draws nothing.
         _ => BarClass::Common,
     }
 }
 
-/// `BigProgressBarSystem.TryFindingNPCToTrack` (`:102-119`, port lines
-/// `:180-197` in the older build): scan the active
+/// `BigProgressBarSystem.TryFindingNPCToTrack` (`:102-119`): scan the active
 /// NPCs intersecting the screen rect inflated by 5000, keep the nearest valid
 /// one. `player_center` is `Main.LocalPlayer.Center`; `screen_top_left` is
 /// `Main.screenPosition` (see [`main_screen_position`]).
@@ -240,21 +239,27 @@ pub fn main_screen_position(camera_center: Vec2, screen: Vec2) -> [f32; 2] {
 
 /// c2383 — the latched `BigProgressBarSystem._currentBar` +
 /// `BigProgressBarInfo.npcIndexToAimAt` keyed by the stable `Npc.uid`
-/// (`NPC.whoAmI`, `NPC.cs:6145`). The port's `App::npcs` compacts on death,
+/// (`NPC.whoAmI`, `Entity.cs:8`). The port's `App::npcs` compacts on death,
 /// so a `Vec` position is not a stable slot; `uid == 0` (unassigned) never
 /// resolves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BossBarLatch {
     uid: u32,
     /// The latched `_currentBar` class (`BigProgressBarSystem.cs:10`): kept so
     /// a vanished aimed NPC still re-validates through that class's
     /// `TryFindingAnother*Piece` redirect.
     class: BarClass,
+    /// The latched NPC's `GetMatchingSpawnParams()` inputs (`NPC.cs:18180-18188`):
+    /// the C# `Main.npc` slot keeps the stale aimed NPC object across a
+    /// `TryFindingAnother*Piece` redirect, so the EoW / Golem / Moon Lord
+    /// reference dummy is seeded from these, not from the found piece.
+    difficulty: f32,
+    stats_scaled_for_players: u8,
 }
 
 /// a13-draw-05-2 — [`select_boss`] with the tracked NPC's slot, so the caller
 /// can latch it like `BigProgressBarSystem._currentBar`/`_info.npcIndexToAimAt`
-/// (`BigProgressBarSystem.cs:82-92`, `:136-155`). The C# re-scans only while
+/// (`BigProgressBarSystem.cs:82-92`, `:136-147`). The C# re-scans only while
 /// `_currentBar == null`; otherwise it just re-validates the latched bar.
 /// c2383: the returned slot is the post-`ValidateAndCollectNecessaryInfo` one
 /// — the `TryFindingAnother*Piece` rewrite (`info.npcIndexToAimAt = i`,
@@ -282,8 +287,16 @@ pub fn select_boss_latch(
 ) -> Option<(BossBarLatch, BossBar)> {
     let (i, class, bar) =
         select_boss_resolved(npcs, player_center, screen_top_left, screen_size, env)?;
-    let uid = npcs.get(i)?.uid;
-    Some((BossBarLatch { uid, class }, bar))
+    let n = npcs.get(i)?;
+    Some((
+        BossBarLatch {
+            uid: n.uid,
+            class,
+            difficulty: n.difficulty,
+            stats_scaled_for_players: n.stats_scaled_for_players,
+        },
+        bar,
+    ))
 }
 
 fn select_boss_resolved(
@@ -297,7 +310,7 @@ fn select_boss_resolved(
     let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
     let mut best: Option<(f32, usize, BarClass, BossBar)> = None;
     for (i, n) in npcs.iter().enumerate() {
-        // `BigProgressBarSystem.cs:188` only tests `nPC.active`; the port's
+        // `BigProgressBarSystem.cs:110` only tests `nPC.active`; the port's
         // npc list holds active NPCs (the death retain sweeps the corpses), so
         // no extra `hp` gate here - the bar may outlive HP 0 by the death
         // tick, like the C#.
@@ -309,13 +322,15 @@ fn select_boss_resolved(
         let dx = cx - player_center.0;
         let dy = cy - player_center.1;
         let distance = (dx * dx + dy * dy).sqrt();
-        // `if (num > num2 && ...)` (`:191`): strict, so ties keep the earlier
+        // `if (num > num2 && ...)` (`:113`): strict, so ties keep the earlier
         // slot.
         if best.as_ref().is_some_and(|(nearest, _, _, _)| distance >= *nearest) {
             continue;
         }
         let class = bar_class(n.kind);
-        if let Some((resolved, bar)) = validate_bar(class, Some(n), i, npcs, env, deerclops_rect) {
+        if let Some((resolved, bar)) =
+            validate_bar(class, Some(n), i, npcs, env, deerclops_rect, None)
+        {
             best = Some((distance, resolved, class, bar));
         }
     }
@@ -351,7 +366,7 @@ pub fn bar_for_npc_index_tracked(
 ) -> Option<(usize, BossBar)> {
     let n = npcs.get(index)?;
     let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
-    validate_bar(bar_class(n.kind), Some(n), index, npcs, env, deerclops_rect)
+    validate_bar(bar_class(n.kind), Some(n), index, npcs, env, deerclops_rect, None)
 }
 
 /// c2383 — the stable-uid `IBigProgressBar.ValidateAndCollectNecessaryInfo`
@@ -381,19 +396,38 @@ pub fn bar_for_latch(
         npcs,
         env,
         deerclops_rect,
+        Some((latch.difficulty, latch.stats_scaled_for_players)),
     )?;
-    let uid = npcs.get(resolved)?.uid;
+    let n = npcs.get(resolved)?;
     Some((
         BossBarLatch {
-            uid,
+            uid: n.uid,
             class: latch.class,
+            difficulty: n.difficulty,
+            stats_scaled_for_players: n.stats_scaled_for_players,
         },
         bar,
     ))
 }
 
+/// The `nPC` whose `GetMatchingSpawnParams()` (`NPC.cs:18180-18188`) seeds a
+/// redirected bar's reference dummy: `TryFindingAnother*Piece` only rewrites
+/// `info.npcIndexToAimAt`, so the C# EoW / Golem / Moon Lord bars keep the
+/// original aimed NPC object. A vanished latch uid has no `Npc` left in the
+/// port roster, so stamp the latched slot's `difficulty` and
+/// `stats_scaled_for_players` (the only two fields `scaled_reference_max`
+/// reads) onto the found piece.
+fn redirected_spawn_seed(found: &Npc, latch_spawn: Option<(f32, u8)>) -> Npc {
+    let mut seed = found.clone();
+    if let Some((difficulty, players)) = latch_spawn {
+        seed.difficulty = difficulty;
+        seed.stats_scaled_for_players = players;
+    }
+    seed
+}
+
 /// One `ValidateAndCollectNecessaryInfo` call for the latched `_currentBar`
-/// class (`BigProgressBarSystem.cs:199-227`) plus the class's
+/// class (`BigProgressBarSystem.cs:88-91`) plus the class's
 /// `TryFindingAnother*Piece` rewrite of `info.npcIndexToAimAt` (c2383):
 /// `aimed` is `None` when the latched slot is gone. Returns the resolved
 /// aimed slot and the bar.
@@ -404,6 +438,7 @@ fn validate_bar(
     npcs: &[Npc],
     env: &BossBarEnv,
     deerclops_rect: Rect,
+    latch_spawn: Option<(f32, u8)>,
 ) -> Option<(usize, BossBar)> {
     match class {
         BarClass::Common => {
@@ -419,9 +454,10 @@ fn validate_bar(
         BarClass::EaterOfWorlds => {
             // `EaterOfWorldsProgressBar.cs:24-28`: `!nPC.active` →
             // `TryFindingAnotherEOWPiece` (`:56-68`) scans `Main.npc` for the
-            // first active 13/14/15 segment.
-            let (index, reference) = match aimed {
-                Some(n) => (aimed_index, n),
+            // first active 13/14/15 segment. The reference dummy still uses
+            // the original aimed `nPC`'s spawn params (`:31`).
+            match aimed {
+                Some(n) => Some((aimed_index, eater_of_worlds_bar(npcs, n, env))),
                 None => {
                     let i = live_piece_index(npcs, |k| {
                         matches!(
@@ -431,10 +467,10 @@ fn validate_bar(
                                 | NpcKind::EaterOfWorldsTail
                         )
                     })?;
-                    (i, &npcs[i])
+                    let seed = redirected_spawn_seed(&npcs[i], latch_spawn);
+                    Some((i, eater_of_worlds_bar(npcs, &seed, env)))
                 }
-            };
-            Some((index, eater_of_worlds_bar(npcs, reference, env)))
+            }
         }
         BarClass::Brain => {
             let n = aimed?;
@@ -442,17 +478,18 @@ fn validate_bar(
         }
         BarClass::Golem => {
             // `GolemHeadProgressBar.cs:27-31` + `TryFindingAnotherGolemPiece`
-            // (`:58-70`) for the body 245 / head 246 pair.
-            let (index, reference) = match aimed {
-                Some(n) => (aimed_index, n),
+            // (`:58-70`) for the body 245 / head 246 pair; the dummies still
+            // read the original aimed `nPC`'s spawn params (`:33-36`).
+            match aimed {
+                Some(n) => Some((aimed_index, golem_bar(npcs, n, env))),
                 None => {
                     let i = live_piece_index(npcs, |k| {
                         matches!(k, NpcKind::Golem | NpcKind::GolemHead)
                     })?;
-                    (i, &npcs[i])
+                    let seed = redirected_spawn_seed(&npcs[i], latch_spawn);
+                    Some((i, golem_bar(npcs, &seed, env)))
                 }
-            };
-            Some((index, golem_bar(npcs, reference, env)))
+            }
         }
         BarClass::Pillar(index) => {
             let n = aimed?;
@@ -460,17 +497,28 @@ fn validate_bar(
         }
         BarClass::MoonLord => {
             // `MoonLordProgressBar.cs:27-31`: `(!nPC.active || IsInBadAI(nPC))`
-            // → `TryFindingAnotherMoonLordPiece` (`:79-91`).
-            let n = aimed?;
-            let (index, reference) = if moon_lord_bad_ai(n) || n.hp <= 0 {
-                let i = npcs.iter().position(|m| {
-                    m.hp > 0 && is_moon_lord_piece(m.kind) && !moon_lord_bad_ai(m)
-                })?;
-                (i, &npcs[i])
-            } else {
-                (aimed_index, n)
-            };
-            moon_lord_bar(reference, npcs, env).map(|bar| (index, bar))
+            // → `TryFindingAnotherMoonLordPiece` (`:79-91`). A vanished latch
+            // uid is the C# inactive aimed slot, so it takes the same scan.
+            // The dummies keep the original aimed `nPC`'s spawn params
+            // (`:33-40`) even when the index redirects to the found piece.
+            match aimed {
+                Some(n) if n.hp > 0 && !moon_lord_bad_ai(n) => {
+                    moon_lord_bar(n, npcs, env).map(|bar| (aimed_index, bar))
+                }
+                _ => {
+                    let i = npcs.iter().position(|m| {
+                        m.hp > 0 && is_moon_lord_piece(m.kind) && !moon_lord_bad_ai(m)
+                    })?;
+                    let bar = match aimed {
+                        Some(n) => moon_lord_bar(n, npcs, env),
+                        None => {
+                            let seed = redirected_spawn_seed(&npcs[i], latch_spawn);
+                            moon_lord_bar(&seed, npcs, env)
+                        }
+                    }?;
+                    Some((i, bar))
+                }
+            }
         }
         BarClass::PirateShip => {
             // `PirateShipBigProgressBar.cs:27-35`: `!nPC.active || nPC.type != 491`

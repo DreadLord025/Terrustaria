@@ -1,5 +1,5 @@
 //! W4-d24 (aiStyle-17) — the perched-startle flyer family, `NPC.AI`'s
-//! `if (this.aiStyle == 17)` block (`NPC.cs:24022-24152`), ported 1:1 as a
+//! `if (this.aiStyle == 17)` block (`NPC.cs:24166-24296`), ported 1:1 as a
 //! PURE velocity machine (code-only mode: no compiler/tests were run on
 //! this branch; the witness tests below are written, not executed).
 //!
@@ -55,7 +55,7 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` — `NPC.cs:24022-24152` contains no
+//! The arm draws NO `Main.rand` — `NPC.cs:24166-24296` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`/`TryTrackingTarget`/
 //! `SetTargetTrackingValues` (`NPC.cs:77652-77781`, the `npc_target.rs`
 //! port). So the fn takes no RNG parameter; the witness
@@ -83,7 +83,7 @@ fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     b.0 < a.0 + a.2 && a.0 < b.0 + b.2 && b.1 < a.1 + a.3 && a.1 < b.1 + b.3
 }
 
-/// The aiStyle-17 arm (`NPC.cs:24022-24152`). One fixed step; returns
+/// The aiStyle-17 arm (`NPC.cs:24166-24296`). One fixed step; returns
 /// the tick's `noGravity` value (the `:24024`/`:24027` writes) for the
 /// wiring caller's movement split. RNG-free by construction.
 pub fn ai_style17(
@@ -213,7 +213,7 @@ pub fn ai_style17(
 #[cfg(test)]
 mod tests {
     //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
-    //! C# branch against its citation (`NPC.cs:24022-24152`).
+    //! C# branch against its citation (`NPC.cs:24166-24296`).
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::UnifiedRandom;

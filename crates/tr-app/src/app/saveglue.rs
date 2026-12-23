@@ -1106,12 +1106,15 @@ impl App {
             // a13-save-03-2 — `Player.Serialize` writes the LIVE hide arrays
             // (`Player.cs:55481-55493`): the equipment page's accessory tick
             // flips `hide_visible_accessory` and the misc page's pet/light
-            // toggles flip `hide_misc[0]/[1]` (`Player.cs:17443-17464`), so the
-            // read file's rows are stale. The byte's other bits ride unchanged.
+            // toggles flip `hide_misc` (`Player.cs:17445`/`:17454`), so the
+            // read file's rows are stale. The live 8-bit hideMisc byte is
+            // written whole.
             file.hide_visible_accessory = p.hide_visible_accessory;
-            file.hide_misc = (file.hide_misc & !0b11)
-                | u8::from(p.hide_misc[0])
-                | (u8::from(p.hide_misc[1]) << 1);
+            file.hide_misc = p
+                .hide_misc
+                .iter()
+                .enumerate()
+                .fold(0u8, |acc, (i, &b)| acc | if b { 1 << i } else { 0 });
             // a13-save-03-6 — `Player.Serialize` writes the LIVE
             // `newPlayer.dead` and, only when dead, `newPlayer.respawnTimer`
             // (`Player.cs:55627-55631`); the read file's pair is stale after a

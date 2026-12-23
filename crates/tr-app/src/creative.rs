@@ -99,6 +99,16 @@ impl PowerPermissionLevel {
             _ => Self::LockedForEveryone,
         }
     }
+
+    /// The inverse ([`Self::from_wire`]) — the module-10 wire byte
+    /// (`NetCreativePowerPermissionsModule.cs:14-17` writes `(byte)level`).
+    pub fn as_wire(self) -> u8 {
+        match self {
+            Self::LockedForEveryone => 0,
+            Self::CanBeChangedByHostAlone => 1,
+            Self::CanBeChangedByEveryone => 2,
+        }
+    }
 }
 
 /// One row of `CreativePowerManager.Initialize` (`CreativePowerManager.cs:90-104`):
@@ -317,6 +327,67 @@ impl CreativePowers {
     /// remapped x0.1..10 spawn-rate factor (`NPC.cs:762-770`).
     pub fn spawn_rate_multiplier(&self) -> f32 {
         spawn_rate_multiplier(self.slider(PowerId::SpawnRate))
+    }
+
+    /// `CreativePowerManager.SyncThingsToJoiningPlayer`
+    /// (`CreativePowerManager.cs:167-181`): one module-10 permission frame
+    /// per registered power (all of `WIRE_POWERS`, dictionary order), then
+    /// the module-6 `IOnPlayerJoining.OnPlayerJoining` frame of every power
+    /// that implements it. Returns `(module, body)` frames for the joiner.
+    pub fn join_sync_frames(&self) -> Vec<(u16, Vec<u8>)> {
+        use crate::app::netmodules::module_id;
+        let mut out = Vec::new();
+        for wp in WIRE_POWERS {
+            // `NetCreativePowerPermissionsModule.cs:11-18`: `[0][u16][u8]`.
+            let mut body = Vec::with_capacity(4);
+            body.push(0);
+            body.extend_from_slice(&wp.vanilla_id.to_le_bytes());
+            body.push(self.permission_level(wp.port).as_wire());
+            out.push((module_id::CREATIVE_PERMISSIONS, body));
+        }
+        for wp in WIRE_POWERS {
+            let mut body = Vec::new();
+            body.extend_from_slice(&wp.vanilla_id.to_le_bytes());
+            match wp.port {
+                // `ASharedTogglePower.OnPlayerJoining` (`CreativePowers.cs:474-479`).
+                PowerId::FreezeTime
+                | PowerId::FreezeRain
+                | PowerId::FreezeWind
+                | PowerId::StopBiomeSpread => {
+                    body.push(u8::from(self.toggle(wp.port)));
+                }
+                // `ASharedSliderPower.OnPlayerJoining` (`:682-690`) sends the
+                // raw slider cache (`:686-687`).
+                PowerId::WindStrength => {
+                    let cache = wind_cache_from_target(self.slider(wp.port));
+                    body.extend_from_slice(&cache.to_le_bytes());
+                }
+                PowerId::RainStrength => {
+                    body.extend_from_slice(&self.slider(wp.port).to_le_bytes());
+                }
+                PowerId::TimeRate | PowerId::Difficulty => {
+                    let cache = tr_core::wld::sections::creative_powers::slider_to_wire(
+                        wp.vanilla_id,
+                        self.slider(wp.port),
+                    );
+                    body.extend_from_slice(&cache.to_le_bytes());
+                }
+                // `APerPlayerTogglePower.OnPlayerJoining` (`:139-159`):
+                // sub-message 0 (`SyncEveryone`) + the 255-flag mask
+                // (ceil(255/8) = 32 bytes; the last byte keeps bit 7 clear).
+                PowerId::Godmode | PowerId::FarPlacementRange => {
+                    let on = self.toggle(wp.port) as u8;
+                    body.push(0);
+                    body.extend(std::iter::repeat(if on != 0 { 0xFF } else { 0 }).take(31));
+                    body.push(if on != 0 { 0x7F } else { 0 });
+                }
+                // Buttons do not implement `IOnPlayerJoining`; the per-player
+                // slider's handler only calls `ResetForPlayer` (`:372-375`).
+                _ => continue,
+            }
+            out.push((module_id::CREATIVE_POWERS, body));
+        }
+        out
     }
 }
 

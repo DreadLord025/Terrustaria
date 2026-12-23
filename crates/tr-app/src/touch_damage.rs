@@ -215,13 +215,30 @@ pub struct TouchDamageOutcome {
 /// buffs when the hit did *not* land (the C#'s `flag` is set when `Hurt`
 /// returned 0, i.e. the hit was swallowed); the suffocation counter; and the
 /// destroy-on-touch kill.
-pub fn apply_touch_damage(
-    world: &mut World,
+/// The state between `ApplyTouchDamage`'s inline `Hurt` call
+/// (`Player.cs:29223`) and its post-Hurt arms (`:29228-29261`). In C# `Hurt`
+/// runs synchronously: its draws (combat text, solar blast, retaliate, hurt
+/// sound, hit dust...) happen BEFORE the `TouchDamageBleeding`
+/// `Main.rand.Next(600, 1200)` roll (`:29236`). The port's `Hurt` only queues
+/// those draws, so the world-sim caller replays the hurt tail between
+/// [`begin_touch_damage`] and [`finish_touch_damage`] (audit-4 c26669).
+pub struct TouchDamageStart {
+    hit: HurtTile,
+    raw: i32,
+    damaged: bool,
+}
+
+/// `Player.ApplyTouchDamage`'s pre-Hurt half (`Player.cs:29218-29227`): the
+/// `GetHurtTile` scan, the `Main.DamageVar` roll and the `Hurt` call (which
+/// only queues its draws). Returns `None` when no hurt tile is under the box
+/// (the C# never calls `ApplyTouchDamage` then).
+pub fn begin_touch_damage(
+    world: &World,
     player: &mut crate::player::Player,
     rng: &mut tr_core::UnifiedRandom,
     width: i32,
     height: i32,
-) -> TouchDamageOutcome {
+) -> Option<TouchDamageStart> {
     let good_world = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
@@ -233,7 +250,7 @@ pub fn apply_touch_damage(
     // family grants it (`accessory_defense.rs`, S1-C-12 wave C); either skips
     // the hot arm (`Collision.cs:3233`).
     let fire_walk = player.fire_walk;
-    let Some(hit) = hurt_tiles(
+    let hit = hurt_tiles(
         world,
         player.x,
         player.y,
@@ -242,19 +259,14 @@ pub fn apply_touch_damage(
         good_world,
         dont_starve,
         fire_walk,
-    ) else {
-        return TouchDamageOutcome::default();
-    };
-    let mut outcome = TouchDamageOutcome {
-        tile: Some(hit),
-        ..Default::default()
-    };
+    )?;
     // The hurt's rolls (the damage variance and the dodge) ride the caller's
     // stage stream — `Player.cs:29222`'s `Main.rand`, here the `UpdatePlayers`
     // swap (`Player.cs:27802-27808`, `Main.cs:18034`).
     // `:29219-29227`: the immediate damage, and the C#'s `flag` — set when
     // `Hurt` dealt nothing (the hit was swallowed by an immunity).
     let raw = touch_damage_immediate(hit.kind);
+    let mut damaged = false;
     if raw > 0 {
         // `Main.DamageVar(num, 0f - this.luck)` — damage taken negates the
         // luck (`Player.cs:29222`).
@@ -276,7 +288,7 @@ pub fn apply_touch_damage(
         // direction (`:38909-38933`), keeping the tile hit in place.
         // `Player.cs:29223`: `Hurt(PlayerDeathReason.ByOther(3), ..)`.
         player.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(3));
-        outcome.damaged = player.hurt_inner(
+        damaged = player.hurt_inner(
             dmg,
             cx,
             false,
@@ -287,7 +299,31 @@ pub fn apply_touch_damage(
             crate::id_tables::IMMUNITY_TILE_CONTACT_DAMAGE,
         );
     }
-    let flag = raw > 0 && !outcome.damaged;
+    Some(TouchDamageStart { hit, raw, damaged })
+}
+
+/// `Player.ApplyTouchDamage`'s post-Hurt arms (`Player.cs:29228-29261`): the
+/// burning/bleeding buffs, the suffocation counter and the destroy-on-touch
+/// kill. The `TouchDamageBleeding` `Next(600, 1200)` roll (`:29236`) is the
+/// first draw here, so the caller must run it AFTER replaying `Hurt`'s draws
+/// (see [`TouchDamageStart`]).
+pub fn finish_touch_damage(
+    world: &mut World,
+    player: &mut crate::player::Player,
+    rng: &mut tr_core::UnifiedRandom,
+    start: TouchDamageStart,
+) -> TouchDamageOutcome {
+    let TouchDamageStart {
+        hit,
+        raw,
+        damaged,
+    } = start;
+    let mut outcome = TouchDamageOutcome {
+        tile: Some(hit),
+        damaged,
+        destroyed: None,
+    };
+    let flag = raw > 0 && !damaged;
     if !flag {
         // `:29228-29238`: the hot tiles burn and the spikes bleed — but only
         // when the hit was not swallowed.
@@ -321,6 +357,35 @@ pub fn apply_touch_damage(
         outcome.destroyed = Some((hit.x, hit.y, dropped));
     }
     outcome
+}
+
+/// `Player.GetHurtTile` + `Player.ApplyTouchDamage` (`Player.cs:29193-29262`)
+/// for the live player: find the damaging tile under the box and land its
+/// rolled damage, then the follow-up buffs and the destroy-on-touch arm.
+/// `hitDirection` is 0 (the C# passes 0 from `ApplyTouchDamage`,
+/// `Player.cs:29223`), so `Hurt`'s knockback block (`:38898-38903`) is dead:
+/// the port passes `knock_back = false`.
+///
+/// The C#'s arms, in order (`Player.cs:29218-29261`): the immediate damage
+/// (only when `TouchDamageImmediate[tileId] > 0`); the burning and bleeding
+/// buffs when the hit did *not* land (the C#'s `flag` is set when `Hurt`
+/// returned 0, i.e. the hit was swallowed); the suffocation counter; and the
+/// destroy-on-touch kill.
+///
+/// Convenience wrapper for callers without an `App` (the unit tests): the
+/// world-sim pass uses [`begin_touch_damage`] + the hurt-tail replay +
+/// [`finish_touch_damage`] so `Hurt`'s draws precede the bleeding roll.
+pub fn apply_touch_damage(
+    world: &mut World,
+    player: &mut crate::player::Player,
+    rng: &mut tr_core::UnifiedRandom,
+    width: i32,
+    height: i32,
+) -> TouchDamageOutcome {
+    let Some(start) = begin_touch_damage(world, player, rng, width, height) else {
+        return TouchDamageOutcome::default();
+    };
+    finish_touch_damage(world, player, rng, start)
 }
 
 #[cfg(test)]

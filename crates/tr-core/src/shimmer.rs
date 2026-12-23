@@ -636,7 +636,7 @@ mod tests {
         assert!(appears_friendly_to_hunter_potion(1, false, 300, 10, 100));
         assert!(appears_friendly_to_hunter_potion(1, false, 0, 0, 5));
         assert!(!appears_friendly_to_hunter_potion(1, false, 0, 10, 100));
-        // The 689 override row (NPCID.cs:10128-10132) beats friendly.
+        // The 689 override row (ID/NPCID.cs:4462-4466) beats friendly.
         assert!(!appears_friendly_to_hunter_potion(689, true, 300, 0, 5));
         // transparency 0 → never transparent, whatever the potion says.
         assert!(!currently_shimmer_transparent(0.0, true, 1, true, 0, 0, 5));
