@@ -14004,7 +14004,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // axis (which would only see a one-slot pool). The
                     // preamble + find_frame + contact tail match `update_rng`
                     // (W4-g62: the tail also carries `update_trails`,
-                    // `NPC.cs:90512` after FindFrame — g60's wave lands
+                    // `NPC.cs:91751` after FindFrame — g60's wave lands
                     // the SAME call; keep one at merge).
                     // I2-6 — `NPC.UpdateNPC`'s `life <= 0` early return
                     // (`NPC.cs:90385-90392`): a projectile that kills an NPC
@@ -19989,9 +19989,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // (`NPC.cs:8390-8394`) and seeds `timeLeft = (int)(activeTime * 1.25)`
     // = 937 (`:81751`, `activeTime = 750` `:6195`). The C# writes
     // `ai[0] = NewNPC(...)` synchronously and rides the SAME tick; the
-    // port allocates after the tick (the module's documented one-tick
-    // fold) — the carrier-link pre-pass re-derives the slot-aligned
-    // `ai[0]` host link on the next tick.
+    // live sim pre-spawns the carrier into the pool before `style75_step`
+    // (the 390/416 arm above) and rides it on the latch tick, so this
+    // pass only resolves fallback requests (solo wrapper) — the
+    // carrier-link pre-pass re-derives the slot-aligned `ai[0]` next tick.
     let mut new_carriers = Vec::new();
     let mut next_uid = app.next_npc_uid;
     for n in app.npcs.iter_mut() {

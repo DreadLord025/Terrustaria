@@ -2788,6 +2788,30 @@ mod tests {
         );
     }
 
+    /// c0345/c0346/c0348/c0361 — `Main.cs:58432-58438`: the captureBackground
+    /// head multiplies every `cloud[i].position` by
+    /// `vector7 = (screenWidth, screenHeight) / (num6, num7)` (restored at
+    /// `:58475-58478`). `draw_surface_bg`/`draw_cloud_pass` take the factor and
+    /// the capture call feeds `screen_logical / (int)(live / RenderZoom)`.
+    #[test]
+    fn c0345_cloud_positions_scale_by_capture_vector7() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(
+            chunk.contains("capture_bg_frame.screen_logical.x / cloud_num6 as f32"),
+            "vector7 = screenWidth / num6"
+        );
+        assert!(
+            chunk.contains("capture_bg_frame.screen_logical.y / cloud_num7 as f32"),
+            "vector7 = screenHeight / num7"
+        );
+        assert!(chunk.contains("cloud_scale,"), "vector7 passed to draw_surface_bg");
+        let sky_src = include_str!("../render/sky.rs").replace("\r\n", "\n");
+        let pass = &sky_src[sky_src.find("fn draw_cloud_pass(").unwrap()..];
+        assert!(pass.contains("let pos = c.position * cloud_scale;"));
+        assert!(pass.contains("cy_of(pos.y)"));
+    }
+
     /// c0373-c0380/c0382-c0383 — `Main.DrawCapture`'s shimmer black overlay
     /// (`Main.cs:58495-58500`), the MoonMoon `LatestFilterStrength`
     /// (`:26919`), and the `DrawTileEntities(false/true)` seams (`:58576`,

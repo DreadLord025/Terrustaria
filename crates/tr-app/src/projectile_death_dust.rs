@@ -4878,10 +4878,10 @@ fn select_random_burst(
 /// `:73735`) and 620/618 (`type = (int)ai[0] + 1`, `:73713`) set it; 658
 /// (`:73683-73691`) writes only `fadeIn`/`scale` — no type write.
 #[allow(clippy::too_many_arguments)]
-fn crystal_spark_burst(
+fn crystal_spark_burst<R: tr_core::particles::DustRng>(
     s: &DeathSnapshot,
     dust: &mut DustPool,
-    rng: &mut UnifiedRandom,
+    rng: &mut R,
     ctx: &SpawnCtx,
     world: &World,
     count: i32,
@@ -4912,6 +4912,20 @@ fn crystal_spark_burst(
         d.velocity *= vel_mul;
         d.velocity -= s.old_vel / 10.0;
     }
+}
+
+/// `:74678-74699` — the 521 CrystalPulse's 20-dust-254 loop, emitted inline
+/// by `gore_death_arms` ahead of the owner-gated shard split (`kill_hooks_a`)
+/// so the census draws run in the C# body order; the deferred death-dust
+/// lane skips 521 so the dust is not drawn twice.
+pub(crate) fn crystal_pulse_dust_inline<R: tr_core::particles::DustRng>(
+    s: &DeathSnapshot,
+    dust: &mut DustPool,
+    rng: &mut R,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    crystal_spark_burst(s, dust, rng, ctx, world, 20, 254, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
 }
 
 /// XNA `Color.Crimson` = (220, 20, 60, 255).

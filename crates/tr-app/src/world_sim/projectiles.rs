@@ -900,6 +900,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 // W4-d20 — the flint arm's anchor + dust rotation reads.
                 mounted_center: Vec2::new(p.mounted_center().0, p.mounted_center().1),
                 item_rotation: p.item_rotation,
+                dead: p.dead,
             },
             // `TryPlacingAGolfBallNearANearbyTee`'s reach box
             // (`Player.cs:50298-50302`) and chosen ball
@@ -957,6 +958,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                             held_item_type: held,
                             mounted_center: Vec2::new(cx, cy),
                             item_rotation: peer.item_rotation,
+                            dead: peer.dead,
                         },
                     )
                 })
@@ -988,6 +990,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // app.dust` field borrows (the `world_sim/npcs.rs` `dust_spawn_ctx`
     // convention).
     let dust_spawn_ctx = app.spawn_ctx();
+    // Audit 4 c16090 — the enchantment visuals read `Main.player[owner]`'s
+    // Frost/Magma/mount/imbue flags; feed the foreign owners' synced state
+    // before the pass (the local owner reads the live Player inside it).
+    app.projectiles
+        .set_remote_enchant_owners(app.local_id, &app.remote_players);
     // AUDIT a06-397/398 - the tracked-sound per-step watch: snapshot the
     // live slots before each fixed step, reconcile the
     // `ProjectileAudioTracker` condition and emit the C#-site cues this
@@ -2057,7 +2064,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             crate::app::RngKey::UpdateProjectiles,
         );
     }
-    // W4-f30 — `Player.OnKillNPC`'s GRAVE_MISTAKE (`Player.cs:20471-20474`):
+    // W4-f30 — `Player.OnKillNPC`'s GRAVE_MISTAKE (`Player.cs:20608-20621`):
     // a gravestone's strike killed a town NPC this tick → progression 36.
     if app.projectiles.drain_grave_mistake() {
         let _ = app.notify_progression_net(36);

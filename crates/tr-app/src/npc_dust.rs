@@ -273,7 +273,8 @@ pub fn twin_spin_tick(
 /// (`NPC.cs:32691-32704`): inside the `localAI[2]` latch, AFTER the
 /// `PlaySound(3)` and the four gore calls (392/393/394/395 — each
 /// consumes its argument pair then `Gore.NewGore`'s own 2 kicks,
-/// `Gore.cs:1401-1402`, emitted into a scratch pool like the twins'
+/// `Gore.cs:1401-1402`: a live pool when passed (`gore`, the 600-slot
+/// refusal arm; audit 4 c8671), else a scratch pool like the twins'
 /// hand-off in `npc_ai_style30.rs`), 20 type-5 dusts ×
 /// `Next(-30, 31) * 0.2` pairs, then the case-15 roar queues (the
 /// caller's order).

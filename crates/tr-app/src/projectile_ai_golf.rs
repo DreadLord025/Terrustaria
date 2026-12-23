@@ -311,7 +311,10 @@ pub(crate) fn ai_golf_ball(
     // engine wrote it back (`BallCollision.cs:85-87` runs before Step
     // returns), so the probe takes the POST-step position.
     if result.state == BallState::Moving && p.owner == local_owner && p.local_ai[1] != 0.0 {
-        tick.wants_pad_probe = Some((p.pos, p.old_position, p.w, p.h));
+        // `:17023` runs AFTER `AI()` (`:16785`), so the `:20388`
+        // `Collision.SwitchTiles(..., oldPosition, 4)` probe reads the
+        // previous sub-step's latch (`ai_old_position`).
+        tick.wants_pad_probe = Some((p.pos, p.ai_old_position, p.w, p.h));
     }
     // `:20391-20394` — CheckSectionsInCaseOwnerIsWatching: MP section
     // loading, no ported layer (module doc).
@@ -453,6 +456,9 @@ pub(crate) struct GolfClubPlayer {
     /// W4-d20 — `player.itemRotation` (the flint charge dust's rotation,
     /// `Projectile.cs:53212`). The golf helper does not read it.
     pub item_rotation: f32,
+    /// `player.dead` — the out-of-world minion rescue's
+    /// `player.active && !player.dead` gate (`Projectile.cs:16723`).
+    pub dead: bool,
 }
 
 /// `Projectile.cs:53331-53345` — the tee-placement gate shared by the
@@ -640,8 +646,9 @@ pub(crate) fn ai_golf_club_helper(
         }
     }
     // `:52522-52532` — the facing latch: only when the helper MOVED this
-    // tick (position != oldPosition), face away from the player.
-    if p.pos != p.old_position {
+    // tick (position != oldPosition), face away from the player. `:53423`
+    // reads the previous sub-step's latch (AI runs before `:17023`).
+    if p.pos != p.ai_old_position {
         let (cx, _) = p.center();
         p.direction = if cx - player.center.x > 0.0 { 1 } else { -1 };
     }
@@ -1511,6 +1518,7 @@ mod tests {
             held_item_type: 4039,
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
+            dead: false,
         };
         let mut rng = UnifiedRandom::new(0);
         let mut helper = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
@@ -1737,6 +1745,7 @@ mod tests {
             held_item_type: 4039,
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
+            dead: false,
         };
         let mut rng = UnifiedRandom::new(7);
         let tick = ai_golf_club_helper(
@@ -1793,6 +1802,7 @@ mod tests {
             held_item_type: 4039,
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
+            dead: false,
         };
         let mut rng = UnifiedRandom::new(0);
         let tick = ai_golf_club_helper(
@@ -1839,11 +1849,13 @@ mod tests {
             held_item_type: 4039,
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
+            dead: false,
         };
         let mut rng = UnifiedRandom::new(0);
         // The helper's centre equals the mouse: no move, no facing flip;
-        // pos == old_position (both ZERO-default... set them equal).
+        // pos == the AI-phase previous latch.
         helper.old_position = helper.pos;
+        helper.ai_old_position = helper.pos;
         let mouse = helper.center().into();
         let tick = ai_golf_club_helper(
             &mut helper,

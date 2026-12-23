@@ -5499,9 +5499,11 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   row runs the 1.4.6.2 `menuMode = 12` redirect (`Main.cs:50268-50273`,
   `:52047-52054`) into the character select with the pending
   `OpenMPLobbyUI_SetJoinPage` callback (`:53754-53759`); picking a character
-  opens the lobby Join page's stand-in (`Page::Multiplayer`, the removed
-  pre-1.4.6.2 four-row table, reached only from that callback — DEVIATION
-  c0753) instead of `UIMultiplayerLobby`; the lobby Back/Escape re-runs the
+  opens the lobby Join page's stand-in (`Page::Multiplayer`, the row list
+  `Lang.menu[13]` / `Crossplay.NoGameToJoin` / `UI.Connect` / `UI.New` /
+  `UI.Back` from `UIMultiplayerLobby.cs:1434-1551`, reached only from that
+  callback — DEVIATION c0753) instead of `UIMultiplayerLobby`; the lobby
+  Back/Escape re-runs the
   same transition (`UIMultiplayerLobby.cs:1543-1551`). "Host & Play" starts the
   host chain from that stand-in; menuMode 131 Accept
   opens the password screen (31) instead of connecting (`OnSubmitServerPort`,

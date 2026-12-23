@@ -391,8 +391,9 @@ pub(crate) fn proj_ai_lights(
         // wrap-60 cycle (`:67283-67287`) runs in `projectile.rs::ai_laser_drill`,
         // so the slot carries the live cycle. The C# hand pin (`:68372`) runs
         // after the light (the port omits it — ANALYSIS). The
-        // `>= 30f` `PlotTileLine` flood half (`:67298-67305`) is the
-        // light-map write with no port — skipped, the 870 precedent.
+        // `>= 30f` `PlotTileLine` flood half (`:67298-67305`) is fed
+        // draw-side (`draw.rs::laser_drill_light_cast`, c16145); the centre
+        // `AddLight` above is the 870 precedent.
         if let Some(hand) = hand {
             if hand.distance(center) >= 5.0 {
                 let mut num12 = local_ai0 / 60.0;

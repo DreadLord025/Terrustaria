@@ -2459,10 +2459,11 @@ impl FrontScreenBehaviours for FrontScreen {
                 if app.worldgen_debug_open {
                     match ui::worldgen_debug::click_at(screen, mouse) {
                         ui::worldgen_debug::SearchClick::Search => {
+                            let initial = app.worldgen_debug_search.clone();
                             app.open_keyboard_with_tail(
                                 ui::keyboard::Request {
                                     label: crate::lang::text("UI.PlayerNameSlot"),
-                                    initial: app.worldgen_debug_search.clone(),
+                                    initial,
                                     allow_empty: true,
                                     max_length: 50,
                                     context: ui::keyboard::Context::Text,
@@ -5137,7 +5138,7 @@ impl App {
             // `Main.OpenWorldSelectUI` (`Main.cs:53809-53818`): with
             // `menuMultiplayer` live it calls `OpenMPLobbyUI()` (menuMode 888,
             // `_multiplayerLobby`) instead of the world select. The port's
-            // `Page::Multiplayer` is the lobby stand-in (DEVIATION c0753).
+            // `Page::Multiplayer` is the lobby Join-page stand-in (DEVIATION c0753).
             self.save_front_scroll();
             self.front_backup = None;
             self.front = None;
@@ -5238,7 +5239,7 @@ impl App {
                 // single-player tail — sound 10, then
                 // `OpenMPLobbyUI_SetJoinPage` (`Main.cs:53754-53759`), which
                 // opens `_multiplayerLobby` on its Join page. The port's
-                // `Page::Multiplayer` is the lobby stand-in (DEVIATION c0753).
+                // `Page::Multiplayer` is the lobby Join-page stand-in (DEVIATION c0753).
                 self.pending_mp_join = false;
                 self.audio.play_menu("Menu_Open"); // `:68060` sound 10
                 self.save_front_scroll();

@@ -492,47 +492,54 @@ impl Menu {
         ]
     }
 
-    // Lobby stand-in — DEVIATION (AUDIT 3 c0753, tracked in `menu/mod.rs`
-    // `Page::Multiplayer` and `docs/ANALYSIS.md`): C# 1.4.6.2 has no
-    // `DrawMenu` arm for mode 12 and draws no rows. The main-menu row
-    // `Lang.menu[13]` sets `menuMode = 12` (`Main.cs:50268-50273`); the mode-12
-    // arm redirects into the character select:
+    // Lobby Join page — the row-list STAND-IN for `UIMultiplayerLobby`'s Join
+    // category (DEVIATION AUDIT 3 c0753, AUDIT 4 c6657/c6658). C# 1.4.6.2 has
+    // no `DrawMenu` arm for mode 12: the main-menu row `Lang.menu[13]` sets
+    // `menuMode = 12` (`Main.cs:50268-50273`), whose arm
     //   `LoadPlayers(); menuMultiplayer = true;
     //    ClearPendingPlayerSelectCallbacks();
     //    _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1;`
     //   (`Main.cs:52047-52054`)
-    // and `SelectPlayer` runs that pending callback (sound 10, `:68058-68063`),
-    // opening `_multiplayerLobby` in the Join category
-    // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). `Lang.menu[145]`,
-    // `[146]` and `[88]` have no references in 1.4.6.2.
+    // redirects into the character select; picking a player runs the pending
+    // callback (`SelectPlayer`, `Main.cs:68058-68063`), i.e.
+    // `OpenMPLobbyUI_SetJoinPage` (`Main.cs:53754-53759` → `menuMode = 888`,
+    // `_multiplayerLobby` in the Join category). The port routes the row
+    // through that transition (`Action::Multiplayer` → `begin_multiplayer` →
+    // `FrontScreen::CharSelect` with `App.pending_mp_join`); this page is the
+    // stand-in for the lobby state, reached only from that callback.
     //
-    // The port routes the main-menu row through that transition and shows this
-    // removed pre-1.4.6.2 four-row Steam table only as the stand-in for
-    // `UIMultiplayerLobby`'s Join page (the `UIMultiplayerHostOptions`/
-    // `HostPassword` substitution precedent). Back (`UIMultiplayerLobby.cs:
-    // 1543-1551`) runs the same mode-12 transition back to the character
-    // select; the real lobby/connect/host UIStates stay unported.
+    // The rows are the 1.4.6.2 lobby's OWN controls (`UIMultiplayerLobby.cs`,
+    // `OnInitialize` `:1434-1521` + `RefreshGames` `:1275-1289`), not a
+    // removed pre-1.4.6.2 table (`Lang.menu[146]`/`[145]`/`[88]` have no
+    // 1.4.6.2 references):
+    //   0 title   `Lang.menu[13]` panel (`:1488`);
+    //   1 notice  `Crossplay.NoGameToJoin` (`:1461`; set when the server list
+    //             is empty, `:1283` — the port browses no servers);
+    //   2 Connect `UI.Connect` (`:1505`) → `ConnectClick` (`:1522-1529`):
+    //             `PlaySound(10)`, `getIP = ""`, `getPort = "7777"`,
+    //             `ServerPassword = ""`, `OpenMPConnect()` (`:53775-53780` →
+    //             `UIMultiplayerConnect`). The port's connect-options stand-in
+    //             is the menuMode 13 Join IP screen (`Page::JoinIp`, the
+    //             `UIMultiplayerConnectOptions` substitution; `JoinIp` →
+    //             `JoinPort` → `JoinPassword`);
+    //   3 New     `UI.New` (`:1512`) → `NewWorldClick` (`:1524-1534`):
+    //             `PlaySound(10)` + `menuMode = 888` + `new UIWorldCreation()`.
+    //             The port's host chain stand-in (`Action::HostAndPlay` →
+    //             character select → world select → `HostPassword`, the
+    //             `UIMultiplayerHostOptions`/`UIWorldCreation` substitute);
+    //   4 Back    `UI.Back` (`:1494`) → `GoBackClick` (`:1543-1551`):
+    //             `PlaySound(11)` + the mode-12 transition back into the
+    //             character select with the pending join page
+    //             (`Action::Multiplayer`).
+    // The Join/Host category tabs (`UI.LobbyCategoryJoin`/`Host`, `:1338-1372`)
+    // have no Host category in the port and are not rows.
     fn multiplayer_items(&self) -> Vec<Item> {
         vec![
-            // Row 0: legacy `Lang.menu[146]` "Join via IP" — the Join page's
-            // `UIMultiplayerConnectOptions` stand-in.
-            Item::new(crate::lang::menu(146), Act::Nav(Page::JoinIp)),
-            // Row 1: legacy `Lang.menu[145]` "Join via Steam" — 1.4.6.2 has no
-            // Steam-join row here; the port reports the not-ported notice.
-            Item::new(crate::lang::menu(145), Act::Hint("Steam join is not ported yet")),
-            // Row 2: legacy `Lang.menu[88]` "Host & Play". The App handler
-            // (`Action::HostAndPlay`) sets the host intent and opens
-            // `FrontScreen::CharSelect`; `CharPlay` then opens the world select
-            // (`SelectPlayer`'s `menuServer` arm, `Main.cs:66234-66238`) and
-            // `WorldPlay` parks the password page (`app/flow.rs`). Jumping
-            // straight to 30 would host whatever boot world is live and skip
-            // both selections.
-            Item::new(crate::lang::menu(88), Act::Out(Action::HostAndPlay)),
-            // Row 3: `Lang.menu[5]` Back — `UIMultiplayerLobby.GoBackClick`
-            // (`UIMultiplayerLobby.cs:1543-1551`): 11 + LoadPlayers /
-            // menuMultiplayer / ClearPendingPlayerSelectCallbacks / pending
-            // OpenMPLobbyUI_SetJoinPage / `menuMode = 1` (the mode-12 transition).
-            Item::new(crate::lang::menu(5), Act::Out(Action::Multiplayer)),
+            Item::new(crate::lang::menu(13), Act::None).heading(),
+            Item::new(crate::lang::text("Crossplay.NoGameToJoin"), Act::None).heading(),
+            Item::new(crate::lang::text("UI.Connect"), Act::Nav(Page::JoinIp)),
+            Item::new(crate::lang::text("UI.New"), Act::Out(Action::HostAndPlay)),
+            Item::new(crate::lang::text("UI.Back"), Act::Out(Action::Multiplayer)),
         ]
     }
 

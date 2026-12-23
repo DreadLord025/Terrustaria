@@ -13,6 +13,7 @@
 //! `CaptureManager.Instance` (`CaptureManager.cs:10`, `:110-113`).
 
 use crate::ui::color;
+use glam::Vec2;
 
 /// `CaptureSettings` (`CaptureSettings.cs:6-28`). `OutputName`'s
 /// `DateTime.Now` stamp (`:24-28`) is the one non-deterministic field in

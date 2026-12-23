@@ -1548,7 +1548,7 @@ pub(crate) fn draw_card_character(
             if item.wing_slot > 0 {
                 c_wings = crate::dye::shader_id_for(dye_kinds[i]);
                 if !appearance.hide_visible_accessory[i] {
-                    wings = item.wing_slot;
+                    wings = item.wing_slot as i32;
                 }
             }
         }

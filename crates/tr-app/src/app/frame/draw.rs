@@ -2510,7 +2510,7 @@ impl App {
                             self.entity_lights.add(cx, cy, [0.3, 0.25, 0.1]);
                         }
                         // W4-g56 — `AI_154_VoidLens`'s `VoidLensHelper.Update`
-                        // (`Projectile.cs:52195` → `VoidLensHelper.cs:34-38`):
+                        // (`Projectile.cs:53053` → `VoidLensHelper.cs:34-38`):
                         // `AddLight(Center, 0.4, 0.2, 0.9)` — the Vector2
                         // overload tiles by `(int)(v / 16f)`
                         // (`Lighting.cs:140-143`). The lens row's `light` is
@@ -2708,6 +2708,18 @@ impl App {
                             // `player13`; every other owner has no player slot.
                             if let Some(pl) = player.as_ref().filter(|_| p.owner == 0) {
                                 for (x, y, rgb) in pet_light_casts(world, p, pl, retro_light) {
+                                    self.entity_lights.add(x, y, rgb);
+                                }
+                            }
+                        }
+                        // c16145 — `AI_075`'s Laser Drill 445 beam flood
+                        // (`Projectile.cs:67298-67305`): the `>= 30f` hand
+                        // distance `PlotTileLine(Center - vector6, Center, 8f,
+                        // CastLightOpen)` at `vector5 * 0.8f`; draw-side and
+                        // one frame late like the pet casts, RNG-free.
+                        if p.kind == crate::projectile::LASER_DRILL {
+                            if let Some(pl) = player.as_ref().filter(|_| p.owner == 0) {
+                                for (x, y, rgb) in laser_drill_light_cast(world, p, pl) {
                                     self.entity_lights.add(x, y, rgb);
                                 }
                             }
@@ -6885,7 +6897,7 @@ impl App {
                             rng_global: self.rngs.global(),
                             worldgen_debug: worldgen_debug_pre.clone(),
                             worldgen_debug_open: self.worldgen_debug_open,
-                            worldgen_debug_search: &self.worldgen_debug_search,
+                            worldgen_debug_search: self.worldgen_debug_search.as_str(),
                             hint: &mut *front_hint,
                             // `Main.mouseTextColor` (`UICharacterCreation.cs:2017`).
                             mouse_text_color: self.mouse_text_color,
@@ -9972,6 +9984,53 @@ fn cast_light_line(
         width as f64,
         &mut |tx, ty| crate::tile_lights::cast_light_open(world, tx, ty, &env, out),
     );
+}
+
+/// c16145 — `AI_075`'s Laser Drill 445 beam flood (`Projectile.cs:67288-67305`):
+/// when the owner hand (`RotatedRelativePoint(MountedCenter)`) sits `>= 30f`
+/// from the beam centre the last `dist - 30f` px toward the hand are lit with
+/// `PlotTileLine(Center - vector6, Center, 8f, CastLightOpen)` and
+/// `v3_1 = vector5 * 0.8f`, where `vector5` is the `localAI[0]/60` triangle
+/// wave `Lerp((0,1,0.7), (0,0.7,1), 1 - num12 * 2) * 0.5` (`:67290-67297`).
+/// The `>= 5f` centre `AddLight` half stays in `proj_ai_lights`. RNG-free.
+fn laser_drill_light_cast(
+    world: &tr_core::World,
+    p: &crate::projectile::Projectile,
+    owner: &crate::player::Player,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let mut out = Vec::new();
+    let (mx, my) = owner.mounted_center();
+    let hand = owner.rotated_relative_point(Vec2::new(mx, my), 0);
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    let dist = hand.distance(center);
+    if dist < 5.0 {
+        return out;
+    }
+    let mut num12 = p.local_ai[0] / 60.0;
+    if num12 > 0.5 {
+        num12 = 1.0 - num12;
+    }
+    let t = 1.0 - num12 * 2.0;
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    let vector5 = [
+        lerp(0.0, 0.0) * 0.5,
+        lerp(1.0, 0.7) * 0.5,
+        lerp(0.7, 1.0) * 0.5,
+    ];
+    if dist >= 30.0 {
+        let len = (center - hand).length();
+        let v6 = (center - hand) * ((dist - 30.0) / len);
+        let rgb = [vector5[0] * 0.8, vector5[1] * 0.8, vector5[2] * 0.8];
+        cast_light_line(
+            world,
+            rgb,
+            (center.x - v6.x, center.y - v6.y),
+            (center.x, center.y),
+            8.0,
+            &mut out,
+        );
+    }
+    out
 }
 
 /// `AI_124`'s light half (`Projectile.cs:35598-35634`): the four

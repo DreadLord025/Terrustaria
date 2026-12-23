@@ -54,6 +54,12 @@ impl RollRng for crate::unified_random::UnifiedRandom {
     }
 }
 
+impl RollRng for &mut dyn crate::loot::DropRng {
+    fn roll_range(&mut self, lo: i32, hi: i32) -> i32 {
+        (**self).next_range(lo, hi)
+    }
+}
+
 /// `WorldGen.RollRandomForestBGStyle` (`WorldGen.cs:7981-8006`), verbatim: the
 /// `Next(14)` base, the 1/2 re-roll, the 0 re-roll, then the 3→31 / 5→51 /
 /// 7→71..73 variant promotions. The draw ORDER is load-bearing (each guard

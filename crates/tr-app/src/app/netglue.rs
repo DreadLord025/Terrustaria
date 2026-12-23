@@ -2878,7 +2878,7 @@ impl App {
                             let mut peers: Vec<(u32, f32)> = self
                                 .remote_players
                                 .iter()
-                                .filter(|(&pid, _)| pid != id)
+                                .filter(|entry| *entry.0 != id)
                                 .map(|(&pid, p)| {
                                     (
                                         pid,
@@ -3620,12 +3620,13 @@ impl App {
                             player_boxes.push(peer.hitbox());
                         }
                     }
+                    let day_time = self.world.day_time;
                     tr_core::tile_entities::figure_check_state(
                         &mut self.world,
                         p.x,
                         p.y,
                         &player_boxes,
-                        self.world.day_time,
+                        day_time,
                     );
                     self.world_key = None;
                 }

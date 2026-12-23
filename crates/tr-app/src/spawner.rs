@@ -616,11 +616,11 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 //
 // C# STRUCTURE (`NPC.SpawnAnNPC`, NPC.cs:1282+): the general surface
 // chain is an else-if ladder. After the bound-NPC arms (:2094/:2098/
-// :2102) the `else if (this.spawnFriendly)` block (:2106-2331) handles
-// the town-friendly water/beach critters and RETURNS (:2331) — it never
-// reaches the bird bands. When spawnFriendly is FALSE the chain falls to
-// the `switch (tileType)` (:2333); `case 2/109/477/492` (:2382-2633) is
-// the grass/hallow tile block that carries the FOUR bird bands:
+// :2102) the `else if (this.spawnFriendly)` block (:2106-2635) handles
+// the town-friendly critters; its water arms return (:2331) and the
+// dry-tile `switch (tileType)` (:2333-2635) follows INSIDE the same
+// block — `case 2/109/477/492` (:2382-2633) is the grass/hallow tile
+// block that carries the FOUR bird bands:
 //
 //   1. rain-underworld critter ladder (:2388-2415, `break`s out),
 //   2. starfall 484 (:2416), firefly friendly (:2421),
@@ -636,18 +636,16 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 // the general chain (`:3813`, `bird_spawn_jungle_pick`), reached only
 // when the surfaceSpawn probe arm (:4165) and every zone arm before it
 // miss. The mud-tile band (:2346-2372) is the `case 60` arm of the same
-// tileType switch — NOT this lane's.
+// tileType switch (wired with it, c21342/c21343).
 //
-// PORT ATTACH (this lane's `spawn_npc_at`): the port's surface day arm
-// (`if ctx.day_time { return spawn_basic_slime(...) }`, the forest-slime
-// fallthrough) and night arm currently SKIP the whole case-2 bird block.
-// At the merge the four bands insert AHEAD of the slime/zombie defaults,
-// gated by `tile_kind in {2,109,477,492}` and `!spawn_friendly`, in the
-// C# order: owl → day-bird → (stinkbug/butterfly/windy) → anytime. Each
-// band's gate draws on the spawn stream EXACTLY where the C# draws it;
-// a hit returns the bird kind via `kind_from_net_id` (None until the
-// roster co-lanes land the kind — the consume-and-return-None shape the
-// Wyvern arm uses, `spawn_npc_at`'s :1131).
+// PORT ATTACH (WIRED, c21342/c21343): `spawn_npc_at_raw`'s
+// `if spawn_friendly` block (`spawner.rs`, the dry-tile `match tile_kind`)
+// now runs the whole `switch (tileType)` (NPC.cs:2333-2635): the tile
+// arms (147/161/60/53) and the case-2 grass/hallow block in the C# order
+// (rain ladder → starfall → firefly → owl → day-bird → stinkbug →
+// butterfly → windy → anytime → flag11 tail). Each band's gate draws on
+// the spawn stream EXACTLY where the C# draws it; a hit maps through
+// `spawn_net_id` (`kind_from_net_id`).
 //
 // STREAM DEPENDENCIES the merger MUST land first (the bands' gates draw
 // AFTER these in the C#; skipping them shifts the stream):
@@ -665,11 +663,9 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 //     `OwlMimic`, `ScarletMacaw`..`GrayCockatiel`), so a hit maps through
 //     `spawn_net_id`/`spawn_caster`.
 //
-// Until those land, the bands stay PURE helpers (the moon_boss_slots
-// precedent) — wiring them into spawn_npc_at NOW would either consume
-// draws the port's slime/zombie defaults don't expect (breaking the
-// frozen stream) or spawn None-kinds. The census + this contract is the
-// merge-ready deliverable; the wiring is the roster co-lanes' merge step.
+// The helpers are live on the friendly spawn path (above); the
+// `spawn_npc_at_raw` surface day/night arms (`NPC.cs:4209+`) are the
+// natural-spawn chain and do not carry this case-2 block.
 
 /// The wave-20 boss kinds the `Spawner` ctor weights (`NPC.cs:273-286`):
 /// 315/325/327/328/344/345/346, each with its `SetDefaults` `npcSlots`
@@ -4392,10 +4388,9 @@ fn spawn_npc_at_raw(
     // town-friendly critter arms spawn their critters and RETURN — they
     // never reach the dungeon/surface/underground ladders. c2338 ports the
     // `:2106-2331` head (graveyard, beach, cattail and water critter arms);
-    // the dry-tile `switch (tileType)` (`:2333-2635`) stays the documented
-    // consume-skip deviation, and the terminal refusal keeps a town-friendly
-    // attempt from falling through into the enemy ladders (the pre-fix
-    // fall-through).
+    // the dry-tile `switch (tileType)` (`:2333-2635`) below carries the
+    // grass/hallow critter/bird bands (c21342/c21343), the mud-tile frog
+    // arm and the tile-switch fallbacks.
     if spawn_friendly {
         let spawn_ty = y / 16;
         let (_, safe_area) = get_spawn_area(ctx);
@@ -4604,10 +4599,311 @@ fn spawn_npc_at_raw(
             }
             return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Goldfish); // 55
         }
-        // `:2333-2635`: the dry-tile friendly `switch (tileType)` arms stay
-        // unported (documented consume-skip deviation); the terminal refusal
-        // prevents an enemy fall-through.
-        return None;
+        // `:2333-2635`: the dry-tile friendly `switch (tileType)` (c21342 /
+        // c21343). Every arm SPAWNS via `SpawnNPC(spawnTileX*16+8,
+        // spawnTileY*16, id)`; the C# `break` ends the switch and the block
+        // returns the spawn in C# order (`extras` ahead of the primary) —
+        // the terminal `None` keeps a friendly attempt from falling through
+        // into the enemy ladders.
+        match tile_kind {
+            147 | 161 => {
+                // `:2335-2345`: `Next(2) == 0` → 148 Penguin / 149 PenguinBlack.
+                let id = if rng.next_max(2) == 0 { 148 } else { 149 };
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            60 => {
+                // `:2346-2372`: `dayTime && Next(3) != 0` → `Next(5)` →
+                // 671-675 (the macaw/cockatiel pick), else `SpawnFrog`.
+                if day_time && rng.next_max(3) != 0 {
+                    let id = 671 + rng.next_max(5);
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                return spawn_frog(ctx, rng, x, spawn_ty);
+            }
+            53 => {
+                // `:2373-2375`: `Next(366, 368)` → 366/367 (scorpions).
+                let id = rng.next_range(366, 368);
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            _ => {}
+        }
+        // `:2376-2381`: `default: if (!((double)spawnTileY >
+        // Main.worldSurface)) break; goto case 2;` — the grass/hallow tile
+        // kinds run the case-2 block directly; the other types only when
+        // below the surface line.
+        if !matches!(tile_kind, 2 | 109 | 477 | 492)
+            && !((spawn_ty as f64) > ctx.world.world_surface)
+        {
+            return None;
+        }
+        // `case 2: case 109: case 477: case 492:` (`:2382-2633`).
+        {
+            // `:2387`: `bool flag10 = surfaceSpawn;` — gates the SPAWN of
+            // each band, not its gate draw (the C# `&` checks both sides).
+            let flag10 = surface;
+            let gold_chance = 400; // `goldCritterChance` (`NPC.cs:6061`)
+            let too_windy = too_windy_for_butterflies(ctx.world);
+            // `:2388-2415`: the rain ladder (`raining && spawnTileY <=
+            // Main.UnderworldLayer`) — every branch breaks out of the case.
+            if raining && spawn_ty <= UNDERWORLD_LAYER(ctx.world.height) {
+                if deeper_than_rock_layer && rng.next_max(5) == 0 {
+                    let id = gem_squirrel_to_spawn(rng);
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                if deeper_than_rock_layer && rng.next_max(5) == 0 {
+                    let id = gem_bunny_to_spawn(rng);
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    return spawn_net_id(ctx, x, spawn_ty, 448); // GoldWorm
+                }
+                if rng.next_max(3) != 0 {
+                    return spawn_net_id(ctx, x, spawn_ty, 357); // Worm
+                }
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    return spawn_net_id(ctx, x, spawn_ty, 593); // GoldGoldfishWalker
+                }
+                return spawn_net_id(ctx, x, spawn_ty, 230); // GoldfishWalker
+            }
+            // `:2416-2420`: `((!dayTime && numClouds <= 55 && cloudBGActive
+            // == 0f && starfallBoost > 3f) & flag10) && RollLuck(2) == 0` →
+            // 484 EnchantedNightcrawler.
+            if !day_time
+                && ctx.world.num_clouds <= 55
+                && ctx.world.cloud_bg_active == 0
+                && ctx.world.starfall_boost > 3.0
+                && flag10
+                && tr_core::loot::roll_luck(rng, ctx.luck, 2) == 0
+            {
+                return spawn_net_id(ctx, x, spawn_ty, 484);
+            }
+            // `:2421-2446`: `(!tooWindyForButterflies && !dayTime &&
+            // Next(fireFlyFriendly) == 0) & flag10` → 355 Firefly (358
+            // LightningBug on tile 109) + four `Next(fireFlyMultiple)` extras
+            // at the ±16 px neighbours.
+            if !too_windy
+                && !day_time
+                && rng.next_max(ctx.world.firefly_friendly) == 0
+                && flag10
+            {
+                let id = if tile_kind == 109 { 358 } else { 355 };
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    if rng.next_max(ctx.world.firefly_multiple) == 0 {
+                        if let Some(extra) = spawn_net_id(ctx, x + dx, spawn_ty + dy, id) {
+                            if ctx
+                                .world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                let _ = rng.next_max(3);
+                            }
+                            extras.push(extra);
+                        }
+                    }
+                }
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            // The bird bands + stinkbug/butterfly/windy, in C# order
+            // (`:2447-2563`). The `BirdSpawnGates` helpers carry the exact
+            // gate/pick draw order for the owl (689/611), day-bird
+            // (442/297/298/74) and anytime (442/297/298/74) bands.
+            let bird_gates = BirdSpawnGates {
+                surface: flag10,
+                day_time,
+                time: ctx.world.time,
+                raining,
+                zone_jungle: ctx.flags.zone_jungle,
+                zone_evil: ctx.flags.zone_crimson || ctx.flags.zone_corrupt,
+                luck: ctx.luck,
+            };
+            // `:2447-2457`: the owl band — `(!raining && !dayTime &&
+            // Next(5) == 0) & flag10` → RollBadLuckExtreme(100) → 689 mimic /
+            // 611 owl.
+            if let Some(mimic) = bird_spawn_owl_pick(&bird_gates, rng) {
+                let id = if mimic { 689 } else { 611 };
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            // `:2459-2480`: the day-bird band — `(dayTime && time < 18000.0
+            // && Next(3) != 0) & flag10` → Next(4) + RollLuck(400) → 442 /
+            // 297 / 298 / 74.
+            if let Some(id) = bird_spawn_day_pick(&bird_gates, rng) {
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            // `:2481-2492`: `(!tooWindyForButterflies && !raining && dayTime
+            // && Next(stinkBugChance) == 0) & flag10` → 669 Stinkbug + two
+            // `Next(4)` neighbours at `±16` px.
+            if !too_windy
+                && !raining
+                && day_time
+                && rng.next_max(ctx.world.stink_bug_chance) == 0
+                && flag10
+            {
+                for dx in [-1, 1] {
+                    if rng.next_max(4) == 0 {
+                        if let Some(extra) = spawn_net_id(ctx, x + dx, spawn_ty, 669) {
+                            if ctx
+                                .world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                let _ = rng.next_max(3);
+                            }
+                            extras.push(extra);
+                        }
+                    }
+                }
+                return spawn_net_id(ctx, x, spawn_ty, 669);
+            }
+            // `:2494-2512`: `(!tooWindyForButterflies && !raining &&
+            // dayTime && Next(butterflyChance) == 0) & flag10` →
+            // RollLuck(400) → 444 GoldButterfly / 356 Butterfly + two
+            // `Next(4)` 356 neighbours.
+            if !too_windy
+                && !raining
+                && day_time
+                && rng.next_max(ctx.world.butterfly_chance) == 0
+                && flag10
+            {
+                let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    444
+                } else {
+                    356
+                };
+                for dx in [-1, 1] {
+                    if rng.next_max(4) == 0 {
+                        if let Some(extra) = spawn_net_id(ctx, x + dx, spawn_ty, 356) {
+                            if ctx
+                                .world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                let _ = rng.next_max(3);
+                            }
+                            extras.push(extra);
+                        }
+                    }
+                }
+                return spawn_net_id(ctx, x, spawn_ty, first);
+            }
+            // `:2514-2540`: `(tooWindyForButterflies && !raining && dayTime
+            // && Next(butterflyChance / 2) == 0) & flag10` → RollLuck(400) →
+            // 605 GoldLadyBug / 604 LadyBug, then four `Next(3)!=0` /
+            // `Next(2)==0` / `Next(3)==0` / `Next(4)==0` 604 extras at the
+            // spawn tile.
+            if too_windy
+                && !raining
+                && day_time
+                && rng.next_max(ctx.world.butterfly_chance / 2) == 0
+                && flag10
+            {
+                let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    605
+                } else {
+                    604
+                };
+                let ladybug_extra = |rng: &mut UnifiedRandom, extras: &mut Vec<Npc>| {
+                    if let Some(extra) = spawn_net_id(ctx, x, spawn_ty, 604) {
+                        if ctx
+                            .world
+                            .seeds
+                            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                        {
+                            let _ = rng.next_max(3);
+                        }
+                        extras.push(extra);
+                    }
+                };
+                if rng.next_max(3) != 0 {
+                    ladybug_extra(rng, extras);
+                }
+                if rng.next_max(2) == 0 {
+                    ladybug_extra(rng, extras);
+                }
+                if rng.next_max(3) == 0 {
+                    ladybug_extra(rng, extras);
+                }
+                if rng.next_max(4) == 0 {
+                    ladybug_extra(rng, extras);
+                }
+                return spawn_net_id(ctx, x, spawn_ty, first);
+            }
+            // `:2542-2563`: the anytime bird band — `(Next(2) == 0) & flag10`
+            // → Next(4) + RollLuck(400) → 442 / 297 / 298 / 74. The rain
+            // break (`:2388`/`:2414`) already returned above, so the helper's
+            // rain early-out is fed `raining: false` — C# draws this band
+            // regardless of rain when `spawnTileY > UnderworldLayer`.
+            let anytime_gates = BirdSpawnGates {
+                raining: false,
+                ..bird_gates
+            };
+            if let Some(id) = bird_spawn_anytime_pick(&anytime_gates, rng) {
+                return spawn_net_id(ctx, x, spawn_ty, id);
+            }
+            // `:2564-2632`: the flag11 depth tail.
+            let flag11 = if remix {
+                (spawn_ty as f64) > ctx.world.world_surface
+                    && (spawn_ty as f64) < ctx.world.rock_layer
+            } else {
+                (spawn_ty as f64) >= ctx.world.rock_layer
+                    && spawn_ty <= UNDERWORLD_LAYER(ctx.world.height)
+            };
+            if spawn_ty > UNDERWORLD_LAYER(ctx.world.height) {
+                // `NPC.cs:415`: the remix starting-area band (player center
+                // 0.39..0.61 of the world width).
+                let center_x_tiles = ctx.player_center.0 as f64 / 16.0;
+                let in_remix_starting_area = remix
+                    && center_x_tiles > ctx.world.width as f64 * 0.39 + 50.0
+                    && center_x_tiles < ctx.world.width as f64 * 0.61;
+                if in_remix_starting_area && rng.next_max(2) == 0 {
+                    let id = if rng.next_max(2) == 0 {
+                        gem_squirrel_to_spawn(rng)
+                    } else {
+                        gem_bunny_to_spawn(rng)
+                    };
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                return spawn_lava_bait_critters(ctx, rng, x, spawn_ty, extras);
+            }
+            if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                return spawn_net_id(ctx, x, spawn_ty, 443); // GoldBunny
+            }
+            if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 && flag10 {
+                return spawn_net_id(ctx, x, spawn_ty, 539); // SquirrelGold
+            }
+            if !flag11 && ctx.flags.halloween && rng.next_max(3) != 0 {
+                return spawn_net_id(ctx, x, spawn_ty, 303); // BunnySlimed
+            }
+            if !flag11 && ctx.flags.xmas && rng.next_max(3) != 0 {
+                return spawn_net_id(ctx, x, spawn_ty, 337); // BunnyXmas
+            }
+            if !flag11
+                && (ctx.world.party_genuine || ctx.world.party_manual)
+                && rng.next_max(3) != 0
+            {
+                return spawn_net_id(ctx, x, spawn_ty, 540); // PartyBunny
+            }
+            if rng.next_max(3) == 0 {
+                if flag11 {
+                    if rng.next_max(5) == 0 {
+                        let id = gem_squirrel_to_spawn(rng);
+                        return spawn_net_id(ctx, x, spawn_ty, id);
+                    }
+                } else if flag10 {
+                    // `Utils.SelectRandom(Main.rand, 299, 538)` — Next(2).
+                    let id = if rng.next_max(2) == 0 { 299 } else { 538 };
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                return None;
+            }
+            if flag11 {
+                if rng.next_max(5) == 0 {
+                    let id = gem_bunny_to_spawn(rng);
+                    return spawn_net_id(ctx, x, spawn_ty, id);
+                }
+                return None;
+            }
+            return spawn_net_id(ctx, x, spawn_ty, 46); // Bunny
+        }
     }
     // ---- the dungeon band (`NPC.cs:2636-2803`, the zone chain's
     // `else if (this.ZoneDungeon)` arm) ---- W4-c3 gaps 2+3: the 694
@@ -6868,6 +7164,86 @@ fn spawn_frog(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y_tile: i32) 
         return Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::GoldFrog); // 445
     }
     Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::Frog) // 361
+}
+
+/// `NPC.GetGemSquirrelToSpawn` (`NPC.cs:5724-5752`): `Next(100)` →
+/// 644/645/643/642/641/640/639 (the gem-squirrel ladder).
+fn gem_squirrel_to_spawn(rng: &mut UnifiedRandom) -> i32 {
+    let num = rng.next_max(100);
+    if num < 5 {
+        644
+    } else if num < 13 {
+        645
+    } else if num < 23 {
+        643
+    } else if num < 35 {
+        642
+    } else if num < 51 {
+        641
+    } else if num < 72 {
+        640
+    } else {
+        639
+    }
+}
+
+/// `NPC.GetGemBunnyToSpawn` (`NPC.cs:5694-5722`): `Next(100)` →
+/// 651/652/650/649/648/647/646 (the gem-bunny ladder).
+fn gem_bunny_to_spawn(rng: &mut UnifiedRandom) -> i32 {
+    let num = rng.next_max(100);
+    if num < 5 {
+        651
+    } else if num < 13 {
+        652
+    } else if num < 23 {
+        650
+    } else if num < 35 {
+        649
+    } else if num < 51 {
+        648
+    } else if num < 72 {
+        647
+    } else {
+        646
+    }
+}
+
+/// `NPC.SpawnLavaBaitCritters` (`NPC.cs:5857-5884`): `Next(3) != 0` →
+/// HellButterfly (653) by day, else four `Next(fireFlyMultiple)` Lavafly
+/// (654) extras at the ±16 px neighbours then the centre one; `Next(3) == 0`
+/// → MagmaSnail (655). Extras land in `extras` in C# spawn order ahead of
+/// the returned primary (each spawned extra consumes `NewNPC`'s
+/// For-the-Worthy `Next(3)`, `NPC.cs:81731-81741`).
+fn spawn_lava_bait_critters(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y_tile: i32,
+    extras: &mut Vec<Npc>,
+) -> Option<Npc> {
+    if rng.next_max(3) != 0 {
+        if ctx.day_time {
+            return Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::HellButterfly); // 653
+        }
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            if rng.next_max(ctx.world.firefly_multiple) == 0 {
+                if let Some(extra) =
+                    Npc::spawn_caster(ctx.world, x + dx, y_tile + dy, NpcKind::Lavafly) // 654
+                {
+                    if ctx
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                    {
+                        let _ = rng.next_max(3);
+                    }
+                    extras.push(extra);
+                }
+            }
+        }
+        return Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::Lavafly); // 654
+    }
+    Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::MagmaSnail) // 655
 }
 
 /// The else-if arms between the moon-event ladders and the corrupt

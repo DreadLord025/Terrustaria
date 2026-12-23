@@ -41,17 +41,13 @@ pub enum Action {
     /// multiplayer lobby's Join page (`OpenMPLobbyUI_SetJoinPage`,
     /// `Main.cs:53754-53759`).
     Multiplayer,
-    /// Retained legacy "Host & Play" row (row 2 of the removed pre-1.4.6.2
-    /// mode-12 table; DEVIATION c0753, AUDIT 4 c6700 — 1.4.6.2 mode 12 only
-    /// redirects into the character select, `Main.cs:52047-52054`, and the
-    /// world card's `PlayGame` calls `Main.OpenMPHost()` when
-    /// `menuMultiplayer`, `UIWorldListItem.cs:366-376`, `Main.cs:53767-53773`,
-    /// opening the `UIMultiplayerHostOptions` UIState whose Host button runs
-    /// `Main.HostAndPlay`, `UIMultiplayerHostOptions.cs:511-514`,
-    /// `Main.cs:53359-53417`): the port keeps `Main.menuServer = true` intent
-    /// and opens `FrontScreen::CharSelect`; its `HostPassword` page is the
-    /// accepted stand-in for the unported `UIMultiplayerHostOptions`
-    /// (docs/ANALYSIS.md a13-042).
+    /// The lobby Join page's `UI.New` row (`NewWorldClick`,
+    /// `UIMultiplayerLobby.cs:1512`, `:1524-1534`: 10 + `menuMode = 888` +
+    /// `new UIWorldCreation()`). The port's host-chain stand-in (DEVIATION
+    /// c0753): keeps `Main.menuServer = true` intent and opens
+    /// `FrontScreen::CharSelect`; its `HostPassword` page is the accepted
+    /// stand-in for the unported `UIMultiplayerHostOptions` (docs/ANALYSIS.md
+    /// a13-042).
     HostAndPlay,
     /// menuMode 131 Back / `flag5` (`Main.cs:52333-52338`): `PlaySound(11)`
     /// + `menuMode = 1` (OpenCharacterSelectUI — the character select).
@@ -279,6 +275,18 @@ impl Menu {
                     self.pending_cue = Some("Menu_Open"); // `:50271` sound 10
                     return Action::Multiplayer;
                 }
+                // Lobby Join page `UI.Connect` → `ConnectClick`
+                // (`UIMultiplayerLobby.cs:1522-1529`): `Main.getIP = ""`,
+                // `Main.getPort = "7777"`, `Netplay.ServerPassword = ""`
+                // before `OpenMPConnect()`. The port's connect screen is the
+                // menuMode 13 `Page::JoinIp` stand-in, so the fields reset on
+                // the hop.
+                if self.page == Page::Multiplayer && *page == Page::JoinIp {
+                    self.get_ip.clear();
+                    self.get_port = "7777".into();
+                    self.server_password.clear();
+                    self.join_password.clear();
+                }
                 // The in-world keybinds screen's Back row returns to gameplay
                 // (`IngameFancyUI.Close`) instead of opening menuMode 11.
                 if self.in_game_keybinds {
@@ -427,12 +435,12 @@ impl Menu {
                     });
                     Action::Multiplayer
                 }
-                // The retained legacy "Host & Play" stand-in row (DEVIATION
-                // c0753, AUDIT 4 c6700; 1.4.6.2 mode 12 draws no rows, only
-                // the `Main.cs:52047-52054` char-select redirect): the port
-                // plays 10 like the removed row and the App sets
-                // `menuServer` and opens the character select. The menu stays
-                // on page 12 and is parked by `enter_front`.
+                // Lobby Join page `UI.New` → `NewWorldClick`
+                // (`UIMultiplayerLobby.cs:1524-1534`): 10 + `menuMode = 888` +
+                // `new UIWorldCreation()`. The port's host-chain stand-in
+                // (DEVIATION c0753) plays 10 and the App sets `menuServer`
+                // and opens the character select; the menu stays on the lobby
+                // page and is parked by `enter_front`.
                 Action::HostAndPlay => {
                     self.pending_cue = Some("Menu_Open");
                     Action::HostAndPlay
@@ -529,21 +537,14 @@ impl Menu {
                 // activation cue (the C# plays BEFORE the unported body;
                 // the cue follows the vanilla row even where the port's
                 // action deviates — g22's Back-target principle):
-                //  * ManageControls `:52034` plays 10. The `Page::Multiplayer`
-                //    Hint row is the retained legacy Steam-join stand-in
-                //    (DEVIATION c0753, AUDIT 4 c6700; 1.4.6.2 has no such
-                //    row — `:50727-50731` is mode 23's pants-colour Back arm)
-                //    and keeps the same 10 cue as its unported-body sibling.
+                //  * ManageControls `:52034` plays 10.
                 // The `Page::Resolution` rows carry no `Hint` — their
                 // 12/12/11 cues ride the `Act::Out` arms above
                 // (`Action::CycleResolution`/`ToggleBorderless`/
                 // `ApplyDisplay`, `:51550`/`:51570`/`:51594`), so the old
                 // Resolution 11/12 arms here were dead and are gone.
-                match self.page {
-                    Page::Controls | Page::Multiplayer => {
-                        self.pending_cue = Some("Menu_Open"); // `:52034` / legacy stand-in
-                    }
-                    _ => {}
+                if self.page == Page::Controls {
+                    self.pending_cue = Some("Menu_Open"); // `:52034`
                 }
                 self.hint = Some((*message).to_string());
                 Action::None

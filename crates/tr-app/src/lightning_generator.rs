@@ -296,7 +296,7 @@ impl LightningGenerator {
     #[allow(clippy::too_many_arguments)]
     pub fn generate(
         &self,
-        bolts: Option<&mut Vec<Bolt>>,
+        mut bolts: Option<&mut Vec<Bolt>>,
         seed: u32,
         target_position: Vec2,
         direction: Vec2,

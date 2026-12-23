@@ -1654,8 +1654,8 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
     // (`NPC.cs:5456-5467`): the local player plus the live remote peers.
     let dual = app
         .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
     if let Some(p) = app.player.as_ref() {
         screen_players.push(crate::spawner::ScreenPlayer {

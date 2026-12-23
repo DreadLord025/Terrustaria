@@ -888,13 +888,13 @@ pub(crate) struct App {
     /// `App::new` (the character-load hydration, research/132 §2c/§4).
     /// `None` keeps the implicit session character (the boot default).
     pub(crate) play_player: Option<PathBuf>,
-    /// `Main.menuServer` (`Main.cs:1959`): the "Host & Play" intent. The port's
-    /// retained legacy stand-in row (`Action::HostAndPlay` →
-    /// `begin_host_and_play`, DEVIATION c0753, AUDIT 4 c6700 — 1.4.6.2 mode 12
-    /// just redirects into the character select, `Main.cs:52047-52054`) sets
-    /// it; `SelectPlayer` then skips the join-input page and routes to the
-    /// world select (`:66234-66238`). The port's `WorldPlay` opens the
-    /// password page instead of launching directly.
+    /// `Main.menuServer` (`Main.cs:1959`): the "Host & Play" intent. The lobby
+    /// Join page's `UI.New` host stand-in (`Action::HostAndPlay` →
+    /// `begin_host_and_play`, DEVIATION c0753 —
+    /// `UIMultiplayerLobby.cs:1524-1534`, `NewWorldClick`) sets it;
+    /// `SelectPlayer` then skips the join-input page and routes to the world
+    /// select (`:66234-66238`). The port's `WorldPlay` opens the password page
+    /// instead of launching directly.
     pub(crate) menu_server: bool,
     /// `Main._pendingCharacterSelect` (`Main.cs:399`, set by mode 12
     /// `Main.cs:52047-52054` and `UIMultiplayerLobby.GoBackClick`

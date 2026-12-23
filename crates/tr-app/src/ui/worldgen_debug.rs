@@ -73,7 +73,7 @@ pub(crate) struct Layout {
     pub panel: [f32; 4],
     /// The pass-list rect (the `GenPassList`, `:1044-1053`).
     pub list: [f32; 4],
-    /// The failure scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
+    /// The scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
     /// `Height = -38f + 1f`, `Left = -1f`, `HAlign = 1f`).
     pub scrollbar: [f32; 4],
     /// The `UIWrappedSearchBar` rect (`:1026-1042`: `Left = -2f`,

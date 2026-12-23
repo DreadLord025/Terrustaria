@@ -10219,7 +10219,7 @@ impl App {
     /// `enter_front(CharSelect)` re-lists `Players/` (`Main.LoadPlayers`,
     /// `:4001-4032`) and parks the legacy menu; `pending_mp_join` parks the
     /// pending join-page callback so `CharPlay` opens the multiplayer lobby
-    /// stand-in (`Page::Multiplayer`) instead of the world select
+    /// Join-page stand-in (`Page::Multiplayer`) instead of the world select
     /// (`SelectPlayer`, `:68058-68063`).
     pub(crate) fn begin_multiplayer(&mut self) {
         self.menu_server = false;
@@ -10232,8 +10232,9 @@ impl App {
     /// `Main.AutoHost` (`Main.cs:5429-5435`, the Host & Play intent:
     /// `menuMultiplayer = true; menuServer = true;
     /// ClearPendingPlayerSelectCallbacks(); menuMode = 1`): the port's
-    /// `Action::HostAndPlay` row stands in for the removed 1.4.6.2
-    /// `Lang.menu[88]` (see `docs/ANALYSIS.md`). `enter_front(CharSelect)`
+    /// `Action::HostAndPlay` row is the lobby Join page's `UI.New` host
+    /// stand-in (`UIMultiplayerLobby.cs:1524-1534`, see `docs/ANALYSIS.md`).
+    /// `enter_front(CharSelect)`
     /// re-lists `Players/` (`Main.LoadPlayers`, `:4001-4032`) and parks the
     /// legacy menu. From there `CharPlay` opens the world select
     /// (`SelectPlayer`'s `menuServer` arm, `Main.cs:68049-68082`, host branch

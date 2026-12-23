@@ -3457,9 +3457,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // W4-d2 — the aiStyle-17 tombstones. `Projectile.cs:1258-
-            // 1270` (the Tombstone 43) / `:2872-2936` (the grave markers
-            // 201-205) / `:5971-5983` (the rich gravestones 527-531):
+            // W4-d2 — the aiStyle-17 tombstones. `Projectile.cs:1288-
+            // 1300` (the Tombstone 43) / `:2906-2970` (the grave markers
+            // 201-205) / `:6011-6023` (the rich gravestones 527-531):
             // 24x24, aiStyle 17, penetrate −1, the stock 3600 life and
             // tileCollide. The `knockBack = 12f` line is the SPAWNER's
             // input convention (the row carries no kb field — the
@@ -3582,7 +3582,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // penetrate −1, tileCollide false, magic, ignoreWater; the
             // stock timeLeft 3600 (the AI pins 2 every tick). drawLayer 8
             // + usesOwnerLight are draw-layer state (no port fields). The
-            // `Damage_CanDealDamage` refusal (`:12448`'s `type == 535`)
+            // `Damage_CanDealDamage` refusal (`:12394`'s `type == 535`)
             // means the marker itself never hits — its 536 rays carry the
             // damage (d11's claim).
             MEDUSA_HEAD => (
@@ -4690,7 +4690,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:6548`), friendly, `extraUpdates = 30` (`:6550`); the stock
             // penetrate 1 (`:774`) / timeLeft 3600 (`:787`) / tileCollide
             // (`:775`) stand. NOT cannon ammo. The d18 damage gate refuses
-            // 601 faithfully (`:12448`); the teleport AI
+            // 601 faithfully (`:12394`); the teleport AI
             // (`PortalHelper.TryPlacingPortal`, `:18115`) remains unported
             // (F150 PARTIAL remainder — cross-file).
             PORTAL_GUN_BOLT => (
@@ -5376,7 +5376,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // Betsy's breath 687 (`Projectile.cs:7359-7368`): 30x30, aiStyle
-            // 136 (`AI_136_BetsyBreath` `:68789-68852`), alpha 255, penetrate
+            // 136 (`AI_136_BetsyBreath` `:69849-69914`), alpha 255, penetrate
             // -1, hostile. The stock `tileCollide = true` (`:775`),
             // extraUpdates 0 and timeLeft 3600 (`:787`) stand — the arm
             // writes NO override. W4-d14 / f19 F5: the old 12x12 aiStyle-1
@@ -7231,7 +7231,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:9612-9623` — the Gas Trap's gas (1007):
             // 50x50, aiStyle 92, hostile AND friendly (the port's
             // friendly default stands; the contact damage is refused by
-            // `Damage_CanDealDamage` `:12448` — the gas buff is the
+            // `Damage_CanDealDamage` `:12394` — the gas buff is the
             // lane), penetrate -1, scale 1.1, trap; `hide` has no port
             // field (the draw seam).
 
@@ -7936,6 +7936,30 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 5172`). The port holds its channel like the drills; the full
             // aiStyle-75 laser AI is a follow-up.
             LASER_DRILL => (10.0, 10.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:5127-5139` — LaserMachinegun (439): 22x22,
+            // aiStyle 75, friendly, `penetrate = -1`, `tileCollide = false`,
+            // `ignoreWater` (the overlay below), magic; the `drawLayer = 7` /
+            // `usesOwnerLight = true` slices ride their kind tables.
+            439 => (22.0, 22.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:6478-6490` — Arkhalis (595): 68x64, aiStyle 75,
+            // friendly, melee, `penetrate = -1`, `tileCollide = false`,
+            // `ownerHitCheck` (`set_defaults_owner_hit_check`); the
+            // `armorPenetration = 20` rides the spawn reset in projectile.rs.
+            595 => (68.0, 64.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:6608-6624` — SolarWhipSword (611): 16x16,
+            // aiStyle 75, friendly, melee, `penetrate = -1`, `tileCollide =
+            // false`, alpha 255, `ignoreWater` (the overlay below), local
+            // immunity with the 6-tick cooldown; `noEnchantmentVisuals` /
+            // `drawLayer = 7` / `usesOwnerLight` ride their kind tables.
+            611 => (16.0, 16.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (true, 6, false, -1, 255, 1.0)),
+            // `Projectile.cs:7780-7791` — Terragrim (735): 68x64, aiStyle 75,
+            // friendly, melee, `penetrate = -1`, `tileCollide = false`,
+            // `ownerHitCheck`.
+            735 => (68.0, 64.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:8835-8846` — Starlight (927): 40x40, aiStyle 75,
+            // friendly, melee, `penetrate = -1`, `tileCollide = false`,
+            // `ownerHitCheck`.
+            927 => (40.0, 40.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             // `Projectile.cs:7626-7635` — the golf ball (721) and the 14
             // dyed twins (739-752): 7x7, aiStyle 149, friendly, penetrate
             // -1, tileCollide false, netImportant (the overlay below);
@@ -8203,8 +8227,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
 
             // W4-f30 — the gravestone family (aiStyle 17, the falling
             // tombstone): 24x24, knockBack 12, penetrate -1, the stock
-            // tileCollide/timeLeft (`Projectile.cs:1258-1270` the plain 43,
-            // `:2872-2937` the grave markers 201-205, `:5971-5983` the rich
+            // tileCollide/timeLeft (`Projectile.cs:1288-1300` the plain 43,
+            // `:2906-2970` the grave markers 201-205, `:6011-6023` the rich
             // gravestones 527-531 — every row identical bar the type). The
             // FTW `friendly && hostile` pair is a spawn-time gate
             // (`DropTombstone`), not a SetDefaults row.

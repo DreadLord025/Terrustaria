@@ -339,7 +339,7 @@ pub(crate) fn ai_glacier_fang_shot_pre(
             }
             None => owner.map(|(x, y)| Vec2::new(x, y)).unwrap_or(Vec2::ZERO),
         };
-        // `GetSlowMagicUseTime(10)` (`Player.cs:47019-47026`): 25 while the
+        // `GetSlowMagicUseTime(10)` (`Player.cs:47512-47519`): 25 while the
         // slow cast is armed, else 10.
         let slow_magic_use_time = match player.as_deref() {
             Some(pl) if pl.slow_magic_use => {
@@ -3045,7 +3045,8 @@ mod tests {
         w.tiles[i].liquid = 255;
         // A second wet cell away from the origin so the walk's non-first
         // cells (and the `>> 4` floor of ToTileCoordinates) are exercised.
-        w.tiles[w.index(20, 10)].liquid = 255;
+        let wet_idx = w.index(20, 10);
+        w.tiles[wet_idx].liquid = 255;
         let mut p = slot(STORM_LIGHTNING);
         p.pos = Vec2::new(160.0, 160.0);
         p.ai[2] = 42.0;

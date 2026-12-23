@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn armor_penetration_caps_at_half_defense() {
-        // NPC.cs:81148-81169: debuffs join the flat pen, the result caps at
+        // NPC.cs:82127-82151: debuffs join the flat pen, the result caps at
         // defense / 2, and no defense means no penetration.
         assert_eq!(check_armor_penetration(0, 0.0, 20, false, false, false), 0);
         assert_eq!(check_armor_penetration(10, 0.0, 20, false, false, false), 5);

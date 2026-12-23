@@ -448,7 +448,7 @@ fn put_item_from_usage(app: &mut App, kind: u16) {
             0,
             1,
             |i| favorite_slots.contains(&i),
-            &mut |_moved| {
+            &mut |_, _, _| {
                 audio.play_pickup_sound(false, rngs.stream(crate::app::RngKey::UpdatePlayers));
                 let _ = achievements.notify(crate::achievements::CondKind::ItemPickup(kind));
             },

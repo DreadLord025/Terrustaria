@@ -726,7 +726,10 @@ impl FilterDriver {
         let minitower_rows = &self.minitower_rows;
         let moon_lord_rows = &self.moon_lord_rows;
         self.active_order.retain(|entry| match *entry {
-            ActiveEntry::Filter(id) => board.is_active(id) || board.opacity(id) > 0.0,
+            // `FilterManager.Update` removes a node once `!Active &&
+            // Opacity == 0` (`FilterManager.cs:117-124`) — the live fade
+            // state, not the one-frame-late latched global opacity.
+            ActiveEntry::Filter(id) => board.is_active(id) || board.state_opacity(id) > 0.0,
             ActiveEntry::TowerRow(i) => tower_rows[i].active || tower_rows[i].opacity > 0.0,
             ActiveEntry::MiniTowerRow(i) => {
                 minitower_rows[i].active || minitower_rows[i].opacity > 0.0

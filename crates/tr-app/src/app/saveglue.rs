@@ -4313,7 +4313,12 @@ mod chest_save_tests {
             let p = app.player.as_mut().expect("the fresh spawn");
             p.void_vault_enabled = true;
             p.vault_favorites[0] = true;
-            p.banks[3][0] = slot(1, 1);
+            p.banks[3][0] = ItemSlot {
+                kind: 1,
+                name: registry::name(1),
+                count: 1,
+                prefix: 0,
+            };
         }
         app.save_player_plr();
         let back = crate::player_file::read_player_file(&bound).expect("reads back");

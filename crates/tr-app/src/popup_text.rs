@@ -630,7 +630,7 @@ pub fn spawn_sonar_enemy(
     }
     t.npc_net_id = npc_net_id; // `:183`
                                // `:185-188` — SonarAlert: `Color.Lerp(Color.White, Color.Crimson, 0.5f)`.
-    t.color = lerp_half([255, 255, 255, 255], [220, 20, 60, 255]);
+    t.color = lerp_half_u8([255, 255, 255, 255], [220, 20, 60, 255]);
     t.display_text = display_text(&t.name, t.stack); // `:189`
     assign_sonar_text(pool, Some(i)); // `:539`
     Some(i)
@@ -828,6 +828,12 @@ pub fn best_popup_color(global_time_wrapped_hourly: f32) -> [u8; 4] {
 /// truncation (`PopupText.cs:960`'s `Color.Lerp(value3, value4, 0.5f)`).
 fn lerp_half(a: [u8; 4], b: [u8; 4]) -> [f32; 4] {
     let c = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * 0.5) as u8 as f32 / 255.0;
+    [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2]), c(a[3], b[3])]
+}
+
+/// Byte form of the same `Color.Lerp(..., 0.5f)` truncation, for the `[u8; 4]` popup colour.
+fn lerp_half_u8(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
+    let c = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * 0.5) as u8;
     [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2]), c(a[3], b[3])]
 }
 

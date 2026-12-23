@@ -729,40 +729,43 @@ mod tests {
         // Draw counts: SDMG 2 (spread only); Chain Gun 4 (2 aim-jitter + 2 spread).
         let check = |kind: u16, factor: f32, jitter: bool, draws: usize| {
             let mut app = rig(0x5EED);
-            let cursor = cursor_right(&app);
-            let mut probe = UnifiedRandom::new(0x5EED);
-            // The Chain Gun's aim jitter rotates the aim slightly; the spread
-            // then adds factor×draw to each axis of the (jittered) aim.
-            let (base_x, base_y) = if jitter {
-                // The jitter's exact aim is re-derived by fire(); here we only
-                // pin the SPREAD delta off the realized base, so read the base
-                // from a no-spread reference is not possible — instead pin the
-                // velocity to base + factor×draw with base captured below.
-                (f32::NAN, f32::NAN)
-            } else {
-                (12.0, 0.0)
+            let (spawn, cursor) = {
+                let p = app.player.as_ref().unwrap();
+                let (mx, my) = p.mounted_center();
+                let spawn = p.rotated_relative_point(Vec2::new(mx, my), 0);
+                (spawn, Vec2::new(spawn.x + 80.0, spawn.y))
             };
-            let _ = (base_x, base_y);
-            // Consume the aim-jitter draws in the probe so the spread draws line up.
+            let speed = 12.0f32;
+            let dx = cursor.x - spawn.x;
+            let dy = cursor.y - spawn.y;
+            let num6 = speed / ((dx * dx + dy * dy) as f64).sqrt() as f32;
+            let mut probe = UnifiedRandom::new(0x5EED);
+            let (mut base_x, mut base_y) = (dx * num6, dy * num6);
+            // Consume the aim-jitter draws in the probe, re-deriving the
+            // Chain Gun's pre-spread aim: `(raw + Next(-50,51)*0.03/num6) * num6`.
             if jitter {
-                let _jx = probe.next_range(-50, 51);
-                let _jy = probe.next_range(-50, 51);
+                let jx = probe.next_range(-50, 51) as f32 * 0.03 / num6;
+                let jy = probe.next_range(-50, 51) as f32 * 0.03 / num6;
+                base_x = (dx + jx) * num6;
+                base_y = (dy + jy) * num6;
             }
-            let dx = probe.next_range(-40, 41) as f32 * factor;
-            let dy = probe.next_range(-40, 41) as f32 * factor;
-            fire(&mut app, kind, 14, 12.0, 30, 2.0, 0, 0, cursor, 4, 1.0);
+            let sx = probe.next_range(-40, 41) as f32 * factor;
+            let sy = probe.next_range(-40, 41) as f32 * factor;
+            fire(&mut app, kind, 14, speed, 30, 2.0, 0, 0, cursor, 4, 1.0);
             let v = live(&app)[0].vel;
             assert_eq!(stream_of(&mut app), draws_after(0x5EED, draws));
-            if !jitter {
-                // The SDMG flies at the pure +x aim plus the exact spread.
-                assert!((v.x - (12.0 + dx)).abs() < 1e-4, "SDMG x = aim + 0.005×draw");
-                assert!((v.y - dy).abs() < 1e-4, "SDMG y = 0.005×draw");
-                assert!(dx.abs() <= 0.2 + 1e-6 && dy.abs() <= 0.2 + 1e-6, "±40×0.005 bound");
-            } else {
-                // The Chain Gun's spread delta off its (jittered) aim is bounded
-                // by ±40×0.03 = ±1.2; the aim itself stays near +x at |12|.
-                assert!(v.length() > 10.0 && v.length() < 14.0, "the aim keeps ~|12|");
-            }
+            assert!(
+                (v.x - (base_x + sx)).abs() < 1e-4,
+                "x = aim + {factor}×draw (jitter={jitter}): {} vs {}",
+                v.x,
+                base_x + sx
+            );
+            assert!(
+                (v.y - (base_y + sy)).abs() < 1e-4,
+                "y = aim.y + {factor}×draw (jitter={jitter}): {} vs {}",
+                v.y,
+                base_y + sy
+            );
         };
         check(1553, 0.005, false, 2);
         check(1929, 0.03, true, 4);
@@ -790,26 +793,57 @@ mod tests {
 
     #[test]
     fn s1_p_i14_the_chain_gun_aim_jitter_perturbs_before_normalization() {
-        // `Player.cs:47799-47803`: the Chain Gun 1929 adds Next(-50,51)*0.03/num6
-        // to each raw aim axis BEFORE `num4 *= num6` — so the jitter rotates the
-        // aim slightly (the velocity keeps |speed| but its direction deviates
-        // from the pure cursor aim). The SDMG 1553 (no jitter) flies exactly at
-        // the cursor. Both then spend their 2 spread draws.
-        let aim_deviation = |kind: u16| {
-            let mut app = rig(0x5EED);
-            let cursor = cursor_right(&app);
-            fire(&mut app, kind, 14, 12.0, 30, 2.0, 0, 0, cursor, 4, 1.0);
-            let v = live(&app)[0].vel;
-            // The pure aim is +x; the deviation is the |y| component the jitter
-            // introduces (the spread also adds y, so compare the two guns).
-            v.y.abs()
+        // `Player.cs:47797-47805`: `num6 = speed / |raw|` is computed BEFORE the
+        // jitter, so `num4 += Next(-50,51) * 0.03f / num6; num4 *= num6` gives
+        // `velocity = raw * (speed / |raw|) + 0.03f * Next(-50,51)` per axis —
+        // the magnitude |speed| is NOT preserved in general (c5605): with seed
+        // 0x5EED (speed 12, cursor +80 px, jitter draws -32,-32) the pre-spread
+        // aim is (11.04, -0.96), |aim| ~ 11.0817, not 12. The 4 draws are the
+        // 2 aim-jitter then 2 spread draws (the SDMG 1553 has no jitter, 2
+        // draws, and flies at the pure cursor aim).
+        let mut app = rig(0x5EED);
+        let (spawn, cursor) = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            let spawn = p.rotated_relative_point(Vec2::new(mx, my), 0);
+            (spawn, Vec2::new(spawn.x + 80.0, spawn.y))
         };
-        // The Chain Gun's pre-jitter + spread gives a larger |y| than the SDMG's
-        // spread alone on the same seed (the jitter's 0.03/num6 term dominates).
+        let speed = 12.0f32;
+        let dx = cursor.x - spawn.x;
+        let dy = cursor.y - spawn.y;
+        let num6 = speed / ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        let mut probe = UnifiedRandom::new(0x5EED);
+        let jx = probe.next_range(-50, 51) as f32 * 0.03 / num6;
+        let jy = probe.next_range(-50, 51) as f32 * 0.03 / num6;
+        let aim_x = (dx + jx) * num6;
+        let aim_y = (dy + jy) * num6;
+        let sx = probe.next_range(-40, 41) as f32 * 0.03;
+        let sy = probe.next_range(-40, 41) as f32 * 0.03;
+        // The jitter shifts both axes before the spread (not a unit rotation).
         assert!(
-            aim_deviation(1929) > aim_deviation(1553),
-            "the Chain Gun's pre-normalization jitter adds aim deviation"
+            (aim_x - 11.04).abs() < 1e-4 && (aim_y + 0.96).abs() < 1e-4,
+            "0x5EED jittered aim = (11.04, -0.96): ({aim_x}, {aim_y})"
         );
+        assert!(
+            ((aim_x * aim_x + aim_y * aim_y).sqrt() - speed).abs() > 0.5,
+            "the pre-normalization jitter does not preserve |speed| (|aim| ~ 11.08)"
+        );
+        fire(&mut app, 1929, 14, speed, 30, 2.0, 0, 0, cursor, 4, 1.0);
+        let shots = live(&app);
+        assert_eq!(shots.len(), 1, "one Chain Gun bullet");
+        assert!(
+            (shots[0].vel.x - (aim_x + sx)).abs() < 1e-4,
+            "Chain Gun x = jittered aim + 0.03×draw: {} vs {}",
+            shots[0].vel.x,
+            aim_x + sx
+        );
+        assert!(
+            (shots[0].vel.y - (aim_y + sy)).abs() < 1e-4,
+            "Chain Gun y = jittered aim + 0.03×draw: {} vs {}",
+            shots[0].vel.y,
+            aim_y + sy
+        );
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4));
     }
 
     // ---- the multi-shot fans ----------------------------------------------
@@ -875,20 +909,53 @@ mod tests {
         // The burst's three shots (anim 11/7/3) thus go plain → ×1.05 → ×1.1.
         let run = |anim: i32| {
             let mut app = rig(0x5EED);
-            let cursor = cursor_right(&app);
-            fire(&mut app, 434, 14, 7.75, 30, 4.0, 0, 0, cursor, anim, 1.0);
+            let (spawn, cursor) = {
+                let p = app.player.as_ref().unwrap();
+                let (mx, my) = p.mounted_center();
+                let spawn = p.rotated_relative_point(Vec2::new(mx, my), 0);
+                (spawn, Vec2::new(spawn.x + 80.0, spawn.y))
+            };
+            let speed = 7.75f32;
+            let dx = cursor.x - spawn.x;
+            let dy = cursor.y - spawn.y;
+            let num6 = speed / ((dx * dx + dy * dy) as f64).sqrt() as f32;
+            let mut probe = UnifiedRandom::new(0x5EED);
+            let (mut ex, mut ey) = (dx * num6, dy * num6);
+            if anim < 5 {
+                ex += probe.next_range(-40, 41) as f32 * 0.01;
+                ey += probe.next_range(-40, 41) as f32 * 0.01;
+                ex *= 1.1;
+                ey *= 1.1;
+            } else if anim < 10 {
+                ex += probe.next_range(-20, 21) as f32 * 0.01;
+                ey += probe.next_range(-20, 21) as f32 * 0.01;
+                ex *= 1.05;
+                ey *= 1.05;
+            }
+            fire(&mut app, 434, 14, speed, 30, 4.0, 0, 0, cursor, anim, 1.0);
             let s = live(&app)[0];
-            (s.vel, stream_of(&mut app))
+            (s.vel, stream_of(&mut app), Vec2::new(ex, ey))
         };
-        let (v11, s11) = run(11);
-        let (v7, s7) = run(7);
-        let (v3, s3) = run(3);
+        let (v11, s11, e11) = run(11);
+        let (v7, s7, e7) = run(7);
+        let (v3, s3, e3) = run(3);
         assert_eq!(s11, draws_after(0x5EED, 0), "anim 11: plain aim, no draw");
         assert_eq!(s7, draws_after(0x5EED, 2), "anim 7: the <10 window");
         assert_eq!(s3, draws_after(0x5EED, 2), "anim 3: the <5 window");
-        assert!((v11.length() - 7.75).abs() < 1e-4, "anim 11 keeps raw speed");
-        // The <10 window scales by 1.05, the <5 by 1.1 (plus the jitter).
-        assert!(v7.length() > 7.75 && v3.length() > v7.length() - 0.5);
+        assert!(
+            (v11.x - e11.x).abs() < 1e-4 && (v11.y - e11.y).abs() < 1e-4,
+            "anim 11 = plain aim: {v11:?} vs {e11:?}"
+        );
+        // The <10 window scales by 1.05, the <5 by 1.1 (exact probe vectors
+        // pin BOTH multipliers and the ±20/±40 × 0.01 impulses).
+        assert!(
+            (v7.x - e7.x).abs() < 1e-4 && (v7.y - e7.y).abs() < 1e-4,
+            "anim 7 = (aim + 0.01×Next(-20,21)) × 1.05: {v7:?} vs {e7:?}"
+        );
+        assert!(
+            (v3.x - e3.x).abs() < 1e-4 && (v3.y - e3.y).abs() < 1e-4,
+            "anim 3 = (aim + 0.01×Next(-40,41)) × 1.1: {v3:?} vs {e3:?}"
+        );
     }
 
     // ---- the Xenopopper bubbles -------------------------------------------
@@ -995,8 +1062,13 @@ mod tests {
         let jy = probe.next_range(-50, 51) as f32 * 0.03 / k;
         let aim = Vec2::new((dx + jx) * k, (dy + jy) * k);
         let full_rotation = app.player.as_ref().unwrap().full_rotation;
+        // Independent C# expected (`Player.cs:47869`):
+        // `(float)Math.Atan2(num5 * (float)direction, num4 * (float)direction)
+        // - fullRotation` — double atan2 rounded once to f32, not the helper
+        // under test (c5607/c5608).
+        let dir = 1.0f32;
         let expected =
-            crate::player::item_rotation_for_aim_xy(aim.x, aim.y, 1, full_rotation);
+            ((aim.y * dir) as f64).atan2((aim.x * dir) as f64) as f32 - full_rotation;
         assert_eq!(crate::item::use_style(1929), 5, "the Chain Gun is useStyle 5");
         fire(&mut app, 1929, 14, speed, 30, 2.0, 0, 0, cursor, 4, 1.0);
         let p = app.player.as_ref().unwrap();
@@ -1069,13 +1141,26 @@ mod tests {
         // draws) + ai[1] = Next(projFrames[968] = 24) (1 draw); the post-pick
         // override fires 968 regardless of the resolved ammo proj.
         let mut app = rig(0x5EED);
-        let cursor = cursor_right(&app);
+        let (spawn, cursor) = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            let spawn = p.rotated_relative_point(Vec2::new(mx, my), 0);
+            (spawn, Vec2::new(spawn.x + 80.0, spawn.y))
+        };
+        let speed = 14.0f32;
+        // The horn overrides `pointPosition.Y = position.Y + height/3` (`:47729`),
+        // so the aim re-derives from that shifted anchor.
+        let py = app.player.as_ref().unwrap().y;
+        let anchor_y = py + (app.player.as_ref().unwrap().height as i32 / 3) as f32;
+        let dx = cursor.x - spawn.x;
+        let dy = cursor.y - anchor_y;
+        let num6 = speed / ((dx * dx + dy * dy) as f64).sqrt() as f32;
         let mut probe = UnifiedRandom::new(0x5EED);
-        let _vx = probe.next_range(-15, 16);
-        let _vy = probe.next_range(-15, 16);
+        let sx = probe.next_range(-15, 16) as f32 * 0.075;
+        let sy = probe.next_range(-15, 16) as f32 * 0.075;
         let frame = probe.next_max(24);
         // Pass a non-968 proj to prove the override.
-        fire(&mut app, 5117, 14, 14.0, 30, 3.0, 0, 0, cursor, 14, 1.0);
+        fire(&mut app, 5117, 14, speed, 30, 3.0, 0, 0, cursor, 14, 1.0);
         let shots = live(&app);
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0].kind, 968, "the post-pick override");
@@ -1083,22 +1168,27 @@ mod tests {
         // `:47727-47730` — the horn spawns from the entity's upper third
         // (position.Y + height/3 = +14), NOT the mounted centre (the V5
         // fidelity fix); the aim re-derives from the shifted anchor.
-        let py = app.player.as_ref().unwrap().y;
         // `NewProjectile` stores centre - half box (`Projectile.cs:10943-10944`).
         let half_h = crate::projectile::proj_data(968).expect("the horn row").h * 0.5;
         assert!(
-            (shots[0].pos.y + half_h - (py + 14.0)).abs() < 1e-3,
+            (shots[0].pos.y + half_h - anchor_y).abs() < 1e-3,
             "the upper-third anchor (`:47729`)"
         );
-        // The aim re-derives from the shifted anchor (down-right toward the
-        // cursor), then the ±15×0.075 spread perturbs it — so |vel| stays NEAR
-        // 14 (within the spread's ±1.125/axis) and flies down-right, not exactly
-        // 14 (the V5 gate relaxed the coder's exact-speed claim).
+        // Exact C# velocity: the re-derived aim plus `Next(-15,16) * 0.075f`
+        // per axis (`:48150-48151`); with seed 0x5EED this is (13.1967, 0.4703),
+        // |vel| ~ 13.205 — not the ±2.0 tolerance the old witness allowed.
+        let ex = dx * num6 + sx;
+        let ey = dy * num6 + sy;
         assert!(
-            (shots[0].vel.length() - 14.0).abs() < 2.0,
-            "the re-derived aim keeps ~|speed| (± the spread)"
+            (shots[0].vel.x - ex).abs() < 1e-4,
+            "vel.x = aim.x + 0.075×draw: {} vs {ex}",
+            shots[0].vel.x
         );
-        assert!(shots[0].vel.x > 0.0 && shots[0].vel.y > 0.0, "the aim flies down-right");
+        assert!(
+            (shots[0].vel.y - ey).abs() < 1e-4,
+            "vel.y = aim.y + 0.075×draw: {} vs {ey}",
+            shots[0].vel.y
+        );
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 3));
     }
 
@@ -1199,7 +1289,10 @@ mod tests {
         assert!(p.vel.y < p.vel.x, "the steer bends toward ai[0]=+x");
         assert!(p.vel.length() < 2.0f32.sqrt(), "the ×0.96 drag");
         assert!(
-            (p.rot - (p.vel.y.atan2(p.vel.x) - std::f32::consts::FRAC_PI_2)).abs() < 1e-4,
+            p.rot.to_bits()
+                == (((p.vel.y as f64).atan2(p.vel.x as f64) as f32)
+                    - std::f32::consts::FRAC_PI_2)
+                    .to_bits(),
             "rotation = vel-angle − π/2 (`:31258`)"
         );
         app.projectiles = pool;
@@ -1209,7 +1302,10 @@ mod tests {
     fn s1_p_i14_the_xenopopper_bubble_death_releases_the_payload_toward_the_mouse() {
         // `Projectile.cs:74791-74814` (Kill): the 444's death spawns the
         // deferred bullet (localAI[0]) at localAI[1] speed toward the mouse,
-        // carrying the bubble's damage/knockback/owner. Draw-free.
+        // carrying the bubble's damage/knockback/owner. The release itself is
+        // draw-free; the C# Kill's Item96 cue + Next(5,9) dust-171 burst
+        // (`:74793-74802`) ride the pass-tail death-dust lane
+        // (`projectile_death_dust.rs` 444 arm), not ProjectilePool::update.
         let mut app = rig(0x5EED);
         let cursor = cursor_right(&app);
         fire(&mut app, 2797, 14, 12.0, 45, 3.0, 0, 0, cursor, 20, 1.0);

@@ -272,7 +272,8 @@ fn move_only(p: &mut Projectile, world: &World) {
             // too, as slices A/B/C/D do: `:20441`'s `wet ? wetVelocity :
             // velocity` via `wet_velocity_mut` (the `:17612-17655` wet drag
             // + the `:17631`/`:17709-17710` velocity write-back).
-            p.pos += crate::projectile_wet::wet_velocity_mut(p, world);
+            let wet_vel = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_vel;
         }
     } else {
         p.pos += p.vel;

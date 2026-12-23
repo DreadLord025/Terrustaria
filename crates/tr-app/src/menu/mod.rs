@@ -67,7 +67,10 @@ pub enum Page {
     /// `UIMultiplayerLobby` Join category). The port routes the row through
     /// that transition (`Action::Multiplayer` → `begin_multiplayer` →
     /// `FrontScreen::CharSelect` with `App.pending_mp_join`); this page is the
-    /// stand-in for the lobby's Join page, reached only from that callback.
+    /// stand-in for the lobby's Join page, reached only from that callback,
+    /// and draws the 1.4.6.2 lobby controls (`pages.rs::multiplayer_items`:
+    /// `Lang.menu[13]`, `Crossplay.NoGameToJoin`, `UI.Connect`, `UI.New`,
+    /// `UI.Back` — `UIMultiplayerLobby.cs:1434-1551`).
     Multiplayer,
     // The P5 settings sub-screens, keyed by their vanilla `menuMode` (the tasks
     // fill their rows in; Task 1 registers the pages so `TR_PAGE=<menuMode>`
@@ -3720,62 +3723,69 @@ mod tests {
     }
 
     #[test]
-    fn multiplayer_screen_shows_the_four_steam_rows() {
+    fn multiplayer_lobby_join_page_uses_the_1462_controls() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // PINS THE DOCUMENTED DEVIATION (DEVIATION AUDIT 3 c0753, AUDIT 4
-        // c6700): C# 1.4.6.2 has no DrawMenu arm for menuMode 12 —
-        // `else if (menuMode == 12) { LoadPlayers(); menuMultiplayer = true;
-        // ClearPendingPlayerSelectCallbacks(); _pendingCharacterSelect =
-        // OpenMPLobbyUI_SetJoinPage; menuMode = 1; }` (`Main.cs:52047-52054`)
-        // redirects into the character select, and `Lang.menu[145]`/`[146]`/
-        // `[88]` have no references in 1.4.6.2. The main menu's Multiplayer row
-        // runs that transition (Action::Multiplayer, `Main.cs:50268-50273`),
-        // and this page is the retained pre-1.4.6.2 table used as the stand-in
-        // for the `UIMultiplayerLobby` Join page the pending callback opens
-        // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). The substituted
-        // legacy row table (`num41 = 1`, retail PC build):
-        //   0         `Lang.menu[146]` "Join via IP"
-        //   1         `Lang.menu[145]` "Join via Steam"
-        //   1 + num41 `Lang.menu[88]`  "Host & Play"
-        //   2 + num41 `Lang.menu[5]`   "Back"
-        // `num5 = 3 + num41` = 4 over the 250/80 defaults; the lobby Back is
-        // `UIMultiplayerLobby.GoBackClick` (`UIMultiplayerLobby.cs:1543-1551`),
-        // which re-runs the mode-12 transition into the character select.
+        // C# 1.4.6.2 draws no menuMode 12 rows: the mode-12 arm
+        // (`Main.cs:52047-52054`) redirects into the character select with the
+        // pending `OpenMPLobbyUI_SetJoinPage` callback (`:53754-53759`), and
+        // the removed 1.4.6.2-absent keys `Lang.menu[145]`/`[146]`/`[88]` are
+        // gone from the table (AUDIT 4 c6657/c6658). The main menu's
+        // Multiplayer row runs that transition (`Action::Multiplayer`,
+        // `Main.cs:50268-50273`), and `Page::Multiplayer` is the row-list
+        // stand-in for the `UIMultiplayerLobby` Join category
+        // (DEVIATION c0753) built from the lobby's own 1.4.6.2 controls
+        // (`UIMultiplayerLobby.cs` `OnInitialize` `:1434-1521`):
+        //   0 title   `Lang.menu[13]` (`:1488`)
+        //   1 notice  `Crossplay.NoGameToJoin` (`:1461`, `:1283` — no servers)
+        //   2 Connect `UI.Connect` (`:1505`) → `ConnectClick` (`:1522-1529`)
+        //   3 New     `UI.New` (`:1512`) → `NewWorldClick` (`:1524-1534`)
+        //   4 Back    `UI.Back` (`:1494`) → `GoBackClick` (`:1543-1551`)
         let m = menu(Page::Multiplayer);
         let items = m.items();
-        let expected: Vec<String> = [146, 145, 88, 5]
-            .iter()
-            .map(|i| crate::lang::menu(*i))
-            .collect();
+        let expected = [
+            crate::lang::menu(13),
+            crate::lang::text("Crossplay.NoGameToJoin"),
+            crate::lang::text("UI.Connect"),
+            crate::lang::text("UI.New"),
+            crate::lang::text("UI.Back"),
+        ];
         let labels: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
         assert_eq!(labels, expected);
-        assert_eq!(items.len(), 4, "the retained 1.4.5.x table (DEVIATION c0753); 1.4.6.2 mode 12 draws no rows");
-        assert!(items.iter().all(|i| i.scale == 1.0 && i.y == 0.0 && !i.header));
+        assert_eq!(items.len(), 5, "title + notice + Connect + New + Back");
+        assert!(items[0].header && items[1].header, "title and notice are non-clickable");
+        assert!(items[2..].iter().all(|i| !i.header));
+        assert!(items.iter().all(|i| i.scale == 1.0 && i.y == 0.0));
         let layout = Page::Multiplayer.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32;
         assert_eq!(
-            (draw_y(0), draw_y(1), draw_y(2), draw_y(3)),
-            (250.0, 330.0, 410.0, 490.0)
+            (draw_y(0), draw_y(1), draw_y(2), draw_y(3), draw_y(4)),
+            (250.0, 330.0, 410.0, 490.0, 570.0)
         );
-        // Row 0 opens the IP screen (the Join-page stand-in), row 1 is the
-        // Steam join interface the port has no session for, row 2 is the
-        // Host & Play char-select entry (the App starts the chain), row 3 is
-        // the lobby Back (`UIMultiplayerLobby.cs:1543-1551`): 11 + the same
-        // mode-12 transition into the character select with the pending join
-        // page — emitted as Action::Multiplayer, page unchanged (the App parks
-        // it and opens FrontScreen::CharSelect).
+        // Row 2 `UI.Connect` → `ConnectClick` (`:1522-1529`): 10 + the connect
+        // screen (`OpenMPConnect`, `:53775-53780`; the port's menuMode 13
+        // `Page::JoinIp` stand-in) after `getIP`/`getPort`/password reset.
         let mut m = menu(Page::Multiplayer);
-        m.activate(0);
+        m.get_ip = "1.2.3.4".into();
+        m.get_port = "1234".into();
+        m.join_password = "pw".into();
+        assert!(matches!(m.activate(2), Action::None));
         assert_eq!(m.page, Page::JoinIp);
+        assert_eq!(m.get_ip, "", "`ConnectClick` clears `Main.getIP`");
+        assert_eq!(m.get_port, "7777", "`ConnectClick` resets `Main.getPort`");
+        assert!(m.join_password.is_empty() && m.server_password.is_empty());
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "`ConnectClick` `:1526` plays 10");
+        // Row 3 `UI.New` → `NewWorldClick` (`:1524-1534`): 10 + the port's host
+        // chain (`Action::HostAndPlay` opens the character select).
         let mut m = menu(Page::Multiplayer);
-        m.activate(1);
-        assert_eq!(m.page, Page::Multiplayer, "the Steam row only reports");
-        assert!(m.hint.is_some());
-        let mut m = menu(Page::Multiplayer);
-        assert!(matches!(m.activate(2), Action::HostAndPlay));
+        assert!(matches!(m.activate(3), Action::HostAndPlay));
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "`NewWorldClick` `:1525` plays 10");
+        // Row 4 `UI.Back` → `GoBackClick` (`:1543-1551`): 11 + the mode-12
+        // transition into the character select with the pending join page —
+        // emitted as Action::Multiplayer, page unchanged (the App parks it
+        // and opens FrontScreen::CharSelect).
         let mut m = menu(Page::Multiplayer);
-        assert!(matches!(m.activate(3), Action::Multiplayer));
+        assert!(matches!(m.activate(4), Action::Multiplayer));
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         assert_eq!(m.take_cue(), Some("Menu_Close"), "`UIMultiplayerLobby.cs:1545` plays 11");
         // Escape on the lobby stand-in is the same Back
@@ -3784,8 +3794,8 @@ mod tests {
         assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // The main menu's Multiplayer row (`Lang.menu[13]`) is `menuMode = 12`
-        // (`Main.cs:50268-50273`): 10 + the redirect Action, the legacy page
-        // is never drawn.
+        // (`Main.cs:50268-50273`): 10 + the redirect Action, the lobby page
+        // is never drawn from it.
         let mut m = menu(Page::Main);
         assert!(matches!(m.activate(1), Action::Multiplayer));
         assert_eq!(m.page, Page::Main, "the App opens the char select");
@@ -3941,11 +3951,12 @@ mod tests {
         // :2287-2288` for 31, `Main.cs:50142-50145` for 30).
         let mut m = menu(Page::Multiplayer);
         m.server_password = "leak".into();
-        // Row 2 ("Host & Play", the lobby-page substitute, `Main.cs:52047-52054`) now
-        // emits `Action::HostAndPlay` and the App opens the character select;
-        // the password clear is 30's own entry (`:50142-50145`).
-        assert!(matches!(m.activate(2), Action::HostAndPlay));
-        assert_eq!(m.page, Page::Multiplayer, "the App parks page 12");
+        // Row 3 `UI.New` (the lobby Join page's host stand-in,
+        // `UIMultiplayerLobby.cs:1524-1534`) emits `Action::HostAndPlay` and
+        // the App opens the character select; the password clear is 30's own
+        // entry (`:50142-50145`).
+        assert!(matches!(m.activate(3), Action::HostAndPlay));
+        assert_eq!(m.page, Page::Multiplayer, "the App parks the lobby page");
         m.nav_to(Page::HostPassword);
         assert!(m.server_password.is_empty());
         let mut m = menu(Page::JoinPort);
@@ -4071,16 +4082,15 @@ mod tests {
 
     #[test]
     fn host_and_play_keeps_the_fixed_port() {
-        // DEVIATION (AUDIT 3 c0753, AUDIT 4 c6700): the retained legacy
-        // "Host & Play" row (row 2, 1 + num41 in the pre-1.4.6.2 table) is a
-        // char-select entry, not a direct menuMode 30 hop. In 1.4.6.2 mode 12
-        // redirects into the character select with the pending
-        // `OpenMPLobbyUI_SetJoinPage` callback (`Main.cs:52047-52054`) and
-        // draws no such row; the port's row queues 10 like the removed row.
+        // DEVIATION (AUDIT 3 c0753): the lobby Join page's `UI.New` row (row 3,
+        // `UIMultiplayerLobby.cs:1512`, `NewWorldClick` `:1524-1534`) is the
+        // port's host-chain stand-in — it emits `Action::HostAndPlay` and
+        // opens the character select, not a direct menuMode 30 hop (1.4.6.2's
+        // `NewWorldClick` sets `menuMode = 888` + `new UIWorldCreation()`).
         let mut m = menu(Page::Multiplayer);
-        let action = m.activate(2); // "Host & Play" (legacy stand-in row)
+        let action = m.activate(3); // `UI.New` (lobby Join page host stand-in)
         assert!(matches!(action, Action::HostAndPlay));
-        assert_eq!(m.take_cue(), Some("Menu_Open"), "the legacy row's 10 cue (port deviation)");
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "`NewWorldClick` `:1525` plays 10");
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         // Once the chain reaches menuMode 30, its Accept still fixes 7777
         // (`Main.HostAndPlay`, `Main.cs:53359-53417`, `ListenPort = 7777` at
@@ -4750,10 +4760,10 @@ mod tests {
         let mut m = menu(Page::Main);
         assert!(matches!(m.activate(1), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Open"));
-        // Lobby stand-in Back -> character select: `UIMultiplayerLobby.cs:1545`
-        // plays 11.
+        // Lobby stand-in Back (`UI.Back`, row 4) -> character select:
+        // `UIMultiplayerLobby.cs:1545` plays 11.
         let mut m = menu(Page::Multiplayer);
-        assert!(matches!(m.activate(3), Action::Multiplayer));
+        assert!(matches!(m.activate(4), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // Settings -> General: `:51085` plays 10 (mode 11 row 0 -> 112).
         let mut m = menu(Page::Settings);
@@ -5046,22 +5056,16 @@ mod tests {
     }
 
     /// The wired ManageControls row (`Main.cs:52034-52036`, AUDIT 4 c6732 —
-    /// `Action::ManageControls`, sound 10) and the retained legacy Steam-join
-    /// stand-in row (`Page::Multiplayer` row 1 — 1.4.6.2 has no such row;
-    /// DEVIATION c0753, AUDIT 4 c6700) Hint row play 10; the Main page's
-    /// ResourcePacks row is NOT a Hint row — it plays 10 (`:50300`) and opens
-    /// the real pack screen (`OpenResourcePacksMenu(null)`, `:50301`, mode 0
-    /// no-Steam row `:50297-50302`).
+    /// `Action::ManageControls`, sound 10) and the Main page's ResourcePacks
+    /// row play 10; ResourcePacks is NOT a Hint row — it opens the real pack
+    /// screen (`OpenResourcePacksMenu(null)`, `:50301`, mode 0 no-Steam row
+    /// `:50297-50302`).
     #[test]
-    fn w4_g23_union_the_manage_controls_and_steam_hint_rows_play_ten() {
+    fn w4_g23_union_the_manage_controls_and_resource_packs_rows_play_ten() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut m = menu(Page::Controls);
         assert!(matches!(m.activate(2), Action::ManageControls)); // `:52034`
         assert!(m.hint.is_none(), "the real ManageControls panel, not a hint");
-        assert_eq!(m.take_cue(), Some("Menu_Open"));
-        let mut m = menu(Page::Multiplayer);
-        m.activate(1); // legacy Steam-join stand-in row (documented deviation)
-        assert!(m.hint.is_some());
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Main);
         m.activate(3); // ResourcePacks (`:50297-50302`)
