@@ -899,8 +899,8 @@ fn advance_slope_sx(sx: &mut i32, slope: u8) -> i32 {
 /// `DrawPartialLiquid` (`TileDrawing.cs:4531-4560`) advances
 /// `liquidSize.X += 18 * (num - 1)` (`:4544`) on every slope-texture draw,
 /// and the C# passes the same `ref liquidSize` to the cross-fade (`:4165`)
-/// and main (`:4181`) draws. Same sheet-bottom crop as
-/// [`assets::Lookups::liquid_slope_uv`] (`a19-assets-uv-3`).
+/// and main (`:4181`) draws. Same sheet-bottom crop as the non-slope liquid
+/// branch (`a19-assets-uv-3`).
 fn slope_uv_at(
     lookups: &assets::Lookups,
     tex: usize,

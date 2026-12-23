@@ -100,7 +100,11 @@ referenced here exist in the catalog.
 
 - Fixed timestep: `TARGET_FRAME_TIME = 1/60` (`Main.cs:2229`), accumulator clamped to
   `3.0×target`, **one update max per draw** — catch-up is discarded, not executed
-  (`Main.cs:17005-17025`). `updateRate` counts updates/sec.
+  (`Main.cs:17279-17296`). `updateRate` counts updates/sec. **Port deviation:**
+  the world phases ride 60 Hz `FixedStepper` catch-up accumulators (up to 8 fixed steps
+  per frame, kept backlog clamped to 8× `step`); the one-step/3×-clamp branch lives in
+  `app/frame.rs::banked_update_step` for the non-default FrameSkipMode
+  (`docs/ANALYSIS.md` "Audit 4 FixedStepper catch-up accumulator").
 - Per-tick order (`DoUpdateInWorld_Inner` `Main.cs:17744`): particles → players →
   RevengeManager → `SpawnNPCs` → pressure plates → NPCs → gores → projectiles → items →
   dust → leashed → floating text → time (`Main.cs:18083`) → `WorldGen.UpdateWorld` +

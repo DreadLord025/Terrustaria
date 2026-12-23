@@ -12982,10 +12982,10 @@ mod w4_f2_lava_immune_tests {
     /// W4-f2 doc-sweep (research/94 §8b) — the `lavaImmune` SetDefaults
     /// census spot-checks: the underworld four (24/59/60/66), the DD2
     /// band (548/549 + 551-578 minus the town 550), and the false
-    /// defaults (the zombie/slime/guide rows — the `:8511` reset).
+    /// defaults (the zombie/slime/guide rows — the `:8551` reset).
     #[test]
     fn w4_f2_the_lava_immune_census_matches_the_setdefaults_rows() {
-        // The underworld four (`NPC.cs:9090`/`:9528`/`:9552`/`:9637`).
+        // The underworld four (`NPC.cs:9130`/`:9568`/`:9592`/`:9677`).
         for kind in [
             NpcKind::FireImp,
             NpcKind::LavaSlime,
@@ -12994,7 +12994,7 @@ mod w4_f2_lava_immune_tests {
         ] {
             assert!(kind.lava_immune(), "{kind:?}: the underworld row");
         }
-        // The DD2 band (`:16029-16550`): the crystal/portal pair, Betsy,
+        // The DD2 band (`:16069-16590`): the crystal/portal pair, Betsy,
         // the goblins/bombers/javelins/skeletons/mages/beasts/drakins/
         // kobolds/ogres/wyverns.
         for kind in [
@@ -13021,7 +13021,7 @@ mod w4_f2_lava_immune_tests {
             assert!(kind.lava_immune(), "{kind:?}: the DD2 row");
         }
         // The false defaults: the town Bartender (550 — NO row in the
-        // band), the zombie/slime/guide (the `:8511` reset stands).
+        // band), the zombie/slime/guide (the `:8551` reset stands).
         for kind in [
             NpcKind::DD2Bartender,
             NpcKind::Zombie,
@@ -13371,8 +13371,8 @@ mod i4_review_tests {
     use super::*;
 
     /// Review P1-1 — the goblin army's hitboxes and draw scale are keyed
-    /// on the VANILLA `NPCID` (`NPC.cs:15644-15686` 26/27/28,
-    /// `:15714-15727` 111, `:15728` 471), not the enum variant order.
+    /// on the VANILLA `NPCID` (`NPC.cs:15684-15725` 26/27/28,
+    /// `:15754-15767` 111, `:15768` 471), not the enum variant order.
     #[test]
     fn i4_4_goblin_army_hitboxes_by_vanilla_type() {
         // (kind, vanilla, w, h, scale)
@@ -13445,14 +13445,14 @@ mod i4_review_tests {
 mod w5_npc_stats_tests {
     use super::*;
 
-    /// F-9 — the Guide's contact damage is 10 (`NPC.cs:9056`).
+    /// F-9 — the Guide's contact damage is 10 (`NPC.cs:9096`).
     /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w5_npc_stats_guide_contact_damage_is_10() {
         assert_eq!(NpcKind::Guide.contact_damage(), 10);
     }
 
-    /// F-6 — the Stylist reserves 9 attack rows (`NPCID.cs:10464`); the
+    /// F-6 — the Stylist's ExtraFramesCount is 9 (`NPCID.cs:4837`); the
     /// Truffle keeps its 7. WRITTEN NOT RUN (code-only).
     #[test]
     fn w5_npc_stats_stylist_extra_frames_is_9() {
@@ -13461,8 +13461,8 @@ mod w5_npc_stats_tests {
     }
 
     /// F-7 — VileSpit (112) and VileSpitEoW (666) are both 16x16 at scale
-    /// 0.9, so the final hitbox is 14x14 (`NPC.cs:10328-10339`/
-    /// `:17418-17431`). WRITTEN NOT RUN (code-only).
+    /// 0.9, so the final hitbox is 14x14 (`NPC.cs:10366-10381`/
+    /// `:17462-17477`). WRITTEN NOT RUN (code-only).
     #[test]
     fn w5_npc_stats_vile_spit_sizes_match_csharp() {
         assert_eq!(NpcKind::VileSpit.size(), (14.0, 14.0));
@@ -13542,7 +13542,7 @@ mod f098_audit_tests {
     /// F098 c1027 — `NPC.SetDefaults` type 37 writes `townNPC = true` and
     /// `friendly = true` (`NPC.cs:9237-9240`); the Old Man is ported
     /// (`NpcKind::OldMan`). `SkeletonMerchant` (453) is only
-    /// `isLikeATownNPC` (`NPC.cs:6856-6864`), never `townNPC`.
+    /// `isLikeATownNPC` (`NPC.cs:6887-6897`), never `townNPC`.
     #[test]
     fn c1027_old_man_is_a_town_resident() {
         assert!(NpcKind::OldMan.is_town_resident());
@@ -13740,7 +13740,7 @@ mod f336_audit_tests {
 
     /// F336 c1036/c1038 — the collapsed `size()` rows keep the C# SetDefaults
     /// boxes: 412-414 20x20 (`NPC.cs:15307-15344`), 402 32x32 (`:15048-15049`),
-    /// 411 22x56 (`:15091-15092`), Frog 361 12x10 (`:13641-13644`), Shimmer
+    /// 518 22x56 (`:15383-15394`), Frog 361 12x10 (`:13641-13644`), Shimmer
     /// Slime 676 24x18 (`:17610-17613`).
     #[test]
     fn c1036_c1038_size_table_rows() {

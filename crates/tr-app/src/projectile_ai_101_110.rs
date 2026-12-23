@@ -23,9 +23,10 @@
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:18055`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
-//! order; the dust BODIES are skipped (no draw layer wired here) and the
-//! `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS "Dust &
-//! gore", the `projectile_ai_misc` precedent). The `Lighting.AddLight`
+//! order; the dust BODIES are skipped (no draw layer wired here) but the
+//! `Dust.NewDust*` internal rolls stay on the stream via
+//! `new_dust_direct_draws` (`Dust.cs:177-226`, the `projectile_ai_201_210`
+//! helper). The `Lighting.AddLight`
 //! calls feed the render light layer only — skipped (the misc precedent).
 //!
 //! Movement is the dispatch's `kill_step` (the `HandleMovement` default
@@ -263,7 +264,7 @@ pub(crate) fn ai_tower_orb(
                     crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
                 }
                 if flag51 {
-                    // `:33344-33350` — the aim lerp: the host's target
+                    // `:33901-33907` — the aim lerp: the host's target
                     // player when the LOS holds, else the velocity.
                     let mut num795 = p.vel.y.atan2(p.vel.x);
                     if let (Some((px, py)), Some((_, h))) = (target_player, host) {
@@ -287,15 +288,15 @@ pub(crate) fn ai_tower_orb(
             _ => {}
         }
     }
-    // `:33355-33402` — the release tick: the jittered volley.
+    // `:33912-33959` — the release tick: the jittered volley.
     if p.ai[0] == release {
-        // `:33357-33378` — the target: the host's target player when the
+        // `:33914-33935` — the target: the host's target player when the
         // host lives (flag48 false), else FindClosest (the single-player
         // fold: the local player either way).
         let target = target_player.unwrap_or((0.0, 0.0));
         let c = slot_center(p);
         let mut value8 = Vec2::new(target.0, target.1) - c;
-        // `:33380-33383` — the four jitter draws, in order.
+        // `:33937-33940` — the four jitter draws, in order.
         value8.x += rng.next_range(-50, 51) as f32;
         value8.y += rng.next_range(-50, 51) as f32;
         value8.x *= rng.next_range(80, 121) as f32 * 0.01;
@@ -305,7 +306,7 @@ pub(crate) fn ai_tower_orb(
             vector113 = Vec2::Y;
         }
         if spawn_kind == 0 {
-            // `:33391-33392` — the 539/573 turn themselves into the shot.
+            // `:33946-33949` — the 539/573 turn themselves into the shot.
             p.vel = vector113 * speed;
             p.net_update = true;
         } else {
@@ -337,17 +338,17 @@ pub(crate) fn ai_tower_orb(
             p.ai[0] = 0.0;
         }
     }
-    // `:33403-33406` — the pre-release early return.
+    // `:33960-33963` — the pre-release early return.
     if p.ai[0] < release {
         return;
     }
-    // `:33407` — the flight-state aim lerp.
+    // `:33964` — the flight-state aim lerp.
     p.rot = crate::npc::angle_lerp(
         p.rot,
         p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2,
         0.4,
     );
-    // `:33408-33446` — the flight-state dust + frames.
+    // `:33965-34008` — the flight-state dust + frames.
     match p.kind {
         539 => {
             p.frame_counter += 1;
@@ -383,24 +384,24 @@ pub(crate) fn ai_tower_orb(
     let _ = local_owner;
 }
 
-/// `AI()`'s aiStyle-104 block (`Projectile.cs:33478-33511`) — the 565
+/// `AI()`'s aiStyle-104 block (`Projectile.cs:34040-34073`) — the 565
 /// BrainOfConfusion's confusion burst: the grow/fade-in leg
 /// (`scale *= 1.01`, `alpha -= 7`) until alpha crosses 0, then the
 /// shrink/fade-out leg (`scale *= 0.995`, `alpha += 3`) to the 250 kill;
 /// the 7-tick 4-frame cycle and the upward drift (`velocity.Y -= 0.03`,
 /// `velocity.X *= 0.97`). ZERO `Main.rand` draws by construction.
 ///
-/// Movement: 104 is not on `UpdatePosition`'s skip list (`:20435`), so
+/// Movement: 104 is not on `UpdatePosition`'s skip list (`:20456`), so
 /// the dispatch's `kill_step` integrates the drifted velocity.
 pub(crate) fn ai_brain_of_confusion(p: &mut Projectile) {
-    // `:33480-33498` — the two legs.
+    // `:34042-34060` — the two legs.
     if p.ai[0] == 1.0 {
         p.scale *= 0.995;
         p.alpha += 3;
         if p.alpha >= 250 {
             kill(p);
             // The C# does NOT return here — the frame + drift tail
-            // still runs on the kill tick (`:33499-33510`).
+            // still runs on the kill tick (`:34061-34072`).
         }
     } else {
         p.scale *= 1.01;
@@ -410,7 +411,7 @@ pub(crate) fn ai_brain_of_confusion(p: &mut Projectile) {
             p.ai[0] = 1.0;
         }
     }
-    // `:33499-33508` — the 7-tick frame cycle (4 rows, `Main.cs:8478`).
+    // `:34061-34070` — the 7-tick frame cycle (4 rows, `Main.cs:8764`).
     p.frame_counter += 1;
     if p.frame_counter > 6 {
         p.frame_counter = 0;
@@ -419,13 +420,13 @@ pub(crate) fn ai_brain_of_confusion(p: &mut Projectile) {
             p.frame = 0;
         }
     }
-    // `:33509-33510` — the drift.
+    // `:34071-34072` — the drift.
     p.vel.y -= 0.03;
     p.vel.x *= 0.97;
 }
 
-/// `AI()`'s aiStyle-105 block (`Projectile.cs:33512-33515`) ->
-/// `AI_105_SporeSac` (`:40043-40192`) — the 567/568 Spore Sac traps: the
+/// `AI()`'s aiStyle-105 block (`Projectile.cs:34074-34077`) ->
+/// `AI_105_SporeSac` (`:40717-40867`) — the 567/568 Spore Sac traps: the
 /// breathing scale (the ±90-tick `localAI[0]` flip, ±0.003/tick), the
 /// `IndexForVisuals % 6` drift-direction table, the 240-tick drift cycle
 /// (`localAI[1]`: -180..60, the sign flips at -60), the 5400-tick age
@@ -436,7 +437,7 @@ pub(crate) fn ai_brain_of_confusion(p: &mut Projectile) {
 /// `index_for_visuals` is the slot index (the C# `key.Index`,
 /// `Projectile.cs:552` — the port's slots ARE the identity). `owner` is
 /// the owner player's centre; `spore_sac` the equipped flag
-/// (`Player.cs:1990`). The `Lighting.AddLight` (`:40046`) feeds the
+/// (`Player.cs:1974`). The `Lighting.AddLight` (`:40721`) feeds the
 /// render light layer only — skipped. ZERO `Main.rand` draws.
 pub(crate) fn ai_spore_sac(
     p: &mut Projectile,
@@ -447,9 +448,9 @@ pub(crate) fn ai_spore_sac(
     local_owner: u8,
 ) {
     let center = slot_center(p);
-    // `:40047` — the sac-trap flag (both rowed kinds are traps).
+    // `:40722` — the sac-trap flag (both rowed kinds are traps).
     let flag = p.kind == 567 || p.kind == 568;
-    // `:40048-40060` — the breathing scale.
+    // `:40723-40736` — the breathing scale.
     p.local_ai[0] += 1.0;
     if p.local_ai[0] >= 90.0 {
         p.local_ai[0] *= -1.0;
@@ -459,9 +460,9 @@ pub(crate) fn ai_spore_sac(
     } else {
         p.scale -= 0.003;
     }
-    // `:40061` — the slow spin.
+    // `:40736` — the slow spin.
     p.rot += 0.0025 * p.scale;
-    // `:40062-40084` — the drift-direction table.
+    // `:40737-40759` — the drift-direction table.
     let mut num2 = 1.0f32;
     let mut num3 = 1.0f32;
     match index_for_visuals % 6 {
@@ -475,7 +476,7 @@ pub(crate) fn ai_spore_sac(
         4 => num2 = 0.0,
         _ => {}
     }
-    // `:40085-40099` — the 240-tick drift cycle.
+    // `:40760-40774` — the 240-tick drift cycle.
     p.local_ai[1] += 1.0;
     if p.local_ai[1] > 60.0 {
         p.local_ai[1] = -180.0;
@@ -487,7 +488,7 @@ pub(crate) fn ai_spore_sac(
         p.vel.x -= 0.002 * num3;
         p.vel.y -= 0.002 * num2;
     }
-    // `:40100-40162` — the age + the fade legs.
+    // `:40775-40837` — the age + the fade legs.
     p.ai[0] += 1.0;
     if p.ai[0] > 5400.0 {
         p.damage = 0;
@@ -498,12 +499,12 @@ pub(crate) fn ai_spore_sac(
                 p.alpha = 255;
             }
         } else if p.owner == local_owner {
-            // `:40113-40116` — the C# kills but does NOT return: the
+            // `:40788-40791` — the C# kills but does NOT return: the
             // chase-scan below still runs on this (now inactive) tick.
             kill(p);
         }
     } else {
-        // `:40120-40153` — the owner-distance penalty ladder.
+        // `:40794-40828` — the owner-distance penalty ladder.
         let (ox, oy) = owner.unwrap_or((center.x, center.y));
         let mut num4 = (center - Vec2::new(ox, oy)).length() / 100.0;
         if num4 > 4.0 {
@@ -531,7 +532,7 @@ pub(crate) fn ai_spore_sac(
             num4 += 100.0;
         }
         p.ai[0] += num4;
-        // `:40154-40161` — the fade-in to 50.
+        // `:40829-40836` — the fade-in to 50.
         if p.alpha > 50 {
             p.alpha -= 10;
             if p.alpha < 50 {
@@ -539,7 +540,7 @@ pub(crate) fn ai_spore_sac(
             }
         }
     }
-    // `:40163-40191` — the nearest-chaseable homing (the Manhattan 340
+    // `:40838-40866` — the nearest-chaseable homing (the Manhattan 340
     // scan, the `CanBeChasedBy` gate) or the drag.
     let mut flag2 = false;
     let mut vector = Vec2::ZERO;
@@ -569,26 +570,26 @@ pub(crate) fn ai_spore_sac(
     }
 }
 
-/// `AI()`'s aiStyle-106 block (`Projectile.cs:33516-33552`) — the
+/// `AI()`'s aiStyle-106 block (`Projectile.cs:34078-34114`) — the
 /// 569-571 SporeGas clouds (the Spore Sac's released gas): the
 /// velocity-driven spin (`rot += vel.X * 0.02`, then ±|vel.Y| * 0.02 by
 /// the X sign), the 0.98 drag, and the 60-tick age gate — before it the
 /// alpha fades down to 80 (-30/tick), after it up to 255 (+5/tick) then
 /// the owner-gated kill. ZERO `Main.rand` draws by construction.
 ///
-/// Movement: 106 is not on `UpdatePosition`'s skip list (`:20435`), so
+/// Movement: 106 is not on `UpdatePosition`'s skip list (`:20456`), so
 /// the dispatch's `kill_step` integrates the dragged velocity.
 pub(crate) fn ai_spore_gas(p: &mut Projectile, local_owner: u8) {
-    // `:33518-33526` — the spin.
+    // `:34080-34088` — the spin.
     p.rot += p.vel.x * 0.02;
     if p.vel.x < 0.0 {
         p.rot -= p.vel.y.abs() * 0.02;
     } else {
         p.rot += p.vel.y.abs() * 0.02;
     }
-    // `:33527` — the drag.
+    // `:34089` — the drag.
     p.vel *= 0.98;
-    // `:33528-33551` — the age gate + the alpha legs.
+    // `:34090-34113` — the age gate + the alpha legs.
     p.ai[0] += 1.0;
     if p.ai[0] >= 60.0 {
         if p.alpha < 255 {
@@ -607,7 +608,7 @@ pub(crate) fn ai_spore_gas(p: &mut Projectile, local_owner: u8) {
     }
 }
 
-/// `AI()`'s aiStyle-107 block (`Projectile.cs:33553-33678`) — the 575
+/// `AI()`'s aiStyle-107 block (`Projectile.cs:34115-34240`) — the 575
 /// NebulaSphere (the nebula pillar's seeking sphere) and the 596
 /// DesertDjinnCurse (the djinn's curse flame): the player-index homing
 /// (`ai[0]` = the target player; the (v*(num-1) + dir*accel)/num blend
@@ -615,12 +616,12 @@ pub(crate) fn ai_spore_gas(p: &mut Projectile, local_owner: u8) {
 /// netUpdate), and the per-kind visual legs.
 ///
 /// RNG census (the dust bodies are WIRED — B2 review P2):
-/// - 596: three `Next(3)` gates per tick (`:33619` — the C# RETURNS on
+/// - 596: three `Next(3)` gates per tick (`:34181` — the C# RETURNS on
 ///   the first non-zero, so the later gates do not roll), each taken gate
-///   emitting its six `Dust.NewDust` internals (`:33623`); at timeLeft < 4
-///   ten `SelectRandom(27, 6)` picks = ten `Next(2)` (`:33644`,
-///   `Utils.cs:2459-2462`) PLUS each picked dust's six internals
-///   (`:33645-33649`) — 3 + 3×6 + 10×(1+6) = **91** on the flash tick
+///   emitting its six `Dust.NewDust` internals (`:34185`); at timeLeft < 4
+///   ten `SelectRandom(27, 6)` picks = ten `Next(2)` (`:34206`,
+///   `Utils.cs:2620`) PLUS each picked dust's six internals
+///   (`:34206-34212`) — 3 + 3×6 + 10×(1+6) = **91** on the flash tick
 ///   when every pick is type 27. A type-6 pick adds the per-type
 ///   `Next(-10, 6)` (`Dust.cs:214-218`, `particles.rs:617-625`), so the
 ///   flash tick costs **91..101** on the live stream (the port's witnesses
@@ -644,16 +645,16 @@ pub(crate) fn ai_nebula_sphere(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:33555-33557` — the homing parameters.
+    // `:34117-34119` — the homing parameters.
     let mut num801 = 10.0f32;
     let mut num802 = 5.0f32;
     let num803 = 40.0f32;
-    // `:33653` — `base.Center` captured before the type branch; the 596
+    // `:34215` — `base.Center` captured before the type branch; the 596
     // flash's `pos = center - 30` keeps the value invariant.
     let center = slot_center(p);
         match p.kind {
         575 => {
-            // `:33558-33581` — the sphere's fade + frame + light.
+            // `:34120-34143` — the sphere's fade + frame + light.
             if p.time_left > 30 && p.alpha > 0 {
                 p.alpha -= 25;
             }
@@ -674,10 +675,10 @@ pub(crate) fn ai_nebula_sphere(
                     p.frame = 0;
                 }
             }
-            // `:33580` — Lighting.AddLight(0.5, 0.1, 0.3): render-only.
+            // `:34142` — Lighting.AddLight(0.5, 0.1, 0.3): render-only.
         }
         596 => {
-            // `:33582-33652` — the curse flame.
+            // `:34144-34214` — the curse flame.
             num801 = 10.0;
             num802 = 7.5;
             if p.time_left > 30 && p.alpha > 0 {
@@ -700,11 +701,11 @@ pub(crate) fn ai_nebula_sphere(
                     p.frame = 0;
                 }
             }
-            // `:33606-33614` — the dust scale ladder (the dust bodies
+            // `:34168-34176` — the dust scale ladder (the dust bodies
             // skip; the scale feeds only them).
             p.ai[1] += 1.0;
-            // `:33616` — num805 = ai[1]/180 * 2pi: dust-only, skipped.
-            // `:33617-33630` — the three dust gates; the C# RETURNS from
+            // `:34178` — num840 = ai[1]/180 * 2pi: dust-only, skipped.
+            // `:34179-34192` — the three dust gates; the C# RETURNS from
             // the whole AI on the first non-zero roll (the homing tail
             // below does not run that tick). Each taken gate emits its
             // type-27 ring body (`trail_596` carries the six internals).
@@ -717,12 +718,12 @@ pub(crate) fn ai_nebula_sphere(
                 dust_ctx,
                 world,
             ) {
-                return; // `:33621` — the C# returns from the whole AI().
+                return; // `:34183` — the C# returns from the whole AI().
             }
-            // `:33631-33651` — the final flash: the box grows to 60x60
+            // `:34193-34213` — the final flash: the box grows to 60x60
             // around the centre, the damage re-arms (30 / expert 22), and
             // each of the ten iterations draws SelectRandom(27,6) THEN its
-            // `Dust.NewDust` six internals (`:33642-33650`) — 70 draws.
+            // `Dust.NewDust` six internals (`:34204-34212`) — 70 draws.
             if p.time_left < 4 {
                 let num807 = if expert { 22 } else { 30 };
                 p.w = 60.0;
@@ -759,7 +760,7 @@ pub(crate) fn ai_nebula_sphere(
         }
         _ => {}
     }
-    // `:33653-33677` — the player-index homing / the orphan cap. The
+    // `:34215-34239` — the player-index homing / the orphan cap. The
     // single-player port has one player (index 0): the C# valid-index
     // `Main.player[(int)ai[0]]` arm folds to `ai[0] == 0`.
     let num809 = p.ai[0] as i32;
@@ -832,7 +833,7 @@ pub(crate) fn ai_mechanic_wrench(
         let ok = host.is_some_and(|h| h.kind.net_id() == 124 && h.hp > 0);
         if !ok {
             // `:34614`'s `Kill(); return;` — the C# still runs
-            // `HandleMovement` after `AI()` (`:17015`), so integrate the
+            // `HandleMovement` after `AI()` (`:17025`), so integrate the
             // movement this tick too.
             kill(p);
             wrench_movement(p, world);
@@ -852,7 +853,7 @@ pub(crate) fn ai_mechanic_wrench(
         let mut value9 = zero3 - center;
         if value9.length() < num820 {
             // `:34624`'s `Kill(); return;` — `HandleMovement` still runs
-            // after `AI()` (`:17015`), so integrate the movement too.
+            // after `AI()` (`:17025`), so integrate the movement too.
             kill(p);
             wrench_movement(p, world);
             return;
@@ -870,7 +871,7 @@ pub(crate) fn ai_mechanic_wrench(
 /// the 582: the tile probe reverses BOTH axes from `lastVelocity` and
 /// arms the return (`ai[0] = 1`, `:19583-19588`), plays the Dig thud
 /// (`PlaySound(0, …)`, `:19591`) and sets netUpdate; the post-bounce
-/// velocity integrates (`UpdatePosition`, `:20445`). The port's
+/// velocity integrates (`UpdatePosition`, `:20466`). The port's
 /// `collides_rect` stand-in for `Collision.TileCollision` (the
 /// `ai_boomerang` recorded deviation) probes the C# `GetCollisionParams`
 /// 582 box (`:20017-20021`): a centred 8x8 rect at `pos + (6, 6)`

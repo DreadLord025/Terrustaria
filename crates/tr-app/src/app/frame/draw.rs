@@ -595,7 +595,7 @@ pub(crate) fn herb_weather_key(
     is_raining: bool,
     cloud_alpha: f32,
     blood_moon: bool,
-    moon_phase: u8,
+    moon_phase: i32,
     time: f64,
 ) -> u32 {
     if any_herb {
@@ -702,12 +702,10 @@ fn tile_wiring_key(
 /// after the increment so the crossing frame is counted, and `Restart()`
 /// drops the overshoot). The port's `frame_history` holds one wall ms
 /// sample per drawn frame (capped at 240): walk it newest-first until the
-/// accumulated window reaches 1000 ms; fewer than a full second (history
-/// still short of the cap) leaves the rate at 0 like the C#'s pre-first-
-/// second `frameRate`. If the 240-sample cap itself spans under a second
-/// (uncapped > 240 fps) the capped window is scaled to a per-second rate.
+/// accumulated window reaches 1000 ms; anything short of that leaves the
+/// rate at 0 like the C#'s pre-first-second `frameRate` (`:17238-17266`,
+/// which never rescales a sub-second window).
 fn frame_rate_from_history(history: &std::collections::VecDeque<f32>) -> u32 {
-    const HISTORY_CAP: usize = 240;
     let mut acc = 0.0f32;
     let mut frames = 0u32;
     for ms in history.iter().rev() {
@@ -719,9 +717,6 @@ fn frame_rate_from_history(history: &std::collections::VecDeque<f32>) -> u32 {
     }
     if acc >= 1000.0 {
         return frames;
-    }
-    if history.len() >= HISTORY_CAP && acc > 0.0 {
-        return ((frames as f32) * 1000.0 / acc).round() as u32;
     }
     0
 }
@@ -1067,7 +1062,7 @@ impl App {
         let dialog_open = self.talk_npc.is_some();
         let inv_open = self.inventory_open && !self.capture.interface.active;
         if dialog_open || inv_open {
-            // `Player.cs:4974-4976`: close the MAP (`releaseInventory = false`
+            // `Player.cs:4967-4976`: close the MAP (`releaseInventory = false`
             // is the unported sign-editor latch) and play Menu_Close; the
             // dialog/inventory state is deliberately left alone.
             if let Some(m) = self.map.as_mut() {
@@ -1166,11 +1161,19 @@ impl App {
             let fancy_ui_open = self.achievements_open
                 || self.debug_commands_open
                 || self.debug_loadouts_open;
+            // `Main.cs:63515-63516`: `lastMouseInterface = mouseInterface;
+            // mouseInterface = false` at the DoDraw head; the layer-13 toast
+            // hover re-claims `mouseInterface` (`InGamePopups.cs:124`).
+            self.notifications.hovered = false;
             // K10-6 review P2: `Player.mouseInterface` includes the open
             // inventory/chest/bank/craft panels, not only the closed hotbar.
             // Snapshot it before the field destructure (a whole-`self` call
             // cannot run inside the borrow region).
             let mouse_interface_now = self.mouse_interface_now();
+            // `PlayerInput.IgnoreMouseInterface` for the toast's `OnMouseOver`
+            // gate (`InGamePopups.cs:120`) — snapshotted before the field
+            // destructure (same reason as `mouse_interface_now`).
+            let ignore_mouse_interface = self.ignore_mouse_interface();
             // S1-G-13: `Main.Draw`'s `EnsureRenderTargetContent` head call
             // (`Main.cs:61644`, `:58152-58158`) — allocate/refresh the
             // render-target family (`Main.InitTargets`, `:58160-58216`)
@@ -2672,6 +2675,49 @@ impl App {
                                 }
                             }
                         }
+                        // `Main.DrawProj`'s hook-chain light arms (`Main.cs:
+                        // 29729-29783` type 332 Christmas Hook, `:29925-29929`
+                        // type 488 Illuminant Hook): the port's hook-chain
+                        // draw (`render/ropes.rs::draw_hook_chain`) owns only
+                        // the generic aiStyle-7 links, so the 332/488 tiles
+                        // feed from here into the same `EntityLights` pair
+                        // (one frame late, the draw-side convention). The 488
+                        // chain sheet is `TextureAssets.Chains[488 - 486] =
+                        // Chains[2]` (`:29810-29813`), 12 px high. C#
+                        // `mountedCenter` carries the mount-52 offset
+                        // (`:28645-28649`). RNG-free.
+                        if matches!(
+                            p.kind,
+                            crate::projectile::CHRISTMAS_HOOK
+                                | crate::projectile::ILLUMINANT_HOOK
+                        ) {
+                            if let Some(mut mc) = mounted_center {
+                                if let Some(pl) = player.as_ref().filter(|_| p.owner == 0) {
+                                    if pl.mount.is_active() && pl.mount.kind() == 52 {
+                                        mc += Vec2::new(pl.facing as f32 * 14.0, -10.0);
+                                    }
+                                }
+                                let (cx, cy) = p.center();
+                                let mut chain = Vec::new();
+                                if p.kind == crate::projectile::CHRISTMAS_HOOK {
+                                    crate::tile_lights::christmas_hook_chain_lights(
+                                        Vec2::new(cx, cy),
+                                        mc,
+                                        &mut chain,
+                                    );
+                                } else {
+                                    crate::tile_lights::illuminant_hook_chain_lights(
+                                        Vec2::new(cx, cy),
+                                        mc,
+                                        12.0,
+                                        &mut chain,
+                                    );
+                                }
+                                for (x, y, rgb) in chain {
+                                    self.entity_lights.add(x, y, rgb);
+                                }
+                            }
+                        }
                     }
                     // The Dust `UpdateDust` lights (S1-E-5, dust family):
                     // the RNG-free AddLight arms of the FIRST ladder
@@ -2825,6 +2871,7 @@ impl App {
                             self.rngs.global(),
                             screen_info,
                             false,
+                            Some((&mut *dust, &draw_spawn_ctx)),
                         );
                         scratch.waterfall_quads = waterfall.take_quads();
                         // `Main.ambientWaterfallX/Y/Strength` +
@@ -3718,6 +3765,14 @@ impl App {
                     // backgroundTarget via the `RenderBackground` callback;
                     // the fused default keeps both in this pass.
                     let layer_targets_on = crate::env::layer_targets();
+                    // c2019: the gated layer path's `gore::draw` runs early in
+                    // this pass (fx range) while C# consumes the previous
+                    // frame's `drawBackGore` latch in `DrawBackGore`
+                    // (`Main.cs:64993` -> `:65133-65139`) BEFORE `DrawGore`
+                    // (`:63987` -> `:22295`/`:22304`) re-latches it. Hold the
+                    // new latch here until `render_layer_targets`' behind pass
+                    // has consumed the previous one.
+                    let mut deferred_back_gore: Option<bool> = None;
                     // `Main.cs:63538-63542`: `Main.sunCircle` advances once per `DoDraw`,
                     // before the `gameMenu` early return (`:63822-63835`). The world paths
                     // tick it inside `draw_tiles` / the cached branch below (draw.rs);
@@ -4223,6 +4278,15 @@ impl App {
                             // leaf/light gates share this persistent stream
                             // with the drip gate (c20045-c20057).
                             &mut self.tile_draw_rand,
+                            // `Filters.Scene["Noir"].Opacity` (`TileDrawing.cs:1297`) —
+                            // the 725 monolith overlay gate (c20814).
+                            filter_driver
+                                .board
+                                .state_opacity(tr_core::scene::FilterId::Noir),
+                            // `Main.netMode` / `Main.myPlayer` — the 209 glow
+                            // portal colour (`PortalHelper.cs:383-391`).
+                            crate::bug_net::role_net_mode(&self.net),
+                            self.local_id as i32,
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -4655,7 +4719,7 @@ impl App {
                                 (
                                     Some((hx, hy)),
                                     pl.gfx_off_y,
-                                    crate::projectile::Projectile::player_string_color(&pl.equipped),
+                                    crate::projectile::Projectile::player_string_color(pl),
                                 )
                             })
                         } else {
@@ -4704,6 +4768,10 @@ impl App {
                             anim_time,
                             self.mouse_text_color,
                             self.rngs.global(),
+                            p.owner == local_owner
+                                && render_player.as_ref().is_some_and(|pl| pl.slow_magic_use),
+                            (p.owner == local_owner && render_player.is_some())
+                                .then_some(self.player_name.as_str()),
                         );
                     }
                     // The re-tag above: move this pass's UI-range quads into
@@ -4854,10 +4922,15 @@ impl App {
                     // the gore pool's front pass between the rain and the
                     // dust, in the same world-effect range (S1-E-4b).
                     draw_phase("gore");
+                    let prev_back_gore = crate::render::gore::back_gore_latch();
                     crate::render::gore::draw(
                         gore, renderer, lookups, light, &style, anim_time, draw_cam, world_zoom,
                         screen,
                     );
+                    if layer_targets_on {
+                        deferred_back_gore = Some(crate::render::gore::back_gore_latch());
+                        crate::render::gore::set_draw_back_gore(prev_back_gore);
+                    }
                     // `Main.DrawDust`'s 268 entries: the flying sand, the same
                     // world-effect range as the rain (`Main.DrawRain`'s draw call
                     // site — world content, under the map batches and the UI).
@@ -5429,6 +5502,8 @@ impl App {
                         && !fancy_ui_open
                         && !self.ingame_options.open
                     {
+                        // The port has no gamepad input (`PlayerInput.UsingGamepad`
+                        // is always false), so the anchor drop stays off.
                         if let Some(name) = ui::notifications::draw(
                             renderer,
                             lookups,
@@ -5437,9 +5512,15 @@ impl App {
                             ui_mouse,
                             self.mouse_text_color,
                             left_press,
+                            ignore_mouse_interface,
+                            false,
                         ) {
+                            // `OnMouseOver` (`InGamePopups.cs:129`):
+                            // `Main.mouseLeftRelease = false` — the toast
+                            // click consumes the press edge.
+                            self.capture_left_release = false;
                             // `OnMouseOver` → `IngameFancyUI.
-                            // OpenAchievementsAndGoto` (`InGamePopups.cs:138`,
+                            // OpenAchievementsAndGoto` (`InGamePopups.cs:139`,
                             // `UI/IngameFancyUI.cs`): open the overlay and
                             // scroll the list to the row (`UIList.Goto`'s
                             // `ViewPosition = item.Top.Pixels`) — applied
@@ -6653,6 +6734,7 @@ impl App {
                             vk_grid: self.vk_grid,
                             frame_count: *frame_count,
                             sign_cancel_cache: &self.sign_cancel_cache,
+                            sign_chat_lines: ui::npc_chat::panel_lines(lookups, self.chat_display_text()).len(),
                             everything_glitch: self.world_advanced_glitch,
                             world_icon_state: &self.world_icon_state,
                             secret_seeds: &settings.secret_seeds,
@@ -6848,7 +6930,7 @@ impl App {
                         }
                     }
                     // S1-W4-g81 residuals — `Main.DrawInterface_9_WireSelection`
-                    // (`Main.cs:46196-46204` → `WiresUI.HandleWiresUI`,
+                    // (`Main.cs:47429-47437` → `WiresUI.HandleWiresUI`,
                     // `WiresUI.cs:698-702`): the tool-mode radial's Update+Draw,
                     // layer 9 of the interface walk — BEFORE the layer-12
                     // fancy-UI stop (`Main.cs:47386-47389`), so it keeps running
@@ -6875,12 +6957,29 @@ impl App {
                             // The cursor-icon latch (`Player.cs:46756-46760`)
                             // — the sim's per-update in-reach write (the
                             // PLAYER field, the batch-H keep-one — g79's
-                            // paint gates share it; the icon ID stays 0 for
-                            // the wiring tools, so the `:130` ID gate never
-                            // trips — the g86 research/244 override system
-                            // owns the ID).
+                            // paint gates share it). The `:125` ID gate reads
+                            // `self.cursor_item_icon_id` (the g86 research/244
+                            // override latch: a hovered bed/chest/interactable
+                            // sets a non-zero ID, so the gate trips for every
+                            // icon except the Multicolor Wrench 3625).
                             let icon_enabled =
                                 player.as_ref().is_some_and(|p| p.cursor_item_icon_enabled);
+                            // `Main.HoveringOverAnNPC` (`WiresUI.cs:165`): the
+                            // port's `HoverOverNPCs` chat-bubble pick — the
+                            // same `npc_chat::bubble_npc` stand-in the layer-40
+                            // head gate uses (`Main.cs:44204-44208`).
+                            let hover_mouse_world = Vec2::new(
+                                (self.mouse_pos.x - screen.x * 0.5) / *zoom + camera.x,
+                                (self.mouse_pos.y - screen.y * 0.5) / *zoom + camera.y,
+                            );
+                            let hovering_over_npc = ui::npc_chat::bubble_npc(
+                                &npcs[..],
+                                player.as_ref(),
+                                lookups,
+                                hover_mouse_world,
+                                mouse_interface_now,
+                            )
+                            .is_some();
                             // The slot-surface hit tests over disjoint fields
                             // (the destructure holds `renderer`/`lookups` —
                             // a whole-`self` method call would conflict).
@@ -6901,14 +7000,13 @@ impl App {
                                 || self.wires_radial.hovering;
                             let inp = ui::wires_ui::RadialInputs {
                                 mouse: ui_mouse,
-                                screen: ui_screen,
-                                held_kind: held.kind,
-                                held_count: held.count,
                                 dead: player.as_ref().is_some_and(|p| p.dead),
                                 mouse_item: self.mouse_item.count > 0,
                                 icon_enabled,
+                                cursor_icon_id: self.cursor_item_icon_id,
                                 chat_open: self.chat.open,
                                 mouse_interface: over_ui_slot,
+                                last_mouse_interface: self.last_mouse_interface,
                                 // `WiresUI.cs:131`: `Main.ingameOptionsWindow ||
                                 // Main.InGameUI.IsVisible` — every InGameUI
                                 // state counts: the bestiary, the
@@ -6930,6 +7028,8 @@ impl App {
                                 left_press: self.mine_down && self.capture_left_release,
                                 no_throw: self.no_throw != 0,
                                 talking: self.talk_npc.is_some(),
+                                hovering_over_npc,
+                                smart_interact_showing: self.smart_interact.showing_genuine,
                             };
                             self.wires_radial.update(tool_mode_ui, allow_actuators, &inp);
                             self.wires_radial.draw(
@@ -6970,36 +7070,7 @@ impl App {
                         // layer-12 equivalent) and then early-returns; gating on it
                         // left the bestiary with no draw site at all.
                     {
-                        // `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`) +
-                        // its refocus tail (`:232-233`, `:257`,
-                        // `TryRefocusingRecipe` `:477-495`): the RAW
-                        // availableRecipe list rebuilds and the focus
-                        // follows the recipe it pointed at. The C# runs it
-                        // from TWO draw sites — the modern grid
-                        // (`NewCraftingUI.Draw` → `UpdateContents` `:585`,
-                        // while `NewCraftingUI.Visible`) AND the classic
-                        // pip-list arm (`Main.cs:41712`, while the inventory
-                        // is open and the grid is NOT visible). The port
-                        // collapses both onto the one grid, so the rebuild
-                        // runs whenever the inventory is open — the
-                        // closed-panel deviation is retired: the snapshot
-                        // now tracks every inventory change while the panel
-                        // is closed-but-inventory-open, exactly the C#'s
-                        // `:41712` arm (research/126 closeout). The classic
-                        // pip-list DRAW (`CraftingUI.DrawRecipesList`,
-                        // `Main.cs:41715`) stays unported — the modern grid
-                        // replaces it (ANALYSIS "Crafting panel").
                         let craft_available = craft_raw_pre;
-                        // `Recipe.UpdateRecipeList`'s refocus tail: the helper
-                        // captures the old `availableRecipe[focusRecipe]`,
-                        // follows it into the rebuilt list and replaces the
-                        // snapshot (c0981).
-                        self.craft_refocus_tail(&craft_available);
-                        // `NewCraftingUI.UpdateContents` (`:596-617`): the
-                        // persistent `_filteredRecipes` list (synced before the
-                        // field destructure, includes lapsed unavailable rows);
-                        // the raw list above stays the focus/available index space.
-                        let craft_shown = craft_shown_pre.clone();
                         // The unified open-container state (`Player.chest`,
                         // `Player.cs:2876`/`:2878`/:2880) — the panel reads the
                         // player's fields now that one field covers every kind.
@@ -7008,15 +7079,69 @@ impl App {
                             .map_or(crate::bank::CHEST_CLOSED, |p| p.chest);
                         let (panel_chest_x, panel_chest_y) =
                             player.as_ref().map_or((0, 0), |p| (p.chest_x, p.chest_y));
+                        let tile_entity_anchor_in_use =
+                            self.net_te_anchors.contains_key(&(self.local_id as u8));
+                        // `flag9 = CreativeMenu.Enabled && !Blocked`
+                        // (`Main.cs:42799`, `CreativeUI.cs:47-65`): the
+                        // difficulty-3 player, unblocked, with the powers
+                        // window up. `CreativeUI.Blocked` is true for ANY
+                        // open container (`chest != -1`: -2 piggy bank ..
+                        // -5 void vault) or a tile-entity anchor in use
+                        // (`CreativeUI.cs:47-65`). Inline the fields — a
+                        // method taking `&self` conflicts with the live
+                        // `gpu` borrow.
+                        let journey_menu_enabled = self
+                            .session_draft
+                            .as_ref()
+                            .map_or(0, |d| d.difficulty)
+                            == 3
+                            && !ui::journey::blocked(
+                                self.talk_npc.is_some(),
+                                tile_entity_anchor_in_use
+                                    || panel_chest != crate::bank::CHEST_CLOSED,
+                                self.crafting_open,
+                            )
+                            && self.journey.enabled;
+                        // `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`) +
+                        // its refocus tail (`:232-233`, `:257`,
+                        // `TryRefocusingRecipe` `:477-495`): the RAW
+                        // availableRecipe list rebuilds and the focus
+                        // follows the recipe it pointed at. The C# runs it
+                        // from TWO draw sites — the modern grid
+                        // (`NewCraftingUI.Draw` → `UpdateContents` `:585`,
+                        // while `NewCraftingUI.Visible`) AND the classic
+                        // arm (`Main.cs:42800-42806`: only while
+                        // `!InReforgeMenu && !tileEntityAnchor.InUse &&
+                        // !flag9`, i.e. NOT while the crafting panel is
+                        // visible and the closed grid is gated out). The
+                        // classic pip-list DRAW (`CraftingUI.DrawRecipesList`,
+                        // `Main.cs:42809`) stays unported — the modern grid
+                        // replaces it (ANALYSIS "Crafting panel").
+                        if self.crafting_open
+                            || (!self.in_reforge_menu
+                                && !tile_entity_anchor_in_use
+                                && !journey_menu_enabled)
+                        {
+                            // `Recipe.UpdateRecipeList`'s refocus tail: the
+                            // helper captures the old `availableRecipe[focusRecipe]`,
+                            // follows it into the rebuilt list and replaces the
+                            // snapshot (c0981).
+                            self.craft_refocus_tail(&craft_available);
+                        }
+                        // `NewCraftingUI.UpdateContents` (`:596-617`): the
+                        // persistent `_filteredRecipes` list (synced before the
+                        // field destructure, includes lapsed unavailable rows);
+                        // the raw list above stays the focus/available index space.
+                        let craft_shown = craft_shown_pre.clone();
                         // S1-W4-g81 residuals — `DrawInterface_31_BuilderAccToggles`
-                        // (`Main.cs:45477-45480` → `DrawBuilderAccToggles(10, 77)`,
-                        // `:47353-47590`): the wire-channel cycle column + the
+                        // (`Main.cs:46702-46705` → `DrawBuilderAccToggles(10, 77)`,
+                        // `:48665-48916`): the wire-channel cycle column + the
                         // ruler/actuator/paint on/off rows + the block-replacer/
                         // torch-swap side icons. The layer rides between the
                         // hotbar (30) and the mouse text (33) — the port draws it
                         // just before `draw_hud` (which carries 25/27/30/33+);
                         // the column's own `playerInventory` gate is inside.
-                        // The click's sound-12 (`Main.cs:47413` etc.) plays here.
+                        // The click's sound-12 (`Main.cs:48725` etc.) plays here.
                         // (`builder_toggle_hover` is declared above the field
                         // destructure — the draw tail folds it into the
                         // `last_mouse_interface` latch.)
@@ -7030,7 +7155,7 @@ impl App {
                                     mouse: ui_mouse,
                                     screen: ui_screen,
                                     // a12-s20-3: `Main.mouseLeft &&
-                                    // Main.mouseLeftRelease` (`:47413`) — the
+                                    // Main.mouseLeftRelease` (`:48706`) — the
                                     // frame-head latch snapshot
                                     // (`frame.rs:430`), NOT `mine_prev_down`,
                                     // which the sim tail has already cleared
@@ -7065,7 +7190,7 @@ impl App {
                                 },
                                 &mut self.toggle_acc_hover,
                             );
-                            // `Main.cs:47405` et al. — a builder-toggle hover
+                            // `Main.cs:48718` et al. — a builder-toggle hover
                             // sets `mouseInterface`, so the same press cannot
                             // also fire the held item. Applied after the player
                             // borrow ends.
@@ -7074,7 +7199,7 @@ impl App {
                                 self.audio.play("Menu_Tick");
                             }
                         }
-                        // `Main.cs:47405` et al. — a builder-toggle hover sets
+                        // `Main.cs:48718` et al. — a builder-toggle hover sets
                         // `mouseInterface`; the tail folds it into the
                         // `lastMouseInterface` latch (`:63515-63516`), where an
                         // unconditional recompute used to clobber it
@@ -7097,9 +7222,12 @@ impl App {
                         // (`UIList.UpdateScrollbar` `:130-137`), the drag
                         // arm re-derives the position from the pointer
                         // (`:109-112`), then the handle hover latch with
-                        // its enter-edge sound 12 (`:115-120`). The latch
-                        // and the drag only run while the bar can scroll
-                        // (`AutoHide`'s `CanScroll` gate, `:105`).
+                        // its enter-edge sound 12 (`:115-120`). The drag
+                        // and the clamp only run while the bar can scroll
+                        // (`AutoHide`'s `CanScroll` gate, `:105`); when it
+                        // cannot scroll the hover latch is left untouched
+                        // (C# only updates `_isHoveringOverHandle` inside the
+                        // gate, `:105-121`).
                         if self.crafting_open {
                             let cl = ui::crafting::layout(
                                 ui_screen,
@@ -7132,9 +7260,12 @@ impl App {
                                 if hovering && !self.craft_scroll_hover {
                                     self.audio.play("Menu_Tick"); // `:119`
                                 }
-                                self.craft_scroll_hover = hovering || self.craft_scroll_drag.is_some();
-                            } else {
-                                self.craft_scroll_hover = false;
+                                // `UIScrollbar._isHoveringOverHandle` is a
+                                // pure handle-hover latch (`:116-121`); the
+                                // drag enters only the handle tint
+                                // (`_isDragging || _isHoveringOverHandle`,
+                                // `:122`), applied at the `draw_hud` call.
+                                self.craft_scroll_hover = hovering;
                             }
                         }
                         // The nearby-chests toggle's hover cue
@@ -7145,29 +7276,15 @@ impl App {
                         // plays sound 12 (`Main.cs:3244`). The C# runs it in
                         // BOTH states: `NewCraftingUI.DrawChildren` while the
                         // panel is open and `Main.DrawInventory`
-                        // (`Main.cs:41729-41732`) while it is closed, so the
+                        // (`Main.cs:42824`) while it is closed, so the
                         // latch follows the drawn centre. The closed toggles
                         // are hidden by the `!InReforgeMenu &&
                         // !tileEntityAnchor.InUse && !flag9` gate
-                        // (`Main.cs:41711`); when hidden the latch clears.
-                        let tile_entity_anchor_in_use =
-                            self.net_te_anchors.contains_key(&(self.local_id as u8));
-                        // `flag9 = CreativeMenu.Enabled && !Blocked`
-                        // (`Main.cs:41711`, `CreativeUI.cs:47-65`): the
-                        // difficulty-3 player, unblocked, with the powers
-                        // window up. Inline the fields — a method taking
-                        // `&self` conflicts with the live `gpu` borrow.
-                        let journey_menu_enabled = self
-                            .session_draft
-                            .as_ref()
-                            .map_or(0, |d| d.difficulty)
-                            == 3
-                            && !ui::journey::blocked(
-                                self.talk_npc.is_some(),
-                                panel_chest >= 0,
-                                self.crafting_open,
-                            )
-                            && self.journey.enabled;
+                        // (`Main.cs:42804`); the C# leaves
+                        // `Main.nearbyCraftingMouseOver` untouched when the
+                        // toggle is not drawn (no reset path; only the
+                        // world-load clear at `Main.cs:3437`), so the latch
+                        // is NOT cleared here either.
                         let inventory_toggles_visible = self.inventory_open
                             && !self.in_reforge_menu
                             && !tile_entity_anchor_in_use
@@ -7199,8 +7316,6 @@ impl App {
                             ) {
                                 self.audio.play("Menu_Tick");
                             }
-                        } else {
-                            self.nearby_crafting_mouse_over = false;
                         }
                         // The debug cheat-sheet panel — drawn before the
                         // cursor (the cursor is the last interface element,
@@ -7221,7 +7336,7 @@ impl App {
                             );
                         }
                         // `Main._framesWithRespawnSkipAvailable` (`Main.cs:
-                        // 45348-45376`): ticks inside `DrawDeathText` — up while
+                        // 46513-46548`): ticks inside `DrawDeathText` — up while
                         // the skip is allowed, zeroed otherwise. K10-12.
                         if player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui) {
                             if self.respawn_skip_available {
@@ -7231,7 +7346,7 @@ impl App {
                                 self.respawn_skip_frames = 0;
                             }
                         }
-                        // Layer 35 (`Main.cs:44884-44892`), passed into the
+                        // Layer 35 (`Main.cs:46488-46554`), passed into the
                         // HUD so it draws before the layer-36 cursor.
                         let death = player
                             .as_ref()
@@ -7419,6 +7534,9 @@ impl App {
                             // `NewCraftingUI._filter`: the open station filter.
                             self.craft_filter.as_ref(),
                             &self.mouse_item,
+                            // `Main.FakeCursorItem` → `MouseDisplayItem`
+                            // (`Main.cs:3167-3177`).
+                            &self.fake_cursor,
                             ui_mouse,
                             &self.cursor,
                             settings.mouse_border_color,
@@ -7426,6 +7544,8 @@ impl App {
                             &craft_available,
                             &craft_shown,
                             &craft_owned_pre,
+                            // `Main.guideItem` (`NewCraftingUI.cs:441-448`).
+                            &self.guide_item,
                             craft_env_pre.as_ref(),
                             craft_selected,
                             // `Main.inventoryBack` when the crafting grid
@@ -7435,7 +7555,10 @@ impl App {
                             // — the byte colour, no more midpoint stand-in.
                             self.inv_pulse.inventory_back(),
                             self.craft_scroll,
-                            self.craft_scroll_hover,
+                            // `UIScrollbar.cs:122`: handle tint is
+                            // `_isDragging || _isHoveringOverHandle`; the
+                            // stored latch is pure hover (c1733-c1735).
+                            self.craft_scroll_hover || self.craft_scroll_drag.is_some(),
                             settings.craft_from_nearby_chests,
                             ui::UiPulse {
                                 // `Main.mouseTextColor / 255` (`Main.cs:20355`).
@@ -7589,7 +7712,7 @@ impl App {
                             }),
                             // W4-g56 — the chest-glow state (contexts 3/4/32).
                             Some(&self.slot_glow),
-                            // `Main.DrawPVPIcons`'s state (`Main.cs:42654`): the
+                            // `Main.DrawPVPIcons`'s state (`Main.cs:43787`): the
                             // net-mode / team-based-spawns gates, the local
                             // player's `hostile` + `team` and `Main.teamCooldown`.
                             &pvp_icon_state,
@@ -7690,7 +7813,8 @@ impl App {
                             (self.session_draft.as_ref().map_or(0, |d| d.difficulty) == 3
                                 && !ui::journey::blocked(
                                     self.talk_npc.is_some(),
-                                    panel_chest >= 0,
+                                    tile_entity_anchor_in_use
+                                        || panel_chest != crate::bank::CHEST_CLOSED,
                                     self.crafting_open,
                                 ))
                                 .then(|| {
@@ -7755,11 +7879,11 @@ impl App {
                                 self.talk_npc.and_then(|i| npcs.get(i)),
                             ) && !self.shopping_settings.happiness_report.is_empty(),
                             // The chat portrait (W4-g58 retire): the hop
-                            // clock's pre-increment value (`Main.cs:40335`
-                            // reads THEN increments — the tick below), the
-                            // `DialoguePortraitPreference` setting and the
-                            // Zoologist lycanthrope predicate.
-                            self.npc_chat_portrait_frame_counter,
+                            // clock (`&mut`; `Main.cs:40335` reads THEN
+                            // increments inside `draw_portrait` after its
+                            // gates), the `DialoguePortraitPreference`
+                            // setting and the Zoologist lycanthrope predicate.
+                            &mut self.npc_chat_portrait_frame_counter,
                             settings.portrait_preference as u8,
                             crate::happiness::should_bestiary_girl_be_lycantrope(
                                 world.blood_moon,
@@ -7809,7 +7933,18 @@ impl App {
                                 )
                                 .is_some()
                                     || mouse_interface_now
+                                    // c22865 — the closed-hotbar hover only claims
+                                    // the mouse when `GUIHotbarDrawInner`'s gates
+                                    // allow it (`Main.cs:44762`: `!hbLocked &&
+                                    // !IgnoreMouseInterface && !controlTorch &&
+                                    // !channel`) and the row is actually drawn
+                                    // (`:44733` skips the hardcore ghost; the
+                                    // layer-11 options stop skips layer 30), matching
+                                    // `closed_hotbar_hover` in `ui::draw_hud`.
                                     || (!self.inventory_open
+                                        && !self.ingame_options.open
+                                        && !player.as_ref().is_some_and(|p| p.ghost)
+                                        && !self.hotbar_claim_suppressed()
                                         && ui::tooltip::hovered_slot(
                                             ui_mouse,
                                             &self.hotbar_scales,
@@ -7844,6 +7979,9 @@ impl App {
                             // `Player.mouseInterface` (`Main.cs:44200`): the
                             // hover chat-bubble pick's gate (`HoverOverNPCs`).
                             mouse_interface_now,
+                            // `GlyphTagHandler.GlyphStyle` (`Main.cs:4621`):
+                            // the chat `[g:N]` glyph row (-1 auto).
+                            settings.glyph_style,
                         );
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
                         // `:267-276`): the draw's `CanHoldConversation` false arm
@@ -7858,23 +7996,15 @@ impl App {
                         // in-world-keyboard arm below covers the frames that
                         // skip this branch).
                         self.coin_slot.update_slot_anims();
-                        // `Main.DrawNPCPortrait` (`Main.cs:41388-41405`): while
-                        // the chat panel draws, the hop counter reads THEN
-                        // increments (`int num = npcChatPortraitFrameCounter++;`
-                        // at `:41405`). The Detailed-arm DRAW now consumes the
-                        // pre-increment value inside `draw_hud`
-                        // (`ui::chat_portrait`, W4-g58 retire); the tick stays on
-                        // the same gate — the panel draws iff `talk_npc` holds,
-                        // and every ported town kind has an `NPCPortraits` row
-                        // (`NPCID.cs:5894+`), so the provider/texture null-gates
-                        // (`:41395-41404`) never bind. `DialoguePortraitDrawOption.
-                        // Disabled` (3) returns at `:41391-41394` BEFORE the
-                        // increment, so that preference must not tick (c0153);
-                        // CloseUp (1) / FullBodyRetro (2) still increment.
-                        if self.talk_npc.is_some() && settings.portrait_preference != 3 {
-                            self.npc_chat_portrait_frame_counter =
-                                self.npc_chat_portrait_frame_counter.wrapping_add(1);
-                        }
+                        // `Main.DrawNPCPortrait` (`Main.cs:41388-41405`): the
+                        // hop counter's read-then-increment
+                        // (`int num = npcChatPortraitFrameCounter++;` at
+                        // `:41405`) now lives INSIDE `draw_portrait`
+                        // (`ui::chat_portrait`), after the Disabled/provider/
+                        // texture gates, and only on frames where `draw_hud`
+                        // actually reaches the panel draw (`GUIChatDraw`'s gate).
+                        // No separate tick here: panel-not-drawn / gated frames
+                        // must not advance the counter.
                         // K10-12: the death text moved into `draw_hud` (layer
                         // 35, before the layer-36 cursor); the respawn-skip
                         // counter ticks just before the call.
@@ -7979,6 +8109,7 @@ impl App {
                             ui_mouse,
                             multiplayer,
                             self.debug_commands_scroll_drag.is_some(),
+                            self.debug_commands_back_faded,
                         );
                     }
                     // `UIDebugLoadoutsList` (W4-d85 row 8) — the twin overlay.
@@ -8177,7 +8308,8 @@ impl App {
                         // `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)`.
                         // `UpdateVisibleAccessories` (`Player.cs:37092-37144`):
                         // slots 3..9 need `!hideVisibleAccessory[i]` + the
-                        // unlock/usable gate, slots 13..19 always, each
+                        // unlock/usable gate, slots 13..19 under the same gate
+                        // (`IsItemSlotUnlockedAndUsable(j)`), each
                         // through `GetEffectiveArmor`; misc_equips never
                         // counts. c1761-c1764: the shared helper models it.
                         let rainbow_cursor = ui::has_rainbow_cursor(
@@ -8791,6 +8923,24 @@ impl App {
                                     close_screen,
                                     &mut self.chat,
                                     close_scale,
+                                    ui::UiPulse {
+                                        text: self.mouse_text_color as f32 / 255.0,
+                                        cursor_scale: self.cursor.scale(),
+                                        misc_counter: player
+                                            .as_ref()
+                                            .map_or(0, |p| p.misc_counter),
+                                        disco: self.disco,
+                                        global_time: anim_time % 3600.0,
+                                        item_anim_ticks:
+                                            crate::ui::slot::item_animation_tick(),
+                                        thick_mouse: ui::cursor::is_thick_mouse(
+                                            settings.mouse_border_color,
+                                        ),
+                                        holding_item: !self.mouse_item.is_air(),
+                                        ess_scale: self.ess_scale,
+                                        ..ui::UiPulse::default()
+                                    },
+                                    settings.glyph_style,
                                 );
                                 // `Main.cs:63866-63867`: the deferred
                                 // `DrawPendingMouseText` (the map's own
@@ -9027,6 +9177,14 @@ impl App {
                                 orb_ctx: &layer_orb_ctx,
                                 game_paused: game_paused_for_specials,
                                 latest_filter_strength: filter_driver.latest_filter_strength,
+                                // `Filters.Scene["Noir"].Opacity` (`TileDrawing.cs:1297`).
+                                noir_opacity: filter_driver
+                                    .board
+                                    .state_opacity(tr_core::scene::FilterId::Noir),
+                                // `Main.netMode` / `Main.myPlayer` — the 209
+                                // glow portal colour (`PortalHelper.cs:383-391`).
+                                net_mode: crate::bug_net::role_net_mode(&self.net),
+                                my_player: self.local_id as i32,
                                 tile_draw_rand: &mut self.tile_draw_rand,
                                 tile_anim: &self.tile_anim,
                                 temporary_animations: &self.temporary_animations,
@@ -9103,6 +9261,12 @@ impl App {
                                 gpu, renderer, family, &mut lf, compositor,
                                 &mut self.layer_render_count, &view, now_secs,
                             );
+                            // c2019: the behind pass consumed the previous
+                            // frame's latch; publish this frame's re-latch for
+                            // the next frame's `DrawBackGore`.
+                            if let Some(on) = deferred_back_gore.take() {
+                                crate::render::gore::set_draw_back_gore(on);
+                            }
                             // The fx-range passes the frame pushed above
                             // (rain/gore/dust/leaves/wires/projectiles, the
                             // screen-fx tail) ride the world range; render
@@ -9139,6 +9303,9 @@ impl App {
                             stats.instances += ui_stats.instances;
                             stats.draw_calls += ui_stats.draw_calls;
                             stats.uploaded_bytes += ui_stats.uploaded_bytes;
+                        }
+                        if let Some(on) = deferred_back_gore.take() {
+                            crate::render::gore::set_draw_back_gore(on);
                         }
                     } else if let Some(post) = post.as_mut() {
                         let scene = post.scene_view(gpu);
@@ -9418,19 +9585,21 @@ impl App {
                 p.ate_artisan_bread,
             )
         });
+        let open_chests = self.open_chest_indices();
         let (adj, in_range) = self
             .player
             .as_ref()
             .map(|p| {
                 (
                     craft::scan_adjacent(&self.world, p, reach),
-                    craft::chests_in_range_with_projectiles(
+                    craft::chests_in_range_with_projectiles_open(
                         &self.world,
                         p,
                         &self.world_chests,
                         self.projectiles.slots(),
                         self.settings.craft_from_nearby_chests,
                         crate::chest::use_void_bag(self),
+                        &open_chests,
                     ),
                 )
             })
@@ -9988,12 +10157,12 @@ mod w4_e18_fullmap_draw_head_tests {
 
     /// W4-e18 final sweep: the fullscreen map's draw head
     /// (`Main.cs:62150-62153`) calls `ToggleInv` when a dialog/inventory is up
-    /// — and `ToggleInv`'s map arm (`Player.cs:4974-4976`) closes the MAP
+    /// — and `ToggleInv`'s map arm (`Player.cs:4967-4976`) closes the MAP
     /// itself, leaving the dialog/inventory state alone. The capture-active
     /// arm gates the inventory term off (`!CaptureManager.Active`), so with
     /// no dialog the whole block is a no-op.
     #[test]
-    fn w4_e18_the_fullmap_draw_head_closes_the_dialog_and_inventory() {
+    fn w4_e18_the_fullmap_draw_head_closes_only_the_map() {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = tr_core::World::new("drawhead".into(), 260, 200);
         app.map = Some(crate::map::WorldMap::new(&app.world));
@@ -10005,7 +10174,7 @@ mod w4_e18_fullmap_draw_head_tests {
         app.close_dialog_behind_fullmap();
         assert!(
             !app.map.as_ref().unwrap().open,
-            "ToggleInv closes the map (`Player.cs:4974-4976`)"
+            "ToggleInv closes the map (`Player.cs:4967-4976`)"
         );
         assert_eq!(app.talk_npc, Some(0), "the dialog state is untouched");
         assert_eq!(app.npc_chat_text, "hi", "the text stays");
@@ -10041,7 +10210,7 @@ mod menu_background_tests {
         tr_core::World::new(String::new(), 4200, 1200)
     }
 
-    /// `Main.cs:66823-66824` + `:19963-19993`: the first menu frame seeds the
+    /// `Main.cs:1276-1278` + `:20243-20273`: the first menu frame seeds the
     /// C# initializer clock (day, 13500) and then advances by the fast day
     /// rate; a night tick wraps to day and steps `moonPhase`.
     #[test]
@@ -10053,14 +10222,14 @@ mod menu_background_tests {
         assert!(world.day_time);
         assert!((world.time - (13500.0 + MENU_DAY_RATE)).abs() < 1e-9);
 
-        // Day wraps to night at 54000 (`:19989-19993`).
+        // Day wraps to night at 54000 (`:20269-20273`).
         world.time = 53990.0;
         world.day_time = true;
         menu_clock_tick(&mut world, &mut cycle, &mut rng);
         assert!(!world.day_time);
         assert_eq!(world.time, 0.0);
 
-        // Night wraps to day at 32400 (`:19973-19987`) and steps the moon
+        // Night wraps to day at 32400 (`:20251-20267`) and steps the moon
         // phase 0 -> 1.
         world.time = 32390.0;
         world.day_time = false;
@@ -10093,7 +10262,7 @@ mod menu_background_tests {
         assert_eq!(world.moon_phase, 1);
     }
 
-    /// `Main.cs:19889-19902`: at night past 16200 the day-side background set
+    /// `Main.cs:20163-20182`: at night past 16200 the day-side background set
     /// rerolls and the live corrupt style is preserved (the C# caches
     /// `WorldGen.corruptBG` across `RandomizeBackgrounds` then restores it).
     #[test]
@@ -10111,7 +10280,7 @@ mod menu_background_tests {
         assert!(!world.day_time, "still night");
     }
 
-    /// `Main.cs:19908-19915`: during the day past 27000 the night set rerolls
+    /// `Main.cs:20184-20195`: during the day past 27000 the night set rerolls
     /// (with the moon type) and the first forest set is restored.
     #[test]
     fn the_night_reroll_keeps_the_first_forest_set() {
@@ -10200,9 +10369,10 @@ mod fix15_order_tests {
     /// (`Main.cs:46190-46196`), after the pending mouse text. In C# that
     /// tail cursor runs only inside `if (instance._mouseTextCache.isValid)`
     /// and `if (!mapFullscreen)` (valid set by `MouseText`, `:20451-20454`,
-    /// cleared every update by `MouseOversClear`, `:47742-47745`); the port's
-    /// tail pass is still unconditional — cross-file residual in `ui/mod.rs`
-    /// (c0159). The F11 hide is not an arm here: `Main.cs:64039-64155`
+    /// cleared every update by `MouseOversClear`, `:47742-47745`). The port
+    /// gates the tail on its pending-mouse-text latch (`mouse_text_drawn ||
+    /// cursor_icon_text_drawn`) and calls `draw_hud` only inside the
+    /// `!fullscreen_map` branch. The F11 hide is not an arm here: `Main.cs:64039-64155`
     /// wraps the whole `DrawInterface` call in `if (!hideUI)` (and
     /// `DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`, returns
     /// false), so no cursor draws under `hideUI` (c2530, F296).
@@ -10213,6 +10383,27 @@ mod fix15_order_tests {
         assert_eq!(
             override_sites, 2,
             "expected the layer-36 cursor and the pending tail"
+        );
+        let latch = ["let pending_mouse_text = ", "mouse_text_drawn || cursor_icon_text_drawn;"].concat();
+        assert!(
+            ui_src.contains(latch.as_str()),
+            "the tail latch tracks this draw's pending mouse text"
+        );
+        let gate = ["if !suppress_cursor && ", "pending_mouse_text {"].concat();
+        assert!(
+            ui_src.contains(gate.as_str()),
+            "the tail cursor is gated on the pending-mouse-text latch"
+        );
+        // The caller's branch is the `!mapFullscreen` half of
+        // `DrawPendingMouseText` (`Main.cs:46193`).
+        let draw_src = include_str!("draw.rs");
+        let hud_call = draw_src.find("ui::draw_hud(").expect("the HUD call");
+        let branch = draw_src[..hud_call]
+            .rfind("if menu.is_none()")
+            .expect("the HUD branch");
+        assert!(
+            draw_src[branch..hud_call].contains("!fullscreen_map"),
+            "the HUD branch is gated on !fullscreen_map"
         );
         let layer36 = ui_src
             .find("K10-2: the cursor is interface layer 36")
@@ -10249,7 +10440,7 @@ mod fix15_order_tests {
 
     /// K10-1: `DrawInterface_40_InteractItemIcon` is a single pass — the
     /// module draws the icon, the inline block only the `cursorItemIconText`
-    /// (`Main.cs:45102-45105`).
+    /// (`Main.cs:46073-46077`, method `:46201`).
     #[test]
     fn the_interact_icon_is_drawn_once() {
         let ui_src = include_str!("../../ui/mod.rs");
@@ -10266,7 +10457,7 @@ mod fix15_order_tests {
     }
 
     /// K10-3: the selected-item name is drawn once (`GUIHotbarDrawInner`,
-    /// `Main.cs:43593-43595`), not again after the journey block.
+    /// `Main.cs:44731`), not again after the journey block.
     #[test]
     fn the_selected_item_name_is_drawn_once() {
         let ui_src = include_str!("../../ui/mod.rs");
@@ -10402,7 +10593,7 @@ mod fix15_order_tests {
         assert!(draw_src.contains(needle.as_str()));
     }
 
-    /// K10-4: the defence shield reads `Player.statDefense` (`Main.cs:42115`),
+    /// K10-4: the defence shield reads `Player.statDefense` (`Main.cs:43240-43281`),
     /// not the old literal 0.
     #[test]
     fn the_defense_shield_reads_stat_defense() {
@@ -10439,7 +10630,9 @@ mod audit3_f450_tests {
         // A fractional top-left truncates toward zero:
         // 40.25.trunc() = 40 -> 40 + 360 = 400.
         assert_eq!(atmo_input_y(400.75, 721.0), 400.0);
-        // Negative top-left: (int)(-100.5) = -100; -100 + 360 = 260.
+        // Negative top-left: (260.0 - 360.5) = -100.5, and (int) truncates
+        // toward zero: -100 + 360 = 260 (floor would give 259).
+        assert_eq!(atmo_input_y(260.0, 721.0), 260.0);
         assert_eq!(atmo_input_y(260.5, 721.0), 260.0);
         // `atmosphere_transparency` consumes `y / 16` (`Main.cs:64905`):
         // `atmo = (y / 16 - (65 + 10 * (maxTilesX/4200)^2)) / (worldSurface/5)`
@@ -10700,7 +10893,8 @@ mod audit3_f196_tests {
 
     /// c0130 — `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6696`):
     /// scaled position/size, `-1/+2/+5` padding, `4..maxTiles-4` clamps,
-    /// `offScreenRange = 192` only when `!drawToScreen`.
+    /// `offScreenRange = 192` only when `useOffscreenRange` is true
+    /// (`TileDrawing.GetScreenDrawArea(bool useOffscreenRange, ...)`).
     #[test]
     fn c0130_screen_draw_area_matches_get_screen_draw_area() {
         let screen = Vec2::new(1280.0, 720.0);
@@ -10717,7 +10911,7 @@ mod audit3_f196_tests {
             screen_draw_area_tiles(Vec2::new(1600.0, 800.0), screen, 2.0, true, 1920, 1080),
             (67, 134, 25, 78)
         );
-        // drawToScreen (pad 0) at q = 1: (59, 142, 26, 77).
+        // useOffscreenRange false (no pad) at q = 1: (59, 142, 26, 77).
         assert_eq!(
             screen_draw_area_tiles(Vec2::new(1600.0, 800.0), screen, 1.0, false, 1920, 1080),
             (59, 142, 26, 77)
@@ -11168,7 +11362,7 @@ mod audit3_f500_tests {
 
     /// c0149 — `Main.frameRate` (`Main.cs:17264`) is a one-second count:
     /// 0 before the first full second, then the frame count crossing 1000 ms;
-    /// the 240-sample history cap is rescaled when it spans under a second.
+    /// C# never rescales a sub-second window (`:17238-17266`).
     #[test]
     fn c0149_frame_rate_is_the_one_second_window_count() {
         use std::collections::VecDeque;
@@ -11191,7 +11385,19 @@ mod audit3_f500_tests {
         for _ in 0..240 {
             h.push_back(2.0);
         }
-        assert_eq!(frame_rate_from_history(&h), 500, "240 * 2 ms cap rescaled");
+        // 240 * 2 ms = 480 ms: still before the first full second, so
+        // `Main.frameRate` is 0 (no rescale, `Main.cs:17238-17266`).
+        assert_eq!(
+            frame_rate_from_history(&h),
+            0,
+            "480 ms is still before the first second"
+        );
+        h.clear();
+        for _ in 0..500 {
+            h.push_back(2.0);
+        }
+        // Once the window crosses 1000 ms the raw frame count is latched.
+        assert_eq!(frame_rate_from_history(&h), 500, "1000 ms of 2 ms frames");
     }
 
     /// F493 follow-up (c2183/c2184) — `SpecialEnv` takes the animator's raw
@@ -11303,21 +11509,26 @@ mod audit3_f551_tests {
         );
     }
 
-    /// c0153 — `Main.DrawNPCPortrait` returns on
-    /// `DialoguePortraitDrawOption.Disabled` (`Main.cs:41386-41394`) BEFORE
-    /// `int num = npcChatPortraitFrameCounter++;` (`:41405`), so the tick is
-    /// skipped for preference 3 (Disabled) only.
+    /// c0153 — the portrait counter's `int num = npcChatPortraitFrameCounter++;`
+    /// (`Main.cs:41405`) lives INSIDE `chat_portrait::draw_portrait` after the
+    /// Disabled/provider/texture gates, so `draw.rs` passes the counter `&mut`
+    /// and carries no tick of its own (c22203-c22208).
     #[test]
     fn c0153_portrait_counter_skips_the_disabled_preference() {
         let src = include_str!("draw.rs");
+        let arg = ["&mut self.npc_chat_portrait_", "frame_counter,"].concat();
+        assert!(
+            src.contains(arg.as_str()),
+            "the hop counter is passed &mut into draw_hud"
+        );
         let tick = [
             "if self.talk_npc.is_some() && settings.",
             "portrait_preference != 3 {",
         ]
         .concat();
         assert!(
-            src.contains(tick.as_str()),
-            "the Disabled preference must not tick the hop counter"
+            !src.contains(tick.as_str()),
+            "the draw.rs tick is gone (the tick lives in draw_portrait)"
         );
         let old = ["if self.talk_npc.", "is_some() {"].concat();
         assert!(!src.contains(old.as_str()), "the unconditional tick is gone");

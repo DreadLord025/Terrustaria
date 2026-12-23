@@ -290,6 +290,13 @@ pub(crate) fn draw_capture_waterfalls(
     // (`WaterfallManager.cs:1012-1014,1093-1095`); the live frame latches
     // them via `set_disco_rgb` (`frame/draw.rs:2316`), which the capture never
     // did (it kept the previous live frame's values).
+    // c29425: `WaterfallManager.Draw` also latches
+    // `_shouldShowInvisibleBlocksAndWalls` from `Main.ShouldShowInvisibleBlocksAndWalls()`
+    // (`WaterfallManager.cs:1167`), which `GetAlpha` reads (`:1039`); the capture
+    // must feed the same value as the live frame path (`frame/draw.rs`).
+    cw.waterfall.set_show_invisible(
+        crate::app::capture_render::capture_show_invisible(cw),
+    );
     let waterfall_disco = cw.params.disco;
     cw.waterfall.set_disco_rgb(waterfall_disco);
     let (lights, _ambient_scan, _ambient_scan2) = cw.waterfall.draw_with_rng(
@@ -304,13 +311,15 @@ pub(crate) fn draw_capture_waterfalls(
         &mut *cw.main_rand,
         screen_info,
         false,
+        Some((&mut *cw.dust, cw.spawn_ctx)),
     );
     let quads = cw.waterfall.take_quads();
     // c0293: `TrySparkling` (`WaterfallManager.cs:681`/`:1048-1064`) queues the
     // type-43 sparkle spawns during `Draw()`; C# adds them to the global dust
     // pool and the same `DrawCapture`'s `DrawDust` (`:58629`) paints them.
     // Drain them into the rain lane's sparkle list (the port's Dust-43
-    // stand-in, `frame/draw.rs:2767`) so the tail's `DrawRain` paints them.
+    // stand-in, `frame/draw.rs:2767`); the tail's `DrawDust` position paints
+    // them (`ents.rain.draw_sparkles`, after `DrawGore`, not `DrawRain`).
     ents.rain.spawn_sparkles(cw.waterfall.take_sparkles());
     // a13-002: `draw_capture_mid_entities` staged the behind-tiles NPC pass
     // (`DrawNPCs(behindTiles: true)`, `Main.cs:58586-58592`) into the world
@@ -448,16 +457,32 @@ pub(crate) fn draw_capture_entity_tail(
     // F7-5 — the projectile hand anchor is `Player.MountedCenter`
     // (`Main.cs:27936`/`:29204`), not the box centre + gfxOffY. The yoyo
     // string's `gfxOffY` half rides the separate argument.
-    let (hand, hand_gfx) = match ents.player {
+    let owner_player = ents.player;
+    let (hand, hand_gfx) = match owner_player {
         Some(pl) => (
             Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
             pl.gfx_off_y,
         ),
         None => (None, 0.0),
     };
+    // p00514 c14994 — `Main.cs:28769`: DrawKite anchors the string on
+    // `player.GetArmPosition()` (+ netOffset, zero locally), not on the yoyo
+    // hand stand-in.
+    let hand_for = |kind: u16| -> Option<(f32, f32)> {
+        match owner_player {
+            Some(pl) if crate::projectile_ai_kites::KITE_KINDS.contains(&kind) => {
+                let arm = crate::projectile_ai_kites::get_arm_position(
+                    pl,
+                    pl.item_animation_active as i32,
+                );
+                Some((arm.x, arm.y))
+            }
+            _ => hand,
+        }
+    };
     let string_color = ents
         .player
-        .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
+        .map(|pl| crate::projectile::Projectile::player_string_color(pl))
         .unwrap_or(0);
     // `Main.CacheProjDraws` (`Main.cs:39181-39216`) + the capture slots:
     // layer 1 `:58588`, 2 `:58605`, 6 (FirstFractals) `:58612`, 3 `:58613`,
@@ -487,7 +512,7 @@ pub(crate) fn draw_capture_entity_tail(
             p.active && p.kind > 0 && !p.hide && p.draw_layer == layer
         }) {
             p.draw_with_hand(
-                renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
+                renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand_for(p.kind), hand_gfx,
                 cw.anim_time % 3600.0,
                 wind_speed,
                 cw.time_for_visuals,
@@ -497,6 +522,8 @@ pub(crate) fn draw_capture_entity_tail(
                 cw.anim_time,
                 cw.mouse_text_color,
                 &mut *cw.main_rand,
+                ents.player.is_some_and(|pl| pl.slow_magic_use),
+                None,
             );
         }
     }
@@ -588,6 +615,15 @@ pub(crate) fn draw_capture_entity_tail(
         // (`Main.cs:17341-17348`), not reset by `DrawCapture`.
         cw.max_dust_to_draw,
     );
+    // c19486/c19488: the `WaterfallManager.TrySparkling` type-43 sparkles —
+    // `Main.DrawDust`'s generic path (`Main.cs:39877-40095`) at the DrawDust
+    // position after `DrawGore`, culled and bounded by `maxDustToDraw` like
+    // the sibling passes.
+    ents.rain.draw_sparkles(
+        renderer, cw.lookups, cw.light, cw.style.brightness,
+        camera, 1.0, fx_screen,
+        cw.max_dust_to_draw,
+    );
     // F012/c0769 follow-up: `Main.DrawDust`'s light scaling reads the frame's
     // `GlobalBrightness` (`LightStyle::brightness`), not the hard-coded 1.2
     // default (`minecart::draw` wrapper).
@@ -669,16 +705,32 @@ pub(crate) fn draw_capture_proj_layer(
     renderer.overlay_map.clear();
     renderer.overlay_ui.clear();
     let fx_screen = Vec2::splat(FB_SIZE);
-    let (hand, hand_gfx) = match ents.player {
+    let owner_player = ents.player;
+    let (hand, hand_gfx) = match owner_player {
         Some(pl) => (
             Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
             pl.gfx_off_y,
         ),
         None => (None, 0.0),
     };
+    // p00514 c14994 — `Main.cs:28769`: DrawKite anchors the string on
+    // `player.GetArmPosition()` (+ netOffset, zero locally), not on the yoyo
+    // hand stand-in.
+    let hand_for = |kind: u16| -> Option<(f32, f32)> {
+        match owner_player {
+            Some(pl) if crate::projectile_ai_kites::KITE_KINDS.contains(&kind) => {
+                let arm = crate::projectile_ai_kites::get_arm_position(
+                    pl,
+                    pl.item_animation_active as i32,
+                );
+                Some((arm.x, arm.y))
+            }
+            _ => hand,
+        }
+    };
     let string_color = ents
         .player
-        .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
+        .map(|pl| crate::projectile::Projectile::player_string_color(pl))
         .unwrap_or(0);
     let wind_speed = cw.wind.speed_current;
     let disco = cw.params.disco.map(|c| c as f32 / 255.0);
@@ -690,7 +742,7 @@ pub(crate) fn draw_capture_proj_layer(
         .filter(|p| p.active && p.kind > 0 && !p.hide && p.draw_layer == layer)
     {
         p.draw_with_hand(
-            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
+            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand_for(p.kind), hand_gfx,
             cw.anim_time % 3600.0,
             wind_speed,
             cw.time_for_visuals,
@@ -700,6 +752,8 @@ pub(crate) fn draw_capture_proj_layer(
             cw.anim_time,
             cw.mouse_text_color,
             &mut *cw.main_rand,
+            ents.player.is_some_and(|pl| pl.slow_magic_use),
+            None,
         );
     }
     if renderer.ui.len() > projectile_ui_start {

@@ -854,8 +854,11 @@ pub fn not_consume(
     if shooter == 434 && !windows.just_started {
         flag = true;
     }
-    // `:54302` — the Fairy Queen's item: the first eight ticks of the animation
-    // save (anim 30 / useTime 2 → 4 of the 15 shots).
+    // `:54302` — the Fairy Queen's item (4953): a swing fires 5 shots at anim
+    // 30/28/26/24/22 (`itemAnimationMax` = 30+1 = 31 from `ApplyItemAnimation`,
+    // `Player.cs:4451-4484`; the rate gate at `Player.cs:43922-43925` stops
+    // below 31 - 2*5 = 21). The window `itemAnimation > useAnimation - 8`
+    // (i.e. > 22) saves 30/28/26/24 — 4 of the 5 shots; anim 22 drains.
     if shooter == 4953 && windows.anim_gt_use_anim_minus_8 {
         flag = true;
     }
@@ -1330,9 +1333,24 @@ mod tests {
         two.ammo_cost75 = true;
         let mut rng = tr_core::UnifiedRandom::new(77);
         let saves = (0..600).filter(|_| roll_flags(39, &two, &mut rng)).count();
+        // Measure each single arm on the SAME seed: the union must beat the
+        // better single arm, so losing one arm from the chain fails the test
+        // (the old 600 * 4 / 25 = 96 threshold was below either single arm).
+        let mut box_only = AmmoFlags::default();
+        box_only.ammo_box = true;
+        let mut rng_box = tr_core::UnifiedRandom::new(77);
+        let box_saves = (0..600).filter(|_| roll_flags(39, &box_only, &mut rng_box)).count();
+        let mut cost75_only = AmmoFlags::default();
+        cost75_only.ammo_cost75 = true;
+        let mut rng_cost75 = tr_core::UnifiedRandom::new(77);
+        let cost75_saves = (0..600)
+            .filter(|_| roll_flags(39, &cost75_only, &mut rng_cost75))
+            .count();
+        let single_max = box_saves.max(cost75_saves);
         assert!(
-            saves > 600 * 4 / 25,
-            "two arms save more often than one (1/5 ∪ 1/4 ≈ 2/5): {saves}"
+            saves > single_max,
+            "two arms save more often than the better single arm \
+             (box {box_saves}, cost75 {cost75_saves}, union {saves})"
         );
         assert!(saves <= 600, "the chain never invents saves");
     }
@@ -1475,8 +1493,11 @@ mod tests {
     #[test]
     fn test_DW_3_2_the_fairy_queen_saves_only_inside_the_eight_tick_window() {
         // `Player.cs:54302`: `itemAnimation > sItem.useAnimation - 8` — with the
-        // Fairy Queen's anim 30 / useTime 2 the window is anim 29/27/25/23, i.e.
-        // 4 of the 15 shots save. The wire derives the boolean; here the two
+        // Fairy Queen's anim 30 / useTime 2 a swing fires 5 shots at anim
+        // 30/28/26/24/22 (`itemAnimationMax` = 30+1 = 31, `ApplyItemAnimation`
+        // `Player.cs:4451-4484`; the rate gate `Player.cs:43922-43925` stops
+        // below 31 - 2*5 = 21). The window (> 22) saves 30/28/26/24 — 4 of the
+        // 5 shots; anim 22 drains. The wire derives the boolean; here the two
         // edges of that derived window prove the gate.
         let inside = VolleyWindows {
             anim_gt_use_anim_minus_8: true,
@@ -1498,7 +1519,7 @@ mod tests {
                     false,
                     &mut rng
                 ),
-                "anim 29 > 22 saves"
+                "anim 30 > 22 saves"
             );
         }
         let mut rng = tr_core::UnifiedRandom::new(1);
@@ -1542,7 +1563,10 @@ mod tests {
         };
         // The 85 arm keys on the RESOLVED projectile and applies to any shooter;
         // the 779/5134 arm keys on the shooter and applies to any projectile.
-        // Both are inert outside their key, so a shot with neither never saves.
+        // 5134 also carries its own 1/3 arm (`Player.cs:54258`), so the open
+        // window is asserted at got == 30: the window sets flag = true on every
+        // shot, while losing the 5134 window branch leaves only ~10/30 saves
+        // from that independent arm.
         let cases: [(u16, u16, bool, &str); 5] = [
             (96, 85, true, "the flamethrower's resolved projectile"),
             (96, 0, false, "neither key"),
@@ -1571,8 +1595,8 @@ mod tests {
                 })
                 .count();
             assert_eq!(
-                got > 0,
-                want,
+                got,
+                if want { 30 } else { 0 },
                 "shooter {shooter} + proj {projectile}: {what}"
             );
         }
@@ -2026,80 +2050,50 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_the_pair_table_transcribes_all_60_ammoid_pairs() {
-        // The expected transcription is a hard-coded literal that DUPLICATES
-        // `SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES` — nothing is re-read from
-        // `ID/AmmoID.cs` at build time, so it is a second transcription rather
-        // than an independent oracle (a typo copied into both places passes).
-        // The anchor cells below are spot-checked against the quoted
-        // `AmmoID.cs` rows: the five launchers × the twelve rocket kinds, in the
-        // C# literal's row order (759, 758, 760, 1946, 3930).
-        let expected: [(u16, u16, u16); 60] = [
-            // 759 Rocket Launcher (`AmmoID.cs:13-30`).
-            (759, 771, 134),
-            (759, 772, 137),
-            (759, 773, 140),
-            (759, 774, 143),
-            (759, 4445, 776),
-            (759, 4446, 780),
-            (759, 4457, 793),
-            (759, 4458, 796),
-            (759, 4459, 799),
-            (759, 4447, 784),
-            (759, 4448, 787),
-            (759, 4449, 790),
-            // 758 Grenade Launcher (`AmmoID.cs:31-48`).
-            (758, 771, 133),
-            (758, 772, 136),
-            (758, 773, 139),
-            (758, 774, 142),
-            (758, 4445, 777),
-            (758, 4446, 781),
-            (758, 4457, 794),
-            (758, 4458, 797),
-            (758, 4459, 800),
-            (758, 4447, 785),
-            (758, 4448, 788),
-            (758, 4449, 791),
-            // 760 Proximity Mine Launcher (`AmmoID.cs:49-66`).
-            (760, 771, 135),
-            (760, 772, 138),
-            (760, 773, 141),
-            (760, 774, 144),
-            (760, 4445, 778),
-            (760, 4446, 782),
-            (760, 4457, 795),
-            (760, 4458, 798),
-            (760, 4459, 801),
-            (760, 4447, 786),
-            (760, 4448, 789),
-            (760, 4449, 792),
-            // 1946 Snowman Cannon (`AmmoID.cs:67-84`).
-            (1946, 771, 338),
-            (1946, 772, 339),
-            (1946, 773, 340),
-            (1946, 774, 341),
-            (1946, 4445, 803),
-            (1946, 4446, 804),
-            (1946, 4457, 808),
-            (1946, 4458, 809),
-            (1946, 4459, 810),
-            (1946, 4447, 805),
-            (1946, 4448, 806),
-            (1946, 4449, 807),
-            // 3930 Celebration Mk2 (`AmmoID.cs:85-102`).
-            (3930, 771, 715),
-            (3930, 772, 716),
-            (3930, 773, 717),
-            (3930, 774, 718),
-            (3930, 4445, 717),
-            (3930, 4446, 718),
-            (3930, 4457, 717),
-            (3930, 4458, 718),
-            (3930, 4459, 717),
-            (3930, 4447, 717),
-            (3930, 4448, 717),
-            (3930, 4449, 717),
-        ];
+        // The oracle is the checked-in C# source itself: parse
+        // `decompiled/Terraria/ID/AmmoID.cs`'s
+        // `SpecificLauncherAmmoProjectileMatches` dictionary (lines 11-103) at
+        // test time instead of duplicating the literal in Rust (a typo copied
+        // into both places used to pass). The five launchers × the twelve
+        // rocket kinds, in the C# literal's row order (759, 758, 760, 1946, 3930).
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../decompiled/Terraria/ID/AmmoID.cs");
+        let src = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "{} unreadable ({e}) — create the decompiled/ junction before \
+                 running the suite (the S1-L-12d precedent)",
+                path.display()
+            )
+        });
+        let start = src
+            .find("SpecificLauncherAmmoProjectileMatches")
+            .expect("AmmoID.cs has SpecificLauncherAmmoProjectileMatches");
+        let body = &src[start..];
+        let body = &body[..body.find("};").expect("the matches dictionary closes")];
+        let lines: Vec<&str> = body.lines().collect();
+        let mut expected: Vec<(u16, u16, u16)> = Vec::new();
+        let mut launcher: Option<u16> = None;
+        for (i, line) in lines.iter().enumerate() {
+            let t = line.trim().trim_end_matches(',').trim();
+            if t.starts_with('{') && t.ends_with('}') {
+                // `{ 771, 134 }` — one (ammo, projectile) cell.
+                let nums: Vec<u16> = t[1..t.len() - 1]
+                    .split(',')
+                    .filter_map(|s| s.trim().parse().ok())
+                    .collect();
+                if nums.len() == 2 {
+                    let launcher = launcher.expect("a cell before its launcher key");
+                    expected.push((launcher, nums[0], nums[1]));
+                }
+            } else if t.chars().all(|c| c.is_ascii_digit())
+                && !t.is_empty()
+                && lines
+                    .get(i + 1)
+                    .is_some_and(|next| next.contains("new Dictionary"))
+            {
+                launcher = Some(t.parse().expect("a launcher id"));
+            }
+        }
         assert_eq!(expected.len(), 60, "5 launchers × 12 rocket kinds");
         for &(launcher, ammo, proj) in &expected {
             assert_eq!(
@@ -2109,11 +2103,11 @@ mod tests {
             );
         }
         // The const carries exactly those 60 cells — no extra, none missing.
-        let mut table = super::SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES;
+        let mut table = super::SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES.to_vec();
         let mut want = expected;
         table.sort_unstable();
         want.sort_unstable();
-        assert_eq!(table, want, "the const is the 60 transcribed pairs");
+        assert_eq!(table, want, "the const is the 60 AmmoID.cs pairs");
     }
 
     #[test]

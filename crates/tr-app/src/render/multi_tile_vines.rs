@@ -38,9 +38,10 @@
 //!   first VISIBLE cell with a non-zero seed in the C#'s x-outer/y-inner
 //!   walk; the recording pass scans the same cells at the walk's seed base
 //!   and replays the value (`render/tiles.rs`);
-//! - the 698 item icon's `ItemSlot.DrawItemIcon` colour chain
-//!   (`GetItemLight`/`GetAlpha`/glowMask, `:9784`) is the d57 furniture
-//!   lane — the icon draws with the environment light tint only.
+//! - the 698 item icon's `ItemSlot.DrawItemIcon` chain (`GetItemLight`/
+//!   `GetAlpha`/`item.color`/glowMask/`TrapSigned`/`DrawUnsafeIndicator`,
+//!   `:9784`, `ItemSlot.cs:2880-2954`) is wired through the shared
+//!   `te_furniture`/`ui::slot` helpers (the d57 furniture lane).
 
 use tr_core::tiledata as td;
 use tr_core::wind::Wind;
@@ -220,19 +221,19 @@ pub(crate) fn vine_sway(
     let kind = world.tile(tlx, tly).map(|t| t.kind).unwrap_or(0);
     let anchor_fx = world.tile(tlx, tly).map(|t| t.frame_x).unwrap_or(0);
     let anchor_fy = world.tile(tlx, tly).map(|t| t.frame_y).unwrap_or(0);
-    // `windCycle = GetWindCycle(...)` (`:9240`); `num = windCycle` (`:9241`).
+    // `windCycle = GetWindCycle(...)` (`:9436`); `num = windCycle` (`:9437`).
     let base_cycle = wind.cycle(tlx, tly, sunflower_wind_counter);
     let mut wind_cycle = base_cycle;
     // `windCycle += GetHighestWindGridPushComplex(tlx, tly, sx, sy, 60,
-    // 1.26, 3, swapLoopDir: true)` (`:9242`).
+    // 1.26, 3, swapLoopDir: true)` (`:9440-9441`).
     wind_cycle +=
         wind.get_highest_wind_grid_push_complex(tlx, tly, sx, sy, 60, 1.26, 3, true);
-    // `vector = (tlx*16 + sx*16*0.5, tly*16)` (`:9243`).
+    // `vector = (tlx*16 + sx*16*0.5, tly*16)` (`:9442`).
     let mut vector = [tlx as f32 * 16.0 + sx as f32 * 8.0, tly as f32 * 16.0];
-    // `vector2 = (0, -2); vector += vector2` (`:9247-9248`).
+    // `vector2 = (0, -2); vector += vector2` (`:9446-9447`).
     let mut vector2 = [0.0f32, -2.0];
     vector[1] += vector2[1];
-    // The platform lift (`:9250-9254`): the 465/591/592 family checks BOTH
+    // The platform lift (`:9449-9453`): the 465/591/592 family checks BOTH
     // columns, the rest only when 1-wide.
     let wide_family = kind == 465 || kind == 591 || kind == 592;
     let lifted = if !wide_family {
@@ -245,11 +246,11 @@ pub(crate) fn vine_sway(
         vector[1] -= 8.0;
         vector2[1] -= 8.0;
     }
-    // The style state (`:9257-9262`): `num3` the optional height override,
+    // The style state (`:9456-9462`): `num3` the optional height override,
     // `num5` the Y sway scale, `flag2` the +16 anchor lift, `flag3` the 698
-    // wind-cancel, `num2` the rotation multiplier (negated at `:9451`).
-    // `num4` the X sway scale feeds `vector4.X` (`:9495`) which the C#
-    // DISCARDS (only `vector4.Y` is used, `:9502`) — a dead write, kept out.
+    // wind-cancel, `num2` the rotation multiplier (negated at `:9650`).
+    // `num4` the X sway scale feeds `vector4.X` (`:9694`) which the C#
+    // DISCARDS (only `vector4.Y` is used, `:9701`) — a dead write, kept out.
     let mut num3: Option<f32> = None;
     let mut num5 = -4.0f32;
     let mut flag2 = false;
@@ -285,7 +286,7 @@ pub(crate) fn vine_sway(
         }
         698 => {
             num5 = -1.0;
-            // `offSet.X -= 10f` (`:9443`) — shifts the anchor AND the cell
+            // `offSet.X -= 10f` (`:9642`) — shifts the anchor AND the cell
             // (the origin cancels), so the whole jar draws 10 px left.
             off_x = -10.0;
             flag3 = true;
@@ -293,17 +294,17 @@ pub(crate) fn vine_sway(
         _ => {}
     }
     if flag2 {
-        vector[1] += 16.0; // `:9447-9450`.
+        vector[1] += 16.0; // `:9646-9649`.
     }
-    num2 *= -1.0; // `:9451`.
+    num2 *= -1.0; // `:9650`.
     // `flag4 = InAPlaceWithWind(tlx, tly, sx, sy)`; `flag3 || !flag4 ->
-    // windCycle -= num` (`:9452-9456`) — leaves only the grid push.
+    // windCycle -= num` (`:9652-9655`) — leaves only the grid push.
     let flag4 = wind.in_a_place_with_wind(world, tlx, tly, sx, sy);
     if flag3 || !flag4 {
         wind_cycle -= base_cycle;
     }
-    // `num7 = (j - topLeftY + 1) / sizeY`, 0 -> 0.1 (`:9471-9475`), then the
-    // style override (`:9476-9479`) and the flag2 top-row zero (`:9480-9483`).
+    // `num7 = (j - topLeftY + 1) / sizeY`, 0 -> 0.1 (`:9670-9674`), then the
+    // style override (`:9675-9678`) and the flag2 top-row zero (`:9679-9682`).
     let row = ty - tly;
     let mut num7 = (row + 1) as f32 / sy as f32;
     if num7 == 0.0 {
@@ -315,21 +316,21 @@ pub(crate) fn vine_sway(
     if flag2 && row == 0 {
         num7 = 0.0;
     }
-    // `vector3 = (i*16, j*16 + tileTop) + vector2` (`:9493-9494`).
+    // `vector3 = (i*16, j*16 + tileTop) + vector2` (`:9692-9693`).
     let vector3 = [
         tx as f32 * 16.0 + vector2[0] + off_x,
         ty as f32 * 16.0 + tile_top as f32 + vector2[1],
     ];
-    // `vector4.Y = |windCycle| * num5 * num7` (`:9495`); `vector5 = vector +
-    // (0, vector4.Y)` (`:9502`). The unrotated top-left is `vector5 - origin
+    // `vector4.Y = |windCycle| * num5 * num7` (`:9694`); `vector5 = vector +
+    // (0, vector4.Y)` (`:9701`). The unrotated top-left is `vector5 - origin
     // = vector3 + (0, vector4.Y)`.
     let dy = wind_cycle.abs() * num5 * num7;
-    // J7-7: C# `origin = vector - vector3` (`:9496`); `vector3` already
-    // carries `offSet.X -= 10` (`:9443`/`:9493`), `vector` does not.
+    // J7-7: C# `origin = vector - vector3` (`:9695`); `vector3` already
+    // carries `offSet.X -= 10` (`:9642`/`:9692`), `vector` does not.
     let origin = [vector[0] - vector3[0], vector[1] - vector3[1]];
     VineSway {
         pos: [vector3[0], vector3[1] + dy],
-        rot: wind_cycle * num2 * num7, // `num8` (`:9504`).
+        rot: wind_cycle * num2 * num7, // `num8` (`:9703`).
         origin,
         glow_592,
         fairy_660: kind == 660 && row == sy - 1,
@@ -337,8 +338,8 @@ pub(crate) fn vine_sway(
     }
 }
 
-/// The 698 jar's rarity colour (`TileDrawing.cs:9544-9557` +
-/// `Item.GetPopupRarityColor`, `Item.cs:652-707`). `expert` maps rare to -12
+/// The 698 jar's rarity colour (`TileDrawing.cs:9746-9760` +
+/// `Item.GetPopupRarityColor`, `Item.cs:647-702`). `expert` maps rare to -12
 /// (the disco colour); -13 is the master colour. Returns the raw RGB bytes.
 fn jar_rarity_color(rare: i32, expert: bool, disco: [u8; 3], master_color: f32) -> [u8; 3] {
     let num12 = if expert { -12 } else { rare };
@@ -366,7 +367,7 @@ fn jar_rarity_color(rare: i32, expert: bool, disco: [u8; 3], master_color: f32) 
 /// stores the FULL image as `[u0, v0, u1, v1]`, so the `(sx, sy, w, h)` offset
 /// is added in pixels over the atlas denominator (the `assets::uv_rect`
 /// arithmetic). C# samples `Extra[260]` with the tile's own `rectangle`
-/// (`TileDrawing.cs:9503`), i.e. one frame of the sheet, not the whole image.
+/// (`TileDrawing.cs:9702`), i.e. one frame of the sheet, not the whole image.
 fn sheet_sub_uv(
     sheets: &std::collections::HashMap<String, [f32; 4]>,
     atlas_size: (u32, u32),
@@ -385,11 +386,11 @@ fn sheet_sub_uv(
 
 /// The full per-cell draw of a hanging-object cell — the sprite, the 592
 /// glowmask, the 660 fairy-jar pair, the 698 jar lids + item icon, and the
-/// shared-seed flame tail (`TileDrawing.cs:9505-9600`). `sw` is the cell's
+/// shared-seed flame tail (`TileDrawing.cs:9704-9804`). `sw` is the cell's
 /// [`vine_sway`]; `tf`/`dd` the resolved frame + draw data; `tint` the RAW
 /// `Lighting.GetColor` (no actuation ghost); `shared_seed` the object's
 /// latched flame seed (the top-left cell's `frame_seed_for`, the C#'s
-/// x-outer/y-inner first-cell latch `:9590-9594`). Returns the quad count.
+/// x-outer/y-inner first-cell latch `:9794-9798`). Returns the quad count.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_vine_cell(
     r: &mut tr_render::SpriteRenderer,
@@ -408,19 +409,29 @@ pub(crate) fn draw_vine_cell(
     anim_time: f32,
     params: &tr_core::lighting::LightParams,
     shared_seed: u64,
+    jar_ctx: &JarIconCtx,
 ) -> u32 {
     use crate::render::player_layers::flip_uv;
     let mut quads = 0u32;
     let kind = tile.kind;
-    let (dw, dh) = (dd.width as f32, dd.height as f32);
+    // `halfBrickHeight` (`GetTileDrawData` `TileDrawing.cs:6156-6159`): 8 when
+    // the cell is a half brick; every rect drawn below uses
+    // `tileHeight - halfBrickHeight` (`:9702`).
+    let src_h = dd.height.saturating_sub(if tile.half_brick() { 8 } else { 0 });
+    let (dw, dh) = (dd.width as f32, src_h as f32);
+    let full_dh = dd.height as f32;
     let uv = flip_uv(tf.uv, dd.flip);
     // `vector5 = vector + (0, vector4.Y)` — the pivot lands here.
     let vector5 = [sw.pos[0] + sw.origin[0], sw.pos[1] + sw.origin[1]];
-    let cell_rect_uv = uv;
-    // The 660 fairy-jar bottom row (`:9505-9519`): an `Extra_260` white copy
+    let cell_rect_uv = if tile.half_brick() {
+        crate::render::tiles::sub_uv_frac(uv, 0.0, 0.0, dw, dh, dw, full_dh)
+    } else {
+        uv
+    };
+    // The 660 fairy-jar bottom row (`:9704-9721`): an `Extra_260` white copy
     // BEFORE the tile draw, the tile draw itself, then the HSL glow (A=127).
     // C# draws `Extra[260]` with the tile's OWN `(tileFrameX + addFrX,
-    // tileFrameY + addFrY)` rectangle (`:9503`/`:9510`/`:9518`), so only that
+    // tileFrameY + addFrY)` rectangle (`:9702`/`:9709`/`:9720`), so only that
     // 16x16 frame of the sheet is sampled — not the whole image.
     let extra_uv = if sw.fairy_660 {
         let fx = (dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x) as i32;
@@ -432,7 +443,7 @@ pub(crate) fn draw_vine_cell(
             fx,
             fy,
             dd.width as u32,
-            dd.height as u32,
+            src_h as u32,
         )
         .map(|u| flip_uv(u, dd.flip))
     } else {
@@ -444,7 +455,7 @@ pub(crate) fn draw_vine_cell(
         );
         quads += 1;
     }
-    // The tile draw (`:9512`) — every cell, the 660 bottom row included.
+    // The tile draw (`:9711`) — every cell, the 660 bottom row included.
     r.push_sprite_origin_rot_paint(
         sw.pos, [dw, dh], cell_rect_uv, [tint[0], tint[1], tint[2], 1.0],
         sw.rot, sw.origin, tile.paint(),
@@ -453,9 +464,11 @@ pub(crate) fn draw_vine_cell(
     if sw.fairy_660 {
         if let Some(extra) = extra_uv {
             // `hue = ((i+j)%200 * 0.11 + timeForVisualEffects/360) % 1`
-            // (`:9516`); `hslToRgb(hue, 1, 0.8)`, A=127 (`:9517`).
-            let hue = (((tx + ty) % 200) as f64 * 0.11 + params.time_for_visuals / 360.0) % 1.0;
-            let hsl = tr_core::tile_light::hsl_to_rgb(hue as f32, 1.0, 0.8);
+            // (`:9715`); `hslToRgb(hue, 1, 0.8)`, A=127 (`:9716`).
+            let hue = (((tx + ty) % 200) as f32 * 0.11f32
+                + params.time_for_visuals as f32 / 360.0f32)
+                % 1.0f32;
+            let hsl = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.8);
             r.push_sprite_origin_rot(
                 sw.pos, [dw, dh], extra, [hsl[0], hsl[1], hsl[2], 127.0 / 255.0],
                 sw.rot, sw.origin,
@@ -463,25 +476,25 @@ pub(crate) fn draw_vine_cell(
             quads += 1;
         }
     }
-    // The 698 dead-cells jar (`:9520-9584`): the two lid rows + the item icon.
+    // The 698 dead-cells jar (`:9722-9788`): the two lid rows + the item icon.
     if sw.jar_698 {
         quads += draw_dead_cells_jar(
             r, lookups, atlas, world, tile, dd, tf, sw, tlx, tly, tx, ty, tint,
-            anim_time, vector5, params,
+            anim_time, vector5, params, jar_ctx,
         );
     }
-    // The 592 glowmask (`:9585-9588`): `Glow_294`, white-alpha-0, same rect.
+    // The 592 glowmask (`:9789-9792`): `Glow_294`, white-alpha-0, same rect.
     if sw.glow_592 {
         let fx = dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x;
         let fy = dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y;
-        if let Some(glow) = lookups.glow_uv("Glow_294", fx as i32, fy as i32, dw as u32, dh as u32) {
+        if let Some(glow) = lookups.glow_uv("Glow_294", fx as i32, fy as i32, dw as u32, src_h as u32) {
             r.push_sprite_origin_rot(
                 sw.pos, [dw, dh], glow, [1.0, 1.0, 1.0, 0.0], sw.rot, sw.origin,
             );
             quads += 1;
         }
     }
-    // The shared-seed flame tail (`:9589-9600`): `GetTileFlameData` per cell,
+    // The shared-seed flame tail (`:9793-9804`): `GetTileFlameData` per cell,
     // the object's first non-zero seed latched and reused. The flame rect is
     // the cell rect (`tileFrameX + addFrX, tileFrameY + addFrY`).
     let fd = tr_core::flame::tile_flame_data(
@@ -493,13 +506,13 @@ pub(crate) fn draw_vine_cell(
         let fx = (dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x) as i32;
         let fy = (dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y) as i32;
         // The flame texture: the three jar types use their own sheets
-        // (`GetTileFlameData :1849-1874`), the rest `Flames[fd.sheet]`.
+        // (`GetTileFlameData :1870-1894`), the rest `Flames[fd.sheet]`.
         let flame_uv = |sx: i32, sy: i32| -> Option<[f32; 4]> {
             match kind {
-                270 => lookups.glow_uv("FireflyJar", sx, sy, dw as u32, dh as u32),
-                271 => lookups.glow_uv("LightningBugJar", sx, sy, dw as u32, dh as u32),
-                581 => lookups.glow_uv("Glow_291", sx, sy, dw as u32, dh as u32),
-                _ => lookups.flame_uv(fd.sheet, sx, sy, dw as u32, dh as u32),
+                270 => lookups.glow_uv("FireflyJar", sx, sy, dw as u32, src_h as u32),
+                271 => lookups.glow_uv("LightningBugJar", sx, sy, dw as u32, src_h as u32),
+                581 => lookups.glow_uv("Glow_291", sx, sy, dw as u32, src_h as u32),
+                _ => lookups.flame_uv(fd.sheet, sx, sy, dw as u32, src_h as u32),
             }
         };
         for _ in 0..fd.count {
@@ -549,14 +562,40 @@ fn jar_icon_scale(iw: f32, ih: f32, size_limit: f32, kind: u16, item_scale: f32)
     item_scale * limit
 }
 
-/// The 698 jar's lid rows + item icon (`TileDrawing.cs:9520-9584`). The TE
-/// lookup is at the ANCHOR (`:9520`); the jar texture draws three stacked
+/// The `DrawItemIcon` inputs the 698 jar icon reads beyond `LightParams`:
+/// `Main.essScale` (the `GetItemLight` pulse arms), `Main.LocalPlayer.miscCounter`
+/// (the 5669/3858/5670 glow clocks) and the local player's live colours (the
+/// dynamic `item.color` rows 269/270/271/5104-5106/5136/5305). Built by
+/// `draw_tiles` from its own `ess_scale`/`player` inputs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct JarIconCtx {
+    pub ess_scale: f32,
+    pub misc_counter: u32,
+    pub player_colors: crate::ui::PlayerColors,
+}
+
+/// The 698 jar's `(rare, expert)` lid rarity. The TE stores a PREFIXED item
+/// (`TEDeadCellsDisplayJar.TryPlacing`/`ReadExtraData` call `Item.Prefix`,
+/// `TEDeadCellsDisplayJar.cs:82-83`/`:50-51`), whose `Item.Prefix` shifts
+/// `rare` by the value multiplier (`Item.cs:582-597`, `prefix::prefixed_stats`);
+/// `expert` stays the per-type `Item.expert`. Pure so the shift is witnessable.
+fn jar_item_rare(it: tr_core::tile_entities::TeItem) -> (i32, bool) {
+    crate::registry::get(it.kind).map_or((0, false), |d| {
+        let rare = crate::prefix::prefixed_stats(it.kind, it.prefix as u16)
+            .map_or(d.rare, |s| s.rare);
+        (rare, d.expert)
+    })
+}
+
+/// The 698 jar's lid rows + item icon (`TileDrawing.cs:9722-9788`). The TE
+/// lookup is at the ANCHOR (`:9722`); the jar texture draws three stacked
 /// rects (base, +46, +92), the bottom two carrying rarity-derived colours —
 /// all through `tileDrawTexture` (`:9696`, the painted tile sheet). The item
 /// icon's centre is the rotated `(-2, 24+num11)` offset and its source rect
-/// is the animated `DrawItemIcon` frame. The
-/// `ItemSlot.DrawItemIcon` colour chain (`GetItemLight`/`GetAlpha`/glowMask)
-/// is the d57 furniture lane — the icon draws with the environment tint.
+/// is the animated `DrawItemIcon` frame (`ItemSlot.cs:2861-2871`). The full
+/// `ItemSlot.DrawItemIcon` chain (`GetItemLight`/`GetAlpha`/`item.color`/
+/// glowMask/`TrapSigned`/`DrawUnsafeIndicator`, `ItemSlot.cs:2880-2954`) is
+/// ported through the shared `te_furniture`/`ui::slot` helpers.
 #[allow(clippy::too_many_arguments)]
 fn draw_dead_cells_jar(
     r: &mut tr_render::SpriteRenderer,
@@ -575,50 +614,58 @@ fn draw_dead_cells_jar(
     anim_time: f32,
     vector5: [f32; 2],
     params: &tr_core::lighting::LightParams,
+    jar_ctx: &JarIconCtx,
 ) -> u32 {
     use crate::render::player_layers::flip_uv;
     let mut quads = 0u32;
-    let (dw, dh) = (dd.width as f32, dd.height as f32);
+    // `halfBrickHeight` (`TileDrawing.cs:6156-6159`, `:9702`): the base and
+    // lid rects are `tileHeight - halfBrickHeight` high; `rectangle2` and
+    // `value4` inherit it (`:9741-9744`).
+    let src_h = dd.height.saturating_sub(if tile.half_brick() { 8 } else { 0 });
+    let (dw, dh) = (dd.width as f32, src_h as f32);
     // `if (type2 == 698 && TileEntity.TryGetAt<TEDeadCellsDisplayJar>(...))`
-    // (`:9520`): the WHOLE lid/icon block is gated on the TE, not just the
+    // (`:9722`): the WHOLE lid/icon block is gated on the TE, not just the
     // item — a jar tile whose TE is missing (broken/legacy save) draws no lids.
     let anchor = match world.tile_entities.get_at(tlx as i16, tly as i16) {
         Some(e) if e.kind == tr_core::tile_entities::TeKind::DeadCellsDisplayJar => e,
         _ => return 0,
     };
-    // The TE item at the ANCHOR (`:9522`). The TeItem payload carries no
-    // rare/expert — the registry's `rare` feeds the colour (the d57 runtime
-    // deferral keeps expert false); an empty jar keeps the default
+    // The TE item at the ANCHOR (`:9724`). `TEDeadCellsDisplayJar.TryPlacing`/
+    // `ReadExtraData` run `item.Prefix` (`TEDeadCellsDisplayJar.cs:82-83`/
+    // `:50-51`), so `item.rare` is the PREFIX-shifted rarity (`jar_item_rare`)
+    // — not the base registry row; an empty jar keeps the default
     // `(150,150,255)` lid (`num12 = 1`).
     let item = match &anchor.data {
         tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
         _ => None,
     };
-    // `num9 = tileFrameX / 38` (`:9523`) — the dd-remapped frameX column.
+    // `num9 = tileFrameX / 38` (`:9725`) — the dd-remapped frameX column.
     let remapped_fx = dd.frame_x_override.unwrap_or(tile.frame_x);
     let num9 = remapped_fx as i32 / 38;
     let (num10, num11) = match num9 {
         1 => (18.0f32, 0i32),
         2 => (20.0, 0),
         _ => (22.0, -1),
-    }; // `:9524-9538`.
+    }; // `:9726-9740`.
     let (rare, expert) = match item {
-        // J7-9: `Item.expert -> rare -12` (`TileDrawing.cs:9548-9555`).
-        // `TeItem` has no master flag; the -13 arm keeps `Main.masterColor`'s
-        // default 1.0.
-        Some(it) => (crate::registry::rare(it.kind), crate::registry::expert(it.kind)),
+        // J7-9: `num12 = item.rare; if (item.expert) num12 = -12;`
+        // (`TileDrawing.cs:9749-9753`). `rare` is the prefix-shifted value
+        // (`jar_item_rare`); `TeItem` has no master flag, so the -13 arm only
+        // reaches a -13 registry row and reads the live `Main.masterColor`
+        // (`params.master_color`, `:9757`).
+        Some(it) => jar_item_rare(it),
         None => (1, false),
     };
     // `int num12 = 1; ... num12 = item.rare; if (item.expert) num12 = -12;`
-    // (`:9543-9551`) — the SAME folded value gates the HSL recolour AND picks
+    // (`:9745-9753`) — the SAME folded value gates the HSL recolour AND picks
     // the colour, so compute it once (F6).
     let num12 = if expert { -12 } else { rare };
-    let color3 = jar_rarity_color(rare, expert, params.disco, 1.0);
+    let color3 = jar_rarity_color(rare, expert, params.disco, params.master_color);
     let hsl = crate::ui::color::rgb_to_hsl([color3[0], color3[1], color3[2], 255]);
     let mut color4 = color3;
     let mut color4_a = 1.0f32;
-    // `color3 *= 0.25f` (`:9562`) — the XNA byte scale hits R,G,B AND A
-    // (`255 * 0.25 = 63.75 -> 63`), so the +92 row is 25 % opaque (`:9567`).
+    // `color3 *= 0.25f` (`:9764`) — the XNA byte scale hits R,G,B AND A
+    // (`255 * 0.25 = 63.75 -> 63`), so the +92 row is 25 % opaque (`:9769`).
     let c3 = [
         (color3[0] as f32 * 0.25) as u8,
         (color3[1] as f32 * 0.25) as u8,
@@ -626,8 +673,8 @@ fn draw_dead_cells_jar(
     ];
     let c3_a = (255.0f32 * 0.25) as u8;
     // `if (num12 != -1) color4 = hslToRgb(h, clamp(s+0.5), clamp(l), 127)`
-    // (`:9563-9566`). Otherwise `color4` keeps the UNSCALED `color3`
-    // (`:9561`, assigned before the `*= 0.25f`), i.e. A = 255.
+    // (`:9765-9768`). Otherwise `color4` keeps the UNSCALED `color3`
+    // (`:9763`, assigned before the `*= 0.25f`), i.e. A = 255.
     if num12 != -1 {
         let s = (hsl.1 as f32 + 0.5).clamp(0.0, 1.0);
         let l = (hsl.2 as f32).clamp(0.0, 1.0);
@@ -639,7 +686,7 @@ fn draw_dead_cells_jar(
         ];
         color4_a = 127.0 / 255.0;
     }
-    // The +92 row (`value3`, `:9542`, `:9567`): tinted `color3 * 0.25`. The
+    // The +92 row (`value4`, `:9743-9744`, `:9769`): tinted `color3 * 0.25`. The
     // lid rects sit BELOW the 44 px base frame on the jar sheet, so they
     // resolve via `rect_uv` at `frameY + 92` / `+ 46` (the sunflower-glow
     // precedent, `tiles.rs:957-965`), not a sub-rect of the base frame.
@@ -648,7 +695,7 @@ fn draw_dead_cells_jar(
     let lid_uv = |dy: i16| -> Option<[f32; 4]> {
         atlas.and_then(|a| {
             lookups
-                .rect_uv(a, 698, base_fx, base_fy + dy, dd.width as u32, dd.height as u32)
+                .rect_uv(a, 698, base_fx, base_fy + dy, dd.width as u32, src_h as u32)
                 .map(|f| flip_uv(f.uv, dd.flip))
         })
     };
@@ -669,7 +716,7 @@ fn draw_dead_cells_jar(
         );
         quads += 1;
     }
-    // The item icon (`:9568-9581`).
+    // The item icon (`:9770-9785`).
     if let Some(it) = item {
         let mut spin_y = 24.0 + num11 as f32;
         match num9 {
@@ -681,10 +728,21 @@ fn draw_dead_cells_jar(
         let spin = [-2.0, spin_y];
         let rotated = [spin[0] * c - spin[1] * s, spin[0] * s + spin[1] * c];
         let center = [vector5[0] + rotated[0] + 2.0, vector5[1] + rotated[1]];
+        // `tileLight = Color.Lerp(tileLight, Color.White, 0.5f)` (`:9783`)
+        // over the byte `Lighting.GetColor`: `tint` is the 0..1 shade, so the
+        // lerp runs per byte (XNA's `Color.Lerp` truncation), A stays 255.
+        let tile_light = [
+            (tint[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+            255u8,
+        ];
+        let lerp_byte = |x: u8| (x as f32 + (255.0 - x as f32) * 0.5) as u8;
         let env = [
-            tint[0] + (1.0 - tint[0]) * 0.5,
-            tint[1] + (1.0 - tint[1]) * 0.5,
-            tint[2] + (1.0 - tint[2]) * 0.5,
+            lerp_byte(tile_light[0]),
+            lerp_byte(tile_light[1]),
+            lerp_byte(tile_light[2]),
+            255u8,
         ];
         // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2861-2871`): a registered
         // `Main.itemAnimations[type]` replaces the whole `value.Frame()`
@@ -698,27 +756,148 @@ fn draw_dead_cells_jar(
         // (the `te_furniture.rs` convention).
         let ticks = (anim_time * 60.0) as u32;
         if let Some((iuv, iw, ih)) = crate::ui::slot::item_icon_rect(&*lookups, it.kind, ticks) {
-            // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2972-2987`): the
-            // frame's longest side clamped to `sizeLimit` before the item
-            // scale, then the 5669 pet item's fixed half-scale override (F8).
-            // `scale` is the prefixed `item.scale` (`jar_item_scale`,
-            // `Item.cs:577`).
-            let draw_scale = jar_icon_scale(iw, ih, num10, it.kind, jar_item_scale(it));
+            // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2972-2987`):
+            // `itemLight = environment` then `GetItemLight` (`:3785-3826`)
+            // rewrites the tint for the disco/pulse items and returns `scale2`
+            // (the `ItemIconPulse` `Main.essScale` and the 58/184/4143
+            // `essScale*0.25+0.75` pulse); `finalDrawScale = scale * num * scale2`
+            // (`:2986`), `scale` the prefixed `item.scale` (`jar_item_scale`,
+            // `Item.cs:577`), `num` the `sizeLimit` clamp (5669 half-scale, F8).
+            let (item_light, scale2) = crate::render::te_furniture::get_item_light(
+                env, it.kind, jar_ctx.ess_scale, params.disco,
+            );
+            let draw_scale =
+                jar_icon_scale(iw, ih, num10, it.kind, jar_item_scale(it)) * scale2;
             let (w, h) = (iw * draw_scale, ih * draw_scale);
+            let to_f = |c: [u8; 4]| {
+                [
+                    c[0] as f32 / 255.0,
+                    c[1] as f32 / 255.0,
+                    c[2] as f32 / 255.0,
+                    c[3] as f32 / 255.0,
+                ]
+            };
+            // `Color color = item.GetAlpha(itemLight)` (`ItemSlot.cs:2887`;
+            // `Item.cs:41361-41533`): the per-type self-lit/ghost tint over the
+            // `GetItemLight` output.
+            let g_fade = crate::item::main_g_fade(anim_time);
+            let item_alpha = crate::registry::get(it.kind).map_or(0, |d| d.alpha);
+            let color = crate::render::te_furniture::item_get_alpha(
+                it.kind, item_alpha, g_fade, params.disco, item_light,
+            );
             // `TileDrawing.cs:9784` → `ItemSlot.DrawItemIcon` →
             // `spriteBatch.Draw(value, screenPositionForItemCenter, frame,
             // color * itemFade, 0f, origin, finalDrawScale * num, effects, 0f)`
             // (`ItemSlot.cs:2888`): the world `SpriteBatch` under
             // `Main.Transform` (`TileDrawing.cs:424-436`), so the icon belongs
-            // in the world range (not the screen-space UI range).
-            r.push_sprite(
-                [center[0] - w * 0.5, center[1] - h * 0.5], [w, h], iuv,
-                [env[0], env[1], env[2], 1.0],
-            );
+            // in the world range (not the screen-space UI range). Context 40
+            // has no flip and `itemFade = 1`.
+            let tl = [center[0] - w * 0.5, center[1] - h * 0.5];
+            r.push_sprite(tl, [w, h], iuv, to_f(color));
             quads += 1;
+            // `ItemSlot.cs:2889-2897`: `if (item.color != Color.Transparent)`
+            // draws the icon a second time over the UNMODIFIED environment
+            // colour (`item.GetColor(environmentColor)`); context 40 skips the
+            // context-13 `A = 255` override.
+            let item_color =
+                crate::render::te_furniture::te_item_color(it.kind, jar_ctx.player_colors);
+            if item_color != [0, 0, 0, 0] {
+                let second = crate::render::te_furniture::item_get_color(item_color, env);
+                r.push_sprite(tl, [w, h], iuv, to_f(second));
+                quads += 1;
+            }
+            // `ItemSlot.cs:2898-2954` — the `DrawItemIcon` tails after the
+            // base + `item.color` passes: the glowMask overlay, the `TrapSigned`
+            // `Wire` badge and the `DrawUnsafeIndicator` `Extra[258]` badge.
+            let pulse = crate::ui::UiPulse {
+                misc_counter: jar_ctx.misc_counter,
+                disco: params.disco,
+                global_time: params.global_time,
+                ess_scale: jar_ctx.ess_scale,
+                g_fade,
+                item_anim_ticks: ticks,
+                player_colors: jar_ctx.player_colors,
+                ..Default::default()
+            };
+            // `:2898-2940`: `item.glowMask != -1` minus 3779/46/5462.
+            if crate::ui::slot::item_glow_active(it.kind) {
+                if let Some(def) = crate::registry::get(it.kind) {
+                    let shoot = def.projectile.unwrap_or(0);
+                    let gtint = crate::ui::slot::item_glow_tint(it.kind, shoot, pulse);
+                    if it.kind == 3858 {
+                        // `:2921-2925`: `GlowMask[233].Frame(1, 3, 0,
+                        // miscCounter % 15 / 5)`, `Height -= 2`.
+                        if let Some(rect) = lookups.glow_sheets.get("Glow_233") {
+                            let row_h = rect.height / 3;
+                            let row = (pulse.misc_counter % 15 / 5) as i32;
+                            let gh = row_h.saturating_sub(2);
+                            if let Some(uv) = lookups.glow_uv(
+                                "Glow_233", 0, row * row_h as i32, rect.width, gh,
+                            ) {
+                                let gw = rect.width as f32 * draw_scale;
+                                let gfh = gh as f32 * draw_scale;
+                                r.push_sprite(
+                                    [center[0] - gw * 0.5, center[1] - gfh * 0.5],
+                                    [gw, gfh], uv, to_f(gtint),
+                                );
+                                quads += 1;
+                            }
+                        }
+                    } else {
+                        let name = format!("Glow_{}", def.glow_mask);
+                        let frame = crate::ui::slot::item_anim_frame(it.kind, ticks).unwrap_or(0);
+                        let sy = (frame as f32 * (ih + 2.0)) as i32;
+                        if let Some(uv) = lookups.glow_uv(&name, 0, sy, iw as u32, ih as u32) {
+                            r.push_sprite(tl, [w, h], uv, to_f(gtint));
+                            quads += 1;
+                            // `:2934-2939`: the 5670/5671 pair draws a second
+                            // time at `GetPhaseColor(shoot, drawColor: true)`.
+                            if matches!(it.kind, 5670 | 5671) {
+                                let second = crate::ui::slot::phase_color(
+                                    shoot, pulse.misc_counter, true,
+                                );
+                                r.push_sprite(tl, [w, h], uv, to_f(second));
+                                quads += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            // `ItemSlot.cs:2941-2946`: TrapSigned `Wire` `(4, 58, 8, 8)`,
+            // origin `(4, 4)`, at `center + frame.Size()*0.45*(1,-1)*scale`.
+            if crate::id_tables::item_trap_signed(it.kind) {
+                if let Some(wire) = lookups.wire.as_ref() {
+                    let uv = crate::assets::uv_rect(wire, lookups.atlas_size, 4, 58, 8, 8);
+                    let bx = center[0] + iw * 0.45 * draw_scale;
+                    let by = center[1] - ih * 0.45 * draw_scale;
+                    let s = 8.0 * draw_scale;
+                    r.push_sprite(
+                        [bx - 4.0 * draw_scale, by - 4.0 * draw_scale],
+                        [s, s], uv, to_f(env),
+                    );
+                    quads += 1;
+                }
+            }
+            // `ItemSlot.cs:2947-2954`: DrawUnsafeIndicator `Extra[258]` whole
+            // frame, origin `frame2.Size()/2`.
+            if crate::id_tables::item_draw_unsafe_indicator(it.kind) {
+                if let Some(rect) = lookups.extra_258.as_ref() {
+                    if let Some(uv) = lookups.hud_uv(Some(rect)) {
+                        let bx = center[0] + (iw * 0.45 - 4.0) * draw_scale;
+                        let by = center[1] - (ih * 0.45 - 4.0) * draw_scale;
+                        let ew = rect.width as f32 * draw_scale;
+                        let eh = rect.height as f32 * draw_scale;
+                        r.push_sprite(
+                            [bx - ew * 0.5, by - eh * 0.5],
+                            [ew, eh], uv, to_f(env),
+                        );
+                        quads += 1;
+                    }
+                }
+            }
         }
     }
-    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`. Its alpha
+    // The +46 row (`rectangle2`, `:9741`, `:9787`): tinted `color4`. Its alpha
     // is 127 when the HSL recolour ran and 255 (the unscaled `color3`) when
     // `num12 == -1`.
     if let Some(mid_uv) = lid_uv(46) {
@@ -774,8 +953,8 @@ mod tests {
         w
     }
 
-    // W4-g84 witness V1 — the size table (`TileDrawing.cs:8845-8884`) and the
-    // registration roster (`:549-599`): every MultiTileVine kind is covered,
+    // W4-g84 witness V1 — the size table (`TileDrawing.cs:9032-9070`) and the
+    // registration roster (`:554-604`): every MultiTileVine kind is covered,
     // the 549 seaweed (ReverseVine) and the VineThreads are NOT.
     #[test]
     fn w4_g84_vine_size_table_and_roster() {
@@ -867,7 +1046,7 @@ mod tests {
     }
 
     // W4-g84 witness V3 — the planter / bottle style tables verbatim
-    // (`TileDrawing.cs:9269-9349` / `:9354-9417`), including the 42-style
+    // (`TileDrawing.cs:9464-9549` / `:9550-9616`), including the 42-style
     // `num3 = 0; num3 = null` dead-write (the second write wins → None).
     #[test]
     fn w4_g84_vine_style_tables() {
@@ -889,7 +1068,7 @@ mod tests {
         assert_eq!(bottle_style(54 * 36), (Some(0.0), 0.0, false, 1.0));
     }
 
-    // W4-g84 witness V4 — the platform lift (`:9250-9254`): a 1-wide bottle
+    // W4-g84 witness V4 — the platform lift (`:9449-9453`): a 1-wide bottle
     // under a non-hammered platform lifts 8 px (the anchor AND vector2); a
     // hammered (sloped) platform does not. The 2-wide 591/592 family needs
     // BOTH columns under platforms.
@@ -904,7 +1083,7 @@ mod tests {
         let lifted = vine_sway(&wind, &w, 10, 20, 10, 20, 1, 2, 0, 0.0);
         let no_platform = vine_sway(&wind, &vine_world(270, 10, 20, 1, 2), 10, 20, 10, 20, 1, 2, 0, 0.0);
         // The lift shifts the DRAW position up 8 (`vector.Y -= 8` at
-        // `:9250-9254`); `vector2.Y` shifts by the same amount, so the
+        // `:9449-9453`); `vector2.Y` shifts by the same amount, so the
         // rotation pivot (`vector - vector3`) is unchanged.
         assert_eq!(lifted.pos[1] - no_platform.pos[1], -8.0);
         assert_eq!(lifted.origin[1], no_platform.origin[1]);
@@ -916,7 +1095,7 @@ mod tests {
     }
 
     // W4-g84 witness V5 — the 698 wind-cancel + 10 px left shift
-    // (`:9440-9445`, `:9453-9456`): flag3 forces `windCycle -= num`, leaving
+    // (`:9639-9644`, `:9652-9655`): flag3 forces `windCycle -= num`, leaving
     // only the grid push (zero with no wind-grid activity), and the whole
     // jar draws 10 px left. The 592 glow flag is set.
     #[test]
@@ -1092,5 +1271,65 @@ mod tests {
             2,
             "both lid rows pass the cell's PaintID"
         );
+    }
+
+    // c20129: the 698 jar lid rarity is the PREFIX-shifted `item.rare`
+    // (`Item.Prefix`, `Item.cs:582-597`; `TEDeadCellsDisplayJar.cs:50-51`/
+    // `:82-83`), not the base registry row (`TileDrawing.cs:9749`). Item 1
+    // (rare 0) + prefix 4 "Massive" shifts rare to 2; the expert item 3097's
+    // `expert` flag survives the prefix shift.
+    #[test]
+    fn c20129_jar_lid_rare_carries_the_prefix_shift() {
+        use tr_core::tile_entities::TeItem;
+        let base = crate::registry::get(1).expect("item 1 row");
+        assert_eq!(base.rare, 0);
+        assert_eq!(
+            crate::prefix::prefixed_stats(1, 4).expect("item 1 row").rare,
+            2
+        );
+        assert_eq!(jar_item_rare(TeItem { kind: 1, prefix: 0, stack: 1 }), (0, false));
+        assert_eq!(jar_item_rare(TeItem { kind: 1, prefix: 4, stack: 1 }), (2, false));
+        assert_eq!(jar_item_rare(TeItem { kind: 3097, prefix: 8, stack: 1 }), (-1, true));
+        // Unregistered kind keeps the empty-jar fallback (0, false).
+        assert_eq!(jar_item_rare(TeItem { kind: 0, prefix: 0, stack: 1 }), (0, false));
+    }
+
+    // c20130: the -13 master rarity reads the live `Main.masterColor`
+    // (`TileDrawing.cs:9757`), threaded through `LightParams::master_color`.
+    #[test]
+    fn c20130_jar_master_colour_uses_the_live_master_color() {
+        assert_eq!(jar_rarity_color(-13, false, [0, 0, 0], 0.5), [255, 100, 0]);
+        assert_eq!(jar_rarity_color(-13, false, [0, 0, 0], 1.0), [255, 200, 0]);
+        let body = src_body("fn draw_dead_cells_jar(");
+        assert!(
+            body.contains("jar_rarity_color(rare, expert, params.disco, params.master_color)"),
+            "the -13 lid colour must read params.master_color, not a literal 1.0"
+        );
+        assert_eq!(tr_core::lighting::LightParams::default().master_color, 1.0);
+    }
+
+    // c20132/c20133: the 698 jar icon runs the full `ItemSlot.DrawItemIcon`
+    // chain (`ItemSlot.cs:2880-2954`): `GetItemLight` scale2 in
+    // `finalDrawScale`, `GetAlpha`, the `item.color` second pass, the glowMask
+    // overlay and the `TrapSigned`/`DrawUnsafeIndicator` badges.
+    #[test]
+    fn c20132_c20133_jar_icon_runs_the_full_draw_item_icon_chain() {
+        let body = src_body("fn draw_dead_cells_jar(");
+        for needle in [
+            "get_item_light(",
+            "* scale2",
+            "item_get_alpha(",
+            "te_item_color(",
+            "item_get_color(",
+            "item_glow_active(",
+            "item_glow_tint(",
+            "item_trap_signed(",
+            "item_draw_unsafe_indicator(",
+        ] {
+            assert!(body.contains(needle), "jar icon chain must contain `{needle}`");
+        }
+        // No UI-range push and only the world `push_sprite` base/tail passes.
+        assert!(!body.contains("push_ui_sprite"));
+        assert!(body.matches("r.push_sprite(").count() >= 4);
     }
 }

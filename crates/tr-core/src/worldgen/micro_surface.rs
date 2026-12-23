@@ -788,6 +788,7 @@ fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
         npc.given_name_key = "";
         npc.variation = -1;
         npc.name_roll = 0;
+        npc.name_variation = -1;
     }
 }
 
@@ -1762,6 +1763,7 @@ mod tests {
             given_name_key: "",
             variation: -1,
             name_roll: 7,
+            name_variation: -1,
         });
         let mut rng = super::super::Rng(1);
         let before = rng.0.clone();

@@ -2,7 +2,7 @@
 //! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:67548-78324`) after
 //! the 7f slice — **435/436/631/632/635** — the two d49-deferred armed
 //! zombies (Twiggy/Cenx), the Rock Golem, the Maggot Zombie and the
-//! Spore Skeleton (`ID/NPCID.cs:11545-11547` + `:11939-11947`).
+//! Spore Skeleton (`ID/NPCID.cs:11939/11941` + `:12333/12335/12341`).
 //!
 //! The brief's original window (537/538/539/540 + 541) is CLOSED: the
 //! f27 pushed tip `1a24a133` NOW carries the slice-10 claim band
@@ -62,16 +62,17 @@
 //! the humanoid-group case list (`:69498`/`:69500`) → the shared
 //! fighter walk with the 632-ONLY `num108 = 12` stride override
 //! (`:70439-70442` — the 7f tax-collector twin; 635 keeps the group
-//! >6), num57 = 0 (both aiStyle 3, `:17138`/`:17179`, no townNPC),
+//! >6), num57 = 0 (both aiStyle 3, `:17182`/`:17223`, no townNPC),
 //! idle row 0, air row 1 (neither in the `:70562` pin list).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the d43 roster wave
-//! owns them), so — the `npc_findframe_extra7f.rs` precedent — the
-//! frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra7g`]: when a kind joins `NpcKind`, its
-//! `find_frame` arm copies the state fields out, runs one tick and
-//! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
+//! Shape: the kinds ARE in `NpcKind` and wired in `npc.rs` — the frame
+//! machines are pure functions over a small [`FrameState`]/[`FrameInput`]
+//! pair: 632/635 ride `find_frame_unwired_waves` →
+//! `find_frame_wave_extra7g`, 631 rides `find_frame_world_inner` →
+//! `find_frame_wave_extra7g_ctx` (the caller resolves the three golem
+//! booleans), and 435/436 run the inline case 430-436 arm in
+//! `find_frame_inner` (the same `walker_frame` machine). The id seam
+//! [`find_frame_kind_extra7g`] is kept for the seam tests.
 //!
 //! RNG: NONE — the mechanical grep over the cited ranges
 //! (`:71802-71866` + `:76209-76266` + `:69526-69540` +
@@ -87,48 +88,48 @@
 //! `Main.rand` draws at `:69823`/`:69831`/`:69833`/`:69840`/`:69884`/
 //! `:69891`/`:70327`/`:70351`) are the documented skip (the 7f
 //! tax-collector precedent): AI_003 writes `ai[0]` ONLY 0/1 for these
-//! kinds (the stand-turn `:57385-57396`; the 1000+ confused writes
+//! kinds (the stand-turn `:58063-58068`; the 1000+ confused writes
 //! are 379/380/111-gated), so no zone condition can hold.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` cancels out of every comparison. The per-kind row
-//! counts are `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry
-//! initializer): 435/436 = 7 (`:67127` entries 5/6), 631 = 21
-//! (`:67147` entry 1), 632 = 16 (entry 2), 635 = 16 (entry 5) —
+//! counts are `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry
+//! initializer): 435/436 = 7 (`:2092` entries 5/6), 631 = 21
+//! (`:2112` entry 1), 632 = 16 (entry 2), 635 = 16 (entry 5) —
 //! counted entry-by-entry in [`FindFrameExtra7gKind::frame_count`]
 //! and cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7f.rs` precedent.
-#![allow(dead_code)]
+// `find_frame_kind_extra7g` and `vanilla_type` are test-only seams (the
+// live wiring in `npc.rs` dispatches by `NpcKind`); everything else is live.
 
 /// The extra-wave-7g kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7gKind {
-    /// `NPCID.ArmedZombieTwiggy` = 435 (`NPCID.cs:11545`) — the
+    /// `NPCID.ArmedZombieTwiggy` = 435 (`NPCID.cs:11939`) — the
     /// 430..436/591 armed-zombie group (`NPC.cs:71799`); the
     /// d49-deferred id (430-434 ride the high2 module, 591 landed
     /// on d42).
     ArmedZombieTwiggy,
-    /// `NPCID.ArmedZombieCenx` = 436 (`NPCID.cs:11547`) — the same
+    /// `NPCID.ArmedZombieCenx` = 436 (`NPCID.cs:11941`) — the same
     /// group (`NPC.cs:71800`), the second d49-deferred id.
     ArmedZombieCenx,
-    /// `NPCID.RockGolem` = 631 (`NPCID.cs:11939`) — its own case
+    /// `NPCID.RockGolem` = 631 (`NPCID.cs:12333`) — its own case
     /// (`NPC.cs:76209-76266`), the ai[2] windup pose zone + the
     /// literal-8 walk cap.
     RockGolem,
-    /// `NPCID.MaggotZombie` = 632 (`NPCID.cs:11941`) — the
+    /// `NPCID.MaggotZombie` = 632 (`NPCID.cs:12335`) — the
     /// humanoid-group case list (`NPC.cs:69498`), the `num108 = 12`
     /// stride override (`:70439-70442`).
     MaggotZombie,
-    /// `NPCID.SporeSkeleton` = 635 (`NPCID.cs:11947`) — the same
+    /// `NPCID.SporeSkeleton` = 635 (`NPCID.cs:12341`) — the same
     /// humanoid group (`NPC.cs:69500`), the DEFAULT >6 stride.
     SporeSkeleton,
 }
 
 impl FindFrameExtra7gKind {
     /// The vanilla `NPC.type` id.
+    #[allow(dead_code)]
     pub fn vanilla_type(self) -> i16 {
         match self {
             Self::ArmedZombieTwiggy => 435,
@@ -139,9 +140,9 @@ impl FindFrameExtra7gKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 435/436 = 7 (`:67127` entries 5/6),
-    /// 631 = 21 (`:67147` entry 1), 632 = 16 (entry 2), 635 = 16
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 435/436 = 7 (`:2092` entries 5/6),
+    /// 631 = 21 (`:2112` entry 1), 632 = 16 (entry 2), 635 = 16
     /// (entry 5).
     pub fn frame_count(self) -> u32 {
         match self {
@@ -157,6 +158,7 @@ impl FindFrameExtra7gKind {
 /// The vanilla-id wiring seam: `Some(kind)` for exactly this wave's
 /// ids (the `find_frame_kind_extra7f` precedent). The wiring round
 /// hooks it at the `npc.rs::find_frame` head by `cs_id`.
+#[allow(dead_code)]
 pub fn find_frame_kind_extra7g(vanilla_type: i16) -> Option<FindFrameExtra7gKind> {
     Some(match vanilla_type {
         435 => FindFrameExtra7gKind::ArmedZombieTwiggy,
@@ -177,10 +179,11 @@ pub fn find_frame_kind_extra7g(vanilla_type: i16) -> Option<FindFrameExtra7gKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer/half accumulators here are exact in both).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`);
+    /// each arm computes its C# float addend (`f32`) and widens it to
+    /// `f64` before the add, matching C#'s double accumulation, and
+    /// compares in `f64`.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm writes it this wave.
@@ -277,7 +280,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 if s.counter < 8.0 {
                     s.row = 0;
                 } else if s.counter < 16.0 {
@@ -335,7 +338,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                     return;
                 }
                 // `:76243-76256`.
-                s.counter += 0.2 + i.vx.abs();
+                s.counter += (0.2 + i.vx.abs()) as f64;
                 if s.counter > 8.0 {
                     s.row += 1;
                     s.counter = 0.0;
@@ -358,8 +361,8 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
         // (`:69498-70501`). 632 has the ONE per-type override
         // `num108 = 12` (`:70439-70442` — the 7f tax-collector twin);
         // 635 keeps the group default 6 (`:70438`). NOT
-        // `isLikeATownNPC` (both aiStyle 3, `:17138`/`:17179`, no
-        // townNPC — `NPC.cs:6856-6866`), so `num57` = 0 and the wrap
+        // `isLikeATownNPC` (both aiStyle 3, `:17182`/`:17223`, no
+        // townNPC — `NPC.cs:6887-6897`), so `num57` = 0 and the wrap
         // runs at the FULL 16-row count; NOT a town slime
         // (`NPCID.cs:10119`'s set), so `num109` = row 2; NOT the
         // 140/489 idle-row-1 pair (`:70425`); NOT in the `:70562` air
@@ -370,7 +373,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
         // precedent — AI_003 rests ai[0] at 0/1 for these kinds).
         FindFrameExtra7gKind::MaggotZombie | FindFrameExtra7gKind::SporeSkeleton => {
             // `:70438-70442` — the 632-only 12 override.
-            let num108: f32 = if kind == FindFrameExtra7gKind::MaggotZombie { 12.0 } else { 6.0 };
+            let num108: f64 = if kind == FindFrameExtra7gKind::MaggotZombie { 12.0 } else { 6.0 };
             if i.vy == 0.0 {
                 // `:69528-69535`.
                 if i.direction == 1 {
@@ -388,7 +391,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > num108 {
                         s.row += 1;
@@ -431,7 +434,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7g_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -708,5 +711,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The C# `frameCounter` is a `double` (`NPC.cs:6499`) and each arm
+    /// widens its float addend before adding: vx 0.12f on the golem takes
+    /// 26 ticks to pass the STRICT > 8.0 (not 25) and vx 0.4f on the armed
+    /// zombie resets at >= 32.0 on tick 80 (not 81) — the f32 accumulator
+    /// diverges at both edges.
+    #[test]
+    fn f26s7g_the_double_counter_fractional_vx_thresholds() {
+        let k = FindFrameExtra7gKind::RockGolem;
+        let mut s = FrameState::default();
+        for _ in 0..25 {
+            find_frame_extra7g(k, &mut s, &input(0.12, 0.0));
+        }
+        assert_eq!(s.row, 1);
+        assert!(s.counter < 8.0);
+        find_frame_extra7g(k, &mut s, &input(0.12, 0.0));
+        assert_eq!((s.row, s.counter), (2, 0.0));
+
+        let k = FindFrameExtra7gKind::ArmedZombieTwiggy;
+        let mut s = FrameState::default();
+        for _ in 0..79 {
+            find_frame_extra7g(k, &mut s, &input(0.4, 0.0));
+        }
+        assert!(s.counter >= 24.0 && s.counter < 32.0);
+        find_frame_extra7g(k, &mut s, &input(0.4, 0.0));
+        assert_eq!((s.row, s.counter), (1, 0.0));
     }
 }

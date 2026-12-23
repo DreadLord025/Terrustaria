@@ -29,20 +29,22 @@
 //! (`gore_lights.rs`, `mount_lights.rs`, `critter_lights.rs`,
 //! `particle_lights.rs`).
 //!
-//! **Wiring status (1.4.6.2 audit c2361):** only [`cast_light_open`] has
-//! runtime callers (the `PlotTileLine(..., CastLightOpen)` walks in
+//! **Wiring status (1.4.6.2 audit c2361; p02009 wiring pass):** live —
+//! [`cast_light_open`] (the `PlotTileLine(..., CastLightOpen)` walks in
 //! `app/frame/draw.rs`, `npc_lights_c.rs`, `projectile.rs`,
-//! `projectile_ai_pets124.rs`). The rest of the module is UNWIRED pure
-//! helpers with witnesses:
-//! - [`christmas_hook_chain_lights`] / [`illuminant_hook_chain_lights`] —
-//!   no runtime caller: the `Main.DrawProj` 332/488 chain draw is unported;
-//! - [`cast_light`] / [`spread_light_open_stop`] — the generic
-//!   `Utils.PlotTileLine(..., CastLight)` driver and the `Utils.FloodFillTile`
-//!   spreads (items 870 / 4776) are not ported;
-//! - [`cast_light_open_stop_scale`] — the golf-cart `EmitGolfCartlight` /
-//!   `PlotTileLine(..., CastLightOpen_StopForSolids_ScaleWithDistance)`
-//!   driver is not ported;
-//! - [`cast_light_open_stop_for_solids`] — no runtime caller yet;
+//! `projectile_ai_pets124.rs`), [`christmas_hook_chain_lights`] /
+//! [`illuminant_hook_chain_lights`] (the `Main.DrawProj` 332/488 chain
+//! lights, fed draw-side into `EntityLights` from `app/frame/draw.rs`),
+//! [`flood_fill_light_open_stop`] / [`spread_light_open_stop`] (items 870
+//! / 4776: `projectile.rs` FAIRY_GLOWSTICK, `player_lights.rs` 4776) and
+//! [`cast_light_open_stop_scale`] (the golf-cart `EmitGolfCartlight`,
+//! `player_lights.rs::golf_cart_lights`). Still without a runtime caller:
+//! - [`cast_light`] — the generic `PlotTileLine(..., CastLight)` rays sit
+//!   in `Projectile.DrawLaser` (455/461/537/642), `AI_136_BetsyBreath`
+//!   (`Projectile.cs:69872-69874`) and the Rainbow Crystal Explosion
+//!   (`:34820`); those draw/AI arms emit no light yet;
+//! - [`cast_light_open_stop_for_solids`] — no `DelegateMethods` caller in
+//!   1.4.6.2 (kept as a ported delegate);
 //! - [`mushroom_tree_light`] — `render/foliage.rs::tree_marker_light`
 //!   duplicates it on the leaf pass's `FastRandom` (see the RNG rule).
 //!
@@ -52,9 +54,8 @@
 //! constructed `:191`), so [`mushroom_tree_light`] takes a
 //! `tr_core::UnifiedRandom`. Every other arm here is RNG-free.
 
-#![allow(dead_code)] // partially unwired: only cast_light_open has runtime
-                     // callers; the hook-chain / golf-cart / FloodFill / generic
-                     // PlotTileLine drivers are not ported yet (module header).
+#![allow(dead_code)] // `cast_light` / `cast_light_open_stop_for_solids` have
+                     // no runtime caller yet (module header).
 
 use glam::Vec2;
 use tr_core::TILE_PX;
@@ -192,7 +193,8 @@ pub(crate) fn illuminant_hook_chain_lights(
 /// `TileDrawing.DrawTrees`' mushroom-tree flicker
 /// (`TileDrawing.cs:8281-8297`, the top arm; `:8333-8349` the frameX-44
 /// branch; `:8388-8404` the frameX-66 branch — all three identical):
-/// `treeStyle == 14` (the glowing-mushroom ground, `WorldGen.cs:62924`)
+/// `treeStyle == 14` (the glowing-mushroom ground, `WorldGen.cs:63549` —
+/// `case 70: treeStyle = 14;`)
 /// lights the marker tile `(x, y)` with
 /// `num = (float)_rand.Next(28, 42) * 0.005f + (270 - mouseTextColor) / 1000f`
 /// then `(0.1, 0.2 + num/2, 0.7 + num)` unpainted, or the paint colour's

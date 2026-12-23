@@ -3,13 +3,13 @@
 //! (`GameContent/ObjectInteractions/SmartInteractSystem.cs:31-61`) + the
 //! `TileSmartInteractCandidateProvider`
 //! (`TileSmartInteractCandidateProvider.cs:63-480`), the feed of
-//! `Main.SmartInteractTileCoords`/`…Selected` (`Main.cs:2035-2037`) that
+//! `Main.SmartInteractTileCoords`/`…Selected` (`Main.cs:2217-2219`) that
 //! `render/tile_outlines.rs`'s highlight-area gate reads.
 //!
 //! W4-g86 wiring seam 1. The landed smart-cursor lane
 //! (`tr_core::smart_cursor`, `SmartCursorHelper.SmartCursorLookup`) is the
 //! TOOL lookup (`Main.SmartCursorX/Y` re-point); this module is the OTHER
-//! half of the `Player.cs:25446-25447` pair — the interactable-object scan
+//! half of the `Player.cs:25627-25628` pair — the interactable-object scan
 //! that fills the outline lists. It runs right after the smart-cursor
 //! re-point in `world_sim/editing.rs` (the port's `Player.Update` seam).
 //!
@@ -25,7 +25,7 @@
 //! cooldown). `ProvideCandidate` (`:76-357`) then sizes each target through
 //! the big type switch (`:115-289`), anchors it at its top-left cell and
 //! fills the point lists. Every one of the 95 `HasOutlines` ids
-//! (`TileID.cs:551`) has BOTH a feed arm and a size arm — the census found
+//! (`TileID.cs:277`) has BOTH a feed arm and a size arm — the census found
 //! no orphan outline tile; the five sized-but-not-outlined ids (14 Tables,
 //! 469 Tables2, 491 VoidVault, 573 TatteredWoodSign, 597 TeleportationPylon)
 //! feed the interact machinery but draw no outline (491/597 have their own
@@ -59,11 +59,11 @@
 //!   minions) have no ported spawners yet, so its list is empty in
 //!   practice — the scan is live and faithful either way. Grappling hooks
 //!   are NOT interactable (`Projectile.IsInteractable`'s 10-id switch,
-//!   `Projectile.cs:78828-78846`, has no hook id).
+//!   `Projectile.cs:80583-80601`, has no hook id).
 //! * Gamepad arms PARKED (no gamepad UI in the port):
 //!   `UILinkPointNavigator.InUse` / `PlayerInput.UsingGamepad &&
-//!   Main.HoveringOverAnNPC` (`Player.cs:17377`'s selected-clear),
-//!   `ShowGamepadHints` (`:17381`'s gate + `:17389`'s
+//!   Main.HoveringOverAnNPC` (`Player.cs:17478-17481`'s selected-clear),
+//!   `ShowGamepadHints` (`:17482`'s gate + `:17490`'s
 //!   `DemandOnlyZeroDistanceTargets`), the tile provider's strict
 //!   zero-distance arm (`TileSmartInteractCandidateProvider.cs:339-347`,
 //!   `num3/num4` fed by `flag3` `:303-307`) and its
@@ -77,7 +77,7 @@
 //! * `Main.hideUI` is `App::hide_ui` (`app/mod.rs:1331`, the F11 toggle):
 //!   `InSmartCursorHighlightArea` refuses while it is set (`Main.cs:4161`),
 //!   and the outline/pylon passes pass it through (`frame/draw.rs`).
-//! * `Main.DrawSmartInteract` (`Main.cs:46660-46691`, the aimed-cell
+//! * `Main.DrawSmartInteract` (`Main.cs:47900-47931`, the aimed-cell
 //!   MagicPixel marker) has NO call site anywhere in the 1.4.5.8
 //!   decompile — dead code, deliberately not ported.
 //! * RNG census: ZERO draws — the whole scan is integer/float maths.
@@ -88,16 +88,16 @@ use tr_core::tiledata as td;
 use tr_core::World;
 
 /// `Main.SmartInteractTileCoords`/`…Selected` + the interaction rect + the
-/// genuine/fake flags (`Main.cs:2035-2043`, `ClearSmartInteract`
-/// `:48054-48062`). The lists keep insertion order (the C# `List<Point>`);
+/// genuine/fake flags (`Main.cs:2217-2227`, `ClearSmartInteract`
+/// `:49392-49400`). The lists keep insertion order (the C# `List<Point>`);
 /// membership is order-irrelevant, duplicates never enter (`:321`).
 #[derive(Default)]
 pub(crate) struct SmartInteractState {
-    /// `Main.SmartInteractTileCoords` (`Main.cs:2035`).
+    /// `Main.SmartInteractTileCoords` (`Main.cs:2217`).
     pub coords: Vec<(i32, i32)>,
-    /// `Main.SmartInteractTileCoordsSelected` (`Main.cs:2037`).
+    /// `Main.SmartInteractTileCoordsSelected` (`Main.cs:2219`).
     pub selected: Vec<(i32, i32)>,
-    /// `Main.TileInteractionLX/LY/HX/HY` (`Main.cs:2039-2045`), −1 when
+    /// `Main.TileInteractionLX/LY/HX/HY` (`Main.cs:2221-2227`), −1 when
     /// nothing won (`ClearSelfAndPrepareForCheck` `:67-70`).
     pub lx: i32,
     pub ly: i32,
@@ -109,24 +109,24 @@ pub(crate) struct SmartInteractState {
     /// `Main.SmartInteractShowingGenuine/Fake` (`:44-51`).
     pub showing_genuine: bool,
     pub showing_fake: bool,
-    /// `Main.SmartInteractNPC` (`Main.cs:2029`, the NPC provider's
+    /// `Main.SmartInteractNPC` (`Main.cs:2211`, the NPC provider's
     /// `WinCandidacy`, `NPCSmartInteractCandidateProvider.cs:16`): the
     /// winning town NPC's index (the port's `Vec<Npc>` index — the C#
     /// `Main.npc` slot), −1 idle.
     pub npc: i32,
-    /// `Main.SmartInteractProj` (`Main.cs:2031`,
+    /// `Main.SmartInteractProj` (`Main.cs:2213`,
     /// `ProjectileSmartInteractCandidateProvider.cs:16`): the winning
     /// interactable projectile's pool slot, −1 idle.
     pub proj: i32,
-    /// `Main.SmartInteractPotionOfReturn` (`Main.cs:2033`,
+    /// `Main.SmartInteractPotionOfReturn` (`Main.cs:2215`,
     /// `PotionOfReturnSmartInteractCandidateProvider.cs:13`).
     pub potion_of_return: bool,
-    /// `Main.SmartCursorShowing` (`Main.cs:2015`): set true by
+    /// `Main.SmartCursorShowing` (`Main.cs:2197`): set true by
     /// `SmartCursorHelper.SmartCursorLookup` when a tool step claims a cell
     /// (`SmartCursorHelper.cs:161`), cleared at the lookup's head (`:63`).
     /// The tool-target feed for `Main.DrawSmartCursor`.
     pub smart_cursor_showing: bool,
-    /// `Main.SmartCursorX/Y` (`Main.cs:2017-2019`): the lookup's claimed cell
+    /// `Main.SmartCursorX/Y` (`Main.cs:2199-2201`): the lookup's claimed cell
     /// (`SmartCursorHelper.cs:159-160`), valid while
     /// [`Self::smart_cursor_showing`].
     pub smart_cursor_x: i32,
@@ -134,7 +134,7 @@ pub(crate) struct SmartInteractState {
 }
 
 impl SmartInteractState {
-    /// `Main.ClearSmartInteract` (`Main.cs:48054-48062`) — the flags, the
+    /// `Main.ClearSmartInteract` (`Main.cs:49392-49400`) — the flags, the
     /// NPC/proj picks and both lists. The interaction rect is NOT cleared
     /// here (the C# clears it in `ClearSelfAndPrepareForCheck` /
     /// `DrawCursor` only); `SmartInteractPotionOfReturn` is NOT cleared
@@ -173,7 +173,7 @@ impl SmartInteractState {
 /// `None` = the type has no arm (`num7 == 0 || num8 == 0` skip, `:295`).
 /// The campfire override (`:290-294`) forces (3, 2) with the default 2.
 pub(crate) fn interact_tile_size(kind: u16) -> Option<(i32, i32, i32)> {
-    // `:290-294` — the campfire set override (215, `TileID.cs:616`) runs
+    // `:290-294` — the campfire set override (215, `TileID.cs:407`) runs
     // BEFORE the zero-check (`:295`): 215 has no switch arm, the override
     // is what sizes it.
     if td::SET_CAMPFIRES.has(kind) {
@@ -215,7 +215,7 @@ fn hitbox_origin(x: f32, y: f32) -> (f32, f32) {
     ((x as i32) as f32, (y as i32) as f32)
 }
 
-/// `Utils.ClosestPointInRect` (`Utils.cs:1581-1601`): the point clamped
+/// `Utils.ClosestPointInRect` (`Utils.cs:1645-1665`): the point clamped
 /// into the rect `[x, x+w] × [y, y+h]` (the Right/Bottom edges are
 /// INCLUSIVE — `Rectangle.Right = X + Width`).
 fn closest_point_in_rect(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> (f32, f32) {
@@ -236,8 +236,8 @@ fn closest_point_in_rect(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> (f
     (cx, cy)
 }
 
-/// `Rectangle.Distance(Vector2)` (`Utils.cs:1507-1542`): 0 when the point
-/// is inside (`FloatIntersect`, `:982-989`), the axis gap when it shares
+/// `Rectangle.Distance(Vector2)` (`Utils.cs:1548-1583`): 0 when the point
+/// is inside (`FloatIntersect`, `:998-1005`), the axis gap when it shares
 /// the rect's X or Y span, else the corner `Vector2.Distance`. The rect
 /// is `(x, y, w, h)` with the inclusive Right/Bottom edges.
 fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
@@ -263,9 +263,10 @@ fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
 }
 
 /// `TileReachCheckSettings.Simple.GetTileRegion`
-/// (`TileReachCheckSettings.cs:45-54`, TB = 0): the CURRENT
+/// (`DataStructures/TileReachCheckSettings.cs:53-62`, TB = 0): the CURRENT
 /// `Player.tileRangeX/Y` capped at the 20-tile `TileReachLimit`
-/// (`:20-43`), the truncation/ceil tile box. Returns `(lx, ly, hx, hy)`.
+/// (`:16-20` Simple, `:28-51` GetRanges), the truncation/ceil tile box.
+/// Returns `(lx, ly, hx, hy)`.
 pub(crate) fn simple_tile_region(p: &crate::player::Player) -> (i32, i32, i32, i32) {
     let rx = (p.tile_range_x() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let ry = (p.tile_range_y() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
@@ -339,7 +340,7 @@ impl Candidate {
 
 /// `PotionOfReturnHelper.TryGetGateHitbox` (`PotionOfReturnHelper.cs:7-17`):
 /// the home position + (0, −21) centred 24×40 rect
-/// (`Utils.CenteredRectangle`, `Utils.cs:947-950` — the `(int)` truncation).
+/// (`Utils.CenteredRectangle`, `Utils.cs:961-964` — the `(int)` truncation).
 /// `None` when no comeback point is recorded.
 fn potion_gate_hitbox(p: &crate::player::Player) -> Option<(f32, f32, f32, f32)> {
     let (hx, hy) = p.potion_of_return_home_position?;
@@ -361,7 +362,7 @@ fn provide_potion_candidate(
     let (x, y, w, h) = potion_gate_hitbox(p)?;
     let (cx, cy) = closest_point_in_rect(x, y, w, h, mouse.0, mouse.1);
     let dist = ((cx - mouse.0).powi(2) + (cy - mouse.1).powi(2)).sqrt();
-    // `:39-42` — `vector.ToTileCoordinates()` (`Utils.cs:1807-1810`).
+    // `:39-42` — `vector.ToTileCoordinates()` (`Utils.cs:1891-1894`).
     let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
     if tx < lx || tx > hx || ty < ly || ty > hy {
         return None;
@@ -369,18 +370,18 @@ fn provide_potion_candidate(
     Some(Candidate::PotionOfReturn { dist })
 }
 
-/// `Player.UpdateNearbyInteractableProjectilesList` (`Player.cs:23135-23151`)
-/// + `IsProjectileInteractableAndInInteractionRange` (`:23153-23169`): the
+/// `Player.UpdateNearbyInteractableProjectilesList` (`Player.cs:23304-23321`)
+/// + `IsProjectileInteractableAndInInteractionRange` (`:23323-23339`): the
 /// per-tick interactable-projectile list the projectile provider reads
-/// (`GetListOfProjectilesToInteractWithHack`, `:31908-31911`).
+/// (`GetListOfProjectilesToInteractWithHack`, `:32203-32206`).
 /// `CurrentFrameFlags.HadAnActiveInteractableProjectile` is raised by
 /// exactly three AI arms — aiStyle 97's flying piggy bank 525
-/// (`Projectile.cs:33070`, the only `aiStyle = 97` kind, `:5953-5961`),
-/// `AI_154_VoidLens` 734 (`:52156`) and `AI_026`'s Chester 960 arm
-/// (`:58182-58186`) — and reset every frame (`Main.cs:18000`); the port
+/// (`Projectile.cs:33623`, the only `aiStyle = 97` kind, `:5993-5997`),
+/// `AI_154_VoidLens` 734 (`:53055`) and `AI_026`'s Chester 960 arm
+/// (`:59157-59161`) — and reset every frame (`Main.cs:18280`); the port
 /// derives it from the live pool (the three kinds' AIs run every tick
 /// while active, so the flag ≡ one of them is alive). The Palworld/ClayPot
-/// minions ARE `IsInteractable` (`:78828-78846`) but raise no flag — the
+/// minions ARE `IsInteractable` (`:80583-80601`) but raise no flag — the
 /// C# quirk the derivation keeps.
 fn update_interactable_projectiles(app: &App) -> Vec<i32> {
     let mut out = Vec::new();
@@ -399,9 +400,9 @@ fn update_interactable_projectiles(app: &App) -> Vec<i32> {
         if !q.active || !projectile_is_interactable(q.kind) {
             continue;
         }
-        // `:23163-23164` — the hitbox's closest point to the player
+        // `:23333` — the hitbox's closest point to the player
         // centre, tiled, gated by the Simple reach region (UNCLAMPED —
-        // `IsInTileInteractionRange` `:32025-32029` reads GetTileRegion
+        // `IsInTileInteractionRange` `:32320-32324` reads GetTileRegion
         // directly, not the lookup's 10-tile-clamped settings).
         let (qx, qy) = hitbox_origin(q.pos.x, q.pos.y);
         let (cx, cy) = closest_point_in_rect(qx, qy, q.w, q.h, pcx, pcy);
@@ -413,10 +414,10 @@ fn update_interactable_projectiles(app: &App) -> Vec<i32> {
     out
 }
 
-/// `Projectile.IsInteractable` (`Projectile.cs:78828-78846`): the 10-id
+/// `Projectile.IsInteractable` (`Projectile.cs:80583-80601`): the 10-id
 /// switch — FlyingPiggyBank 525, VoidLens 734, ChesterPet 960, the
 /// Palworld minions 1093/1094/1098/1112/1113/1123 and ClayPotMinion 1118
-/// (`ProjectileID.cs:1604`/`:2022`/`:2474`/`:2740-2800`). NO grappling
+/// (`ProjectileID.cs:1502`/`:1920`/`:2372`/`:2688`). NO grappling
 /// hook id — hooks are not smart-interact candidates.
 fn projectile_is_interactable(kind: u16) -> bool {
     matches!(kind, 525 | 734 | 960 | 1093 | 1094 | 1098 | 1112 | 1113 | 1118 | 1123)
@@ -450,10 +451,10 @@ fn provide_projectile_candidate(app: &App, mouse: (f32, f32), list: &[i32]) -> O
 
 /// `NPCSmartInteractCandidateProvider.ProvideCandidate` (`:34-78`): the
 /// closest town NPC whose hitbox intersects the Simple WORLD region
-/// (`TileReachCheckSettings.cs:62-77` — the tile region ×16 with the
+/// (`DataStructures/TileReachCheckSettings.cs:70-79` — the tile region ×16 with the
 /// +15 Right/Bottom corrections, UNCLAMPED); a zero-distance hit breaks
 /// the scan (`:58-64`). The `!flag` gamepad refusal (`:67-70`) is parked.
-/// `FullInteraction` is true (mouse mode, `Player.cs:17390`).
+/// `FullInteraction` is true (mouse mode, `Player.cs:17491`).
 fn provide_npc_candidate(app: &App, mouse: (f32, f32)) -> Option<Candidate> {
     let p = app.player.as_ref()?;
     let (tlx, tly, thx, thy) = simple_tile_region(p);
@@ -492,9 +493,9 @@ fn provide_npc_candidate(app: &App, mouse: (f32, f32)) -> Option<Candidate> {
 
 /// `FillPotentialTargetTiles` (`:359-480`): the row-major scan of the reach
 /// rect collecting every interactable target cell. `has_1293`/`has_949`
-/// are the player's `HasItem` reads (`Player.cs:55894-55904`), `snapping`
+/// are the player's `HasItem` reads (`Player.cs:56621-56631`), `snapping`
 /// the `IsWithinSnappngRangeToTile(i, j, 40)` predicate
-/// (`Player.cs:17365-17372`).
+/// (`Player.cs:17466-17473`).
 fn fill_potential_target_tiles(
     world: &World,
     lx: i32,
@@ -569,10 +570,10 @@ fn fill_potential_target_tiles(
 
 /// `TileSmartInteractCandidateProvider.ProvideCandidate` (`:76-357`) with
 /// `FullInteraction = true` and `DemandOnlyZeroDistanceTargets = false`
-/// (the mouse-mode `SmartInteractLookup` settings, `Player.cs:17389-17390`).
+/// (the mouse-mode `SmartInteractLookup` settings, `Player.cs:17490-17491`).
 /// Fills the lists on `state` and returns the winning candidate — the
 /// genuine arm (`:349-355`): the winner's 16 px cell rect distance
-/// (`Utils.ClosestPointInRect` + `Vector2.Distance`, `Utils.cs:1581-1601`)
+/// (`Utils.ClosestPointInRect` + `Vector2.Distance`, `Utils.cs:1645-1665`)
 /// and the ALREADY ±10-padded rect (`Reuse` `:352` passes `settings.LX-10`
 /// …; `WinCandidacy` `:52-55` pads AGAIN — the C# double-pad, kept).
 #[allow(clippy::too_many_arguments)]
@@ -586,7 +587,7 @@ fn provide_tile_candidate(
     hy: i32,
     targets: &[(i32, i32)],
 ) -> Option<Candidate> {
-    // `:79` — `settings.mousevec.ToTileCoordinates()` (`Utils.cs:1807-1810`:
+    // `:79` — `settings.mousevec.ToTileCoordinates()` (`Utils.cs:1891-1894`:
     // `(int)v >> 4`, the truncation-then-arithmetic-shift).
     let point = ((mouse.0 as i32) >> 4, (mouse.1 as i32) >> 4);
     // `:81-103` — the closest-target vote: tile centre `*16 + 8`, the
@@ -686,10 +687,10 @@ pub(crate) fn smart_interact_lookup(
     // The enabled probe needs `&App`; hoisted above the `state` borrow.
     let smart_enabled = crate::world_sim::smart_cursor::enabled(app);
     let state = &mut app.smart_interact;
-    // `:17376` — ClearSmartInteract first, every tick.
+    // `:17477` — ClearSmartInteract first, every tick.
     state.clear_smart_interact();
-    // `:17377-17380` — the gamepad/navigator selected-clear: no port state.
-    // `:17381-17385` — `(!ShowGamepadHints && !SmartCursorIsUsed) ||
+    // `:17478-17481` — the gamepad/navigator selected-clear: no port state.
+    // `:17482-17486` — `(!ShowGamepadHints && !SmartCursorIsUsed) ||
     // !mouseItem.IsAir`: the port has no gamepad hints, so the gate is the
     // runtime smart-cursor flag + an empty cursor stack.
     let mouse_item_air = app.mouse_item.kind == 0 || app.mouse_item.count == 0;
@@ -701,12 +702,12 @@ pub(crate) fn smart_interact_lookup(
         state.clear_self_and_prepare();
         return;
     };
-    // `:17402-17407` — the Simple reach region + the 10-tile world clamps.
+    // `:17503-17508` — the Simple reach region + the 10-tile world clamps.
     // The region reads the CURRENT `Player.tileRangeX/Y`
-    // (`TileReachCheckSettings.GetRanges`, `TileReachCheckSettings.cs:22-23`
+    // (`TileReachCheckSettings.GetRanges`, `DataStructures/TileReachCheckSettings.cs:28-51`
     // — the journey/accessory range the port's `tile_range_x/y()` carry,
     // the `craft::tile_reach` convention); the boost is 0 (no `TB` argument
-    // at this call site, `Player.cs:17403`).
+    // at this call site, `Player.cs:17504`).
     let reach_x =
         (player.tile_range_x() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let reach_y =
@@ -737,10 +738,18 @@ pub(crate) fn smart_interact_lookup(
     {
         return;
     }
-    // The provider's inputs: HasItem over the 58-slot inventory (the port
-    // carries the 50 main grid — coins/ammo never hold 1293/949), the
-    // snapping predicate and the dial cooldowns.
-    let has = |kind: u16| app.inventory.iter().any(|s| s.kind == kind && s.count > 0);
+    // The provider's inputs: `HasItem` over all 58 vanilla slots — the 50
+    // main grid + the four coin slots (50..53) + the four ammo slots
+    // (54..57, `EquipSlots::coins`/`ammo`), `Player.cs:56621-56631` —
+    // Snowball 949 is ammo (`Item.cs:10506`), so it sits in the ammo row.
+    // The snapping predicate and the dial cooldowns follow.
+    let has = |kind: u16| {
+        app.inventory
+            .iter()
+            .chain(app.equip.coins.iter())
+            .chain(app.equip.ammo.iter())
+            .any(|s| s.kind == kind && s.count > 0)
+    };
     let has_1293 = has(1293);
     let has_949 = has(949);
     let (pcx, _) = player.center();
@@ -764,7 +773,7 @@ pub(crate) fn smart_interact_lookup(
         app.world.fast_forward_to_dusk,
         i32::from(app.world.sundial_cooldown),
         i32::from(app.world.moondial_cooldown),
-        false, // `Main.netMode == 1` — the port is singleplayer.
+        app.is_client(), // `Main.netMode == 1` (`NetRole::Client` ⇒ 1, `bug_net.rs:1104-1114`).
         &mut targets,
     );
     // `RunQuery` (`SmartInteractSystem.cs:31-61`) — the provider chain in
@@ -899,7 +908,7 @@ mod w4_g86_feed_tests {
     }
 
     /// The runtime smart-cursor flag off / a loaded cursor stack: the
-    /// lists clear and stay empty (`Player.cs:17381-17385`).
+    /// lists clear and stay empty (`Player.cs:17482-17486`).
     #[test]
     fn w4_g86_the_gates_clear_the_lists() {
         let mut app = altar_app();
@@ -919,7 +928,7 @@ mod w4_g86_feed_tests {
     fn w4_g86_the_important_tile_block_refuses_the_query() {
         let mut app = altar_app();
         // A torch (4) at the target cell — in DisableSmartInteract
-        // (`TileID.cs:510`).
+        // (`TileID.cs:207`).
         let i = app.world.index(35, 39);
         app.world.tiles[i] = Tile { kind: 4, ..Default::default() };
         app.world.tiles[i].flags |= FLAG_ACTIVE;
@@ -971,7 +980,7 @@ mod w4_g86_feed_tests {
         app.npcs.push(g);
     }
 
-    /// `Rectangle.Distance` (`Utils.cs:1507-1542`): inside → 0, the axis
+    /// `Rectangle.Distance` (`Utils.cs:1548-1583`): inside → 0, the axis
     /// gap when the point shares a span, the corner distance otherwise.
     #[test]
     fn w4_g86_rect_distance_matches_the_utils_math() {
@@ -1068,7 +1077,7 @@ mod w4_g86_feed_tests {
         assert_eq!(s.proj, -1);
     }
 
-    /// `Projectile.IsInteractable`'s 10-id switch (`Projectile.cs:78828`):
+    /// `Projectile.IsInteractable`'s 10-id switch (`Projectile.cs:80583`):
     /// the piggy bank / void lens / Chester / Palworld / ClayPot minions
     /// are interactable; a grappling hook (aiStyle 7) and a plain arrow
     /// are NOT.
@@ -1156,5 +1165,58 @@ mod w4_g86_feed_tests {
             (10, 17, 60, 65),
             "the lookup region right edge follows the live width"
         );
+    }
+
+    /// `HasItem` scans all 58 vanilla slots (`Player.cs:56621-56631`): a
+    /// Snowball (949, an ammo item — `itemdata.rs` `ammo: 949`) held only in
+    /// the ammo row still offers the Snowball Launcher (212) target
+    /// (`TileSmartInteractCandidateProvider.cs:459-463`).
+    #[test]
+    fn has_item_scans_the_ammo_row_for_the_snowball_launcher() {
+        let mut app = altar_app();
+        let i = app.world.index(37, 41);
+        app.world.tiles[i] = Tile { kind: 212, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        let mouse = (41.0 * 16.0 + 8.0, 38.0 * 16.0 + 8.0);
+        smart_interact_lookup(&mut app, mouse, (41, 38));
+        assert!(
+            !app.smart_interact.coords.contains(&(37, 41)),
+            "no 949 in any slot → tile 212 is not a target"
+        );
+        app.equip.ammo[0] =
+            crate::item::ItemSlot { kind: 949, name: "Snowball", count: 1, prefix: 0 };
+        smart_interact_lookup(&mut app, mouse, (41, 38));
+        assert!(
+            app.smart_interact.coords.contains(&(37, 41)),
+            "ammo-row Snowball 949 feeds the 212 target"
+        );
+    }
+
+    /// `FillPotentialTargetTiles`'s Sundial (356)/Moondial (663) arms
+    /// (`TileSmartInteractCandidateProvider.cs:465-476`): a client
+    /// (`Main.netMode == 1`) targets them regardless of the dial cooldown;
+    /// singleplayer needs cooldown 0.
+    #[test]
+    fn dial_targets_ignore_cooldown_for_a_mp_client() {
+        let mut world = World::new("w".into(), 120, 120);
+        world.frame_important = vec![false; td::TILE_COUNT];
+        for (k, tx) in [(356u16, 36), (663u16, 38)] {
+            let i = world.index(tx, 40);
+            world.tiles[i] = Tile { kind: k, ..Default::default() };
+            world.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut targets = Vec::new();
+        fill_potential_target_tiles(
+            &world, 35, 39, 39, 41, false, false, |_, _| false, false, false, 5, 5, true,
+            &mut targets,
+        );
+        assert!(targets.contains(&(36, 40)), "client targets the Sundial");
+        assert!(targets.contains(&(38, 40)), "client targets the Moondial");
+        targets.clear();
+        fill_potential_target_tiles(
+            &world, 35, 39, 39, 41, false, false, |_, _| false, false, false, 5, 5, false,
+            &mut targets,
+        );
+        assert!(targets.is_empty(), "singleplayer with a nonzero cooldown refuses both dials");
     }
 }

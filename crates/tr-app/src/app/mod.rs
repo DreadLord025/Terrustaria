@@ -118,9 +118,10 @@ pub(crate) struct App {
     /// Allocated lazily beside the family.
     pub(crate) target_compositor: Option<tr_render::TargetCompositor>,
     /// `CaptureCamera._frameBuffer` (`CaptureCamera.cs:97`) + the per-capture
-    /// `_scaledFrameBuffer` (`:155`): held across the chunks of a capture so
-    /// the 2048² textures allocate once per capture, not once per chunk
-    /// (`finish_capture` returns both to `None`, the `:395-399` dispose).
+    /// `_scaledFrameBuffer` (`:155`): held across the chunks of a capture. The
+    /// 2048² `_frameBuffer` lives for the CaptureCamera lifetime and is only
+    /// disposed in `CaptureCamera.Dispose` (`:415-418`); `finish_capture` clears
+    /// only the per-capture scaled buffer (`:395-399`).
     pub(crate) capture_frame_buffer: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(crate) capture_scaled_buffer: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
     /// The 2048² capture layer family (seven world layers + sky/screen):
@@ -634,6 +635,21 @@ pub(crate) struct App {
     /// `_dragYOffset`, `UIScrollbar.cs:126-149`): `Some(offset)` while the
     /// handle is held.
     pub(crate) debug_commands_scroll_drag: Option<f32>,
+    /// `UIDebugCommandsList`'s Back-panel hover-sound latch (`FadedMouseOver`
+    /// fires sound 12 once per hover edge, `UIDebugCommandsList.cs:127-131`).
+    pub(crate) debug_commands_back_sounded: bool,
+    /// Whether the Back panel has completed a hover→out cycle (`FadedMouseOut`
+    /// sets its `(63,82,151)*0.8` restore; before the first out it keeps the
+    /// `UIPanel` default `*0.7`, `UIDebugCommandsList.cs:134-138`).
+    pub(crate) debug_commands_back_faded: bool,
+    /// The commands list's scrollbar handle hover latch
+    /// (`UIScrollbar._isHoveringOverHandle`, `UIScrollbar.cs:116-121`).
+    pub(crate) debug_commands_handle_hover: bool,
+    /// The magnifier / cancel `UIImageButton` hover latches
+    /// (`UIImageButton.MouseOver` → sound 12, `UIImageButton.cs:58-62`;
+    /// `UIWrappedSearchBar.cs:149,167-170`).
+    pub(crate) debug_commands_search_button_hover: bool,
+    pub(crate) debug_commands_cancel_hover: bool,
     /// `UIDebugLoadoutsList`'s overlay state (W4-d85 row 8) — opened by
     /// `/loadouts` (`ToolkitDebugCommands.cs:884-889`). The entries load
     /// at the open (`PopulateLoadouts`, `UIDebugLoadoutsList.cs:134-145`).
@@ -701,9 +717,9 @@ pub(crate) struct App {
     /// `InGameNotificationsTracker._notifications`
     /// (`UI/InGameNotificationsTracker.cs:13`) — the achievement-unlock
     /// popups (S1-E-26 wave A). The `OnAchievementCompleted` subscriber
-    /// (`AddCompleted`, `:75-81`) appends here; `Update` (`Main.cs:17045`)
+    /// (`AddCompleted`, `:75-81`) appends here; `Update` (`Main.cs:17320`)
     /// ticks it and `DrawInterface_13_AchievementCompletePopups`
-    /// (`Main.cs:44779-44783`) draws it.
+    /// (`Main.cs:45943-45947`, body `:47376-47379`) draws it.
     pub(crate) notifications: ui::notifications::NotificationsTracker,
     /// The modern crafting panel, open alongside the inventory
     /// (`NewCraftingUI`, `Main.cs:41706-41709`); `TR_NOCRAFT=1` hides it,
@@ -1639,6 +1655,12 @@ pub(crate) struct App {
     /// `WindowEvent::Focused` (`app/loop.rs`). Defaults to `true` so a headless
     /// frame (no window events) plays like a focused one.
     pub(crate) window_focused: bool,
+    /// `Main.imeCompositionActive` (`Main.cs:20369`, `:20388`, assigned from
+    /// `Platform.Get<IImeService>().CompositionString` at `:20393`): fed by
+    /// winit's `WindowEvent::Ime` (a non-empty `Ime::Preedit` holds it, an
+    /// empty preedit / `Ime::Commit` / disable clears it) and read by
+    /// `get_input_text` ([`crate::ui::keyboard::InputKeys::ime_composition`]).
+    pub(crate) ime_composition: bool,
     /// `PlayerInput.MouseInfo.XButton1`'s held state (`WorldUpdateStepper.cs:48`
     /// — the step key's mouse arm). Fed by winit's `MouseButton::Back`
     /// (`app/loop.rs`); consumed by the Phase-2 stepper.
@@ -1777,7 +1799,7 @@ pub(crate) struct App {
     /// exact tick count, not seconds.
     pub(crate) time_for_visuals: f64,
     /// Cellular liquid flow (`Liquid.UpdateLiquid`), ticked at 30 Hz via
-    /// the engine's `skipCount` driver (`WorldGen.cs:71526-71534`) — the
+    /// the engine's `skipCount` driver (`WorldGen.cs:72294-72302`) — the
     /// counter rides [`LiquidSystem`] itself, the C# static's home.
     pub(crate) liquids: LiquidSystem,
     pub(crate) liquid_step: FixedStepper,
@@ -2781,8 +2803,18 @@ fn apply_pose_pin(world: &mut World, mut p: Option<&mut crate::player::Player>, 
 /// (`worldgen::starter_npcs`). The category size resolves the index exactly
 /// like `LanguageManager.RandomFromCategory` (`value[random.Next(Count)]`).
 /// Kinds with no category (the C#'s `_ => ""` arm) keep the static name.
-fn starter_npc_name(net_id: u16, roll: u32) -> String {
-    let category = match net_id {
+fn starter_npc_name(net_id: u16, roll: u32, name_variation: i32) -> String {
+    // `VariantNPCProfile.GetNameForVariant` (`Profiles.cs:219-222`): the pet
+    // variant profiles (bunny 656) name from the rolled
+    // `BunnyNames_<variant>` category; the ledger carries the rolled index.
+    let variant = if net_id == 656 && name_variation >= 0 {
+        crate::town_arrival_pets::name_category_for(net_id as i32, name_variation)
+    } else {
+        None
+    };
+    let category = match variant.as_deref() {
+        Some(category) => category,
+        None => match net_id {
         17 => "MerchantNames",
         18 => "NurseNames",
         19 => "ArmsDealerNames",
@@ -2822,6 +2854,7 @@ fn starter_npc_name(net_id: u16, roll: u32) -> String {
         683 => "SlimeNames_Yellow",
         684 => "SlimeNames_Copper",
         _ => return String::new(),
+        },
     };
     let size = crate::lang::category_size(category);
     if size == 0 {
@@ -4842,7 +4875,7 @@ impl App {
     }
 
     /// The `OnAchievementCompleted` subscribers (`AchievementManager.cs:39`,
-    /// fired from `AchievementCompleted` `:180-187`), drained once per frame
+    /// fired from `AchievementCompleted` `:200-207`), drained once per frame
     /// after the update branch:
     ///
     /// - `InGameNotificationsTracker.AddCompleted`
@@ -5163,6 +5196,10 @@ impl App {
             self.world.force_halloween_for_today,
             force_halloween_forever,
         );
+        // The `Item.NewItem` spawn funnel mirrors the three season statics
+        // (`Item.cs:41860-41906`) from the live world (`Main.halloween` /
+        // `Main.xMas` / `Main.tenthAnniversaryWorld`).
+        crate::world_sim::items::install_season_flags(&self.world);
         // variants_87 — `ItemVariants`' conditions are live reads of the world
         // flags (`ItemVariants.cs:112-117`); the registry's variant table is
         // keyed by this flag set, so the loaded world re-installs it here. This
@@ -5205,7 +5242,7 @@ impl App {
         }
         // `Player.Spawn` (`Player.cs:37569`): `Main.instantBGTransitionCounter
         // = 10` on world entry (the C# also rescans the waterfalls with
-        // `instant: true`, `Main.cs:61841`; the port's rescan reads the same
+        // `instant: true`, `Main.cs:63543-63545`; the port's rescan reads the same
         // counter in `world_sim/liquids.rs:76`). The static ctor default 2
         // (`Main.cs:66738`, `App::new`) is only the pre-entry value (L1-8).
         self.bg_instant = 10;
@@ -5707,6 +5744,7 @@ impl App {
             back,
             tail,
             rename_index: None,
+            text_tint: [1.0; 4],
         })));
         // `Main.MenuUI.SetState(state)` (`UICharacterCreation.cs:1686` and the
         // other openers) runs `ResetState` (`UserInterface.cs:299`), arming
@@ -7242,7 +7280,7 @@ impl App {
                 npc.given_name = if !rec.given_name_key.is_empty() {
                     crate::lang::text(rec.given_name_key)
                 } else {
-                    starter_npc_name(rec.kind, rec.name_roll)
+                    starter_npc_name(rec.kind, rec.name_roll, rec.name_variation)
                 };
                 // `NPC.cs:19977`/`:19992` — the starter arms that pin
                 // `townNpcVariationIndex = 1` (the anniversary Angora bunny 656,
@@ -8390,6 +8428,11 @@ impl App {
             debug_commands_search: String::new(),
             debug_commands_scroll: 0.0,
             debug_commands_scroll_drag: None,
+            debug_commands_back_sounded: false,
+            debug_commands_back_faded: false,
+            debug_commands_handle_hover: false,
+            debug_commands_search_button_hover: false,
+            debug_commands_cancel_hover: false,
             debug_loadouts_open: false, // the tail below runs the real opener
             debug_loadouts: Vec::new(),
             debug_loadouts_search: String::new(),
@@ -8742,6 +8785,7 @@ impl App {
             // reset is the same write the boot path makes.
             game_paused: false,
             window_focused: true,
+            ime_composition: false,
             mouse_back_held: false,
             mouse_middle_held: false,
             mouse_forward_held: false,
@@ -9577,7 +9621,7 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     // `TR_MOON=<0..7>` pins `Main.moonPhase` — the night light floor follows it
     // (`Main.cs:63792-63829`), so the full/new-moon A/B stays screenshotable.
     if let Some(p) = crate::env::moon_phase() {
-        world.moon_phase = p & 7;
+        world.moon_phase = i32::from(p & 7);
     }
     // `TR_TIME=<ticks>` pins the raw world clock — the dawn/dusk windows the
     // `TR_DAY` day-half mapping cannot reach (the sunrise visibility spans
@@ -10556,6 +10600,7 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
             },
             Some(&mut chest_stock),
             Some(&mut chest_prefix_sweep),
+            Some(crate::registry::item_rare),
         );
         // The gen-time chest loot rides the save's native v7 section (S1-A-4).
         let side = save::WorldSide {
@@ -10582,7 +10627,7 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
                         // resolves through the language table, otherwise the
                         // rolled category pick.
                         given_name: if rec.given_name_key.is_empty() {
-                            starter_npc_name(rec.kind, rec.name_roll)
+                            starter_npc_name(rec.kind, rec.name_roll, rec.name_variation)
                         } else {
                             crate::lang::text(rec.given_name_key)
                         },
@@ -13566,6 +13611,7 @@ mod f212_audit3_tests {
                 back: Some(FrontScreen::WorldSelect),
                 tail: KeyboardTail::WorldRename,
                 rename_index: Some(0),
+                text_tint: [1.0; 4],
             }))),
             vec![],
             vec![entry],
@@ -13687,6 +13733,7 @@ mod f212_audit3_tests {
                 back: None,
                 tail: KeyboardTail::ChestRename,
                 rename_index: None,
+                text_tint: [1.0; 4],
             }))),
             vec![],
             vec![],

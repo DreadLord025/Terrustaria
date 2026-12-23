@@ -195,6 +195,18 @@ pub struct Dust {
     /// (`dust_lights_b.rs::light_scale`) reads this instead of the
     /// end-of-update `scale`.
     pub light_scale_sample: f32,
+    /// Transient per-tick snapshot (NOT a C# `Dust` field): `dust.scale` at
+    /// the moment the FIRST-ladder `AddLight` arm reads it
+    /// (`Dust.cs:491-1121`), stamped by `dust_physics::type_chain`. Entry
+    /// scale for every arm — the light precedes the arm's own post-light
+    /// writes (309 `*= 0.97` `:497`, 230 `+= 0.02` `:658`, 261 drift
+    /// `:726-735`) — and re-stamped after the decrement for 206 (`:815`) and
+    /// 174 (`:880`), whose `AddLight` follows it. `None` = not stamped
+    /// (direct test records); `dust_lights::pre_ramp_scale` then falls back
+    /// to inverting the POST-update record. Carries the fadeIn
+    /// ramp-crossing tick exactly (C# branches on the PRE-update `fadeIn`,
+    /// `Dust.cs:2158`).
+    pub arm_light_scale: Option<f32>,
     /// Transient per-tick flag (NOT a C# `Dust` field): this slot ran the
     /// `Dust.UpdateDust` body this tick (`particles.rs::update_dust_impl`).
     /// The second-chain light feed emits for `lit` slots even when the body
@@ -760,6 +772,7 @@ impl DustPool {
                 // transient light snapshot or `lit` flag.
                 d.lit = false;
                 d.light_scale_sample = 0.0;
+                d.arm_light_scale = None;
                 d.dust_type = dust_type;
                 d.no_gravity = false;
                 d.color = color;

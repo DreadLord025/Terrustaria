@@ -1089,6 +1089,20 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         // (the editing-pass break paths' order).
         super::drain_pot_spawns(app, &ctx);
     }
+    // The `SquareTileFrame` tail's Check*/torch kills (`WorldGen.cs:63256`):
+    // `replace_tile_write` returns the full 3x3 `TileFrame` records; resolve
+    // them on the host after the extras kills (the client's loot arrives via
+    // the 21 messages, like the extras above).
+    if !is_client && !replaced.tail_kills.is_empty() {
+        super::resolve_placement_edit_kills(
+            app,
+            replaced
+                .tail_kills
+                .into_iter()
+                .map(|(_, _, kill)| kill)
+                .collect(),
+        );
+    }
     // `:40299-40304` — canUse = false, the net 17/21: the C#
     // `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
     // type, style)` (`Player.cs:40300`) relays the `ReplaceTile` edit rather

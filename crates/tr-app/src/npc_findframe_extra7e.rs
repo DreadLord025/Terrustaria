@@ -146,10 +146,10 @@ pub fn find_frame_kind_extra7e(vanilla_type: i16) -> Option<FindFrameExtra7eKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
-    /// the port's f32 is the existing `npc.rs` convention — the ghoul/
-    /// lamia `|vx|` accumulation rounds differently in f32).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`);
+    /// the counter rides f64, matching the `npc.rs` `frame_counter_f64`
+    /// convention — each C# f32 addend is widened to f64 before adding.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm writes it this wave.
@@ -205,7 +205,7 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
                 if s.row <= 1 {
                     s.row = 2;
                 }
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 s.counter += 1.0;
                 if s.counter > 9.0 {
                     s.row += 1;
@@ -245,7 +245,7 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
                     return;
                 }
                 // `:70875-70885`.
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 s.counter += 1.0;
                 if s.counter > 9.0 {
                     s.row += 1;
@@ -283,7 +283,7 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
             // `:74048`.
             s.sprite_dir = s.direction;
             // `:74049-74058`.
-            s.counter += i.vx.abs() * 1.1;
+            s.counter += (i.vx.abs() * 1.1f32) as f64;
             while s.counter >= 6.0 {
                 s.counter -= 6.0;
                 s.row += 1;
@@ -473,6 +473,34 @@ mod tests {
         let mut s = FrameState { sprite_dir: 1, direction: -1, ..Default::default() };
         find_frame_extra7e(k, &mut s, &input(-3.0, 0.0));
         assert_eq!(s.sprite_dir, -1);
+    }
+
+    /// The counter is a C# `double` (`NPC.cs:6499`): the f32 addend is
+    /// widened to f64 before adding, so the threshold crossings match
+    /// the C# at fractional speeds (f32 sums drifted by one tick).
+    #[test]
+    fn f26s7e_the_double_counter_matches_the_csharp_thresholds() {
+        // Ghoul `|vx| = 0.8`: f64 reaches 9.0000000596 at tick 5 (> 9).
+        let g = FindFrameExtra7eKind::DesertGhoulCrimson;
+        let mut s = FrameState { row: 2, ..Default::default() };
+        let i = input(0.8, 0.0);
+        for _ in 0..4 {
+            find_frame_extra7e(g, &mut s, &i);
+        }
+        assert_eq!(s.row, 2);
+        find_frame_extra7e(g, &mut s, &i);
+        assert_eq!(s.row, 3);
+        // Scorpion `vx = 1.0`: 60 * 1.1000000238418579 = 66.00000143 →
+        // 11 subtractions of 6 → three full row cycles + 3 = row 3, with
+        // the 0.00000143 remainder (f32 stopped at row 2).
+        let k = FindFrameExtra7eKind::DesertScorpionWalk;
+        let mut s = FrameState::default();
+        let i = input(1.0, 0.0);
+        for _ in 0..60 {
+            find_frame_extra7e(k, &mut s, &i);
+        }
+        assert_eq!(s.row, 3);
+        assert!((s.counter - 0.0000014305).abs() < 1e-9, "counter {}", s.counter);
     }
 
     /// The seam maps exactly this wave's 5 ids — the prior-wave

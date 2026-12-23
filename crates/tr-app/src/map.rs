@@ -87,7 +87,7 @@ pub fn overlay_scale_clamp(screen_w: f32, world_w: i32, render_zoom: f32, propos
     if s > cap { cap } else { s } // `:55555-55558`
 }
 
-/// `Main.cs:55619-55624`: the style-2 overlay icon scale
+/// `Main.cs:57137-57142`: the style-2 overlay icon scale
 /// `num37 = (mapOverlayScale*0.2*2+1)/3` capped at 1, then `*= Main.UIScale`.
 /// In the port the `*S` is the scaled batch's job, so this returns the
 /// **logical** base computed from the PHYSICAL `mapOverlayScale` (the review

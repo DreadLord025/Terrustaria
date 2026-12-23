@@ -19,10 +19,11 @@ use crate::loot::DropRng;
 ///
 /// `extractionMode` is `ItemID.Sets.ExtractinatorMode[item.type]` (-1 for a
 /// non-extractable input — the only caller of the mode -1 arm is the wired
-/// path, `Wiring.cs:2554-2584`, which is out of this task's scope), and
+/// path, `Wiring.cs:2633-2664` (roll at `:2652`), which is out of this task's
+/// scope), and
 /// `extractinator_block_type` is the tile kind (219 / 642). Returns
 /// `(item_type, stack)`; `item_type = -1` means "drop nothing" (the C# `out`
-/// defaults, `:70-71`, and the caller's `itemType > 0` gate, `Player.cs:42075`).
+/// defaults, `:70-71`, and the caller's `itemType > 0` gate, `Player.cs:42475`).
 pub fn roll_extractinator_drop(
     extraction_mode: i32,
     extractinator_block_type: u16,
@@ -529,12 +530,12 @@ pub fn chlorophyte_trade(held: u16, held_stack: u32) -> Option<(u16, u32)> {
     None
 }
 
-/// `Item.MakeUsableWithChlorophyteExtractinator` (`Item.cs:40715-40722`)
+/// `Item.MakeUsableWithChlorophyteExtractinator` (`Item.cs:40715-40723`)
 /// sets `chlorophyteExtractinatorConsumable = true`; the three SetDefaults
 /// call sites are Shadow Scale 86 (`Item.cs:2236`), Tissue Sample 1329
-/// (`:13864`) and the junk trio 2337/2338/2339 (`:19760`). The flag gates
-/// the use (`Player.cs:52285-52292`: only over an extractinator tile) and
-/// suppresses the "Consumable" tooltip (`Main.cs:20932`).
+/// (`:13864`) and the junk trio 2337/2338/2339 (`:19752-19760`). The flag
+/// gates the use (`Player.cs:52946-52953`: only over an extractinator tile)
+/// and suppresses the "Consumable" tooltip (`Main.cs:21337`).
 pub fn chlorophyte_extractinator_consumable(item: u16) -> bool {
     matches!(item, 86 | 1329 | 2337 | 2338 | 2339)
 }
@@ -711,7 +712,7 @@ mod tests {
 
     /// W4-e20 research-71 §6 follow-up — the Poop-Block mode-4 note
     /// GENERALISES: EVERY extractable input kind always yields
-    /// (`item_type > 0`), so the wired consume (`Wiring.cs:2573-2578`,
+    /// (`item_type > 0`), so the wired consume (`Wiring.cs:2652-2659`,
     /// `--stack <= 0` → air) is draw-independent for ALL kinds, not just
     /// 5395. Modes 2/3/5/6 end in unconditional fallbacks (bait/moss/honey/
     /// sand); mode 4 in the dirt fallback (`ExtractinatorHelper.cs:285-288`);

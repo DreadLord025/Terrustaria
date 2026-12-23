@@ -703,7 +703,7 @@ pub fn can_show_homeless_text(npc: Option<&crate::npc::Npc>) -> bool {
 /// `Transformed` suffix (`ShopHelper.cs:191-194`) reads it directly — no
 /// alt-texture field needed. The `npc_chat.rs` Zoologist arm inlines the
 /// same gate (`:822-826`); this is the shared derivation.
-pub fn should_bestiary_girl_be_lycantrope(blood_moon: bool, day_time: bool, moon_phase: u8) -> bool {
+pub fn should_bestiary_girl_be_lycantrope(blood_moon: bool, day_time: bool, moon_phase: i32) -> bool {
     if !blood_moon || day_time {
         moon_phase == 0 && !day_time
     } else {

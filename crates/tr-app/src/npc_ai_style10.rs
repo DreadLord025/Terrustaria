@@ -114,19 +114,9 @@ pub struct Style10Out {
 /// convention). `ai_style` 10 takes no per-style arm in
 /// `SetTargetTrackingValues` (only style 3 does, `:77761`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    // Audit 4 c12732 — the per-kind `npcTypeNoAggro` flag and the tank-pet
+    // box ride `session_candidate_for` (`NPC.cs:77689`/`:77701`).
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, 10, 0);

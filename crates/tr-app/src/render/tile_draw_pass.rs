@@ -102,8 +102,6 @@
 //! * The section-framing side effects inside `GetScreenDrawArea`
 //!   (`:6697-6708`) ride out as flags on g29's `ScreenDrawArea` (the
 //!   union fold; the port frames in `tr-core::framing`).
-//!   (`:6697-6708`) are returned as flags for the wiring step (the port's
-//!   framing runs in `tr-core::framing`, not inside the draw rect query).
 //! * The fixed 1000 legacy slots (`:70`, `:100-102`) throw
 //!   `IndexOutOfRangeException` in C# (`AddSpecialLegacyPoint` writes
 //!   `_specialTileX[_specialTilesCount]` with no guard, `:6729-6734`);
@@ -245,7 +243,8 @@ pub(crate) fn ensure_wind_grid_size(
 
 /// `_martianGlow` (`TileDrawing.cs:503-504`): `b = (byte)(100f + 150f *
 /// Main.martianLight)`, `new Color(b, b, b, 0)`. `martianLight` is clamped
-/// to [0, 1] by its update (`Main.cs:18251-18259`), so the byte cast never
+/// to [0, 1] by its update (`Main.cs:18531-18540`,
+/// `DoUpdate_AnimateTileGlows`), so the byte cast never
 /// wraps here (100..=250); the truncation still rides `as u8` semantics
 /// via i32 (the g28 net40 convention).
 pub(crate) fn martian_glow(martian_light: f32) -> [u8; 4] {
@@ -280,7 +279,6 @@ pub(crate) fn cell_batch_layers(solid_layer: bool) -> &'static [u32] {
 
 // ---------------------------------------------------------------------------
 // LegacyCaches (TileDrawing.cs:82-102, :6711-6745) — the storage canonical
-// The cache clears (TileDrawing.cs:6711-6745, :6724-6734)
 // ---------------------------------------------------------------------------
 
 /// The legacy draw caches `ClearLegacyCachedDraws`/`ClearCachedTileDraws`
@@ -293,7 +291,6 @@ pub(crate) fn cell_batch_layers(solid_layer: bool) -> &'static [u32] {
 /// fields/methods ([`LegacyCaches::clear_legacy_step`] /
 /// [`LegacyCaches::clear_layer_step`]); g29's `LegacySpecialPoints` and
 /// g28's stand-in legacy Vec both dropped onto this list.
-/// (`:8054-8058`).
 #[derive(Default)]
 pub(crate) struct LegacyCaches {
     /// `_chestPositions` (`:96`) — filled by `CacheSpecialDraws_Part2`

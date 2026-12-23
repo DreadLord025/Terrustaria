@@ -580,10 +580,17 @@ fn save_created_character(
         ..Default::default()
     };
     match tr_core::save::default_player_path(&draft.name) {
-        Some(path) => match crate::player_file::write_player_file(&path, &file) {
-            Ok(()) => Ok(path),
-            Err(e) => Err(format!("{e}")),
-        },
+        Some(path) => {
+            // `PlayerFileData.CreateAndSave` (`IO/PlayerFileData.cs:57`):
+            // `LocalFavoriteData.ClearEntry(playerFileData)` — a fresh
+            // character clears any stale `favorites.json` row for its path,
+            // so a recreated same-name file cannot inherit the star.
+            crate::player_file::clear_favorite_entry(&path);
+            match crate::player_file::write_player_file(&path, &file) {
+                Ok(()) => Ok(path),
+                Err(e) => Err(format!("{e}")),
+            }
+        }
         None => Err(format!("no players dir; '{}' not saved", draft.name)),
     }
 }

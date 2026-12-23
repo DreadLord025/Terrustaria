@@ -124,9 +124,9 @@ pub(super) fn blocked_from_transfer_into_chest(
     }
 }
 
-/// `ItemID.Sets.UsesCursedByPlanteraTooltip` (`ItemID.cs:410`): the biome
+/// `ItemID.Sets.UsesCursedByPlanteraTooltip` (`ItemID.cs:153`): the biome
 /// keys + the Lightning Carrot — their first tooltip line becomes
-/// `Lang.tip[59]` until Plantera falls (`Main.cs:20961-20965`).
+/// `Lang.tip[59]` until Plantera falls (`Main.cs:21366-21369`).
 pub(super) fn uses_cursed_by_plantera_tooltip(kind: u16) -> bool {
     matches!(kind, 1533 | 1534 | 1535 | 1536 | 1537 | 4714)
 }
@@ -167,9 +167,9 @@ pub(super) fn expert_only(kind: u16) -> bool {
     )
 }
 
-/// The yoyo-logo kinds (`Main.cs:21016-21021`): a blank line is appended
+/// The yoyo-logo kinds (`Main.cs:21421-21425`): a blank line is appended
 /// and its index becomes `yoyoLogo` (the draw pass swaps it for the
-/// OneDropLogo texture, `:20410-20438` — unported, the blank line keeps
+/// OneDropLogo texture, `:20834` — unported, the blank line keeps
 /// the geometry).
 pub(super) fn yoyo_logo(kind: u16) -> bool {
     matches!(
@@ -187,11 +187,11 @@ pub(super) fn dd2_needs_etherian_mana(kind: u16) -> bool {
     )
 }
 
-/// `Item.tileWand` (`Item.cs:113`, stock −1): the six kinds that consume a
-/// material to place their tile — 832/933 → Wood 9 (`Item.cs:11149`/
-/// `:12161`), 932 → Gel 154 (`:12148`), 1129 → Fallen Star 1124 (`:13888`),
-/// 3360/3361 → Bone 620 (`:30697`/`:30710`). The tooltip prints
-/// `Lang.tip[52] + Lang.GetItemNameValue(tileWand)` (`Main.cs:20828-20832`).
+/// `Item.tileWand` (`Item.cs:110`, stock −1): the six kinds that consume a
+/// material to place their tile — 832/933 → Wood 9 (`Item.cs:9529`/
+/// `:10339`), 932 → Gel 154 (`:10328`), 1129 → Fallen Star 1124 (`:11676`),
+/// 3360/3361 → Bone 620 (`:25943`/`:25954`). The tooltip prints
+/// `Lang.tip[52] + Lang.GetItemNameValue(tileWand)` (`Main.cs:21232-21234`).
 /// DEPRECATED-BY-UNION (128 §3): retires into f28's generated `d.tile_wand`
 /// column; the six-write witness retires with it (§6 sets-tables row).
 pub(super) fn tile_wand(kind: u16) -> Option<u16> {
@@ -204,9 +204,9 @@ pub(super) fn tile_wand(kind: u16) -> Option<u16> {
     }
 }
 
-/// `ItemID.Sets.PlaceTileOnAltUse` (`ItemID.cs:412`): the placeable kinds
+/// `ItemID.Sets.PlaceTileOnAltUse` (`ItemID.cs:157`): the placeable kinds
 /// whose "Can be placed" row shows even without `consumable`
-/// (`Main.cs:20921`).
+/// (`Main.cs:21326`).
 pub(super) fn place_tile_on_alt_use(kind: u16) -> bool {
     const SET: &[u16] = &[
         261, 1338, 1992, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2006,
@@ -222,17 +222,17 @@ pub(super) fn place_tile_on_alt_use(kind: u16) -> bool {
 }
 
 /// `Item.chlorophyteExtractinatorConsumable` — set only by
-/// `MakeUsableWithChlorophyteExtractinator` (`Item.cs:48505-48513`), called
-/// for 86 (`:2405`), 1329 (`:16477`) and 2337-2339 (`:23497`). These refuse
-/// the plain "Consumable" row (`Main.cs:20932`).
+/// `MakeUsableWithChlorophyteExtractinator` (`Item.cs:40715-40723`), called
+/// for 86 (`:2236`), 1329 (`:13864`) and 2337-2339 (`:19752-19760`). These
+/// refuse the plain "Consumable" row (`Main.cs:21337`).
 /// DEPRECATED-BY-UNION (128 §3): retires into f28's generated
 /// `d.extractinator_consumable` column.
 pub(super) fn chlorophyte_extractinator_consumable(kind: u16) -> bool {
     matches!(kind, 86 | 1329 | 2337 | 2338 | 2339)
 }
 
-/// `ItemID.Sets.IsWireableStatue` (`ItemID.cs:1581`): the statue kinds whose
-/// tile 105 still counts as wireable (`Main.cs:20942`'s carve-out).
+/// `ItemID.Sets.IsWireableStatue` (`ItemID.cs:1420`): the statue kinds whose
+/// tile 105 still counts as wireable (`Main.cs:21347`'s carve-out).
 fn is_wireable_statue(kind: u16) -> bool {
     const SET: &[u16] = &[
         438, 440, 441, 443, 444, 445, 446, 449, 452, 453, 454, 459, 463, 464, 466, 470, 471, 473,
@@ -243,10 +243,10 @@ fn is_wireable_statue(kind: u16) -> bool {
     SET.contains(&kind)
 }
 
-/// The "Wireable" row's gate (`Main.cs:20942`):
+/// The "Wireable" row's gate (`Main.cs:21347`):
 /// `(IsATrigger[tile] || IsAMechanism[tile]) & (tile != 105 || IsWireableStatue[type])`.
 /// The tile sides read f28's generated bitsets (`SET_IS_A_TRIGGER` /
-/// `SET_IS_A_MECHANISM`, `TileID.cs:184-185` — set-equal to the retired hand
+/// `SET_IS_A_MECHANISM`, `TileID.cs:132-134` — set-equal to the retired hand
 /// slices); this is the ONE home for the statue carve-out, and
 /// `tooltip_lines2` calls it (`a12-s12-4`).
 pub(super) fn wireable(kind: u16, tile: Option<u16>) -> bool {
@@ -262,7 +262,7 @@ pub(super) fn wireable(kind: u16, tile: Option<u16>) -> bool {
 mod tests {
     use super::*;
 
-    /// The six tileWand writes (`Item.cs:11149/12148/12161/13888/30697/30710`).
+    /// The six tileWand writes (`Item.cs:9529/10328/10339/11676/25943/25954`).
     #[test]
     fn w4_e16_the_tile_wand_table_matches_the_six_writes() {
         assert_eq!(tile_wand(832), Some(9));
@@ -274,8 +274,8 @@ mod tests {
         assert_eq!(tile_wand(1), None);
     }
 
-    /// `Main.cs:20942`: a mechanism tile is wireable; tile 105 only for the
-    /// statue set (`ItemID.cs:1581`).
+    /// `Main.cs:21347`: a mechanism tile is wireable; tile 105 only for the
+    /// statue set (`ItemID.cs:1420`).
     #[test]
     fn w4_e16_the_wireable_gate_carves_out_the_statues() {
         assert!(wireable(48, Some(21)), "the chest is a mechanism");
@@ -286,7 +286,7 @@ mod tests {
         assert!(!wireable(1, None));
     }
 
-    /// `ItemID.cs:412` / `Item.cs:48505-48513` spot rows.
+    /// `ItemID.cs:157` / `Item.cs:40715-40723` spot rows.
     #[test]
     fn w4_e16_the_alt_use_and_extractinator_sets() {
         assert!(place_tile_on_alt_use(4367), "the Blue Kite");

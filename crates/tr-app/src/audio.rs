@@ -4023,7 +4023,7 @@ impl Audio {
         let sink = self
             .emit_custom_volume(cue, playback.volume, playback.pan, pitch)
             .map(|(sink, _gains)| sink);
-        // `:1353` — the slot overwrites WITHOUT a Stop (detach the old).
+        // `:1364-1368` — the slot overwrites WITHOUT a Stop (detach the old).
         let slot = style as usize;
         if let Some(old) = self.drip_slots[slot].take() {
             old.detach();
@@ -4155,9 +4155,9 @@ impl Audio {
         }
     }
 
-    /// S1-E-21g — the EoW head's dig rumble (`NPC.cs:51990`,
+    /// S1-E-21g — the EoW head's dig rumble (`NPC.cs:52601`,
     /// `SoundID.EOWDiggin` — the `CreateTrackable("eow_dig")` style,
-    /// `SoundID.cs:1176`, case 42 `LegacySoundPlayer.cs:1376-1381`): the
+    /// `SoundID.cs:1176`, case 42 `LegacySoundPlayer.cs:1387-1392`): the
     /// façade's NextFloat rides the audio-only stream (variance 0.02),
     /// the gate, then NO gameplay draw — the pinned single variation.
     pub fn play_eow_dig(
@@ -4181,7 +4181,7 @@ impl Audio {
     }
 
     /// W4-f2 closeout (e9b tail union, research/94 §10) — one case-65
-    /// Queen Slime idle-moan play (`NPC.cs:45759`, `PlaySound(65,
+    /// Queen Slime idle-moan play (`NPC.cs:46320`, `PlaySound(65,
     /// base.position)` — the int overload, NO `GetRandomPitch` NextFloat).
     /// The attenuation gate first (`LegacySoundPlayer.cs:369-436`), then
     /// case 65 (`:1393-1413`): the 115/116/117 playing guards refuse
@@ -4212,13 +4212,13 @@ impl Audio {
 
     /// W4-f2 closeout (e9b tail union, research/94 §10) — one
     /// `Sounds/Custom/` NPC trackable play by asset name (the Pal pain/joy
-    /// cries `NPC.cs:42983-43001` and the Statue Mimic's scare/jump/laugh
-    /// `:43562-43608`; `SoundID.CreateTrackable`, `SoundID.cs:1072-1096 Pals, :1130-1134 Statue Mimic`).
+    /// cries `NPC.cs:43471-43489` and the Statue Mimic's scare/jump/laugh
+    /// `:44056-44102`; `SoundID.CreateTrackable`, `SoundID.cs:1072-1096 Pals, :1130-1134 Statue Mimic`).
     /// The style façade (`SoundEngine.cs:93-99`) consumes the
     /// `GetRandomPitch` NextFloat on the audio-only stream (the Pal rows
     /// variance 0, the Statue Mimic rows 0.1 — the draw still happens),
     /// then the attenuation gate, then case 42
-    /// (`LegacySoundPlayer.cs:1376-1381`): no volume tweak, no gameplay
+    /// (`LegacySoundPlayer.cs:1387-1392`): no volume tweak, no gameplay
     /// draw, the style's own volume; the variation is drawn through
     /// `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`, `style_random`,
     /// AUDIT-3 c0441), so the multi-variation laugh plays `{base}_{0..2}`.
@@ -4270,7 +4270,7 @@ impl Audio {
     /// RainbowBoulder, (int)PositionInWorld.X, (int)PositionInWorld.Y)`).
     /// `SoundID.RainbowBoulder = CreateTrackable("rainbow_boulder")`
     /// (`SoundID.cs:1066`, one variation, volume 1, variance 0) — case 42
-    /// (`LegacySoundPlayer.cs:1376-1381`): the façade's NextFloat rides the
+    /// (`LegacySoundPlayer.cs:1387-1392`): the façade's NextFloat rides the
     /// audio-only stream, the gate, then NO gameplay draw. The int overload
     /// truncates the position (`SoundEngine.cs:88-91`).
     pub fn play_rainbow_boulder(&mut self, x: f32, y: f32) -> Option<&'static str> {
@@ -4355,7 +4355,7 @@ impl Audio {
     /// (int)position.Y, hermesStepSound.SoundStyle)`). The int overload
     /// (`SoundEngine.cs:102-108`) draws NO `GetRandomPitch` NextFloat.
     ///
-    /// Type 17 (`SoundID.Run`, the default cue — `Player.cs:35947-35949`):
+    /// Type 17 (`SoundID.Run`, the default cue — `Player.cs:36285-36287`):
     /// case 17 (`LegacySoundPlayer.cs:854-864`) stops the previous instance
     /// (the standing D4 deviation), plays `Sounds/Run` and rolls the pitch
     /// `Main.rand.Next(-10, 11) * 0.01` (`:862`) — the draw rides the
@@ -4363,7 +4363,7 @@ impl Audio {
     /// `UpdatePlayers` swap) and only AFTER the attenuation gate passed
     /// (`:369-436` precedes the switch). The style is unused (`-1`).
     ///
-    /// Type 2 style 24 (the Moon Lord legs' override, `Player.cs:35959-35964`):
+    /// Type 2 style 24 (the Moon Lord legs' override, `Player.cs:36297-36301`):
     /// the INT overload's case-2 body — no `GetRandomPitch` NextFloat
     /// (`SoundEngine.cs:99` is the style overload only), just case 2's
     /// `Main.rand` pitch roll after the gate (AUDIT-19
@@ -4416,16 +4416,16 @@ impl Audio {
     }
 
     /// S1-E-21f — one player-hurt play (`Player.PlayHurtSound`,
-    /// `Player.cs:38569-38712`): the legacy id-1 family (voice variant 1,
-    /// the default `Player.cs:56045` arm `:38704`). The local player's cue
-    /// is unpositioned (`:38572-38575`: `vector = (-1, -1)`), so the C#'s
+    /// `Player.cs:38948-39102`): the legacy id-1 family (voice variant 1,
+    /// the default `Player.cs:39089` arm `SoundID.DefaultPlayerHurt`). The local player's cue
+    /// is unpositioned (`Player.cs:38951-38954`: `vector = (-1, -1)`), so the C#'s
     /// attenuation walk takes the `x == -1` flag arm — no distance gate,
     /// only the volume-slider checks.
     ///
     /// Case 1 (`LegacySoundPlayer.cs:503-515`): ONE `Main.rand.Next(3)`
     /// variation pick (`:505`) — `Player_Hit_<n>`, NO pitch draw; the
     /// caller's `pitchOffset` (`Utils.Remap(voicePitchOffset, -1, 1, -0.7,
-    /// 0.7)`, `Player.cs:38699-38700`) clamps at `:1421`. The int overload
+    /// 0.7)`, `Player.cs:39079`) clamps at `:1421`. The int overload
     /// (`SoundEngine.cs:102-108`) draws NO `GetRandomPitch` NextFloat. The
     /// pick rides the `UpdatePlayers` stream (`Player.Hurt` runs under the
     /// `Main.cs:18034` swap) and only AFTER the gate passed. The instance
@@ -4599,8 +4599,8 @@ impl Audio {
     }
 
     /// W4-e10 — one player-hurt NPC-family play (`Player.PlayHurtSound`'s
-    /// mount/armor arms, `Player.cs:38655`/`:38660`/`:38665`/`:38670`/
-    /// `:38675`/`:38681`/`:38691`: `PlaySound(3|4, vector, style)` — the
+    /// mount/armor arms, `Player.cs:39034`/`:39039`/`:39044`/`:39054`/
+    /// `:39060`/`:39070`: `PlaySound(3|4, vector, style)` — the
     /// int overload, NO `GetRandomPitch`). Case 3 (`LegacySoundPlayer.cs:
     /// 646-672`): the 20..54/55/56 ×0.5 volume arms (the Basilisk's 47 and
     /// the Goat/Slime's 4), the ONE `Next(-10, 11) * 0.01` pitch draw
@@ -4614,6 +4614,8 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:83-86` — the Vector2 overload truncates to int.
+        let (x, y) = (x.trunc(), y.trunc());
         let cue = match (sound_id, style_num) {
             (3, 2) => "NPC_Hit_2",
             (3, 5) => "NPC_Hit_5",
@@ -4853,7 +4855,7 @@ impl Audio {
     // behaviour-neutral.
 
     /// S1-E-21f — the revenge pickup's coin ping (`NPC.moneyPing`,
-    /// `NPC.cs:90052-90054`: `PlaySound(38, pos)` at the DROP's top-left
+    /// `NPC.cs:91316-91318`: `PlaySound(38, pos)` at the DROP's top-left
     /// position — positioned, unlike the inventory chime). Same case-38
     /// draws as [`Audio::play_pickup_sound`]; the caller passes the
     /// `UpdateItems` stream (`WorldItem.UpdateItem` runs under the
@@ -5138,7 +5140,7 @@ impl Audio {
         Some(cue)
     }
 
-    /// `MessageBuffer.cs:4134-4144` — the `132 PlayLegacySound` client play.
+    /// `MessageBuffer.cs:4240-4252` — the `132 PlayLegacySound` client play.
     /// `def` is `SoundID.SoundByIndex[key]`; `style`/`volume`/`pitch` are the
     /// optional overrides (`None` = the style's own field). C# clamps a wire
     /// volume to 0..1 and a wire pitch to -1..1 and otherwise uses
@@ -9881,24 +9883,31 @@ mod tests {
 
     #[test]
     fn the_surface_tail_blood_rain_and_wind() {
-        // Night: blood moon 2 over rain 19 over night 3 (`:13232-13240`).
+        // The rain arms read `cloudAlpha > 0f` (`Main.cs:13197`/`:13238`);
+        // `env.rain` is the producer's `IsItRaining` = `cloud_alpha > 0.0`
+        // (`rain.rs`), so a rain fixture carries cloud_alpha = 1.0.
+        // Night: blood moon 2 over rain 19 over night 3 (`:13232-13244`).
         let mut m = system();
         let mut e = env(false);
+        e.cloud_alpha = 1.0;
         e.blood_moon = true;
         e.rain = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 2);
         let mut m = system();
         let mut e = env(false);
+        e.cloud_alpha = 1.0;
         e.rain = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 19);
+        // Dry night (cloud_alpha == 0.0): the plain night track 3 (`:13244`).
         let mut m = system();
         m.decide_new_music(env(false));
         assert_eq!(m.new_music, 3);
-        // Day rain: the morning split on the clock (`:13199-13206`).
+        // Day rain: the morning split on the clock (`:13197-13206`).
         let mut m = system();
         let mut e = env(true);
+        e.cloud_alpha = 1.0;
         e.rain = true;
         e.clock = 5000.0;
         m.decide_new_music(e);
@@ -9907,6 +9916,10 @@ mod tests {
         let mut m = system();
         m.decide_new_music(e);
         assert_eq!(m.new_music, 19);
+        // Dry day (cloud_alpha == 0.0): the 1/18 alternates, no rain track.
+        let mut m = system();
+        m.decide_new_music(env(true));
+        assert!(matches!(m.new_music, 1 | 18));
         // The windy-day override rides AFTER the 1/18 pick (`:13226-13229`).
         let mut m = system();
         let mut e = env(true);
@@ -10069,19 +10082,19 @@ mod tests {
         e.shimmer = true;
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 72);
-        // The sandstorm zone → Otherworld Desert (66, `:11955-11957`).
+        // The sandstorm zone → Otherworld Desert (66, `Main.cs:12238-12241`).
         let mut e = env(true);
         e.drunk = true;
         e.sandstorm = true;
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 66);
-        // Underground (not ocean) → Otherworld Underground (65, `:12093-12096`).
+        // Underground (not ocean) → Otherworld Underground (65, `Main.cs:12343-12379`, 65 at `:12378`).
         let mut e = env(true);
         e.drunk = true;
         e.underground = true;
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 65);
-        // Jungle → Otherworld Jungle (86, `:12028`).
+        // Jungle → Otherworld Jungle (86, `Main.cs:12303-12313`, 86 at `:12311`).
         let mut e = env(true);
         e.drunk = true;
         e.jungle = true;
@@ -10098,8 +10111,8 @@ mod tests {
         e.drunk = true;
         e.remix_world = true;
         m.decide_ladder(e, &mut rng);
-        // `Main.cs:12927-12930`: on the normal ladder a remix surface day
-        // picks Otherworld Day (42), not the 1/18 overworld alternates.
+        // `Main.cs:13191-13194`: on the normal ladder a remix surface day
+        // picks 42 (MusicID.SpaceDay), not the 1/18 overworld alternates.
         assert_eq!(m.new_music, 42, "remixWorld = the normal ladder's 42");
         let mut e = env(true);
         e.drunk = true;
@@ -10160,7 +10173,7 @@ mod tests {
         m.decide_new_music(e);
         assert_eq!(
             m.new_music, 22,
-            "ocean day falls through the underground arm (`:12904-12924`)"
+            "ocean day falls through the underground arm (`Main.cs:13080`/`:13188`)"
         );
         // The same position outside the ocean still plays the underground pair.
         let mut m = system();
@@ -10493,7 +10506,7 @@ mod tests {
         e.boss_music = Some(98);
         m.decide_new_music(e);
         assert_eq!(m.new_music, 32);
-        // The menu ladder returns BEFORE the tail (`:12531`).
+        // The menu ladder returns BEFORE the tail (`Main.cs:12795`).
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
@@ -10502,7 +10515,7 @@ mod tests {
         m.decide_new_music(e);
         assert_eq!(m.new_music, 51, "the title track, not the event");
         // The music box still wins over the tail (the override pass runs
-        // after `decide_new_music` returns — `:11076+`).
+        // after `decide_new_music` returns — `Main.cs:11379-11781`).
         let mut m = system();
         let mut e = env(false);
         e.moon_tail_band = true;
@@ -10632,7 +10645,7 @@ mod tests {
     #[test]
     fn the_town_gate_needs_three_npcs_and_no_shadow_candle() {
         // `flag23` (`:12482`): TownNPCCount >= 3 && !ZoneShadowCandle; the
-        // blood-moon night keeps the regular tail (`:12674`'s gates).
+        // blood-moon night keeps the regular tail (`Main.cs:12939-12941`'s gates).
         let mut m = system();
         let mut e = env(true);
         e.town_npcs = 3;
@@ -10683,7 +10696,7 @@ mod tests {
         let e = env(false);
         m.decide_new_music(e);
         assert_eq!(m.new_music, 3, "a lantern night plays the ordinary night track");
-        // The town night: 47 (`flag23` `:12674`) — the ONLY lantern-adjacent
+        // The town night: 47 (`flag23` `Main.cs:12939-12941`) — the ONLY lantern-adjacent
         // change a lantern night can ride is the town-NPC count, and that is
         // the town gate, not a lantern gate.
         let mut m = system();
@@ -10700,7 +10713,7 @@ mod tests {
     #[test]
     fn dw_2_1_item4_cue_maps_to_the_item_legacy_track() {
         // `SoundID.Item4 = new LegacySoundStyle(2, 4)` (`SoundID.cs:422`) —
-        // the dial arm's cue (`Player.cs:32642`/:32652), the same legacy
+        // the dial arm's cue (`Player.cs:32943`/:32952), the same legacy
         // Item track as `Item_1`.
         assert_eq!(sound_type("Item_4"), 2);
     }
@@ -10709,7 +10722,7 @@ mod tests {
     fn w4_e28_item149_cue_maps_to_the_item_legacy_track() {
         // W4-e28 — the Ammo Box's use cue: `SoundID.Item149 = new
         // LegacySoundStyle(2, 149)` (`SoundID.cs:714`), played by
-        // `Player.cs:32634` at `base.position`; `Sounds/Item_149.xnb`.
+        // `Player.cs:32935` at `base.position`; `Sounds/Item_149.xnb`.
         assert_eq!(sound_type("Item_149"), 2);
         assert!(SFX_CUES.iter().any(|(n, _)| *n == "Item_149"));
     }
@@ -10718,7 +10731,7 @@ mod tests {
     fn w4_f34_item179_cue_maps_to_the_item_legacy_track() {
         // W4-f34 — the Dead Cells Potion Station's use cue:
         // `SoundID.Item179 = new LegacySoundStyle(2, 179).WithVolume(0.6f)`
-        // (`SoundID.cs:774`), played by `Player.cs:32616` at
+        // (`SoundID.cs:774`), played by `Player.cs:32917` at
         // `base.position`; `Sounds/Item_179.xnb`. The 0.6 style volume rides
         // the doors arm's volume_scale, not this type mapping.
         assert_eq!(sound_type("Item_179"), 2);
@@ -10727,7 +10740,7 @@ mod tests {
 
     #[test]
     fn the_cue_table_carries_the_legacy_ids() {
-        // `CraftingEffects.cs:51` — `SoundEngine.PlaySound(7)`, `SoundID.Grab`
+        // `CraftingEffects.cs:52` — `SoundEngine.PlaySound(7)`, `SoundID.Grab`
         // (`SoundID.cs`); the grant sound rides the legacy type 7.
         assert_eq!(sound_type("Grab"), 7);
         // Every cue's asset name is its table name (`Sounds/{name}.xnb`).
@@ -10863,7 +10876,7 @@ mod tests {
     }
 
     /// M2-MOUNT-4 (W4-c14) - the Santank ability cues' RNG/volume contract
-    /// (`Mount.cs:3300` Item89 / `:3311` Item11): the INT overload
+    /// (`Mount.cs:3313` Item89 / `:3327` Item11): the INT overload
     /// (`SoundEngine.cs:102`) consumes NO `GetRandomPitch` NextFloat (the
     /// audio-only stream stays untouched), the attenuation gate precedes
     /// the ONE case-2 `Next(-6, 7)` pitch draw (`LegacySoundPlayer.cs:632`),
@@ -10920,7 +10933,7 @@ mod tests {
     /// `Sounds/Custom/` trackables ride the legacy id 42.
     #[test]
     fn the_npc_hit_and_death_cues_are_registered() {
-        // The two families (`LegacySoundPlayer.cs:646`/`:676`).
+        // The two families (`LegacySoundPlayer.cs:646`/`:673`).
         assert_eq!(sound_type("NPC_Hit_1"), 3);
         assert_eq!(sound_type("NPC_Hit_2"), 3);
         assert_eq!(sound_type("NPC_Killed_1"), 4);
@@ -10984,7 +10997,7 @@ mod tests {
             None
         );
         assert_eq!(rng.peek(), peek, "the inaudible play is draw-free");
-        // A trackable hit (case 42, `:1376-1381`): no gameplay draw; the
+        // A trackable hit (case 42, `LegacySoundPlayer.cs:1387-1392`): no gameplay draw; the
         // `LegacySoundStyle.Style` getter (`LegacySoundStyle.cs:20-30`) picks
         // `Random.Next(80, 86)` on the audio-only `style_random` stream
         // (`DD2_GoblinHurt`, 6 variations, `SoundID.cs:904`), AUDIT-3 c0441.
@@ -11004,8 +11017,9 @@ mod tests {
     }
 
     /// W4-c13 — the voice-override hit play's RNG contract
-    /// (`NPC.cs:81490-81549` → `SoundEngine.cs:93-99` → case 42
-    /// `LegacySoundPlayer.cs:1376-1381`): the `GetRandomPitch` NextFloat
+    /// (`NPC.cs:82482-82516` — CatHurt `:82490`, BellHurt `:82503`,
+    /// FrogHurt `:82515` → `SoundEngine.cs:93-99` → case 42
+    /// `LegacySoundPlayer.cs:1387-1392`): the `GetRandomPitch` NextFloat
     /// rides the audio-only stream (variance 0.4), NO gameplay draw; the
     /// Bell arm (`BellHurt`, the legacy id-2 style 35, `SoundID.cs:1140`)
     /// instead spends ONE `Next(-6, 7)` on the strike's stream (case 2's
@@ -11069,9 +11083,12 @@ mod tests {
     }
 
     /// S1-E-21h — the projectile cue play's RNG contract: every ported
-    /// site is a legacy id-2 style play, so the case-2 default pitch arm
-    /// (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`) rides the caller's
-    /// stream ONLY after the attenuation gate passed — the E21e/E21c
+    /// site is a legacy id-2 style play, so the case-2 pitch arm
+    /// (`LegacySoundPlayer.cs:611-632`) rides the caller's stream ONLY
+    /// after the attenuation gate passed — the default `Next(-6, 7)` on the
+    /// unrowed styles, the dedicated `Next(-20, 21) * 0.001` (132) and
+    /// `Next(-50, 51) * 0.003` (153) windows on those (`:618-623`, witnessed
+    /// in `s1_e_21h_d76_the_proj_bank_gaps_and_the_whip_npc_families`) — the E21e/E21c
     /// attenuation-BEFORE-draws precedent, on the `UpdateProjectiles`
     /// stream the pool drain passes.
     #[test]
@@ -11129,7 +11146,7 @@ mod tests {
     }
 
     /// W4-d21 fold 2 — the digtoise joy cue (`SoundID.PalDigtoiseJoy`,
-    /// `Projectile.cs:38517`, style 289 / id 42): the trackable case-42
+    /// `Projectile.cs:39171`, style 289 / id 42): the trackable case-42
     /// path plays the pinned single variation, NO gameplay draw (the
     /// GetRandomPitch NextFloat rides the audio-only stream). An unlanded
     /// id-42 style (the achievement, style 0) still refuses draw-free.
@@ -11192,6 +11209,26 @@ mod tests {
                 "cue {cue} tracks the id-2 family"
             );
         }
+        // The dedicated case-2 pitch arms (`LegacySoundPlayer.cs:618-623`):
+        // 132 = Next(-20, 21) * 0.001, 153 = Next(-50, 51) * 0.003; 159
+        // takes the default Next(-6, 7) arm on a fresh slot (with the ×0.75
+        // volume tweak, `:580-588`). Each spends exactly one draw in its own
+        // window, not the default `Next(-6, 7)`.
+        for (style, lo, hi) in [(132, -20, 21), (153, -50, 51), (159, -6, 7)] {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(3);
+            let mut witness = UnifiedRandom::new(3);
+            let _ = witness.next_range(lo, hi);
+            let cue = audio
+                .play_proj_sound((2, style), 0.0, 0.0, 0.0, 1.0, &mut rng)
+                .unwrap_or_else(|| panic!("style {style} resolves"));
+            assert_eq!(cue, format!("Item_{style}").as_str());
+            assert_eq!(
+                rng.peek(),
+                witness.peek(),
+                "style {style}: exactly one Next({lo}, {hi}) pitch draw"
+            );
+        }
         // The Crimson Whip's NPCHit9 (id 3): one Next(-10, 11) pitch draw.
         let mut audio = Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
@@ -11239,7 +11276,10 @@ mod tests {
         l.sound_volume = 0.0;
         audio.set_listener(l);
         assert_eq!(audio.play_shatter_sound(0.0, 0.0, 0.35), None);
-        // Out of attenuation range: refuses.
+        // Out of attenuation range: refuses (restore the listener first — a
+        // muted listener would trip the `:369` volume gate instead).
+        l.sound_volume = 1.0;
+        audio.set_listener(l);
         assert_eq!(audio.play_shatter_sound(5000.0, 0.0, 0.35), None);
     }
 
@@ -11450,7 +11490,7 @@ mod tests {
     }
 
     /// S1-E-21h f1 fifth batch — the rocket families' Item62 bank gap
-    /// resolves (`Kill_Bombs_DoUsualKillCode` `Projectile.cs:77737`-`:78146`),
+    /// resolves (`Kill_Bombs_DoUsualKillCode` `Projectile.cs:72019`/`:79478`),
     /// and the style plays its one case-2 `Next(-6, 7)` pitch draw on the
     /// caller's stream only when audible. Written, NOT run — code-only mode.
     #[test]
@@ -11479,7 +11519,7 @@ mod tests {
 
     /// S1-E-21h d77 deferred-arm wave — the queue's `volumeScale` term
     /// (`SoundEngine.cs:93`'s fourth argument): the DD2 Goblin Bomb's
-    /// `Kill()` cue (`Projectile.cs:71906`) plays the case-2 style-14 asset
+    /// `Kill()` cue (`Projectile.cs:73165`) plays the case-2 style-14 asset
     /// at `type.Volume = 0.5` (`SoundID.cs:840`'s `.WithVolume(0.5f)`).
     /// The scale rides `LegacySoundPlayer.cs:1422` AFTER the gate and the
     /// case-2 tweaks — the RNG census and the refusal shape stay the
@@ -11499,7 +11539,7 @@ mod tests {
         assert_eq!(
             audio.play_proj_sound_scaled((2, 14), 0.0, 0.0, 0.0, 0.5, &mut rng),
             Some("Item_14"),
-            "the DD2 Goblin Bomb's Item14 asset (`Projectile.cs:71906`)"
+            "the DD2 Goblin Bomb's Item14 asset (`Projectile.cs:73165`)"
         );
         assert_eq!(rng.peek(), witness.peek(), "exactly one gameplay draw");
         // The row carries the C#'s own `.WithVolume(0.5f)` (`SoundID.cs:840`).
@@ -11552,7 +11592,7 @@ mod tests {
     /// S1-E-21h f1 final phase — the queue's sixth term (`volumeScale`,
     /// `SoundEngine.cs:93`'s fourth argument) adopted from d77's pushed
     /// seam (`9d35874a`). The DD2 Goblin Bomb's `Kill()` cue
-    /// (`Projectile.cs:71906`) plays the case-2 style-14 asset at
+    /// (`Projectile.cs:73165`) plays the case-2 style-14 asset at
     /// `type.Volume = 0.5` (`SoundID.cs:840`'s `.WithVolume(0.5f)`); the
     /// scale rides `LegacySoundPlayer.cs:1422` AFTER the gate and the
     /// case-2 tweaks — the RNG census and the refusal shape stay the
@@ -11620,13 +11660,13 @@ mod tests {
     // was removed.
 
     /// S1-E-21h f1 FINAL phase — the second owed wave's façade routes:
-    /// the 1054 SpiderBoulder's NPCHit29 (`Projectile.cs:74867`, the STYLE
+    /// the 1054 SpiderBoulder's NPCHit29 (`Projectile.cs:76395`, the STYLE
     /// overload per AUDIT-19 `a19-audio-npc-hit-death-4` — one audio-only
     /// GetRandomPitch NextFloat, case 3's 20..54 ×0.5 arm + ONE
     /// `Next(-10, 11)` pitch after the gate, `LegacySoundPlayer.cs:646-
-    /// 672`), the 1047 RainbowBoulder's case-42 trackable (`:71194`,
+    /// 672`), the 1047 RainbowBoulder's case-42 trackable (`:72382`,
     /// `SoundID.cs:1066` — one variation, NO gameplay draw) and the 655
-    /// BeeHive's default-Style NPCDeath1 (`:75082`, case 4's one pitch).
+    /// BeeHive's default-Style NPCDeath1 (`:76627`, case 4's one pitch).
     /// Written, NOT run — code-only mode.
     #[test]
     fn s1_e_21h_f1_final_the_second_owed_wave_routes_resolve() {
@@ -13259,7 +13299,7 @@ mod tests_module_scope {
         let mut rng = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
         let slot = witness.next_range(57, 59);
-        let _ = witness.next_range(-40, 41);
+        let pitch_roll = witness.next_range(-40, 41);
         let cue = audio
             .play_meowcart_sound(5, 0.0, 0.0, &mut rng)
             .expect("audible");
@@ -13269,11 +13309,11 @@ mod tests_module_scope {
         // PRODUCTION play's emit (the test-only `record_emit` seam), not on
         // `meowcart_case37`'s own `style * 0.05` expression. The expected
         // literals are the C# case-37 formula's values
-        // (`LegacySoundPlayer.cs:1340`: `num2 = Style * 0.05`); the decompiled
-        // player is absent from this repo, so the constant cannot be re-read.
+        // (`LegacySoundPlayer.cs:1337-1347`: `num2 = Style * 0.05`,
+        // `Pitch = (float)Main.rand.Next(-40, 41) * 0.01f`).
         let (_, volume, pitch) = last_emit().expect("the landing play emitted");
         assert!((volume - 0.25).abs() < 1e-6, "style 5 → 0.25");
-        assert!(pitch.abs() <= 0.40 + 1e-6, "the Next(-40, 41) window");
+        assert_eq!(pitch, pitch_roll as f32 * 0.01, "the Next(-40, 41) window");
         // The bumper style's scale, on the same production seam.
         let mut rng = UnifiedRandom::new(7);
         assert_eq!(
@@ -13755,6 +13795,39 @@ mod tests_module_scope {
         let mut audio = Audio::new(None);
         assert!(audio.female_hit_slots.iter().all(|s| s.is_none()));
         assert!(audio.research_slots.iter().all(|s| s.is_none()));
+        // Case 20 (`:911-923`): the ONE `Next(0, 3)` slot pick after the gate
+        // (no pitch draw), the `Female_Hit_<slot>` cue and the slot Stop +
+        // re-store through `SoundInstanceFemaleHit[3]`.
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        let slot = witness.next_range(0, 3);
+        let want = match slot {
+            0 => "Female_Hit_0",
+            1 => "Female_Hit_1",
+            _ => "Female_Hit_2",
+        };
+        assert_eq!(
+            audio.play_female_hurt_sound(0.0, &mut rng),
+            Some(want),
+            "case 20: the slot pick rides the stream"
+        );
+        assert_eq!(rng, witness, "case 20: exactly one Next(3) draw");
+        assert_eq!(audio.played_count(), 1, "the female-hit cue is emitted");
+        // A second play through the wrapper repeats the single draw and emit.
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        let slot = witness.next_range(0, 3);
+        let want = match slot {
+            0 => "Female_Hit_0",
+            1 => "Female_Hit_1",
+            _ => "Female_Hit_2",
+        };
+        assert_eq!(audio.play_female_hit_sound(&mut rng), Some(want));
+        assert_eq!(rng, witness, "the hit wrapper: exactly one Next(3) draw");
+        assert_eq!(audio.played_count(), 2, "the second female-hit emits");
+        // Headless (no output device): the slot store is the `None` sink, so
+        // the pool stays all-None even after the Stop + re-store.
+        assert!(audio.female_hit_slots.iter().all(|s| s.is_none()));
         // Case 63: one Next(1, 4) after the gate, no pitch draw; the asset is
         // the picked slot's `Research_<slot>`.
         let mut rng = UnifiedRandom::new(7);

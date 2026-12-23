@@ -1111,10 +1111,14 @@ ticks the animation counters on the 60 Hz clock, the draw half runs
   is a pure function of the frame index (a walk inside the cached pass made the feed
   depend on the reuse pattern).
 - `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1046-1065`): 50+ steps into a
-  lit fall, a 1-in-20000 draw scaled by the brightest light channel spawns a `Dust` 43
-  sparkle beside the stream (velocity zeroed). The sparkles ride the rain module's dust
-  drawing (`Dust` frame 43, scale 0.5) and fade with the generic dust decay
-  (`alpha -= 25` per tick) вЂ” the type's own AI is not ported.
+  lit fall, a 1-in-20000 draw scaled by the brightest light channel calls
+  `Dust.NewDust(..., 43, 0, 0, 254, Color.White, 0.5f)` into the shared `Main.dust` pool
+  (velocity zeroed). The port routes it inline through `DustPool::new_dust` from
+  `WaterfallManager::draw_with_rng` (cull, occupancy/pressure scans and the six default
+  draws on the global `Main.rand` stream, sharing the 6000-slot budget with the rain
+  splashes), ticks the type-43 AI in `dust_physics::type_chain` (`Dust.cs:1402-1448`)
+  and draws it in the generic bounded `DrawDust` lane (`maxDustToDraw`). The legacy
+  seed-only `WaterfallManager::draw` wrapper and `Rain::sparkles` lane stay for tests.
 - Honeyfall lane + the water-style ambience scan (W4-g75, code-only): the second
   `DrawWaterfall` ambience arm (`WaterfallManager.cs:708-729`, locals `:328-332`,
   store `:960-962`) now rides a second `AmbientScan` out of `WaterfallManager::draw`
@@ -2657,12 +2661,12 @@ The per-row quirks are applied *after* the offsets, exactly like the source: cor
 row 0 by `+50` for `105` and `-350` for `174`, and row 2's `175` by `-1000` in X, `-400` in
 Y plus one extra tile (`:60206-60291`); hallow's first `SkyManager` boundary is
 `1.2f / parallax` after the offset override (`:60788`); mushroom closes with
-`DrawToDepth(1f)` (`:60186`). (The snow close the earlier port carried was a
+`DrawToDepth(1f)` (`:61868`). (The snow close the earlier port carried was a
 deviation — `DrawSurfaceBG_Snow` has **no** trailing `DrawToDepth`, its stratum
 waits for the `DrawRemainingDepth` flush like the other biomes; fixed by
 W4-g71.) Row 1 of corrupt/jungle/forest is mirrored
 (`SpriteEffects.FlipHorizontally`), mushroom's three rows each replace the tint with the
-glow colour (`:60001/60065/60127`), clamped at or above the base colour's byte.
+glow colour (`:60001/60065/60127`, rows at `:61681/61746/61809`), clamped at or above the base colour's byte.
 
 The animated sheets (`GetBackgroundRect`, `Main.cs:61220-61262`) sample a 2Г—2 grid: `235`
 every 20 ticks, `219/220/221/271/272/273/302/303/305/307/309/311/313/315/317/326/337/338/341`
@@ -2670,7 +2674,7 @@ every 15, `281` every 5, then `Inflate(0, -2)`. `background_frame` halves `w`/`h
 `Main.backgroundWidth/Height` are already halved for those ids at load (`:59046-59072`).
 
 **Deviation (Mushroom glow RNG).** `DrawSurfaceBG_Mushroom` rolls
-`Main.rand.Next(28, 42)` once per row (`:60002/60066/60128`). The port derives that value
+`Main.rand.Next(28, 42)` once per row (`:61681/61746/61809`). The port derives that value
 from `Main.GameUpdateCount` and the row index through `next_rand` instead of consuming
 `Main.rand`, so the draw path never advances the simulation's RNG stream вЂ” a hard
 invariant of the port (a draw-time draw would desync world generation against the
@@ -5498,6 +5502,37 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
     rather than vanilla's `Preferences.Get` keeping the field default
     (`Preferences.cs:176-190`); changing that is a parser-wide change, not a
     settings one, so it is recorded here instead.
+  - **`config.json` writer deviations (deliberate).** (1) The 20 `Key*` rows
+    (`KeyUp`..`KeyMapAlphaDown`) that `to_json`/`bind_block` writes are a
+    port-only legacy-persistence bridge: vanilla `Main.SaveSettings`
+    (`Main.cs:4360-4478`) writes none of them (keybinds persist in
+    `input profiles.json` via `PlayerInput.Save()`, `Main.cs:4475`) and
+    `LoadSettings` only reads them back for a pre-1.3 file
+    (`Main.cs:4838-4859`). (2) ~19 engine-only vanilla keys the port does not
+    model (`UPnPEnabled`, `ClientUUID`, `Support4K`, `QuickLaunch`, `Display`,
+    `DisplayScreen`, `WaterfallDrawLimit`, …) are not in `to_json`;
+    `Settings::save_to` re-emits them from the file being replaced, so a port
+    save keeps every `Main.SaveSettings` key. (3) A malformed config that is
+    not valid JSON (a bare `"Key": value` line) is still applied by the
+    port's line walk; C# `Preferences.Load` fails `JsonConvert.DeserializeObject`
+    (`Preferences.cs:79`), catches it (`:105-108`) and leaves every option at
+    its static default. The port keeps this leniency for its own pre-parity
+    files; it is not C# parity.
+  - **Unknown legacy `Key*` names (deliberate deviation, c21163).** Vanilla's
+    pre-1.3 block copies each `Key*` string verbatim into
+    `PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus`
+    (`Main.cs:4838-4879`), so an unknown key name is stored and simply
+    resolves to no key. The port accepts only names `input_map::is_bind_name`
+    knows (`""`, keyboard names, `Mouse1`-`Mouse5`), so a hand-edited unknown
+    row keeps its default instead of going dead. The `Key*` rows are also
+    read regardless of `LastLaunchedVersion` because the port's bind table
+    lives in `Settings` rather than `input profiles.json`.
+  - **Unmodelled vanilla keys preserved (c21158).** `SaveSettings` Puts ~24
+    keys the port has no field for (`UPnPEnabled`, `ClientUUID`, `Support4K`,
+    `DisplayScreen`, `CraftingControlMode`, `WaterfallDrawLimit`, …,
+    `Main.cs:4364-4472`); `Settings` keeps those top-level entries in
+    `extra_config` on load and `to_json` writes them back verbatim, so a
+    config shared with a vanilla install keeps its values.
 * **Stored without consumers yet** (visual-only, spec В§9.1): the volume sliders
   (no audio engine reads the volumes), the six Effects toggles / smart-cursor
   flags / `FlashyEffects*` (no gameplay consumer), `resource_sets` (the HUD
@@ -5737,7 +5772,12 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `TrimDisplayIfOverElementDimensions` display trims **landed 2026-11-21**
   (W4-d85 doc-sweep: `world_creation::trim_plate_display`, padding 27/40
   on both creation screens); the keyboard's own textbox trim stays
-  unported (research/19 deviation 14).
+  unported (research/19 deviation 14). The empty-string guard is a deliberate
+  deviation (AUDIT 4 c23518): C#'s `Utils.TrimLastCharacter("")` calls
+  `TrimUserString("", -1)` and throws `ArgumentOutOfRangeException` on
+  `Substring(0, -1)`, while `world_creation::trim_last_character` saturates the
+  length and returns `""` (and `trim_plate_display` breaks on the empty text) —
+  unreachable for a real plate, kept as robustness.
 * **The keyboard draws the desktop layer only** (`ShowGamepadHints` false
   without a gamepad); the 50-key grid layer is kept behind `TR_VK_GRID=1`.
   `HideContents` (`UITextPanel.cs:24`) is modelled (`TextBox.hide_contents`,
@@ -5758,7 +5798,10 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   between a high and a low surrogate (`CursorLeft`/`CursorRight` walk code
   units) inserts at the raw UTF-16 index exactly like `string.Insert`, but
   the two lone surrogate halves rejoin as U+FFFD (`from_utf16_lossy`) instead
-  of staying lone surrogate units; insert index and cursor match the C#; (2) there is no ranged
+  of staying lone surrogate units; insert index and cursor match the C#; a
+  caret past the end (`_cursor > Text.Length`, only reachable by two `Write`s
+  with no visible `DrawSelf` pin) is clamped to the end defensively instead of
+  C#'s `string.Insert` `ArgumentOutOfRangeException` (c22723); (2) there is no ranged
   selection in any of the sources — copy/cut take the whole string;
   (3) `GetInputText`'s `ChatManager.ParseMessage` snippet-delete arm
   (`Main.cs:20110-20111`) is not ported — no text-field consumer produces chat
@@ -5767,7 +5810,11 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   IME — `imeCompositionActive` gates are caller-side and currently always
   false); (5) no consumer is wired yet — the crafting search box
   (`ItemFilters.BySearch`) and the chest rename keep their current paths until
-  their own tasks attach the field.
+  their own tasks attach the field; (6) `KeyboardState::new`/`TextField::new`
+  eagerly seed the caret at the trimmed UTF-16 end (C# starts `_cursor = 0`
+  and pins `Text.Length` only in a visible `DrawSelf`, `UITextBox.cs:86`) —
+  masked while the box is drawn, it differs only for a hidden/never-drawn box
+  or between the edit pass and the next draw (c22725).
   **W4-c25 RETIRE FINAL (SEALED, `docs/research/314-c25-keyboard-text-field-final.md`)**:
   the two-commit census (`420fa3ecf` bindings + `e5daa96f7` docs/anchors),
   the f22 sign co-lane compose re-verified at the moved f22 tip `c727ebc02`
@@ -11145,6 +11192,14 @@ Deliberate deviations / deferred:
   the line cap), and the 1200 cap is the only length gate (the submit-gate
   `SetTextMaxLength`, `:428`). The port's `panel_lines` already caps at 10;
   no scroll is ported because none exists in the source.
+- **The menu keyboard's ctor slide-in is not modelled (audit 4 c22695/c22698)** —
+  C#'s ctor ends `ShouldHideText = true; OffsetDown = 9999; UpdateOffsetDown()`
+  (`UIVirtualKeyboard.cs:462-464`) and only clears them after the first
+  `DrawSelf`'s `base.DrawSelf` (`:818-821`), so the first two drawn frames sit
+  at `Top.Pixels = 9999` with `_textBox.HideSelf = true` before the `-9999`
+  shift lands on the second pass. The port's menu layout resolves at offset 0
+  with visible live text from the first frame (a two-frame visual-only
+  deviation, no state effect).
 - **The front-screen keyboard pauses the sim** — the chest-rename precedent
   (ANALYSIS "Chest UI + world chests (M3-CHEST-UI)"): vanilla keeps the
   world ticking and draws the game UI under `InGameUI`; the port's keyboard
@@ -11665,10 +11720,22 @@ Deviations:
   ONE verbatim hunk on its own branch (tip `91db266ea` still narrow) —
   NEVER take g44's housing.rs wholesale (d118 rewrote
   `solid_tiles_in_box`); research/333 §3 carries both halves.
-- **The homeless anchor tiles**: `Npc.home` conflates homeless + homeTile;
-  the arrival's anchor feeds the immediate `QuickFindHome` and is not
-  stored on a homeless NPC — later re-scans ride the 2 s look pass at the
-  NPC's position (the landed convention).
+- **The type-0 homeless placeholder (audit 4 c21864/c21865/c21866/c21867)**:
+  after a `:4973` retry relocation zeroes `prioritizedTownNPCType`, the port
+  evaluates `QuickFindHome(0)` at the `(bestX, bestY)` anchor and applies its
+  outcome (the `HasArrived` vs `HomelessArrived_{n}` announcement key, one
+  NO_HOBO/event 8 on success, the `Next(6)` draw order), but does not
+  instantiate the active type-0 `Npc` record: the port has no `NpcKind` for
+  type 0 (`kind_from_net_id(0) == None`) and `SetDefaults(0)` yields a
+  nameless `townNPC = false` NPC. The persistent placeholder record is the
+  deliberate deviation.
+- **The homeless anchor tiles (audit 4 c21870)**: `Npc.home` conflates
+  homeless + `homeTile`; C# writes `homeTileX/Y = bestX/bestY` before
+  `QuickFindHome` and leaves them when it fails. The edge arrival records
+  that anchor on `Npc.home_anchor` (audit c21856), which later
+  `QuickFindHome` re-scans and town AI read when `home` is None; this
+  package keeps the `homeless` flag true on a failed scan (`:5694`/`:5699`)
+  and clear on success, matching the C# state.
 - **The `BlockedTooManyNPCs` cap**: the port's live list is a Vec, not the
   fixed 200-slot array — the push always succeeds (the enum arm is kept).
 - **The unlock switch**: only the two modelled flags write; the other
@@ -21796,19 +21863,20 @@ code-only swarm has no compiler); the merge gate runs them.
 
 ## Named RNG streams (`Main.SwapRandom`, S1-A-2)
 
-`crates/tr-app/src/app/rng.rs` ports `Main._rngs` (`Main.cs:1294-1295`) and
-`Main.SwapRandom` (`:3204-3215`) as `NamedRngs` + `RngKey`. The 17 keys are the exact
-strings the decompiled source passes to `SwapRandom`: the 13 nested stage wrappers of
-`DoUpdateInWorld_Inner` (`:17749-17809`) plus `DoUpdateInWorld` (`:17732`), `SpawnNPC`,
-`UpdateLiquid` and `UpdateWorldGen`. Each stream is created lazily as
+`crates/tr-app/src/app/rng.rs` ports `Main._rngs` (`Main.cs:1394`) and
+`Main.SwapRandom` (`:3416-3427`) as `NamedRngs` + `RngKey`. The 17 keys are the exact
+strings the decompiled source passes to `SwapRandom`: the 14 nested stage wrappers of
+`DoUpdateInWorld_Inner` (`:18029-18086`) plus the three wrappers outside it
+(`DoUpdateInWorld` `:18012`, `SpawnNPC` `:18167` in `Main.UpdateWorld_SpawnNPCs`, and
+`UpdateLiquid` `WorldGen.cs:72297`). Each stream is created lazily as
 `UnifiedRandom::new(world_seed)` (`app/rng.rs` `NamedRngs::stream`; the port's a13-rng-01-1 substitution for the C# `new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`, `_sessionRngSeed = (int)DateTime.Now.Ticks` at `:1396` -- the per-key XOR with the key hash is dropped too, so the 17 streams and `global()` are clones of one seed) вЂ” i.e. every key starts
 from the *same* integer and the streams diverge only by how many draws each stage has
 consumed. The C# dictionary is created **once per process** in `Main.Initialize()`
-(`Main.cs:6465`) and no world-load hook clears it вЂ” the stage streams persist across
+(`Main.cs:6748`, with `Main.rand` seeded at `:6746`) and no world-load hook clears it вЂ” the stage streams persist across
 worlds within a session (the S1-A-2 note claimed a per-world reset; the decompile says
-otherwise). The port rebuilds `NamedRngs` per world load (`App::swap_world`): a recorded
-deviation вЂ” deterministic, and identical for the single-world sessions the port models
-(see "The S1-A-11 runtime migration" under S1-A-10 below).
+otherwise). The port matches this: `App::swap_world` carries the live `NamedRngs`
+registry (the bare-`Main.rand` `global` stand-in included) across the rebuild
+(`mod.rs`, a13-rng-01-2), so a swapped world keeps its RNG state like the C#.
 
 The C# swaps the stage's stream into `Main.rand` for the duration of a `using` block.
 The port has no global `Main.rand`, so a stage asks the registry for its key and passes
@@ -21849,8 +21917,8 @@ draw order is a different world, a different loot table and a different set of p
 
 | # | C# source | C# anchor | Port counterpart |
 | --- | --- | --- | --- |
-| 1 | the global `Main.rand` (`UnifiedRandom`) | `Main.cs:1291-1292` | `app/rng.rs` `NamedRngs::global()` вЂ” the bare-`Main.rand` stand-in (S1-A-11); worldgen keeps its own `Streams` contract rng |
-| 2 | a **named** `Main.SwapRandom(key)` stream (`Main._rngs[key] = new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`; the port seeds each key from the bare world seed) | `Main.cs:1294-1295`, `:3204-3215`; stage wrappers `:17749-17809` | `app/rng.rs` `NamedRngs`/`RngKey` (S1-A-2); `clock_rng` в†’ `_rngs["UpdateTime"]` |
+| 1 | the global `Main.rand` (`UnifiedRandom`) | `Main.cs:1391` | `app/rng.rs` `NamedRngs::global()` вЂ” the bare-`Main.rand` stand-in (S1-A-11); worldgen keeps its own `Streams` contract rng |
+| 2 | a **named** `Main.SwapRandom(key)` stream (`Main._rngs[key] = new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`; the port seeds each key from the bare world seed) | `Main.cs:1394`, `:3416-3427`; stage wrappers `:18012`, `:18029-18086`, `:18167`, `WorldGen.cs:72297` | `app/rng.rs` `NamedRngs`/`RngKey` (S1-A-2); `clock_rng` в†’ `_rngs["UpdateTime"]` |
 | 3 | a `FastRandom` (48-bit LCG) вЂ” `WithModifier(x, y)` per tile/position, or a fresh `CreateWithRandomSeed` | `FastRandom.cs:7-11, 27-51, 85-88` | `tile_light/palette.rs` `FastRandom` (exact); the runtime growth draws ride `stream(UpdateWorldGen)` (S1-A-11 вЂ” `WorldGen.genRand` is a `Main.rand` alias) |
 | 4 | a per-call **re-seed** of one of the above вЂ” `Main._drawRand.SetSeed(proj.localAI[0])`, `Main.TileFrameSeed` | `Main.cs:35795`, `:66567`, `:61721` | folded/synthetic seeds (documented deviations) |
 
@@ -21935,12 +22003,13 @@ S1-A-11 moved every runtime stage body off the splitmix bridges onto its named
 C#; the deviations below are the deliberate divergences, grouped:
 
 - **`_rngs` lifetime.** The C# creates `Main._rngs` once per process in
-  `Main.Initialize()` (`Main.cs:6465`) and never clears it вЂ” stage streams persist
-  across world loads within a session. The port rebuilds `NamedRngs` per world load
-  (`App::swap_world`): deterministic, and identical for the single-world sessions the
-  port models. (`NamedRngs::reset` keeps the C#'s lazy per-key creation, `:3210-3212`.)
+  `Main.Initialize()` (`Main.cs:6748`) and never clears it вЂ” stage streams persist
+  across world loads within a session. The port matches this: `App::swap_world`
+  carries the live `NamedRngs` registry (the bare-`Main.rand` `global` stand-in
+  included) across the rebuild (`mod.rs`, a13-rng-01-2). (`NamedRngs` keeps the C#'s
+  lazy per-key creation, `Main.cs:3422-3424`; `NamedRngs::reset` is only a test hook.)
 - **Bare-`Main.rand` seeding.** Vanilla seeds the bare stream from the wall clock вЂ”
-  `new UnifiedRandom((int)DateTime.Now.Ticks)` (`Main.cs:6462-6464`) вЂ” so two vanilla
+  `new UnifiedRandom((int)DateTime.Now.Ticks)` (`Main.cs:6746`) вЂ” so two vanilla
   sessions never replay each other. The port seeds `NamedRngs::global()` with the world
   seed instead: the determinism contract (this section) outranks the wall-clock seeding,
   and no `dotnet`-pinned vector can observe the choice.
@@ -82449,12 +82518,22 @@ in the gap commit — the grep census (165 sites) is authoritative over the
 wave tables; the later waves' site numbers shift by one accordingly.
 Wave B (sites 11-20): `projectile_gore_b.rs`, 5 witnesses written not run.
 `NextVector2Square`/`RotatedByRandom` draw TWO `NextDouble` each
-(`Utils.cs:1251-1254`/`:1697-1700`) — NOT `NextFloat`; the witnesses replay
-`next_double`. The lava-bounce gores upgrade the landed census arms
-(`projectile.rs::ai_aqua_scepter` + the type-27 twin) at wiring: the census
-line is REPLACED by the pool fn (gate + type + kicks + post-writes). The
-volcano's shared `num7 = Next(3,7)` (`:42311`) rides `volcano_gores` as an
-input — the caller draws it between the two dust loops.
+(`Utils.cs:1278-1281`/`:1777-1780`) — NOT `NextFloat`; the witnesses replay
+`next_double`. The lava-bounce gores are wired in the landed census arms
+(`projectile.rs::ai_aqua_scepter` + the type-27 twin) as
+`match gore { Some(g) => lava_bounce_gore, None => <draw census> }`; the
+`None` arm keeps the gate + type roll as a draw pin. The volcano's shared
+`num7 = Next(3,7)` (`:43030`) rides `volcano_gores` as an input — the caller
+draws it between the two dust loops.
+Deliberate deviation: the pirate-jump dust replay in `dust_new_dust_draws`
+(used 14× by `pirate_jump_gore`) is the SIX-DRAW idealisation of
+`Dust.NewDust` (`Dust.cs:177-197`); it omits the prologue (`Dust.cs:78-159`:
+menu/pause/generating/netMode/type guards, the padded-screen cull `:102-108`
+and the >90/80/70/60/50% pool-load `Next(4)/(3)/(2)/(4)/(5)` gates, each of
+which can early-return 6000 or spend one extra gate roll). Exact parity needs
+`DustPool::new_dust` with the live pool + `SpawnCtx` threaded into
+`pirate_jump_gore`; until then the replay assumes an on-screen spawn with the
+pool below 50% full.
 Wave C (sites 21-30): `projectile_gore_c.rs`, 5 witnesses written not run.
 The `AI_147` firework gore row is IDENTICAL at all seven state sites — one
 keep-one `celeb2_gore` fn consuming the landed census's same 7 range draws
@@ -96196,3 +96275,49 @@ passes 0). Three C# arms are deliberately NOT modelled:
   traffic is unaffected; the gate is deliberate port-only hardening for a
   non-vanilla client. Pinned by
   `s1_i_1_d94_npc_portal_teleport_round_trips` in `crates/tr-app/src/net.rs`.
+- **DungeonGlobalSpikes inverted scan ranges: bail instead of throwing
+  (c30465, c30466, c30467, c30468, c30469).** `DungeonGlobalSpikes.Spikes`
+  (`DungeonGlobalSpikes.cs:40-44`, `:137-141`) calls
+  `UnifiedRandom.Next(lo, hi)` with `lo > hi` for degenerate footprints
+  (`worldSurface + 25 > dungeonBounds.Bottom` at `:41`, or the
+  drunk/noSurface redraw `generatingDungeonPositionY + 25 > Bottom` at
+  `:44`/`:141`) and the C# throws `ArgumentOutOfRangeException`
+  (`UnifiedRandom.cs:121-126`) after the preceding draw(s): one x draw before
+  the `:41` throw, two draws (x + world-surface y) before the `:44` throw.
+  The port does not throw (a panic would abort worldgen); `place_spikes_scoped`
+  (`crates/tr-core/src/worldgen/dungeon_features.rs`) consumes exactly those
+  draws (1 / 2) and then returns 0. The degenerate ranges are unreachable for
+  valid dungeon bounds in real worlds. Pinned by
+  `a_box_above_the_surface_scan_places_nothing` and
+  `w4_f24_r3_the_redraw_empty_range_guard_burns_the_scan_draws`.
+
+## Audit 4 FixedStepper catch-up accumulator deviation (p02238: c26948, c26949)
+
+- **`FixedStepper` bursts up to `max_steps` (8) sim steps per frame and clamps the
+  backlog to 8× `step` (c26948).** Deliberate port deviation, documented and retained
+  (not re-timed in this pass: the whole 60 Hz fixed-step simulation and the frame
+  tests' `step_frame` helper, which backdates 100 ms to owe ~6 steps per frame, depend
+  on the catch-up). C# `Main.Update` (`Main.cs:17279-17296`) either runs one
+  variable-dt `DoUpdate` per presented frame (`improvedSubtleFrameSkip = true`, the
+  1.4.6.2 default, paced by `Main.EndDraw`) or, in the non-default
+  `FrameSkipMode.Off`/`Subtle` branch, runs at most ONE update per call (returns
+  early while `UpdateTimeAccumulator < TARGET_FRAME_TIME`) and clamps
+  `UpdateTimeAccumulator` to `[0, 3 * TARGET_FRAME_TIME]` after subtracting the step,
+  discarding the surplus. The port instead runs each world phase through a 60 Hz
+  accumulator (`world_sim/step.rs::FixedStepper`, `max_steps = 8`) that catches up
+  with up to 8 fixed steps per frame, and after `cap_backlog` keeps up to
+  `step * max_steps` of backlog, consumed as bursts on following frames (only the
+  surplus beyond that is dropped). The C# one-step/3×-clamped branch is mirrored only
+  by `app/frame.rs::banked_update_step` behind
+  `FIXED_STEP_CLOCK_LIVE && !IMPROVED_SUBTLE_FRAME_SKIP`. The `step.rs` module and
+  `cap_backlog` doc comments, the "Time" bullet in `docs/code-standards.md` and the
+  "Fixed timestep" bullet in `docs/ATLAS.md` now state the real 8-step/8× behaviour;
+  the walkthrough in `docs/research/01-main-update-loop.md` stays the historical
+  audit record.
+- **`drop_backlog` removed (c26949).** The old player-stepper variant (resetting a
+  backlog beyond `max_steps` to zero instead of clamping) was test-only dead code:
+  the player phase now calls `cap_backlog` like its siblings
+  (`world_sim/player.rs::update_player_body`, with the note that `drop_backlog` let the
+  phases drift apart after a stall). The function, its stale doc comment and the
+  test block asserting the reset were deleted; the stale `max_steps` claim in the
+  `step.rs` test comment is gone with them.

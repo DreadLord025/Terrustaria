@@ -853,7 +853,7 @@ mod tests {
     fn dont_starve_out_of_range_phase_keeps_the_15_seed() {
         // `DontStarveSeed.cs:26-46`: the switch enumerates the eight
         // `MoonPhase` values with no `default`; `Main.cs:65510` seeds 15.
-        for p in 1u8..=7 {
+        for p in 1i32..=7 {
             assert_eq!(dont_starve_minimal_light(p, false), 1);
             assert_eq!(dont_starve_minimal_light(p, true), 35);
         }

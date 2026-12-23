@@ -8,7 +8,7 @@
 //! replayed in source order), the search aliases and the three
 //! `NPCID.Sets.*BestiaryPriority` lists the sorting-id order reads
 //! (`ContentSamples.BestiaryHelper.GetSortedBestiaryEntriesList`,
-//! `ContentSamples.cs:765-773`).
+//! `ContentSamples.cs:751-759`).
 //!
 //! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.6.2).
 
@@ -55,7 +55,7 @@ pub struct TagDef {
 
 /// The tag catalog in id order. Ids 0..56 are the
 /// `GetCommonInfoElementsForFilters` list (`:239`), the
-/// order `GetLowestBiomeGroupIndex` scans (`ContentSamples.cs:775-786`);
+/// order `GetLowestBiomeGroupIndex` scans (`ContentSamples.cs:761-772`);
 /// the remaining ids are catalog tags outside the filter list (Oasis,
 /// SlimeRain, Blizzard, the eight Visuals), ctor order.
 pub const TAGS: &[TagDef] = &[
@@ -999,8 +999,8 @@ pub fn flavor_fallback_key(net_id: i32) -> Option<&'static str> {
 
 /// `NPCID.Sets.TownNpcBestiaryPriority` (`NPCID.cs:4429`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
-/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
-/// but stays -1 for the boss list (`:822-825`).
+/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:788-806`)
+/// but stays -1 for the boss list (`:808-811`).
 pub const TOWN_NPC_BESTIARY_PRIORITY: &[i32] = &[
     22, 17, 18, 38, 369, 20, 19, 207, 227, 353,
     633, 550, 588, 107, 228, 124, 54, 108, 178, 229,
@@ -1011,8 +1011,8 @@ pub const TOWN_NPC_BESTIARY_PRIORITY: &[i32] = &[
 
 /// `NPCID.Sets.NormalGoldCritterBestiaryPriority` (`NPCID.cs:4409`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
-/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
-/// but stays -1 for the boss list (`:822-825`).
+/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:788-806`)
+/// but stays -1 for the boss list (`:808-811`).
 pub const NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY: &[i32] = &[
     46, 540, 614, 303, 337, 443, 74, 297, 298, 671,
     672, 673, 674, 675, 442, 55, 230, 592, 593, 299,
@@ -1023,8 +1023,8 @@ pub const NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY: &[i32] = &[
 
 /// `NPCID.Sets.BossBestiaryPriority` (`NPCID.cs:4418`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
-/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
-/// but stays -1 for the boss list (`:822-825`).
+/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:788-806`)
+/// but stays -1 for the boss list (`:808-811`).
 pub const BOSS_BESTIARY_PRIORITY: &[i32] = &[
     664, 4, 5, 50, 535, 13, 14, 15, 266, 267,
     668, 35, 36, 222, 113, 114, 117, 115, 116, 657,
@@ -1043,7 +1043,7 @@ pub fn entry_tags(net_id: i32) -> &'static [EntryTag] {
         .unwrap_or(&[])
 }
 
-/// `GetLowestBiomeGroupIndex` (`ContentSamples.cs:775-786`): scan the
+/// `GetLowestBiomeGroupIndex` (`ContentSamples.cs:761-772`): scan the
 /// common-filter list BACKWARD, return the first index whose tag the
 /// entry carries; `int.MaxValue` when none matches. Only ids below
 /// `COMMON_FILTER_COUNT` count (the non-filter catalog tags never match);
@@ -1068,7 +1068,7 @@ pub fn has_tag(net_id: i32, tag: u32) -> bool {
 }
 
 /// The `IndexOf`-or-`int.MaxValue` rank of the town/critter priority
-/// lists (`ContentSamples.cs:802-820`).
+/// lists (`ContentSamples.cs:788-806`).
 fn priority_or_max(list: &[i32], net_id: i32) -> i32 {
     list.iter()
         .position(|&x| x == net_id)
@@ -1076,18 +1076,19 @@ fn priority_or_max(list: &[i32], net_id: i32) -> i32 {
         .unwrap_or(i32::MAX)
 }
 
-/// `GetBestiaryTownPriority` (`ContentSamples.cs:802-810`).
+/// `GetBestiaryTownPriority` (`ContentSamples.cs:788-796`).
 pub fn town_priority(net_id: i32) -> i32 {
     priority_or_max(TOWN_NPC_BESTIARY_PRIORITY, net_id)
 }
 
-/// `GetBestiaryNormalGoldCritterPriority` (`ContentSamples.cs:812-820`).
+/// `GetBestiaryNormalGoldCritterPriority` (`ContentSamples.cs:798-806`).
 pub fn gold_critter_priority(net_id: i32) -> i32 {
     priority_or_max(NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY, net_id)
 }
 
-/// `GetBestiaryBossPriority` (`ContentSamples.cs:822-825`): the raw
-/// `IndexOf` — -1 stays -1 (bosses sort before everything else).
+/// `GetBestiaryBossPriority` (`ContentSamples.cs:808-811`): the raw
+/// `IndexOf` — non-bosses return -1 and therefore sort before the listed
+/// bosses (0..61) in the ascending `orderby`; do not remap to `int.MaxValue`.
 pub fn boss_priority(net_id: i32) -> i32 {
     BOSS_BESTIARY_PRIORITY
         .iter()

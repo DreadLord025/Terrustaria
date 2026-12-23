@@ -869,7 +869,7 @@ fn top_placement(px: f32, py: f32, cycle: f32, top_w: f32, top_h: f32) -> ([f32;
 /// the branch position starts at `(x*16 + 16, y*16 + 12)` (left) or
 /// `(x*16, y*16 + 18)` (right, drawn at 40x40 from origin `(0, 30)`, which the
 /// port folds into the same `py - 12` anchor); `X += num12` only when it leans
-/// away from the trunk (`:8358-8361` left-positive, `:8413-8416` right-negative),
+/// toward the trunk (`:8358-8361` left-positive, `:8413-8416` right-negative),
 /// then `X ±= |num12| * 2` (`:8362` / `:8417`), rotating `num12 * num4`
 /// (`cycle * 0.06`). Returns `(position, rotation)`.
 fn branch_placement(part: tree::TreePart, px: f32, py: f32, cycle: f32) -> ([f32; 2], f32) {
@@ -1051,12 +1051,13 @@ mod tests {
         }
     }
 
-    /// The branch placements lean away from the trunk with the sway
-    /// (`TileDrawing.cs:8352-8368` / `:8407-8423`), mirrored per side.
+    /// The branch placements shift X by the sway, mirrored per side
+    /// (`TileDrawing.cs:8352-8368` / `:8407-8423`).
     #[test]
-    fn branch_positions_lean_away_from_the_trunk() {
-        // Left branch anchored at `px - 24, py - 12`; positive sway leans
-        // further left (away) by `cycle + abs(cycle)*2`.
+    fn branch_positions_sway_mirrored_per_side() {
+        // Left branch anchored at `px - 24, py - 12`; positive sway shifts the
+        // branch right (toward the trunk) by `cycle`, plus `abs(cycle)*2`
+        // applied whatever the sign (`TileDrawing.cs:8358-8362`).
         let (pos, _) = super::branch_placement(tree::TreePart::BranchLeft, 48.0, 96.0, 0.5);
         assert!((pos[0] - (48.0 - 24.0 + 0.5 + 1.0)).abs() < EPS);
         assert!((pos[1] - 84.0).abs() < EPS);

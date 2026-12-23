@@ -2494,8 +2494,11 @@ fn use_gas_trap_in_chest(
 /// clear the slots, `Chest.DestroyChest` (empty now → removes), `ClearTile` the
 /// 2×2, then `NewNPC` at `(x*16+16, y*16+32)` (the bottom-center anchor) with
 /// kind 475 (Light) / 473 corrupt / 474 crimson (`WorldGen.crimson` — LIVE,
-/// the g69 `World.crimson` field), and `BigMimicSpawnSmoke` (`:77602`). The
-/// `SendData(34/23)` + `SendTileSquare` relays are the server arms — dropped.
+/// the g69 `World.crimson` field), and `BigMimicSpawnSmoke` (`:77602`). On
+/// `NetRole::Host` the server arms are relayed (`c4688/c4689`): the `34` chest
+/// destroy (`number2` 1, or 5 for tile 467; `:78544`), the `SendTileSquare(-1,
+/// x, y, 3)` (`:78545`), the `23` NPC spawn (`:78554`) and the smoke as the
+/// `51` kind-4 fan-out (`:78449-78453` — the host draws no local dust/gore).
 /// ROSTER ACTIVATION (W4-g61 final): the big-mimic kinds 473-476 LANDED on
 /// `task/W4-d40-npc-kinds-421-490` (`4860cd88b`, batch 9 — own bestiary
 /// entries 473/474/475/476), and `kind_from_net_id` resolves them (the gate
@@ -2550,7 +2553,7 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
     }
     // `:77558-77593`: the BasicChest body — the 2×2 top-left decode, the slot
     // clear, `DestroyChest` (empty now → removes the store entry), `ClearTile`
-    // the 2×2. The `SendData(34)` + `SendTileSquare` relays are server arms.
+    // the 2×2; the `34` + `SendTileSquare` relays run on Host below.
     let mut bx = x;
     let mut by = y;
     // The frame values copy out before the second probe (the `t` borrow of
@@ -2575,6 +2578,18 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
             *s = EMPTY_SLOT;
         }
     }
+    // `:78521` — `int number = Chest.FindChest(x, y)` (the decoded anchor): the
+    // `34` relay's fifth short. `:78539-78543` — `number2 = 1`, or 5 when the
+    // tile is the 467 piggy-bank chest. Both read BEFORE the store removal /
+    // the tile clear (the relays carry the pre-clear state).
+    let relay_chest = find_chest(&app.world_chests, bx, by)
+        .map(|i| i as i16)
+        .unwrap_or(-1);
+    let relay_action: u8 = if app.world.tile(bx, by).is_some_and(|t| t.kind == 467) {
+        5
+    } else {
+        1
+    };
     // `:77575`: `Chest.DestroyChest(bx, by)` — the chest is empty now, so it
     // removes the store entry at the decoded coords (the same chest).
     if let Some(destroy_idx) = find_chest(&app.world_chests, bx, by) {
@@ -2620,6 +2635,21 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
     // then `BigMimicSpawnSmoke`. The d40 kind rows (473-476, `4860cd88b`) are
     // landed, so `kind_from_net_id` (the bestiary-ENTRY read) resolves every
     // arm; the `else` is the unreachable guard.
+    // c4690 — `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`):
+    // `if (Main.getGoodWorld && Main.rand.Next(3) != 0)` — one `Next(3)` on
+    // the `UpdatePlayers` stream (the ChestChangeEvents swap) per NewNPC,
+    // BEFORE `BigMimicSpawnSmoke`'s draws. Kinds 473-475 are not remapped
+    // (`:81733-81740` rewrites only 46/62) but the draw still runs.
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_max(3);
+    }
     let Some((kind, _slime)) = crate::npc::kind_from_net_id(kind_id) else {
         return true; // defensive: an unrostered kind leaves the chest cleared
     };
@@ -2633,6 +2663,28 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
     npc.net_update = true;
     app.npcs.push(npc);
     let npc_slot = app.npcs.len() - 1;
+    // c4688/c4689 — the `:78544-78554` server relays. On the host (`netMode
+    // == 2`) C# sends `SendData(34, -1, -1, null, number2, x, y, 0f, number)`
+    // (the chest destroy: action 1, or 5 for the 467 piggy-bank chest) + the
+    // centred `SendTileSquare(-1, x, y, 3)` (origin (x-1, y-1), 3×3,
+    // `NetMessage.cs:2781-2785`), then the `23` NPC spawn (`:78554`).
+    if let crate::app::NetRole::Host(server) = &app.net {
+        server.broadcast(&crate::net::S2c::ChestUpdates(crate::net::ChestUpdates {
+            action: relay_action,
+            x: bx as i16,
+            y: by as i16,
+            style: 0,
+            chest: relay_chest,
+        }));
+    }
+    if matches!(app.net, crate::app::NetRole::Host(_)) {
+        app.send_tile_square_echo(bx - 1, by - 1, 3, 3);
+        // `:78554` — `NetMessage.SendData(23, -1, -1, null, num8)`: the new
+        // NPC's spawn body, sent now (the cadence's first sighting alone
+        // would land after the `51` below, and the client's kind-4 arm
+        // resolves the slot through `net_npcs`).
+        app.send_npc_spawn_broadcast(npc_slot);
+    }
     // `:77602`: `BigMimicSpawnSmoke` (`NPC.cs:78447-78468`). On the server
     // (`netMode == 2`) the C# sends `51` with `(whoAmI, 4)` and RETURNS
     // without drawing (`:78449-78453`); the burst runs on every client's
@@ -5076,7 +5128,7 @@ mod tests {
     }
 
     /// `Chest.Unlock`/`Chest.Lock` refuse a 2×2 with a missing tile
-    /// (`Chest.cs:348-351`/:430-433) — the C# null-tile check maps to the
+    /// (`Chest.cs:344-347`/:426-429) — the C# null-tile check maps to the
     /// port's bounds check (`world.tile` is `None` out of bounds, the
     /// phase-1 mapping).
     #[test]
@@ -5758,8 +5810,9 @@ mod tests {
     }
 
     /// DW-3.1 — the entity/file seam: `from_wld(records)` then
-    /// `to_wld(entities)` returns the identical wire list (the round-trip the
-    /// byte-level codec tests pin from the other side).
+    /// `to_wld(entities)` round-trips the wire list (the byte-level codec
+    /// tests pin from the other side); the only load-time rewrite is
+    /// `Item.Prefix`'s rejection/re-roll of a stored no-op prefix (below).
     #[test]
     fn test_DW_3_1_from_wld_to_wld_round_trips_the_entity_store() {
         let records = vec![
@@ -5952,7 +6005,7 @@ mod tests {
         assert_eq!(from_wld(&records)[0].slots[0], prefixed_slot(24, 1, 48));
     }
 
-    /// DW-3.3 — the save pre-pass (`SaveChests:1609-1642`): a chest whose four
+    /// DW-3.3 — the save pre-pass (`SaveChests:1635-1668`): a chest whose four
     /// anchor cells are not all active `tileContainer` tiles is destroyed, and
     /// `to_wld` then drops it — the write-time mutation is observable in the
     /// file. One probe cell per way an anchor dies.
@@ -5976,7 +6029,7 @@ mod tests {
             chest_at(70, 70, "OneBadCorner"),
         ];
         // Only the non-anchor cell (71, 71) is retyped: the per-cell
-        // `Main.tileContainer` check (`WorldFile.cs:1643-1658`) kills it.
+        // `Main.tileContainer` check (`WorldFile.cs:1643-1659`) kills it.
         place_chest(&mut w, 70, 70, 21, 0);
         set_tile(&mut w, 71, 71, 1, 0);
         destroy_invalid_anchors(&mut chests, &w);
@@ -6023,7 +6076,7 @@ mod tests {
         assert_eq!(back[0].slots[39], EMPTY_SLOT);
     }
 
-    /// DW-3.4 — the `< 115` stream (`LoadChests:2801-2804`): the dresser fix-up
+    /// DW-3.4 — the `< 115` stream (`LoadChests:2835-2838`): the dresser fix-up
     /// scans the tiles and creates a chest per anchor through
     /// `Chest.CreateChest` — refusing a taken anchor and a full store with the
     /// C# `-1`.
@@ -6092,15 +6145,15 @@ mod tests {
     fn test_DW_3_5_the_citations_are_present() {
         let here = include_str!("chest.rs");
         for anchor in [
-            "WorldFile.SaveChests:1606",
-            "WorldFile.LoadChests:2723",
-            "SaveChests:1609-1642",
+            "WorldFile.SaveChests:1632",
+            "WorldFile.LoadChests:2754",
+            "SaveChests:1635-1668",
             "LoadChests:2815-2830",
-            "FixDresserChests:3269-3282",
-            "Item.cs:49489-49504",
-            "Chest.cs:3664",
-            "ItemID.cs:345",
-            "Main.cs:10076-10080",
+            "FixDresserChests:3305",
+            "Item.cs:41680-41695",
+            "Chest.cs:3698",
+            "ItemID.cs:70",
+            "Main.cs:10362-10366",
         ] {
             assert!(here.contains(anchor), "missing anchor {anchor}");
         }
@@ -7034,6 +7087,52 @@ mod tests {
         );
     }
 
+    /// c4690 — `NPC.NewNPC`'s For-the-Worthy `Main.rand.Next(3)`
+    /// (`NPC.cs:81731-81741`) runs per NewNPC on the `UpdatePlayers` stream
+    /// BEFORE `BigMimicSpawnSmoke`'s draws: a FOR_THE_WORTHY summon's
+    /// post-stream equals a non-FTW world's stream advanced by one `next_max(3)`
+    /// before the same smoke burst.
+    #[test]
+    fn c4690_ftw_summon_consumes_the_new_npc_roll_before_the_smoke() {
+        let mut app_ftw = summon_app(vec![slot(3092, 1)]);
+        let mut app_plain = summon_app(vec![slot(3092, 1)]);
+        let mut app_shifted = summon_app(vec![slot(3092, 1)]);
+        // Same starting UpdatePlayers stream for all three.
+        let start = app_plain
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        *app_ftw.rngs.stream(crate::app::RngKey::UpdatePlayers) = start.clone();
+        let mut advanced = start;
+        let _ = advanced.next_max(3);
+        *app_shifted.rngs.stream(crate::app::RngKey::UpdatePlayers) = advanced;
+        app_ftw.world.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        chest_change_events(&mut app_ftw);
+        chest_change_events(&mut app_plain);
+        chest_change_events(&mut app_shifted);
+        assert_eq!(app_ftw.npcs.len(), 1, "the FTW summon still spawns");
+        let got_ftw = app_ftw
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let got_plain = app_plain
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let got_shifted = app_shifted
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        assert_ne!(
+            got_ftw, got_plain,
+            "the FTW world draws one Next(3) the plain world does not"
+        );
+        assert_eq!(
+            got_ftw, got_shifted,
+            "the FTW roll is exactly one Next(3) before the smoke draws"
+        );
+    }
+
     /// c0549 — `flush_edited_chest_name`'s `33` name byte follows
     /// `NetMessage.cs:901`: `num14 = (byte)text5.Length` — .NET `string.Length`
     /// counts UTF-16 code units (an astral char is 2), so 10 emoji = 20 units
@@ -7098,5 +7197,64 @@ mod tests {
             (255, String::new()),
             "256 UTF-16 units wrap to byte 0 and refuse"
         );
+    }
+
+    /// c4649 - `Chest.Assign` (`Chest.cs:108-112`): an explicit-id `34` place
+    /// rebinds `_chestsByCoords[(x, y)]` to the new chest, so an older live
+    /// chest at the same coords stops being the `FindChest` answer.
+    #[test]
+    fn c4649_explicit_id_place_rebinds_the_coords_lookup() {
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            ..Default::default()
+        });
+        place_chest_direct(&mut app, 10, 19, 21, 0, 1);
+        assert_eq!(app.world_chests[1].tile, (10, 18));
+        assert!(
+            app.world_chests[0].unfindable,
+            "the older duplicate loses the coords key"
+        );
+        assert_eq!(find_chest(&app.world_chests, 10, 18), Some(1));
+    }
+
+    /// c4651 - an explicit-id overwrite at NEW coords leaves the old coords key
+    /// pointing at the overwritten slot's index (`Chest.Assign`,
+    /// `Chest.cs:108-112`): `FindChest(old)` still answers that index.
+    #[test]
+    fn c4651_explicit_id_overwrite_keeps_the_stale_coords_alias() {
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            ..Default::default()
+        });
+        place_chest_direct(&mut app, 30, 40, 21, 0, 0);
+        assert_eq!(app.world_chests[0].tile, (30, 39));
+        assert_eq!(find_chest(&app.world_chests, 30, 39), Some(0));
+        assert_eq!(
+            find_chest(&app.world_chests, 10, 18),
+            Some(0),
+            "the stale old-coords key keeps the overwritten slot's index"
+        );
+    }
+
+    /// c4652 - the occupied-chest set: a chest browsed by ANY player counts as
+    /// in use/locked (`IsLockedOrInUse`, `Chest.cs:174-185`; `IsPlayerInChest`,
+    /// `:267-277`) and `GetCurrentlyOpenChests` (`:279-290`) lists every open
+    /// index, excluding the banks.
+    #[test]
+    fn c4652_occupied_set_covers_every_players_open_chest() {
+        let mut w = world();
+        set_tile(&mut w, 10, 18, 21, 0);
+        let mut chests: Vec<WorldChest> = Vec::new();
+        let idx = create_chest(&mut chests, 10, 18);
+        let others = [99, idx as i32];
+        assert!(is_locked_or_in_use_any(&chests, &w, idx, &others));
+        assert!(using_chest_any(&chests, idx, &others));
+        assert_eq!(currently_open_chests_any(&others), vec![99, idx]);
+        let idle = [99, -1, -2];
+        assert!(!is_locked_or_in_use_any(&chests, &w, idx, &idle));
+        assert!(!using_chest_any(&chests, idx, &idle));
+        assert_eq!(currently_open_chests_any(&idle), vec![99]);
     }
 }

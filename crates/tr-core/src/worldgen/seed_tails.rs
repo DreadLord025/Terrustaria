@@ -1,22 +1,19 @@
 //! The secret-seed tail helpers the Skyblock generator calls
-//! (`WorldGen.cs:22803-22815`) — `DoPooEverywhere` (`:2962-2989`),
+//! (`WorldGen.cs:22993-23018`) — `DoPooEverywhere` (`:2962-2989`),
 //! `DoErrorWorldShuffleBlocks` (`:1082-1269` + `DoErrorWorldGetRandomBlock`
-//! `:1072-1080` + `ErrorWorldSwapTiles` `:1271-1285` +
-//! `Variations.errorWorldAdjustment` `:317-325`), and
-//! `DoAdditionalChangesAroundSpawnIfNeeded` (`:25210-25226` +
+//! `:1072-1080` + `ErrorWorldSwapTiles` `:1271-1286` +
+//! `Variations.errorWorldAdjustment` `:317-324`), and
+//! `DoAdditionalChangesAroundSpawnIfNeeded` (`:25210-25225` +
 //! `PlaceTorchesAroundSpawn` `:25263-25361` + `RemoveSpecificTilesUnderSpawn`
-//! `:25227-25262`).
+//! `:25227-25261`).
 //!
 //! W4-f24 lane A3. These are shared helpers (the C# also calls them from the
-//! Beaches/Life Crystals passes, `:14894`/`:16761` — those call sites belong
+//! Beaches/Life Crystals passes, `:14964`/`:16867` — those call sites belong
 //! to the sibling lanes); this slice ports the bodies for the skyblock
 //! generator's tail. Every draw rides the caller's pass stream
 //! (`WorldGen.genRand`); the torch placement rides the port's `place_torch`
 //! seam and the under-spawn removal the `kill_tile(no_item)` seam (the C#
 //! `KillTile(fail:false, effectOnly:false, noItem:true)`).
-//!
-//! UNWIRED until A4: no pipeline step calls these yet — both classic
-//! world-hash pins stay; `a == b` untouched.
 
 use super::tile_runner::{tile_runner, TileRunnerOpts};
 use crate::seeds::{active_secret_seed_count, MicroSeedFlags, SeedFlags};
@@ -24,12 +21,12 @@ use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
 use crate::tiledata::{SET_CLOUDS, SET_REMOVE_WHEN_UNDER_SPAWN, TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
 
-/// `WorldGen.InWorld(int, int, int fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(int, int, int fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`) — null reads
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) — null reads
 /// as solid; active + tileSolid + !tileSolidTop + !halfBrick + slope 0 +
 /// !inActive.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -70,7 +67,7 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bo
 }
 
 /// `SecretSeed.Variations.errorWorldAdjustment(double)`
-/// (`WorldGen.cs:329-336`) — `< 1` active seeds returns 4, else
+/// (`WorldGen.cs:317-324`) — `< 1` active seeds returns 4, else
 /// `(int)(value * ((count + 3) / 4))` (integer division). The count is the
 /// micro-only `activeSecretSeedCount` (A5-1/A10-4), so the classic flags a
 /// world carries never scale this ladder.
@@ -82,7 +79,15 @@ pub(crate) fn error_world_adjustment(value: f64, micro: MicroSeedFlags) -> i32 {
     (value * ((count + 3) / 4) as f64) as i32
 }
 
-/// `SecretSeed.DoErrorWorldGetRandomBlock` (`WorldGen.cs:1084-1092`) — the
+/// `Main.tileFrameImportant[kind]`: the boot table
+/// (`tileobject::FRAME_IMPORTANT`), OR'd with the partial per-world mirror
+/// (`world.frame_important`, which also carries test-local entries).
+fn frame_important(world: &World, kind: u16) -> bool {
+    crate::tileobject::frame_important(kind)
+        || world.frame_important.get(kind as usize).copied().unwrap_or(false)
+}
+
+/// `SecretSeed.DoErrorWorldGetRandomBlock` (`WorldGen.cs:1072-1080`) — the
 /// `Next(TileID.Count)` re-roll until a plain solid block (not solidTop, not
 /// frameImportant, not dungeon, not 58/226/404).
 pub(crate) fn do_error_world_get_random_block(
@@ -92,7 +97,7 @@ pub(crate) fn do_error_world_get_random_block(
     let mut num = rng.range(0, crate::tiledata::TILE_COUNT as i32);
     while !TILE_SOLID.has(num as u16)
         || TILE_SOLID_TOP.has(num as u16)
-        || world.frame_important[num as usize]
+        || frame_important(world, num as u16)
         || super::dungeon_features::is_dungeon_tile(num as u16)
         || num == 58
         || num == 226
@@ -103,7 +108,7 @@ pub(crate) fn do_error_world_get_random_block(
     num as u16
 }
 
-/// `SecretSeed.ErrorWorldSwapTiles(Tile, Tile)` (`WorldGen.cs:1280-1295`) —
+/// `SecretSeed.ErrorWorldSwapTiles(Tile, Tile)` (`WorldGen.cs:1271-1286`) —
 /// swap type + active + color(paint) + fullbrightBlock + invisibleBlock.
 /// The invisible bit rides the world extras (the port's `invisible_block`
 /// seam), the rest the tile fields.
@@ -138,13 +143,13 @@ fn set_flag(t: &mut crate::tile::Tile, flag: u8, on: bool) {
 }
 
 /// The error-world shuffle's cell gate — `!tileSolid || tileSolidTop ||
-/// frameImportant` (the re-roll condition, `WorldGen.cs:1107`), plus the
+/// frameImportant` (the re-roll condition, `WorldGen.cs:1098`), plus the
 /// per-loop extra terms the callers add.
 fn shuffle_rejects(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) || world.frame_important[t.kind as usize]
+    !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) || frame_important(world, t.kind)
 }
 
 /// `SecretSeed.DoErrorWorldShuffleBlocks` (`WorldGen.cs:1082-1269`) - the
@@ -165,7 +170,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
     let max_y = world.height;
     let skyblock = flags.contains(SeedFlags::SKYBLOCK);
     let adj = error_world_adjustment(1.0, micro);
-    // `:1098-1117`: the random-block replacement loop.
+    // `:1094-1108`: the random-block replacement loop.
     let mut num3 = max_x * 10 / adj;
     if skyblock {
         num3 /= 2;
@@ -185,15 +190,15 @@ pub(crate) fn do_error_world_shuffle_blocks(
             }
         }
     }
-    // `:1118-1147`: the pair swaps (the anyShimmer + neighbour-frame gates).
+    // `:1109-1138`: the pair swaps (the anyShimmer + neighbour-frame gates).
     num3 = max_x / 2 / adj;
     for _ in 0..num3 {
         let mut x1 = rng.range(num, max_x - num);
         let mut y1 = rng.range(num + num2, max_y - num);
         while any_shimmer(world, x1, y1)
             || shuffle_rejects(world, x1, y1)
-            || world.frame_important[world.tile(x1, y1 - 1).map(|t| t.kind).unwrap_or(0) as usize]
-            || world.frame_important[world.tile(x1, y1 + 1).map(|t| t.kind).unwrap_or(0) as usize]
+            || frame_important(world, world.tile(x1, y1 - 1).map(|t| t.kind).unwrap_or(0))
+            || frame_important(world, world.tile(x1, y1 + 1).map(|t| t.kind).unwrap_or(0))
         {
             x1 = rng.range(num, max_x - num);
             y1 = rng.range(num + num2, max_y - num);
@@ -202,13 +207,13 @@ pub(crate) fn do_error_world_shuffle_blocks(
         let mut y2 = rng.range(num + num2, max_y - num);
         while any_shimmer(world, x2, y2)
             || shuffle_rejects(world, x2, y2)
-            || world.frame_important[world.tile(x2, y2 - 1).map(|t| t.kind).unwrap_or(0) as usize]
-            || world.frame_important[world.tile(x2, y2 + 1).map(|t| t.kind).unwrap_or(0) as usize]
+            || frame_important(world, world.tile(x2, y2 - 1).map(|t| t.kind).unwrap_or(0))
+            || frame_important(world, world.tile(x2, y2 + 1).map(|t| t.kind).unwrap_or(0))
         {
             x2 = rng.range(num, max_x - num);
             y2 = rng.range(num + num2, max_y - num);
         }
-        // `:1135-1145`: the spawn-band veto (remix: the underworld centre;
+        // `:1126-1136`: the spawn-band veto (remix: the underworld centre;
         // else: the surface centre).
         if flags.contains(SeedFlags::REMIX) {
             if (x1 > max_x / 2 - 30 && x1 < max_x / 2 + 30 && y1 > max_y - 200)
@@ -225,7 +230,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
         }
         error_world_swap_tiles(world, x1, y1, x2, y2);
     }
-    // `:1148-1225`: the rect swaps.
+    // `:1139-1216`: the rect swaps.
     num3 = max_x / 2 / adj;
     for _ in 0..num3 {
         let (mut w, mut h);
@@ -243,8 +248,8 @@ pub(crate) fn do_error_world_shuffle_blocks(
             for m in y1..y1 + h {
                 if any_shimmer(world, l, m)
                     || shuffle_rejects(world, l, m)
-                    || world.frame_important[world.tile(l, m - 1).map(|t| t.kind).unwrap_or(0) as usize]
-                    || world.frame_important[world.tile(l, m + 1).map(|t| t.kind).unwrap_or(0) as usize]
+                    || frame_important(world, world.tile(l, m - 1).map(|t| t.kind).unwrap_or(0))
+                    || frame_important(world, world.tile(l, m + 1).map(|t| t.kind).unwrap_or(0))
                 {
                     bad = true;
                     break;
@@ -264,8 +269,8 @@ pub(crate) fn do_error_world_shuffle_blocks(
             for o in y2..y2 + h {
                 if any_shimmer(world, n, o)
                     || shuffle_rejects(world, n, o)
-                    || world.frame_important[world.tile(n, o - 1).map(|t| t.kind).unwrap_or(0) as usize]
-                    || world.frame_important[world.tile(n, o + 1).map(|t| t.kind).unwrap_or(0) as usize]
+                    || frame_important(world, world.tile(n, o - 1).map(|t| t.kind).unwrap_or(0))
+                    || frame_important(world, world.tile(n, o + 1).map(|t| t.kind).unwrap_or(0))
                 {
                     bad = true;
                     break;
@@ -278,7 +283,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
         if bad {
             continue;
         }
-        // `:1207-1217`: the ±50 spawn-band veto.
+        // `:1198-1208`: the ±50 spawn-band veto.
         if flags.contains(SeedFlags::REMIX) {
             if (x1 + w / 2 > max_x / 2 - 50 && x1 < max_x / 2 + 50 && y1 > max_y - 200)
                 || (x2 + w / 2 > max_x / 2 - 50 && x2 < max_x / 2 + 50 && y2 > max_y - 200)
@@ -298,7 +303,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
             }
         }
     }
-    // `:1226-1277`: the line extensions.
+    // `:1217-1268`: the line extensions.
     num3 = max_x * 10 / adj;
     for _ in 0..num3 {
         let mut x = rng.range(num, max_x - num);
@@ -309,7 +314,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
             x = rng.range(num, max_x - num);
             y = rng.range(num + num2, max_y - num);
         }
-        // `:1236-1255`: the axis direction (two Next(2) rolls).
+        // `:1227-1246`: the axis direction (two Next(2) rolls).
         let (mut dx, mut dy) = (0.0f64, 0.0f64);
         if rng.range(0, 2) == 0 {
             if rng.range(0, 2) == 0 {
@@ -330,7 +335,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
             if world.tile(cx, cy).is_some_and(|t| t.active()) {
                 break;
             }
-            // `:1269-1275`: the source loses slope/halfBrick; the target
+            // `:1260-1266`: the source loses slope/halfBrick; the target
             // copies active/type/color/fullbright/invisible.
             if let Some(t) = world.tile_mut(x, y) {
                 t.set_slope(0);
@@ -398,7 +403,7 @@ pub(crate) fn do_poo_everywhere(
     }
 }
 
-/// `WorldGen.RemoveSpecificTilesUnderSpawn` (`WorldGen.cs:24953-24987`) —
+/// `WorldGen.RemoveSpecificTilesUnderSpawn` (`WorldGen.cs:25227-25261`) —
 /// the 50-row × 5-column `RemoveWhenUnderSpawn` kill sweep under the spawn
 /// (`KillTile(fail:false, effectOnly:false, noItem:true)` — the port's
 /// `kill_tile(no_item)` seam).
@@ -497,7 +502,7 @@ pub(crate) fn place_torches_around_spawn(
                 crate::edit::place_torch(world, x, y, style);
             }
         } else {
-            // `:25084`: the occupied-cell retry does not consume the attempt.
+            // `:25358`: the occupied-cell retry does not consume the attempt.
             i -= 1;
         }
         i += 1;
@@ -505,7 +510,7 @@ pub(crate) fn place_torches_around_spawn(
 }
 
 /// `WorldGen.DoAdditionalChangesAroundSpawnIfNeeded`
-/// (`WorldGen.cs:24936-24951`) — the torch scatter + the noTraps under-spawn
+/// (`WorldGen.cs:25210-25225`) — the torch scatter + the noTraps under-spawn
 /// removal. The default spawn coords read `Main.spawnTileX/Y` (the port's
 /// `world.spawn_x/y`).
 pub(crate) fn do_additional_changes_around_spawn_if_needed(
@@ -1834,7 +1839,7 @@ mod tests {
     use super::*;
 
     /// `errorWorldAdjustment`: < 1 active seed returns 4; else the
-    /// (count+3)/4 integer scale (`WorldGen.cs:329-336`).
+    /// (count+3)/4 integer scale (`WorldGen.cs:317-324`).
     #[test]
     fn w4_f24_error_world_adjustment_ladder() {
         let none = MicroSeedFlags::none();
@@ -1859,7 +1864,7 @@ mod tests {
     }
 
     /// `DoErrorWorldGetRandomBlock` never returns a solidTop/frameImportant/
-    /// dungeon/58/226/404 kind (`WorldGen.cs:1084-1092`); a == b replay.
+    /// dungeon/58/226/404 kind (`WorldGen.cs:1072-1080`); a == b replay.
     #[test]
     fn w4_f24_error_world_random_block_is_plain_solid() {
         let mut w = crate::worldgen::generate(&crate::worldgen::GenOptions {
@@ -1878,7 +1883,7 @@ mod tests {
         for k in a {
             assert!(TILE_SOLID.has(k));
             assert!(!TILE_SOLID_TOP.has(k));
-            assert!(!w.frame_important[k as usize]);
+            assert!(!frame_important(&w, k));
             assert!(!super::super::dungeon_features::is_dungeon_tile(k));
             assert!(!matches!(k, 58 | 226 | 404));
         }
@@ -1886,7 +1891,7 @@ mod tests {
     }
 
     /// `ErrorWorldSwapTiles` swaps type/active/paint/fullbright/invisible
-    /// (`WorldGen.cs:1280-1295`).
+    /// (`WorldGen.cs:1271-1286`).
     #[test]
     fn w4_f24_error_world_swap_is_symmetric() {
         let mut w = World::new("t".into(), 64, 64);
@@ -1918,6 +1923,23 @@ mod tests {
         error_world_swap_tiles(&mut w, 1, 1, 2, 2);
         assert_eq!(w.tile(1, 1).unwrap().kind, 1);
         assert_eq!(w.tile(2, 2).unwrap().kind, 40);
+    }
+
+    /// The shuffle gates read `Main.tileFrameImportant` (the full boot table),
+    /// not just the partial `boot_statics` mirror: kind 387 is solid, not
+    /// solidTop, frame-important in `tileobject::FRAME_IMPORTANT` and absent
+    /// from the mirror (`WorldGen.cs:1098`).
+    #[test]
+    fn error_world_shuffle_reads_the_boot_frame_important_table() {
+        let mut w = World::new("fi".into(), 64, 64);
+        assert!(TILE_SOLID.has(387));
+        assert!(!TILE_SOLID_TOP.has(387));
+        assert!(!w.frame_important.get(387 as usize).copied().unwrap_or(false));
+        assert!(frame_important(&w, 387));
+        if let Some(t) = w.tile_mut(5, 5) {
+            t.kind = 387;
+        }
+        assert!(shuffle_rejects(&w, 5, 5));
     }
 
     /// `WorldGen.GetTilesToAvoidForSpawn_TeamBasedSpawns` (`WorldGen.cs:8198-8264`):

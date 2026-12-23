@@ -69,6 +69,7 @@ pub(crate) fn draw(
     zoom: f32,
     screen: Vec2,
     ui_scale: f32,
+    pulse: super::UiPulse,
 ) {
     if let Some(p) = player {
         // `Main.cs:64970` — timer, life, or the hardcore ghost arm.
@@ -79,6 +80,7 @@ pub(crate) fn draw(
                 &p.chat_overhead,
                 chat_draw_position(p, camera, zoom, screen),
                 ui_scale,
+                pulse,
             );
         }
     }
@@ -93,6 +95,7 @@ pub(crate) fn draw(
                 &rp.chat_overhead,
                 remote_chat_draw_position(rp, camera, zoom, screen),
                 ui_scale,
+                pulse,
             );
         }
     }
@@ -107,6 +110,7 @@ fn draw_bubble(
     msg: &OverheadMessage,
     anchor: Vec2,
     ui_scale: f32,
+    pulse: super::UiPulse,
 ) {
     // The parsed snippets (`ParseMessage`, `Player.cs:764`); a defaulted
     // message (remote snapshot without snippets) falls back to the raw text.
@@ -161,7 +165,7 @@ fn draw_bubble(
         match span.kind {
             crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0,
             crate::chat::ChatSnippetKind::Item => {
-                super::draw_chat_item_icon(r, lookups, span, x, pos.y, 1.0);
+                super::draw_chat_item_icon(r, lookups, span, x, pos.y, 1.0, pulse);
                 x += 24.0;
             }
             _ => {

@@ -1,9 +1,9 @@
 //! The bestiary screen's working-set state (W4-e23): the
 //! `UIBestiaryTest` machine over the [`crate::bestiary_filter`] engine —
-//! `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`), the grid's page
+//! `UpdateBestiaryContents` (`UIBestiaryTest.cs:436-448`), the grid's page
 //! offset (`UIBestiaryEntryGrid.FixBestiaryRange`/`OffsetLibraryByPages`),
-//! the sort/filter option grids' open/close arms (`:394-458`) and the
-//! wrapped search bar's contents wiring (`:103-112`, `:308-312`).
+//! the sort/filter option grids' open/close arms (`:398-462`) and the
+//! wrapped search bar's contents wiring (`:104-113`, `:311-315`).
 //!
 //! The layout rects live in [`super::bestiary`] (`top_strip`/`middle_rect`/
 //! `bestiary_space`/`info_page_rect`); the draw halves in
@@ -212,15 +212,15 @@ impl BestiaryUi {
         }
     }
 
-    /// `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`): the
+    /// `UpdateBestiaryContents` (`UIBestiaryTest.cs:436-448`): the
     /// availability refresh + label texts ride the draw; the state half is
-    /// filter → sort → fill. `FillBestiarySpaceWithEntries` (`:335-343`)
+    /// filter → sort → fill. `FillBestiarySpaceWithEntries` (`:338-346`)
     /// deselects the entry button (the caller clears
     /// `App::bestiary_selected` — the port keeps the selection on App) and
     /// re-clamps the page (`UIBestiaryEntryGrid.FillBestiarySpaceWithEntries:37-42`
     /// runs `FixBestiaryRange(0, capacity)`).
     pub fn update_contents(&mut self, tracker: &WorldBestiary, screen: Vec2) {
-        // `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`) runs
+        // `UpdateBestiaryContents` (`UIBestiaryTest.cs:436-448`) runs
         // `_filteringGrid.UpdateAvailability()` first; that pass snapshots
         // every filter's availability once (`UIBestiaryFilteringOptionsGrid.
         // cs:80-150`) and removes every unavailable filter from `ActiveFilters`
@@ -302,7 +302,7 @@ impl BestiaryUi {
         self.filter_available.get(i).copied().unwrap_or(false)
     }
 
-    /// `OnSearchContentsChanged` (`:308-312`): the filterer takes the raw
+    /// `OnSearchContentsChanged` (`:311-315`): the filterer takes the raw
     /// payload, then the contents rebuild.
     pub fn on_search_changed(&mut self, contents: &str, tracker: &WorldBestiary, screen: Vec2) {
         self.filterer.set_search(contents);
@@ -339,8 +339,8 @@ impl BestiaryUi {
         self.page(direction, screen);
     }
 
-    /// `OpenOrCloseSortingOptions` (`:394-404`): attached → close (which
-    /// rebuilds the contents, `CloseSortingGrid:454-458`); else attach,
+    /// `OpenOrCloseSortingOptions` (`:398-408`): attached → close (which
+    /// rebuilds the contents, `CloseSortingGrid:458-462`); else attach,
     /// removing the filtering grid first.
     pub fn toggle_sorting(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         if self.options == OptionsGrid::Sorting {
@@ -351,8 +351,8 @@ impl BestiaryUi {
         }
     }
 
-    /// `OpenOrCloseFilteringGrid` (`:406-416`) + `CloseFilteringGrid`
-    /// (`:426-430`).
+    /// `OpenOrCloseFilteringGrid` (`:410-420`) + `CloseFilteringGrid`
+    /// (`:430-434`).
     pub fn toggle_filtering(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         if self.options == OptionsGrid::Filtering {
             self.options = OptionsGrid::None;
@@ -362,8 +362,8 @@ impl BestiaryUi {
         }
     }
 
-    /// `Click_CloseSortingGrid`/`Click_CloseFilteringGrid` (`:418-424`,
-    /// `:446-452`): a click whose TARGET is the grid panel itself (not an
+    /// `Click_CloseSortingGrid`/`Click_CloseFilteringGrid` (`:450-456`,
+    /// `:422-428`): a click whose TARGET is the grid panel itself (not an
     /// option button) closes it. The caller resolves the target.
     pub fn close_options_on_panel_click(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         if self.options != OptionsGrid::None {
@@ -397,7 +397,7 @@ impl BestiaryUi {
         self.working.get(self.at + slot).copied()
     }
 
-    /// `GetRangeText` (`UIBestiaryEntryGrid.cs:87-93`) over the working set.
+    /// `GetRangeText` (`UIBestiaryEntryGrid.cs:88-95`) over the working set.
     pub fn range_text(&self, screen: Vec2) -> String {
         layout::grid_range_text(self.at, grid_capacity(screen), self.working.len())
     }
@@ -548,7 +548,7 @@ pub fn options_container_rect(screen: Vec2, options: OptionsGrid) -> Option<[f32
 /// first, so this resolves the container's own padding. The C# `GetElementAt`
 /// targets the container itself there, which has no click handler — the press
 /// is swallowed and nothing happens (`Click_CloseSortingGrid`'s
-/// `evt.Target == this._sortingGrid` fails, `UIBestiaryTest.cs:446-452`). K6-6.
+/// `evt.Target == this._sortingGrid` fails, `UIBestiaryTest.cs:450-456`). K6-6.
 pub fn options_container_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
     options_container_rect(screen, options).is_some_and(|c| super::in_rect(mouse, c))
 }
@@ -556,7 +556,7 @@ pub fn options_container_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) ->
 /// The option-grid panel click target — a press anywhere in the bestiary
 /// space OUTSIDE the container resolves to the full-space grid panel itself,
 /// whose `OnLeftClick` closes it (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid`,
-/// `UIBestiaryTest.cs:418-424`/`:446-452`). This includes the entry cards: the
+/// `UIBestiaryTest.cs:422-428`/`:450-456`). This includes the entry cards: the
 /// grid is appended on top of the space, so a card is unreachable while it is
 /// open. K6-6.
 pub fn options_panel_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
@@ -784,7 +784,7 @@ mod tests {
         ui.click_filter_option(1, &tracker, SCREEN); // Boss
         assert!(ui.filterer.is_active(1));
         assert!(ui.working.iter().all(|&i| bf::is_boss_entry(ENTRIES[i].net_id)));
-        // Closing rebuilds again (:426-430) — the filter stays active.
+        // Closing rebuilds again (:430-434) — the filter stays active.
         ui.toggle_filtering(&tracker, SCREEN);
         assert_eq!(ui.options, OptionsGrid::None);
         assert!(ui.filterer.is_active(1));

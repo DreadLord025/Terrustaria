@@ -555,6 +555,57 @@ mod tier_tests {
         assert_eq!(find_tier(true, true, false), 2);
         assert_eq!(find_tier(true, true, true), 3);
     }
+
+    #[test]
+    fn lane_spawn_draws_interleave_the_new_npc_spawn_sites() {
+        // c25595/c25597 — `NPC.NewNPC`'s For-the-Worthy `Main.rand.Next(3)`
+        // (`NPC.cs:81731`) fires AT the spawn site, between the branch rolls:
+        // D1 wave 5 spawns the Dark Mage 564 before the chain's `Next(10)`
+        // (`DD2Event.cs:1080-1084`); D3 wave 6 spawns the first chain's body
+        // before the second chain's `Next(7)` (`:1694-1710`).
+        let empty = |_t: u16| 0i32;
+        let log = std::cell::RefCell::new(Vec::<&'static str>::new());
+        let pick = lane_spawn_roll_d1_with_spawn(
+            5,
+            &empty,
+            31,
+            60,
+            false,
+            || {
+                log.borrow_mut().push("roll");
+                0.01
+            },
+            |id| {
+                log.borrow_mut().push(if id == 564 { "spawn564" } else { "spawn-other" })
+            },
+            1,
+        );
+        assert_eq!((pick.first, pick.second), (Some(564), Some(558)));
+        assert_eq!(
+            &log.borrow()[..],
+            &["spawn564", "roll", "spawn-other"][..],
+            "the 564 NewNPC draw sits between the boss gate and the chain roll"
+        );
+        let log3 = std::cell::RefCell::new(Vec::<&'static str>::new());
+        let pick = lane_spawn_roll_d3_with_spawn(
+            6,
+            &empty,
+            || {
+                log3.borrow_mut().push("roll");
+                0.01
+            },
+            |id| {
+                log3.borrow_mut().push(if id == 577 { "spawn577" } else { "spawn-other" })
+            },
+            1,
+        );
+        assert_eq!((pick.first, pick.second), (Some(577), Some(578)));
+        assert_eq!(
+            &log3.borrow()[..3],
+            &["roll", "spawn577", "roll"][..],
+            "the first chain's NewNPC draw precedes the second chain's roll"
+        );
+    }
 }
 /// `DD2Event.LaneSpawnRate` (`:1813`, 60) — the gate's spawn interval in
 /// frames; the per-wave rates come from `enemies_for_wave`'s second
@@ -629,6 +680,32 @@ pub fn lane_spawn_roll_d1(
     rng01: impl Fn() -> f32,
     active_players: i32,
 ) -> LaneSpawn {
+    lane_spawn_roll_d1_with_spawn(
+        wave,
+        count,
+        kill,
+        required,
+        left_gate,
+        rng01,
+        |_| {},
+        active_players,
+    )
+}
+
+/// [`lane_spawn_roll_d1`] with a per-`NPC.NewNPC` callback: C# `NewNPC`
+/// spends its For-the-Worthy `Main.rand.Next(3)` (`NPC.cs:81731-81741`)
+/// INLINE at each spawn site, interleaved with the branch rolls. `spawn(id)`
+/// fires exactly where the C# calls `NPC.NewNPC(..., id)` (c25595/c25597).
+pub fn lane_spawn_roll_d1_with_spawn(
+    wave: i32,
+    count: &dyn Fn(u16) -> i32,
+    kill: i32,
+    required: i32,
+    left_gate: bool,
+    rng01: impl Fn() -> f32,
+    spawn: impl Fn(u16),
+    active_players: i32,
+) -> LaneSpawn {
     let mut goblin_cap = 50;
     let mut jav_cap = if wave > 4 {
         12
@@ -648,6 +725,7 @@ pub fn lane_spawn_roll_d1(
     match wave {
         1 => {
             if alive_goblins < goblin_cap {
+                spawn(552);
                 LaneSpawn::one(552)
             } else {
                 LaneSpawn::none()
@@ -657,27 +735,36 @@ pub fn lane_spawn_roll_d1(
             // `:1047-1052`: the goblin cap gates the branch, and only the
             // survivor's `Next(7)` consumes a roll.
             if alive_goblins < goblin_cap {
-                LaneSpawn::one(if rng01() * 7.0 >= 1.0 { 552 } else { 555 })
+                let id = if rng01() * 7.0 >= 1.0 { 552 } else { 555 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else {
                 LaneSpawn::none()
             }
         }
         3 => {
             if rng01() * 6.0 < 1.0 && count(561) < jav_cap {
+                spawn(561);
                 LaneSpawn::one(561)
             } else if alive_goblins < goblin_cap {
-                LaneSpawn::one(if rng01() * 5.0 >= 1.0 { 552 } else { 555 })
+                let id = if rng01() * 5.0 >= 1.0 { 552 } else { 555 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else {
                 LaneSpawn::none()
             }
         }
         4 => {
             if rng01() * 12.0 < 1.0 && count(558) < wyv_cap {
+                spawn(558);
                 LaneSpawn::one(558)
             } else if rng01() * 5.0 < 1.0 && count(561) < jav_cap {
+                spawn(561);
                 LaneSpawn::one(561)
             } else if alive_goblins < goblin_cap {
-                LaneSpawn::one(if rng01() * 5.0 >= 1.0 { 552 } else { 555 })
+                let id = if rng01() * 5.0 >= 1.0 { 552 } else { 555 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else {
                 LaneSpawn::none()
             }
@@ -687,16 +774,23 @@ pub fn lane_spawn_roll_d1(
                 && kill > (required as f32 * 0.5) as i32
                 && count(564) == 0
             {
+                // `DD2Event.cs:1080-1083`: the Dark Mage's `NewNPC` runs
+                // BEFORE the chain's `Next(10)/Next(4)` rolls (c25595/c25597).
+                spawn(564);
                 Some(564)
             } else {
                 None
             };
             let chain = if rng01() * 10.0 < 1.0 && count(558) < wyv_cap {
+                spawn(558);
                 Some(558)
             } else if rng01() * 4.0 < 1.0 && count(561) < jav_cap {
+                spawn(561);
                 Some(561)
             } else if alive_goblins < goblin_cap {
-                Some(if rng01() * 4.0 >= 1.0 { 552 } else { 555 })
+                let id = if rng01() * 4.0 >= 1.0 { 552 } else { 555 };
+                spawn(id);
+                Some(id)
             } else {
                 None
             };
@@ -711,7 +805,10 @@ pub fn lane_spawn_roll_d1(
                 third: None,
             }
         }
-        _ => LaneSpawn::one(552),
+        _ => {
+            spawn(552);
+            LaneSpawn::one(552)
+        }
     }
 }
 
@@ -729,6 +826,30 @@ pub fn lane_spawn_roll_d2(
     required: i32,
     left_gate: bool,
     rng01: impl Fn() -> f32,
+    active_players: i32,
+) -> LaneSpawn {
+    lane_spawn_roll_d2_with_spawn(
+        wave,
+        count,
+        kill,
+        required,
+        left_gate,
+        rng01,
+        |_| {},
+        active_players,
+    )
+}
+
+/// [`lane_spawn_roll_d2`] with the inline per-`NPC.NewNPC` callback
+/// (c25595/c25597 — see [`lane_spawn_roll_d1_with_spawn`]).
+pub fn lane_spawn_roll_d2_with_spawn(
+    wave: i32,
+    count: &dyn Fn(u16) -> i32,
+    kill: i32,
+    required: i32,
+    left_gate: bool,
+    rng01: impl Fn() -> f32,
+    spawn: impl Fn(u16),
     active_players: i32,
 ) -> LaneSpawn {
     let mut cap_squire = 50;
@@ -755,8 +876,10 @@ pub fn lane_spawn_roll_d2(
     match wave {
         1 => {
             if rng01() * 20.0 < 1.0 && count(562) < cap_t3 {
+                spawn(562);
                 LaneSpawn::one(562)
             } else if count(553) < cap_squire {
+                spawn(553);
                 LaneSpawn::one(553)
             } else {
                 LaneSpawn::none()
@@ -764,10 +887,13 @@ pub fn lane_spawn_roll_d2(
         }
         2 => {
             if rng01() * 3.0 < 1.0 && count(572) < cap_flyer {
+                spawn(572);
                 LaneSpawn::one(572)
             } else if rng01() * 8.0 < 1.0 && count(562) < cap_t3 {
+                spawn(562);
                 LaneSpawn::one(562)
             } else if count(553) < cap_squire {
+                spawn(553);
                 LaneSpawn::one(553)
             } else {
                 LaneSpawn::none()
@@ -775,28 +901,41 @@ pub fn lane_spawn_roll_d2(
         }
         3 => {
             if rng01() * 7.0 < 1.0 && count(572) < cap_flyer {
+                spawn(572);
                 LaneSpawn::one(572)
             } else if rng01() * 10.0 < 1.0 && count(559) < cap_archer {
+                spawn(559);
                 LaneSpawn::one(559)
             } else if rng01() * 8.0 < 1.0 && count(562) < cap_t3 {
+                spawn(562);
                 LaneSpawn::one(562)
             } else if count(553) + count(556) < cap_squire {
                 // `:1309-1316`: `Next(4) == 0` drops the 556 beside the 553.
-                LaneSpawn::pair(553, roll_second(&rng01, 4.0, 556))
+                let second = roll_second(&rng01, 4.0, 556);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(553);
+                LaneSpawn::pair(553, second)
             } else {
                 LaneSpawn::none()
             }
         }
         4 => {
             if rng01() * 10.0 < 1.0 && count(570) < cap_ogre {
+                spawn(570);
                 LaneSpawn::one(570)
             } else if rng01() * 12.0 < 1.0 && count(559) < cap_archer {
+                spawn(559);
                 LaneSpawn::one(559)
             } else if rng01() * 6.0 < 1.0 && count(562) < cap_t3 {
+                spawn(562);
                 LaneSpawn::one(562)
             } else if rng01() * 3.0 < 1.0 && count(572) < cap_flyer {
+                spawn(572);
                 LaneSpawn::one(572)
             } else if count(553) < cap_squire {
+                spawn(553);
                 LaneSpawn::one(553)
             } else {
                 LaneSpawn::none()
@@ -804,34 +943,54 @@ pub fn lane_spawn_roll_d2(
         }
         5 => {
             if rng01() * 7.0 < 1.0 && count(570) < cap_ogre {
+                spawn(570);
                 LaneSpawn::one(570)
             } else if rng01() * 10.0 < 1.0 && count(559) < cap_archer {
+                spawn(559);
                 LaneSpawn::one(559)
             } else if rng01() * 4.0 < 1.0 && count(572) + count(574) < cap_flyer {
                 // `:1349-1351`: `Next(2) != 0` picks the hound's 574.
-                LaneSpawn::one(if rng01() * 2.0 >= 1.0 { 574 } else { 572 })
+                let id = if rng01() * 2.0 >= 1.0 { 574 } else { 572 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if count(553) + count(556) < cap_squire {
                 // `:1353-1360`: `Next(3) == 0` drops the 556 beside the 553.
-                LaneSpawn::pair(553, roll_second(&rng01, 3.0, 556))
+                let second = roll_second(&rng01, 3.0, 556);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(553);
+                LaneSpawn::pair(553, second)
             } else {
                 LaneSpawn::none()
             }
         }
         6 => {
             if rng01() * 7.0 < 1.0 && count(570) < cap_ogre {
+                spawn(570);
                 LaneSpawn::one(570)
             } else if rng01() * 17.0 < 1.0 && count(568) < cap_wither {
+                spawn(568);
                 LaneSpawn::one(568)
             } else if rng01() * 5.0 < 1.0 && count(572) + count(574) < cap_flyer {
                 // `:1371-1373`: `Next(2) == 0` picks the hound's 574.
-                LaneSpawn::one(if rng01() * 2.0 < 1.0 { 574 } else { 572 })
+                let id = if rng01() * 2.0 < 1.0 { 574 } else { 572 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if rng01() * 9.0 < 1.0 && count(559) < cap_archer {
+                spawn(559);
                 LaneSpawn::one(559)
             } else if rng01() * 3.0 < 1.0 && count(562) < cap_t3 {
+                spawn(562);
                 LaneSpawn::one(562)
             } else if count(553) + count(556) < cap_squire {
                 // `:1383-1389`: `Next(3) != 0` drops the 556 beside the 553.
-                LaneSpawn::pair(553, roll_second_not(&rng01, 3.0, 556))
+                let second = roll_second_not(&rng01, 3.0, 556);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(553);
+                LaneSpawn::pair(553, second)
             } else {
                 LaneSpawn::none()
             }
@@ -843,24 +1002,38 @@ pub fn lane_spawn_roll_d2(
                 && kill > (required as f32 * 0.1) as i32
                 && count(576) == 0
             {
+                spawn(576);
                 LaneSpawn::one(576)
             } else if rng01() * 7.0 < 1.0 && count(570) < cap_ogre {
+                spawn(570);
                 LaneSpawn::one(570)
             } else if rng01() * 17.0 < 1.0 && count(568) < cap_wither {
+                spawn(568);
                 LaneSpawn::one(568)
             } else if rng01() * 7.0 < 1.0 && count(572) + count(574) < cap_flyer {
                 // `:1407-1409`: `Next(3) == 0` picks the hound's 574.
-                LaneSpawn::one(if rng01() * 3.0 < 1.0 { 574 } else { 572 })
+                let id = if rng01() * 3.0 < 1.0 { 574 } else { 572 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if rng01() * 11.0 < 1.0 && count(559) < cap_archer {
+                spawn(559);
                 LaneSpawn::one(559)
             } else if count(553) + count(556) < cap_squire {
                 // `:1415-1421`: `Next(2) == 0` drops the 556 beside the 553.
-                LaneSpawn::pair(553, roll_second(&rng01, 2.0, 556))
+                let second = roll_second(&rng01, 2.0, 556);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(553);
+                LaneSpawn::pair(553, second)
             } else {
                 LaneSpawn::none()
             }
         }
-        _ => LaneSpawn::one(553),
+        _ => {
+            spawn(553);
+            LaneSpawn::one(553)
+        }
     }
 }
 
@@ -875,6 +1048,18 @@ pub fn lane_spawn_roll_d3(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
     rng01: impl Fn() -> f32,
+    active_players: i32,
+) -> LaneSpawn {
+    lane_spawn_roll_d3_with_spawn(wave, count, rng01, |_| {}, active_players)
+}
+
+/// [`lane_spawn_roll_d3`] with the inline per-`NPC.NewNPC` callback
+/// (c25595/c25597 — see [`lane_spawn_roll_d1_with_spawn`]).
+pub fn lane_spawn_roll_d3_with_spawn(
+    wave: i32,
+    count: &dyn Fn(u16) -> i32,
+    rng01: impl Fn() -> f32,
+    spawn: impl Fn(u16),
     active_players: i32,
 ) -> LaneSpawn {
     let mut cap_squire = 60;
@@ -903,39 +1088,58 @@ pub fn lane_spawn_roll_d3(
     match wave {
         1 => {
             if rng01() * 18.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if count(554) < cap_squire {
                 // `:1588-1595`: `Next(7) == 0` drops the 557 beside the 554.
-                LaneSpawn::pair(554, roll_second(&rng01, 7.0, 557))
+                let second = roll_second(&rng01, 7.0, 557);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(554);
+                LaneSpawn::pair(554, second)
             } else {
                 LaneSpawn::none()
             }
         }
         2 => {
             if rng01() * 3.0 < 1.0 && count(578) < cap_bomb {
+                spawn(578);
                 LaneSpawn::one(578)
             } else if rng01() * 7.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if rng01() * 3.0 < 1.0 && count(573) < cap_mystic {
+                spawn(573);
                 LaneSpawn::one(573)
             } else if count(554) < cap_squire {
                 // `:1610-1617`: `Next(4) == 0` drops the 557 beside the 554.
-                LaneSpawn::pair(554, roll_second(&rng01, 4.0, 557))
+                let second = roll_second(&rng01, 4.0, 557);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(554);
+                LaneSpawn::pair(554, second)
             } else {
                 LaneSpawn::none()
             }
         }
         3 => {
             if rng01() * 13.0 < 1.0 && count(571) < cap_mystic_t2 {
+                spawn(571);
                 LaneSpawn::one(571)
             } else if rng01() * 7.0 < 1.0 && count(573) < cap_mystic {
+                spawn(573);
                 LaneSpawn::one(573)
             } else if rng01() * 10.0 < 1.0 && count(560) < cap_archer {
+                spawn(560);
                 LaneSpawn::one(560)
             } else if rng01() * 8.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if count(554) + count(557) < cap_squire {
                 // `:1636-1639`: `NPC.CountNPCS(554) + NPC.CountNPCS(557) < num`.
+                spawn(554);
                 LaneSpawn::one(554)
             } else {
                 LaneSpawn::none()
@@ -943,17 +1147,24 @@ pub fn lane_spawn_roll_d3(
         }
         4 => {
             if rng01() * 24.0 < 1.0 && count(565) == 0 {
+                spawn(565);
                 LaneSpawn::one(565)
             } else if rng01() * 12.0 < 1.0 && count(571) < cap_mystic_t2 {
+                spawn(571);
                 LaneSpawn::one(571)
             } else if rng01() * 15.0 < 1.0 && count(560) < cap_archer {
+                spawn(560);
                 LaneSpawn::one(560)
             } else if rng01() * 7.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if rng01() * 5.0 < 1.0 && count(573) + count(575) < cap_mystic {
                 // `:1658-1661`: `Next(3) == 0` picks the frost mage's 575.
-                LaneSpawn::one(if rng01() * 3.0 < 1.0 { 575 } else { 573 })
+                let id = if rng01() * 3.0 < 1.0 { 575 } else { 573 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if count(554) < cap_squire {
+                spawn(554);
                 LaneSpawn::one(554)
             } else {
                 LaneSpawn::none()
@@ -961,17 +1172,27 @@ pub fn lane_spawn_roll_d3(
         }
         5 => {
             if rng01() * 20.0 < 1.0 && count(577) == 0 {
+                spawn(577);
                 LaneSpawn::one(577)
             } else if rng01() * 17.0 < 1.0 && count(569) < cap_drake {
+                spawn(569);
                 LaneSpawn::one(569)
             } else if rng01() * 8.0 < 1.0 && count(571) < cap_mystic_t2 {
+                spawn(571);
                 LaneSpawn::one(571)
             } else if rng01() * 7.0 < 1.0 && count(573) + count(575) < cap_mystic {
                 // `:1680-1683`: `Next(4) == 0` picks the frost mage's 575.
-                LaneSpawn::one(if rng01() * 4.0 < 1.0 { 575 } else { 573 })
+                let id = if rng01() * 4.0 < 1.0 { 575 } else { 573 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if count(554) + count(557) < cap_squire {
                 // `:1684-1691`: `Next(3) == 0` drops the 557 beside the 554.
-                LaneSpawn::pair(554, roll_second(&rng01, 3.0, 557))
+                let second = roll_second(&rng01, 3.0, 557);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(554);
+                LaneSpawn::pair(554, second)
             } else {
                 LaneSpawn::none()
             }
@@ -994,22 +1215,37 @@ pub fn lane_spawn_roll_d3(
             } else {
                 None
             };
+            // `DD2Event.cs:1696-1709`: the first chain's `NewNPC` (its
+            // For-the-Worthy `Next(3)`, `NPC.cs:81731`) runs BEFORE the
+            // second chain's `Next(7)/Next(7)/Next(5)` rolls (c25597).
+            if let Some(id) = first {
+                spawn(id);
+            }
             // The second chain: its single-body arms fill `first` (the
             // `num8` slot); its squire arm rolls the 557 into `num8` and
             // ALWAYS spawns the 554 into `num9` (`:1722-1729`) — carried in
             // `third` so the final pick keeps all three bodies in order.
             let second = if rng01() * 7.0 < 1.0 && count(578) < cap_bomb {
+                spawn(578);
                 LaneSpawn::one(578)
             } else if rng01() * 7.0 < 1.0 && count(573) + count(575) < cap_mystic {
                 // `:1714`: `Next(3) == 0` picks the frost mage's 575.
-                LaneSpawn::one(if rng01() * 3.0 < 1.0 { 575 } else { 573 })
+                let id = if rng01() * 3.0 < 1.0 { 575 } else { 573 };
+                spawn(id);
+                LaneSpawn::one(id)
             } else if rng01() * 5.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if count(554) + count(557) < cap_squire {
                 // `:1722-1729`: the `Next(3)` 557 spawns FIRST when it hits,
                 // then the 554 squire spawns unconditionally (`num9`).
+                let rolled = roll_second(&rng01, 3.0, 557);
+                if let Some(id) = rolled {
+                    spawn(id);
+                }
+                spawn(554);
                 LaneSpawn {
-                    first: roll_second(&rng01, 3.0, 557),
+                    first: rolled,
                     second: None,
                     third: Some(554),
                 }
@@ -1024,19 +1260,30 @@ pub fn lane_spawn_roll_d3(
         }
         7 => {
             if rng01() * 20.0 < 1.0 && count(571) < cap_mystic_t2 {
+                spawn(571);
                 LaneSpawn::one(571)
             } else if rng01() * 17.0 < 1.0 && count(569) < cap_drake {
+                spawn(569);
                 LaneSpawn::one(569)
             } else if rng01() * 10.0 < 1.0 && count(563) < cap_t3 {
+                spawn(563);
                 LaneSpawn::one(563)
             } else if count(554) + count(557) < cap_squire {
                 // `:1744-1751`: `Next(5) == 0` drops the 557 beside the 554.
-                LaneSpawn::pair(554, roll_second(&rng01, 5.0, 557))
+                let second = roll_second(&rng01, 5.0, 557);
+                if let Some(id) = second {
+                    spawn(id);
+                }
+                spawn(554);
+                LaneSpawn::pair(554, second)
             } else {
                 LaneSpawn::none()
             }
         }
-        _ => LaneSpawn::one(554),
+        _ => {
+            spawn(554);
+            LaneSpawn::one(554)
+        }
     }
 }
 

@@ -377,7 +377,7 @@ pub fn generate_with_progress<'a>(
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
     progress: &'a mut dyn pipeline::GenProgressHook,
 ) -> (World, pipeline::GenOutcome) {
-    generate_with_progress_and_sweep(opts, chest_stock, None, progress)
+    generate_with_progress_and_sweep(opts, chest_stock, None, None, progress)
 }
 
 /// [`generate_with_progress`] with the tenth-anniversary chest good-prefix
@@ -387,6 +387,7 @@ pub fn generate_with_progress_and_sweep<'a>(
     opts: &GenOptions,
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
     tenth_chest_sweep: Option<&'a mut chest_stock::ChestPrefixSweepHook<'a>>,
+    item_rare: Option<fn(u16, u8) -> i32>,
     progress: &'a mut dyn pipeline::GenProgressHook,
 ) -> (World, pipeline::GenOutcome) {
     let width = opts.width;
@@ -417,6 +418,7 @@ pub fn generate_with_progress_and_sweep<'a>(
     let mut streams = pipeline::Streams::new(opts.seed);
     streams.chest_stock = chest_stock;
     streams.tenth_chest_sweep = tenth_chest_sweep;
+    streams.item_rare = item_rare;
     streams.progress = Some(progress);
     let outcome = pipeline::run(&mut world, &mut streams, opts, &noise, &config);
     // The skyblock low-tiles census at generation completion (the load twin is
@@ -435,7 +437,7 @@ pub fn generate_with_chest_stock<'a>(
     opts: &GenOptions,
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
 ) -> World {
-    generate_with_chest_sweep(opts, chest_stock, None)
+    generate_with_chest_sweep(opts, chest_stock, None, None)
 }
 
 /// [`generate_with_chest_stock`] with the tenth-anniversary chest good-prefix
@@ -447,6 +449,7 @@ pub fn generate_with_chest_sweep<'a>(
     opts: &GenOptions,
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
     tenth_chest_sweep: Option<&'a mut chest_stock::ChestPrefixSweepHook<'a>>,
+    item_rare: Option<fn(u16, u8) -> i32>,
 ) -> World {
     let width = opts.width;
     let height = opts.height;
@@ -480,6 +483,7 @@ pub fn generate_with_chest_sweep<'a>(
     let mut streams = pipeline::Streams::new(opts.seed);
     streams.chest_stock = chest_stock;
     streams.tenth_chest_sweep = tenth_chest_sweep;
+    streams.item_rare = item_rare;
     pipeline::run(&mut world, &mut streams, opts, &noise, &config);
     // The skyblock low-tiles census at generation completion (W4-g67
     // `f8c4b659` fold — the load twin is `WorldFile.cs:766`).

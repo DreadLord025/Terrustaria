@@ -244,11 +244,11 @@ fn paint_edit(painting_a_wall: bool, coating: bool, id: u8) -> (u8, u16) {
 }
 
 /// `Player.TryPainting(x, y, paintingAWall, applyItemAnimation: false)`
-/// (`Player.cs:41946-41960`): find the paint/coating item, apply the
-/// coating FIRST (`:41951-41954`), then the paint (`:41955-41958`). The
+/// (`Player.cs:42346-42360`): find the paint/coating item, apply the
+/// coating FIRST (`:42351-42354`), then the paint (`:42355-42358`). The
 /// auto callers pass `applyItemAnimation: false`, so the
-/// `ApplyItemTime(tileSpeed/wallSpeed)` arms (`:41974-41977`/:41987-41990/
-/// :42006-42009/:42019-42022) never run — the placement's own cadence
+/// `ApplyItemTime(tileSpeed/wallSpeed)` arms (`:42374-42377`/:42387-42390/
+/// :42406-42409/:42419-42422) never run — the placement's own cadence
 /// stands.
 ///
 /// The net 63/64 broadcasts ride `request_edit` kinds 4..7 with the
@@ -258,7 +258,7 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
     let Some(mut src) = find_paint_or_coating(app) else {
         return;
     };
-    // `ApplyCoating` (`:41962-41992`) — the coating half.
+    // `ApplyCoating` (`:42362-42392`) — the coating half.
     if src.coating != 0 {
         let old = coating_colors(&app.world, x, y, !painting_a_wall);
         let applied = if painting_a_wall {
@@ -283,8 +283,8 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
             app.world_key = None;
         }
     }
-    // `ApplyPaint` (`:41994-42024`) — the paint half. The colour-equal
-    // refusal (`Main.tile[x,y].color() != paint`, `:41999`/:42012) is
+    // `ApplyPaint` (`:42394-42424`) — the paint half. The colour-equal
+    // refusal (`Main.tile[x,y].color() != paint`, `:42399`/:42412) is
     // INSIDE the core write too (paintTile's own `b == color` gate); the
     // C# checks it twice, the port once — same observable.
     if src.paint != 0 {
@@ -341,7 +341,7 @@ mod tests {
     }
 
     /// The build pass paints the freshly placed block and burns one paint
-    /// (`Player.cs:40632-40635` → `ApplyPaint` `:42012-42018`), through the
+    /// (`Player.cs:41029-41032` → `ApplyPaint` `:42412-42418`), through the
     /// real `place_tile` route.
     #[test]
     fn the_auto_paint_pass_paints_the_placed_block_and_burns_one() {
@@ -353,7 +353,7 @@ mod tests {
     }
 
     /// The AutoPaint builder toggle off (`builderAccStatus[3] != 0`,
-    /// `:40632`) skips the paint half.
+    /// `:41029`) skips the paint half.
     #[test]
     fn the_toggle_off_skips_the_paint() {
         let mut app = painter_app(3);
@@ -364,7 +364,7 @@ mod tests {
     }
 
     /// No paint in the inventory → the block places unpainted
-    /// (`FindPaintOrCoating() == null`, `:41948-41949`).
+    /// (`FindPaintOrCoating() == null`, `:42348-42349`).
     #[test]
     fn the_empty_inventory_places_unpainted() {
         let mut app = painter_app(0);
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(app.world.tile(10, 19).unwrap().paint(), 0);
     }
 
-    /// The last paint empties the slot (`SetDefaults(0)`, `:42015-42018`).
+    /// The last paint empties the slot (`SetDefaults(0)`, `:42415-42418`).
     #[test]
     fn the_last_paint_empties_the_slot() {
         let mut app = painter_app(1);
@@ -381,7 +381,7 @@ mod tests {
     }
 
     /// `FindPaintOrCoating` scans the ammo rows FIRST
-    /// (`Player.cs:41929-41935`): a paint in ammo row 0 beats the grid copy.
+    /// (`Player.cs:42329-42335`): a paint in ammo row 0 beats the grid copy.
     #[test]
     fn the_ammo_rows_scan_first() {
         let mut app = painter_app(3);
@@ -409,7 +409,7 @@ mod tests {
     }
 
     /// A coating item (Glow Paint 4668) sets the fullbright bit instead of
-    /// a colour (`ApplyCoating`, `:41951-41954` → `paintCoatTile` case 1).
+    /// a colour (`ApplyCoating`, `:42351-42354` → `paintCoatTile` case 1).
     #[test]
     fn the_glow_coating_sets_the_fullbright_bit() {
         let mut app = painter_app(0);
@@ -422,7 +422,7 @@ mod tests {
     }
 
     /// The wall route paints the placed wall (`PlaceThing_Walls`,
-    /// `Player.cs:39629-39632`).
+    /// `Player.cs:40019-40022`).
     #[test]
     fn the_wall_route_paints_the_placed_wall() {
         let mut app = painter_app(3);
@@ -484,7 +484,7 @@ mod tests {
     }
 
     /// Both flags on: the placed block takes the paint AND the actuator
-    /// (the C# runs both halves per cell, `:40632` then `:40636`).
+    /// (the C# runs both halves per cell, `:41029` then `:41033`).
     #[test]
     fn both_halves_apply_to_the_same_cell() {
         let mut app = painter_app(3);

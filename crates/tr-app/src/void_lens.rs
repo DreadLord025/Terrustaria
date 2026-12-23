@@ -89,9 +89,12 @@ impl LensTracker {
         }
         let (spawner, index, generation) = unpack_key(self.key);
         let p = pool.slots().get(index)?;
+        // `ProjectileKey.TryGetActive` compares packed keys: the key's
+        // generation is the 14-bit field (`ProjectileKey.cs:20`, `:31`), so
+        // compare the masked slot generation (c23684).
         (p.active
             && p.owner == spawner
-            && p.generation == generation
+            && (p.generation & 0x3FFF) == generation
             && p.kind == VOID_LENS
             && crate::net::projectile_key(p.owner, index, p.generation) == self.key)
             .then_some(index)
@@ -115,8 +118,11 @@ pub(crate) fn lens_in_interaction_range(p: &crate::player::Player, proj: &Projec
     // sequential clamps (the chest.rs range-close precedent).
     let px = cx.clamp(proj.pos.x, proj.pos.x + proj.w);
     let py = cy.clamp(proj.pos.y, proj.pos.y + proj.h);
-    let tx = (px / TILE_PX) as i32;
-    let ty = (py / TILE_PX) as i32;
+    // `Player.cs:23333` `ClosestPointInRect(...).ToTileCoordinates()`:
+    // `Utils.cs:1891-1894` is `(int)v.X >> 4` (truncate then arithmetic
+    // shift), not `(v / 16.0) as i32` (c23685/c23686).
+    let tx = (px as i32) >> 4;
+    let ty = (py as i32) >> 4;
     let (reach_x, reach_y) = p.tile_interaction_reach();
     let lx = (p.x / TILE_PX) as i32 - reach_x;
     let hx = ((p.x + p.width) / TILE_PX).ceil() as i32 - 1 + reach_x;
@@ -175,10 +181,13 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
     let world_mouse = lens_mouse_world(app, Vec2::new(sw, sh));
     let mx = world_mouse.x as i32;
     let my = world_mouse.y as i32;
+    // Entity.Hitbox is `new Rectangle((int)pos.X, (int)pos.Y, w, h)`:
+    // Rectangle.Contains uses Right = (int)pos.X + w (truncate BEFORE adding
+    // the integer width), not `(int)(pos.X + w)` (c23687).
     let hovered = mx >= proj.pos.x as i32
-        && mx < (proj.pos.x + proj.w) as i32
+        && mx < proj.pos.x as i32 + proj.w as i32
         && my >= proj.pos.y as i32
-        && my < (proj.pos.y + proj.h) as i32;
+        && my < proj.pos.y as i32 + proj.h as i32;
     // `:38718-38725` — `(flag2 || SmartInteractProj == whoAmI) &
     // !lastMouseInterface`; the smart-cursor half is unported (false).
     if !hovered || app.last_mouse_interface {
@@ -233,12 +242,16 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
             }
             app.stack_split = 600; // `:38750`
             let (pcx, pcy) = (proj.pos.x + proj.w * 0.5, proj.pos.y + proj.h * 0.5);
-            let tx = (pcx / TILE_PX) as i32;
-            let ty = (pcy / TILE_PX) as i32;
+            // `proj.Center.ToTileCoordinates()` (`Main.cs:38711`,
+            // `Utils.cs:1891-1894`): `(int)v.X >> 4` (c23686).
+            let tx = (pcx as i32) >> 4;
+            let ty = (pcy as i32) >> 4;
             app.close_shop(); // `:38761` — `SetNPCShopIndex(0)`'s close half
             app.talk_npc = None; // `:38760` — `SetTalkNPC(-1)`
             app.npc_chat_text.clear();
-            app.crafting_open = false; // `OpenChest`'s `NewCraftingUI.Close`
+            // c23689 — the C# void-lens open branch (`Main.cs:38748-38764`)
+            // never calls `NewCraftingUI.Close` (it does not go through
+            // `Player.OpenChest`), so `crafting_open` is left as is.
             app.inventory_open = true; // `:38762`
             if let Some(p) = app.player.as_mut() {
                 p.chest = -5; // `:38751`
@@ -296,9 +309,9 @@ pub(crate) fn hovering_lens(app: &App) -> bool {
             continue;
         }
         let hovered = mx >= proj.pos.x as i32
-            && mx < (proj.pos.x + proj.w) as i32
+            && mx < proj.pos.x as i32 + proj.w as i32
             && my >= proj.pos.y as i32
-            && my < (proj.pos.y + proj.h) as i32;
+            && my < proj.pos.y as i32 + proj.h as i32;
         if hovered {
             return true;
         }
@@ -349,11 +362,12 @@ pub(crate) fn tick_tracker(app: &mut App) -> u32 {
     if tracker == LensTracker::default() {
         return 0;
     }
-    // `:31342-31346` — the tracked lens died: Item130 + close.
+    // `:31342-31346` — the tracked lens died: Item130 + close. `voidLensChest`
+    // is NOT cleared here: the C# Clear runs on the next tick's `chest == -1`
+    // branch (`:31380-31384`, c23690-c23692).
     let Some(index) = tracker.try_get_active(&app.projectiles) else {
         if let Some(p) = app.player.as_mut() {
             p.chest = -1;
-            p.void_lens_chest.clear();
         }
         return 130;
     };
@@ -380,9 +394,10 @@ pub(crate) fn tick_tracker(app: &mut App) -> u32 {
         (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
     };
     if !in_range {
+        // Only `chest = -1` here; the tracker clears next tick via the
+        // `chest == -1` branch (`Player.cs:31380-31384`, c23690-c23692).
         if let Some(p) = app.player.as_mut() {
             p.chest = -1;
-            p.void_lens_chest.clear();
         }
         return 130;
     }
@@ -489,7 +504,7 @@ mod tests {
         assert!(app.cursor_item_icon_enabled, ":38730");
         assert_eq!(app.cursor_item_icon_id, 4131, ":38731");
         assert_eq!(app.audio.played_count(), before + 1, "Item130 (:38763)");
-        assert!(!app.ui_right_press, "the press is consumed");
+        assert!(!app.drop_right_edge, "the press is consumed");
         // The re-click closes (:38743-38747), Item130 again.
         app.drop_right_edge = true;
         let before = app.audio.played_count();
@@ -578,7 +593,7 @@ mod tests {
         assert_eq!(p.void_lens_chest, LensTracker::default(), "no tracker latch");
         assert_eq!(app.stack_split, 0, "no stackSplit on the refused open");
         assert_eq!(app.audio.played_count(), before, "no Item130");
-        assert!(!app.ui_right_press, "the press is still consumed (:38739)");
+        assert!(!app.drop_right_edge, "the press is still consumed (:38739)");
         // The slot-5 echo clears the lock; the next press opens.
         app.player.as_mut().unwrap().clear_void_bag_lock_on_echo(3);
         assert_eq!(app.player.as_ref().unwrap().disable_void_bag, -1);
@@ -596,10 +611,10 @@ mod tests {
         // Far away: the reach gate refuses (:38712-38715).
         let idx = spawn_lens(&mut app, px + 400.0, py);
         aim(&mut app, Vec2::new(px + 400.0, py));
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         try_interacting(&mut app, idx);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+        assert!(app.drop_right_edge, "the refused press is not consumed");
         // In range but the pointer misses the box: no toggle (:38718).
         let idx2 = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 60.0, py));
@@ -612,9 +627,14 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
         // Held button (no press edge): no toggle either.
         app.last_mouse_interface = false;
-        app.place_prev_down = true;
+        app.drop_right_edge = false;
         try_interacting(&mut app, idx2);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+        // A fresh press DOES toggle (:38737): the witnesses above are not
+        // vacuous — the vault really opens when the gates clear.
+        app.drop_right_edge = true;
+        try_interacting(&mut app, idx2);
+        assert_eq!(app.player.as_ref().unwrap().chest, -5);
     }
 
     /// `HandleBeingInChestRange`'s lens arm (`Player.cs:31339-31361`):
@@ -632,14 +652,22 @@ mod tests {
         // In range: stays open, no cue.
         assert_eq!(tick_tracker(&mut app), 0);
         assert_eq!(app.player.as_ref().unwrap().chest, -5);
-        // The lens dies: 130 + close (:31342-31346).
+        // The lens dies: 130 + close (:31342-31346). C# leaves
+        // `voidLensChest` set for the rest of this tick and clears it on the
+        // next tick's `chest == -1` branch (:31380-31384, c23690-c23692).
         app.projectiles.kill(idx);
         assert_eq!(tick_tracker(&mut app), 130);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+        assert_ne!(
+            app.player.as_ref().unwrap().void_lens_chest,
+            LensTracker::default(),
+            "the force-close leaves the tracker set until the next tick"
+        );
+        assert_eq!(tick_tracker(&mut app), 0, "the next tick clears silently");
         assert_eq!(
             app.player.as_ref().unwrap().void_lens_chest,
             LensTracker::default(),
-            "the close clears the tracker"
+            "the chest == -1 branch clears the tracker (:31380-31384)"
         );
         // Re-open, then walk out of the Simple reach: 130 + close
         // (:31352-31359). The lens stays alive.
@@ -651,6 +679,16 @@ mod tests {
         app.player.as_mut().unwrap().x += 400.0;
         assert_eq!(tick_tracker(&mut app), 130);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+        assert_ne!(
+            app.player.as_ref().unwrap().void_lens_chest,
+            LensTracker::default(),
+            "the out-of-range close keeps the tracker until the next tick"
+        );
+        assert_eq!(tick_tracker(&mut app), 0);
+        assert_eq!(
+            app.player.as_ref().unwrap().void_lens_chest,
+            LensTracker::default()
+        );
     }
 
     /// `:31311-31314`/`:31380-31384` — the tracker clears when another container
@@ -662,9 +700,14 @@ mod tests {
         let (px, py) = app.player.as_ref().unwrap().center();
         let idx = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 20.0, py));
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         try_interacting(&mut app, idx);
+        assert_eq!(app.player.as_ref().unwrap().chest, -5, "the vault opened");
+        assert_ne!(
+            app.player.as_ref().unwrap().void_lens_chest,
+            LensTracker::default(),
+            "the tracker latched on the open"
+        );
         // Another container takes the open state: the tracker clears,
         // no cue (:31311-31314).
         app.player.as_mut().unwrap().chest = -2;
@@ -744,5 +787,80 @@ mod tests {
         }
         assert_eq!(tick_tracker(&mut app), 130, "live width 8 closes (:31352)");
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+    }
+
+    /// c23684 — `ProjectileKey` stores the 14-bit generation
+    /// (`ProjectileKey.cs:20`, `:31`) and compares packed keys: a slot whose
+    /// raw generation exceeds 0x3FFF still resolves through the tracker.
+    #[test]
+    fn c23684_the_lookup_masks_the_generation_to_14_bits() {
+        let mut app = lens_app();
+        let (px, py) = app.player.as_ref().unwrap().center();
+        let idx = spawn_lens(&mut app, px + 20.0, py);
+        app.projectiles.slots_mut()[idx].generation = 0x4000;
+        let mut tracker = LensTracker::default();
+        tracker.set(idx, &app.projectiles.slots()[idx]);
+        assert_eq!(unpack_key(tracker.key).2, 0, "the key keeps the low 14 bits");
+        assert_eq!(
+            tracker.try_get_active(&app.projectiles),
+            Some(idx),
+            "raw generation 0x4000 matches the packed 14-bit key"
+        );
+    }
+
+    /// c23685/c23686 — `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`) is
+    /// `(int)v.X >> 4`: a negative lens centre at −17 px maps to tile −2,
+    /// unlike the old `(pcx / 16.0) as i32` truncation (−1).
+    #[test]
+    fn c23685_the_lens_tile_point_floors_negative_coordinates() {
+        let mut app = lens_app();
+        let (_, cy) = app.player.as_ref().unwrap().center();
+        let w = app.player.as_ref().unwrap().width;
+        app.player.as_mut().unwrap().x = -17.0 - w * 0.5;
+        let idx = spawn_lens(&mut app, -17.0, cy);
+        aim(&mut app, Vec2::new(-17.0, cy));
+        app.drop_right_edge = true;
+        try_interacting(&mut app, idx);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.chest, -5, "the vault opens at the world edge");
+        assert_eq!(p.chest_x, -2, "(-17) >> 4 = -2 (Utils.cs:1891-1894)");
+    }
+
+    /// c23687 — Entity.Hitbox is `new Rectangle((int)pos.X, (int)pos.Y, w, h)`;
+    /// Rectangle.Contains' Right is `(int)pos.X + w`, so a negative fractional
+    /// origin at x = −10.7 with w = 30 has Right 20, and mouse x 19 hovers.
+    #[test]
+    fn c23687_the_hover_right_edge_adds_the_width_after_truncation() {
+        let mut app = lens_app();
+        let (_, cy) = app.player.as_ref().unwrap().center();
+        let w = app.player.as_ref().unwrap().width;
+        // Lens centre 4.3 → top-left x = -10.7, box [-10.7, 19.3].
+        app.player.as_mut().unwrap().x = 4.3 - w * 0.5;
+        let idx = spawn_lens(&mut app, 4.3, cy);
+        let origin_x = app.projectiles.slots()[idx].pos.x;
+        assert!((origin_x + 10.7).abs() < 1e-4, "box origin {origin_x}");
+        aim(&mut app, Vec2::new(19.5, cy)); // truncates to mouse x = 19
+        app.drop_right_edge = true;
+        try_interacting(&mut app, idx);
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            -5,
+            "x 19 < (int)-10.7 + 30 = 20 hovers; (int)(-10.7 + 30) = 19 would miss"
+        );
+    }
+
+    /// c23689 — `Main.cs:38748-38764` never calls `NewCraftingUI.Close`, so
+    /// the lens open leaves an already-open crafting panel open.
+    #[test]
+    fn c23689_the_lens_open_keeps_the_crafting_panel_open() {
+        let mut app = lens_app();
+        app.crafting_open = true;
+        let (px, py) = app.player.as_ref().unwrap().center();
+        let idx = spawn_lens(&mut app, px + 20.0, py);
+        aim(&mut app, Vec2::new(px + 20.0, py));
+        app.drop_right_edge = true;
+        try_interacting(&mut app, idx);
+        assert_eq!(app.player.as_ref().unwrap().chest, -5);
+        assert!(app.crafting_open, "no NewCraftingUI.Close in the lens branch");
     }
 }

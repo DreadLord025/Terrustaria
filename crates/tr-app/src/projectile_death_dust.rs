@@ -4606,17 +4606,13 @@ fn death_bursts(
             }
         }
         // `:76763-76773` — the 91/92: 10× dust-58 speed vel×0.1 alpha 150
-        // scale 1.2; then 3 gore rows (`Next(16,18)` + the NewGore kicks,
-        // the gore bodies stay the gore lane's). The owner-gated shard
-        // spawn (`:76774-76801`) stays the spawn lane's.
+        // scale 1.2; the 3 gore rows (`:76770-76773`, `Next(16,18)` + the
+        // NewGore kicks) are `gore_death_arms`'s 91/92 arm
+        // (`projectile_gore_i::falling_star_kill_gores`), not censused here.
+        // The owner-gated shard spawn (`:76774-76801`) stays the spawn lane's.
         91 | 92 => {
             for _ in 0..10 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 58, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
-            }
-            for _ in 0..3 {
-                let _ = rng.next_range(16, 18);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
             }
         }
         // `:76803-76814` — the 89: 5× dust-68 defaults noGravity vel×1.5

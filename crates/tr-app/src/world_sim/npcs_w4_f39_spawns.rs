@@ -40,7 +40,7 @@ fn sky_app() -> App {
 /// xt > maxTilesX + 10` (the UPPER bound is `+10`), the y band
 /// `[worldSurface*0.3, worldSurface]`, `Collision.SolidTiles(xt-3, xt+3,
 /// yt-5, yt+2)` and `Main.wallHouse[tile[xt, yt].wall]`. Mirrors the live
-/// arm's check in `npcs.rs:7512-7523`.
+/// arm's check in `slime_rain_spawns_body` (`npcs.rs:10327-10336`).
 fn window_is_valid(world: &World, xt: i32, yt: i32) -> bool {
     !(xt < 10
         || xt > world.width + 10
@@ -53,22 +53,29 @@ fn window_is_valid(world: &World, xt: i32, yt: i32) -> bool {
 }
 
 /// Mirror the full SlimeRainSpawns draw sequence on a twin stream: the
-/// `Next(num2)` gate, the two window draws, the `NPC.cs:5947-5949` validity
-/// scan (RNG-free, but it returns BEFORE the kind chain), then the kind
-/// chain. Returns `(fired, variant)`: `fired` is false when the gate misses;
-/// the variant is None when the validity scan refuses the window.
+/// `Next(num2)` gate (with the Journey spawn-rate division
+/// `NPC.cs:5927-5934` when `journey_rate` is `Some(value)`), the two window
+/// draws, the `NPC.cs:5947-5949` validity scan (RNG-free, but it returns
+/// BEFORE the kind chain), then the kind chain. Returns `(fired, variant)`:
+/// `fired` is false when the gate misses; the variant is None when the
+/// validity scan refuses the window.
 fn replay_spawn(
     seed: i32,
     nearby: f32,
     pcx: f32,
     pcy: f32,
     expert: bool,
+    journey_rate: Option<f32>,
     world: &World,
 ) -> (bool, Option<SlimeVariant>) {
     let mut r = UnifiedRandom::new(seed);
     let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
     if expert {
         num2 = (num2 as f64 * 0.85) as i32;
+    }
+    // `NPC.cs:5927-5934`: `num3 = (int)((float)num3 / value)`.
+    if let Some(value) = journey_rate {
+        num2 = (num2 as f32 / value) as i32;
     }
     if r.next_max(num2) != 0 {
         return (false, None);
@@ -111,8 +118,9 @@ fn w4_f39_the_depth_gate_reads_position_y_not_the_centre() {
     // TOP of the player, not the centre. surface 200 → the gate is
     // `y > 3200 + 600 = 3800`. A player at y 3799 passes the gate (draws
     // the Next(num2)); y 3801 refuses before any draw. The gate is the
-    // RNG-free observable (the spawn itself may still miss/refuse on the
-    // window tile — the deep window sits in the ground here).
+    // RNG-free observable. At y 3799 the centre is 3820, so the window
+    // (`pcy-1800`..`pcy-900` px → rows 126..182) lies in open sky above the
+    // ground row 200 and the spawn can still succeed.
     for (y, passes) in [(3799.0f32, true), (3801.0, false)] {
         let mut app = sky_app();
         app.player.as_mut().unwrap().y = y;
@@ -186,7 +194,7 @@ fn w4_f39_the_denominator_truncates_the_f32_product() {
     // arm spends the same sequence (the sky window is open air, so the
     // RNG-free validity scan passes and the kind chain runs in both).
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
-    replay_spawn_twin(&mut twin, nearby, pcx, pcy, false, &app.world);
+    replay_spawn_twin(&mut twin, nearby, pcx, pcy, false, None, &app.world);
     super::slime_rain_spawns(&mut app);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
@@ -273,7 +281,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     let (pcx, pcy) = app.player.as_ref().unwrap().center();
     app.rngs.reset(fire);
     super::slime_rain_spawns(&mut app);
-    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, false, &app.world);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, false, None, &app.world);
     assert!(hit, "the gate fired");
     // The validity scan may refuse the spawn (the window tile is solid or
     // out of band) — when it lands, the variant matches the replay.
@@ -286,7 +294,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     // RNG-free but not draw-free: a refusal returns BEFORE the kind-chain
     // draws (`NPC.cs:5947-5949`), so the twin skips them too.
     let mut twin = UnifiedRandom::new(fire);
-    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false, &app.world);
+    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false, None, &app.world);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
         twin,
@@ -310,7 +318,7 @@ fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
     let (pcx, pcy) = app.player.as_ref().unwrap().center();
     app.rngs.reset(fire);
     super::slime_rain_spawns(&mut app);
-    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, true, &app.world);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, true, None, &app.world);
     assert!(hit, "the expert gate fired");
     if let Some(spawned) = app.npcs.last() {
         if spawned.kind == NpcKind::Slime {
@@ -318,11 +326,55 @@ fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
         }
     }
     let mut twin = UnifiedRandom::new(fire);
-    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, true, &app.world);
+    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, true, None, &app.world);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
         twin,
         "the expert draw sequence matches the twin"
+    );
+}
+
+/// `NPC.cs:5927-5934`: in Journey mode the spawn-rate power's remapped
+/// factor (`CreativePowers.cs:1624-1631`, x0.1..10) divides num3 after the
+/// expert 0.85 scaling: `num3 = (int)((float)num3 / value)`. A slider cache
+/// of 1.0 → x10 → the classic 45 gate becomes 4.
+#[test]
+fn w4_f39_journey_spawn_rate_slider_divides_the_gate() {
+    let fire = (1..2_000_000i32)
+        .find(|&s| {
+            UnifiedRandom::new(s).next_max(4) == 0
+                && UnifiedRandom::new(s).next_max(45) != 0
+        })
+        .expect("a Next(4)-only fire seed exists");
+    let mut app = sky_app();
+    // Difficulty 3 = Journey (`Main.IsJourneyMode`, `Main.cs:2833`).
+    app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+        difficulty: 3,
+        ..Default::default()
+    });
+    // Slider cache 1.0 → remapped x10 (`spawn_rate_multiplier(1.0) == 10.0`).
+    app.creative_powers.set(
+        crate::creative::PowerId::SpawnRate,
+        crate::creative::PowerState::Slider(1.0),
+    );
+    assert_eq!(app.active_player_difficulty(), 3);
+    let (pcx, pcy) = app.player.as_ref().unwrap().center();
+    app.rngs.reset(fire);
+    super::slime_rain_spawns(&mut app);
+    let (hit, want_variant) =
+        replay_spawn(fire, 0.0, pcx, pcy, false, Some(10.0), &app.world);
+    assert!(hit, "the x10 divided gate (Next(4)) fired");
+    if let Some(spawned) = app.npcs.last() {
+        if spawned.kind == NpcKind::Slime {
+            assert_eq!(Some(spawned.slime), want_variant, "the journey chain matches");
+        }
+    }
+    let mut twin = UnifiedRandom::new(fire);
+    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false, Some(10.0), &app.world);
+    assert_eq!(
+        *app.rngs.stream(RngKey::SpawnNpc),
+        twin,
+        "the Journey draw sequence matches the twin"
     );
 }
 
@@ -335,11 +387,16 @@ fn replay_spawn_twin(
     pcx: f32,
     pcy: f32,
     expert: bool,
+    journey_rate: Option<f32>,
     world: &World,
 ) {
     let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
     if expert {
         num2 = (num2 as f64 * 0.85) as i32;
+    }
+    // `NPC.cs:5927-5934`: the Journey spawn-rate division of num3.
+    if let Some(value) = journey_rate {
+        num2 = (num2 as f32 / value) as i32;
     }
     if r.next_max(num2) != 0 {
         return;

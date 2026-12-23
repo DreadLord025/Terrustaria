@@ -68,7 +68,7 @@ pub(crate) struct WireView {
 /// `WiresUI.Settings.DrawWires` (`WiresUI.cs:27-45`) + `HideWires` (`:47-57`)
 /// + the `builderAccStatus` channels (`Main.cs:59857-59870`). Returns `None`
 /// when the overlay must not draw. `held_mech` is `Item.mech` of the held item;
-/// `held_is_air` is `Item.IsAir` (`Item.cs:385-395`: type ≤ 0 or stack ≤ 0).
+/// `held_is_air` is `Item.IsAir` (`Item.cs:379-389`: type ≤ 0 or stack ≤ 0).
 pub(crate) fn wire_view(
     held_kind: u16,
     held_count: u32,
@@ -283,7 +283,8 @@ pub(crate) fn draw_wires(
     view: &WireView,
 ) {
     // `Main.cs:59873-59876` — `TileDrawing.GetScreenDrawArea(useOffscreenRange:
-    // false, …)` (`TileDrawing.cs:6549-6573`): the `(int)` truncation, `-1` on
+    // false, …)` (`TileDrawing.cs:6672-6709`; formula at `:6677-6680`): the
+    // `(int)` truncation, `-1` on
     // the first index and `+2` X / `+5` Y on the last (the extra rows are where
     // the 423 sensors (82x162 rect) reach in), then the four 4-tile world-edge
     // clamps. The walk itself is half-open (`i < lastTileY`, `j < lastTileX`).

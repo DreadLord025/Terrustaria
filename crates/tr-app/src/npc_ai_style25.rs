@@ -24,26 +24,26 @@
 //!
 //! ## The machine (verbatim, the 85/629 fold)
 //!
-//! * `flag40 = type == 341 && !Main.snowMoon` (`:25540`) — FALSE for
+//! * `flag40 = type == 341 && !Main.snowMoon` (`:25710`) — FALSE for
 //!   both members here (the 341 terms live in the frost module).
-//! * the one-time placement (`:25541-25557`): `position.X += 8f`,
+//! * the one-time placement (`:25711-25727`): `position.X += 8f`,
 //!   then the layer pick — `y/16 > Main.UnderworldLayer`
-//!   (`maxTilesY - 200`, `Main.cs:2790`) → `ai[3] = 3`;
+//!   (`maxTilesY - 200`, `Main.cs:3000`) → `ai[3] = 3`;
 //!   `(double)(y/16) > Main.worldSurface` → `TargetClosest()` +
 //!   `ai[3] = 2`; else `ai[3] = 1`.
-//! * the 341/629 override (`:25558-25561`): 629 forces `ai[3] = 1`.
-//! * the disguised idle (`:25562-25584`): `TargetClosest()` (flag40
+//! * the 341/629 override (`:25728-25731`): 629 forces `ai[3] = 1`.
+//! * the disguised idle (`:25732-25754`): `TargetClosest()` (flag40
 //!   false); the movement gate `vx != 0 || vy < 0 || (double)vy >
 //!   0.3` wakes (`ai[0] = 1`, netUpdate, return); else the ±100
 //!   int-truncated inflated-box overlap (XNA `Rectangle.Intersects`,
 //!   strict `<`) or any damage (`life < lifeMax`) wakes.
-//! * the grounded hop cycle (`:25585-25621`): `ai[2]++`; the period
+//! * the grounded hop cycle (`:25755-25791`): `ai[2]++`; the period
 //!   is 12 while `ai[1] == 0` else 20; below it `vx *= 0.9` + return;
 //!   at it `ai[2] = 0`, `TargetClosest()`, `direction == 0 → -1`,
 //!   `spriteDirection = direction`, `ai[1]++`; the SECOND hop is
 //!   (2.5·dir, −8) with `ai[1] = 0`, the first (3.5·dir, −4);
 //!   netUpdate.
-//! * the airborne drift (`:25622-25629`): ±0.1 toward the facing
+//! * the airborne drift (`:25792-25799`): ±0.1 toward the facing
 //!   while |vx| < 1 on the facing's side.
 //!
 //! Seam: writes position.X (the one-time nudge), velocity,
@@ -150,9 +150,9 @@ fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
 
 /// The aiStyle-25 arm (`NPC.cs:25708-25800`) for Mimic 85 / IceMimic
 /// 629, one fixed step. `flag40` folds FALSE (neither type is 341), so
-/// both `TargetClosest()` sites (`:25566` the idle, `:25601` the hop
-/// launch) run, plus the layer pick's (`:25550`). The 629 override
-/// forces `ai[3] = 1` (`:25558-25561`). RNG-free by construction; the
+/// both `TargetClosest()` sites (`:25736` the idle, `:25771` the hop
+/// launch) run, plus the layer pick's (`:25720`). The 629 override
+/// forces `ai[3] = 1` (`:25728-25731`). RNG-free by construction; the
 /// caller owns the walker integration tail.
 pub fn ai_style25(
     ty: i32,
@@ -163,37 +163,37 @@ pub fn ai_style25(
 ) {
     debug_assert!(ty == 85 || ty == 629, "the 341 terms ride npc_ai_frost_mob");
     let (w, h) = npc.size();
-    // `:25540` — flag40 = type == 341 && !snowMoon: FALSE here.
-    // `:25541-25557` — the one-time placement nudge + layer pick.
+    // `:25710` — flag40 = type == 341 && !snowMoon: FALSE here.
+    // `:25711-25727` — the one-time placement nudge + layer pick.
     if npc.ai[3] == 0.0 {
         npc.x += 8.0;
         let underworld_layer = (world.height - 200) as f32;
         if npc.y / 16.0 > underworld_layer {
             npc.ai[3] = 3.0;
         } else if (npc.y / 16.0) as f64 > world.world_surface {
-            // `:25550` — TargetClosest().
+            // `:25720` — TargetClosest().
             target_closest(npc, world, players, true, 25, ticker);
             npc.ai[3] = 2.0;
         } else {
             npc.ai[3] = 1.0;
         }
     }
-    // `:25558-25561` — the 341/629 override (629 only here).
+    // `:25728-25731` — the 341/629 override (629 only here).
     if ty == 629 {
         npc.ai[3] = 1.0;
     }
     if npc.ai[0] == 0.0 {
-        // `:25564-25567` — the idle re-target (!flag40) + the
-        // netMode == 1 return folds away (the port is the host).
+        // `:25734-25737` — the idle re-target (!flag40) + the
+        // netMode == 1 return (`:25738-25741`) folds away (the port is the host).
         target_closest(npc, world, players, true, 25, ticker);
-        // `:25572-25577` — the movement wake; `(double)vy > 0.3` is
+        // `:25742-25747` — the movement wake; `(double)vy > 0.3` is
         // the f32→f64 promote of the FIELD value (the style17 note).
         if npc.vx != 0.0 || npc.vy < 0.0 || (npc.vy as f64) > 0.3 {
             npc.ai[0] = 1.0;
             npc.net_update = true;
             return;
         }
-        // `:25578-25583` — the ±100 inflated int-truncated boxes, or
+        // `:25748-25753` — the ±100 inflated int-truncated boxes, or
         // any damage.
         let p = target_of(npc, players);
         let player_rect = (p.x as i32, p.y as i32, p.width, p.height);
@@ -208,7 +208,7 @@ pub fn ai_style25(
             npc.net_update = true;
         }
     } else if npc.vy == 0.0 {
-        // `:25585-25621` — the grounded hop cycle.
+        // `:25755-25791` — the grounded hop cycle.
         npc.ai[2] += 1.0;
         let num335 = if npc.ai[1] == 0.0 { 12.0 } else { 20.0 };
         if npc.ai[2] < num335 {
@@ -216,14 +216,14 @@ pub fn ai_style25(
             return;
         }
         npc.ai[2] = 0.0;
-        // `:25599-25602` — TargetClosest() (!flag40).
+        // `:25769-25772` — TargetClosest() (!flag40).
         target_closest(npc, world, players, true, 25, ticker);
-        // `:25603-25607`.
+        // `:25773-25777`.
         if npc.facing == 0 {
             npc.facing = -1;
         }
         npc.sprite_dir = npc.facing;
-        // `:25608-25619` — the alternating hops: the second is the
+        // `:25778-25789` — the alternating hops: the second is the
         // high (2.5, −8) with the ai[1] reset, the first (3.5, −4).
         npc.ai[1] += 1.0;
         if npc.ai[1] == 2.0 {
@@ -236,10 +236,10 @@ pub fn ai_style25(
         }
         npc.net_update = true;
     } else if npc.facing == 1 && npc.vx < 1.0 {
-        // `:25622-25625`.
+        // `:25792-25795`.
         npc.vx += 0.1;
     } else if npc.facing == -1 && npc.vx > -1.0 {
-        // `:25626-25629`.
+        // `:25796-25799`.
         npc.vx -= 0.1;
     }
 }
@@ -303,7 +303,7 @@ mod tests {
         }
     }
 
-    /// `:25541-25557` — the first tick nudges X by 8 and picks the
+    /// `:25711-25727` — the first tick nudges X by 8 and picks the
     /// layer: surface → 1, cavern → 2 (with the retarget), underworld
     /// → 3.
     #[test]
@@ -320,7 +320,7 @@ mod tests {
         n.target = 255;
         ai_style25(85, &mut n, &w, &[cand(5000.0, 8000.0)], 3);
         assert_eq!(n.ai[3], 2.0);
-        assert_eq!(n.target, 0, ":25550 — the layer pick re-targets");
+        assert_eq!(n.target, 0, ":25720 — the layer pick re-targets");
         assert_eq!(n.target_set_frame, 3);
         // Underworld (y/16 = 1100 > 1000): ai3 = 3.
         let mut n = chest(1000.0, 17600.0);
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(n.ai[3], 3.0);
     }
 
-    /// `:25558-25561` — the 629 override forces ai[3] = 1 even after
+    /// `:25728-25731` — the 629 override forces ai[3] = 1 even after
     /// the cavern pick; 85 keeps its pick.
     #[test]
     fn the_ice_mimic_forces_ai3_to_one() {
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(n.ai[3], 2.0);
     }
 
-    /// `:25562-25584` — the idle wakes on movement (the double-promote
+    /// `:25732-25754` — the idle wakes on movement (the double-promote
     /// 0.3 gate), on the ±100 overlap, or on damage; a far untouched
     /// chest stays disguised.
     #[test]
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(n4.ai[0], 1.0);
     }
 
-    /// `:25587-25597` — the hop cadence: 12 ticks while ai[1] == 0
+    /// `:25757-25767` — the hop cadence: 12 ticks while ai[1] == 0
     /// (the ×0.9 damp below it), 20 after the first hop.
     #[test]
     fn the_hop_cadence_is_twelve_then_twenty() {
@@ -411,7 +411,7 @@ mod tests {
         assert_eq!(n.ai[1], 0.0);
     }
 
-    /// `:25603-25606` — a zero direction flips to −1 before the hop
+    /// `:25773-25776` — a zero direction flips to −1 before the hop
     /// (the launch retarget with only dead candidates leaves the
     /// facing untouched, so the zero survives to the flip).
     #[test]
@@ -425,12 +425,12 @@ mod tests {
         let mut dead = cand(5000.0, 1600.0);
         dead.dead = true;
         ai_style25(85, &mut n2, &w, &[dead], 0);
-        assert_eq!(n2.facing, -1, ":25603-25606");
+        assert_eq!(n2.facing, -1, ":25773-25776");
         assert_eq!(n2.sprite_dir, -1);
         assert_eq!(n2.vx, -3.5);
     }
 
-    /// `:25622-25629` — the airborne drift: ±0.1 toward the facing
+    /// `:25792-25799` — the airborne drift: ±0.1 toward the facing
     /// while on the facing's side of ±1; past it, no drift.
     #[test]
     fn the_airborne_drifts_toward_the_facing() {

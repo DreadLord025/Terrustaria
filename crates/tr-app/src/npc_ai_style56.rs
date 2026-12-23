@@ -1,5 +1,5 @@
 //! The aiStyle-56 family arm — the Dungeon Spirit (`NPC.AI()`'s
-//! `else if (this.aiStyle == 56)` block, `NPC.cs:32742-32760`).
+//! `else if (this.aiStyle == 56)` block, `NPC.cs:33031-33052`).
 //!
 //! S1-D-3 (aiStyle-56 round, code-only mode): this module is the faithful
 //! 1:1 port of the arm as a pure function over `Npc` + a small Env seam
@@ -7,57 +7,57 @@
 //!
 //! **WIRED by S1-D-3-wire-smallkinds (2026-11-19).** `NpcKind::DungeonSpirit`
 //! (protocol id 288, vanilla type 288) now exists with its `SetDefaults`
-//! row (`NPC.cs:12738-12752`) in `npc/data.rs`. The arm needs the shared
+//! row (`NPC.cs:12778-12792`) in `npc/data.rs`. The arm needs the shared
 //! `Main.dust` pool + the sibling-free `TargetCandidate` slice, so it runs
 //! in the world-sim tick closure (`world_sim/npcs.rs`) at the spirit's
 //! slot turn — [`style56_step`] fills a [`Style56Env`] from the App's
 //! `DustPool`/`SpawnCtx` and the `UpdateNPCs` stream. The style axis' 56
 //! arm (`npc.rs`) owns the post-`AI()` noTileCollide/noGravity integration
-//! tail (`NPC.cs:90494-90498`). See docs/ANALYSIS.md "The Dungeon Spirit
+//! tail (`NPC.cs:91704-91711`, `:91729-91742`). See docs/ANALYSIS.md "The Dungeon Spirit
 //! aiStyle-56 arm" + "The small-kinds wiring wave".
 //!
 //! Family identity (verified from the C#, not from the roadmap): the
 //! ONLY `aiStyle = 56` assignment in `NPC.cs` is type 288
-//! (`NPC.cs:12738-12752`, `NPCID.DungeonSpirit`, `ID/NPCID.cs:11253`):
+//! (`NPC.cs:12778-12792`, `NPCID.DungeonSpirit`, `ID/NPCID.cs:11647`):
 //! 20×20, damage 70, defense 30, lifeMax 200, knockBackResist 0.2,
 //! `SoundID.NPCHit36`/`NPCDeath39`, value 500, noTileCollide,
-//! noGravity. (`Projectile.cs:4220` also assigns aiStyle 56 — that is
+//! noGravity. (`Projectile.cs:4254` also assigns aiStyle 56 — that is
 //! a PROJECTILE style, a different axis, not this family.) There are
 //! no per-type branches inside the arm: the whole 19-line block below
 //! IS the family. The type-288 sites outside the arm are cited skips:
-//! the death dust burst (`NPC.cs:85000-85009`, 50× type-180 dust at
+//! the death dust burst (`NPC.cs:86115-86125`, 50× type-180 dust at
 //! ×2 velocity / 1.4 scale — the checkDead family), the ambient sound
-//! roll (`NPC.cs:90147-90150`, `Main.rand.Next(400) == 0` then
+//! roll (`NPC.cs:91411-91414`, `Main.rand.Next(400) == 0` then
 //! `Next(53, 55)` — UpdateNPC's sound chain, NOT this arm's stream)
-//! and the draw colour (`NPC.cs:93605-93608`, `Color(200,200,200,0)`
+//! and the draw colour (`NPC.cs:94891-94894`, `Color(200,200,200,0)`
 //! — GetAlpha/render).
 //!
 //! RNG by construction: the arm body draws NO direct `Main.rand.Next`
 //! — its only stream consumer is the one `Dust.NewDust(position,
-//! width, height, 180)` call (`NPC.cs:32755`, `Dust.cs:75-256`, the
+//! width, height, 180)` call (`NPC.cs:33046`, `Dust.cs:76-263`, the
 //! S1-E-1 `DustPool::new_dust` port). For the 20×20 box and an
 //! accepted low-band slot the draw order is exactly: pressure-band
 //! roll (only when the first free slot is above a `maxDustToDraw`
-//! band — the short-circuit gate draws, `Dust.cs:114-148`), then
-//! `Next(width-4)` = `Next(16)` (pos X, `:170`), `Next(height-4)` =
-//! `Next(16)` (pos Y, `:171`), `Next(-20,21)` (vel X, `:172`),
-//! `Next(-20,21)` (vel Y, `:173`), `Next(3)` (frame row, `:175`),
-//! `Next(-20,21)` (scale, `:190`). Type 180 hits NONE of the per-type
-//! tweak arms (`Dust.cs:214-252`) and is not `DangerousDust`
-//! (`ChildSafety.cs:32`), so no further draws. The arm's `scale =
+//! band — the short-circuit gate draws, `Dust.cs:121-159`), then
+//! `Next(width-4)` = `Next(16)` (pos X, `:177`), `Next(height-4)` =
+//! `Next(16)` (pos Y, `:178`), `Next(-20,21)` (vel X, `:179`),
+//! `Next(-20,21)` (vel Y, `:180`), `Next(3)` (frame row, `:182`),
+//! `Next(-20,21)` (scale, `:197`). Type 180 hits NONE of the per-type
+//! tweak arms (`Dust.cs:221-259`) and is not `DangerousDust`
+//! (`GameContent/ChildSafety.cs:22-25`), so no further draws. The arm's `scale =
 //! 1.3f` OVERWRITES the rolled scale but the roll is still consumed
-//! (`:32757` runs after `NewDust` returned). The off-screen cull
-//! (`Dust.cs:97-101`) and the menu/pause guards refuse with ZERO
+//! (`:33049` runs after `NewDust` returned). The off-screen cull
+//! (`Dust.cs:102-108`) and the menu/pause guards refuse with ZERO
 //! draws; a refused spawn returns the 6000 sentinel and the C# still
 //! writes velocity/scale/noGravity into `Main.dust[6000]` — the port
 //! keeps that (the pool has the sentinel slot). `TargetClosest`
-//! (`NPC.cs:77652-77781`) is RNG-free. The stream-peek witnesses
+//! (`NPC.cs:78605-78737`) is RNG-free. The stream-peek witnesses
 //! below replay the cited draws by hand (WRITTEN NOT RUN — code-only
 //! mode).
 //!
 //! Faithfulness notes (the f1701eb0 defect catalogue applied):
 //! * Check order: `TargetClosest()` is the FIRST statement
-//!   (`:32744`), before the aim reads — the pick rides
+//!   (`:33033`), before the aim reads — the pick rides
 //!   `npc_target::target_closest` unmodified (faceTarget = true, the
 //!   C# default; ai_style 56, so no aiStyle-3 bottom-edge arm).
 //! * Both centres use FLOAT halves — `Entity.Center` is
@@ -66,32 +66,32 @@
 //!   spirit and the 20×42 player both halves are whole, but the port
 //!   keeps the float division verbatim.
 //! * The normaliser is `12f / (float)Math.Sqrt(dx*dx + dy*dy)`
-//!   (`:32748`): the sum of squares is computed in f32, `Math.Sqrt`
+//!   (`:33037-33039`): the sum of squares is computed in f32, `Math.Sqrt`
 //!   runs in f64 (the float argument promotes), the result casts back
 //!   to f32 and the division is f32. NOT an f32 `.sqrt()`.
-//! * The blend is `(velocity * 100f + aim) / 101f` (`:32751-32752`)
+//! * The blend is `(velocity * 100f + aim) / 101f` (`:33042-33043`)
 //!   — a 100:1 weighted average, all f32; not a `+= accel` approach
 //!   and not a `/100` divide.
 //! * The rotation is `(float)Math.Atan2(num833, num832) - 1.57f`
-//!   (`:32753`) — atan2 in f64 over the SCALED components, cast to
+//!   (`:33044`) — atan2 in f64 over the SCALED components, cast to
 //!   f32, minus the literal 1.57 (not π/2). It is written EVERY tick,
 //!   unconditionally.
 //! * Zero distance is NOT guarded: dx = dy = 0 makes num834 = +inf
 //!   and the aim 0 × inf = NaN, so velocity and rotation go NaN —
 //!   exactly the C#'s behaviour; the port invents no clamp.
 //! * The dust position rides the netOffset round trip verbatim
-//!   (`:32754`/`:32759`): `position += netOffset` BEFORE NewDust,
+//!   (`:33045`/`:33051`): `position += netOffset` BEFORE NewDust,
 //!   `position -= netOffset` after — the add-then-subtract is kept
 //!   (not folded into the spawn argument) so the float rounding of
 //!   the restored position matches. Zero in single-player.
 //! * The dust post-writes are `velocity *= 0.1f`, `scale = 1.3f`
-//!   (assignment), `noGravity = true` (`:32756-32758`) — applied to
+//!   (assignment), `noGravity = true` (`:33048-33050`) — applied to
 //!   the returned slot INCLUDING the 6000 sentinel, exactly like
 //!   `Main.dust[num835]`.
 //! * The arm writes NO ai[], NO resets, NO expert arms, NO shots, NO
 //!   spriteDirection — there is nothing else in the block. It does
 //!   NOT integrate `position += velocity`: the spirit is
-//!   noTileCollide/noGravity (`:12750-12751`), so `UpdateNPC`
+//!   noTileCollide/noGravity (`:12790-12791`), so `UpdateNPC`
 //!   integrates after `AI()`; the caller owns the step.
 #![allow(dead_code)] // WIRED by S1-D-3-wire-smallkinds (the world-sim dust pre-pass + axis 56's integration tail); the witnesses stay as the audit cross-check
 
@@ -114,25 +114,25 @@ pub struct Style56Env<'a> {
     /// is slot 0).
     pub players: &'a [TargetCandidate],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — the same stand-in as `update_zombie`.
+    /// (`NPC.cs:78736`) — the same stand-in as `update_zombie`.
     pub ticker: u64,
-    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:75-256`).
+    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:76-263`).
     pub dust: &'a mut DustPool,
-    /// The `Main` statics `NewDust` reads (`Dust.cs:77-98`).
+    /// The `Main` statics `NewDust` reads (`Dust.cs:78-101`).
     pub dust_ctx: &'a SpawnCtx,
     /// The pool's draw stream (`Main.rand`'s per-consumer analogue,
     /// the S1-E-1 convention).
     pub rng: &'a mut UnifiedRandom,
 }
 
-/// `NPC.AI()`'s aiStyle-56 arm (`NPC.cs:32742-32760`), one tick.
+/// `NPC.AI()`'s aiStyle-56 arm (`NPC.cs:33031-33052`), one tick.
 pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
-    // `:32744` — TargetClosest() FIRST (faceTarget = true default).
+    // `:33033` — TargetClosest() FIRST (faceTarget = true default).
     target_closest(npc, env.world, env.players, true, 56, env.ticker);
-    // `:32745-32747` — both centres through Entity.Center's FLOAT
+    // `:33034-33036` — both centres through Entity.Center's FLOAT
     // halves (`Entity.cs:50-55`).
     let (cx, cy) = npc.center();
-    // `:32745` — `Main.player[target]` is a fixed 255-slot array in the C#
+    // `:33035` — `Main.player[target]` is a fixed 255-slot array in the C#
     // (always populated), so the port falls back to the inactive dummy slot
     // instead of panic-indexing a shorter slice — same seam as
     // npc_target.rs:282.
@@ -142,19 +142,19 @@ pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
         .unwrap_or(&crate::npc_target::NO_TARGET);
     let mut num832 = p.x + p.width as f32 / 2.0 - cx;
     let mut num833 = p.y + p.height as f32 / 2.0 - cy;
-    // `:32748` — 12f / (float)Math.Sqrt(f32 sum of squares): the sqrt
+    // `:33037-33039` — 12f / (float)Math.Sqrt(f32 sum of squares): the sqrt
     // runs in f64, the cast and the division are f32. Zero distance
     // makes this +inf and the aim NaN below — no invented guard.
     let num834 = 12.0f32 / ((num832 * num832 + num833 * num833) as f64).sqrt() as f32;
     num832 *= num834;
     num833 *= num834;
-    // `:32751-32752` — the 100:1 weighted blend, all f32.
+    // `:33042-33043` — the 100:1 weighted blend, all f32.
     npc.vx = (npc.vx * 100.0 + num832) / 101.0;
     npc.vy = (npc.vy * 100.0 + num833) / 101.0;
-    // `:32753` — atan2 in f64 over the scaled components, cast to
+    // `:33044` — atan2 in f64 over the scaled components, cast to
     // f32, minus the literal 1.57f. Written every tick.
     npc.rotation = (num833 as f64).atan2(num832 as f64) as f32 - 1.57;
-    // `:32754` — position += netOffset (the client smoothing offset;
+    // `:33045` — position += netOffset (the client smoothing offset;
     // zero in single-player). The round trip is kept verbatim.
     npc.x += npc.net_offset.x;
     npc.y += npc.net_offset.y;

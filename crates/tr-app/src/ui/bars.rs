@@ -502,12 +502,12 @@ fn validate_bar(
             // The dummies keep the original aimed `nPC`'s spawn params
             // (`:33-40`) even when the index redirects to the found piece.
             match aimed {
-                Some(n) if n.hp > 0 && !moon_lord_bad_ai(n) => {
+                Some(n) if !moon_lord_bad_ai(n) => {
                     moon_lord_bar(n, npcs, env).map(|bar| (aimed_index, bar))
                 }
                 _ => {
                     let i = npcs.iter().position(|m| {
-                        m.hp > 0 && is_moon_lord_piece(m.kind) && !moon_lord_bad_ai(m)
+                        is_moon_lord_piece(m.kind) && !moon_lord_bad_ai(m)
                     })?;
                     let bar = match aimed {
                         Some(n) => moon_lord_bar(n, npcs, env),
@@ -524,7 +524,7 @@ fn validate_bar(
             // `PirateShipBigProgressBar.cs:27-35`: `!nPC.active || nPC.type != 491`
             // → `TryFindingAnotherPirateShipPiece` (`:64-76`) for the ship 491.
             let (index, reference) = match aimed {
-                Some(n) if n.kind == NpcKind::FlyingDutchman && n.hp > 0 => (aimed_index, n),
+                Some(n) if n.kind == NpcKind::FlyingDutchman => (aimed_index, n),
                 _ => {
                     let i = live_piece_index(npcs, |k| k == NpcKind::FlyingDutchman)?;
                     (i, &npcs[i])
@@ -536,7 +536,7 @@ fn validate_bar(
             // `MartianSaucerBigProgressBar.cs:29-37`: `!nPC.active || nPC.type != 395`
             // → `TryFindingAnotherMartianSaucerPiece` (`:69-81`) for the core 395.
             let (index, reference) = match aimed {
-                Some(n) if n.kind == NpcKind::MartianSaucerCore && n.hp > 0 => (aimed_index, n),
+                Some(n) if n.kind == NpcKind::MartianSaucerCore => (aimed_index, n),
                 _ => {
                     let i = live_piece_index(npcs, |k| k == NpcKind::MartianSaucerCore)?;
                     (i, &npcs[i])
@@ -546,7 +546,7 @@ fn validate_bar(
         }
         BarClass::Deerclops => {
             let n = aimed?;
-            deerclops_bar(n, deerclops_rect).map(|bar| (aimed_index, bar))
+            deerclops_bar(n, npcs, deerclops_rect).map(|bar| (aimed_index, bar))
         }
         BarClass::Never => None,
     }
@@ -556,7 +556,7 @@ fn validate_bar(
 /// (active) piece of the family, the `Vec` position standing in for the C#
 /// slot.
 fn live_piece_index(npcs: &[Npc], pred: impl Fn(NpcKind) -> bool) -> Option<usize> {
-    npcs.iter().position(|n| n.hp > 0 && pred(n.kind))
+    npcs.iter().position(|n| pred(n.kind))
 }
 
 /// `TwinsBigProgressBar.ValidateAndCollectNecessaryInfo` (`:11-38`): the
@@ -568,10 +568,7 @@ fn twins_bar(aimed: &Npc, npcs: &[Npc]) -> BossBar {
     };
     let mut current = aimed.hp;
     let mut max = aimed.max_hp;
-    if let Some(other) = npcs
-        .iter()
-        .find(|n| n.hp > 0 && n.kind == other_kind)
-    {
+    if let Some(other) = npcs.iter().find(|n| n.kind == other_kind) {
         current += other.hp;
         max += other.max_hp;
     }
@@ -581,7 +578,7 @@ fn twins_bar(aimed: &Npc, npcs: &[Npc]) -> BossBar {
 /// `EaterOfWorldsProgressBar.ValidateAndCollectNecessaryInfo` (`:17-42`): all
 /// live 13/14/15 segments against `body.lifeMax * (segments + 2)`.
 fn eater_of_worlds_bar(npcs: &[Npc], aimed: &Npc, env: &BossBarEnv) -> BossBar {
-    let segments = if env.expert { 70 } else { 65 } + 2; // `NPC.cs:50927-50934`
+    let segments = if env.expert { 70 } else { 65 } + 2; // `NPC.cs:51533-51540`
     // `_segmentForReference.SetDefaults(14, nPC.GetMatchingSpawnParams())`
     // then `lifeMax * num2` (`EaterOfWorldsProgressBar.cs:31-33`): the scaled
     // reference body, not the static kind base (c2385).
@@ -589,13 +586,12 @@ fn eater_of_worlds_bar(npcs: &[Npc], aimed: &Npc, env: &BossBarEnv) -> BossBar {
     let current = npcs
         .iter()
         .filter(|n| {
-            n.hp > 0
-                && matches!(
-                    n.kind,
-                    NpcKind::EaterOfWorldsHead
-                        | NpcKind::EaterOfWorldsBody
-                        | NpcKind::EaterOfWorldsTail
-                )
+            matches!(
+                n.kind,
+                NpcKind::EaterOfWorldsHead
+                    | NpcKind::EaterOfWorldsBody
+                    | NpcKind::EaterOfWorldsTail
+            )
         })
         .map(|n| n.hp)
         .sum();
@@ -608,12 +604,12 @@ fn eater_of_worlds_bar(npcs: &[Npc], aimed: &Npc, env: &BossBarEnv) -> BossBar {
 /// then `_creeperForReference.lifeMax * count` (`BrainOfCthuluBigProgressBar.cs:29-31`;
 /// `NPC.cs:18180-18186`), not the base `NpcKind::Creeper.max_hp()`.
 fn brain_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> BossBar {
-    let creepers = if env.get_good_world { 40 } else { 20 }; // `NPC.cs:50936-50943`
+    let creepers = if env.get_good_world { 40 } else { 20 }; // `NPC.cs:51542-51549`
     let max = aimed.max_hp + scaled_creeper_max(aimed, env) * creepers;
     let current = aimed.hp
         + npcs
             .iter()
-            .filter(|n| n.hp > 0 && n.kind == NpcKind::Creeper)
+            .filter(|n| n.kind == NpcKind::Creeper)
             .map(|n| n.hp)
             .sum::<i32>();
     BossBar::plain(HEAD_BRAIN, current, max)
@@ -678,9 +674,7 @@ fn golem_bar(npcs: &[Npc], aimed: &Npc, env: &BossBarEnv) -> BossBar {
         + live_piece_max(npcs, NpcKind::GolemHead, aimed, env);
     let current = npcs
         .iter()
-        .filter(|n| {
-            n.hp > 0 && matches!(n.kind, NpcKind::Golem | NpcKind::GolemHead)
-        })
+        .filter(|n| matches!(n.kind, NpcKind::Golem | NpcKind::GolemHead))
         .map(|n| n.hp)
         .sum();
     BossBar::plain(HEAD_GOLEM, current, max)
@@ -717,11 +711,9 @@ fn pillar_bar(n: &Npc, env: &BossBarEnv, index: usize) -> Option<BossBar> {
 fn moon_lord_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> Option<BossBar> {
     let target_valid = !moon_lord_bad_ai(aimed);
     let has_piece = npcs.iter().any(|n| {
-        n.hp > 0
-            && is_moon_lord_piece(n.kind)
-            && !moon_lord_bad_ai(n)
+        is_moon_lord_piece(n.kind) && !moon_lord_bad_ai(n)
     });
-    if (!target_valid || aimed.hp <= 0) && !has_piece {
+    if !target_valid && !has_piece {
         return None;
     }
     let max = live_piece_max(npcs, NpcKind::MoonLordCore, aimed, env)
@@ -729,7 +721,7 @@ fn moon_lord_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> Option<BossBar>
         + live_piece_max(npcs, NpcKind::MoonLordHand, aimed, env) * 2;
     let current = npcs
         .iter()
-        .filter(|n| n.hp > 0 && is_moon_lord_piece(n.kind) && !moon_lord_bad_ai(n))
+        .filter(|n| is_moon_lord_piece(n.kind) && !moon_lord_bad_ai(n))
         .map(|n| n.hp)
         .sum();
     Some(BossBar::plain(HEAD_MOON_LORD, current, max))
@@ -822,16 +814,22 @@ fn moon_lord_bad_ai(n: &Npc) -> bool {
 }
 
 /// `PirateShipBigProgressBar.ValidateAndCollectNecessaryInfo` (`:20-53`): the
-/// ship's four cannons. The port's ship carries a live cannon count
-/// (`crew_cannons`) rather than the C# `ai[0..4]` slot indices, so every live
-/// `FlyingDutchmanCannon` counts (one ship exists at a time). `ship` is the
-/// validated/redirected aimed NPC (`:27-35`) whose spawn params seed the
+/// ship's four cannons. `PirateShipBigProgressBar.cs:40-51` walks the four
+/// `nPC.ai[0..4]` cannon slot ids and sums only those active 492 entries; the
+/// port carries the ship→cannon link on the cannon side as the ship's stable
+/// uid (`Npc.carrier_uid`, `world_sim/npcs.rs`'s crew pre-pass), so only the
+/// cannons linked to `ship` count — an unlinked/stray 492 does not. `ship` is
+/// the validated/redirected aimed NPC (`:27-35`) whose spawn params seed the
 /// reference cannon (`:37-38`).
 fn pirate_ship_bar(npcs: &[Npc], ship: &Npc, env: &BossBarEnv) -> BossBar {
     let max = live_piece_max(npcs, NpcKind::FlyingDutchmanCannon, ship, env) * 4;
     let current = npcs
         .iter()
-        .filter(|n| n.hp > 0 && n.kind == NpcKind::FlyingDutchmanCannon)
+        .filter(|n| {
+            ship.uid != 0
+                && n.kind == NpcKind::FlyingDutchmanCannon
+                && n.carrier_uid == ship.uid
+        })
         .map(|n| n.hp)
         .sum();
     BossBar::plain(HEAD_PIRATE_SHIP, current, max)
@@ -851,14 +849,12 @@ fn martian_saucer_bar(npcs: &[Npc], core: &Npc, env: &BossBarEnv) -> BossBar {
     let current = npcs
         .iter()
         .filter(|n| {
-            n.hp > 0
-                && matches!(
-                    n.kind,
-                    NpcKind::MartianSaucerCore
-                        | NpcKind::MartianSaucerCannon
-                        | NpcKind::MartianSaucerTurret
-                )
-                && (env.expert || n.kind != NpcKind::MartianSaucerCore)
+            matches!(
+                n.kind,
+                NpcKind::MartianSaucerCore
+                    | NpcKind::MartianSaucerCannon
+                    | NpcKind::MartianSaucerTurret
+            ) && (env.expert || n.kind != NpcKind::MartianSaucerCore)
         })
         .map(|n| n.hp)
         .sum();
@@ -866,18 +862,23 @@ fn martian_saucer_bar(npcs: &[Npc], core: &Npc, env: &BossBarEnv) -> BossBar {
 }
 
 /// `DeerclopsBigProgressBar.ValidateAndCollectNecessaryInfo` (`:11-34`) +
-/// `NPC.IsDeerclopsHostile` (`NPC.cs:43993-44015`): states 6/7/8 must keep the
-/// boss on screen (the `Inflate(960, 960)` rect).
-fn deerclops_bar(n: &Npc, on_screen: Rect) -> Option<BossBar> {
-    let state = n.ai[0] as i32;
+/// `NPC.IsDeerclopsHostile` (`NPC.cs:44487-44509`): states 6/7/8 must keep the
+/// boss on screen (the `Inflate(960, 960)` rect). `IsDeerclopsHostile` reads
+/// the static `NPC.deerclopsBoss` slot (`NPC.cs:6145`, set by OnSpawn `:8454`
+/// / `AI_123` `:44513`), not the aimed NPC; the port's dense roster holds the
+/// active NPCs in spawn order, so the tracked boss is the last `Deerclops`
+/// member. Life and head index stay the aimed NPC's (`:23-32`).
+fn deerclops_bar(aimed: &Npc, npcs: &[Npc], on_screen: Rect) -> Option<BossBar> {
+    let boss = npcs.iter().rev().find(|n| n.kind == NpcKind::Deerclops)?;
+    let state = boss.ai[0] as i32;
     if (6..=8).contains(&state) {
-        let (w, h) = n.size();
-        if !on_screen.intersects(n.x, n.y, w, h) {
+        let (w, h) = boss.size();
+        if !on_screen.intersects(boss.x, boss.y, w, h) {
             return None;
         }
     }
-    let head_index = boss_head_index(n);
-    (head_index >= 0).then(|| BossBar::plain(head_index, n.hp, n.max_hp))
+    let head_index = boss_head_index(aimed);
+    (head_index >= 0).then(|| BossBar::plain(head_index, aimed.hp, aimed.max_hp))
 }
 
 /// The `Rectangle` intersection the C# trackers use (floats stand in for the
@@ -916,7 +917,7 @@ impl Rect {
 /// config key (`BigProgressBarSystem.cs:231` Put / `:236` Get), default `true`
 /// in the static ctor (`:259`): with it off the bar, the frame and the head
 /// icon still draw (`:48-52`) and only the `current / max` numbers disappear
-/// (`:53-55`), which is the port's `boss_bar_text` setting.
+/// (`:56-59`), which is the port's `boss_bar_text` setting.
 pub fn draw_fancy_bar(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -958,7 +959,7 @@ fn draw_fancy_bar_inner(
     }
     // The one UV path: the `bar_srcs()` rects fed through
     // `Lookups::boss_bar_uv` with `row = 0` and `sy` = the rect's absolute
-    // sheet `y` (the helper adds `row * 58`).
+    // sheet `y` (the helper adds `row * (sheet height / 6)`).
     let uv = |src: [f32; 4]| {
         lookups.boss_bar_uv(
             0,
@@ -1061,7 +1062,7 @@ fn draw_fancy_bar_inner(
         }
     }
     // 7. `if (BigProgressBarSystem.ShowText) DrawHealthText(...)`
-    //    (`:53-55`/`:115-125`): the `ShowBossBarHealthText` key
+    //    (`:56-59`/`:123-133`): the `ShowBossBarHealthText` key
     //    (`BigProgressBarSystem.cs:231`/`:236`, static default `true` `:259`)
     //    drives the port's `boss_bar_text`, so an off flag drops only the
     //    numbers — never the bar. With a live shield the 7-arg overload shows
@@ -1079,7 +1080,7 @@ fn draw_fancy_bar_inner(
     }
 }
 
-/// `BigProgressBarHelper.cs:53-55` gate + `DrawHealthText` (`:59-70`): the three
+/// `BigProgressBarHelper.cs:56-59` gate + `DrawHealthText` (`:59-70`): the three
 /// strings the numbers pass draws — the `"/"` literal (`:64`),
 /// `((int)current).ToString()` (`:66`) and `((int)max).ToString()` (`:68`) — or
 /// `None` when `BigProgressBarSystem.ShowText` is off, which is the only thing
@@ -1104,7 +1105,7 @@ pub fn health_text_anchor(bar: [f32; 4]) -> [f32; 2] {
 
 /// `BigProgressBarHelper.DrawHealthText` (`:59-70`) — the private method the
 /// `ShowText` gate calls. Each pass draws at `point - origin`
-/// (`Utils.cs:2494`), with origins `MeasureString(text) * 0.5f`, `* (1, 0.5f)` at
+/// (`Utils.cs:2655`), with origins `MeasureString(text) * 0.5f`, `* (1, 0.5f)` at
 /// `anchor.x - 5` and `* (0, 0.5f)` at `anchor.x + 5` (`:64-69`), all through
 /// `health_text_positions` and the shared four-way border pass.
 fn draw_health_text(
@@ -1127,7 +1128,7 @@ fn draw_health_text(
     draw_border_string_four_way(r, lookups, max_at, max_text);
 }
 
-/// `BigProgressBarHelper.cs:46` + `Utils.cs:947-950`:
+/// `BigProgressBarHelper.cs:47` + `Utils.cs:961-964`:
 /// `CenteredRectangle(screen * (0.5, 1) + (0, -50), (456, 22))` — all four
 /// components `(int)`-truncated. == (572, 839, 456, 22) at 1600x900.
 pub fn bar_rect(screen: Vec2) -> [f32; 4] {
@@ -1135,7 +1136,7 @@ pub fn bar_rect(screen: Vec2) -> [f32; 4] {
     // (`:46`); `p = (456, 22)` (`:28`).
     let center = [screen.x * 0.5, screen.y - 50.0];
     // `(int)(center.X - size.X / 2f)`, `(int)(center.Y - size.Y / 2f)`,
-    // `(int)size.X`, `(int)size.Y` (`Utils.cs:947-950`).
+    // `(int)size.X`, `(int)size.Y` (`Utils.cs:961-964`).
     [
         (center[0] - 456.0 / 2.0) as i32 as f32,
         (center[1] - 22.0 / 2.0) as i32 as f32,
@@ -1168,13 +1169,13 @@ pub fn bar_srcs() -> [[f32; 4]; 4] {
     ]
 }
 
-/// The shielded overload's two source rects (`BigProgressBarHelper.cs:96-105`),
+/// The shielded overload's two source rects (`BigProgressBarHelper.cs:102-111`),
 /// indexed (body, cap): `Frame(1, 6, 0, 5)` + `p2` = (32, 314, 2, 22) and
 /// `Frame(1, 6, 0, 4)` + `p2` = (32, 256, 2, 22).
 pub fn shield_srcs() -> [[f32; 4]; 2] {
     [
-        [32.0, 314.0, 2.0, 22.0], // shield body: `Frame(1, 6, 0, 5)` + `p2` (`:96-100`)
-        [32.0, 256.0, 2.0, 22.0], // shield cap: `Frame(1, 6, 0, 4)` + `p2` (`:101-105`)
+        [32.0, 314.0, 2.0, 22.0], // shield body: `Frame(1, 6, 0, 5)` + `p2` (`:102-106`)
+        [32.0, 256.0, 2.0, 22.0], // shield cap: `Frame(1, 6, 0, 4)` + `p2` (`:107-111`)
     ]
 }
 
@@ -1202,7 +1203,7 @@ pub fn icon_center(screen: Vec2) -> [f32; 2] {
 /// `BigProgressBarHelper.DrawHealthText` (`:59-70`): the three draw
 /// top-lefts `(slash, current, max)`. `anchor` is
 /// `area.Center + (0, 1)` (`:62-63`); each pass draws at
-/// `point - origin` (`Utils.cs:2494`), with origins `(ws/2, hs/2)`,
+/// `point - origin` (`Utils.cs:2655`), with origins `(ws/2, hs/2)`,
 /// `(wc, hc/2)` at `anchor.x - 5`, `(0, hm/2)` at `anchor.x + 5`
 /// (`:64-69`). `hs/hc/hm` are `MeasureString(...).Y` — the port passes the
 /// item font's `line_spacing` for all three (the established convention,
@@ -1236,7 +1237,7 @@ fn item_line_height(lookups: &assets::Lookups) -> f32 {
     }
 }
 
-/// `Utils.DrawBorderStringFourWay` (`Utils.cs:2464-2495`) with the fixed inputs
+/// `Utils.DrawBorderStringFourWay` (`Utils.cs:2625-2657`) with the fixed inputs
 /// the boss bar uses: scale 1, `borderColor` black, `textColor` white
 /// (`:65-69`), through `ui/text.rs`'s shared pass loop. `top_left` is the
 /// `point - origin` of `health_text_positions`; the four `hud_item_text` border
@@ -1265,11 +1266,11 @@ mod tests {
     use super::*;
 
     // Expected values derived from `BigProgressBarHelper.cs:25-70` /
-    // `Utils.cs:947-950, 2464-2495` — never from this code.
+    // `Utils.cs:961-964, 2625-2657` — never from this code.
 
     #[test]
     fn bar_rect_matches_the_source_geometry() {
-        // `800 - 456/2`, `850 - 22/2` (`Utils.cs:947-950` truncation).
+        // `800 - 456/2`, `850 - 22/2` (`Utils.cs:961-964` truncation).
         assert_eq!(
             bar_rect(Vec2::new(1600.0, 900.0)),
             [572.0, 839.0, 456.0, 22.0]
@@ -1310,7 +1311,7 @@ mod tests {
         );
     }
 
-    /// DW-4.1: the `ShowBossBarHealthText` gate (`BigProgressBarHelper.cs:53`)
+    /// DW-4.1: the `ShowBossBarHealthText` gate (`BigProgressBarHelper.cs:56-58`)
     /// drops all three strings and nothing else — an off flag leaves the bar,
     /// the frame and the head icon drawing (`:48-52`).
     #[test]
@@ -1356,7 +1357,7 @@ mod tests {
 
     #[test]
     fn border_passes_are_the_four_four_way_offsets() {
-        // `Utils.cs:2472-2492` — the centre colour pass is the shared
+        // `Utils.cs:2629-2653` — the centre colour pass is the shared
         // `text::draw_border_string`'s own, so the ring carries the four sides.
         assert_eq!(
             FOUR_WAY_RING,
@@ -1480,7 +1481,7 @@ mod tests {
         assert_eq!((bar.life_current, bar.life_max), (1234, 2000));
     }
 
-    /// `TryFindingNPCToTrack` (`BigProgressBarSystem.cs:180-197`): the nearest
+    /// `TryFindingNPCToTrack` (`BigProgressBarSystem.cs:102-119`): the nearest
     /// valid boss wins; a nearer non-boss is skipped.
     #[test]
     fn selection_is_the_nearest_valid_boss() {
@@ -1552,7 +1553,7 @@ mod tests {
             &env(),
         )
         .unwrap();
-        // 150 HP body * (65 + 2) = 10050 (`NPC.cs:50927-50934`).
+        // 150 HP body * (65 + 2) = 10050 (`NPC.cs:51533-51540`).
         assert_eq!((classic.life_current, classic.life_max, classic.head_index), (230, 10050, 2));
         let expert = select_boss(
             &npcs,
@@ -1587,10 +1588,10 @@ mod tests {
         .unwrap();
         // 20000 + 23000 max; head 15 while Retinazer is below ai0 3.
         assert_eq!((bar.life_current, bar.life_max, bar.head_index), (25000, 43000, 15));
-        // Retinazer's phase-3 head (`NPC.cs:7580-7585`).
+        // Retinazer's phase-3 head (`NPC.cs:7614-7619`).
         ret.ai[0] = 3.0;
         assert_eq!(select_one(&ret).unwrap().head_index, 16);
-        // Spazmatism's phase-3 head (`NPC.cs:7586-7591`).
+        // Spazmatism's phase-3 head (`NPC.cs:7620-7625`).
         let mut spaz = npc(NpcKind::Spazmatism);
         spaz.ai[0] = 3.0;
         assert_eq!(select_one(&spaz).unwrap().head_index, 21);
@@ -1614,7 +1615,7 @@ mod tests {
             &env(),
         )
         .unwrap();
-        // 1250 + 100 * 20 = 3250 (`NPC.cs:50936-50943`).
+        // 1250 + 100 * 20 = 3250 (`NPC.cs:51542-51549`).
         assert_eq!((bar.life_current, bar.life_max, bar.head_index), (1100, 3250, 23));
         // getGoodWorld: 40 creepers → 5250.
         let good = select_boss(
@@ -1746,10 +1747,17 @@ mod tests {
         let mut ship = at(NpcKind::FlyingDutchman, 0.0, 0.0);
         let mut cannon_a = at(NpcKind::FlyingDutchmanCannon, 10.0, 0.0);
         let mut cannon_b = at(NpcKind::FlyingDutchmanCannon, 20.0, 0.0);
+        // An unlinked/extra 492 (no ship uid) is NOT in the ship's
+        // `ai[0..4]` cannon list and must not count (`:40-51`).
+        let mut stray = at(NpcKind::FlyingDutchmanCannon, 30.0, 0.0);
+        ship.uid = 1;
         ship.hp = 50;
+        cannon_a.carrier_uid = 1;
         cannon_a.hp = 1500;
+        cannon_b.carrier_uid = 1;
         cannon_b.hp = 1000;
-        let npcs = vec![ship, cannon_a, cannon_b];
+        stray.hp = 500;
+        let npcs = vec![ship, cannon_a, cannon_b, stray];
         let bar = select_boss(
             &npcs,
             (0.0, 0.0),
@@ -1758,7 +1766,8 @@ mod tests {
             &env(),
         )
         .unwrap();
-        // 2000 * 4 max (the ship's own life is not in the bar).
+        // 2000 * 4 max, only the two linked cannons in current (the ship's
+        // own life and the stray cannon are not in the bar).
         assert_eq!((bar.life_current, bar.life_max, bar.head_index), (2500, 8000, 26));
 
         let mut core = at(NpcKind::MartianSaucerCore, 0.0, 0.0);
@@ -1828,7 +1837,7 @@ mod tests {
         assert!(select_one(&solar).is_none());
     }
 
-    /// `NPC.IsDeerclopsHostile` (`NPC.cs:43993-44015`): states 6/7/8 must be
+    /// `NPC.IsDeerclopsHostile` (`NPC.cs:44487-44509`): states 6/7/8 must be
     /// inside the 960 px inflated screen rect.
     #[test]
     fn deerclops_leaving_states_must_stay_on_screen() {
@@ -1843,7 +1852,7 @@ mod tests {
     }
 
     /// `NPC.GetBossHeadTextureIndex`'s state overrides still reach the common
-    /// bar (`NPC.cs:7562-7579`, `:7592-7597`).
+    /// bar (`NPC.cs:7591-7640`).
     #[test]
     fn common_bar_heads_follow_the_boss_state() {
         let mut eye = npc(NpcKind::EyeOfCthulhu);
@@ -1857,7 +1866,7 @@ mod tests {
         assert_eq!(select_one(&plantera).unwrap().head_index, 12);
 
         // The cultist's clone swap hides the head → no common bar
-        // (`NPC.cs:7592-7597`).
+        // (`NPC.cs:7626-7637`).
         let mut cultist = npc(NpcKind::AncientCultist);
         assert_eq!(select_one(&cultist).unwrap().head_index, 24);
         cultist.ai[0] = 5.0;
@@ -1865,7 +1874,7 @@ mod tests {
         assert!(select_one(&cultist).is_none());
     }
 
-    /// The shielded overload's two rows (`BigProgressBarHelper.cs:96-105`).
+    /// The shielded overload's two rows (`BigProgressBarHelper.cs:102-111`).
     #[test]
     fn shield_srcs_are_the_two_shield_rows() {
         assert_eq!(

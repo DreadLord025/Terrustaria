@@ -695,31 +695,85 @@ mod tests {
         let mut b = a.clone();
         let mut rng_a = UnifiedRandom::new(690);
         let mut rng_b = UnifiedRandom::new(690);
+        // Mirror the adapter (`npc.rs` `axis_style126`, `:19458`): latch the
+        // arm's `no_tile_collide` write back as next tick's env input.
+        let mut ntc_a = false;
+        let mut ntc_b = false;
         for tick in 0..60 {
             let mut env_a = Style126Env {
                 world: &w,
                 rng: &mut rng_a,
                 players: &players,
                 net_mode: 0,
-                no_tile_collide: false,
+                no_tile_collide: ntc_a,
                 gravity: 0.3,
                 ticker: 7,
             };
-            let _ = style126_step(&mut a, &mut env_a);
+            let out_a = style126_step(&mut a, &mut env_a);
+            ntc_a = out_a.no_tile_collide;
             let mut env_b = Style126Env {
                 world: &w,
                 rng: &mut rng_b,
                 players: &players,
                 net_mode: 0,
-                no_tile_collide: false,
+                no_tile_collide: ntc_b,
                 gravity: 0.3,
                 ticker: 7,
             };
-            let _ = style126_step(&mut b, &mut env_b);
+            let out_b = style126_step(&mut b, &mut env_b);
+            ntc_b = out_b.no_tile_collide;
             assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
             assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
+            assert_eq!(a.vy.to_bits(), b.vy.to_bits(), "vy @{tick}");
+            assert_eq!(a.x.to_bits(), b.x.to_bits(), "x @{tick}");
+            assert_eq!(a.y.to_bits(), b.y.to_bits(), "y @{tick}");
             assert_eq!(a.ai[0].to_bits(), b.ai[0].to_bits(), "state @{tick}");
+            assert_eq!(a.ai[2].to_bits(), b.ai[2].to_bits(), "ai2 @{tick}");
+            assert_eq!(a.ai[3].to_bits(), b.ai[3].to_bits(), "ai3 @{tick}");
+            assert_eq!(a.local_ai, b.local_ai, "local_ai @{tick}");
+            assert_eq!(ntc_a, ntc_b, "no_tile_collide @{tick}");
+            assert_eq!(out_a, out_b, "outcome @{tick}");
         }
+    }
+
+    /// `NPC.cs:43935-43938` + `:44117` — the hop's `noTileCollide = true`
+    /// survives through the adapter latch (`npc.rs` `axis_style126`, `:19458`)
+    /// and clears `wet` on the next tick.
+    #[test]
+    fn w4_d33_s126_the_hop_no_tile_collide_clears_wet_next_tick() {
+        let w = air();
+        let players = [cand(300.0, 100.0)];
+        let mut rng = UnifiedRandom::new(126);
+        let mut n = mimic(100.0, 100.0);
+        n.ai[0] = 1.0;
+        n.local_ai[2] = 1.0; // skip the scare
+        n.ai[2] = 1.0; // the countdown's last tick
+        n.vy = 0.0;
+        let mut env = Style126Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            no_tile_collide: false,
+            gravity: 0.3,
+            ticker: 7,
+        };
+        let out = style126_step(&mut n, &mut env);
+        assert!(out.no_tile_collide, "the hop sets noTileCollide = true");
+        assert!(n.vy < 0.0);
+        // Next tick with the latched field: `if (noTileCollide) wet = false;`.
+        n.wet = true;
+        let mut env2 = Style126Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            no_tile_collide: out.no_tile_collide,
+            gravity: 0.3,
+            ticker: 7,
+        };
+        let _ = style126_step(&mut n, &mut env2);
+        assert!(!n.wet, "the latched noTileCollide clears wet");
     }
 
     /// An empty `players` slice must not panic (the C# reads the fixed

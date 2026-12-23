@@ -182,9 +182,9 @@ impl crate::world::World {
     pub fn apply_cave_backgrounds(&mut self, roll: &CaveBackgrounds) {
         self.cave_back_x = roll.cave_back_x;
         self.cave_back_style = roll.cave_back_style;
-        self.ice_back_style = roll.ice_back_style;
-        self.hell_back_style = roll.hell_back_style;
-        self.jungle_back_style = roll.jungle_back_style;
+        self.ice_back_style = roll.ice_back_style as i32;
+        self.hell_back_style = roll.hell_back_style as i32;
+        self.jungle_back_style = roll.jungle_back_style as i32;
     }
 }
 

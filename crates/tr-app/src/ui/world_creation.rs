@@ -42,23 +42,23 @@ pub const MAX_NAME_LENGTH: usize = 27;
 
 /// `Main.ActiveWorldFileData`'s creation defaults (`SetDefaultOptions`,
 /// `UIWorldCreation.cs:314-327`): a stand-in random name, a blank seed
-/// (`ClearSeed` -> `""`, `:317`), the Medium size (`:318`), Normal difficulty
-/// — Journey only when the active player is Journey (`:319-322`) — and Random
-/// evil (`:323`). The size/difficulty/evil ids follow the source's private
+/// (`ClearSeed` -> `""`, `:318`), the Medium size (`:319`), Normal difficulty
+/// — Journey only when the active player is Journey (`:320-323`) — and Random
+/// evil (`:324`). The size/difficulty/evil ids follow the source's private
 /// enums (`WorldSizeId` :27-32, `WorldDifficultyId` :34-40, `WorldEvilId`
 /// :42-47): difficulty is `Main.GameMode`'s 0 Normal / 1 Expert / 2 Master /
 /// 3 Creative.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewWorldDraft {
-    /// `_optionwWorldName` — `AssignRandomWorldName` (`:1002-1025`) composes
+    /// `_optionwWorldName` — `AssignRandomWorldName` (`:1007-1028`) composes
     /// one from the `RandomWorldName_Composition/Adjective/Location/Noun`
     /// localization pools (`Lang.CreateDialogFilter` over the
-    /// `RandomWorldName_*` keys). [`assign_random_world_name`] draws a fresh
+    /// `RandomWorldName_*` keys). [`assign_random_world_name_with`] draws a fresh
     /// name through the same four `SelectRandom` calls and the 1-in-10000
     /// `SpecialWorldName.TheConstant` roll; the default at
     /// `SetDefaultOptions` (`:314-327`) is the same composition.
     ///
-    /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
+    /// [`assign_random_world_name_with`]: NewWorldDraft::assign_random_world_name_with
     pub name: String,
     /// `_optionSeed` — blank means random (`FinishCreatingWorld`'s
     /// `SetSeedToRandomWithCurrentEvents` branch, `:987-989`).
@@ -72,24 +72,24 @@ pub struct NewWorldDraft {
     pub evil: u8,
     /// W4-d85: the Advanced tab's `WorldGenerationOptions` enabled state
     /// (`AWorldGenerationOption.Enabled`, the registration order of
-    /// `WorldGenerationOptions.cs:30-41` — index 0 is Normal). The UI
+    /// `WorldGenerationOptions.cs:30-39` — index 0 is Normal). The UI
     /// path starts Normal-on: `SetDefaultOptions` → `ClearSeed` →
-    /// `WorldGenerationOptions.Reset()` (`UIWorldCreation.cs:317/:526`,
+    /// `WorldGenerationOptions.Reset()` (`UIWorldCreation.cs:318/:530`,
     /// `WorldGenerationOptions.cs:52-55`). The `Normal`/`Everything`
     /// event cascades live in [`NewWorldDraft::toggle_seed_option`].
     pub options_enabled: [bool; 10],
-    /// `_isSpecialSeedText` (`UIWorldCreation.cs:145`'s field) — the seed
-    /// text names a classic option (`OnFinishedSettingSeed`, `:830`).
+    /// `_isSpecialSeedText` (`UIWorldCreation.cs:55`) — the seed
+    /// text names a classic option (`OnFinishedSettingSeed`, `:833-834`).
     pub is_special_seed_text: bool,
-    /// `_secretSeedTextsEntered` (`:137`) — the micro-seed plaintexts the
+    /// `_secretSeedTextsEntered` (`:57`) — the micro-seed plaintexts the
     /// Advanced tab / seed keyboard enabled (`AddSeedFromSeedmenu`,
     /// `:1372-1375`).
     pub secret_texts: Vec<String>,
-    /// `_disabledSecretSeedTextsEntered` (`:139`) — the texts parked by
-    /// `EnableSecretSeedOptions(false)` (`:777-783`).
+    /// `_disabledSecretSeedTextsEntered` (`:59`) — the texts parked by
+    /// `EnableSecretSeedOptions(false)` (`:781-787`).
     pub disabled_secret_texts: Vec<String>,
     /// `FadedMouseOut`'s latch for the Back panel (`UIWorldCreation.cs:
-    /// 683-687`): the ctor's `TEXT_PANEL_BG * 0.7` until the first hover-out,
+    /// 687-691`): the ctor's `TEXT_PANEL_BG * 0.7` until the first hover-out,
     /// then the restore `*0.8` (`TEXT_PANEL_BG_AFTER_HOVER_OUT`). Mirrors
     /// `char_creation`'s `back_hovered_ever`.
     pub back_hovered_ever: bool,
@@ -112,26 +112,26 @@ impl NewWorldDraft {
     /// `SetDefaultOptions` (`UIWorldCreation.cs:314-327`) over the port's own
     /// inputs: `world_count` is `Main.WorldList.Count` at `NewWorldClick`
     /// (`UIWorldSelect.cs:113`), `active_difficulty` is
-    /// `Main.ActivePlayerFileData.Player.difficulty` (`:319`).
+    /// `Main.ActivePlayerFileData.Player.difficulty` (`:320`).
     ///
     /// K5-6: the body's first line replaces `Main.ActiveWorldFileData` with a
-    /// fresh `WorldFileData` (`:315`), whose `GameMode` is a plain int
+    /// fresh `WorldFileData` (`:316`), whose `GameMode` is a plain int
     /// initialised to 0 (`WorldFileData.cs:45`). `_optionDifficulty`'s getter
     /// (`:121-131`) proxies `Main.GameMode` → `ActiveWorldFileData.GameMode`
     /// (`Main.cs:2814-2831`), so it reads **Normal** at that point even when a
     /// world from another mode was just loaded; the body's only difficulty
-    /// write is the Creative arm for a difficulty-3 player (`:319-322`).
+    /// write is the Creative arm for a difficulty-3 player (`:320-323`).
     /// `if active_difficulty == 3 { 3 } else { 0 }` is therefore faithful to
     /// `SetDefaultOptions`, not a stand-in for a session `Main.GameMode`.
     pub fn new(world_count: usize, active_difficulty: u8) -> Self {
         Self {
             name: Self::random_name_for_default(world_count),
-            seed: String::new(), // `ClearSeed` (`:317`)
-            size: 1,             // `WorldSizeId.Medium` (`:318`)
+            seed: String::new(), // `ClearSeed` (`:318`)
+            size: 1,             // `WorldSizeId.Medium` (`:319`)
             // `if (Main.ActivePlayerFileData.Player.difficulty == 3)
-            // this._optionDifficulty = WorldDifficultyId.Creative;` (`:319-322`).
+            // this._optionDifficulty = WorldDifficultyId.Creative;` (`:320-323`).
             difficulty: if active_difficulty == 3 { 3 } else { 0 },
-            evil: 0, // `WorldEvilId.Random` (`:323`)
+            evil: 0, // `WorldEvilId.Random` (`:324`)
             // `WorldGenerationOptions.Reset` — Normal enabled, the rest
             // off (`WorldGenerationOptions.cs:52-55`).
             options_enabled: [true, false, false, false, false, false, false, false, false, false],
@@ -170,7 +170,7 @@ impl NewWorldDraft {
     /// Inside the Halloween window `SetSeedToRandomWithCurrentEvents` writes
     /// `pumpkinseason|<random>` (A10-7b, `WorldFileData.cs:407-415`).
     pub fn finish_seed_text(&self, name: &str) -> String {
-        // `Main.isHalloweenDateNow` (`Main.cs:13141-13155`) is the season
+        // `Main.isHalloweenDateNow` (`Main.cs:13410-13424`) is the season
         // seam, read here at the one production call site and injected into
         // the pure resolver so witnesses pin the date.
         let (month, day) = tr_core::season::now_month_day();
@@ -200,13 +200,13 @@ impl NewWorldDraft {
 
     /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:821-902`):
     /// the trimmed text first goes through `TryApplyingCopiedSeed`
-    /// (`WorldFileData.cs:219-274`), which — on success — writes the world
+    /// (`WorldFileData.cs:222-277`), which — on success — writes the world
     /// size/game mode/evil/options and replaces the entered micro-seeds;
     /// otherwise the C# stores `Utils.TrimUserString(..., 40)`. The keyboard
     /// callers store the returned text through this, so the draft itself (and
     /// a later keyboard reopen) carries the C#-trimmed value (K5-11 review).
     /// Returns the copied-seed branch's answer so the caller can play the
-    /// enables' one `MenuAccept` (`WorldFileData.cs:269-273`).
+    /// enables' one `MenuAccept` (`WorldFileData.cs:271-275`).
     pub fn set_seed_text(&mut self, seed: &str) -> bool {
         if self.try_applying_copied_seed(seed.trim()) {
             return true;
@@ -215,7 +215,7 @@ impl NewWorldDraft {
         false
     }
 
-    /// `WorldFileData.TryApplyingCopiedSeed` (`WorldFileData.cs:219-274`): the
+    /// `WorldFileData.TryApplyingCopiedSeed` (`WorldFileData.cs:222-277`): the
     /// world-select `size.difficulty.evil.seedOptionsSum[.seedText]` copy
     /// string. Parses the three option values (`value - 1` for size and
     /// difficulty; the evil value IS the UI enum, `_optionEvil`'s
@@ -224,10 +224,10 @@ impl NewWorldDraft {
     /// micro-seed plaintexts; then `WorldGenerationOptions.Reset` +
     /// `EnableSeedOptions` and a `SecretSeed.ClearAllSeeds` followed by the
     /// parsed enables. Returns whether the text was a copied seed (the caller
-    /// then keeps it as the base text, `:822`).
+    /// then keeps it as the base text, `:826`).
     fn try_applying_copied_seed(&mut self, input: &str) -> bool {
         if input.trim().is_empty() {
-            return false; // `string.IsNullOrWhiteSpace` (`:224`)
+            return false; // `string.IsNullOrWhiteSpace` (`:227`)
         }
         let mut rest = input;
         let Some(size) = take_seed_option_value(&mut rest) else {
@@ -239,45 +239,45 @@ impl NewWorldDraft {
         let Some(evil) = take_seed_option_value(&mut rest) else {
             return false;
         };
-        // `value <= 0 || value > 3` / `> 4` / `> 2` (`:232-243`).
+        // `value <= 0 || value > 3` / `> 4` / `> 2` (`:235-246`).
         if !(1..=3).contains(&size) || !(1..=4).contains(&difficulty) || !(1..=2).contains(&evil) {
             return false;
         }
         // The fourth value is optional: a missing dot leaves `rest` untouched
-        // and reads 0 (`:244-247`).
+        // and reads 0 (`:247-250`).
         let option_sum = take_seed_option_value(&mut rest).unwrap_or(0);
-        // `while (TryParseSecretSeed(...))` (`:253-257`) — a non-secret
+        // `while (TryParseSecretSeed(...))` (`:256-260`) — a non-secret
         // segment stops the walk without consuming it.
         let mut secret_texts = Vec::new();
         while let Some(text) = take_secret_seed(&mut rest) {
             secret_texts.push(text);
         }
-        // `processedSeed.Length > MAX_USER_SEED_TEXT_LENGTH` (`:258-261`).
+        // `processedSeed.Length > MAX_USER_SEED_TEXT_LENGTH` (`:261-264`).
         if rest.encode_utf16().count() > MAX_USER_SEED_TEXT_LENGTH {
             return false;
         }
-        // `WorldGen.SetWorldSize(value - 1)` (`:262`).
+        // `WorldGen.SetWorldSize(value - 1)` (`:265`).
         self.size = (size - 1) as u8;
-        // `Main.GameMode = value2 - 1` (`:263`).
+        // `Main.GameMode = value2 - 1` (`:266`).
         self.difficulty = (difficulty - 1) as u8;
-        // `WorldGen.WorldGenParam_Evil = value3 - 1` (`:264`); the draft keeps
+        // `WorldGen.WorldGenParam_Evil = value3 - 1` (`:267`); the draft keeps
         // the UI enum, whose getter adds the 1 back (`:137`).
         self.evil = evil as u8;
-        // `WorldGenerationOptions.Reset()` (`:265`) — Normal on, the rest off.
+        // `WorldGenerationOptions.Reset()` (`:268`) — Normal on, the rest off.
         self.set_option_enabled(0, true);
-        // `EnableSeedOptions(value4)` (`:208-217`, `:266`) over
-        // `seedOptionsInOrder` (`WorldFileData.cs:482-493`). The C# shifts a
+        // `EnableSeedOptions(value4)` (`:211-220`, `:269`) over
+        // `seedOptionsInOrder` (`WorldFileData.cs:70-81`). The C# shifts a
         // SIGNED int, so a negative sum sign-extends into every tested bit.
         for (bit, id) in COPIED_SEED_OPTION_ORDER.iter().enumerate() {
             if ((option_sum >> bit) & 1) == 1 {
                 self.set_option_enabled(Self::option_index(*id), true);
             }
         }
-        // `WorldGen.SecretSeed.ClearAllSeeds()` + the enables (`:267-272`).
+        // `WorldGen.SecretSeed.ClearAllSeeds()` + the enables (`:270-275`).
         self.secret_texts = secret_texts;
-        // `_disabledSecretSeedTextsEntered.Clear()` (`UIWorldCreation.cs:824`).
+        // `_disabledSecretSeedTextsEntered.Clear()` (`UIWorldCreation.cs:828`).
         self.disabled_secret_texts.clear();
-        // `this._optionSeed = processedSeed` (`:822`).
+        // `this._optionSeed = processedSeed` (`:826`).
         self.seed = rest.to_string();
         true
     }
@@ -287,7 +287,7 @@ impl NewWorldDraft {
         self.secret_texts.push(seed.to_string());
     }
 
-    /// `RemoveSeedFromSeedMenu` (`:1368-1371`) — the first matching text.
+    /// `RemoveSeedFromSeedMenu` (`:1377-1380`) — the first matching text.
     pub fn remove_seed_from_seed_menu(&mut self, seed: &str) {
         if let Some(i) = self.secret_texts.iter().position(|s| s == seed) {
             self.secret_texts.remove(i);
@@ -295,7 +295,7 @@ impl NewWorldDraft {
     }
 
     /// The `OPTION_TABLE` index of a `SeedOptionId` (the registration
-    /// order both tables share, `WorldGenerationOptions.cs:30-41`).
+    /// order both tables share, `WorldGenerationOptions.cs:30-39`).
     pub fn option_index(id: tr_core::seeds::SeedOptionId) -> usize {
         tr_core::seeds::OPTION_TABLE
             .iter()
@@ -304,7 +304,7 @@ impl NewWorldDraft {
     }
 
     /// The enabled classic flags the Advanced tab's toggles carry — the
-    /// `WorldGen.Reset()` read (`WorldGen.cs:11115-11123`) over the live
+    /// `WorldGen.Reset()` read (`WorldGen.cs:11135-11149`) over the live
     /// `Enabled` states, plus the Everything dependency mix.
     pub fn option_flags(&self) -> tr_core::seeds::SeedFlags {
         let mut flags = tr_core::seeds::SeedFlags::none();
@@ -317,7 +317,7 @@ impl NewWorldDraft {
     }
 
     /// `FinishCreatingWorld`'s creation-time seed identity — what
-    /// `WorldGen.Reset` reads (`WorldGen.cs:11141-11150`): the live
+    /// `WorldGen.Reset` reads (`WorldGen.cs:11141-11149`): the live
     /// `WorldGenerationOptions` Enabled states ([`Self::option_flags`]) and
     /// the enabled `SecretSeed`s ([`Self::secret_texts`]), never a re-parse
     /// of the joined seed text. In the Halloween window the random-seed arm
@@ -392,8 +392,8 @@ impl NewWorldDraft {
         }
     }
 
-    /// `ToggleSeedOption` (`UIWorldCreation.cs:750-761`): a special seed
-    /// text clears first (`ClearSeedText`'s field writes, `:513-518`),
+    /// `ToggleSeedOption` (`UIWorldCreation.cs:754-765`): a special seed
+    /// text clears first (`ClearSeedText`'s field writes, `:517-522`),
     /// then the option flips through the cascade setter.
     pub fn toggle_seed_option(&mut self, id: tr_core::seeds::SeedOptionId) {
         if self.is_special_seed_text {
@@ -406,15 +406,15 @@ impl NewWorldDraft {
     }
 
     /// `WorldGenerationOptions.SelectOption` (`WorldGenerationOptions.cs:
-    /// 57-64`): `Reset()` (Normal on) then the option enables — the
-    /// `OnFinishedSettingSeed` classic-text arm (`UIWorldCreation.cs:833`).
+    /// 57-64`): `Reset()` (Normal on) then the option enable — the
+    /// `OnFinishedSettingSeed` classic-text arm (`UIWorldCreation.cs:837`).
     pub fn select_option(&mut self, id: tr_core::seeds::SeedOptionId) {
         self.set_option_enabled(0, true);
         self.set_option_enabled(Self::option_index(id), true);
     }
 
     /// `OnFinishedSettingSeed`'s classic-option half (`UIWorldCreation.cs:
-    /// 829-834`): `WorldGenerationOptions.GetOptionFromSeedText(this._optionSeed)`,
+    /// 832-839`): `WorldGenerationOptions.GetOptionFromSeedText(this._optionSeed)`,
     /// then `SelectOption(option)` and `_isSpecialSeedText = true`; when no
     /// option matches, `_isSpecialSeedText = false`. Returns whether a
     /// classic option matched.
@@ -468,39 +468,28 @@ impl NewWorldDraft {
         }
     }
 
-    /// The port's `AssignRandomWorldName` (`UIWorldCreation.cs:1002-1022`):
+    /// The port's `AssignRandomWorldName` (`UIWorldCreation.cs:1007-1028`):
     /// four `Language.SelectRandom(Lang.CreateDialogFilter(prefix))` draws —
     /// the composition row plus one adjective/location/noun — formatted into
     /// the composition's `{Adjective}`/`{Location}`/`{Noun}` placeholders,
     /// then the `Main.rand.Next(10000) == 0`
     /// `SpecialWorldName.TheConstant` override, retried while the UTF-16
-    /// length exceeds `MAX_NAME_LENGTH` (`:1021`).
+    /// length exceeds `MAX_NAME_LENGTH` (`:1027`).
     ///
-    /// The C# draws from `Main.rand`; the port's `Main.rand` is not available
-    /// to the front-end, so the button uses the same clock-seeded
-    /// `UnifiedRandom` stand-in as `wld::identity_rng` (never a frozen
-    /// worldgen stream). `world_count` stays in the signature for the
-    /// `NewWorldClick` call-site (`UIWorldSelect.cs:113`) and feeds the
-    /// `TR_SHOT`-pinned default seed.
-    pub fn assign_random_world_name(&mut self, _world_count: usize) {
-        let mut rng = tr_core::wld::identity_rng();
-        self.assign_random_world_name_with(&mut rng);
-    }
-
-    /// The renderer-free [`assign_random_world_name`] core: the caller owns
-    /// the stream, so tests and any future shared UI RNG draw the exact
-    /// `SelectRandom` order (`:1006-1016`).
+    /// The C# draws from `Main.rand`; the caller owns the port's shared
+    /// `Main.rand` stand-in (`App::rngs.global()`), so `ClickRandomizeName`
+    /// and the live `WorldNew` redraw (`app/flow.rs`) advance the session
+    /// stream, while `TR_SHOT` pins a deterministic seed
+    /// (`pinned_world_name_rng`).
     ///
     /// `AssignRandomWorldName`'s `do/while` always assigns the formatted
-    /// string (`UIWorldCreation.cs:1010-1021`), even when the pools are empty
+    /// string (`UIWorldCreation.cs:1015-1027`), even when the pools are empty
     /// (the result is then `""`, whose length is not `> 27`).
-    ///
-    /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
     pub fn assign_random_world_name_with(&mut self, rng: &mut UnifiedRandom) {
         self.name = random_world_name(rng);
     }
 
-    /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:316`). The pure draft
+    /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:317`). The pure draft
     /// ctor seeds the deterministic composition (`world_count + 1`, the
     /// `TR_SHOT` pin — two identical captures stay SHA256-equal); the live
     /// `WorldNew` flow re-draws the name from the shared `Main.rand` stream
@@ -526,7 +515,7 @@ impl NewWorldDraft {
     }
 }
 
-/// `WorldFileData.seedOptionsInOrder` (`WorldFileData.cs:482-493`) — the
+/// `WorldFileData.seedOptionsInOrder` (`WorldFileData.cs:70-81`) — the
 /// `EnableSeedOptions` bit order. Registration indices differ (this list is
 /// Drunk first, Normal absent), so the enable goes through
 /// [`NewWorldDraft::option_index`].
@@ -542,7 +531,7 @@ const COPIED_SEED_OPTION_ORDER: [tr_core::seeds::SeedOptionId; 9] = [
     tr_core::seeds::SeedOptionId::Skyblock,
 ];
 
-/// `WorldFileData.TryParseSeedOptionValue` (`WorldFileData.cs:276-290`): the
+/// `WorldFileData.TryParseSeedOptionValue` (`WorldFileData.cs:279-293`): the
 /// text before the first `.`, parsed as a C# `int` (`NumberStyles.Integer`
 /// tolerates surrounding whitespace; a failed parse must NOT consume the text).
 fn take_seed_option_value(rest: &mut &str) -> Option<i32> {
@@ -552,7 +541,7 @@ fn take_seed_option_value(rest: &mut &str) -> Option<i32> {
     Some(value)
 }
 
-/// `WorldFileData.TryParseSecretSeed` (`WorldFileData.cs:292-308`): the text
+/// `WorldFileData.TryParseSecretSeed` (`WorldFileData.cs:295-311`): the text
 /// before the first `|`, kept only when `CheckInputForSecretSeed` accepts it —
 /// an invalid segment stops the walk without consuming it.
 fn take_secret_seed(rest: &mut &str) -> Option<String> {
@@ -563,16 +552,16 @@ fn take_secret_seed(rest: &mut &str) -> Option<String> {
 }
 
 /// `Lang.CreateDialogFilter` prefixes for `AssignRandomWorldName`
-/// (`UIWorldCreation.cs:1006-1009`).
+/// (`UIWorldCreation.cs:1011-1014`).
 const RANDOM_NAME_COMPOSITION: &str = "RandomWorldName_Composition.";
 const RANDOM_NAME_ADJECTIVE: &str = "RandomWorldName_Adjective.";
 const RANDOM_NAME_LOCATION: &str = "RandomWorldName_Location.";
 const RANDOM_NAME_NOUN: &str = "RandomWorldName_Noun.";
 
 /// `Language.SelectRandom(Lang.CreateDialogFilter(prefix))`
-/// (`LanguageManager.cs:392-411`): one `Main.rand.Next(num)` draw, then the
+/// (`LanguageManager.cs:404-421`): one `Main.rand.Next(num)` draw, then the
 /// reverse-index row pick. The composition template is the C#
-/// `checkConditions: false` filter (`UIWorldCreation.cs:1006`) — its
+/// `checkConditions: false` filter (`UIWorldCreation.cs:1011`) — its
 /// `{Adjective}`/`{Location}`/`{Noun}` placeholders are formatting
 /// substitutions, not dialog conditions — while the other three calls use the
 /// default `checkConditions: true` (`Lang.cs:422-425`), so conditional rows
@@ -583,19 +572,25 @@ fn select_random_text(rng: &mut UnifiedRandom, prefix: &str, check_conditions: b
     let keys = crate::lang::dialog_prefix_keys(prefix, check_conditions);
     let index = rng.next_max(keys.len() as i32);
     // `Language.SelectRandom`'s `--num == index` walk returns the row at the
-    // REVERSE position (`LanguageManager.cs:403-409`).
+    // REVERSE position (`LanguageManager.cs:415-420`).
     keys.get(keys.len().wrapping_sub(1).wrapping_sub(index as usize))
         .map(|key| crate::lang::text(key))
         .unwrap_or_default()
 }
 
 /// `LocalizedText.FormatWith(new { Adjective, Location, Noun })`
-/// (`UIWorldCreation.cs:1010-1015` → `LocalizedText.cs:100-107`): the template
-/// is a `VariableText` whose every `{Name}` match (`VariableText.cs:29`) is a
-/// lookup; an unknown name fails `CheckConditionsAndLoadArgs` (`:85-95`), so
-/// `FormatWith` falls back to `Value` — the raw template
-/// (`LocalizedText.cs:17-27`, `VariableText.cs:115-118`). The substitution is
-/// all-or-nothing, never partial.
+/// (`UIWorldCreation.cs:1015-1021` → `LocalizedText.cs:100-107`): the template
+/// is a `VariableText` (`VariableText.cs:29-118`). A `{Name}` match is a
+/// variable lookup (`[a-zA-Z][\w.]*`); an unknown name fails
+/// `CheckConditionsAndLoadArgs` (`:85-95`), so `FormatWith` falls back to
+/// `Value` — the raw template (`LocalizedText.cs:17-27`,
+/// `VariableText.cs:115-118`). A condition prefix is only `?` or `?!`
+/// (`(\?!?)?`): `{?Name}` requires a true lookup, but the anonymous object's
+/// string is not a bool (`as bool? ?? false`), so it fails to the raw
+/// template; `{?!Name}` requires false, passes, and is stripped from the
+/// output while the other placeholders substitute. A lone `{!Name}` is not
+/// matched by the regex at all: it stays literal and scanning continues.
+/// The substitution is all-or-nothing, never partial.
 fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &str) -> String {
     let mut out = String::with_capacity(composition.len());
     let mut rest = composition;
@@ -608,34 +603,52 @@ fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &
         };
         let inner = &after[..close];
         // `_substitutionRegex = new Regex("{(\\?!?)?([a-zA-Z][\\w\\.]*)}")`
-        // (`VariableText.cs:29`).
-        let name = inner
-            .strip_prefix('?')
-            .or_else(|| inner.strip_prefix('!'))
-            .unwrap_or(inner);
+        // (`VariableText.cs:29`): group 1 is an optional `?` followed by an
+        // optional `!` (`?` or `?!` only), group 2 starts ASCII-alpha and
+        // continues with .NET `\w` (Unicode word chars) or `.`.
+        let (required, name) = if let Some(name) = inner.strip_prefix("?!") {
+            (Some(false), name)
+        } else if let Some(name) = inner.strip_prefix('?') {
+            (Some(true), name)
+        } else {
+            (None, inner)
+        };
         let mut chars = name.chars();
         let is_placeholder = matches!(chars.next(), Some(c) if c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
-        if is_placeholder {
-            match inner {
-                "Adjective" => out.push_str(adjective),
-                "Location" => out.push_str(location),
-                "Noun" => out.push_str(noun),
-                // A lookup the anonymous object lacks: `FormatWith` returns
-                // `Value`, the untouched template.
-                _ => return composition.to_string(),
-            }
-        } else {
-            // Not matched by the regex: the brace text stays literal.
-            out.push_str(&rest[open..open + close + 2]);
+            && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        if !is_placeholder {
+            // Not matched by the regex at this `{`: the brace text stays
+            // literal; continue scanning after the `{` so a later valid
+            // placeholder can still match.
+            out.push('{');
+            rest = after;
+            continue;
         }
         rest = &after[close + 1..];
+        if let Some(required_value) = required {
+            // `CheckConditionsAndLoadArgs` (`VariableText.cs:74-84`): a string
+            // property is not a bool, so `(lookup as bool?) ?? false` is
+            // false. `?!` (RequiredValue false) passes and is stripped;
+            // `?` (RequiredValue true) fails, so `FormatWith` returns `Value`.
+            if required_value {
+                return composition.to_string();
+            }
+            continue;
+        }
+        match name {
+            "Adjective" => out.push_str(adjective),
+            "Location" => out.push_str(location),
+            "Noun" => out.push_str(noun),
+            // A lookup the anonymous object lacks: `FormatWith` returns
+            // `Value`, the untouched template.
+            _ => return composition.to_string(),
+        }
     }
     out.push_str(rest);
     out
 }
 
-/// One `AssignRandomWorldName` iteration (`UIWorldCreation.cs:1004-1021`) —
+/// One `AssignRandomWorldName` iteration (`UIWorldCreation.cs:1009-1027`) —
 /// separated so the draw order is testable without the localization manager.
 fn random_world_name(rng: &mut UnifiedRandom) -> String {
     loop {
@@ -644,12 +657,12 @@ fn random_world_name(rng: &mut UnifiedRandom) -> String {
         let location = select_random_text(rng, RANDOM_NAME_LOCATION, true);
         let noun = select_random_text(rng, RANDOM_NAME_NOUN, true);
         let mut name = format_world_name(&composition, &adjective, &location, &noun);
-        // `if (Main.rand.Next(10000) == 0)` (`:1016-1019`) — the draw happens
+        // `if (Main.rand.Next(10000) == 0)` (`:1022-1025`) — the draw happens
         // on every iteration, before the override.
         if rng.next_max(10000) == 0 {
             name = crate::lang::text("SpecialWorldName.TheConstant");
         }
-        // `while (this._optionwWorldName.Length > 27)` (`:1021`) — C#
+        // `while (this._optionwWorldName.Length > 27)` (`:1027`) — C#
         // `string.Length` counts UTF-16 code units.
         if name.encode_utf16().count() <= MAX_NAME_LENGTH {
             return name;
@@ -657,18 +670,18 @@ fn random_world_name(rng: &mut UnifiedRandom) -> String {
     }
 }
 
-// --- The row tables (`AddWorld*Options`, `UIWorldCreation.cs:358-495`) --------
+// --- The row tables (`AddWorld*Options`, `UIWorldCreation.cs:360-499`) --------
 
-/// The size row's display ids (`WorldSizeId.Small/Medium/Large`, `:360-365`)
+/// The size row's display ids (`WorldSizeId.Small/Medium/Large`, `:362-366`)
 /// — row index == draft id.
 pub const SIZE_ROW_IDS: [u8; 3] = [0, 1, 2];
 
-/// The difficulty row's display order (`:405-411`): `WorldDifficultyId`.
+/// The difficulty row's display order (`:407-413`): `WorldDifficultyId`.
 /// Creative, Normal, Expert, Master — the enum ids 3, 0, 1, 2.
 pub const DIFFICULTY_ROW_IDS: [u8; 4] = [3, 0, 1, 2];
 
 /// The evil row's display ids (`WorldEvilId.Random/Corruption/Crimson`,
-/// `:454-459`) — row index == draft id.
+/// `:458-463`) — row index == draft id.
 pub const EVIL_ROW_IDS: [u8; 3] = [0, 1, 2];
 
 /// (label, title tint) per size button (`UIWorldCreation.cs:368-385`):
@@ -679,12 +692,12 @@ pub fn size_row_label(k: usize) -> String {
     crate::lang::menu(92 + k as usize)
 }
 pub const SIZE_ROWS: [([u8; 4]); 3] = [
-    [0, 255, 255, 255],   // Color.Cyan (`:380`)
-    [25, 230, 152, 255],  // Lerp(Cyan, LimeGreen, 0.5) (`:381`)
-    [50, 205, 50, 255],   // Color.LimeGreen (`:382`)
+    [0, 255, 255, 255],   // Color.Cyan (`:382`)
+    [25, 230, 152, 255],  // Lerp(Cyan, LimeGreen, 0.5) (`:383`)
+    [50, 205, 50, 255],   // Color.LimeGreen (`:384`)
 ];
 
-/// (label, title tint) per difficulty button (`:412-432`): `UI.Creative`
+/// (label, title tint) per difficulty button (`:414-434`): `UI.Creative`
 /// "Journey" / `UI.Normal` "Classic" / `UI.Expert` / `UI.Master` with
 /// `Main.creativeModeColor` / White / `Main.mcColor` / `Main.hcColor`.
 pub fn difficulty_row_label(k: usize) -> String {
@@ -696,10 +709,10 @@ pub fn difficulty_row_label(k: usize) -> String {
     }
 }
 pub const DIFFICULTY_ROWS: [[u8; 4]; 4] = [
-    uistate::CREATIVE_MODE_COLOR, // (`:428`)
-    [255, 255, 255, 255],         // Color.White (`:429`)
-    uistate::MC_COLOR,            // (`:430`)
-    uistate::HC_COLOR,            // (`:431`)
+    uistate::CREATIVE_MODE_COLOR, // (`:430`)
+    [255, 255, 255, 255],         // Color.White (`:431`)
+    uistate::MC_COLOR,            // (`:432`)
+    uistate::HC_COLOR,            // (`:433`)
 ];
 
 /// `AddWorldDifficultyOptions`'s row-0 `UIText` size (`UIWorldCreation.cs:
@@ -716,7 +729,7 @@ pub fn journey_title_scale() -> f32 {
     if flag { 0.75 } else { 1.0 }
 }
 
-/// (label, title tint) per evil button (`:460-477`): `Lang.misc[103]` "Random"
+/// (label, title tint) per evil button (`:464-481`): `Lang.misc[103]` "Random"
 /// / `Lang.misc[101]` "Corruption" / `Lang.misc[102]` "Crimson" with White /
 /// `Color.MediumPurple` / `Color.IndianRed` (the XNA named colours,
 /// #9370DB / #CD5C5C).
@@ -732,9 +745,9 @@ pub fn evil_row_label(k: usize) -> String {
     }
 }
 pub const EVIL_ROWS: [[u8; 4]; 3] = [
-    [255, 255, 255, 255],      // Color.White (`:474`)
-    [147, 112, 219, 255],      // Color.MediumPurple (`:475`)
-    [205, 92, 92, 255],        // Color.IndianRed (`:476`)
+    [255, 255, 255, 255],      // Color.White (`:478`)
+    [147, 112, 219, 255],      // Color.MediumPurple (`:479`)
+    [205, 92, 92, 255],        // Color.IndianRed (`:480`)
 ];
 
 /// `GroupOptionButton._color` (`GroupOptionButton.cs:133`) — every
@@ -808,11 +821,11 @@ pub struct Layout {
     /// The four separators at `Top = accumulated - 8` (`:288-299`,
     /// `:303-311`).
     pub separators: [[f32; 4]; 4],
-    /// The size row, three buttons of W `(-4*(n-1), 1/n)` (`:358-401`).
+    /// The size row, three buttons of W `(-4*(n-1), 1/n)` (`:360-403`).
     pub size_buttons: [[f32; 4]; 3],
-    /// The difficulty row, four buttons of W `(-1*(n-1), 1/n)` (`:403-450`).
+    /// The difficulty row, four buttons of W `(-1*(n-1), 1/n)` (`:405-454`).
     pub difficulty_buttons: [[f32; 4]; 4],
-    /// The evil row (`:452-495`).
+    /// The evil row (`:456-499`).
     pub evil_buttons: [[f32; 4]; 3],
     /// The 40-tall description panel (`:328-356`).
     pub description: [f32; 4],
@@ -918,7 +931,7 @@ pub fn layout(screen: Vec2, plate_w: f32) -> Layout {
         uistate::Style::px(44.0), // `pixels = num2` (`:222`)
         uistate::Style::px(row1_top),
         uistate::Style::new(-132.0, 1.0),
-        uistate::Style::px(40.0), // `UICharacterNameButton.cs:37`
+        uistate::Style::px(40.0), // `UICharacterNameButton.cs:41`
         0.0,
         0.0,
         0.0,
@@ -992,16 +1005,16 @@ pub fn layout(screen: Vec2, plate_w: f32) -> Layout {
         )
     });
 
-    // The option rows (`AddWorldSizeOptions` :358-401, `AddWorldDifficulty-
-    // Options` :403-450, `AddWorldEvilOptions` :452-495): each button keeps
+    // The option rows (`AddWorldSizeOptions` :360-403, `AddWorldDifficulty-
+    // Options` :405-454, `AddWorldEvilOptions` :456-499): each button keeps
     // the ctor's 34 px height (`GroupOptionButton.cs:125`), `Left (0, 0)`,
-    // `HAlign i/(n-1)`, `Top = accumulated` (`:392-396`, `:438-441`,
-    // `:484-487`), and `Width (-pitch*(n-1), 1/n)` (`:389`, `:438`, `:483`).
+    // `HAlign i/(n-1)`, `Top = accumulated` (`:394-398`, `:445-449`,
+    // `:490-494`), and `Width (-pitch*(n-1), 1/n)` (`:391`, `:442`, `:487`).
     fn row_rects<const N: usize>(info: [f32; 4], top: f32, pitch: f32) -> [[f32; 4]; N] {
         std::array::from_fn(|i: usize| {
             uistate::resolve(
                 info,
-                uistate::Style::px(0.0), // `Left = (1 - usable) = 0%` (`:390`)
+                uistate::Style::px(0.0), // `Left = (1 - usable) = 0%` (`:392`)
                 uistate::Style::px(top),
                 uistate::Style::new(-pitch * (N as f32 - 1.0), 1.0 / N as f32),
                 uistate::Style::px(34.0), // `GroupOptionButton.cs:125`
@@ -1375,6 +1388,7 @@ pub fn size_dimensions(size: u8) -> (i32, i32) {
 /// (`tr_core::seeds::crc32` — the same table, the same UTF-16 low-byte walk)
 /// so the worldgen, save and UI layers share one copy; the re-export keeps
 /// this module's spelling (and its tests) unchanged.
+#[cfg(test)]
 fn crc32(text: &str) -> i32 {
     tr_core::seeds::crc32(text)
 }
@@ -1389,23 +1403,20 @@ fn translate_seed(seed_text: &str) -> i32 {
     tr_core::seeds::translate_seed(seed_text)
 }
 
-/// `FinishCreatingWorld`'s seed step (`UIWorldCreation.cs:852-858`): a blank
+/// `FinishCreatingWorld`'s seed step (`UIWorldCreation.cs:981-1005`): a blank
 /// seed takes `SetSeedToRandomWithCurrentEvents` (`:987-989`), a filled one
-/// `SetSeed(text)` (`:856-858`) whose translation is `translate_seed`. The
-/// port has no `Main.rand` session, so the blank case hashes the name through
-/// the same `Crc32` — deterministic per name, documented as the random-seed
-/// stand-in. C#'s `SetSeedToRandom` stores a non-negative `int` text
-/// (`new UnifiedRandom().Next().ToString()`, `0..int.MaxValue`,
-/// `WorldFileData.cs:402-405`) that `SetSeed` parses back through
-/// `TranslateSeed` (`:383-400`), so the stand-in stays in the same positive
-/// i32 band (`& 0x7FFF_FFFF`, as `random_base_seed_text` does): the stored
-/// decimal `seed_text` (`world.set_seed_text(seed.to_string())`) then
-/// reloads to the same seed. The i32 widens zero-extended to the pipeline's
-/// u64 (`as u32 as u64` — the 32-bit pattern the vanilla seed carries).
-pub fn seed_value(name: &str, seed_text: &str) -> u64 {
-    if seed_text.is_empty() {
-        return (crc32(name) as u32 & 0x7FFF_FFFF) as u64;
-    }
+/// `SetSeed(text)` (`:993-994`) whose translation is `translate_seed`.
+/// [`NewWorldDraft::finish_seed_text`] resolves the blank/special case to a
+/// fresh non-negative `new UnifiedRandom().Next().ToString()` text
+/// (`WorldFileData.cs:402-405`, `0..int.MaxValue`) that `SetSeed` parses back
+/// through `TranslateSeed` (`:383-400`), so the stored decimal `seed_text`
+/// reloads to the same seed. An empty `seed_text` goes through the same
+/// `TranslateSeed` CRC (`Crc32.Calculate("") = 0`, AUDIT 4 c23524; the
+/// creation path never stores an empty text since `finish_seed_text_on`
+/// randomises blank/special seeds). The i32 widens zero-extended to the
+/// pipeline's u64 (`as u32 as u64` — the 32-bit pattern the vanilla seed
+/// carries). `_name` stays in the signature for the callers.
+pub fn seed_value(_name: &str, seed_text: &str) -> u64 {
     translate_seed(seed_text) as u32 as u64
 }
 
@@ -1420,11 +1431,11 @@ pub fn seed_value(name: &str, seed_text: &str) -> u64 {
 /// seeds arrive with M5-SEED-2.
 ///
 /// The blank case: `SetSeedToRandomWithCurrentEvents`
-/// (`UIWorldCreation.cs:987-989`) picks a fresh random text - the port's
-/// deterministic name-hash stand-in therefore yields a classic world, except
-/// in the Halloween window, where A10-7b prepends `pumpkinseason|`
-/// (`finish_seed_text_on`) and resolves the `halloweenGen` micro seed. This
-/// function reads only the classic flags; the micro half is [`seed_identity`].
+/// (`UIWorldCreation.cs:987-989`) picks a fresh random numeric text, so a
+/// blank draft resolves to a classic world, except in the Halloween window,
+/// where `finish_seed_text_on` prepends `pumpkinseason|` (A10-7b) and turns
+/// the `halloweenGen` micro seed on. This function reads only the classic
+/// flags; the micro half is [`seed_identity`].
 pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
     if seed_text.is_empty() {
         return tr_core::seeds::SeedFlags::none();
@@ -1449,7 +1460,7 @@ pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::se
 }
 
 /// The gen-time starter-NPC ledger decoded into the save's `NpcRecord` shape —
-/// W4-g38 C5 / a01-s64-1. The `SpawnStarterNPCs` pass (`WorldGen.cs:19685-19897`)
+/// W4-g38 C5 / a01-s64-1. The `SpawnStarterNPCs` pass (`WorldGen.cs:19847-20059`)
 /// writes its spawns into `world.gen_npcs` as VANILLA netIDs
 /// (`starter_npcs.rs:168`), while the save persists the town roster as
 /// `WorldSide.npcs` (`SaveNPCs`, `WorldFile.cs:1729`) whose records carry the
@@ -1470,16 +1481,28 @@ fn starter_npc_records(
             // anniversary arms) resolves through the language table; otherwise
             // the ledger's raw category draw word picks the name
             // (`LanguageManager.cs:419`), leaving "" for a kind with no
-            // category (the C# `_ => ""` arm).
+            // category (the C# `_ => ""` arm). The one starter variant profile
+            // (the bunny 656) names from `BunnyNames_<rolled variant>`
+            // (`Profiles.cs:219-222`); the ledger records the rolled index.
+            let variant_category = if rec.kind == 656 && rec.name_variation >= 0 {
+                crate::town_arrival_pets::name_category_for(rec.kind as i32, rec.name_variation)
+            } else {
+                None
+            };
+            let category: Option<&str> = variant_category
+                .as_deref()
+                .or_else(|| crate::npc_names::name_category(rec.kind as i32));
             let given_name = if !rec.given_name_key.is_empty() {
                 crate::lang::text(rec.given_name_key)
-            } else if let Some(category) = crate::npc_names::name_category(rec.kind as i32) {
+            } else if let Some(category) = category {
                 let count = crate::lang::category_size(category);
                 if count == 0 {
                     String::new()
                 } else {
                     // `Next(count) = floor(raw / 2147483647 * count)`, NOT
-                    // `raw % count` (`UnifiedRandom.cs:134-141`, A7-18).
+                    // `raw % count` (`UnifiedRandom.cs:134-141`, A7-18). The
+                    // bunny variant profile suffers the same `Next(count)`
+                    // (`Profiles.cs:221`).
                     let idx = ((rec.name_roll as f64 / 2147483647.0) * count as f64) as usize;
                     crate::lang::random_from_category(category, idx.min(count - 1))
                 }
@@ -1489,7 +1512,7 @@ fn starter_npc_records(
             Some(tr_core::save::NpcRecord {
                 kind: kind.to_u16(),
                 given_name,
-                // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the ledger
+                // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the ledger
                 // carries the bottom-centre anchor; the port's `Npc.x/y` is the
                 // top-left position.
                 x: rec.x - w * 0.5,
@@ -1579,6 +1602,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
         },
         Some(&mut chest_stock),
         Some(&mut chest_prefix_sweep),
+        Some(crate::registry::item_rare),
     );
     // `generate` seeds its noise/RNG but leaves `World::new`'s `seed: 0` —
     // the header records the draft's (`save.rs:61`'s `world.seed` write).
@@ -1593,7 +1617,8 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     });
     // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the generated
     // world takes the creation-start identity captured before the pipeline
-    // ran (c0429 sync path) — CreationTime (Utc stand-in), the generator
+    // ran (c0429 sync path) — CreationTime (Local-kind `DateTime.Now`,
+    // `clock::local_now_binary`), the generator
     // version literal and the GUID. The WorldId rides the pipeline's Reset
     // `genRand.Next(int.MaxValue)` draw (`WorldGen.cs:11364`, c3751/c3754).
     world.creation_time = created.creation_time;
@@ -1699,10 +1724,10 @@ fn seed_empty() -> String { crate::lang::text("UI.WorldCreationSeedEmpty") }
 /// the seed plate's trim padding (`FillSeedContent`, `UIWorldCreation.cs:746`).
 pub const MAX_USER_SEED_TEXT_LENGTH: usize = 40;
 
-/// `Utils.TrimUserString(s, length)` (`Utils.cs:2839-2850`): keep the first
+/// `Utils.TrimUserString(s, length)` (`Utils.cs:3002-3013`): keep the first
 /// `length` UTF-16 code units, backing off one when that would split a
 /// surrogate pair. K5-11: `OnFinishedSettingSeed` applies this to the typed
-/// seed (`UIWorldCreation.cs:828`).
+/// seed (`UIWorldCreation.cs:832`).
 pub(crate) fn truncate_user_string(s: &str, length: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.len() <= length {
@@ -1739,9 +1764,13 @@ fn halloween_random_base(rng: &mut UnifiedRandom, halloween: bool) -> String {
     }
 }
 
-/// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`) → `TrimUserString(s,
-/// s.Length - 1)` (`:2839-2850`): drop the last UTF-16 code unit, and one
+/// `Utils.TrimLastCharacter` (`Utils.cs:3015-3018`) → `TrimUserString(s,
+/// s.Length - 1)` (`:3002-3013`): drop the last UTF-16 code unit, and one
 /// more when the new tail is a high surrogate (the C# never splits a pair).
+/// Deviation (AUDIT 4 c23518): C#'s `TrimLastCharacter("")` passes -1 and
+/// throws `ArgumentOutOfRangeException` on `Substring(0, -1)`; the Rust guard
+/// saturates the length and returns `""` (deliberate robustness, unreachable
+/// for a real plate — see docs/ANALYSIS.md).
 fn trim_last_character(s: &str) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
     let mut len = units.len().saturating_sub(1);
@@ -2390,13 +2419,15 @@ mod tests {
         assert_eq!(trim_plate_display("", plate, 40.0, 20.0, 27.0, measure), "");
     }
 
-    /// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`) never splits a
-    /// surrogate pair (`TrimUserString`'s high-surrogate guard, `:2845`).
+    /// `Utils.TrimLastCharacter` (`Utils.cs:3015-3018`) never splits a
+    /// surrogate pair (`TrimUserString`'s high-surrogate guard, `:3008-3011`).
+    /// The empty-string case is the deliberate Rust robustness guard (C#
+    /// `TrimUserString("", -1)` throws on `Substring(0, -1)`; AUDIT 4 c23518).
     #[test]
     fn the_trim_keeps_surrogate_pairs_whole() {
         assert_eq!(trim_last_character("abc"), "ab");
         assert_eq!(trim_last_character("a"), "");
-        assert_eq!(trim_last_character(""), "");
+        assert_eq!(trim_last_character(""), ""); // non-C# guard: C# throws
         // "a😀" = [a, D83D, DE00]: dropping the low surrogate leaves a high
         // surrogate tail, so the pair drops together.
         assert_eq!(trim_last_character("a\u{1F600}"), "a");
@@ -2556,14 +2587,19 @@ mod tests {
     /// inside the Halloween window a random base is `pumpkinseason|<random>`
     /// (`:413`) while `SecretSeed.Enable(halloweenGen)` turns the micro seed on
     /// (`:412`, the draft state read by `creation_seed_identity`); outside the
-    /// window the base stays the plain random hash (a blank/no-seed base
-    /// stays `""`).
+    /// window the base stays a plain random decimal text.
     #[test]
     fn a10_7b_halloween_prepends_pumpkinseason() {
         let mut blank = NewWorldDraft::new(0, 0);
         blank.seed.clear();
-        // Outside the window: the blank/no-seed base keeps returning "".
-        assert_eq!(blank.finish_seed_text_on("W", false), "");
+        // Outside the window the blank/no-seed base is a fresh random decimal.
+        let off_blank = blank.finish_seed_text_on("W", false);
+        assert!(
+            !off_blank.is_empty()
+                && off_blank.chars().all(|c| c.is_ascii_digit())
+                && !off_blank.starts_with("pumpkinseason|"),
+            "{off_blank}"
+        );
         // Inside: even the blank base becomes `pumpkinseason|<random>`.
         let on = blank.finish_seed_text_on("W", true);
         assert!(on.starts_with("pumpkinseason|"), "{on}");
@@ -2592,7 +2628,7 @@ mod tests {
         assert!(special
             .finish_seed_text_on("W", true)
             .starts_with("pumpkinseason|"));
-        // Outside the window the special base is a plain numeric hash.
+        // Outside the window the special base is a plain numeric random base.
         let off = special.finish_seed_text_on("W", false);
         assert!(!off.starts_with("pumpkinseason|"), "{off}");
         assert!(off.chars().all(|c| c.is_ascii_digit()), "{off}");
@@ -2802,26 +2838,91 @@ mod tests {
         assert_eq!(NewWorldDraft::stand_in_name(5), "World 6");
     }
 
-    /// `AssignRandomWorldName` (`UIWorldCreation.cs:1002-1022`): the second
+    /// `AssignRandomWorldName` (`UIWorldCreation.cs:1007-1028`): the second
     /// call draws fresh `SelectRandom` rows, so the button rerolls instead of
-    /// re-deriving the same name. The draw order is the C#'s four pools then
-    /// the 1-in-10000 constant roll.
+    /// re-deriving the same name. The draw order is the C#'s four pools
+    /// (Composition -> Adjective -> Location -> Noun) then `Next(10000)`, the
+    /// `0` hit swaps in `SpecialWorldName.TheConstant` (`:1022-1025`), and a
+    /// name longer than 27 UTF-16 units rerolls (`:1027`); AUDIT 4 c23523
+    /// pins all three by replaying the draws on a clone.
     #[test]
     fn assign_random_world_name_uses_the_vanilla_pools_and_rerolls() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
+        fn consume_iterations(seed: i32, iterations: usize) -> UnifiedRandom {
+            let mut rng = UnifiedRandom::new(seed);
+            for _ in 0..iterations {
+                // `:1011-1014`: Composition (conditions off), then the other
+                // three pools (conditions on), then `Next(10000)` (`:1022`).
+                for (prefix, check_conditions) in [
+                    (RANDOM_NAME_COMPOSITION, false),
+                    (RANDOM_NAME_ADJECTIVE, true),
+                    (RANDOM_NAME_LOCATION, true),
+                    (RANDOM_NAME_NOUN, true),
+                ] {
+                    let count = crate::lang::dialog_prefix_keys(prefix, check_conditions).len();
+                    let _ = rng.next_max(count as i32);
+                }
+                let _ = rng.next_max(10000);
+            }
+            rng
+        }
         let mut d = NewWorldDraft::new(0, 0);
-        let mut rng = UnifiedRandom::new(12345);
+        let mut rng = UnifiedRandom::new(3); // `NewWorldDraft::new(2, 0)`'s seed
         d.assign_random_world_name_with(&mut rng);
         let first = d.name.clone();
+        assert_eq!(first, "Fragile Cosmos");
         assert!(!first.is_empty());
         assert_ne!(first, "World 1");
         assert!(first.encode_utf16().count() <= MAX_NAME_LENGTH);
         assert!(!first.contains('{') && !first.contains('}'), "{first:?}");
+        assert_eq!(
+            rng,
+            consume_iterations(3, 1),
+            "exactly the four pool draws then Next(10000)"
+        );
         d.assign_random_world_name_with(&mut rng);
         assert_ne!(d.name, first, "the second draw rerolls the name");
         assert!(d.name.encode_utf16().count() <= MAX_NAME_LENGTH);
         assert!(!d.name.contains('{') && !d.name.contains('}'), "{:?}", d.name);
+        assert_eq!(
+            rng,
+            consume_iterations(3, 2),
+            "five draws per accepted iteration"
+        );
+        // Seed 4: the first draw is 38 UTF-16 units (> 27) -> the `while` retries
+        // (`:1027`), consuming a second pass of five draws.
+        let mut retry = NewWorldDraft::new(0, 0);
+        let mut retry_rng = UnifiedRandom::new(4);
+        retry.assign_random_world_name_with(&mut retry_rng);
+        assert_eq!(retry.name, "Roost of Pad Thai");
+        assert_ne!(retry_rng, consume_iterations(4, 1), "length > 27 rerolls");
+        assert_eq!(
+            retry_rng,
+            consume_iterations(4, 2),
+            "the retry consumes a second pass"
+        );
+        // Seed 6693: `Next(10000) == 0` on the first pass -> TheConstant
+        // (`:1022-1025`), and the 12-char override fits in one pass.
+        let mut probe = UnifiedRandom::new(6693);
+        for (prefix, check_conditions) in [
+            (RANDOM_NAME_COMPOSITION, false),
+            (RANDOM_NAME_ADJECTIVE, true),
+            (RANDOM_NAME_LOCATION, true),
+            (RANDOM_NAME_NOUN, true),
+        ] {
+            let count = crate::lang::dialog_prefix_keys(prefix, check_conditions).len();
+            let _ = probe.next_max(count as i32);
+        }
+        assert_eq!(probe.next_max(10000), 0, "seed 6693 hits the 1-in-10000 roll");
+        let mut constant = NewWorldDraft::new(0, 0);
+        let mut constant_rng = UnifiedRandom::new(6693);
+        constant.assign_random_world_name_with(&mut constant_rng);
+        assert_eq!(
+            constant.name,
+            crate::lang::text("SpecialWorldName.TheConstant")
+        );
+        assert_eq!(constant_rng, consume_iterations(6693, 1));
     }
 
     /// Golden pin of the C# `AssignRandomWorldName` draw order: the English
@@ -2844,7 +2945,7 @@ mod tests {
     }
 
     /// The composition template's `LocalizedText.FormatWith` substitution
-    /// (`UIWorldCreation.cs:1010-1015`, `LocalizedText.cs:100-107`): every
+    /// (`UIWorldCreation.cs:1015-1021`, `LocalizedText.cs:100-107`): every
     /// placeholder is a `VariableText` lookup (`VariableText.cs:29,85-95`), so
     /// an unknown name fails `TryFormat` and `FormatWith` returns `Value` —
     /// the raw template (`LocalizedText.cs:17-27`, `VariableText.cs:115-118`).
@@ -2875,6 +2976,34 @@ mod tests {
         assert_eq!(
             format_world_name("{Adjective} of {Noun}", "{Noun}", "L", "N"),
             "{Noun} of N"
+        );
+        // Conditional prefixes (`VariableText.cs:29,55-60,80`): only `?` / `?!`
+        // match the regex. A lone `{!Noun}` stays literal while the rest
+        // formats; `{?!Noun}` is a passing RequiredValue=false condition and is
+        // stripped; `{?Adjective}` fails its RequiredValue=true check on a
+        // string lookup and falls back to the raw template.
+        assert_eq!(
+            format_world_name("{!Noun} {Location}", "A", "L", "N"),
+            "{!Noun} L"
+        );
+        assert_eq!(
+            format_world_name("{?!Noun} {Location}", "A", "L", "N"),
+            " L"
+        );
+        assert_eq!(
+            format_world_name("{?!Unknown} {Adjective}", "A", "L", "N"),
+            " A"
+        );
+        assert_eq!(
+            format_world_name("{?Adjective} {Location}", "A", "L", "N"),
+            "{?Adjective} {Location}"
+        );
+        // .NET `\w` is Unicode-aware after the ASCII first letter, so
+        // `{AИмя}` is a variable lookup that fails and forces the raw template
+        // (the old ASCII-only check left it literal and substituted Adjective).
+        assert_eq!(
+            format_world_name("{Adjective} {AИмя}", "A", "L", "N"),
+            "{Adjective} {AИмя}"
         );
     }
 
@@ -3013,12 +3142,13 @@ mod tests {
 
     #[test]
     fn seed_value_translates_like_vanilla() {
-        // `WorldFileData.TranslateSeed` (`WorldFileData.cs:380-392`): numeric
+        // `WorldFileData.TranslateSeed` (`WorldFileData.cs:389-400`): numeric
         // i32 + `Math.Abs` (`"-5"` -> 5, `int.MinValue` -> `int.MaxValue`),
         // everything else through `Crc32.Calculate` — the standard CRC-32
-        // (`"123456789"` -> 0xCBF43926). The blank case rides the port's
-        // deterministic name stand-in (`crc32(name) & 0x7FFF_FFFF`); the i32
-        // widens zero-extended.
+        // (`"123456789"` -> 0xCBF43926), the empty text included
+        // (`Crc32("") = 0`). The creation path never stores an empty seed text:
+        // `SetSeedToRandom` writes `UnifiedRandom().Next().ToString()`
+        // (`:402-405`). The i32 widens zero-extended.
         assert_eq!(seed_value("World 1", "42"), 42);
         assert_eq!(seed_value("World 1", "-5"), 5);
         assert_eq!(seed_value("World 1", "-2147483648"), 2147483647);
@@ -3026,14 +3156,17 @@ mod tests {
         assert_eq!(crc32("123456789") as u32, 0xCBF4_3926);
         assert_eq!(seed_value("World 1", "99999999999"), 4059124685);
         assert_eq!(seed_value("World 1", "corruption"), 2248887921);
-        // c2615: the blank stand-in sits in the positive `int` band
+        // AUDIT 4 c23524: an empty text is `Crc32.Calculate("") = 0`, never a
+        // name hash (the name-hash stand-in was not vanilla).
+        assert_eq!(crc32("") as u32, 0);
+        assert_eq!(seed_value("World 1", ""), 0);
+        // A rolled random base sits in the positive `int` band
         // (`SetSeedToRandom`'s `UnifiedRandom().Next()` text, `:402-405`), so
         // the stored decimal `seed_text` (`seed.to_string()`) parses back
         // through `TranslateSeed` to the same seed on reload.
-        let blank = seed_value("World 1", "");
-        assert_eq!(blank, 2077886904); // crc32("World 1") & 0x7FFF_FFFF
-        assert!(blank <= i32::MAX as u64);
-        assert_eq!(translate_seed(&blank.to_string()) as u32 as u64, blank);
+        let rolled: u64 = 2077886904; // any non-negative i32 decimal text
+        assert!(rolled <= i32::MAX as u64);
+        assert_eq!(translate_seed(&rolled.to_string()) as u32 as u64, rolled);
     }
 
     #[test]
@@ -3392,6 +3525,7 @@ mod tests {
                 given_name_key: "GuideNames.Andrew",
                 variation: -1,
                 name_roll: 0,
+                name_variation: -1,
             },
             // A netID outside the bestiary roster — skipped like the load path.
             StarterNpc {
@@ -3404,6 +3538,7 @@ mod tests {
                 given_name_key: "",
                 variation: 0,
                 name_roll: 0,
+                name_variation: -1,
             },
         ];
         let records = starter_npc_records(&ledger);
@@ -3420,5 +3555,39 @@ mod tests {
             !rec.given_name.is_empty(),
             "the fixed anniversary key resolves through the language table"
         );
+    }
+
+    /// c23510: the starter bunny (netID 656) keeps the rolled
+    /// `VariantNPCProfile` name-variant index (`Profiles.cs:214-222`) and
+    /// names from `BunnyNames_<rolled variant>`, while the saved variation
+    /// stays the pass-pinned 1.
+    #[test]
+    fn c23510_starter_bunny_name_uses_the_rolled_variant_category() {
+        use tr_core::worldgen::starter_npcs::StarterNpc;
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let count = crate::lang::category_size("BunnyNames_Dutch");
+        assert!(count > 0, "the shipped Town.json carries BunnyNames_Dutch");
+        let roll = 12345u32;
+        let ledger = [StarterNpc {
+            kind: 656,
+            x: 1000.0,
+            y: 900.0,
+            home_x: 60,
+            home_y: 52,
+            direction: 1,
+            given_name_key: "",
+            variation: 1,
+            name_roll: roll,
+            name_variation: 2,
+        }];
+        let records = starter_npc_records(&ledger);
+        assert_eq!(records.len(), 1, "the bunny is in the bestiary roster");
+        let idx = (((roll as f64 / 2147483647.0) * count as f64) as usize).min(count - 1);
+        assert_eq!(
+            records[0].given_name,
+            crate::lang::random_from_category("BunnyNames_Dutch", idx)
+        );
+        assert_eq!(records[0].variation_index, 1, "the saved variation stays pinned");
     }
 }

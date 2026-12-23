@@ -252,6 +252,11 @@ pub struct LiquidSystem {
     /// the Piles tail restores (`:19616`); boots solid (`Main.cs:10522`).
     /// Seeded from the world slot in [`Self::new`].
     hive_225_solid: bool,
+    /// `Main.tileSolid[137]` (Traps): the live slot the `JungleShrines` tail
+    /// clears (`WorldGen.cs:16223`) and `SmoothWorld` restores (`:16706`),
+    /// mirrored from `World::tile_solid_137`. Boots solid (`Main.cs:7731`).
+    /// Seeded from the world slot in [`Self::new`].
+    trap_137_solid: bool,
     /// `Main.UnderworldLayer` (`Main.cs:2790`, `maxTilesY - 200`) — the depth
     /// gate of the water evaporation (`Liquid.cs:468`). Production seeds it
     /// from the world height in [`Self::new`]; the flow witnesses pin it to
@@ -603,6 +608,7 @@ impl LiquidSystem {
             bubble_solid: true,
             boulder_484_solid: world.tile_solid_484,
             hive_225_solid: world.tile_solid_225,
+            trap_137_solid: world.tile_solid_137,
             // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
             underworld_layer: world.height - 200,
         }
@@ -1176,7 +1182,7 @@ impl LiquidSystem {
         // `Liquid.cs:1522-1529` — wake the cell above a non-full pool;
         // an emptied cell loses its liquid TYPE.
         if here.liquid < 250 && world.tile(x, y - 1).is_some_and(|t| t.liquid > 0) {
-            self.add_water(world, rng, x, y - 1);
+            self.add_water_with_sink(world, rng, x, y - 1, sink);
         }
         if here.liquid == 0 {
             let kind_before = world.tiles[i].flags & LIQUID_KIND_MASK;
@@ -1197,7 +1203,7 @@ impl LiquidSystem {
                     && self.tile_open(&t)
                     && here.liquid != t.liquid
                 {
-                    self.add_water(world, rng, nx, y);
+                    self.add_water_with_sink(world, rng, nx, y, sink);
                 }
             }
             // `Liquid.cs:1540-1581` — the reaction tail. The lava arm
@@ -1206,7 +1212,7 @@ impl LiquidSystem {
             // merge may have emptied it (the C# holds the tile reference).
             let tail_kind = kind_code(world.tiles[i].liquid_kind());
             if tail_kind == 1 {
-                self.lava_check(world, x, y, rng);
+                self.lava_check(world, x, y, rng, sink);
                 for gx in (x - 1)..=(x + 1) {
                     for gy in (y - 1)..=(y + 1) {
                         let Some(t) = world.tile(gx, gy).copied() else { continue };
@@ -1228,24 +1234,20 @@ impl LiquidSystem {
                             // draws) under generation; only the drop record
                             // is dropped (`noItem`, `WorldGen.cs:64174`).
                             let rec = crate::edit::square_tile_frame_record(world, gx, gy, rng);
-                            if !self.generating {
-                                self.edit_kills.push(rec);
-                            }
+                            self.emit_edit_kill(world, rng, rec, sink);
                         } else if matches!(t.kind, 60 | 70 | 661 | 662) {
                             world.tiles[j].kind = 59;
                             world.mark_chunk(gx, gy);
                             self.dirty = true;
                             let rec = crate::edit::square_tile_frame_record(world, gx, gy, rng);
-                            if !self.generating {
-                                self.edit_kills.push(rec);
-                            }
+                            self.emit_edit_kill(world, rng, rec, sink);
                         }
                     }
                 }
             } else if tail_kind == 2 {
-                self.honey_check(world, x, y, rng);
+                self.honey_check(world, x, y, rng, sink);
             } else if tail_kind == 3 {
-                self.shimmer_check(world, x, y, rng);
+                self.shimmer_check(world, x, y, rng, sink);
             }
         }
         // `Liquid.cs:1586-1590` — the swap-remove: the last entry moves
@@ -1265,7 +1267,7 @@ impl LiquidSystem {
         let tail_tile_kind = world.tiles[i].kind;
         if crate::tileobject::tile_alch(tail_tile_kind) {
             let kill = crate::edit::check_alch(world, x, y, rng);
-            self.queue_edit_kill(kill);
+            self.queue_edit_kill(world, rng, kill, sink);
         } else if tail_tile_kind == 518 {
             // `Liquid.cs:1597-1608` — the three arms in the C#'s order
             // (g45's explicit form): quickFall → CheckLilyPad; else a
@@ -1275,7 +1277,7 @@ impl LiquidSystem {
             if self.quick_fall {
                 let kill =
                     crate::edit::check_lily_pad(world, x, y, |k| self.kind_solid(k), rng);
-                self.queue_edit_kill(kill);
+                self.queue_edit_kill(world, rng, kill, sink);
             } else {
                 let below = world.tile(x, y + 1).copied().unwrap_or_default();
                 let above = world.tile(x, y - 1).copied().unwrap_or_default();
@@ -1283,13 +1285,11 @@ impl LiquidSystem {
                     // The reframe arm's cascade records ride the same seam
                     // (g46's `square_tile_frame_record`, research/69).
                     let rec = crate::edit::square_tile_frame_record(world, x, y, rng);
-                    if !self.generating {
-                        self.edit_kills.push(rec);
-                    }
+                    self.emit_edit_kill(world, rng, rec, sink);
                 } else {
                     let kill =
                         crate::edit::check_lily_pad(world, x, y, |k| self.kind_solid(k), rng);
-                    self.queue_edit_kill(kill);
+                    self.queue_edit_kill(world, rng, kill, sink);
                 }
             }
         }
@@ -1304,6 +1304,7 @@ impl LiquidSystem {
         kill: u16,
         delay: u8,
         rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
     ) -> (u16, u8) {
         let i = world.index(x, y);
         let start = world.tiles[i];
@@ -1339,7 +1340,7 @@ impl LiquidSystem {
         // (`Liquid.cs:485-493`/`:516-524`).
         let mut flow_delay = delay;
         if kind == 1 {
-            self.lava_check(world, x, y, rng);
+            self.lava_check(world, x, y, rng, sink);
             if !self.quick_fall {
                 if delay < 5 {
                     return (kill, delay + 1);
@@ -1352,11 +1353,11 @@ impl LiquidSystem {
                     .tile(nx, ny)
                     .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == LiquidKind::Lava)
                 {
-                    self.add_water(world, rng, nx, ny);
+                    self.add_water_with_sink(world, rng, nx, ny, sink);
                 }
             }
             if kind == 2 {
-                self.honey_check(world, x, y, rng);
+                self.honey_check(world, x, y, rng, sink);
                 if !self.quick_fall {
                     if delay < 10 {
                         return (kill, delay + 1);
@@ -1369,17 +1370,17 @@ impl LiquidSystem {
                         .tile(nx, ny)
                         .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == LiquidKind::Honey)
                     {
-                        self.add_water(world, rng, nx, ny);
+                        self.add_water_with_sink(world, rng, nx, ny, sink);
                     }
                 }
                 if kind == 3 {
-                    self.shimmer_check(world, x, y, rng);
+                    self.shimmer_check(world, x, y, rng, sink);
                 } else {
                     for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
                         if world.tile(nx, ny).is_some_and(|t| {
                             t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer
                         }) {
-                            self.add_water(world, rng, nx, ny);
+                            self.add_water_with_sink(world, rng, nx, ny, sink);
                         }
                     }
                 }
@@ -1423,7 +1424,7 @@ impl LiquidSystem {
                 world.mark_chunk(x, y + 1);
                 world.mark_chunk(x, y);
                 self.dirty = true;
-                self.add_water(world, rng, x, y + 1);
+                self.add_water_with_sink(world, rng, x, y + 1, sink);
                 // `Liquid.cs:586-587` — `tile4.skipLiquid(true)` and
                 // `tile5.skipLiquid(true)`: the same stride skips both.
                 self.set_skip(x, y + 1, true);
@@ -1437,8 +1438,8 @@ impl LiquidSystem {
                     world.mark_chunk(x, y);
                     self.dirty = true;
                 } else if !keep_one {
-                    self.add_water(world, rng, x - 1, y);
-                    self.add_water(world, rng, x + 1, y);
+                    self.add_water_with_sink(world, rng, x - 1, y, sink);
+                    self.add_water_with_sink(world, rng, x + 1, y, sink);
                 }
             }
         }
@@ -1484,12 +1485,12 @@ impl LiquidSystem {
                     let l3 = left3.map_or(0, |t| t.liquid) as f32;
                     let r3 = right3.map_or(0, |t| t.liquid) as f32;
                     let avg = round_level(l + r + l2 + r2 + l3 + r3 + own as f32 + bias, 7);
-                    let equal = set_level(world, rng, self, x - 1, y, avg, kind)
-                        + set_level(world, rng, self, x + 1, y, avg, kind)
-                        + set_level(world, rng, self, x - 2, y, avg, kind)
-                        + set_level(world, rng, self, x + 2, y, avg, kind)
-                        + set_level(world, rng, self, x - 3, y, avg, kind)
-                        + set_level(world, rng, self, x + 3, y, avg, kind);
+                    let equal = set_level(world, rng, self, x - 1, y, avg, kind, sink)
+                        + set_level(world, rng, self, x + 1, y, avg, kind, sink)
+                        + set_level(world, rng, self, x - 2, y, avg, kind, sink)
+                        + set_level(world, rng, self, x + 2, y, avg, kind, sink)
+                        + set_level(world, rng, self, x - 3, y, avg, kind, sink)
+                        + set_level(world, rng, self, x + 3, y, avg, kind, sink);
                     // `Liquid.cs:748-771` — the extra wake pass (W4-g45
                     // carry, research/252 step 4), run BEFORE the conditional
                     // centre write: re-queue each neighbour when its
@@ -1500,7 +1501,7 @@ impl LiquidSystem {
                     // pre-write tile5).
                     if own as i32 != avg {
                         for nx in [x - 1, x + 1, x - 2, x + 2, x - 3, x + 3] {
-                            self.add_water(world, rng, nx, y);
+                            self.add_water_with_sink(world, rng, nx, y, sink);
                         }
                     }
                     if equal < 6 || !above_full {
@@ -1508,16 +1509,16 @@ impl LiquidSystem {
                     }
                 } else if f4 && f5 {
                     let avg = round_level(l + r + l2 + r2 + own as f32 + bias, 5);
-                    let equal = set_level(world, rng, self, x - 1, y, avg, kind)
-                        + set_level(world, rng, self, x + 1, y, avg, kind)
-                        + set_level(world, rng, self, x - 2, y, avg, kind)
-                        + set_level(world, rng, self, x + 2, y, avg, kind);
+                    let equal = set_level(world, rng, self, x - 1, y, avg, kind, sink)
+                        + set_level(world, rng, self, x + 1, y, avg, kind, sink)
+                        + set_level(world, rng, self, x - 2, y, avg, kind, sink)
+                        + set_level(world, rng, self, x + 2, y, avg, kind, sink);
                     // `Liquid.cs:821-836` — the 5-neighbour extra wake pass
                     // (W4-g45 carry, research/252 step 4), the same
                     // centre-diff reduction as the 7-arm above.
                     if own as i32 != avg {
                         for nx in [x - 1, x + 1, x - 2, x + 2] {
-                            self.add_water(world, rng, nx, y);
+                            self.add_water_with_sink(world, rng, nx, y, sink);
                         }
                     }
                     if equal < 4 || !above_full {
@@ -1531,18 +1532,18 @@ impl LiquidSystem {
                     // order left, right, x-2. `tile5` is still `own` here (the
                     // C# writes it at `:869` after the wakes).
                     let centre_differs = own as i32 != avg;
-                    set_level_4cell(world, rng, self, x - 1, y, avg, kind, centre_differs);
-                    set_level_4cell(world, rng, self, x + 1, y, avg, kind, centre_differs);
-                    set_level_4cell(world, rng, self, x - 2, y, avg, kind, centre_differs);
+                    set_level_4cell(world, rng, self, x - 1, y, avg, kind, centre_differs, sink);
+                    set_level_4cell(world, rng, self, x + 1, y, avg, kind, centre_differs, sink);
+                    set_level_4cell(world, rng, self, x - 2, y, avg, kind, centre_differs, sink);
                     new_own = avg;
                 } else if f5 {
                     let avg = round_level(l + r + r2 + own as f32 + bias, 4);
                     // `Liquid.cs:871-894` — the mirror 4-cell arm, same inline
                     // order left, right, x+2.
                     let centre_differs = own as i32 != avg;
-                    set_level_4cell(world, rng, self, x - 1, y, avg, kind, centre_differs);
-                    set_level_4cell(world, rng, self, x + 1, y, avg, kind, centre_differs);
-                    set_level_4cell(world, rng, self, x + 2, y, avg, kind, centre_differs);
+                    set_level_4cell(world, rng, self, x - 1, y, avg, kind, centre_differs, sink);
+                    set_level_4cell(world, rng, self, x + 1, y, avg, kind, centre_differs, sink);
+                    set_level_4cell(world, rng, self, x + 2, y, avg, kind, centre_differs, sink);
                     new_own = avg;
                 } else {
                     // The three-cell arm (`Liquid.cs:889-909`): the only
@@ -1560,8 +1561,8 @@ impl LiquidSystem {
                     if avg == 254 && rng.next_max(30) == 0 {
                         avg = 255;
                     }
-                    set_level(world, rng, self, x - 1, y, avg, kind);
-                    set_level(world, rng, self, x + 1, y, avg, kind);
+                    set_level(world, rng, self, x - 1, y, avg, kind, sink);
+                    set_level(world, rng, self, x + 1, y, avg, kind, sink);
                     new_own = avg;
                 }
             } else if f2 {
@@ -1573,7 +1574,7 @@ impl LiquidSystem {
                 // both spurious (neighbour-only) and missing (centre-only).
                 set_level_no_wake(world, self, x - 1, y, avg, kind);
                 if own as i32 != avg {
-                    self.add_water(world, rng, x - 1, y);
+                    self.add_water_with_sink(world, rng, x - 1, y, sink);
                 }
                 new_own = avg;
             } else if f3 {
@@ -1582,7 +1583,7 @@ impl LiquidSystem {
                 // C1-1 (`Liquid.cs:927-937`): the mirror 2-cell arm.
                 set_level_no_wake(world, self, x + 1, y, avg, kind);
                 if own as i32 != avg {
-                    self.add_water(world, rng, x + 1, y);
+                    self.add_water_with_sink(world, rng, x + 1, y, sink);
                 }
                 new_own = avg;
             }
@@ -1607,7 +1608,7 @@ impl LiquidSystem {
                 }
                 (kill.saturating_add(1), flow_delay)
             } else {
-                self.add_water(world, rng, x, y - 1);
+                self.add_water_with_sink(world, rng, x, y - 1, sink);
                 (0, flow_delay)
             }
         } else {
@@ -1617,7 +1618,14 @@ impl LiquidSystem {
 
     /// `Liquid.LavaCheck` (`Liquid.cs:1456-1469`): the generation-only
     /// underground-desert lava strip, then the merge check.
-    fn lava_check(&mut self, world: &mut World, x: i32, y: i32, rng: &mut crate::UnifiedRandom) {
+    fn lava_check(
+        &mut self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         // `Liquid.cs:1458` — the strip is strict `generatingWorld`-gated
         // (`WorldGen.generatingWorld`), NOT `isGeneratingOrLoadingWorld`: the
         // world-LOAD settle (`generating` up, `generating_world` down) never
@@ -1641,17 +1649,31 @@ impl LiquidSystem {
                 }
             }
         }
-        self.liquid_check(world, x, y, 1, false, rng);
+        self.liquid_check_sink(world, x, y, 1, false, rng, sink);
     }
 
     /// `Liquid.HoneyCheck` (`Liquid.cs:1471-1474`).
-    fn honey_check(&mut self, world: &mut World, x: i32, y: i32, rng: &mut crate::UnifiedRandom) {
-        self.liquid_check(world, x, y, 2, false, rng);
+    fn honey_check(
+        &mut self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
+        self.liquid_check_sink(world, x, y, 2, false, rng, sink);
     }
 
     /// `Liquid.ShimmerCheck` (`Liquid.cs:1476-1479`).
-    fn shimmer_check(&mut self, world: &mut World, x: i32, y: i32, rng: &mut crate::UnifiedRandom) {
-        self.liquid_check(world, x, y, 3, false, rng);
+    fn shimmer_check(
+        &mut self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
+        self.liquid_check_sink(world, x, y, 3, false, rng, sink);
     }
 
     /// `Liquid.LiquidCheck` (`Liquid.cs:1234-1320`) — the whole merge
@@ -1669,6 +1691,27 @@ impl LiquidSystem {
         this_liquid_type: u8,
         create_merge_tiles_during_gen: bool,
         rng: &mut crate::UnifiedRandom,
+    ) {
+        self.liquid_check_sink(
+            world,
+            x,
+            y,
+            this_liquid_type,
+            create_merge_tiles_during_gen,
+            rng,
+            &mut None,
+        );
+    }
+
+    fn liquid_check_sink(
+        &mut self,
+        world: &mut World,
+        x: i32,
+        y: i32,
+        this_liquid_type: u8,
+        create_merge_tiles_during_gen: bool,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
     ) {
         // `WorldGen.InWorld(x, y, 1)` + `WorldGen.SolidTile(x, y)` (`:1236`).
         if x < 1 || y < 1 || x >= self.width - 1 || y >= self.height - 1 {
@@ -1738,6 +1781,7 @@ impl LiquidSystem {
                     liquid_merge_tile_type,
                     create_merge_tiles_during_gen,
                     rng,
+                    sink,
                 );
             }
         } else {
@@ -1760,7 +1804,7 @@ impl LiquidSystem {
                 // the flag and suppresses the queue (`queue_edit_kill`).
                 let no_item = self.generating;
                 let kill = crate::edit::kill_tile(world, x, y + 1, no_item, rng);
-                self.queue_edit_kill(kill);
+                self.queue_edit_kill(world, rng, kill, sink);
                 // `Main.netMode == 2` → `NetMessage.SendData(17, …)` (`:1309`)
                 // — no multiplayer in the port.
             }
@@ -1821,6 +1865,7 @@ impl LiquidSystem {
                     liquid_merge_tile_type,
                     create_merge_tiles_during_gen,
                     rng,
+                    sink,
                 );
             }
         }
@@ -1853,6 +1898,7 @@ impl LiquidSystem {
         liquid_merge_tile_type: u16,
         create_merge_tiles_during_gen: bool,
         rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
     ) {
         // `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4560-4587`) — the
         // change kind the merge reports. The live-game arm queues
@@ -1957,7 +2003,7 @@ impl LiquidSystem {
                         {
                             old_drop.check_sounds.push((cue.0, cue.1, plan.x, plan.y));
                         }
-                        self.queue_edit_kill(Some(old_drop));
+                        self.queue_edit_kill(world, rng, Some(old_drop), sink);
                         // `WorldGen.cs:63186` — `AttemptFossilShattering(x, y,
                         // tileSafely, fail: false)`: the desert fossil 404's
                         // 3x3 `Next(maxValue)` chain, nested `KillTile(noItem:
@@ -1982,7 +2028,7 @@ impl LiquidSystem {
                                         let kill = crate::edit::kill_tile(
                                             world, k, l, true, rng,
                                         );
-                                        self.queue_edit_kill(kill);
+                                        self.queue_edit_kill(world, rng, kill, sink);
                                     }
                                 }
                             }
@@ -2005,7 +2051,7 @@ impl LiquidSystem {
                         // records ride the same `edit_kills` seam the fallback
                         // kill below uses.
                         for (_, _, kill) in std::mem::take(&mut plan.kills) {
-                            self.queue_edit_kill(Some(kill));
+                            self.queue_edit_kill(world, rng, Some(kill), sink);
                         }
                         true
                     }
@@ -2020,7 +2066,7 @@ impl LiquidSystem {
                     // `edit_kills` loot seam instead of being discarded.
                     let no_item = self.generating;
                     let kill = crate::edit::kill_tile(world, x, y, no_item, rng);
-                    self.queue_edit_kill(kill);
+                    self.queue_edit_kill(world, rng, kill, sink);
                 }
                 // `Liquid.cs:1374-1375` — `WorldGen.KillTile(x, y)` then
                 // `WorldGen.PlaceTile(x, y, liquidMergeTileType, mute: true,
@@ -2221,6 +2267,7 @@ fn set_level(
     y: i32,
     level: i32,
     kind: u8,
+    sink: &mut Option<&mut dyn LiquidSink>,
 ) -> u32 {
     let Some(t) = world.tile(x, y).copied() else {
         return 0;
@@ -2233,7 +2280,7 @@ fn set_level(
         world.tiles[i].liquid = level as u8;
         world.mark_chunk(x, y);
         sys.dirty = true;
-        sys.add_water(world, rng, x, y);
+        sys.add_water_with_sink(world, rng, x, y, sink);
         0
     } else {
         if kind_changed {
@@ -2290,6 +2337,7 @@ fn set_level_4cell(
     level: i32,
     kind: u8,
     centre_differs: bool,
+    sink: &mut Option<&mut dyn LiquidSink>,
 ) {
     let Some(t) = world.tile(x, y).copied() else {
         return;
@@ -2303,7 +2351,7 @@ fn set_level_4cell(
             world.tiles[i].liquid = level as u8;
             changed = true;
         }
-        sys.add_water(world, rng, x, y);
+        sys.add_water_with_sink(world, rng, x, y, sink);
     }
     if changed {
         world.mark_chunk(x, y);
@@ -2535,6 +2583,17 @@ impl LiquidSystem {
     /// the solid core below (the shimmer arms early-return, the load
     /// context keeps `generating_world` down).
     pub fn quick_water(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, min_y: i32, max_y: i32) {
+        self.quick_water_with_sink(world, rng, min_y, max_y, &mut None);
+    }
+
+    fn quick_water_with_sink(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        min_y: i32,
+        max_y: i32,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         // `:106-113` — the pre-sweep generation arm.
         self.shimmer_remove_water(world);
         self.bubble_solid = true;
@@ -2544,7 +2603,7 @@ impl LiquidSystem {
         for y in (min_y..=max_y).rev() {
             for x in 4..self.width - 4 {
                 if world.tile(x, y).is_some_and(|t| t.liquid != 0) {
-                    self.settle_water_at(world, rng, x, y);
+                    self.settle_water_at(world, rng, x, y, sink);
                 }
             }
         }
@@ -2567,7 +2626,14 @@ impl LiquidSystem {
     /// `generating_world` down, so both re-type arms stay inert — the load
     /// keeps the origin's type. The landing cell's merge checks run
     /// through the three `AttemptToMove*` helpers.
-    fn settle_water_at(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, origin_x: i32, origin_y: i32) {
+    fn settle_water_at(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        origin_x: i32,
+        origin_y: i32,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         self.ignore_solids = true;
         let Some(origin) = world.tile(origin_x, origin_y).copied() else {
             self.ignore_solids = false;
@@ -2738,9 +2804,9 @@ impl LiquidSystem {
         world.mark_chunk(x, y);
         self.dirty = true;
         if world.tiles[li].liquid > 0 {
-            self.attempt_to_move_lava(world, rng, x, y, had_lava);
-            self.attempt_to_move_honey(world, rng, x, y, had_honey);
-            self.attempt_to_move_shimmer(world, rng, x, y, had_shimmer);
+            self.attempt_to_move_lava(world, rng, x, y, had_lava, sink);
+            self.attempt_to_move_honey(world, rng, x, y, had_honey, sink);
+            self.attempt_to_move_shimmer(world, rng, x, y, had_shimmer, sink);
         }
         self.ignore_solids = false;
     }
@@ -2748,14 +2814,22 @@ impl LiquidSystem {
     /// `Liquid.AttemptToMoveLava` (`Liquid.cs:339-385`) — the landing
     /// cell's lava merge check against the first different-type
     /// neighbour in left/right/up/down order.
-    fn attempt_to_move_lava(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, x: i32, y: i32, had_lava: bool) {
+    fn attempt_to_move_lava(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        x: i32,
+        y: i32,
+        had_lava: bool,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
             let t = world.tile(nx, ny).copied().unwrap_or_default();
             if t.liquid > 0 && (t.liquid_kind() == LiquidKind::Lava) != had_lava {
                 if had_lava {
-                    self.lava_check(world, x, y, rng);
+                    self.lava_check(world, x, y, rng, sink);
                 } else {
-                    self.lava_check(world, nx, ny, rng);
+                    self.lava_check(world, nx, ny, rng, sink);
                 }
                 return;
             }
@@ -2763,14 +2837,22 @@ impl LiquidSystem {
     }
 
     /// `Liquid.AttemptToMoveHoney` (`Liquid.cs:291-337`).
-    fn attempt_to_move_honey(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, x: i32, y: i32, had_honey: bool) {
+    fn attempt_to_move_honey(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        x: i32,
+        y: i32,
+        had_honey: bool,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
             let t = world.tile(nx, ny).copied().unwrap_or_default();
             if t.liquid > 0 && (t.liquid_kind() == LiquidKind::Honey) != had_honey {
                 if had_honey {
-                    self.honey_check(world, x, y, rng);
+                    self.honey_check(world, x, y, rng, sink);
                 } else {
-                    self.honey_check(world, nx, ny, rng);
+                    self.honey_check(world, nx, ny, rng, sink);
                 }
                 return;
             }
@@ -2778,14 +2860,22 @@ impl LiquidSystem {
     }
 
     /// `Liquid.AttemptToMoveShimmer` (`Liquid.cs:387-433`).
-    fn attempt_to_move_shimmer(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, x: i32, y: i32, had_shimmer: bool) {
+    fn attempt_to_move_shimmer(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        x: i32,
+        y: i32,
+        had_shimmer: bool,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
             let t = world.tile(nx, ny).copied().unwrap_or_default();
             if t.liquid > 0 && (t.liquid_kind() == LiquidKind::Shimmer) != had_shimmer {
                 if had_shimmer {
-                    self.shimmer_check(world, x, y, rng);
+                    self.shimmer_check(world, x, y, rng, sink);
                 } else {
-                    self.shimmer_check(world, nx, ny, rng);
+                    self.shimmer_check(world, nx, ny, rng, sink);
                 }
                 return;
             }
@@ -2841,6 +2931,15 @@ impl LiquidSystem {
     /// liquid-death objects, and re-wake every cell that can still flow.
     /// The liquid-death kills ride the `edit_kills` seam.
     pub fn water_check(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
+        self.water_check_with_sink(world, rng, &mut None);
+    }
+
+    fn water_check_with_sink(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        sink: &mut Option<&mut dyn LiquidSink>,
+    ) {
         self.ignore_solids = true;
         self.active.clear();
         self.buffer.clear();
@@ -2874,7 +2973,7 @@ impl LiquidSystem {
                         if dies {
                             let no_item = self.generating;
                             let kill = crate::edit::kill_tile(world, x, y, no_item, rng);
-                            self.queue_edit_kill(kill);
+                            self.queue_edit_kill(world, rng, kill, sink);
                         }
                     }
                     // `:81958-81999` — the wake arms.
@@ -2885,15 +2984,15 @@ impl LiquidSystem {
                             world.tiles[j].liquid = 255;
                             world.mark_chunk(x, y + 1);
                         } else {
-                            self.add_water(world, rng, x, y);
+                            self.add_water_with_sink(world, rng, x, y, sink);
                         }
                     }
                     let left = world.tile(x - 1, y).copied().unwrap_or_default();
                     let right = world.tile(x + 1, y).copied().unwrap_or_default();
                     if self.tile_open(&left) && left.liquid != t.liquid {
-                        self.add_water(world, rng, x, y);
+                        self.add_water_with_sink(world, rng, x, y, sink);
                     } else if self.tile_open(&right) && right.liquid != t.liquid {
-                        self.add_water(world, rng, x, y);
+                        self.add_water_with_sink(world, rng, x, y, sink);
                     }
                     if t.liquid_kind() == LiquidKind::Lava {
                         let up = world.tile(x, y - 1).copied().unwrap_or_default();
@@ -2902,7 +3001,7 @@ impl LiquidSystem {
                             || (up.liquid > 0 && up.liquid_kind() != LiquidKind::Lava)
                             || (below.liquid > 0 && below.liquid_kind() != LiquidKind::Lava)
                         {
-                            self.add_water(world, rng, x, y);
+                            self.add_water_with_sink(world, rng, x, y, sink);
                         }
                     }
                 }
@@ -2952,6 +3051,9 @@ impl LiquidSystem {
             return false;
         }
         if kind == 225 && !self.hive_225_solid {
+            return false;
+        }
+        if kind == 137 && !self.trap_137_solid {
             return false;
         }
         if kind == 379 {
@@ -4240,7 +4342,7 @@ mod liquid_settle {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.add_water(&mut w, &mut rng(), 10, 13);
         sys.active[0].kill = KILL_PASSES;
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(w.tiles[w.index(10, 13)].liquid, 0, ":1503 empties the film");
         assert_eq!(sys.active_len(), 0, "the entry is gone");
             let __bi = w.index(10, 13);
@@ -4260,7 +4362,7 @@ mod liquid_settle {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.add_water(&mut w, &mut rng(), 10, 11);
         sys.active[0].kill = KILL_PASSES;
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(sys.active_len(), 1, "the keep-alive holds the entry");
         assert_eq!(sys.active[0].kill, 0, ":1508 resets the kill count");
         assert_eq!(w.tiles[w.index(10, 11)].liquid, 200, "nothing drained");
@@ -4290,7 +4392,7 @@ mod liquid_settle {
         sys.active[0].delay = 3;
         sys.active[1].kill = 5;
         sys.active[1].delay = 9;
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(sys.active_len(), 1);
         assert_eq!((sys.active[0].x, sys.active[0].y), (12, 13), "the donor moved");
         assert_eq!(sys.active[0].kill, 5, "the donor's kill rides along");
@@ -4436,7 +4538,7 @@ mod liquid_settle {
         // trips the 10 000th cycle and the self-clear runs with `stuck`
         // up — the keep-alive branch disabled.
         sys.active[0].kill = KILL_PASSES;
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.active_len(), 0, "the self-clear emptied the list");
         assert_eq!(sys.stuck_count, 0, ":1142 resets the counter");
         assert!(!sys.stuck, ":1141 drops the flag after the clear");
@@ -4456,7 +4558,7 @@ mod liquid_settle {
         sys.add_water(&mut w, &mut rng(), 10, 13);
         sys.stuck_amount = 500; // the count 1 is far outside ±50
         sys.stuck_count = 42;
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.stuck_count, 0, "the band exit resets the counter");
         assert_eq!(sys.stuck_amount, sys.active_len() as i32, "re-pinned");
     }
@@ -4494,7 +4596,7 @@ mod liquid_settle {
         // DelWater tail ever read `tileAlch`.
         sys.active.push(Entry { x: 10, y: 13, kill: KILL_PASSES, delay: 0 });
         sys.set_checking(10, 13, true);
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert!(
             w.tiles[w.index(10, 13)].active(),
             "a water-submerged herb on valid soil survives (water is no death condition)"
@@ -4505,7 +4607,7 @@ mod liquid_settle {
         assert_eq!(w.tiles[i].liquid, 30, "the cell still holds its liquid");
         sys.active.push(Entry { x: 10, y: 13, kill: KILL_PASSES, delay: 0 });
         sys.set_checking(10, 13, true);
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert!(!w.tiles[w.index(10, 13)].active(), "the herb died");
         let kills = sys.drain_edit_kills();
         assert_eq!(kills.len(), 1, "one CheckAlch kill record");
@@ -4550,7 +4652,7 @@ mod liquid_settle {
         w.tiles[pad].liquid = 1;
         sys.add_water(&mut w, &mut rng(), 10, 12);
         sys.active[0].kill = KILL_PASSES;
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(w.tiles[w.index(10, 13)].kind, 518, "the pad sank onto the water");
         assert!(w.tiles[w.index(10, 13)].active());
         assert_eq!(w.tiles[w.index(10, 13)].frame_y, 0, "the grass row");
@@ -4832,7 +4934,7 @@ mod liquid_force_settle {
         assert_eq!(sys.skip_count, 1);
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 200, "no pass yet");
         assert!(sys.update_world_tick(&mut w, &mut rng()), "tick 2 runs the pass");
-        assert_eq!(sys.skip_count, 0, ":71533 resets the counter");
+        assert_eq!(sys.skip_count, 0, ":72301 resets the counter");
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 0, "the blob fell");
 
         // A twin driven by direct `update` every second tick stays
@@ -5118,7 +5220,7 @@ mod liquid_settle_wiring {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.active.push(Entry { x: 0, y: 9, kill: KILL_PASSES, delay: 0 });
         sys.set_checking(0, 9, true);
-        sys.del_water(&mut w, &mut rng(), 0); // must not panic on the x-1 probe
+        sys.del_water(&mut w, &mut rng(), 0, &mut None); // must not panic on the x-1 probe
         assert_eq!(w.tiles[w.index(0, 9)].liquid, 0, "the edge film dried");
         assert_eq!(sys.active_len(), 0, "the entry retired");
     }
@@ -5139,7 +5241,7 @@ mod liquid_settle_wiring {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.add_water(&mut w, &mut rng(), 10, 55);
         sys.active[0].kill = KILL_PASSES;
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(w.tiles[g].kind, 0, "the grass ring converted to dirt");
         assert!(sys.dirty, "the ring write dirtied the pass (g45's marking)");
     }
@@ -5819,7 +5921,7 @@ mod liquid_delwater {
         sys.active[0].kill = KILL_PASSES;
         sys.active[1].delay = 0;
         sys.active[1].kill = 0;
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.active_len(), 1, "the film retired, the column survived");
         assert_eq!(sys.active[0].x, 14, "the survivor's coordinates");
         assert_eq!(sys.active[0].delay, 4, "the survivor inherited the slot's delay");
@@ -5846,7 +5948,7 @@ mod liquid_delwater {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.add_water(&mut w, &mut rng(), 14, 13);
         sys.active[0].kill = KILL_PASSES;
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(w.tiles[w.index(13, 13)].kind, 0, "grass -> dirt");
         assert_eq!(w.tiles[w.index(15, 13)].kind, 0, "grass -> dirt");
         assert_eq!(w.tiles[w.index(14, 12)].kind, 0, "hallowed grass -> dirt");
@@ -5881,7 +5983,7 @@ mod liquid_delwater {
         // that once held liquid).
         sys.active.push(Entry { x: 14, y: 12, kill: KILL_PASSES, delay: 0 });
         sys.set_checking(14, 12, true);
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert!(!w.tiles[w.index(14, 12)].active(), "the source pad deactivated");
         assert_eq!(w.tiles[w.index(14, 13)].kind, 518, "the pad sank into (14,13)");
         assert!(w.tiles[w.index(14, 13)].active(), "the destination is active");
@@ -5910,7 +6012,7 @@ mod liquid_delwater {
         assert_eq!(sys.buffered_len(), 1, "the third cell overflowed");
         assert!(sys.is_checking(14, 13), "the buffered cell is checking");
         sys.active[1].kill = KILL_PASSES; // the film retires
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.buffered_len(), 0, "the buffer drained");
         assert_eq!(sys.active_len(), 2, "survivor + promoted cell");
         assert!(sys.is_checking(14, 13), "the promoted cell is checking again");
@@ -5933,7 +6035,7 @@ mod liquid_delwater {
         sys.add_water(&mut w, &mut rng(), 13, 10);
         sys.stuck_amount = 1;
         sys.stuck_count = 9_999;
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.active_len(), 0, "the force-clear drained the list");
         assert_eq!(sys.stuck_count, 0, "the force-clear reset the counter");
         assert!(!sys.stuck, "stuck lowered after the clear");
@@ -6077,7 +6179,7 @@ mod liquid_nudge_wakes {
         put_as(&mut w, 13, 13, 100, 0); // the water centre
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         let mut r = rng();
-        let unchanged = set_level(&mut w, &mut r, &mut sys, 12, 13, 100, 0);
+        let unchanged = set_level(&mut w, &mut r, &mut sys, 12, 13, 100, 0, &mut None);
         assert_eq!(unchanged, 1, "the level did not change");
         assert_eq!(
             w.tile(12, 13).unwrap().liquid_kind(),
@@ -6433,7 +6535,7 @@ mod liquid_addwater_guards {
         assert_eq!(sys.buffered_len(), 1, "the torch overflowed");
         assert!(w.tiles[w.index(10, 10)].active(), "buffering never kills");
         sys.active[1].kill = KILL_PASSES; // the film retires in the sweep
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.buffered_len(), 0, "the buffer drained");
         assert!(!w.tiles[w.index(10, 10)].active(), "the promotion's AddWater killed the torch");
         assert_eq!(w.tiles[w.index(10, 10)].liquid, 100, "the liquid survives");
@@ -6472,7 +6574,7 @@ mod liquid_addwater_guards {
         assert_eq!(sys.buffered_len(), 2);
         let __bi = w.index(10, 10);
         w.tiles[__bi].liquid = 0; // A dries while buffered
-        sys.end_pass(&mut w, &mut rng());
+        sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.active_len(), 1, "the dry cell never queues");
         assert_eq!(sys.buffer, vec![(12, 10)], "DelBuffer swapped B into slot 0");
         assert!(!sys.is_checking(10, 10), "A's promotion cleared its checking bit");
@@ -7205,7 +7307,7 @@ mod cworld_p1_liquid_tests {
         sys.stuck = true;
         sys.active.push(Entry { x: 10, y: 13, kill: KILL_PASSES, delay: 0 });
         sys.set_checking(10, 13, true);
-        sys.del_water(&mut w, &mut rng(), 0);
+        sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert!(!w.tiles[i].active(), "the herb died under lava");
         assert!(
             sys.drain_edit_kills().is_empty(),

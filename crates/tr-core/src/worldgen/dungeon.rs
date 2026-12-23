@@ -4032,7 +4032,9 @@ pub fn generate_dungeon_with_data_variables(
         },
         |fp| inflate_bounds(fp, world.width, world.height),
     );
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonLate", 0.99);
     late_dual_style0_repair(world, &late_dual_bounds, r);
+    emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonComplete", 1.0);
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
@@ -4784,6 +4786,7 @@ fn set_old_man_spawn(world: &mut World, x: i32, y: i32) {
             },
             variation: -1,
             name_roll: 0,
+            name_variation: -1,
         });
 }
 

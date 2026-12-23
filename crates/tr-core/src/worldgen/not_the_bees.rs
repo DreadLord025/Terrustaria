@@ -1389,9 +1389,9 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool, dungeon_side
                     continue;
                 }
                 let flag = !active_at(world, j - 1, k - 1) || !active_at(world, j, k - 1) || !active_at(world, j + 1, k - 1);
-                // `:23996` — `if (A || B) continue;`: A is the enclosed-brick
+                // `:24261` — `if (A || B) continue;`: A is the enclosed-brick
                 // test below; B is `(flag || !SolidTile3(j, k-1)) &&
-                // SecretSeed.dualDungeons.Enabled` (`:24261`). In a classic
+                // SecretSeed.dualDungeons.Enabled`. In a classic
                 // world B never fires, so only the NON-enclosed dungeon bricks
                 // (an open cell above) convert.
                 let enclosed = !flag
@@ -1438,7 +1438,7 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool, dungeon_side
     }
 }
 
-/// The FTW+NTB `SpiderWallRemover` search loops (`WorldGen.cs:25407-25435`):
+/// The FTW+NTB `SpiderWallRemover` search loops (`WorldGen.cs:25681-25709`):
 /// `maxTilesX/4` deep-band rolls + `maxTilesX/3` mid-band rolls, each a
 /// ≤10000-draw wall-62 search then `SpiderWallRemover(x, y)` — called even
 /// when the search fails (the C# falls through with the last roll). The
@@ -1447,7 +1447,7 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
     let underworld = height - 200; // Main.UnderworldLayer (Main.cs:2790)
     let surface = world.world_surface as i32;
-    // `:25409-25421` — the deep band (UnderworldLayer+10 .. maxTilesY-20).
+    // `:25683-25695` — the deep band (UnderworldLayer+10 .. maxTilesY-20).
     let (deep_lo, deep_hi) = (underworld + 10, height - 20);
     if deep_hi > deep_lo {
         for _ in 0..width / 4 {
@@ -1462,7 +1462,7 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
             spider_wall_remover(world, rng, x, y);
         }
     }
-    // `:25422-25434` — the mid band (worldSurface .. UnderworldLayer-30).
+    // `:25696-25708` — the mid band (worldSurface .. UnderworldLayer-30).
     let (mid_lo, mid_hi) = (surface, underworld - 30);
     if mid_hi > mid_lo {
         for _ in 0..width / 3 {
@@ -1487,7 +1487,7 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
 /// C# `genRand`, `WorldGen.cs:4349`).
 pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
-    // `:25390-25393` — the seed/skyblock gate.
+    // `:25664-25667` — the seed/skyblock gate.
     if !flags.contains(SeedFlags::NOT_THE_BEES) || flags.contains(SeedFlags::SKYBLOCK) {
         return;
     }
@@ -1499,7 +1499,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
     // `:25668` — tileSolid[379] = false (the in-window solid tests veto 379;
     // the boot table is immutable, so nothing is restored after).
-    // `:25396-25406` — the cloud-row scan (keeps the LAST cloud row).
+    // `:25669-25680` — the cloud-row scan (keeps the LAST cloud row).
     let mut cloud_row = 0i32;
     let mut i = 20i32;
     while (i as f64) < world.world_surface {
@@ -1511,11 +1511,11 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
         }
         i += 1;
     }
-    // `:25407-25435` — the FTW+NTB spider-wall remover search loops.
+    // `:25681-25709` — the FTW+NTB spider-wall remover search loops.
     if ftw && !tenth {
         spider_wall_search(world, rng);
     }
-    // `:25436-25630` — the main conversion sweep (the dual skip is its first
+    // `:25710-25905` — the main conversion sweep (the dual skip is its first
     // per-cell statement, `:25714`).
     let dual = opts.micro_flags.contains(MicroSeedFlags::DUAL_DUNGEONS);
     let dual_sets = if dual { dual_dungeon_tile_sets(gv) } else { None };
@@ -1524,16 +1524,16 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
             finish_cell(world, rng, m, n, cloud_row, lava_line, flags, gv, dual, dual_sets.as_ref());
         }
     }
-    // `:25632-25752` — the DST spider-web arm (`!noSpiders` reads the micro
+    // `:25906-26027` — the DST spider-web arm (`!noSpiders` reads the micro
     // flags; the 1.4.6.2 gate ignores the secret-seed count).
     if dst && !remix && !no_spider_caves_actually(opts.micro_flags) {
         dst_surface_seeds(world, rng, flags);
         dst_cobwebs(world, rng);
     }
-    // `:25754-25791` — the surface strip.
+    // `:26028-26065` — the surface strip.
     surface_strip(world, rng, cloud_row, remix);
     // `:26066` — tileSolid[379] = true (the boot table already carries it).
-    // `:25793-25796` - OverGrownDungeon (!remix).
+    // `:26067-26070` - OverGrownDungeon (!remix).
     if !remix {
         over_grown_dungeon(world, rng, dual, gv.dungeon_side_left);
     }
@@ -1711,7 +1711,7 @@ mod tests {
         assert_eq!(w.tiles[w.index(450, 350)].kind, TILE_DIRT);
     }
 
-    /// The FTW+NTB spider-wall remover wiring (`:25407-25435`): a spider-wall
+    /// The FTW+NTB spider-wall remover wiring (`:25681-25709`): a spider-wall
     /// block in the mid band is eroded by the search loops + the remover. The
     /// host is deterministic for a seed (a == b).
     #[test]
@@ -1773,16 +1773,16 @@ mod tests {
         assert_eq!(w.tiles[w.index(50, 55)].wall, 0);
     }
 
-    /// `Spread.Wall2`'s solid-cell arm (`:3518-3521`): a solid cell takes the
+    /// `Spread.Wall2`'s solid-cell arm (`:3445-3448`): a solid cell takes the
     /// wall but does not spread — the cell beyond it keeps its own wall.
     #[test]
     fn spread_wall2_solid_cell_takes_the_wall_without_spreading() {
         let mut w = air(120, 120, 40.0, 60.0);
         wall(&mut w, 50, 60, 1);
         // A two-thick solid pair: the wall-spread's ±2 neighbour jump
-        // (`WorldGen.cs:3506-3515`) reaches the second solid cell (52)
+        // (`WorldGen.cs:3433-3442`) reaches the second solid cell (52)
         // from the origin (50), but neither solid cell enqueues its own
-        // neighbours (`:3518-3521`), so the flood stops at the pair.
+        // neighbours (`:3445-3448`), so the flood stops at the pair.
         put(&mut w, 51, 60, TILE_STONE);
         wall(&mut w, 51, 60, 1);
         put(&mut w, 52, 60, TILE_STONE);
@@ -1871,17 +1871,52 @@ mod tests {
     }
 
     /// `WorldGen.cs:60179-60227` (`PlaceTile(i, j, 61)`): the below-gate
-    /// draws nothing; on jungle grass above the surface and rock layer the
-    /// else-if chain replays exactly (thorns 69, bloom frames 144/162, the
-    /// `Next(15)` frame band and the plain `Next(6) * 18` arm); on the 226
-    /// temple brick `flag` blocks thorns/band and forces `flag2` false, while
-    /// the `&` rolls still draw.
+    /// draws nothing; the placed `(kind, frame_x)` is checked against a
+    /// literal golden table derived from the C# chain (`WorldGen.cs:60189-60224`:
+    /// thorns 69 on seed 14, bloom frames 144/162 on seeds 62/162, the
+    /// `Next(15)` band frames 126/252 on seeds 7/49, plain `Next(6) * 18` on
+    /// 0/3; the 226 temple brick forces both `!flag` and `flag2` false so
+    /// every brick row is plain `Next(6) * 18`), and a seed sweep keeps the
+    /// RNG ledger + arm coverage.
     #[test]
     fn place_tile_jungle_plant_replays_the_place_tile_61_chain() {
         let mut w = air(40, 80, 20.0, 20.0);
         let mut rng = Rng(9);
         place_tile_jungle_plant(&mut w, &mut rng, 10, 30);
         assert_eq!(rng.0, Rng(9).0, "no support -> no draws");
+
+        // (ground, seed) -> literal (kind, frame_x) from the C# chain.
+        const GOLDEN: &[(u16, u64, u16, i16)] = &[
+            (TILE_JUNGLE_GRASS, 0, TILE_JUNGLE_PLANTS, 18),
+            (TILE_JUNGLE_GRASS, 3, TILE_JUNGLE_PLANTS, 54),
+            (TILE_JUNGLE_GRASS, 7, TILE_JUNGLE_PLANTS, 126),
+            (TILE_JUNGLE_GRASS, 14, TILE_JUNGLE_THORNS, 0),
+            (TILE_JUNGLE_GRASS, 49, TILE_JUNGLE_PLANTS, 252),
+            (TILE_JUNGLE_GRASS, 62, TILE_JUNGLE_PLANTS, 144),
+            (TILE_JUNGLE_GRASS, 162, TILE_JUNGLE_PLANTS, 162),
+            (TILE_JUNGLE_GRASS, 461, TILE_JUNGLE_PLANTS, 162),
+            (TILE_LIHZAHRD_BRICK, 0, TILE_JUNGLE_PLANTS, 18),
+            (TILE_LIHZAHRD_BRICK, 7, TILE_JUNGLE_PLANTS, 36),
+            (TILE_LIHZAHRD_BRICK, 14, TILE_JUNGLE_PLANTS, 54),
+            (TILE_LIHZAHRD_BRICK, 49, TILE_JUNGLE_PLANTS, 18),
+            (TILE_LIHZAHRD_BRICK, 62, TILE_JUNGLE_PLANTS, 18),
+            (TILE_LIHZAHRD_BRICK, 162, TILE_JUNGLE_PLANTS, 36),
+            (TILE_LIHZAHRD_BRICK, 461, TILE_JUNGLE_PLANTS, 36),
+        ];
+        for &(ground, seed, want_kind, want_frame) in GOLDEN {
+            let mut w = air(40, 80, 20.0, 20.0);
+            put(&mut w, 10, 31, ground);
+            let mut rng = Rng(seed);
+            place_tile_jungle_plant(&mut w, &mut rng, 10, 30);
+            let t = w.tile(10, 30).unwrap();
+            assert!(
+                t.active() && t.kind == want_kind && t.frame_x == want_frame,
+                "ground {ground} seed {seed}: got ({},{},{}) want ({want_kind},{want_frame})",
+                t.active(),
+                t.kind,
+                t.frame_x
+            );
+        }
 
         for ground in [TILE_JUNGLE_GRASS, TILE_LIHZAHRD_BRICK] {
             let flag = ground == TILE_LIHZAHRD_BRICK;
@@ -1892,46 +1927,35 @@ mod tests {
                 put(&mut w, 10, 31, ground);
                 let mut rng = Rng(seed);
                 place_tile_jungle_plant(&mut w, &mut rng, 10, 30);
+                // Replay the C# draw count only, for the RNG ledger; the
+                // placed tile is checked against GOLDEN above.
                 let mut replay = Rng(seed);
                 let r16 = replay.range(0, 16);
-                let expected: (u16, i16) = if r16 == 0 && 30 > 20 && !flag {
-                    (TILE_JUNGLE_THORNS, 0)
-                } else {
+                if !(r16 == 0 && 30 > 20 && !flag) {
                     let r60 = replay.range(0, 60);
-                    if r60 == 0 && !flag {
-                        (TILE_JUNGLE_PLANTS, 144)
-                    } else {
+                    if !(r60 == 0 && !flag) {
                         let r230 = replay.range(0, 230);
-                        if r230 == 0 && !flag {
-                            (TILE_JUNGLE_PLANTS, 162)
-                        } else {
+                        if !(r230 == 0 && !flag) {
                             let r15 = replay.range(0, 15);
                             if r15 == 0 && !flag {
                                 if replay.range(0, 3) != 0 {
-                                    (TILE_JUNGLE_PLANTS, (replay.range(0, 2) * 18 + 108) as i16)
+                                    replay.range(0, 2);
                                 } else {
-                                    (TILE_JUNGLE_PLANTS, (replay.range(0, 13) * 18 + 180) as i16)
+                                    replay.range(0, 13);
                                 }
                             } else {
-                                (TILE_JUNGLE_PLANTS, (replay.range(0, 6) * 18) as i16)
+                                replay.range(0, 6);
                             }
                         }
                     }
-                };
+                }
                 assert_eq!(rng.0, replay.0, "ground {ground} seed {seed}: ledger");
                 let t = w.tile(10, 30).unwrap();
-                assert!(
-                    t.active() && t.kind == expected.0 && t.frame_x == expected.1,
-                    "ground {ground} seed {seed}: got ({},{},{}) want {:?}",
-                    t.active(),
-                    t.kind,
-                    t.frame_x,
-                    expected
-                );
-                if expected.0 == TILE_JUNGLE_THORNS {
+                assert!(t.active(), "ground {ground} seed {seed}: placed");
+                if t.kind == TILE_JUNGLE_THORNS {
                     seen_thorns = true;
                 }
-                if expected.1 == 144 || expected.1 == 162 {
+                if t.frame_x == 144 || t.frame_x == 162 {
                     seen_bloom = true;
                 }
             }

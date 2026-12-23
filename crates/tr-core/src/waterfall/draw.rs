@@ -33,6 +33,8 @@ impl WaterfallManager {
         sparkle_rng: &mut UnifiedRandom,
         screen: ScreenInfo,
         drew_lava: bool,
+        mut pool: Option<&mut crate::particles::DustPool>,
+        spawn_ctx: Option<&crate::particles::SpawnCtx>,
         out: &mut Vec<WaterfallDraw>,
         lights: &mut Vec<DynamicLight>,
     ) -> (AmbientScan, AmbientScan) {
@@ -85,6 +87,9 @@ impl WaterfallManager {
                 }
                 if wf.stop_at_step > num22 {
                     wf.stop_at_step = num22;
+                    // `WaterfallManager.cs:377-380` clamps the array entry
+                    // itself (`waterfalls[i].stopAtStep = num22`), not a copy.
+                    self.waterfalls[index].stop_at_step = num22;
                 }
                 // `WaterfallManager.cs:381`: the view cull reads the raw
                 // `Main.screenPosition`/`screenWidth`, not the scan rectangle.
@@ -320,6 +325,9 @@ impl WaterfallManager {
                         num17,
                         raw,
                         screen,
+                        Some(world),
+                        pool.as_deref_mut(),
+                        spawn_ctx,
                         &mut self.pending_sparkles,
                     );
                 }
@@ -941,11 +949,11 @@ fn add_light(kind: i32, mouse_text: u8, disco: [u8; 3]) -> [f32; 3] {
 /// `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1048-1067`): where the
 /// fall is lit, a 1-in-20000 draw scaled by the brightest channel over 30 spawns
 /// a `Dust` 43 sparkle beside the stream. `Dust.NewDust` re-draws the point
-/// inside its 10x8 request box (`Dust.cs:170-171`), so the sparkle lands at a
+/// inside its 10x8 request box (`Dust.cs:177-178`), so the sparkle lands at a
 /// random offset from the request corner, not on it; the dust's velocity is
 /// zeroed in the original (`Main.dust[num2].velocity *= 0f`), so only the spawn
 /// point matters. It also culls the request box against the view first
-/// (`Dust.cs:97-105`), returning WITHOUT the six spawn draws when the box is
+/// (`Dust.cs:102-108`), returning WITHOUT the six spawn draws when the box is
 /// off-screen; the walk visits cells up to `waterfallDist` past the view, so
 /// that early return is where the substituted stream desyncs from vanilla.
 fn try_sparkling(
@@ -955,6 +963,9 @@ fn try_sparkling(
     direction: i32,
     color: [f32; 4],
     screen: ScreenInfo,
+    world: Option<&World>,
+    mut pool: Option<&mut crate::particles::DustPool>,
+    ctx: Option<&crate::particles::SpawnCtx>,
     out: &mut Vec<SparkleSpawn>,
 ) {
     let (r, g, b) = (
@@ -971,19 +982,41 @@ fn try_sparkling(
             num = b;
         }
         if (rng.next_range(0, 20000) as f32) < num / 30.0 {
-            // `Dust.NewDust`'s off-screen early return (`Dust.cs:97-105`): the
-            // 10x10 request box (`Dust.cs:101`) must intersect the view
-            // expanded by `(int)(400f * (1f - dCount))` (`:102`). `UpdateDust`
-            // ends every pass with `dCount = 0f` (`:434`, `:2475-2498` - `num`
-            // is declared but never incremented, so the recompute falls to its
-            // `else`), so the margin is the full 400 px at draw time.
+            let box_x = x * 16 - direction * 7;
+            let box_y = y * 16 + 6;
+            // Production: `Dust.NewDust(new Vector2(x*16-direction*7, y*16+6),
+            // 10, 8, 43, 0f, 0f, 254, Color.White, 0.5f)` into the shared
+            // `Main.dust` pool (`WaterfallManager.cs:1063`), then
+            // `Main.dust[num2].velocity *= 0f` (`:1064`). `new_dust` performs
+            // the guards, screen cull, occupancy/pressure scan and default
+            // block on the same `Main.rand` stream inline, so the sparkle
+            // competes for the shared 6000 slots and the `maxDustToDraw` draw
+            // cap like vanilla.
+            if let (Some(world), Some(pool), Some(ctx)) = (world, pool.as_deref_mut(), ctx) {
+                let idx = pool.new_dust(
+                    rng,
+                    ctx,
+                    world,
+                    glam::Vec2::new(box_x as f32, box_y as f32),
+                    10,
+                    8,
+                    43,
+                    0.0,
+                    0.0,
+                    254,
+                    crate::particles::Color::WHITE,
+                    0.5,
+                );
+                pool.slot_mut(idx).velocity *= 0.0;
+                return;
+            }
+            // Legacy deterministic `draw` wrapper (no pool): keep the
+            // recorded-spawn lane so the seed-only tests stay unchanged.
             let margin = 400i32;
             let rect_x = (screen.position[0] - margin as f32) as i32;
             let rect_y = (screen.position[1] - margin as f32) as i32;
             let rect_w = screen.width as i32 + margin * 2;
             let rect_h = screen.height as i32 + margin * 2;
-            let box_x = x * 16 - direction * 7;
-            let box_y = y * 16 + 6;
             // XNA `Rectangle.Intersects` is a strict edge test.
             if !(box_x < rect_x + rect_w
                 && rect_x < box_x + 10
@@ -994,16 +1027,16 @@ fn try_sparkling(
             }
             // `Dust.NewDust(Position, 10, 8, ...)` re-draws the point inside the
             // requested box: `position.X = Position.X + Next(10 - 4) + 4` and
-            // `position.Y = Position.Y + Next(8 - 4) + 4` (`Dust.cs:170-171`), so
+            // `position.Y = Position.Y + Next(8 - 4) + 4` (`Dust.cs:177-178`), so
             // the sparkle lands in `[+4,+9] x [+4,+7]` from the request corner,
             // not on it. Those two draws ride the same substituted stream as the
             // 1-in-20000 gate above (the determinism invariant).
             let offset_x = rng.next_range(0, 6) + 4;
             let offset_y = rng.next_range(0, 4) + 4;
             // `Dust.NewDust` keeps drawing after the position: the velocity
-            // pair (`:172-173`, discarded because TrySparkling zeroes it at
-            // `WaterfallManager.cs:1064`), the frame row (`:175`) and the
-            // scale (`:190-191`, `Scale` 0.5). Consuming them keeps the
+            // pair (`:179-180`, discarded because TrySparkling zeroes it at
+            // `WaterfallManager.cs:1064`), the frame row (`:182`) and the
+            // scale (`:197-198`, `Scale` 0.5). Consuming them keeps the
             // substituted stream aligned with the C# draw order.
             let _vel_x = rng.next_range(-20, 21);
             let _vel_y = rng.next_range(-20, 21);
@@ -1019,7 +1052,7 @@ fn try_sparkling(
     }
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:69957-69974`): nactive (active AND not
+/// `WorldGen.SolidTile` (`WorldGen.cs:70717-70734`): nactive (active AND not
 /// actuated-inactive, `Tile.cs:240-247`), solid, not a solid top, not a half
 /// brick or slope.
 pub(super) fn solid_tile(t: &Tile) -> bool {
@@ -1110,7 +1143,7 @@ mod tests {
     use super::*;
     use crate::tile::FLAG_INACTIVE;
 
-    /// `WorldGen.SolidTile` (`WorldGen.cs:69957-69974`) reads `nactive()`
+    /// `WorldGen.SolidTile` (`WorldGen.cs:70717-70734`) reads `nactive()`
     /// (`Tile.cs:240-247`: active AND not actuated-off), so an actuated tile
     /// never stops a fall or a spout. (g73's union witness, kept alongside
     /// the mod.rs spout/column replays.)
@@ -1190,7 +1223,7 @@ mod tests {
             .expect("the 1-in-20000 roll must grant within the sweep")
             .0;
         // A view that contains the `(100, 40)` request box (corner
-        // `(1593, 646)`): `Dust.NewDust`'s off-screen cull (`Dust.cs:97-105`)
+        // `(1593, 646)`): `Dust.NewDust`'s off-screen cull (`Dust.cs:102-108`)
         // must pass.
         let on_screen = ScreenInfo {
             position: [1000.0, 500.0],
@@ -1205,12 +1238,15 @@ mod tests {
             1,
             [1.0, 1.0, 1.0, 1.0],
             on_screen,
+            None,
+            None,
+            None,
             &mut first,
         );
         assert_eq!(first.len(), 1);
         // `Dust.NewDust` re-draws the point inside the 10x8 request box:
         // `position.X += Next(10 - 4) + 4`, `position.Y += Next(8 - 4) + 4`
-        // (`Dust.cs:170-171`), so the corner `(100*16 - 7, 40*16 + 6)` is
+        // (`Dust.cs:177-178`), so the corner `(100*16 - 7, 40*16 + 6)` is
         // offset by [+4,+9] x [+4,+7] on the same stream (c1270 B1).
         let corner_x = (100 * 16 - 7) as f32;
         let corner_y = (40 * 16 + 6) as f32;
@@ -1233,6 +1269,9 @@ mod tests {
             1,
             [1.0, 1.0, 1.0, 1.0],
             on_screen,
+            None,
+            None,
+            None,
             &mut second,
         );
         assert_eq!(first, second);
@@ -1245,10 +1284,13 @@ mod tests {
             1,
             [0.05, 0.05, 0.05, 1.0],
             on_screen,
+            None,
+            None,
+            None,
             &mut dark,
         );
         assert!(dark.is_empty());
-        // The off-screen cull (`Dust.cs:97-105`): a request box outside the
+        // The off-screen cull (`Dust.cs:102-108`): a request box outside the
         // view + 400 px margin draws NOTHING and consumes only the
         // 1-in-20000 gate roll — the six spawn draws (`:177-197`) never run.
         // The view here is `(-400,-400)..(1040,880)`, so `(1593, 646)` misses.
@@ -1265,6 +1307,9 @@ mod tests {
                 width: 640.0,
                 height: 480.0,
             },
+            None,
+            None,
+            None,
             &mut off,
         );
         assert!(off.is_empty(), "an off-screen sparkle box must be culled");

@@ -12,7 +12,7 @@
 //! predate this port and keep their documented ungated shapes — the player
 //! path uses the gated functions below.
 
-use super::{can_kill_tile, is_locked_door, solid_tile, touch};
+use super::{can_kill_tile, is_locked_door, solid_tile, touch, TileKill};
 use crate::tiledata as td;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
@@ -72,16 +72,44 @@ pub fn can_pound_tile(
 /// `WorldGen.SlopeTile(i, j, slope, noEffects: false, quiet: true)`
 /// (`WorldGen.cs:82277-82312`): the `CanPoundTile` gate, then
 /// `halfBrick(false); slope(slope)`. The non-generation effects are the
-/// fail-dust (`KillTile(fail, effectOnly)` — skipped, the port has no
-/// per-tick dust path), the Dig 0 sound (app-side) and `SquareTileFrame`
-/// (`:82292` — the port's `square_tile_frame_default`, whose object drops
-/// are discarded like the wiring callers'). The flatten player-push
+/// fail-dust (`KillTile(fail, effectOnly)` — app-side `fail_tick_dust` before
+/// the Dig 0 cue), the Dig 0 sound (app-side) and `SquareTileFrame`
+/// (`:82292` — the port's `square_tile_frame_record`; [`slope_tile_record`]
+/// returns its full `TileKill` record so the app's drop pipeline resolves the
+/// cascade, [`slope_tile`] keeps the bool shape). The flatten player-push
 /// (`:82294-82305`) is app-side: the caller reads `slope() == 0` after a
 /// `true` return. `noEffects`/`quiet` never vary at the ported call sites.
 ///
 /// `rng` is the ACTIVE `genRand` stream of the caller's context (W4-g83
 /// contract §2 — the player pound runs under the `UpdatePlayers` swap); the
 /// reframe's framing dispatch draws its seaweed tip re-rolls on it.
+pub fn slope_tile_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    slope: u8,
+    generating: bool,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
+) -> Option<TileKill> {
+    if !can_pound_tile(world, x, y, generating, chest_holds_items) {
+        return None;
+    }
+    let i = world.index(x, y);
+    world.tiles[i].flags &= !crate::tile::FLAG_HALF_BRICK;
+    world.tiles[i].set_slope(slope);
+    if !generating {
+        // `:82292` — the 3×3 reframe; its full kill record (object drops and
+        // the `CheckTorch` cell kills) rides back to the app (c27529).
+        Some(super::square_tile_frame_record(world, x, y, rng))
+    } else {
+        touch(world, x, y);
+        Some(TileKill::default())
+    }
+}
+
+/// [`slope_tile_record`]'s bool shape (the generation and legacy probes that
+/// take no drop sink).
 pub fn slope_tile(
     world: &mut World,
     x: i32,
@@ -91,20 +119,7 @@ pub fn slope_tile(
     chest_holds_items: impl Fn(i32, i32) -> bool,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    if !can_pound_tile(world, x, y, generating, chest_holds_items) {
-        return false;
-    }
-    let i = world.index(x, y);
-    world.tiles[i].flags &= !crate::tile::FLAG_HALF_BRICK;
-    world.tiles[i].set_slope(slope);
-    if !generating {
-        // `:82292` — the 3×3 reframe (the cascade's drops ride the wiring
-        // precedent: `let _ = square_tile_frame_default`, ANALYSIS).
-        let _ = super::square_tile_frame_default(world, x, y, rng);
-    } else {
-        touch(world, x, y);
-    }
-    true
+    slope_tile_record(world, x, y, slope, generating, chest_holds_items, rng).is_some()
 }
 
 /// `WorldGen.PoundTile(i, j)` (`WorldGen.cs:82314-82347`): the `CanPoundTile`
@@ -112,6 +127,30 @@ pub fn slope_tile(
 /// un-half player-push (`:82333-82344`) is app-side (the caller reads
 /// `!half_brick()` after a `true` return). `rng` threads the caller's ACTIVE
 /// `genRand` stream (W4-g83 contract §2, the [`slope_tile`] note).
+pub fn pound_tile_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    generating: bool,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
+) -> Option<TileKill> {
+    if !can_pound_tile(world, x, y, generating, chest_holds_items) {
+        return None;
+    }
+    let i = world.index(x, y);
+    // `:82320-82327` — the toggle.
+    world.tiles[i].flags ^= crate::tile::FLAG_HALF_BRICK;
+    if !generating {
+        // `:82332` — the 3×3 reframe's full kill record (c27529).
+        Some(super::square_tile_frame_record(world, x, y, rng))
+    } else {
+        touch(world, x, y);
+        Some(TileKill::default())
+    }
+}
+
+/// [`pound_tile_record`]'s bool shape.
 pub fn pound_tile(
     world: &mut World,
     x: i32,
@@ -120,19 +159,7 @@ pub fn pound_tile(
     chest_holds_items: impl Fn(i32, i32) -> bool,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    if !can_pound_tile(world, x, y, generating, chest_holds_items) {
-        return false;
-    }
-    let i = world.index(x, y);
-    // `:82320-82327` — the toggle.
-    world.tiles[i].flags ^= crate::tile::FLAG_HALF_BRICK;
-    if !generating {
-        // `:82332`.
-        let _ = super::square_tile_frame_default(world, x, y, rng);
-    } else {
-        touch(world, x, y);
-    }
-    true
+    pound_tile_record(world, x, y, generating, chest_holds_items, rng).is_some()
 }
 
 /// `Tile.SmoothSlope` (`Tile.cs:792-865`, W4-d8 retire (1)): the
@@ -391,8 +418,9 @@ pub enum PoundOutcome {
     /// C# returns before the `:46787` clear).
     LockedDoor,
     /// `:46481-46484` (470 DisplayDoll `TEDisplayDoll.TryChangePose`): the
-    /// latch is consumed; the port has no behaviour half (the doll's TE
-    /// payload is discarded, `tile_entities.rs`) — recorded seam, ANALYSIS.
+    /// latch is consumed; the tile cell is untouched. The pose cycle itself
+    /// (TE anchor resolve + `ChangePose`, `TEDisplayDoll.cs:907-935`) is the
+    /// app's `world_sim/editing.rs::display_doll_try_change_pose` (c23954).
     Consumed,
     /// `:46533-46539` (314 `Minecart.FrameTrack(x, y, pound: true)` — mute
     /// FALSE): the track hammer cycle. The tables live app-side
@@ -445,13 +473,36 @@ pub fn try_pound_tile(
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rng: &mut UnifiedRandom,
 ) -> PoundOutcome {
+    try_pound_tile_inner(world, x, y, chest_holds_items, rng).0
+}
+
+/// [`try_pound_tile`] WITH the reframe's full kill records (`WorldGen.SquareTileFrame`
+/// `:82292`/`:82332`: the `Check*` cascade's object drops and `CheckTorch` cell
+/// kills) so the app's edit-kill drop pipeline spawns them (c27529).
+pub fn try_pound_tile_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
+    rng: &mut UnifiedRandom,
+) -> (PoundOutcome, Vec<TileKill>) {
+    try_pound_tile_inner(world, x, y, chest_holds_items, rng)
+}
+
+fn try_pound_tile_inner(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
+    rng: &mut UnifiedRandom,
+) -> (PoundOutcome, Vec<TileKill>) {
     // `:46452-46462` — the active + poundable gates (the hammer gate is the
     // caller's, `:46453`).
     let Some(tile) = world.tile(x, y).copied() else {
-        return PoundOutcome::Refused;
+        return (PoundOutcome::Refused, Vec::new());
     };
     if !tile.active() || !is_tile_poundable(tile.kind) {
-        return PoundOutcome::Refused;
+        return (PoundOutcome::Refused, Vec::new());
     }
     // `:46465-46475` — the locked-door zero damage.
     let locked = |wx: i32, wy: i32| {
@@ -460,7 +511,7 @@ pub fn try_pound_tile(
             .is_some_and(|t| is_locked_door(t))
     };
     if locked(x, y - 1) || locked(x, y + 1) {
-        return PoundOutcome::LockedDoor;
+        return (PoundOutcome::LockedDoor, Vec::new());
     }
     // The write census: `wrote` marks a LANDED `SlopeTile`/`PoundTile` (the
     // C# Dig-0 cue sits inside them AFTER the `CanPoundTile` gate,
@@ -468,24 +519,28 @@ pub fn try_pound_tile(
     // nothing and draws no sound RNG). `lift` marks the flatten player-push:
     // a successful `SlopeTile` that leaves slope 0 or a `PoundTile` that
     // clears the half brick lifts the players (`WorldGen.cs:82294-82305` /
-    // `:82333-82344`).
+    // `:82333-82344`). `kills` collects the reframe records for the app's
+    // drop pipeline.
     #[derive(Default)]
     struct Writes {
         wrote: bool,
         lift: bool,
+        kills: Vec<TileKill>,
     }
     let mut st = Writes::default();
     let slope = |world: &mut World, s: u8, st: &mut Writes, rng: &mut UnifiedRandom| {
-        if slope_tile(world, x, y, s, false, chest_holds_items, rng) {
+        if let Some(rec) = slope_tile_record(world, x, y, s, false, chest_holds_items, rng) {
             st.wrote = true;
+            st.kills.push(rec);
             if world.tile(x, y).is_some_and(|t| t.slope() == 0) {
                 st.lift = true;
             }
         }
     };
     let pound = |world: &mut World, st: &mut Writes, rng: &mut UnifiedRandom| {
-        if pound_tile(world, x, y, false, chest_holds_items, rng) {
+        if let Some(rec) = pound_tile_record(world, x, y, false, chest_holds_items, rng) {
             st.wrote = true;
+            st.kills.push(rec);
             if world.tile(x, y).is_some_and(|t| !t.half_brick()) {
                 st.lift = true;
             }
@@ -500,8 +555,10 @@ pub fn try_pound_tile(
     };
     if tile.kind == 470 {
         // `:46481-46484` — `TEDisplayDoll.TryChangePose` (the pose cycle,
-        // `TEDisplayDoll.cs:894-921`): no ported doll entity — seam.
-        return PoundOutcome::Consumed;
+        // `TEDisplayDoll.cs:907-935`): the TE pose write is the app's
+        // `display_doll_try_change_pose` on the Consumed arm (c23954); the
+        // core leaves the cell untouched.
+        return (PoundOutcome::Consumed, Vec::new());
     }
     if td::SET_PLATFORMS.has(tile.kind) {
         // `:46485-46531` — the platform arm (the PLAYER's inline copy, not
@@ -543,13 +600,14 @@ pub fn try_pound_tile(
                 pound(world, &mut st, rng);
             }
         }
-        return outcome(&st);
+        let out = outcome(&st);
+        return (out, st.kills);
     }
     if tile.kind == 314 {
         // `:46533-46539` — `Minecart.FrameTrack(x, y, pound: true)` (mute
         // false): the app seam owns the tables (`frame_track_hammer`) and the
         // fail-kill slice; research-71 §3b.4.
-        return PoundOutcome::TrackHammer;
+        return (PoundOutcome::TrackHammer, Vec::new());
     }
     if tile.kind == 137 {
         // `:46540-46596` — the trap/dart orientation cycle.
@@ -576,7 +634,7 @@ pub fn try_pound_tile(
         let i = world.index(x, y);
         world.tiles[i].frame_x = (num4 * 18) as i16;
         touch(world, x, y);
-        return PoundOutcome::Framed;
+        return (PoundOutcome::Framed, Vec::new());
     }
     if tile.kind == 424 {
         // `:46597-46615` — the wire pipe's 0 → 18 → 36 → 0 cycle.
@@ -588,12 +646,12 @@ pub fn try_pound_tile(
         let i = world.index(x, y);
         world.tiles[i].frame_x = next;
         touch(world, x, y);
-        return PoundOutcome::Framed;
+        return (PoundOutcome::Framed, Vec::new());
     }
     if tile.kind == 442 {
         // `:46616-46715` — the projectile pressure pad's orientation census.
         framed_pressure_pad(world, x, y);
-        return PoundOutcome::Framed;
+        return (PoundOutcome::Framed, Vec::new());
     }
     if (tile.half_brick() || tile.slope() != 0) && !td::TILE_SOLID_TOP.has(tile.kind) {
         // `:46716-46778` — the four-slope cycle. `num12`/`num13` are the
@@ -644,11 +702,13 @@ pub fn try_pound_tile(
                 slope(world, 0, &mut st, rng);
             }
         }
-        return outcome(&st);
+        let out = outcome(&st);
+        return (out, st.kills);
     }
     // `:46779-46786` — the flat solid: the half-brick toggle.
     pound(world, &mut st, rng);
-    outcome(&st)
+    let out = outcome(&st);
+    (out, st.kills)
 }
 
 /// The 442 pressure-pad arm of `TryPoundingTile` (`Player.cs:46616-46715`):
@@ -1183,8 +1243,10 @@ mod tests {
 
     #[test]
     fn s1_p_i31_the_special_seams_consume_without_change() {
-        // 470 — the Consumed seam (`:46481-46484`, the doll's TE payload is
-        // unported). 314 rides its own TrackHammer seam now (research-71
+        // 470 — the Consumed seam (`:46481-46484`): the tile cell is
+        // untouched; the doll's TE pose cycle (`TEDisplayDoll.TryChangePose`)
+        // runs app-side (`editing.rs::display_doll_try_change_pose`). 314
+        // rides its own TrackHammer seam now (research-71
         // §3b.4 — the app owns `frame_track_hammer`); the core hands it off
         // WITHOUT touching the frames. The cell starts in a NON-default
         // state so a regression that writes frames/slope/half to the
@@ -1351,7 +1413,7 @@ mod tests {
         w.tiles[i].set_slope(2);
         smooth_slope_one(&mut w, 10, 15, false, no_chest);
         assert_eq!(w.tile(10, 15).unwrap().slope(), 0, "mask 8 → default");
-        // An ACTUATED-OFF solid above reads TileEmpty (`:69976-69983`):
+        // An ACTUATED-OFF solid above reads TileEmpty (`:70736-70743`):
         // flag false → bit 3 clear → mask 2 (left only) → default flatten.
         let mut w = lone(1);
         set_active(&mut w, 10, 14, 1);

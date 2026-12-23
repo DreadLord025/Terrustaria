@@ -1956,7 +1956,7 @@ mod tests {
 
     /// W4-g42 D1: the 226 density veto — the `Next(10)` plant roll draws
     /// FIRST, then `TooManyJunglePlantsNearby` refuses the placement when
-    /// more than two 61/74 plants sit in the ±9×±5 box (`:74359`). The
+    /// more than two 61/74 plants sit in the ±9×±5 box (`:73984-74007`, call `:75191`). The
     /// draw is spent even on the veto; the tail switch draws nothing for
     /// 226.
     #[test]
@@ -1991,7 +1991,8 @@ mod tests {
     }
 
     /// W4-g42 D4: the underground 71 plant placement below the world
-    /// surface tries the cattail climb first (`:59656-59658`) — a placed
+    /// surface tries the cattail climb first (`:60248-60275`; `PlaceCatTail`
+    /// `:60255`, `frameX = genRand.Next(5) * 18` at `:60273`) - a placed
     /// 519 skips the mushroom write AND its `Next(5)` frame draw; a refused
     /// climb falls back to the write. Stream-pinned both ways (the tail
     /// switch's `Next(250)` tree roll follows every walk — pinned on the
@@ -2068,7 +2069,7 @@ mod tests {
         assert!(pinned_dry, "some stream hits the dry plant roll and misses the tree");
     }
 
-    /// W4-d103 tail (P9): the underground moss arm (`WorldGen.cs:73699-73755`)
+    /// W4-d103 tail (P9): the underground moss arm (`WorldGen.cs:74519-74575`)
     /// has NO `NextDouble` gate — every active moss pick converts its box.
     /// The overground twin draws the gate first; the underground draws the
     /// `Next(6)` spray roll as its FIRST word.
@@ -2113,7 +2114,7 @@ mod tests {
     }
 
     /// W4-d103 tail (P9): the underground dispatcher routes a moss pick into
-    /// the ungated arm (`:73699`) — a moss 179 with dirt neighbours converts
+    /// the ungated arm (`:74519`) — a moss 179 with dirt neighbours converts
     /// through `update_world_underground_tile` (the classic pre-hardmode
     /// world draws nothing from the infection gate ahead of it). The moss
     /// kinds never join the grass/lily/vine arms, so the dispatcher's draw
@@ -2153,7 +2154,7 @@ mod tests {
         assert_ne!(rng, mirror, "the conversion frames draw from the caller rng");
     }
 
-    /// C2-14 (`WorldGen.cs:75223-75228`): the plain `type = grass` write is
+    /// C2-14 (`WorldGen.cs:76055-76060`): the plain `type = grass` write is
     /// followed by `SquareTileFrame(i, j)` and `UseBlockColors(color)` — the
     /// converted cell inherits the spread source's paint + Glow/Echo coatings
     /// and re-derives its frames.
@@ -2263,7 +2264,7 @@ mod tests {
         );
     }
 
-    /// C2-13 (`WorldGen.cs:59703-59720`): `PlaceTile(184)` gates on a solid
+    /// C2-13 (`WorldGen.cs:60300-60318`): `PlaceTile(184)` gates on a solid
     /// moss/moss-brick neighbour and rolls `frameY = Next(3)*18`.
     #[test]
     fn c2_13_place_moss_184_needs_support_and_rolls_the_row() {
@@ -2281,7 +2282,7 @@ mod tests {
             })
             .expect("a solid moss kind exists");
         // Support BELOW the moss cell: TileFrame case 184 maps a below-support
-        // to the `frameY = Next(3)*18` row (0/18/36, `WorldGen.cs:85176-85182`);
+        // to the `frameY = Next(3)*18` row (0/18/36, `WorldGen.cs:86660-86724`);
         // a right-support would take the 162/180/198 row instead.
         let ni = w.index(20, 21);
         w.tiles[ni] = Tile {
@@ -2301,7 +2302,7 @@ mod tests {
         );
     }
 
-    /// C2-16 (`WorldGen.cs:75162`): `SpreadGrass`'s surface rule is closed by
+    /// C2-16 (`WorldGen.cs:75994`): `SpreadGrass`'s surface rule is closed by
     /// `&& !WorldGen.growGrassUnderground`, so the not-the-bees/remix loops can
     /// convert dirt below `worldSurface`.
     #[test]
@@ -2327,7 +2328,7 @@ mod tests {
         assert_eq!(w.tile(20, 40).unwrap().kind, 2, "the raised flag opens the rule");
     }
 
-    /// c3050 (`WorldGen.cs:75223-75238`): the 3×3 soil scan runs its OWN
+    /// c3050 (`WorldGen.cs:75213-75240`): the 3×3 soil scan runs its OWN
     /// `SquareTileFrame(k, l)` after the nested `SpreadGrass` when the cell
     /// took the target grass — on top of the `:76056` frame inside
     /// `SpreadGrass`. Both are the full caller-`genRand` `SquareTileFrame`
@@ -2416,7 +2417,7 @@ mod tests {
     fn c3052_moss_arm_reframe_is_tiles_only_and_keeps_the_wall_coatings() {
         let mut w = World::new("c3052".into(), 64, 64);
         w.world_surface = 30.0;
-        // `SpreadGrass`'s `!InWorld(i, j, 10)` border margin (`:75150`): keep
+        // `SpreadGrass`'s `!InWorld(i, j, 10)` border margin (`:75982`): keep
         // the whole 3x3 box at x >= 10 so the left neighbour is in-world.
         let midx = w.index(11, 20);
         w.tiles[midx] = Tile { kind: 179, flags: FLAG_ACTIVE, ..Default::default() };
@@ -2447,8 +2448,8 @@ mod tests {
     /// c3053 (`WorldGen.cs:56883-56896`, `:56894`): `SpreadGrassWalls`'s
     /// `Convert(..., tiles: false)` reaches `Convert_ActuallyConvertWall`'s
     /// `SquareWallFrame(x, y)` — `resetFrame` defaults true (`:81707-81718`,
-    /// `Framing.cs:388-395`), so the centre wall variant re-rolls from
-    /// `world.frame_rng`, while the tiles are never framed.
+    /// `Framing.cs:388-395`), so the centre wall variant re-rolls from the
+    /// caller's `genRand` stream (`rng`, c28234), while the tiles are never framed.
     #[test]
     fn c3053_grass_wall_arm_reframes_with_square_wall_frame_reset() {
         let mut w = world();
@@ -2467,16 +2468,24 @@ mod tests {
         let mut converted: Option<(i32, i32)> = None;
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
+            let mut mirror = rng.clone();
             let before = w.frame_rng.clone();
             spread_grass_walls(&mut w, 3, 102, 203, &mut rng);
+            // The C# `SpreadGrassWalls` neighbour roll (`Next(-2, 3)` twice) then
+            // the `SquareWallFrame` centre reset, all on `WorldGen.genRand`.
+            let _ = mirror.next_range(-2, 3);
+            let _ = mirror.next_range(-2, 3);
+            let variant = mirror.next_range(0, 3) as u8;
             for x in 100..105 {
                 for y in 201..205 {
                     if (x, y) != (102, 203) && w.tile(x, y).is_some_and(|t| t.wall == 69) {
-                        let mut mirror = before.clone();
-                        let variant = mirror.next_range(0, 3) as u8;
                         assert_eq!(
-                            w.frame_rng, mirror,
-                            "SquareWallFrame(resetFrame: true) rolls once at the centre"
+                            rng, mirror,
+                            "SquareWallFrame(resetFrame: true) rolls once at the centre on the caller's genRand"
+                        );
+                        assert_eq!(
+                            w.frame_rng, before,
+                            "the growth wall frames stay off world.frame_rng"
                         );
                         let idx = w.index(x, y);
                         assert_eq!(
@@ -2503,8 +2512,8 @@ mod tests {
 
     /// c3053 (`WorldGen.cs:56894`): the desert twin `SpreadDesertWalls` also
     /// reaches `SquareWallFrame(x, y)` with the default `resetFrame: true`
-    /// through `Convert(..., tiles: false)` — one wall-variant roll, no tile
-    /// frame.
+    /// through `Convert(..., tiles: false)` — one wall-variant roll on the
+    /// caller's `rng` (`WorldGen.genRand`, c28234), no tile frame.
     #[test]
     fn c3053_desert_wall_arm_reframes_with_square_wall_frame_reset() {
         let mut w = world();
@@ -2526,16 +2535,24 @@ mod tests {
         let mut converted: Option<(i32, i32)> = None;
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
+            let mut mirror = rng.clone();
             let before = w.frame_rng.clone();
             spread_desert_walls(&mut w, 3, 102, 203, &mut rng);
+            // The C# `SpreadDesertWalls` neighbour roll (`Next(-2, 3)` twice)
+            // then the `SquareWallFrame` centre reset, all on `WorldGen.genRand`.
+            let _ = mirror.next_range(-2, 3);
+            let _ = mirror.next_range(-2, 3);
+            let variant = mirror.next_range(0, 3) as u8;
             for x in 100..106 {
                 for y in 201..=205 {
                     if w.tile(x, y).is_some_and(|t| t.wall == 220) {
-                        let mut mirror = before.clone();
-                        let variant = mirror.next_range(0, 3) as u8;
                         assert_eq!(
-                            w.frame_rng, mirror,
-                            "SquareWallFrame(resetFrame: true) rolls once at the centre"
+                            rng, mirror,
+                            "SquareWallFrame(resetFrame: true) rolls once at the centre on the caller's genRand"
+                        );
+                        assert_eq!(
+                            w.frame_rng, before,
+                            "the growth wall frames stay off world.frame_rng"
                         );
                         let idx = w.index(x, y);
                         assert_eq!(

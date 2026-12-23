@@ -128,64 +128,64 @@ impl CritterCageAnimator {
         *self = Self::new();
     }
 
-    /// `Main.AnimateTiles_CritterCages` (`Main.cs:13511-16596`): the whole
-    /// ordered sequence, gated on `Main.critterCage` (`:13513-13516`).
+    /// `Main.AnimateTiles_CritterCages` (`Main.cs:13784-16869`): the whole
+    /// ordered sequence, gated on `Main.critterCage` (`:13786-13789`).
     /// `critter_cage` is the proximity flag the tile draw sets; `rand` is
     /// `Main.rand`. The machines run in C# source order so the shared RNG
     /// stream stays aligned.
     pub fn animate(&mut self, critter_cage: bool, rand: &mut UnifiedRandom) {
         if !critter_cage {
-            return; // :13513-13516
+            return; // :13786-13789
         }
-        // :13517-13617 — bunny.
+        // :13790-13890 — bunny.
         step_bunny(&mut self.bunny, rand);
-        // :13618-13751 — squirrel.
+        // :13891-14024 — squirrel.
         step_squirrel(&mut self.squirrel, rand);
-        // :13752-13885 — squirrelOrange (the same machine, orange variant).
+        // :14025-14158 — squirrelOrange (the same machine, orange variant).
         step_squirrel(&mut self.squirrel_orange, rand);
-        // :13886-14013 — mallard.
+        // :14159-14286 — mallard.
         step_mallard_duck(&mut self.mallard, rand);
-        // :14014-14141 — duck (byte-identical to mallard).
+        // :14287-14414 — duck (byte-identical to mallard).
         step_mallard_duck(&mut self.duck, rand);
-        // :14142-14211 — grebe.
+        // :14415-14484 — grebe.
         step_grebe(&mut self.grebe, rand);
-        // :14212-14371 — seagull.
+        // :14485-14644 — seagull.
         step_seagull(&mut self.seagull, rand);
-        // :14372-14507 — bird.
+        // :14645-14780 — bird.
         step_bird(&mut self.bird, rand);
-        // :14508-14643 — blueBird (byte-identical to bird).
+        // :14781-14916 — blueBird (byte-identical to bird).
         step_bird(&mut self.blue_bird, rand);
-        // :14644-14779 — redBird (byte-identical to bird).
+        // :14917-15052 — redBird (byte-identical to bird).
         step_bird(&mut self.red_bird, rand);
-        // :14780-14878 — macaw.
+        // :15053-15151 — macaw.
         step_macaw(&mut self.macaw, rand);
-        // :14879-15038 — scorpion (2 rows).
+        // :15152-15311 — scorpion (2 rows).
         for row in 0..2 {
             step_scorpion(&mut self.scorpion[row], &mut self.scorpion_counter[row], rand);
         }
-        // :15039-15203 — penguin.
+        // :15312-15476 — penguin.
         step_penguin(&mut self.penguin, rand);
-        // :15204-15233 — turtle.
+        // :15477-15506 — turtle.
         step_turtle(&mut self.turtle, rand);
-        // :15234-15273 — seahorse.
+        // :15507-15546 — seahorse.
         step_seahorse(&mut self.seahorse, rand);
-        // :15274-15475 — pufferfish (num22 = 40).
+        // :15547-15748 — pufferfish (num22 = 40).
         step_pufferfish(&mut self.pufferfish, rand);
-        // :15476 — UpdateOwlCageFrames.
+        // :15749 — UpdateOwlCageFrames.
         for i in 0..N {
             step_owl(&mut self.owl.frame, &mut self.owl.counter, i, rand);
         }
-        // :15477-15549 — snail.
+        // :15750-15822 — snail.
         step_snail(&mut self.snail, rand);
-        // :15550-15622 — snail2.
+        // :15823-15895 — snail2.
         step_snail2(&mut self.snail2, rand);
-        // :15623-15723 — frog.
+        // :15896-15996 — frog.
         step_frog(&mut self.frog, rand);
-        // :15724-15829 — mouse.
+        // :15997-16102 — mouse.
         step_mouse(&mut self.mouse, rand);
-        // :15830-15858 — worm.
+        // :16103-16131 — worm.
         step_worm(&mut self.worm, rand);
-        // :15859-15885 — slug (3 rows, per-row wrap 24/31/34).
+        // :16132-16158 — slug (3 rows, per-row wrap 24/31/34).
         for row in 0..3 {
             let wrap = match row {
                 0 => 24,
@@ -194,23 +194,23 @@ impl CritterCageAnimator {
             };
             step_slug(&mut self.slug[row], &mut self.slug_counter[row], wrap, rand);
         }
-        // :15886-15948 — grasshopper.
+        // :16159-16221 — grasshopper.
         step_grasshopper(&mut self.grasshopper, rand);
-        // :15949-15985 — maggot.
+        // :16222-16258 — maggot.
         step_maggot(&mut self.maggot, rand);
-        // :15986-16049 — ladybug.
+        // :16259-16322 — ladybug.
         step_ladybug(&mut self.ladybug, rand);
-        // :16050-16156 — rat.
+        // :16323-16429 — rat.
         step_rat(&mut self.rat, rand);
-        // :16157-16196 — waterStrider.
+        // :16430-16469 — waterStrider.
         step_water_strider(&mut self.water_strider, rand);
-        // :16197-16227 — fairyJar (slot 0 ticks, slots 1.. derive; no RNG).
+        // :16470-16500 — fairyJar (slot 0 ticks, slots 1.. derive; no RNG).
         step_fairy_jar(&mut self.fairy_jar);
-        // :16228-16384 — fishBowl (mode byte).
+        // :16501-16657 — fishBowl (mode byte).
         step_fish_bowl(&mut self.fish_bowl, &mut self.fish_bowl_mode, rand);
-        // :16385-16397 — lavaFishBowl.
+        // :16658-16670 — lavaFishBowl.
         step_lava_fish_bowl(&mut self.lava_fish_bowl, rand);
-        // :16398-16525 — butterfly (9 rows, mode byte).
+        // :16671-16798 — butterfly (9 rows, mode byte).
         for row in 0..9 {
             step_butterfly(
                 &mut self.butterfly[row],
@@ -219,11 +219,11 @@ impl CritterCageAnimator {
                 rand,
             );
         }
-        // :16526 — UpdateDragonflyJarFrames (7 rows).
+        // :16799 — UpdateDragonflyJarFrames (7 rows).
         for row in 0..7 {
             step_dragonfly(&mut self.dragonfly[row], &mut self.dragonfly_counter[row], rand);
         }
-        // :16527-16595 — jellyfish (3 rows, mode byte).
+        // :16800-16868 — jellyfish (3 rows, mode byte).
         for row in 0..3 {
             step_jellyfish(
                 &mut self.jellyfish[row],
@@ -234,9 +234,9 @@ impl CritterCageAnimator {
         }
     }
 
-    /// `Initialize_TileAndNPCData2`'s warm-up (`Main.cs:6802-6807`): force
+    /// `Initialize_TileAndNPCData2`'s warm-up (`Main.cs:7086-7093`): force
     /// `critterCage = true` and tick 3600 times so the cages start mid-cycle
-    /// rather than all-zero. WIRED at App construction on a fresh
+    /// rather than all-zero. Kept for tests on a fresh
     /// world-seeded clone (research/197 §2.6/§4 — see module docs).
     pub fn warm_up(&mut self, rand: &mut UnifiedRandom) {
         for _ in 0..3600 {
@@ -403,7 +403,7 @@ impl CritterCageAnimator {
 
 // ---- first-half machines (g33 draw lane) ----
 
-/// `Main.bunnyCageFrame` loop (`Main.cs:13517-13617`).
+/// `Main.bunnyCageFrame` loop (`Main.cs:13790-13890`).
 fn step_bunny(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -475,8 +475,8 @@ fn step_bunny(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.squirrelCageFrame` loop (`Main.cs:13618-13751`); the orange variant
-/// (`:13752-13885`) is byte-identical and reuses this machine.
+/// `Main.squirrelCageFrame` loop (`Main.cs:13891-14024`); the orange variant
+/// (`:14025-14158`) is byte-identical and reuses this machine.
 fn step_squirrel(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -569,8 +569,8 @@ fn step_squirrel(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.mallardCageFrame` loop (`Main.cs:13886-14013`); duck
-/// (`:14014-14141`) is byte-identical and reuses this machine.
+/// `Main.mallardCageFrame` loop (`Main.cs:14159-14286`); duck
+/// (`:14287-14414`) is byte-identical and reuses this machine.
 fn step_mallard_duck(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 || t.frame[i] == 4 {
@@ -661,7 +661,7 @@ fn step_mallard_duck(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.grebeCageFrame` loop (`Main.cs:14142-14211`).
+/// `Main.grebeCageFrame` loop (`Main.cs:14415-14484`).
 fn step_grebe(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -710,7 +710,7 @@ fn step_grebe(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.seagullCageFrame` loop (`Main.cs:14212-14371`).
+/// `Main.seagullCageFrame` loop (`Main.cs:14485-14644`).
 fn step_seagull(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -811,8 +811,8 @@ fn step_seagull(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.birdCageFrame` loop (`Main.cs:14372-14507`); blueBird
-/// (`:14508-14643`) and redBird (`:14644-14779`) are byte-identical.
+/// `Main.birdCageFrame` loop (`Main.cs:14645-14780`); blueBird
+/// (`:14781-14916`) and redBird (`:14917-15052`) are byte-identical.
 fn step_bird(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -906,7 +906,7 @@ fn step_bird(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.macawCageFrame` loop (`Main.cs:14780-14878`).
+/// `Main.macawCageFrame` loop (`Main.cs:15053-15151`).
 fn step_macaw(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -978,7 +978,7 @@ fn step_macaw(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.scorpionCageFrame[row, ..]` inner loop (`Main.cs:14881-15037`).
+/// `Main.scorpionCageFrame[row, ..]` inner loop (`Main.cs:15152-15311`).
 fn step_scorpion(frame: &mut [i32; N], counter: &mut [i32; N], rand: &mut UnifiedRandom) {
     for i in 0..N {
         if frame[i] == 0 || frame[i] == 7 {
@@ -1086,7 +1086,7 @@ fn step_scorpion(frame: &mut [i32; N], counter: &mut [i32; N], rand: &mut Unifie
     }
 }
 
-/// `Main.penguinCageFrame` loop (`Main.cs:15039-15203`).
+/// `Main.penguinCageFrame` loop (`Main.cs:15312-15476`).
 fn step_penguin(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -1170,7 +1170,7 @@ fn step_penguin(t: &mut CageTable, rand: &mut UnifiedRandom) {
             }
             t.counter[i] = 0;
             t.frame[i] += 1;
-            // :15166 — the C# compares `> 3` here (not `> 11`); faithful.
+            // :15439 — the C# compares `> 3` here (not `> 11`); faithful.
             if t.frame[i] > 3 {
                 if rand.next_max(3) == 0 {
                     t.frame[i] = 8;
@@ -1199,7 +1199,7 @@ fn step_penguin(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.turtleCageFrame` loop (`Main.cs:15204-15233`).
+/// `Main.turtleCageFrame` loop (`Main.cs:15477-15506`).
 fn step_turtle(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1227,7 +1227,7 @@ fn step_turtle(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.seahorseCageFrame` loop (`Main.cs:15234-15273`).
+/// `Main.seahorseCageFrame` loop (`Main.cs:15507-15546`).
 fn step_seahorse(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1263,7 +1263,7 @@ fn step_seahorse(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.pufferfishCageFrame` loop (`Main.cs:15274-15475`), `num22 = 40`.
+/// `Main.pufferfishCageFrame` loop (`Main.cs:15547-15748`), `num22 = 40`.
 fn step_pufferfish(t: &mut CageTable, rand: &mut UnifiedRandom) {
     let num22 = 40;
     for i in 0..N {
@@ -1332,8 +1332,8 @@ fn step_pufferfish(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.UpdateOwlCageFrame` (`Main.cs:16617-16666`), called per slot by
-/// `UpdateOwlCageFrames` (`:16598-16604`, invoked at `:15476`).
+/// `Main.UpdateOwlCageFrame` (`Main.cs:16890-16939`), called per slot by
+/// `UpdateOwlCageFrames` (`:16871-16877`, invoked at `:15749`).
 fn step_owl(frames: &mut [i32; N], counters: &mut [i32; N], style: usize, rand: &mut UnifiedRandom) {
     if counters[style] % 40 != 0 || rand.next_max(80) == 0 {
         counters[style] += 1;
@@ -1377,7 +1377,7 @@ fn step_owl(frames: &mut [i32; N], counters: &mut [i32; N], style: usize, rand: 
     frames[style] = num3;
 }
 
-/// `Main.snailCageFrame` loop (`Main.cs:15477-15549`).
+/// `Main.snailCageFrame` loop (`Main.cs:15750-15822`).
 fn step_snail(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if (0..=13).contains(&t.frame[i]) {
@@ -1431,7 +1431,7 @@ fn step_snail(t: &mut CageTable, rand: &mut UnifiedRandom) {
 
 // ---- second-half machines (g34 draw lane) ----
 
-/// `Main.snail2CageFrame` loop (`Main.cs:15550-15622`) — the snail machine
+/// `Main.snail2CageFrame` loop (`Main.cs:15823-15895`) — the snail machine
 /// with the 30/2700 + 45/5400 cadences (snail uses 45/3600 + 60/7200).
 fn step_snail2(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
@@ -1484,7 +1484,7 @@ fn step_snail2(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.frogCageFrame` loop (`Main.cs:15623-15723`).
+/// `Main.frogCageFrame` loop (`Main.cs:15896-15996`).
 fn step_frog(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if t.frame[i] == 0 {
@@ -1544,7 +1544,7 @@ fn step_frog(t: &mut CageTable, rand: &mut UnifiedRandom) {
                 t.counter[i] = 0;
                 t.frame[i] += 1;
             }
-            // :15711 — the C# compares `> 17` here (not `> 23`); faithful.
+            // :15984 — the C# compares `> 17` here (not `> 23`); faithful.
             if t.frame[i] > 17 {
                 if rand.next_max(3) == 0 {
                     t.frame[i] = 6;
@@ -1556,7 +1556,7 @@ fn step_frog(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.mouseCageFrame` loop (`Main.cs:15724-15829`).
+/// `Main.mouseCageFrame` loop (`Main.cs:15997-16102`).
 fn step_mouse(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if (0..=1).contains(&t.frame[i]) {
@@ -1634,7 +1634,7 @@ fn step_mouse(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.wormCageFrame` loop (`Main.cs:15830-15858`).
+/// `Main.wormCageFrame` loop (`Main.cs:16103-16131`).
 fn step_worm(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1659,8 +1659,8 @@ fn step_worm(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.slugCageFrame[row, ..]` inner loop (`Main.cs:15874-15884`); the
-/// outer per-row wrap pick is 24/31/34 (`:15859-15873`).
+/// `Main.slugCageFrame[row, ..]` inner loop (`Main.cs:16147-16157`); the
+/// outer per-row wrap pick is 24/31/34 (`:16132-16146`).
 fn step_slug(frame: &mut [i32; N], counter: &mut [i32; N], wrap: i32, rand: &mut UnifiedRandom) {
     for i in 0..N {
         counter[i] += 1;
@@ -1674,7 +1674,7 @@ fn step_slug(frame: &mut [i32; N], counter: &mut [i32; N], wrap: i32, rand: &mut
     }
 }
 
-/// `Main.grasshopperCageFrame` loop (`Main.cs:15886-15948`).
+/// `Main.grasshopperCageFrame` loop (`Main.cs:16159-16221`).
 fn step_grasshopper(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         if (0..=1).contains(&t.frame[i]) {
@@ -1723,7 +1723,7 @@ fn step_grasshopper(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.maggotCageFrame` loop (`Main.cs:15949-15985`).
+/// `Main.maggotCageFrame` loop (`Main.cs:16222-16258`).
 fn step_maggot(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1755,7 +1755,7 @@ fn step_maggot(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.ladybugCageFrame` loop (`Main.cs:15986-16049`).
+/// `Main.ladybugCageFrame` loop (`Main.cs:16259-16322`).
 fn step_ladybug(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1794,7 +1794,7 @@ fn step_ladybug(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.ratCageFrame` loop (`Main.cs:16050-16156`).
+/// `Main.ratCageFrame` loop (`Main.cs:16323-16429`).
 fn step_rat(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1868,7 +1868,7 @@ fn step_rat(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.waterStriderCageFrame` loop (`Main.cs:16157-16196`).
+/// `Main.waterStriderCageFrame` loop (`Main.cs:16430-16469`).
 fn step_water_strider(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -1904,7 +1904,7 @@ fn step_water_strider(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.fairyJarFrame` block (`Main.cs:16197-16227`): slot 0 ticks on a
+/// `Main.fairyJarFrame` block (`Main.cs:16470-16500`): slot 0 ticks on a
 /// 6-tick counter through 12 rows; slots 1.. derive from slot 0 with the
 /// parity offsets — NO RNG is drawn here.
 fn step_fairy_jar(t: &mut CageTable) {
@@ -1934,7 +1934,7 @@ fn step_fairy_jar(t: &mut CageTable) {
     }
 }
 
-/// `Main.fishBowlFrame` loop (`Main.cs:16228-16384`) — the mode byte
+/// `Main.fishBowlFrame` loop (`Main.cs:16501-16657`) — the mode byte
 /// (`Main.fishBowlFrameMode`) picks the cadence family; `maxValue = 5`.
 fn step_fish_bowl(t: &mut CageTable, mode: &mut [u8; N], rand: &mut UnifiedRandom) {
     for i in 0..N {
@@ -2006,7 +2006,7 @@ fn step_fish_bowl(t: &mut CageTable, mode: &mut [u8; N], rand: &mut UnifiedRando
             }
             t.counter[i] = 0;
             if t.frame[i] == 10 {
-                // :16332 — the mode-0 arm rolls Next(12), NOT Next(20),
+                // :16605 — the mode-0 arm rolls Next(12), NOT Next(20),
                 // and does NOT clear the mode on the 11 jump.
                 if rand.next_max(12) == 0 {
                     t.frame[i] = 11;
@@ -2046,7 +2046,7 @@ fn step_fish_bowl(t: &mut CageTable, mode: &mut [u8; N], rand: &mut UnifiedRando
     }
 }
 
-/// `Main.lavaFishBowlFrame` loop (`Main.cs:16385-16397`).
+/// `Main.lavaFishBowlFrame` loop (`Main.cs:16658-16670`).
 fn step_lava_fish_bowl(t: &mut CageTable, rand: &mut UnifiedRandom) {
     for i in 0..N {
         t.counter[i] += 1;
@@ -2060,7 +2060,7 @@ fn step_lava_fish_bowl(t: &mut CageTable, rand: &mut UnifiedRandom) {
     }
 }
 
-/// `Main.butterflyCageFrame[row, ..]` inner loop (`Main.cs:16400-16524`) —
+/// `Main.butterflyCageFrame[row, ..]` inner loop (`Main.cs:16671-16798`) —
 /// the mode byte's >= 10 half walks the rows BACKWARD (the jarred-variant
 /// mirror), the < 10 half forward; both hop ±8 rows on the landmark frames.
 fn step_butterfly(
@@ -2158,9 +2158,9 @@ fn step_butterfly(
     }
 }
 
-/// `Main.UpdateDragonflyJarFrame` (`Main.cs:16668-16727`), called per
-/// (style, variation) by `UpdateDragonflyJarFrames` (`:16606-16615`,
-/// invoked at `:16526`).
+/// `Main.UpdateDragonflyJarFrame` (`Main.cs:16941-17002`), called per
+/// (style, variation) by `UpdateDragonflyJarFrames` (`:16879-16888`,
+/// invoked at `:16799`).
 fn step_dragonfly(frame: &mut [i32; N], counter: &mut [i32; N], rand: &mut UnifiedRandom) {
     for i in 0..N {
         counter[i] += 1;
@@ -2202,7 +2202,7 @@ fn step_dragonfly(frame: &mut [i32; N], counter: &mut [i32; N], rand: &mut Unifi
     }
 }
 
-/// `Main.jellyfishCageFrame[row, ..]` inner loop (`Main.cs:16529-16594`) —
+/// `Main.jellyfishCageFrame[row, ..]` inner loop (`Main.cs:16800-16868`) —
 /// the mode byte walks 0 → 1 → 2 → 3 → 0 with per-mode row bands.
 fn step_jellyfish(
     frame: &mut [i32; N],
@@ -2268,7 +2268,7 @@ mod tests {
     use super::*;
 
     /// The C# first index of each `Main.*CageFrame` 2-D table
-    /// (`Main.cs:66925/66928/66929/66949/66965`): scorpion 2, slug 3,
+    /// (`Main.cs:1602/1674/1594/1600/1642`): scorpion 2, slug 3,
     /// butterfly 9, dragonfly 7, jellyfish 3; every other table is 1-D.
     fn table_rows(table: CageAnim) -> i32 {
         match table {
@@ -2282,7 +2282,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN — code-only mode): the fresh state
-    /// is the vanilla allocation — every table zeroed (`Main.cs:66902-66972`
+    /// is the vanilla allocation — every table zeroed (`Main.cs:1548-1688`
     /// allocates `new int[...]`, zero-initialised), so a t=0 draw through
     /// `frame_of` reproduces the static cage arms byte-for-byte.
     ///
@@ -2310,7 +2310,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the `critterCage` gate
-    /// (`Main.cs:13513-13516`) — a false flag draws NO RNG and changes no
+    /// (`Main.cs:13786-13789`) — a false flag draws NO RNG and changes no
     /// state; the same seed's stream position is untouched.
     #[test]
     fn the_critter_cage_gate_skips_every_draw() {
@@ -2360,16 +2360,15 @@ mod tests {
         // Tick 6: counter 6 > 5 -> frame 1, counter 0.
         step_fairy_jar(&mut t);
         assert_eq!((t.frame[0], t.counter[0]), (1, 0));
-        // Slot derivation at frame[0] = 1 (i = 1..24):
-        // num50 = 1 + i%12, +1 when i%2==0, +1 when i%5==0, +1 when i%8==0,
-        // wrapped below 12.
-        for i in 1..N {
-            let mut want = 1 + (i as i32) % 12;
-            if i % 2 == 0 { want += 1; }
-            if i % 5 == 0 { want += 1; }
-            if i % 8 == 0 { want += 1; }
-            while want >= 12 { want -= 12; }
-            assert_eq!(t.frame[i], want, "slot {i}");
+        // Slot derivation at frame[0] = 1 (i = 1..24), hand-derived from
+        // Main.cs:16482-16499: num50 = 1 + i%12, +1 when i%2==0, +1 when
+        // i%5==0, +1 when i%8==0, wrapped below 12.
+        let want: [i32; 24] = [
+            2, 4, 4, 6, 7, 8, 8, 11, 10, 1, 0, 2,
+            2, 4, 5, 7, 6, 8, 8, 11, 10, 0, 0, 3,
+        ];
+        for (i, &w) in want.iter().enumerate() {
+            assert_eq!(t.frame[i + 1], w, "slot {}", i + 1);
         }
         // The block draws no RNG (`step_fairy_jar` takes no generator).
         // 12 full cycles (72 ticks) wrap frame[0] back to 0.
@@ -2666,13 +2665,13 @@ mod tests {
     }
 
     /// g33 port: the grebe counter ++ rides FIRST, the limit rolls after
-    /// (Main.cs:14144-14159); frames 13/17 snap to 0 on a pass.
+    /// (Main.cs:14415-14484); frames 13/17 snap to 0 on a pass.
     #[test]
     fn grebe_idle_limit_is_rolled_before_the_gate() {
         let mut t = CageTable::default();
         let mut r = UnifiedRandom::new(1);
         step_grebe(&mut t, &mut r);
-        assert_eq!(t.counter[0], 1, "the unconditional ++ (:14144)");
+        assert_eq!(t.counter[0], 1, "the unconditional ++ (:14417)");
         assert_eq!(t.frame[0], 0);
         t.frame[0] = 13;
         t.counter[0] = 400; // past the Next(300,400) idle limit
@@ -2681,8 +2680,8 @@ mod tests {
     }
 
     /// g33 port: the seagull glide band re-derives the frame from
-    /// counter % 66 EVERY tick (Main.cs:14267-14313); the ==15 exit at the
-    /// limit lands 14 (:14256).
+    /// counter % 66 EVERY tick (Main.cs:14540-14587); the ==15 exit at the
+    /// limit lands 14 (:14529).
     #[test]
     fn seagull_glide_band_rederives_the_frame_from_the_counter() {
         let mut t = CageTable::default();
@@ -2702,7 +2701,7 @@ mod tests {
         assert_eq!((t.frame[0], t.counter[0]), (14, 0));
     }
 
-    /// g33 port: the bird frame-3 hop can jump to 13 (Main.cs:14403-14417).
+    /// g33 port: the bird frame-3 hop can jump to 13 (Main.cs:14676-14691).
     #[test]
     fn bird_frame3_hop_can_jump_to_13() {
         let mut t = CageTable::default();
@@ -2724,7 +2723,7 @@ mod tests {
     }
 
     /// g33 port: bird frame 14 rolls TWO 1-in-20s in order
-    /// (Main.cs:14461-14479) — the sing pick, then the frame-4 hop, else 15.
+    /// (Main.cs:14734-14753) — the sing pick, then the frame-4 hop, else 15.
     #[test]
     fn bird_frame14_rolls_two_20s_in_order() {
         let mut t = CageTable::default();
@@ -2779,7 +2778,7 @@ mod tests {
     }
 
     /// g33 port: the macaw walk band steps on counter > 5 (six ticks) and
-    /// passing 5 lands on 6 (Main.cs:14802-14813), not 0.
+    /// passing 5 lands on 6 (Main.cs:15075-15087), not 0.
     #[test]
     fn macaw_walk_band_uses_gt5_not_ge5() {
         let mut t = CageTable::default();
@@ -2794,7 +2793,7 @@ mod tests {
     }
 
     /// g33 port: the scorpion idle-7 pass writes 0 with NO Next(3) chain
-    /// (Main.cs:14890-14893) — the stream shows exactly one gate draw PER
+    /// (Main.cs:15163-15166) — the stream shows exactly one gate draw PER
     /// SLOT (the C# loop is `for (num40 = 0; num40 < Main.cageFrames; ...)`,
     /// so a tick is N draws, all from the idle arm here).
     #[test]
@@ -2814,7 +2813,7 @@ mod tests {
     }
 
     /// g33 port: the penguin 10/11 band's `> 3` copy-paste quirk
-    /// (Main.cs:15157-15176) — frame 10's first 5-tick pass ALWAYS wraps.
+    /// (Main.cs:15430-15450) — frame 10's first 5-tick pass ALWAYS wraps.
     #[test]
     fn penguin_10_11_band_keeps_the_gt3_quirk() {
         let mut t = CageTable::default();

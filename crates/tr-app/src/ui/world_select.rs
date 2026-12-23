@@ -1249,6 +1249,18 @@ fn card_action_at_impl(
     let overlay_base = select_hit::mixed_overlay(0, favorites.len());
     let status_base = played_icon_id(0, favorites.len());
     let seed_base = seed_button_id(0, favorites.len());
+    let world_icon_base = world_icon_id(0, favorites.len());
+    if id >= world_icon_base {
+        // The world icon (`UIWorldListItem.cs:69-71`): `OnLeftDoubleClick +=
+        // PlayGame` is subscribed on the icon element itself, so a second
+        // press on the icon doubles like the card body; the single click
+        // bubbles to the panel as a plain selection (`UIElement.cs:444-447`).
+        let card = (id - world_icon_base) as usize;
+        if double_click {
+            return (Some(card), Some(CardAction::DoubleClickPlay(card)));
+        }
+        return (Some(card), None);
+    }
     if id >= seed_base {
         // The seed `UIImageButton` (`UIWorldListItem.cs:126-136`): its own
         // child element, so a click routes to `SeedButtonClick` (`:452-456`)
@@ -1309,6 +1321,17 @@ pub const fn seed_button_id(card: usize, cards: usize) -> u32 {
     played_icon_id(cards, cards) + card as u32
 }
 
+/// The world icon's element id for card `i` in a list of `cards` rows
+/// (`_worldIcon`, `UIWorldListItem.cs:69-71`): the 60x58 `UICyclingImage` /
+/// `UIImageFramed` is its own hit-testable child of the card panel, appended
+/// before the buttons (`:71`) and the parent of the mixed-seed overlay
+/// (`:82`/`:93`), so the pointer double-click identity distinguishes it from
+/// the card body. Its block follows the seed buttons ([`seed_button_id`]), so
+/// the card-part / overlay / status / seed id ranges keep their values.
+pub const fn world_icon_id(card: usize, cards: usize) -> u32 {
+    seed_button_id(cards, cards) + card as u32
+}
+
 /// The screen's flat element list in the C# append order. The rows carry the
 /// `UIList`'s viewport: `GetElementAt` cannot descend into a row whose ancestors
 /// do not contain the point (`UIElement.cs:327-341`) and the draw clips at the
@@ -1355,15 +1378,26 @@ fn elements_with(
         // so a click on one bubbles to the card (`UIElement.cs:444-447`).
         let body = select_hit::card_part(i, select_hit::PART_BODY);
         out.push(super::framework::Element::row(c.card, body, l.list));
+        // The 60x58 world icon (`_worldIcon`, `UIWorldListItem.cs:69-71`):
+        // appended before the buttons and hit-testable on its own, so the
+        // icon and the card panel carry separate ids (`PlayGame`'s
+        // `listeningElement == evt.Target` double-click identity).
+        let icon_id = world_icon_id(i, favorites.len());
+        out.push(super::framework::Element::row_child(
+            c.icon,
+            icon_id,
+            body,
+            l.list,
+        ));
         // `IconMixedSeed` is a child of the world icon, appended before the
         // buttons (`UIWorldListItem.cs:83-93`). It captures its 22x18 rect and
-        // bubbles to the card without being the panel the double-click
-        // handler listens on (row 13 of `reviews/deep_ui_world.md`).
+        // bubbles through the icon to the card without being the panel the
+        // double-click handler listens on (row 13 of `reviews/deep_ui_world.md`).
         if mixed.get(i).copied().unwrap_or(false) {
             out.push(super::framework::Element::row_child(
                 overlay_rects(c.card, c.icon, false)[1],
                 select_hit::mixed_overlay(i, favorites.len()),
-                body,
+                icon_id,
                 l.list,
             ));
         }
@@ -1777,7 +1811,7 @@ fn draw_card(
         // `SeedMouseOver` (`UIWorldListItem.cs:289-292`): `_buttonLabel` takes
         // `UI.CopySeed` formatted with `GetFullSeedText(allowCropping: true)`
         // on the left label (`:161-165`).
-        let text = seed_hover_label(entry);
+        let text = seed_hover_label(entry, |s| hud_text_width(r, lookups, s, 1.0));
         border_string(r, lookups, c.label[0], c.label[1] - 2.0, [1.0; 4], &text);
     }
 
@@ -1793,11 +1827,20 @@ fn draw_card(
             push_whole(r, lookups, &sheet, rect, [1.0; 4]);
         }
     }
-    let status_label = if entry.newly_generated && in_rect(mouse, unshrink_draw(overlays[2])) {
+    // The status icons' hover labels (`HasPlayedMouseOver`/
+    // `NewlyGeneratedMouseOver`, `:311-319`) fire only when `GetElementAt`
+    // reaches the `UIImage` (`UserInterface.cs:202,211`): the same ancestor
+    // viewport / header gate as the card's other hover surfaces (`hovered`,
+    // `UIElement.cs:324-352`).
+    let status_label = if hovered
+        && entry.newly_generated
+        && in_rect(mouse, unshrink_draw(overlays[2]))
+    {
         Some(status_icon_label_key(true))
-    } else if c
-        .played_icon
-        .is_some_and(|r| in_rect(mouse, unshrink_draw(r)))
+    } else if hovered
+        && c
+            .played_icon
+            .is_some_and(|r| in_rect(mouse, unshrink_draw(r)))
     {
         Some(status_icon_label_key(false))
     } else {
@@ -1839,11 +1882,18 @@ fn header_created_secs(binary: i64) -> Option<u64> {
 /// `pub(crate)`: the workshop import list's `Created` plate is the same
 /// recipe (`UIWorkshopImportWorldListItem.cs:200`, a11-wpub-01-5).
 pub(crate) fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> String {
-    // `a11-wsel-01-6`: the stored/fs stamps are UTC; vanilla prints its
-    // Local-kind `CreationTime`, so shift the day to the host's local calendar.
-    let secs = header_created_secs(entry.creation_time)
-        .or_else(|| creation_time(entry.path.as_deref()))
-        .map(local_unix_secs);
+    // `WorldFile.cs:305`'s `DateTime.FromBinary` keeps the stored Kind
+    // (`WorldFileData.CreationTime`): only a Local-kind stamp (bit 63, stored
+    // as UTC-adjusted ticks) is offset back to the host's local calendar
+    // (`UIWorldListItem.cs:525` formats it directly); a Utc (bit 62) or
+    // Unspecified stamp prints its stored ticks as-is. The filesystem
+    // fallback (`File.GetCreationTime`) is always Local-kind.
+    const KIND_LOCAL: i64 = 0x8000_0000_0000_0000u64 as i64;
+    let secs = match header_created_secs(entry.creation_time) {
+        Some(secs) if entry.creation_time & KIND_LOCAL != 0 => Some(local_unix_secs(secs)),
+        Some(secs) => Some(secs),
+        None => creation_time(entry.path.as_deref()).map(local_unix_secs),
+    };
     match secs {
         Some(secs) if non_english => {
             format_created_for(secs, crate::lang::active_culture())
@@ -1968,14 +2018,14 @@ pub fn draw(
     );
 }
 
-// --- W4-d83 (research/18b row 62): the element halves the S1-H-10 screen
-// port left out — the conditional cloud/seed button slots, their hover
-// labels, the status icons' hover labels and the seed-copy text. The card
-// geometry/colours/click table above are the landed halves; the port's
-// screen still skips the cloud/seed buttons (no SocialAPI.Cloud, and the
-// save-list entries carry no WorldGeneratorVersion — documented deviation
-// at `card_layout`), so the render call sites pass `has_seed = false` and
-// the seed-copy pins stay parked for the data to arrive.
+// --- W4-d83 (research/18b row 62): the conditional cloud/seed button slots,
+// their hover labels, the status icons' hover labels and the seed-copy text.
+// The seed slot is live: `WorldEntry::has_seed` (a valid header stands in for
+// `WorldGeneratorVersion != 0`, `save_list.rs`) feeds `card_layout_for`, the
+// button draws and hit-tests in its own element block, `SeedMouseOver` formats
+// `UI.CopySeed` over `WorldEntry::seed_text` (340 px hover crop) and
+// `SeedButtonClick` copies the uncropped text (`app/flow.rs`). The cloud slot
+// stays absent (`SocialAPI.Cloud == null`, module doc).
 
 /// The ctor's conditional button slots (`UIWorldListItem.cs:113-136`): the
 /// cloud button exists only when `SocialAPI.Cloud != null`, the seed button
@@ -2030,7 +2080,7 @@ pub fn status_icon_label_key(newly_generated: bool) -> &'static str {
 /// `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the clipboard takes
 /// `GetFullSeedText()` (**uncropped**) and the label shows `UI.SeedCopied`.
 /// The full seed text is [`full_seed_text`].
-#[allow(dead_code)] // parked with the seed slot
+#[allow(dead_code)] // no unit test calls the key outside element_tests; live via app/flow.rs
 pub fn seed_copied_key() -> &'static str {
     "UI.SeedCopied" // `:455`
 }
@@ -2043,7 +2093,7 @@ pub fn seed_copied_key() -> &'static str {
 /// [`serialized_seeds_sum`]. `seed_text` arrives pre-cropped when the
 /// caller passes the `allowCropping` form (`:149-152`, the 340 px
 /// `CreateCroppedText` — the caller's font seam).
-#[allow(dead_code)] // parked with the seed slot
+#[allow(dead_code)] // unit-pinned; live via full_seed_text_from_entry
 pub fn full_seed_text(
     world_size: (i32, i32),
     game_mode: u8,
@@ -2053,7 +2103,7 @@ pub fn full_seed_text(
     seed_text: &str,
 ) -> String {
     // A10-11: one canonical `GetFullSeedText` lives in `tr_core::seeds`; this
-    // parked wrapper feeds the pre-split sum back through the bitmask.
+    // wrapper feeds the pre-split sum back through the bitmask.
     tr_core::seeds::full_seed_text(
         world_size,
         game_mode as i32,
@@ -2065,22 +2115,16 @@ pub fn full_seed_text(
 }
 
 /// `GetFullSeedText` (`WorldFileData.cs:134-167`) over the listing entry's
-/// header fields: the exact size columns (`WorldSizeX/Y`, recovered from
-/// `size_id`), `GameMode`, evil (`HasCorruption`/`HasCrimson` — the port's
-/// `crimson` flag), the serialized seed sum and the seed-text tail.
-/// `seed_text` is the caller's tail: `WorldEntry` carries none (the `.trwld`
-/// writer stores it after the world body, `tr-core/src/save.rs:1501-1508`,
-/// past the listing's header prefix), so the caller passes `""` until the
-/// listing data lands.
+/// header fields: the exact `WorldSizeX/Y` pair (`entry.width`/`entry.height`,
+/// matched exactly as `:137-148` does), `GameMode`, evil
+/// (`HasCorruption`/`HasCrimson` — the port's `crimson` flag), the serialized
+/// seed sum and the seed-text tail. `seed_text` is the caller's tail:
+/// `WorldEntry::seed_text` already carries the header's seed text (the decimal
+/// seed fallback, `save_list.rs`); the hover path passes it cropped to 340 px
+/// ([`seed_hover_label`]), the clipboard path passes it uncropped.
 pub fn full_seed_text_from_entry(entry: &save_list::WorldEntry, seed_text: &str) -> String {
-    let world_size = match entry.size_id {
-        0 => (4200, 1200),
-        1 => (6400, 1800),
-        2 => (8400, 2400),
-        _ => (0, 0), // `:137` — any other size reads 0
-    };
     full_seed_text(
-        world_size,
+        (entry.width, entry.height),
         entry.difficulty,
         !entry.crimson,
         entry.crimson,
@@ -2089,12 +2133,20 @@ pub fn full_seed_text_from_entry(entry: &save_list::WorldEntry, seed_text: &str)
     )
 }
 
+/// `CreateCroppedText` width of the hover seed label
+/// (`WorldFileData.cs:160-164`: `int num4 = 340`).
+pub const SEED_TEXT_CROP_WIDTH: f32 = 340.0;
+
 /// `SeedMouseOver` (`UIWorldListItem.cs:289-292`): `UI.CopySeed` formatted
 /// with `GetFullSeedText(allowCropping: true)`. The 340 px crop
-/// (`WorldFileData.cs:160-164`) applies to the seed-text tail, which the
-/// listing entry does not carry yet (see [`full_seed_text_from_entry`]).
-pub fn seed_hover_label(entry: &save_list::WorldEntry) -> String {
-    crate::lang::text_args("UI.CopySeed", &[full_seed_text_from_entry(entry, "")])
+/// (`WorldFileData.cs:160-164`) applies to the entry's `seed_text` tail only
+/// on this hover path; the clipboard path uses the uncropped tail.
+pub fn seed_hover_label(
+    entry: &save_list::WorldEntry,
+    measure: impl Fn(&str) -> f32,
+) -> String {
+    let tail = create_cropped_text(&entry.seed_text, SEED_TEXT_CROP_WIDTH, measure);
+    crate::lang::text_args("UI.CopySeed", &[full_seed_text_from_entry(entry, &tail)])
 }
 
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
@@ -2102,7 +2154,7 @@ pub fn seed_hover_label(entry: &save_list::WorldEntry) -> String {
 /// 16, remix 32, traps 64, zenith 128, skyblock 256. The port's
 /// `SeedFlags` bits are the same values (`tr_core::seeds`), so the sum is
 /// the masked bits.
-#[allow(dead_code)] // parked with the seed slot
+#[allow(dead_code)] // unit-pinned; live via full_seed_text_from_entry
 pub fn serialized_seeds_sum(flags: tr_core::seeds::SeedFlags) -> i32 {
     // A10-11: the canonical sum lives beside the full-seed-text builder.
     tr_core::seeds::serialized_seeds_sum(flags)
@@ -2112,7 +2164,7 @@ pub fn serialized_seeds_sum(flags: tr_core::seeds::SeedFlags) -> i32 {
 mod element_tests {
     use super::*;
 
-    /// The conditional slot walk (`UIWorldListItem.cs:113-162`): neither
+    /// The conditional slot walk (`UIWorldListItem.cs:114-163`): neither
     /// slot → rename 52 / label 80 (the landed layout); both → cloud 52,
     /// seed 76, rename 100, label 128; each alone shifts by 24.
     #[test]
@@ -2131,7 +2183,7 @@ mod element_tests {
         assert_eq!(seed_copied_key(), "UI.SeedCopied");
     }
 
-    /// The share string (`WorldFileData.cs:123-197`): the exact-dimension
+    /// The share string (`WorldFileData.cs:134-209`): the exact-dimension
     /// size ids (custom → 0), gameMode+1, crimson-over-corruption, the bit
     /// sum, and the raw seed text tail.
     #[test]
@@ -2149,7 +2201,7 @@ mod element_tests {
         assert_eq!(
             full_seed_text((8400, 2400), 2, true, true, 33, "x|y"),
             "3.3.2.33.x|y",
-            "crimson overwrites corruption (`:143-146`)"
+            "crimson overwrites corruption (`:150-157`)"
         );
         assert_eq!(
             full_seed_text((5000, 1500), 3, false, false, 256, ""),
@@ -2168,7 +2220,7 @@ mod tests {
     use super::select_hit;
 
     // Expected values hand-derived from the C# (`UIWorldSelect.cs:38-186`,
-    // `UIWorldListItem.cs:59-532`, `AWorldListItem.cs:43-200`,
+    // `UIWorldListItem.cs:60-531`, `AWorldListItem.cs:43-200`,
     // `UIImage.cs` DrawSelf, `UIText.cs:175-189`) — never from this code.
     const SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
     const LIST: [f32; 4] = [487.0, 232.0, 626.0, 546.0];
@@ -2250,7 +2302,7 @@ mod tests {
 
     #[test]
     fn dw_2_3_a_double_click_on_a_card_body_yields_double_click_play() {
-        // `UIWorldListItem.cs:69`/`:99`: `OnLeftDoubleClick += PlayGame`. The
+        // `UIWorldListItem.cs:70`/`:100`: `OnLeftDoubleClick += PlayGame`. The
         // single-click press of the same body stays a bare selection.
         let l = resolved_layout(Vec2::new(1600.0, 900.0), 100.0, 7);
         let favorites = [false; 7];
@@ -2283,39 +2335,39 @@ mod tests {
         // `card_layout([487, 232, 626, 96], 0, true)` — the plan's oracle as
         // the index-0 call, played icon on.
         let c = card_layout([487.0, 232.0, 626.0, 96.0], 0, true);
-        // The card + its 6 px inner (`:226-228`).
+        // The card + its 6 px inner (`:227-229`).
         assert_eq!(c.card, [487.0, 232.0, 626.0, 96.0]);
         assert_eq!(uistate::inner(c.card, CARD_PADDING), [493.0, 238.0, 614.0, 84.0]);
         // The 60x58 icon at Left 4 (`AWorldListItem.cs:183` + the texture size).
         assert_eq!(c.icon, [497.0, 238.0, 60.0, 58.0]);
         // The buttons: VAlign 1 -> bottom of the inner 322 - 22; pitch 24 with
-        // the cloud (`:113-124`) and seed (`:125-136`) slots skipped so rename
-        // takes 52 (`:94-144`); delete HAlign 1 (`:146-158`).
+        // the cloud (`:114-125`) and seed (`:126-137`) slots skipped so rename
+        // takes 52 (`:95-145`); delete HAlign 1 (`:147-159`).
         assert_eq!(c.play, [497.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.favorite, [521.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.rename, [545.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.delete, [1085.0, 300.0, 22.0, 22.0]);
-        // The labels: Left 80 (4+24+24+24+4, `:94-159`), Top -3 + VAlign 1 with
-        // the 16-tall empty `UIText` (`:160-164`, `UIText.cs:186-189`); the
-        // delete label's right edge anchors 30 px in (`:165-170`).
+        // The labels: Left 80 (4+24+24+24+4, `:95-160`), Top -3 + VAlign 1 with
+        // the 16-tall empty `UIText` (`:161-165`, `UIText.cs:186-189`); the
+        // delete label's right edge anchors 30 px in (`:166-171`).
         assert_eq!(c.label, [573.0, 303.0, 0.0, 16.0]);
         assert_eq!(c.delete_label, [1077.0, 303.0, 0.0, 16.0]);
         // The played icon: element `HAlign 1, Left 0, Top -6` at the texture
-        // size 25x28 -> (1082, 232, 25, 28); `ImageScale 0.75` (`:176-179`)
+        // size 25x28 -> (1082, 232, 25, 28); `ImageScale 0.75` (`:177-180`)
         // shrinks the draw around the element centre (`UIImage.DrawSelf`'s
         // `+ size*(1-0.75)/2`, scale 0.75) -> the stored sprite rect.
         assert_eq!(c.played_icon, Some([1085.125, 235.5, 18.75, 21.0]));
-        // DrawSelf extras (`:494-532`).
+        // DrawSelf extras (`:486-531`).
         assert_eq!(c.name_pos, [563.0, 236.0]); // icon right 557 + 6 / 238 - 2
-        // The divider stretches to the CARD's outer right (`:508`'s
+        // The divider stretches to the CARD's outer right (`:501`'s
         // `base.GetDimensions()` — the card is `base`, 487 + 626 = 1113):
         // 1113 - 557 = 556, the Task 3 reading (`base` is the card, not the
         // container panel).
         assert_eq!(c.divider, [557.0, 259.0, 556.0, 4.0]);
         assert_eq!(c.difficulty_panel, [563.0, 267.0, 100.0, 27.0]); // `num2 = 100`
-        assert_eq!(c.size_panel, [668.0, 267.0, 150.0, 27.0]); // + 105 (`:515`)
+        assert_eq!(c.size_panel, [668.0, 267.0, 150.0, 27.0]); // + 105 (`:511`)
         assert_eq!(c.created_panel, [823.0, 267.0, 284.0, 27.0]); // inner right 1107 - 823
-        // Without the played flag the icon is absent (`:171-186`).
+        // Without the played flag the icon is absent (`:173-187`).
         let c = card_layout([487.0, 232.0, 626.0, 96.0], 0, false);
         assert_eq!(c.played_icon, None);
         // ...and every other rect is unchanged by the flag.
@@ -2378,9 +2430,9 @@ mod tests {
 
     #[test]
     fn card_layout_seed_slot_takes_the_renames_left() {
-        // `:126-140` — `WorldGeneratorVersion != 0` adds the seed button's
+        // `:126-145` — `WorldGeneratorVersion != 0` adds the seed button's
         // `num += 24f` ahead of rename, and the label sits 4 past the delete
-        // (`:160`): rename 76 / label 104 inside a 6 px-padded card, i.e.
+        // (`:161`): rename 76 / label 104 inside a 6 px-padded card, i.e.
         // 493 + 76 = 569 and 493 + 104 = 597, both `VAlign 1` (y 300/303).
         // The seeded walk is already `card_layout_for`'s `has_seed`; only the
         // `save_list::WorldEntry.generator_version` data field is missing
@@ -2394,7 +2446,7 @@ mod tests {
         assert_eq!(plain.label, [573.0, 303.0, 0.0, 16.0]);
     }
 
-    /// `UIWorldListItem.cs:126-136` (the seed `UIImageButton` child),
+    /// `UIWorldListItem.cs:126-137` (the seed `UIImageButton` child),
     /// `:452-456` (`SeedButtonClick`) and `:289-292` (`SeedMouseOver`): the
     /// seed slot is its own hit element (not the card body), the hover label
     /// formats `UI.CopySeed` with the `GetFullSeedText` five-part string
@@ -2408,9 +2460,12 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut e = world("W", 0, false, false);
         e.has_seed = true;
+        e.width = 4200;
+        e.height = 1200;
+        e.seed_text = "0".to_string();
         let l = resolved_layout(SCREEN, 100.0, 1);
         let c = card_layout_for(l.input_list(), 0, false, false, true);
-        let seed = c.seed.expect("has_seed adds the slot (`:126-136`)");
+        let seed = c.seed.expect("has_seed adds the slot (`:126-137`)");
         assert_eq!(seed, [545.0, 300.0, 22.0, 22.0]);
         // The click resolves to the seed button's own id, not the card body
         // (`:131` subscribes `SeedButtonClick`, `:452-456`).
@@ -2428,48 +2483,75 @@ mod tests {
             Some(seed)
         );
         // Without `HasValidSeed` the slot is absent and the same point is the
-        // rename button (`:138-140`, `num` never advanced by 24).
+        // rename button (`:138-145`, `num` never advanced by 24).
         let plain = world("W", 0, false, false);
         assert_eq!(
             card_hit_worlds(&l, &[plain], center(seed), false),
             (Some(0), Some(CardAction::Rename(0)))
         );
+        let measure = |s: &str| s.encode_utf16().count() as f32;
         // `SeedMouseOver` (`:289-292`): UI.CopySeed with GetFullSeedText(
-        // allowCropping: true) — size 1 small / gameMode 0 + 1 / evil 1 /
-        // seeds 0 / empty tail (`WorldEntry` carries no seed text yet).
-        assert_eq!(seed_hover_label(&e), "Copy Seed: 1.1.1.0.");
+        // allowCropping: true) — exact 4200x1200 small / gameMode 0 + 1 /
+        // evil 1 / seeds 0 / the header's seed text tail.
+        assert_eq!(seed_hover_label(&e, measure), "Copy Seed: 1.1.1.0.0");
         // Large crimson Master world with drunk|remix|zenith (1+32+128=161):
         // size 3, gameMode 2 + 1 = 3, crimson overwrites corruption = 2.
         let mut big = world("B", 2, false, false);
         big.size_id = 2;
+        big.width = 8400;
+        big.height = 2400;
         big.crimson = true;
         big.seeds = F::DRUNK | F::REMIX | F::ZENITH;
         assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.161.");
-        assert_eq!(seed_hover_label(&big), "Copy Seed: 3.3.2.161.");
-        // An unknown/custom size reads 0 (`WorldFileData.cs:137`).
+        assert_eq!(seed_hover_label(&big, measure), "Copy Seed: 3.3.2.161.");
+        // Width bucket 0 (4200) with a non-standard height: the exact pair
+        // `WorldFileData.cs:137-148` matches, so the size code is 0, not 1.
+        let mut odd = world("D", 0, false, false);
+        odd.width = 4200;
+        odd.height = 1300;
+        assert_eq!(full_seed_text_from_entry(&odd, "abc"), "0.1.1.0.abc");
+        // An unknown/custom size reads 0 (`WorldFileData.cs:136`).
         let mut custom = world("C", 0, false, false);
         custom.size_id = 3;
+        custom.width = 5000;
+        custom.height = 1500;
         assert_eq!(full_seed_text_from_entry(&custom, "abc"), "0.1.1.0.abc");
+        // The 340 px crop (`WorldFileData.cs:160-164`) applies to the hover
+        // label's tail only; the clipboard string keeps the full tail.
+        let mut wide = world("E", 0, false, false);
+        wide.width = 4200;
+        wide.height = 1200;
+        wide.seed_text = "a".repeat(400);
+        assert_eq!(
+            seed_hover_label(&wide, measure),
+            format!("Copy Seed: 1.1.1.0.{}…", "a".repeat(339))
+        );
+        assert_eq!(
+            full_seed_text_from_entry(&wide, &wide.seed_text),
+            format!("1.1.1.0.{}", "a".repeat(400))
+        );
     }
 
     #[test]
-    fn overlay_rects_pin_the_not_drawn_icon_overlays() {
-        // `UIWorldListItem.cs:71-93` + `:187-200`, children/siblings of the
+    fn overlay_rects_pin_the_icon_overlays() {
+        // `UIWorldListItem.cs:72-94` + `:188-202`, children/siblings of the
         // icon element (497, 238, 60, 58) inside the test's card
-        // (487, 232, 626, 96). All stay undrawn (no Moon Lord / mixed-seed /
-        // newly-generated data) — this pins the geometry for the record.
+        // (487, 232, 626, 96). `draw_card` paints the completion, mixed-seed,
+        // played and newly-generated overlays from these rects and the
+        // hit-test carries the mixed/status elements — this pins the
+        // geometry for the record.
         let o = overlay_rects([487.0, 232.0, 626.0, 96.0], [497.0, 238.0, 60.0, 58.0], true);
-        // IconCompletion: `HAlign/VAlign 0.5, Top -10, Left -3` (`:75-78`) —
+        // IconCompletion: `HAlign/VAlign 0.5, Top -10, Left -3` (`:76-79`) —
         // the element box clamps to the 60x58 parent (`MaxWidth`/`MaxHeight =
         // Fill`, `UIElement.cs:33-34`), so x = 497 - 3 + 0.5*(60-60) = 494 and
         // y = 238 - 10 + 0.5*(58-58) = 228; `UIImage.DrawSelf` still draws the
         // 64x70 texture from there.
         assert_eq!(o[0], [494.0, 228.0, 64.0, 70.0]);
-        // IconMixedSeed: `HAlign 0, VAlign 1, Top/Left 0` (`:87-90`) —
+        // IconMixedSeed: `HAlign 0, VAlign 1, Top/Left 0` (`:88-91`) —
         // (497, 238 + 58 - 18), no clamp (22x18 fits).
         assert_eq!(o[1], [497.0, 278.0, 22.0, 18.0]);
-        // IconNewlyGenerated (`:187-200`): `HAlign 1, Left = num2 - 2` with
-        // the played icon's `num2 -= 24` ahead (`:185` — both icons, the
+        // IconNewlyGenerated (`:188-202`): `HAlign 1, Left = num2 - 2` with
+        // the played icon's `num2 -= 24` ahead (`:186` — both icons, the
         // plan's correction), `Top -6`, `ImageScale 0.75`. It is appended to
         // the CARD, so `HAlign 1` resolves against the card's inner right
         // (493 + 614 = 1107): element x = 1107 - 24 - 24 - 2 = 1057, y = 232;
@@ -2486,7 +2568,7 @@ mod tests {
     #[test]
     fn difficulty_texts_follow_the_getdifficulty_map() {
         // `AWorldListItem.cs:43-85` + the `UI.*` strings ("Normal" is
-        // "Classic", `Main.cs:66765-66768` for the colours).
+        // `"Classic"`, `Main.cs:984, 986, 988, 990` for the colours).
         assert_eq!(
             difficulty_text_with_ftw(0, false),
             (crate::lang::text("UI.Normal"), [255, 255, 255, 255])
@@ -2622,19 +2704,32 @@ mod tests {
                 "Images/UI/IconSkyblock".to_string(),
             ]
         );
-        // Empty flags: the single plain-seed fallback (`:163-168`, `:125`).
-        let plain = WorldIconFlags::default();
+        // Default WorldFileData flags (`HasCorruption = true`,
+        // `WorldFileData.cs:64`): the single plain-seed fallback (`:163-168`,
+        // `:125`) is IconCorruption.
+        let plain = WorldIconFlags::from_entry(&save_list::WorldEntry::default());
         assert_eq!(
             icon_name_list(&plain),
+            vec!["Images/UI/IconCorruption".to_string()]
+        );
+        assert_eq!(first_icon_name(&plain), "Images/UI/IconCorruption");
+        // Explicit crimson evil (`HasCorruption = false`) -> IconCrimson.
+        let crimson = WorldIconFlags {
+            corruption: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            icon_name_list(&crimson),
             vec!["Images/UI/IconCrimson".to_string()]
         );
-        assert_eq!(first_icon_name(&plain), "Images/UI/IconCrimson");
+        assert_eq!(first_icon_name(&crimson), "Images/UI/IconCrimson");
     }
 
     #[test]
     fn the_glitch_walk_uses_the_frame_zero_threshold_split() {
         // `UpdateGlitchAnimation` (`AWorldListItem.cs:21-41`). Frame 0 asks
-        // Next(15, 121); a threshold above the counter never advances.
+        // `Next(15, 121)` (15..120): the counter holds below the roll and
+        // advances at counter == roll (`>=`, `:31`).
         let mut g = GlitchAnimation::default();
         let mut asked = Vec::new();
         let pick = g.update(|lo, hi| {
@@ -2644,33 +2739,70 @@ mod tests {
         assert_eq!(asked, vec![(15, 121)]);
         assert_eq!(pick, (0, 0));
         assert_eq!(g.frame_counter, 1);
-        // A threshold of 1 advances on the next tick: frame 0 -> 1, the
-        // 4/8/12 gate does not fire, no extra rolls.
-        let pick = g.update(|_, _| 1);
-        assert_eq!(pick, (0, 1));
-        assert_eq!(g.frame_counter, 0);
-        // Non-zero frames ask Next(3, 4).
+        // Ticks 2..119 stay on frame 0 with no advance.
+        for _ in 2..120 {
+            let pick = g.update(|lo, hi| {
+                assert_eq!((lo, hi), (15, 121));
+                120
+            });
+            assert_eq!(pick, (0, 0));
+        }
+        assert_eq!(g.frame_counter, 119);
+        // Counter == roll (120) advances: frame 0 -> 1, the 4/8/12 gate does
+        // not fire, no extra rolls.
         let mut asked = Vec::new();
         let pick = g.update(|lo, hi| {
             asked.push((lo, hi));
-            1
+            120
+        });
+        assert_eq!(asked, vec![(15, 121)]);
+        assert_eq!(pick, (0, 1));
+        assert_eq!(g.frame_counter, 0);
+        // Non-zero frames ask `Next(3, 4)`, which only ever returns 3
+        // (upper bound exclusive): hold at counters 1 and 2, advance at 3.
+        for _ in 0..2 {
+            let mut asked = Vec::new();
+            let pick = g.update(|lo, hi| {
+                asked.push((lo, hi));
+                3
+            });
+            assert_eq!(asked, vec![(3, 4)]);
+            assert_eq!(pick, (0, 1));
+        }
+        assert_eq!(g.frame_counter, 2);
+        let mut asked = Vec::new();
+        let pick = g.update(|lo, hi| {
+            asked.push((lo, hi));
+            3
         });
         assert_eq!(asked, vec![(3, 4)]);
         assert_eq!(pick, (0, 2));
+        assert_eq!(g.frame_counter, 0);
     }
 
     #[test]
     fn the_glitch_variation_rerolls_only_on_the_gated_frames() {
         // `:35-38`: frames 4/8/12 roll Next(3); a 0 re-picks via Next(7).
+        // `Next(3, 4)` always returns 3, so the advance lands on tick 3.
         let mut g = GlitchAnimation {
             frame: 3,
             ..Default::default()
         };
+        for _ in 0..2 {
+            let mut rolls = Vec::new();
+            let pick = g.update(|lo, hi| {
+                rolls.push((lo, hi));
+                3
+            });
+            assert_eq!(rolls, vec![(3, 4)]);
+            assert_eq!(pick, (0, 3));
+        }
+        assert_eq!(g.frame_counter, 2);
         let mut rolls = Vec::new();
         let pick = g.update(|lo, hi| {
             rolls.push((lo, hi));
             match (lo, hi) {
-                (3, 4) => 1, // advance
+                (3, 4) => 3, // advance at the threshold
                 (0, 3) => 0, // the gate fires
                 (0, 7) => 5, // the new variation
                 _ => unreachable!(),
@@ -2678,20 +2810,38 @@ mod tests {
         });
         assert_eq!(rolls, vec![(3, 4), (0, 3), (0, 7)]);
         assert_eq!(pick, (5, 4));
-        // Frame 4 -> 5: not a gated frame, only the threshold roll.
+        // Frame 4 -> 5: not a gated frame, only the threshold roll on tick 3.
+        for _ in 0..2 {
+            let mut rolls = Vec::new();
+            let pick = g.update(|lo, hi| {
+                rolls.push((lo, hi));
+                3
+            });
+            assert_eq!(rolls, vec![(3, 4)]);
+            assert_eq!(pick, (5, 4));
+        }
         let mut rolls = Vec::new();
         let pick = g.update(|lo, hi| {
             rolls.push((lo, hi));
-            1
+            3
         });
         assert_eq!(rolls, vec![(3, 4)]);
         assert_eq!(pick, (5, 5));
-        // The wrap (`:34`): frame 15 -> 0.
+        // The wrap (`:34`): frame 15 -> 0 on tick 3.
         let mut g = GlitchAnimation {
             frame: 15,
             ..Default::default()
         };
-        assert_eq!(g.update(|_, _| 1), (0, 0));
+        for _ in 0..2 {
+            assert_eq!(g.update(|lo, hi| {
+                assert_eq!((lo, hi), (3, 4));
+                3
+            }), (0, 15));
+        }
+        assert_eq!(g.update(|lo, hi| {
+            assert_eq!((lo, hi), (3, 4));
+            3
+        }), (0, 0));
         // A non-zero Next(3) keeps the variation (`:35`'s && short-circuit:
         // Next(7) is NOT rolled).
         let mut g = GlitchAnimation {
@@ -2699,10 +2849,20 @@ mod tests {
             variation: 2,
             ..Default::default()
         };
+        for _ in 0..2 {
+            assert_eq!(g.update(|lo, hi| {
+                assert_eq!((lo, hi), (3, 4));
+                3
+            }), (2, 7));
+        }
         let mut rolls = Vec::new();
         let pick = g.update(|lo, hi| {
             rolls.push((lo, hi));
-            1 // threshold 1 advances; the Next(3) roll of 1 keeps the variation
+            match (lo, hi) {
+                (3, 4) => 3, // threshold 3 advances
+                (0, 3) => 1, // the Next(3) roll of 1 keeps the variation
+                _ => unreachable!(),
+            }
         });
         assert_eq!(rolls, vec![(3, 4), (0, 3)]);
         assert_eq!(pick, (2, 8));
@@ -2756,7 +2916,7 @@ mod tests {
         }
         assert!(!game_mode_is_valid(4));
         assert!(!game_mode_is_valid(255));
-        // `:389-395`: an invalid mode rejects before any Journey test.
+        // `:381-387`: an invalid mode rejects before any Journey test.
         assert_eq!(
             rejection_key(false, 4),
             Some("UI.WorldCannotBeLoadedBecauseItHasAnInvalidGameMode")
@@ -2765,7 +2925,7 @@ mod tests {
             rejection_key(true, 255),
             Some("UI.WorldCannotBeLoadedBecauseItHasAnInvalidGameMode")
         );
-        // `:396-404`: a Journey player cannot enter a non-Journey world.
+        // `:390-396`: a Journey player cannot enter a non-Journey world.
         assert_eq!(
             rejection_key(true, 0),
             Some("UI.PlayerIsCreativeAndWorldIsNotCreative")
@@ -2774,12 +2934,12 @@ mod tests {
             rejection_key(true, 2),
             Some("UI.PlayerIsCreativeAndWorldIsNotCreative")
         );
-        // `:405-411`: a non-Journey player cannot enter a Journey world.
+        // `:397-403`: a non-Journey player cannot enter a Journey world.
         assert_eq!(
             rejection_key(false, 3),
             Some("UI.PlayerIsNotCreativeAndWorldIsCreative")
         );
-        // The agreeing pairs pass (`:412`): both Journey or both non-Journey.
+        // The agreeing pairs pass (`:404`): both Journey or both non-Journey.
         assert_eq!(rejection_key(true, 3), None);
         assert_eq!(rejection_key(false, 0), None);
         // The surprising consequence (mirrors `joinable`): a Classic player
@@ -2790,12 +2950,12 @@ mod tests {
 
     #[test]
     fn card_colors_match_the_xna_lerps() {
-        // Rest, joinable (`:245-246`): the `(63,82,151)*0.7` /
+        // Rest, joinable (`:246-247`): the `(63,82,151)*0.7` /
         // `(89,116,213)*0.7` pair, XNA byte truncation.
         assert_eq!(card_colors(false, true), ([44, 57, 105, 178], [62, 81, 149, 178]));
         assert_eq!(card_colors(false, true).0, color::mul([63, 82, 151, 255], 0.7));
         assert_eq!(card_colors(false, true).1, color::mul([89, 116, 213, 255], 0.7));
-        // Rest, NOT joinable (`:248-250`): `Lerp((63,82,151), (80,80,80), 0.5)`
+        // Rest, NOT joinable (`:248-251`): `Lerp((63,82,151), (80,80,80), 0.5)`
         // on the *unmultiplied* colour -> (71, 81, 115), then `*0.7`.
         let lerp_half = |a: f32, b: f32| (a + (b - a) * 0.5f32) as u8;
         let lerped = [
@@ -2809,9 +2969,9 @@ mod tests {
         assert_eq!(card_colors(false, false).0, [49, 56, 80, 178]);
         assert_eq!(card_colors(false, false).1, color::mul([127, 127, 127, 255], 0.7));
         assert_eq!(card_colors(false, false).1, [88, 88, 88, 178]);
-        // Hover, joinable (`:234-235`).
+        // Hover, joinable (`:235-236`).
         assert_eq!(card_colors(true, true), ([73, 94, 171, 255], [89, 116, 213, 255]));
-        // Hover, NOT joinable (`:236-240`): border `(150,150,150)`, background
+        // Hover, NOT joinable (`:237-240`): border `(150,150,150)`, background
         // `Lerp((73,94,171), (120,120,120), 0.5)` = (96.5, 107, 145.5) ->
         // (96, 107, 145) truncated.
         assert_eq!(card_colors(true, false).1, [150, 150, 150, 255]);
@@ -2855,7 +3015,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // Labels (`:254-303` — the same `UI.*` table as the character card):
+        // Labels (`:255-320` — the same `UI.*` table as the character card):
         assert_eq!(button_label(BUTTON_PLAY, false), "Play");
         assert_eq!(button_label(BUTTON_FAVORITE, false), "Favorite");
         assert_eq!(button_label(BUTTON_FAVORITE, true), "Unfavorite");
@@ -2898,7 +3058,7 @@ mod tests {
             (Some(0), Some(CardAction::Delete(0)))
         );
         // Card 1 IS favourited -> `DeleteBlocked`, not `Delete` (Review Focus
-        // 4: `:151-154` never subscribes the handler).
+        // 4: `:152-155` never subscribes the handler).
         assert_eq!(
             card_hit(&l, &favorites, &[], center(c1.delete), false),
             (Some(1), Some(CardAction::DeleteBlocked))
@@ -2918,7 +3078,7 @@ mod tests {
 
     #[test]
     fn back_and_new_beat_the_cards_in_the_overlap_zone() {
-        // `GetElementAt`'s reverse-append priority (`UIElement.cs:324-334`)
+        // `GetElementAt`'s reverse-append priority (`UIElement.cs:330-341`)
         // is observable: with 6 worlds the scrollbar attaches and the last
         // card's rows run under the fat buttons — card 5 spans y 737-833
         // while Back/New sit at y 805-855 — and a click at y >= 805 in the
@@ -2942,7 +3102,7 @@ mod tests {
         // Just above the fat buttons but past the list's bottom edge (778):
         // card 5's rect still covers y 800, yet the C# cannot reach it —
         // `GetElementAt` filters every child by `ContainsPoint` on the way down
-        // (`UIElement.cs:327-333`), and the click lands outside the `UIList`'s
+        // (`UIElement.cs:336`), and the click lands outside the `UIList`'s
         // own rect, so the list is skipped and the point falls through to
         // nothing. The draw agrees: `OverflowHidden` clips card 5 at 778
         // (`:222-237`).
@@ -2971,7 +3131,7 @@ mod tests {
 
     #[test]
     fn created_text_formats_the_d_mmmm_yyyy_date() {
-        // `UIWorldListItem.cs:528`'s English arm: `CreationTime.ToString(
+        // `UIWorldListItem.cs:525`'s English arm: `CreationTime.ToString(
         // "d MMMM yyyy")` — the day unpadded, the full month name.
         assert_eq!(format_created(0), "1 January 1970");
         // A leap day (2000-02-29) and a modern date (2026-10-31) pin the
@@ -2999,24 +3159,41 @@ mod tests {
             path: Some(file),
             ..save_list::WorldEntry::default()
         };
-        // The header value 2026-11-18T00:00:00Z now prints on the HOST's local
-        // calendar day (`a11-wsel-01-6`), so the day is 17 or 18 depending on
-        // the zone (±14 h max) and the month/year stay put.
+        // `DateTime.FromBinary` keeps the kind: this Utc-kind stamp (bit 62,
+        // `WorldFile.cs:305`) prints its stored ticks on every host
+        // (`UIWorldListItem.cs:525`), never shifted to the local day.
         let header_text = created_text(&header_entry, false);
+        assert_eq!(
+            header_text, "18 November 2026",
+            "a Utc-kind stamp prints its stored date: {header_text}"
+        );
+        // Unspecified (00) prints as stored too.
+        let unspecified = save_list::WorldEntry {
+            creation_time: 0x08DF_4506_E391_C000u64 as i64,
+            ..header_entry.clone()
+        };
+        assert_eq!(created_text(&unspecified, false), "18 November 2026");
+        // A Local-kind stamp (bit 63 — what `WorldFile.CreateMetadata` writes)
+        // is shifted to the host's local calendar day.
+        let local = save_list::WorldEntry {
+            creation_time: 0x88DF_4506_E391_C000u64 as i64,
+            ..header_entry.clone()
+        };
+        let local_text = created_text(&local, false);
         assert!(
-            header_text.ends_with("November 2026"),
-            "the header date wins over the fs stamp: {header_text}"
+            local_text.ends_with("November 2026"),
+            "the local day rides the UTC instant within a day: {local_text}"
         );
         assert!(
-            header_text.starts_with("17 ") || header_text.starts_with("18 "),
-            "the local day rides the UTC instant within a day: {header_text}"
+            local_text.starts_with("17 ") || local_text.starts_with("18 "),
+            "the Local-kind day is the host's calendar day: {local_text}"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
     #[test]
     fn w5_non_english_created_text_uses_the_short_date() {
-        // `UIWorldListItem.cs:528`'s non-English arm: `ToShortDateString()`
+        // `UIWorldListItem.cs:525`'s non-English arm: `ToShortDateString()`
         // instead of `"d MMMM yyyy"`. 2026-12-06 under each shipped culture.
         use tr_core::localization::GameCulture as C;
         let secs = 1_796_515_200; // 2026-12-06T00:00:00Z
@@ -3039,7 +3216,7 @@ mod tests {
 
     #[test]
     fn w5_the_non_english_size_panel_is_40_px_wider() {
-        // `UIWorldListItem.cs:516-520`: `num3 = 150f; if (!English) num3 += 40f;`
+        // `UIWorldListItem.cs:512-516`: `num3 = 150f; if (!English) num3 += 40f;`
         // and the created panel starts `num3 + 5` later.
         let en = card_layout([487.0, 232.0, 626.0, 96.0], 0, true);
         let de = card_layout_for([487.0, 232.0, 626.0, 96.0], 0, true, true, false);
@@ -3071,7 +3248,7 @@ mod tests {
 
     #[test]
     fn w5_the_mixed_seed_overlay_is_not_a_double_click_surface() {
-        // `UIWorldListItem.cs:83-93`: the 22x18 overlay is a child of the
+        // `UIWorldListItem.cs:84-94`: the 22x18 overlay is a child of the
         // icon, so its double-click bubbles to the card but `PlayGame`'s
         // `listeningElement == evt.Target` guard fails.
         let l = resolved_layout(SCREEN, 100.0, 1);
@@ -3095,7 +3272,7 @@ mod tests {
     #[test]
     fn k5_14_unknown_size_uses_the_unknown_label() {
         // `WorldFileData.SetWorldSize` (`:332-351`) reads the `UI.WorldSize*`
-        // card strings (`UIWorldListItem.cs:520`), not the creation screen's
+        // card strings (`UIWorldListItem.cs:518`), not the creation screen's
         // `Lang.menu[92..94]`. Load the English fixture so the literals below
         // are the real values, not key fallbacks (the culture lock is the
         // house rule for every test that asserts localized strings).
@@ -3193,7 +3370,7 @@ mod tests {
         );
 
         // The played/newly icons are plain `UIImage` children
-        // (`UIWorldListItem.cs:173-200`): their hover/press id and rect are
+        // (`UIWorldListItem.cs:173-202`): their hover/press id and rect are
         // the icon element, not the card.
         let mut s = world("S", 0, false, true);
         s.newly_generated = true;
@@ -3221,5 +3398,39 @@ mod tests {
             Some(select_hit::card_part(0, select_hit::PART_BODY))
         );
         assert_eq!(element_rect_worlds(&l1, &[plain], played_icon_id(0, 1)), None);
+    }
+
+    /// c23612 — `UIWorldListItem.cs:69-71`: `_worldIcon` is its own
+    /// hit-testable child of the card panel (`OnLeftDoubleClick += PlayGame`,
+    /// appended before the buttons), so the icon and the card body carry
+    /// distinct ids: a press on one then the other never doubles.
+    #[test]
+    fn the_world_icon_is_its_own_hit_element() {
+        let l = resolved_layout(SCREEN, 100.0, 1);
+        let c = card_layout(l.list, 0, false);
+        let w = world("W", 0, false, false);
+        let icon_p = center(c.icon);
+        assert_eq!(world_icon_id(0, 1), 12);
+        assert_eq!(
+            hit_element_worlds(&l, &[w.clone()], icon_p),
+            Some(world_icon_id(0, 1))
+        );
+        assert_eq!(
+            element_rect_worlds(&l, &[w.clone()], world_icon_id(0, 1)),
+            Some(c.icon)
+        );
+        // Single click on the icon bubbles to the card as a plain selection.
+        assert_eq!(card_hit_worlds(&l, &[w.clone()], icon_p, false), (Some(0), None));
+        // Double click on the icon: `OnLeftDoubleClick += PlayGame`.
+        assert_eq!(
+            card_hit_worlds(&l, &[w.clone()], icon_p, true),
+            (Some(0), Some(CardAction::DoubleClickPlay(0)))
+        );
+        // The card body outside the icon keeps its own id.
+        let body_p = Vec2::new(c.name_pos[0] + 30.0, c.card[1] + 8.0);
+        assert_eq!(
+            hit_element_worlds(&l, &[w], body_p),
+            Some(select_hit::card_part(0, select_hit::PART_BODY))
+        );
     }
 }

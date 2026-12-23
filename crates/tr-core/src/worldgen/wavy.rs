@@ -333,11 +333,11 @@ pub(crate) fn lava_layer_caverer_at(
 ) {
     // The Dungeon-tail guard (`WorldGen.cs:14937-14940`): a Constant that is
     // not also the anniversary or remix world, nested inside the Dungeon
-    // pass body's own `if (!Skyblock.denyAllGeneration)`. The pipeline seam
-    // gates the call on the Constant alone (`pipeline.rs`'s
-    // `step_constant_lava_layer`), so the C#'s negations live here — the only
-    // place the call-site condition can still be honoured. A skyblock world
-    // never runs the Dungeon pass, so it never reaches the caverer.
+    // pass body's own `if (!Skyblock.denyAllGeneration)`. `pipeline.rs`'s
+    // `step_constant_lava_layer` already skips the anniversary/remix pair;
+    // the same negations (plus the skyblock nest — a skyblock world never
+    // runs the Dungeon pass, so it never reaches the caverer) live here too
+    // so a direct caller carries the C# condition.
     if !opts.flags.contains(SeedFlags::DONT_STARVE)
         || opts.flags.contains(SeedFlags::TENTH_ANNIVERSARY)
         || opts.flags.contains(SeedFlags::REMIX)
@@ -747,7 +747,8 @@ mod tests {
         // y > height - 200: below `Main.UnderworldLayer`.
         let (x, y) = (10, h - 150);
         {
-            let t = &mut world.tiles[world.index(x, y)];
+            let idx = world.index(x, y);
+            let t = &mut world.tiles[idx];
             t.kind = 58; // hellstone
             t.flags |= FLAG_HALF_BRICK | FLAG_INACTIVE | FLAG_FULLBRIGHT;
             t.set_slope(2);
@@ -780,7 +781,8 @@ mod tests {
             seed += 1;
         };
         let (ix, iy) = (20, 10);
-        world.tiles[world.index(ix, iy)].kind = 147; // snow block
+        let idx = world.index(ix, iy);
+        world.tiles[idx].kind = 147; // snow block
         kill_tile_gen(&mut world, &mut rng, ix, iy, remix);
         let t = world.tiles[world.index(ix, iy)];
         assert_eq!((t.liquid, t.liquid_kind()), (64, LiquidKind::Water));

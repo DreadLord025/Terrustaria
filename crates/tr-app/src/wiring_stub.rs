@@ -1,5 +1,5 @@
-//! The `MechSpawn` caps — `NPC.MechSpawn` (`NPC.cs:7420-7506`) and
-//! `Item.MechSpawn` (`Item.cs:49385-49406`): the same-type entity counts
+//! The `MechSpawn` caps — `NPC.MechSpawn` (`NPC.cs:7454-7542`) and
+//! `Item.MechSpawn` (`Item.cs:41576-41606`): the same-type entity counts
 //! within the distance rings must stay under 3 (near), 6 (mid) and 10
 //! (global). The NPC rings are 200/600 px, the item rings 300/800 px.
 //!
@@ -21,7 +21,7 @@ where
     tr_core::wiring::npc_mech_spawn(entities, cap_ids, request_id, x, y)
 }
 
-/// `Item.MechSpawn` (`Item.cs:49385-49406`): the item rings are 300/800 px and
+/// `Item.MechSpawn` (`Item.cs:41576-41606`): the item rings are 300/800 px and
 /// there are no groups — each cap id must pass on its own exact type count.
 pub fn item_mech_spawn<I>(items: I, cap_ids: &[u16], request_id: u16, x: f32, y: f32) -> bool
 where

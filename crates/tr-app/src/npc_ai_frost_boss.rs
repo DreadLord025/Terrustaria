@@ -17,7 +17,7 @@
 //! type-344 branches only; the shared arm's MourningWood branches are
 //! S1-F-13b2's) and SantaNK1 (346, aiStyle 61, `:34018-34275`). Also
 //! deferred: the `FindFrame` arm (`:72425+`), the boss-head helper
-//! (`GetBossHeadRotation` `:7624-7629`) and the death/bag/drop arms.
+//! (`GetBossHeadRotation` `:7642-7666`) and the death/bag/drop arms.
 //! The aiStyle-60 arm itself has NO `Lighting.AddLight`, NO dust and NO
 //! `netUpdate` writes — nothing else is skipped inside it.
 //!
@@ -319,17 +319,17 @@ pub fn ice_queen_ai(
                 });
             }
         } else if s.ai[3] < 0.0 {
-            // `:33503-33506`.
+            // `:33835-33837`.
             s.ai[3] += 1.0;
         }
-        // `:33507-33514` — the per-tick phase timer.
+        // `:33839-33846` — the per-tick phase timer.
         s.ai[1] += rng.next_range(1, 4) as f32;
         if s.ai[1] > 800.0 && num898 < 600.0 {
             s.ai[0] = -1.0;
         }
     } else if s.ai[0] == 1.0 {
-        // `:33516-33619` — phase 1: the hover + shard rain.
-        // `:33519-33537` — the hp tiers, then the -0.05/-1 reductions.
+        // `:33848-33956` — phase 1: the hover + shard rain.
+        // `:33851-33869` — the hp tiers, then the -0.05/-1 reductions.
         let (mut num908, mut num909) = (0.15f32, 7.0f32);
         if (s.life as f64) < (s.life_max as f64) * 0.75 {
             num908 = 0.17;
@@ -345,7 +345,7 @@ pub fn ice_queen_ai(
         }
         num908 -= 0.05;
         num909 -= 1.0;
-        // `:33538-33557` — the centre-seek with the counter-drift 0.98
+        // `:33870-33889` — the centre-seek with the counter-drift 0.98
         // and the over-cap 0.95.
         if cx < pcx {
             s.vx += num908;
@@ -362,7 +362,7 @@ pub fn ice_queen_ai(
         if s.vx > num909 || s.vx < 0.0 - num909 {
             s.vx *= 0.95;
         }
-        // `:33558-33574` — the hover band (180/200, ±0.1, cap 6).
+        // `:33890-33906` — the hover band (180/200, ±0.1, cap 6).
         let num910 = target.y - (s.y + s.height);
         if num910 < 180.0 {
             s.vy -= 0.1;
@@ -376,9 +376,9 @@ pub fn ice_queen_ai(
         if s.vy < -6.0 {
             s.vy = -6.0;
         }
-        // `:33575`.
+        // `:33907`.
         s.rotation = s.vx * 0.01;
-        // `:33576-33610` — the shard-drop cadence.
+        // `:33908-33946` — the shard-drop cadence.
         s.ai[3] += 1.0;
         let mut num911 = 15;
         if (s.life as f64) < (s.life_max as f64) * 0.75 {
@@ -395,12 +395,12 @@ pub fn ice_queen_ai(
         }
         if s.ai[3] >= (num911 + 3) as f32 {
             s.ai[3] = 0.0;
-            // `:33599-33600` — the drop point 14px above the bottom;
+            // `:33931-33934` — the drop point 14px above the bottom;
             // the C# truncates `(int)(x / 16f)` (NOT the >>4 shift).
             let v_x = cx;
             let v_y = s.y + s.height - 14.0;
             if !worldgen_solid_tile(world, (v_x / 16.0) as i32, (v_y / 16.0) as i32) {
-                // `:33602-33607` — SpeedY floors the fall at 0 then +3;
+                // `:33937-33944` — SpeedY floors the fall at 0 then +3;
                 // ai0 = Next(5) draws ONLY here (the gate passed). The
                 // named args carry no extra draws; SpeedX rides the
                 // ALREADY-updated velocity.
@@ -420,32 +420,32 @@ pub fn ice_queen_ai(
                 });
             }
         }
-        // `:33611-33618` — the per-tick phase timer.
+        // `:33948-33954` — the per-tick phase timer.
         s.ai[1] += rng.next_range(1, 4) as f32;
         if s.ai[1] > 600.0 {
             s.ai[0] = -1.0;
         }
     } else if s.ai[0] == 2.0 {
-        // `:33620-33666` — phase 2: the spin barrage.
-        // `:33623-33625` — the two draws fire EVERY tick, BEFORE the
-        // velocity brake (`:33628`).
+        // `:33957-34002` — phase 2: the spin barrage.
+        // `:33961-33963` — the two draws fire EVERY tick, BEFORE the
+        // velocity brake (`:33965`).
         let mut v_x = cx;
         let mut v_y = cy - 20.0;
         let mut num914 = rng.next_range(-1000, 1001) as f32;
         let mut num915 = rng.next_range(-1000, 1001) as f32;
         let mut num916 = (num914 * num914 + num915 * num915).sqrt();
         let num917 = 15.0f32;
-        // `:33628` — both components brake.
+        // `:33965` — both components brake.
         s.vx *= 0.95;
         s.vy *= 0.95;
-        // `:33629-33634`.
+        // `:33966-33971`.
         num916 = num917 / num916;
         num914 *= num916;
         num915 *= num916;
         s.rotation += 0.2;
         v_x += num914 * 4.0;
         v_y += num915 * 4.0;
-        // `:33635-33652` — the hp-tiered cadence (7 minus 1/2/3/4).
+        // `:33972-33989` — the hp-tiered cadence (7 minus 1/2/3/4).
         s.ai[3] += 1.0;
         let mut num918 = 7;
         if (s.life as f64) < (s.life_max as f64) * 0.75 {
@@ -460,7 +460,7 @@ pub fn ice_queen_ai(
         if (s.life as f64) < (s.life_max as f64) * 0.1 {
             num918 -= 4;
         }
-        // `:33653-33657` — Type 349 (FrostShard, `ProjectileID.cs:1252`),
+        // `:33990-33993` — Type 349 (FrostShard, `ProjectileID.cs:1150`),
         // Damage 35, no RNG in the shot.
         if s.ai[3] > num918 as f32 {
             s.ai[3] = 0.0;
@@ -475,17 +475,17 @@ pub fn ice_queen_ai(
                 ai1: 0.0,
             });
         }
-        // `:33658-33665` — the per-tick phase timer.
+        // `:33995-34001` — the per-tick phase timer.
         s.ai[1] += rng.next_range(1, 4) as f32;
         if s.ai[1] > 500.0 {
             s.ai[0] = -1.0;
         }
     }
-    // `:33667-33679` — the phase re-pick: a SIBLING if (runs the same
+    // `:34004-34016` — the phase re-pick: a SIBLING if (runs the same
     // tick a phase set ai[0] = -1, and by day when ai[0] is already -1).
     if s.ai[0] == -1.0 {
         let mut num920 = rng.next_max(3);
-        // `:33670` — TargetClosest() (the caller's seam).
+        // `:34007` — TargetClosest() (the caller's seam).
         if (cx - pcx).abs() > 1000.0 {
             num920 = 0;
         }
@@ -500,7 +500,7 @@ pub fn ice_queen_ai(
 /// / SantaNK1 346 are the next slice-C round; the non-boss Frost set is
 /// `npc_ai_frost_mob.rs`'s, worker D). Keyed on the vanilla type id; the
 /// machine is the C# `aiStyle` 60 arm ([`ICE_QUEEN_AI_STYLE`],
-/// `NPC.cs:13373`). Returns `false` for every other id. `rng` rides the
+/// `NPC.cs:13413`). Returns `false` for every other id. `rng` rides the
 /// caller's `Main.rand` stream in the module-header order; the witness
 /// tests pin it.
 pub fn frost_boss_ai_step(
@@ -514,38 +514,26 @@ pub fn frost_boss_ai_step(
     if type_id != ICE_QUEEN_TYPE {
         return false;
     }
-    // The SetDefaults row pins aiStyle 60 for 345 (`NPC.cs:13373`) —
-    // the arm `ice_queen_ai` ports (`:33374`); ICE_QUEEN_AI_STYLE is the
+    // The SetDefaults row pins aiStyle 60 for 345 (`NPC.cs:13413`) —
+    // the arm `ice_queen_ai` ports (`:33704`); ICE_QUEEN_AI_STYLE is the
     // wiring worker's gate axis.
     ice_queen_ai(s, world, target, world.day_time, rng, shots);
     true
 }
 
-/// `NPC.TargetClosest` (`NPC.cs:77652-77781`) through the shared selection
+/// `NPC.TargetClosest` (`NPC.cs:78605-78737`) through the shared selection
 /// (`npc_target.rs`, S1-D-3p) — one session player, the zombie/pumpkin
 /// wiring's candidate shape (`npc_ai_pumpkin_boss.rs::target_closest`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: player.width as i32,
-        height: player.height as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     crate::npc_target::target_closest(npc, world, &[cand], true, ai_style, 0);
 }
 
 /// The live wiring seam (S1-F-13c) — the style axis (`npc.rs`) claims the
 /// IceQueen (345, aiStyle 60) here. Copies the AI-visible `Npc` fields into
 /// [`FrostBossState`], runs `TargetClosest` where the C# arm calls it
-/// (`:33393` the initial side pick, `:33403` phase 0 per tick, `:33518`
-/// phase 1, `:33622` phase 2 — all at night — and `:33670` the re-pick,
+/// (`:33723` the initial side pick, `:33733` phase 0 per tick, `:33850`
+/// phase 1, `:33959` phase 2 — all at night — and `:34007` the re-pick,
 /// which is a sibling `if` and also runs by day when `ai[0] == -1`; the
 /// single session player makes every call resolve to the same box, so one
 /// pre-pass retarget covers them, `TargetClosest` draws no rand), runs the
@@ -553,17 +541,17 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// copies the state back, drains the shot requests into
 /// `wants_hostile_shot(_ai)` and runs the `noTileCollide` integration
 /// (`oldPosition`/`oldDirection` stamp, raw position add and the
-/// water-perishable strip — `NPC.cs:90495-90502`).
+/// water-perishable strip — `NPC.cs:91733-91742`).
 ///
 /// The aiStyle-60 day flee draws no `EncourageDespawn` (unlike 57/61) and
 /// the arm has no dust — the stream is the shot/timer draws only.
 pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     let type_id = npc.kind.to_u16();
     let ai_style = npc.kind.ai_style() as i32;
-    // The re-pick (`:33667-33679`) is a SIBLING of the phase chain, so it
+    // The re-pick (`:34004-34016`) is a SIBLING of the phase chain, so it
     // also runs by day when `ai[0]` is already -1 and calls
-    // `TargetClosest()` (`:33670`). Every other `TargetClosest()` site
-    // (`:33393`, `:33403`, `:33518`, `:33622`) is night-only. One
+    // `TargetClosest()` (`:34007`). Every other `TargetClosest()` site
+    // (`:33723`, `:33733`, `:33850`, `:33959`) is night-only. One
     // pre-pass retarget covers them: the port has one session player, so
     // every call resolves to the same box and `TargetClosest` draws no
     // rand (the stream order is exact).
@@ -598,7 +586,7 @@ pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     npc.rotation = s.rotation;
     // Drain the shot requests. The FrostWave (348) and the spin-barrage
     // shard (349) carry zero ai0/ai1 → the plain lane; the shard-rain drop
-    // (349, `ai0 = Next(5)`, `:33607`) carries its payload on the ai lane.
+    // (349, `ai0 = Next(5)`, `:33944`) carries its payload on the ai lane.
     for shot in shots {
         if shot.ai0 == 0.0 && shot.ai1 == 0.0 {
             npc.wants_hostile_shot
@@ -619,17 +607,13 @@ pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             });
         }
     }
-    // `NPC.cs:90495-90502` — the noTileCollide integration: the
+    // `NPC.cs:91733-91742` — the noTileCollide integration: the
     // `oldPosition`/`oldDirection` stamp consumed by the caller's
     // `switch_tiles` pass, the raw position add, and the
     // `Collision.WetCollision` water-perishable buff strip.
     // The shared `UpdateNPC` ±0.005 X dead-band (`NPC.cs:91712-91715`)
-    // runs before the branch in the C#; `integrate_no_tile_collide` does
-    // not carry it, so the style tail applies it here (as the sibling
-    // style modules do, e.g. `npc_ai.rs:164-166`).
-    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
-        npc.vx = 0.0;
-    }
+    // runs before the branch in the C#; `integrate_no_tile_collide`
+    // applies the same dead-band itself before integrating.
     npc.integrate_no_tile_collide(world);
 }
 
@@ -652,9 +636,9 @@ mod tests {
         }
     }
 
-    // ---- IceQueen (NPC.cs:33374-33680) ----
+    // ---- IceQueen (NPC.cs:33704-34017) ----
 
-    /// `:33391-33413` — the side pick + the 800px turn-around.
+    /// `:33721-33743` — the side pick + the 800px turn-around.
     #[test]
     fn ice_queen_side_pick_and_turnaround() {
         let w = air();
@@ -673,7 +657,7 @@ mod tests {
         assert_eq!(s2.vx, 0.0);
     }
 
-    /// `:33414-33439` — the hp-tiered accel/cap table.
+    /// `:33744-33769` — the hp-tiered accel/cap table.
     #[test]
     fn ice_queen_charge_speed_tiers() {
         let w = air();
@@ -698,10 +682,10 @@ mod tests {
         }
     }
 
-    /// `:33458-33500` — the FrostWave fires when ai[3] wraps to 0, from
+    /// `:33788-33832` — the FrostWave fires when ai[3] wraps to 0, from
     /// Centre + velocity.X*7 (the UPDATED velocity), at the hp-tiered
     /// speed — NO RNG in the shot; the per-tick Next(1, 4) follows
-    /// (`:33509`).
+    /// (`:33841`).
     #[test]
     fn ice_queen_frostwave_cadence_and_the_tick_draw() {
         let w = air();
@@ -727,14 +711,14 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next(), probe.next());
         }
-        // `:33475-33478` — the wrap: ai[3] 14 → 15 > 14 → -14.
+        // `:33805-33808` — the wrap: ai[3] 14 → 15 > 14 → -14.
         s.ai[3] = 14.0;
         ice_queen_ai(&mut s, &w, &t, false, &mut rng, &mut shots);
         assert_eq!(s.ai[3], -14.0);
         assert_eq!(shots.len(), 1);
     }
 
-    /// `:33507-33514` + `:33667-33679` — the phase flip AND the re-pick
+    /// `:33839-33846` + `:34004-34016` — the phase flip AND the re-pick
     /// run on the SAME tick: Next(1, 4) then Next(3), ai[1..3] reset.
     #[test]
     fn ice_queen_phase_flip_repicks_on_the_same_tick() {
@@ -756,7 +740,7 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next(), probe.next());
         }
-        // `:33671-33674` — beyond 1000px the pick is forced to 0 (the
+        // `:34008-34011` — beyond 1000px the pick is forced to 0 (the
         // Next(3) draw STILL fires first).
         let mut s2 = FrostBossState::ice_queen(1000.0, 600.0);
         s2.ai[0] = -1.0;
@@ -764,11 +748,11 @@ mod tests {
         assert_eq!(s2.ai[0], 0.0);
     }
 
-    /// `:33576-33618` — the shard drop: the cadence, the tile gate
+    /// `:33908-33954` — the shard drop: the cadence, the tile gate
     /// (a solid tile under the drop point suppresses the shot AND its
     /// Next(5) draw), the floored fall speed, ai0 = Next(5), then the
     /// per-tick Next(1, 4). The shot's SpeedX rides the ALREADY-updated
-    /// velocity (`:33538-33557` runs before `:33607`).
+    /// velocity (`:33870-33889` runs before `:33944`).
     #[test]
     fn ice_queen_shard_drop_tile_gate_and_draw_order() {
         let mut w = air();
@@ -817,7 +801,7 @@ mod tests {
         }
     }
 
-    /// `:33620-33665` — the spin barrage: the two Next(-1000, 1001)
+    /// `:33957-34001` — the spin barrage: the two Next(-1000, 1001)
     /// draws EVERY tick (before the 0.95 brake), the 15f normalisation,
     /// the 4× offset origin, rotation += 0.2, the >7 cadence, then the
     /// per-tick Next(1, 4).
@@ -860,7 +844,7 @@ mod tests {
         assert_eq!(shots.len(), 2);
     }
 
-    /// `:33376-33388` — the day flee: ±0.25 X accel, -0.1 Y, the 0.05
+    /// `:33706-33718` — the day flee: ±0.25 X accel, -0.1 Y, the 0.05
     /// tilt — NO EncourageDespawn and ZERO draws (ai[0] != -1).
     #[test]
     fn ice_queen_day_flee_draws_nothing() {
@@ -879,7 +863,7 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next(), probe.next());
         }
-        // The negative-X arm (`:33382-33385`).
+        // The negative-X arm (`:33712-33715`).
         s.vx = -1.0;
         ice_queen_ai(&mut s, &w, &t, true, &mut rng, &mut shots);
         assert_eq!(s.vx, -1.25);
@@ -916,9 +900,9 @@ mod tests {
         }
     }
 
-    /// The AI defaults match the SetDefaults row (`NPC.cs:13371-13376`)
+    /// The AI defaults match the SetDefaults row (`NPC.cs:13409-13425`)
     /// — worker B's agreement point — and the aiStyle constant matches
-    /// `:13373`.
+    /// `:13413`.
     #[test]
     fn the_defaults_match_set_defaults() {
         assert_eq!(ICE_QUEEN_TYPE, 345);

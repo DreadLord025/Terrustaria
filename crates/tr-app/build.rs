@@ -21,14 +21,31 @@ fn main() {
     // -> swap_world -> App::new -> player-file load`) whose frames exceed the
     // 1 MiB Windows main-thread default, while `.cargo/config.toml` already
     // gives every spawned thread 8 MiB (`RUST_MIN_STACK`). Reserve the same
-    // 8 MiB for the PE main thread (MSVC `/STACK:reserve`); the commit grows
-    // on demand, so this changes no behaviour beyond the ceiling.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    // 8 MiB for the PE main thread (MSVC `/STACK:reserve`, MinGW
+    // `-Wl,--stack,`); the commit grows on demand, so this changes no
+    // behaviour beyond the ceiling. Each linker only gets its own flag.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os == "windows" {
+        match target_env.as_str() {
+            "msvc" => println!("cargo:rustc-link-arg-bins=/STACK:8388608"),
+            "gnu" => println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608"),
+            _ => {}
+        }
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let app_ico = manifest.join("../../app.ico");
     println!("cargo:rerun-if-changed={}", app_ico.display());
+    // `src/main.rs` is read for `GAME_VERSION` and `find_rc` reads these env
+    // vars; without the directives the cached build script output would not
+    // be re-run when the version or the SDK location changes.
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("src/main.rs").display()
+    );
+    for var in ["WindowsSdkDir", "ProgramFiles(x86)", "ProgramFiles", "PATH"] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
     // `app/loop.rs` `include_bytes!`s `OUT_DIR/icon.png`, so the file must exist
@@ -55,17 +72,22 @@ fn main() {
     // compiled for the host, so `cfg(target_os = "windows")` is true on a Windows
     // host even when cross-building for Linux, and the COFF `.res` then goes to an
     // ELF/Mach-O linker. `CARGO_CFG_TARGET_OS` is the target's cfg (Terraria.csproj:16).
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    // `rc.exe` and the COFF `.res` it emits are MSVC-only (MinGW ld does not
+    // accept a raw `.res`), so skip the resource on `*-windows-gnu`.
+    if target_os == "windows" && target_env == "msvc" {
         if app_ico.is_file() {
             match find_rc() {
                 Some(rc) => {
                     let rc_file = out.join("app.rc");
                     let ico_path = app_ico.display().to_string().replace('\\', "\\\\");
-                    // The exe's version metadata is derived from Cargo's SemVer
-                    // (`1.4.5+8`), the same single source as the crate version.
+                    // The exe's version metadata comes from `GAME_VERSION` in
+                    // `src/main.rs` (`1.4.6.2`), the same single source as the
+                    // window title and the C# assembly metadata
+                    // (`AssemblyInfo.cs:17-18`, `Main.cs:226`).
                     let ([v0, v1, v2, v3], ver) = game_version();
                     let rc_text = format!(
-                        r#"1 ICON "{ico_path}"
+                        r#"#pragma code_page(65001)
+1 ICON "{ico_path}"
 1 VERSIONINFO
 FILEVERSION {v0},{v1},{v2},{v3}
 PRODUCTVERSION {v0},{v1},{v2},{v3}
@@ -83,7 +105,7 @@ BEGIN
       VALUE "FileDescription", "Terraria {ver} (Rust port)"
       VALUE "FileVersion", "{ver}"
       VALUE "InternalName", "terraria-rust"
-      VALUE "LegalCopyright", "Copyright (c) 2026 Re-Logic"
+      VALUE "LegalCopyright", "Copyright © 2026 Re-Logic"
       VALUE "OriginalFilename", "terraria-rust.exe"
       VALUE "ProductName", "Terraria"
       VALUE "ProductVersion", "{ver}"
@@ -96,20 +118,26 @@ BEGIN
 END
 "#
                     );
-                    let _ = std::fs::write(&rc_file, rc_text);
-                    let res = out.join("app.res");
-                    let ok = std::process::Command::new(&rc)
-                        .arg("/nologo")
-                        .arg("/fo")
-                        .arg(&res)
-                        .arg(&rc_file)
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if ok {
-                        println!("cargo:rustc-link-arg-bins={}", res.display());
+                    if let Err(e) = std::fs::write(&rc_file, rc_text) {
+                        println!(
+                            "cargo:warning=cannot write {} ({e}); the exe icon is skipped",
+                            rc_file.display()
+                        );
                     } else {
-                        println!("cargo:warning=rc.exe failed; the exe icon is skipped");
+                        let res = out.join("app.res");
+                        let ok = std::process::Command::new(&rc)
+                            .arg("/nologo")
+                            .arg("/fo")
+                            .arg(&res)
+                            .arg(&rc_file)
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+                        if ok {
+                            println!("cargo:rustc-link-arg-bins={}", res.display());
+                        } else {
+                            println!("cargo:warning=rc.exe failed; the exe icon is skipped");
+                        }
                     }
                 }
                 None => println!("cargo:warning=rc.exe not found; the exe icon is skipped"),
@@ -128,20 +156,24 @@ fn write_icon(out: &std::path::Path, png: &[u8]) {
     }
 }
 
-/// The 4-part game version derived from Cargo's SemVer, which carries the
-/// fourth component as build metadata (`1.4.5+8` -> `[1, 4, 5, 8]`).
+/// The 4-part game version parsed from `GAME_VERSION` in `src/main.rs`, the
+/// single user-visible source (`"1.4.6.2"` -> `[1, 4, 6, 2]`), mirroring the
+/// C# reference (`AssemblyInfo.cs:17-18`, `Main.cs:226`).
 fn game_version() -> ([u32; 4], String) {
-    let raw = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    let (core, build) = raw.split_once('+').unwrap_or((raw.as_str(), ""));
+    let main_rs = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/main.rs");
+    let source = std::fs::read_to_string(&main_rs).unwrap_or_default();
     let mut nums = [0u32; 4];
-    for (slot, part) in nums.iter_mut().zip(core.split('.')) {
-        *slot = part.parse().unwrap_or(0);
-    }
-    if let Some(build) = build.split('.').next().and_then(|p| p.parse().ok()) {
-        nums[3] = build;
+    if let Some(rest) = source
+        .split("pub const GAME_VERSION: &str = \"")
+        .nth(1)
+        && let Some(value) = rest.split('"').next()
+    {
+        for (slot, part) in nums.iter_mut().zip(value.split('.')) {
+            *slot = part.parse().unwrap_or(0);
+        }
     }
     if nums == [0, 0, 0, 0] {
-        nums = [1, 4, 5, 8];
+        nums = [1, 4, 6, 2];
     }
     let text = format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], nums[3]);
     (nums, text)

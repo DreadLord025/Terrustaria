@@ -112,21 +112,21 @@ pub mod multi_tool_mode {
 pub struct ItemPort {
     /// `Item.type` — the item id (`ItemID`).
     pub kind: u16,
-    /// `Item.createTile` (`Item.cs:169`'s `-1` default): the tile the item
+    /// `Item.createTile` (`Item.cs:166`'s `-1` default): the tile the item
     /// places.
     pub create_tile: i32,
-    /// `Item.createWall` (`Item.cs:171`'s `-1` default): the wall the item
+    /// `Item.createWall` (`Item.cs:168`'s `-1` default): the wall the item
     /// places.
     pub create_wall: i32,
-    /// `Item.placeStyle` (`Item.cs:173`'s `0` default): the sub-style the
+    /// `Item.placeStyle` (`Item.cs:170`'s `0` default): the sub-style the
     /// placement takes.
     pub place_style: i32,
-    /// `Item.pick` (`Item.cs:161`): the pickaxe power — the force-cursor
+    /// `Item.pick` (`Item.cs:158`): the pickaxe power — the force-cursor
     /// step's tool gate.
     pub pick: i32,
-    /// `Item.axe` (`Item.cs:163`): the axe power.
+    /// `Item.axe` (`Item.cs:160`): the axe power.
     pub axe: i32,
-    /// `Item.hammer` (`Item.cs:165`): the hammer power.
+    /// `Item.hammer` (`Item.cs:162`): the hammer power.
     pub hammer: i32,
 }
 
@@ -185,7 +185,7 @@ pub struct Lookup {
     /// `SmartCursorUsageInfo.paintLookup` (`SmartCursorHelper.cs:38`): the
     /// held brush/roller's selected tile/wall paint. The C# fills it with
     /// `TryFindingPaintInplayerInventory` (:177-191) from the player's
-    /// inventory (`Player.FindPaintOrCoating`, `Player.cs:41927-41944`) —
+    /// inventory (`Player.FindPaintOrCoating`, `Player.cs:42327-42344`) —
     /// the inventory is app-side, so the port's caller passes it.
     pub paint_lookup: u32,
     /// `paintCoatingLookup` (`SmartCursorHelper.cs:39`): the selected
@@ -193,7 +193,7 @@ pub struct Lookup {
     /// (the invisible flags, EchoCoating 5344), decoded by
     /// `WorldGen.paintCoatTile` (`WorldGen.cs:44134-44170`).
     pub paint_coating_lookup: u32,
-    /// `Player.SmartCursorSettings.SmartBlocksEnabled` (`Player.cs:331`):
+    /// `Player.SmartCursorSettings.SmartBlocksEnabled` (`Player.cs:327`):
     /// the setting the block-lines step reads. It is a per-player settings
     /// value the app persists (`settings_ui`/`menu` own the toggle), so the
     /// port's caller passes it.
@@ -206,17 +206,17 @@ pub struct Lookup {
     /// channel flags (`MultiToolMode`, :13-21). The app's wiring UI owns
     /// the setting, so the caller passes it.
     pub tool_mode: u8,
-    /// `player.ActuationRodLock` (`Player.cs:2616`) — the actuation rod's
+    /// `player.ActuationRodLock` (`Player.cs:2600`) — the actuation rod's
     /// channel lock (app-side player state, caller-passed).
     pub actuation_rod_lock: bool,
-    /// `player.ActuationRodLockSetting` (`Player.cs:2618`) — the lock's
+    /// `player.ActuationRodLockSetting` (`Player.cs:2602`) — the lock's
     /// target actuation state.
     pub actuation_rod_lock_setting: bool,
     /// `PlayerInput.UsingGamepad` (`Player.cs` input state): the
     /// force-cursor step refuses on a gamepad (input is app-side, so the
     /// caller passes it).
     pub using_gamepad: bool,
-    /// `Player.SmartCursorSettings.SmartAxeAfterPickaxe` (`Player.cs:333`):
+    /// `Player.SmartCursorSettings.SmartAxeAfterPickaxe` (`Player.cs:329`):
     /// the settings toggle that places the axe step before or after the
     /// pickaxe steps in the chain. The app persists it, so the caller
     /// passes it.
@@ -255,12 +255,12 @@ pub struct MpMinerCounts {
 }
 
 /// `Collision.InTileBounds` (`Collision.cs:3776`): the inclusive rect
-/// test the steps' final gate runs (`Step_Torch` :2859).
+/// test the steps' final gate runs (`Step_Torch` :2868).
 pub fn in_tile_bounds(x: i32, y: i32, start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> bool {
     x >= start_x && x <= end_x && y >= start_y && y <= end_y
 }
 
-/// The shared vote (`Step_Torch` :2849-2854`'s `_targets` pick, the same
+/// The shared vote (`Step_Torch` :2855-2867`'s `_targets` pick, the same
 /// tail in every other step): the candidate whose tile centre
 /// (`X*16+8, Y*16+8`) is closest to the mouse, the C# `num == -1f`
 /// sentinel and the strict `<` (the first candidate wins ties).
@@ -370,7 +370,7 @@ fn collision_empty_tile(w: &crate::World, l: &Lookup, i: i32, j: i32, ignore_til
 
 // ------------------------------------------------------------- torch step --
 
-/// `SmartCursorHelper.IsValidSpotForTorch` (`SmartCursorHelper.cs:2867-2936`):
+/// `SmartCursorHelper.IsValidSpotForTorch` (`SmartCursorHelper.cs:2877-2903`):
 /// the tile accepts a torch — a wall behind it, a valid side anchor (left or
 /// right, the beam/three-tree-column arm included), or a floor anchor
 /// (`tileSolid && !tileSolidTop`, the platform row, no halfBrick).
@@ -393,14 +393,14 @@ pub fn is_valid_spot_for_torch(w: &crate::World, x: i32, y: i32, cache: Option<&
             return false;
         }
     }
-    // `TileID.Sets.NotReallySolid` (`TileID.cs:592` — {387, 388, 10}) via
+    // `TileID.Sets.NotReallySolid` (`TileID.cs:359` — {387, 388, 10}) via
     // the shared membership test.
     let not_really_solid = crate::tileobject::not_really_solid;
     let attachable = |t: &Tile, left: bool| -> bool {
         if !t.active() {
             return false;
         }
-        // `:2878`/`:2883` — the slope arms differ by side: the left anchor
+        // `:2888`/`:2893` — the slope arms differ by side: the left anchor
         // takes `slope() == 0 || slope() % 2 != 1`, the right
         // `slope() == 0 || slope() % 2 != 0`.
         let slope = t.slope();
@@ -417,10 +417,10 @@ pub fn is_valid_spot_for_torch(w: &crate::World, x: i32, y: i32, cache: Option<&
             && !crate::torch::no_attach_pub(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && !not_really_solid(t.kind))
-            // `TileID.Sets.IsBeam` (`TileID.cs:532`), not the tree trunk 5.
+            // `TileID.Sets.IsBeam` (`TileID.cs:239`), not the tree trunk 5.
             || crate::tiledata::SET_IS_BEAM.has(t.kind)
             // `WorldGen.IsTreeType` on the anchor and its three-column
-            // neighbours (`:2878`'s third arm) — a lone trunk cell is not a
+            // neighbours (`:2888`'s third arm) — a lone trunk cell is not a
             // beam.
             || (crate::torch::is_tree_type_pub(t.kind as i32)
                 && w.tile(col, y - 1)
@@ -455,16 +455,16 @@ pub fn is_valid_spot_for_torch(w: &crate::World, x: i32, y: i32, cache: Option<&
     false
 }
 
-/// `SmartCursorHelper.Step_Torch` (`:2795-2866`): the held item is a
+/// `SmartCursorHelper.Step_Torch` (`:2805-2875`): the held item is a
 /// torch → the reachable rect's closest valid empty spot. Returns the
 /// re-pointed `(x, y)` or `None`. `mouse` is the mouse world position (the
-/// closeness vote, `:2848`) and `(fx, fy)` the current focus (−1 when
+/// closeness vote, `:2861`) and `(fx, fy)` the current focus (−1 when
 /// empty — an earlier step's target wins).
 pub fn step_torch(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
     if fx != -1 || fy != -1 {
         return None;
     }
-    // `:2812` — the item id gate: the vanilla reads
+    // `:2814` — the item id gate: the vanilla reads
     // `ItemID.Sets.Torches[type]` on the ITEM id (every member is below
     // `ItemID.Count`, so the range check is implied).
     let is_water = WATER_TORCH_ITEMS.contains(&l.item.kind);
@@ -479,7 +479,7 @@ pub fn step_torch(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32
             let Some(t) = w.tile(i, j) else {
                 continue;
             };
-            // `:2832-2835`: the water-torch gate / the occupied non-cut skip
+            // `:2825`: the water-torch gate / the occupied non-cut skip
             // (`Main.tileCut` via the shared 41-id membership; the C# still
             // refuses the herb tiles 82/83 even though they are cut).
             if (water_flag && t.liquid > 0)
@@ -489,7 +489,7 @@ pub fn step_torch(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32
             {
                 continue;
             }
-            // `:2837-2848`: no torch within the ±8 box (`17x17`'s `k/l`
+            // `:2830-2848`: no torch within the ±8 box (`17x17`'s `k/l`
             // sweep over the whole width including the row just outside).
             let mut torch_near = false;
             for k in (i - 8)..=(i + 8) {
@@ -511,7 +511,8 @@ pub fn step_torch(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32
             if !is_valid_spot_for_torch(w, i, j, Some(t)) {
                 continue;
             }
-            // `:2849-2854`: the closest-to-mouse pick.
+            // `:2849-2852` (`IsValidSpotForTorch`) passes, `:2855-2867` is
+            // the closest-to-mouse vote (the first candidate wins ties).
             let dist = dist_to_mouse(i, j, l.mouse);
             if dist < best_dist {
                 best_dist = dist;
@@ -785,8 +786,10 @@ pub fn step_pigronata(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     for i in l.start_x..=l.end_x {
         for j in l.start_y..=j_max {
             // `:989-1006` — the 4x4 sweep: the row below the candidate is
-            // solid (`SolidTile`), the rows above are clear (active cells
-            // only survive as cut tiles or the statue itself).
+            // solid (`SolidTile`); any other active cell vetoes the box
+            // unless it is a cut tile that is NOT the statue 454 — an active
+            // type-454 statue is a veto (`tile.active() && (!Main.tileCut[type]
+            // || type == 454)`, `:1002`).
             let mut clear = true;
             'box_sweep: for k in (i - 2)..=(i + 1) {
                 for m in (j - 1)..=(j + 2) {
@@ -1679,14 +1682,14 @@ fn using_smart_cursor_with_continuity(create_tile: i32) -> bool {
     create_tile >= 0 && crate::tiledata::SET_PLATFORMS.has(create_tile as u16)
 }
 
-/// `SmartCursorHelper.IsPlatform` (`:1446-1453`): the cell carries a
+/// `SmartCursorHelper.IsPlatform` (`:1455-1462`): the cell carries a
 /// platform tile.
 fn is_platform(w: &crate::World, x: i32, y: i32) -> bool {
     w.tile(x, y)
         .is_some_and(|t| t.active() && crate::tiledata::SET_PLATFORMS.has(t.kind))
 }
 
-/// `SmartCursorHelper.AllowedForContinuity` (`:1404-1429`): the candidate
+/// `SmartCursorHelper.AllowedForContinuity` (`:1413-1438`): the candidate
 /// continues the locked line — the lock's own cell or a
 /// `skips_allowed` walk along the locked direction.
 fn allowed_for_continuity(x: i32, y: i32, state: &ContinuityState, skips_allowed: i32) -> bool {
@@ -1710,7 +1713,7 @@ fn allowed_for_continuity(x: i32, y: i32, state: &ContinuityState, skips_allowed
     false
 }
 
-/// `SmartCursorHelper.GetDesiredDirectionFrom` (`:1431-1444`): the mouse's
+/// `SmartCursorHelper.GetDesiredDirectionFrom` (`:1440-1453`): the mouse's
 /// bearing from the cell, quantised to one of eight directions ×1.5 — the
 /// C#'s `ToRotation` atan2, the π/4 bucket with its half-bucket offset, the
 /// `ToRotationVector2` unit vector scaled by 1.5 and `ToPoint`'s truncation
@@ -1724,14 +1727,14 @@ fn get_desired_direction_from(offset: (f32, f32), state: &ContinuityState) -> (i
         num += std::f32::consts::PI * 2.0;
     }
     let num2 = std::f32::consts::PI / 4.0;
-    // `:1443` — the bucket index (the `(int)` truncation), its angle, the
+    // `:1444` — the bucket index (the `(int)` truncation), its angle, the
     // unit vector, the ×1.5 scale and the second truncation.
     let bucket = ((num + num2 / 2.0) % (std::f32::consts::PI * 2.0) / num2) as i32;
     let angle = bucket as f32 * num2;
     ((angle.cos() * 1.5) as i32, (angle.sin() * 1.5) as i32)
 }
 
-/// `SmartCursorHelper.TileTargetDesired` (`:1391-1402`): the placement gate
+/// `SmartCursorHelper.TileTargetDesired` (`:1400-1411`): the placement gate
 /// the C# reads in `Player.PlaceThing_Tiles` (`Player.cs:39721`) — while a
 /// continuity lock stands, the player's tile target must sit on the smart
 /// cursor's own (re-pointed) cell.
@@ -1750,7 +1753,7 @@ pub fn tile_target_desired(
     true
 }
 
-/// `SmartCursorHelper.Step_Platforms` (`:1324-1389`): the held platform
+/// `SmartCursorHelper.Step_Platforms` (`:1333-1398`): the held platform
 /// item re-points at the closest cell that extends the platform line —
 /// the two-key vote (distance, then the dot product along the locked
 /// direction) and, on a hit, both continuity locks are written.
@@ -1761,7 +1764,7 @@ pub fn step_platforms(
     fy: i32,
     state: &mut ContinuityState,
 ) -> Option<(i32, i32)> {
-    // `:1326` — the createTile gate (a platform-placing item) + the focus
+    // `:1335` — the createTile gate (a platform-placing item) + the focus
     // sentinel + the screen-target platform pre-check.
     if l.item.create_tile < 0
         || !crate::tiledata::SET_PLATFORMS.has(l.item.create_tile as u16)
@@ -1778,7 +1781,7 @@ pub fn step_platforms(
             let Some(t) = w.tile(i, j) else {
                 continue;
             };
-            // `:1338` — the desired direction from the mouse's bearing to
+            // `:1345` — the desired direction from the mouse's bearing to
             // this cell; `flag` = the cell is not itself a platform.
             let desired = get_desired_direction_from(
                 (
@@ -1788,7 +1791,7 @@ pub fn step_platforms(
                 state,
             );
             let mut flag = !is_platform(w, i, j);
-            // `:1338-1341` — the horizontal-join exception: an active,
+            // `:1347-1350` — the horizontal-join exception: an active,
             // non-solid cell beside a platform row is NOT skipped when the
             // direction is horizontal (the row extends).
             if flag
@@ -1799,11 +1802,11 @@ pub fn step_platforms(
             {
                 flag = false;
             }
-            // `:1343` — the C# skips the cell while the flag stands.
+            // `:1351-1354` — the C# skips the cell while the flag stands.
             if flag {
                 continue;
             }
-            // `:1346-1347` — the slope arm (2 for a diagonal, 1 for the
+            // `:1355-1356` — the slope arm (2 for a diagonal, 1 for the
             // anti-diagonal, 0 for flat): when the cell has no matching
             // slope, the placement needs the side-neighbour clearance.
             let num = if desired.0 == desired.1 {
@@ -1818,7 +1821,7 @@ pub fn step_platforms(
                     || (!is_platform(w, i - 1, j + desired.1)
                         && !is_platform(w, i + 1, j + desired.1)))
             {
-                // `:1350-1356` — the target cell may be replaced and the
+                // `:1358-1359` — the target cell may be replaced and the
                 // walk continues the locked line.
                 let (nx, ny) = (i + desired.0, j + desired.1);
                 let Some(tile) = w.tile(nx, ny) else {
@@ -1833,7 +1836,7 @@ pub fn step_platforms(
             }
         }
     }
-    // `:1364-1378` — the two-key vote: the closest centre to the mouse,
+    // `:1367-1387` — the two-key vote: the closest centre to the mouse,
     // then the larger dot product along the stored direction (the C#'s
     // `num3` sentinel is `-1f`, so the first candidate always takes it).
     let mut best: Option<((i32, i32), (i32, i32))> = None;
@@ -1854,7 +1857,7 @@ pub fn step_platforms(
     if !in_tile_bounds(px, py, l.start_x, l.start_y, l.end_x, l.end_y) {
         return None;
     }
-    // `:1383-1384` — the only writer of the locks outside the reset.
+    // `:1392-1393` — the only writer of the locks outside the reset.
     state.locked_desired_direction = Some(dir);
     state.locked_continuity_coords = Some((px, py));
     Some((px, py))
@@ -1868,7 +1871,7 @@ fn wire_at(w: &crate::World, x: i32, y: i32, color: crate::wiring::WireColor) ->
     w.wires.get(x, y, color)
 }
 
-/// The four channels (`Step_WireCutter` :1467 / `Step_Actuators` :594): any
+/// The four channels (`Step_WireCutter` :1476 / `Step_Actuators` :594): any
 /// wire at the cell.
 fn has_any_wire(w: &crate::World, x: i32, y: i32) -> bool {
     use crate::wiring::WireColor;
@@ -1879,7 +1882,7 @@ fn has_any_wire(w: &crate::World, x: i32, y: i32) -> bool {
 }
 
 /// The C#'s wrench-channel number → the wire colour (the C#'s `num` 1..4
-/// maps `Step_ColoredWrenches` :1931-2006 onto wire/wire2/wire3/wire4).
+/// maps `Step_ColoredWrenches` :1941-2016 onto wire/wire2/wire3/wire4).
 fn wrench_channel(num: i32) -> crate::wiring::WireColor {
     use crate::wiring::WireColor;
     match num {
@@ -1890,10 +1893,10 @@ fn wrench_channel(num: i32) -> crate::wiring::WireColor {
     }
 }
 
-/// `SmartCursorHelper.Step_WireCutter` (`:1455-1493`): the held wire cutter
+/// `SmartCursorHelper.Step_WireCutter` (`:1464-1502`): the held wire cutter
 /// (510) re-points at the closest wired or actuated cell.
 pub fn step_wire_cutter(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
-    // `:1457` — the item-kind gate + the focus sentinel.
+    // `:1466` — the item-kind gate + the focus sentinel.
     if l.item.kind != 510 || fx != -1 || fy != -1 {
         return None;
     }
@@ -1903,7 +1906,7 @@ pub fn step_wire_cutter(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Optio
             let Some(t) = w.tile(i, j) else {
                 continue;
             };
-            // `:1467` — any wire colour or the actuator.
+            // `:1476` — any wire colour or the actuator.
             if has_any_wire(w, i, j) || t.actuator() {
                 cands.push((i, j));
             }
@@ -1936,15 +1939,15 @@ pub fn step_actuators(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
-/// `SmartCursorHelper.Step_ActuationRod` (`:1495-1535`): the held actuation
+/// `SmartCursorHelper.Step_ActuationRod` (`:1504-1544`): the held actuation
 /// rod (3620) re-points at the closest actuated cell — the rod's channel
 /// lock (`Player.cs:2616/:2618`, caller-passed) restricts the actuation
 /// states it toggles.
 pub fn step_actuation_rod(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
-    // `:1497-1498` — the lock reads happen before the gate in the C# (no
+    // `:1506-1507` — the lock reads happen before the gate in the C# (no
     // side effects; the port keeps the order).
     let (rod_lock, rod_lock_setting) = (l.actuation_rod_lock, l.actuation_rod_lock_setting);
-    // `:1500` — the item-kind gate + the focus sentinel.
+    // `:1508` — the item-kind gate + the focus sentinel.
     if l.item.kind != 3620 || fx != -1 || fy != -1 {
         return None;
     }
@@ -1954,7 +1957,7 @@ pub fn step_actuation_rod(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
             let Some(t) = w.tile(i, j) else {
                 continue;
             };
-            // `:1509` — actuated, and the lock accepts its state.
+            // `:1518` — actuated, and the lock accepts its state.
             if t.active() && t.actuator() && (!rod_lock || rod_lock_setting == t.inactive()) {
                 cands.push((i, j));
             }
@@ -1964,18 +1967,18 @@ pub fn step_actuation_rod(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
-/// `SmartCursorHelper.Step_ColoredWrenches` (`:1879-2030`): the held
+/// `SmartCursorHelper.Step_ColoredWrenches` (`:1889-2040`): the held
 /// colour wrench (509/850/851/3612) re-points beside a cell that already
 /// carries the matching wire — the line extends from its ends.
 pub fn step_colored_wrenches(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
-    // `:1881` — the four item kinds + the focus sentinel.
+    // `:1891` — the four item kinds + the focus sentinel.
     if !(l.item.kind == 509 || l.item.kind == 850 || l.item.kind == 851 || l.item.kind == 3612)
         || fx != -1
         || fy != -1
     {
         return None;
     }
-    // `:1886-1902` — the item → channel map.
+    // `:1896-1912` — the item → channel map.
     let num = match l.item.kind {
         509 => 1,
         850 => 2,
@@ -1983,7 +1986,7 @@ pub fn step_colored_wrenches(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> 
         _ => 4,
     };
     let color = wrench_channel(num);
-    // `:1904-1918` — the screen target already carries the wrench's own
+    // `:1914-1929` — the screen target already carries the wrench's own
     // channel → the scan stands down (the C#'s four arms each test the
     // channel that matches `num`).
     let held = wire_at(w, l.screen_target.0, l.screen_target.1, color);
@@ -1994,12 +1997,12 @@ pub fn step_colored_wrenches(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> 
                 if w.tile(i, j).is_none() {
                     continue;
                 }
-                // `:1924` — the cell carries the wrench's channel (the C#'s
+                // `:1937` — the cell carries the wrench's channel (the C#'s
                 // four `||` arms over `!channel || num != n`).
                 if !wire_at(w, i, j, color) {
                     continue;
                 }
-                // `:1931-2006` — the four neighbours lacking the channel
+                // `:1941-2016` — the four neighbours lacking the channel
                 // become the candidates (an out-of-world neighbour is
                 // skipped, as the C#'s border reads never happen).
                 for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
@@ -2014,7 +2017,7 @@ pub fn step_colored_wrenches(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> 
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
-/// `SmartCursorHelper.Step_MulticolorWrench` (`:1725-1877`): the held
+/// `SmartCursorHelper.Step_MulticolorWrench` (`:1734-1887`): the held
 /// multi-wrench (3625) re-points by the selected channels
 /// (`WiresUI.Settings.ToolMode`, `WiresUI.cs:23`) — the cutter arm targets
 /// the wired cells themselves, the placement arm their free neighbours.
@@ -2024,11 +2027,11 @@ pub fn step_multicolor_wrench(
     fx: i32,
     fy: i32,
 ) -> Option<(i32, i32)> {
-    // `:1727` — the item-kind gate + the focus sentinel.
+    // `:1736` — the item-kind gate + the focus sentinel.
     if l.item.kind != 3625 || fx != -1 || fy != -1 {
         return None;
     }
-    // `:1732-1746` — the hovered cell's channels.
+    // `:1741-1759` — the hovered cell's channels.
     let mut hovered: u8 = 0;
     if wire_at(w, l.screen_target.0, l.screen_target.1, wrench_channel(1)) {
         hovered |= multi_tool_mode::RED;
@@ -2042,13 +2045,13 @@ pub fn step_multicolor_wrench(
     if wire_at(w, l.screen_target.0, l.screen_target.1, wrench_channel(4)) {
         hovered |= multi_tool_mode::YELLOW;
     }
-    // `:1748` — the hovered cell already matches the placement channels →
+    // `:1760-1762` — the hovered cell already matches the placement channels →
     // the scan stands down (the C#'s `toolMode & ~Cutter == multiToolMode`).
     let tool_mode = l.tool_mode;
     let matches = (tool_mode & !multi_tool_mode::CUTTER) == hovered;
     let mut cands: Vec<(i32, i32)> = Vec::new();
     if !matches {
-        // `:1750-1756` — the channel arms + the cutter arm.
+        // `:1764-1768` — the channel arms + the cutter arm.
         let (red, blue, green, yellow) = (
             tool_mode & multi_tool_mode::RED != 0,
             tool_mode & multi_tool_mode::BLUE != 0,
@@ -2061,7 +2064,7 @@ pub fn step_multicolor_wrench(
                 if w.tile(i, j).is_none() {
                     continue;
                 }
-                // `:1764-1770` — the cutter arm: the cell itself.
+                // `:1774-1780` — the cutter arm: the cell itself.
                 if cutter
                     && ((wire_at(w, i, j, wrench_channel(1)) && red)
                         || (wire_at(w, i, j, wrench_channel(2)) && blue)
@@ -2070,7 +2073,7 @@ pub fn step_multicolor_wrench(
                 {
                     cands.push((i, j));
                 } else {
-                    // `:1773` — a selected channel must be present.
+                    // `:1783` — a selected channel must be present.
                     if !((wire_at(w, i, j, wrench_channel(1)) && red)
                         || (wire_at(w, i, j, wrench_channel(2)) && blue)
                         || (wire_at(w, i, j, wrench_channel(3)) && green)
@@ -2078,7 +2081,7 @@ pub fn step_multicolor_wrench(
                     {
                         continue;
                     }
-                    // `:1776-1849` — the free neighbours per selected
+                    // `:1787-1862` — the free neighbours per selected
                     // channel (the C#'s non-short-circuit bool `&` reads as
                     // `&&` over pure operands).
                     for channel in [1, 2, 3, 4] {
@@ -2149,7 +2152,7 @@ fn hammers_snap_mouse(l: &Lookup) -> (f32, f32) {
 /// mouse: the idle-gamepad override straight ahead of the player, then the
 /// same 3× axis snap. The C# usage info is a reference type, so the write
 /// also reaches the steps after it (the `SmartAxeAfterPickaxe` axe pass on a
-/// Picksaw, `:125-128`/`:2681`); [`smart_cursor_lookup`] replays that.
+/// Picksaw, `:125-128`/`:2691`); [`smart_cursor_lookup`] replays that.
 fn mine_solids_mouse(l: &Lookup) -> (f32, f32) {
     let center = player_center(l);
     let mut m = l.mouse;
@@ -3307,7 +3310,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
             }
         }
     }
-    // `:1735-1762` — the vote from the mouse, again skipping the altar.
+    // `:1708-1730` — the vote from the mouse, again skipping the altar.
     let mut best: Option<(i32, i32)> = None;
     let mut best_dist = -1.0f32;
     for &(x, y) in &targets {
@@ -3391,7 +3394,7 @@ pub fn reachable_rect(
 /// track 314 at normal gravity) on the screen target returns `None` while that
 /// target sits inside the reachable rect. The screen-target and reach-region
 /// clamps (`:86-87`, `:100-103`) are applied by the caller after building the
-/// rect (`GetTileRegion` itself is unclamped, `TileReachCheckSettings.cs:45-54`).
+/// rect (`GetTileRegion` itself is unclamped, `DataStructures/TileReachCheckSettings.cs:53-62`).
 ///
 /// Returns the re-pointed tile or `None` (the C# writeback
 /// `Main.SmartCursorX/Y = fX/fY`, :157-162, stands when nothing moved).
@@ -3466,10 +3469,10 @@ pub fn smart_cursor_lookup(
         }
     }
     // `:124` — `Step_Pickaxe_MineSolids` rewrites the shared
-    // `providedInfo.mouse` (gamepad override + 3× axis snap, :2359-2381)
+    // `providedInfo.mouse` (gamepad override + 3× axis snap, :2369-2391)
     // before it scans; the C# write survives for the rest of the chain, so
     // the chain's copy takes it now (a Picksaw's axe-after pass reads the
-    // snapped mouse at :2681). The gate is the step's own early-return
+    // snapped mouse at :2691). The gate is the step's own early-return
     // condition, which runs before the mutation.
     if l.item.pick > 0 && focus == (-1, -1) {
         let snapped = mine_solids_mouse(&l);
@@ -3494,7 +3497,7 @@ pub fn smart_cursor_lookup(
         }
     }
     // `:131` — `Step_Hammers` rewrites the shared `providedInfo.mouse` the
-    // same way (:1543-1555); the write reaches every later step, so the
+    // same way (:1552-1564); the write reaches every later step, so the
     // chain's copy takes it after the hammer's own gate.
     if l.item.hammer > 0 && focus == (-1, -1) {
         let snapped = hammers_snap_mouse(&l);
@@ -3647,11 +3650,11 @@ mod tests {
             direction: 1,
             is_mp_client: false,
             mp_miners: MpMinerCounts::default(),
-            player_hitboxes: Vec::new(),
-            npc_hitboxes: Vec::new(),
             player_position: (30.0 * 16.0, 21.0 * 16.0),
             player_width: 20,
             player_height: 42,
+            player_hitboxes: Vec::new(),
+            npc_hitboxes: Vec::new(),
         }
     }
 
@@ -3913,23 +3916,42 @@ mod tests {
     }
 
     #[test]
-    fn test_smart_1_mushroom_seeds_want_corrupt_grass() {
-        // `Step_GrassSeeds` :299 — the mushroom grass seeds (194) only
-        // plant on corrupt grass (59), unlike the plain seeds.
+    fn test_smart_1_hit_line_wall_right_border_walks_out_to_minus_one() {
+        // `Collision.cs:1306-1309` + `:1329`: HitWallSubstep's neighbour read
+        // at the rightmost world column (x + 1 = maxTilesX) throws
+        // IndexOutOfRange in C#, and HitLineWall's catch returns (-1, -1).
+        let mut world = crate::World::new("b".into(), 60, 60);
+        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        let i = world.index(59, 20);
+        world.tiles[i].wall = 2; // dirt wall: unsafe (not Main.wallHouse)
+        assert_eq!(hit_line_wall(&world, 57, 20, 59, 20), (-1, -1));
+        // One column in, the same wall cell is a normal hit.
+        let mut inner = crate::World::new("b".into(), 60, 60);
+        inner.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        let j = inner.index(58, 20);
+        inner.tiles[j].wall = 2;
+        assert_eq!(hit_line_wall(&inner, 57, 20, 58, 20), (58, 20));
+    }
+
+    #[test]
+    fn test_smart_1_mushroom_seeds_want_mud() {
+        // `Step_GrassSeeds` :299 — the mushroom grass seeds (194/195) only
+        // plant on Mud (`TileID.Mud = 59`), unlike the plain seeds
+        // (corrupt grass is `TileID.CorruptGrass = 23`).
         let mut world = w();
-        put(&mut world, 25, 19, 59); // corrupt grass, open on top
+        put(&mut world, 25, 19, 59); // mud, open on top
         let l = lookup(item(194), (25.0 * 16.0, 19.0 * 16.0));
         assert_eq!(
             step_grass_seeds(&world, &l, -1, -1),
             Some((25, 19)),
-            "the mushroom seed re-points at corrupt grass"
+            "the mushroom seed re-points at mud (59)"
         );
         // The same world with the plain seeds finds nothing (dirt only).
         let l2 = lookup(item(62), (25.0 * 16.0, 19.0 * 16.0));
         assert_eq!(
             step_grass_seeds(&world, &l2, -1, -1),
             None,
-            "plain seeds do not target corrupt grass"
+            "plain seeds do not target mud (59)"
         );
     }
 
@@ -5856,5 +5878,119 @@ mod tests {
         );
         // The single-player wrapper checks the holding player only.
         assert_eq!(step_boulders(&world, &l, -1, -1), Some((30, 18)));
+    }
+
+    #[test]
+    fn c28964_step_boulders_reads_the_lookup_player_list() {
+        // `SmartCursorHelper.cs:941-949`: the engine chain's `step_boulders`
+        // vetoes against every active living player the caller passes in
+        // `Lookup::player_hitboxes` (not only the holding player).
+        let mut world = bare();
+        put(&mut world, 30, 19, 1);
+        put(&mut world, 31, 19, 1);
+        let base = lookup(placeable(1311, 138), mouse_at(30, 18));
+        let holding = PlayerHitbox {
+            position: base.player_position,
+            width: base.player_width,
+            height: base.player_height,
+        };
+        let intruder = PlayerHitbox {
+            position: (31.0 * 16.0, 17.0 * 16.0),
+            width: 20,
+            height: 42,
+        };
+        let blocked = Lookup {
+            player_hitboxes: vec![holding, intruder],
+            ..lookup(placeable(1311, 138), mouse_at(30, 18))
+        };
+        assert_eq!(
+            step_boulders(&world, &blocked, -1, -1),
+            None,
+            "a second active living player in player_hitboxes vetoes the spot"
+        );
+        let free = Lookup {
+            player_hitboxes: vec![holding],
+            ..lookup(placeable(1311, 138), mouse_at(30, 18))
+        };
+        assert_eq!(step_boulders(&world, &free, -1, -1), Some((30, 18)));
+    }
+
+    #[test]
+    fn c28969_empty_tile_vetoes_npc_and_player_hitboxes() {
+        // `Collision.cs:1361-1383`: `Step_BlocksLines`'s `Collision.EmptyTile`
+        // filter rejects a cell inside an active NPC's or another eligible
+        // player's hitbox, not only the holding player's.
+        let world = w(); // the fixture's floor row at y = 20
+        let blocks = Lookup {
+            smart_blocks_enabled: true,
+            ..lookup(placeable(1, 1), mouse_at(25, 19))
+        };
+        assert_eq!(
+            step_blocks_lines(&world, &blocks, -1, -1),
+            Some((25, 19)),
+            "the closest anchored cell is the target with no blocker"
+        );
+        let npc = PlayerHitbox {
+            position: (25.0 * 16.0, 19.0 * 16.0),
+            width: 16,
+            height: 16,
+        };
+        let npc_blocked = Lookup {
+            npc_hitboxes: vec![npc],
+            ..lookup(placeable(1, 1), mouse_at(25, 19))
+        };
+        assert_eq!(
+            step_blocks_lines(&world, &npc_blocked, -1, -1),
+            Some((24, 19)),
+            "an active NPC over the nearest cell rejects it and the next cell wins"
+        );
+        let peer = PlayerHitbox {
+            position: (25.0 * 16.0, 19.0 * 16.0),
+            width: 20,
+            height: 42,
+        };
+        let peer_blocked = Lookup {
+            player_hitboxes: vec![
+                PlayerHitbox {
+                    position: blocks.player_position,
+                    width: blocks.player_width,
+                    height: blocks.player_height,
+                },
+                peer,
+            ],
+            ..lookup(placeable(1, 1), mouse_at(25, 19))
+        };
+        assert_eq!(
+            step_blocks_lines(&world, &peer_blocked, -1, -1),
+            Some((24, 19)),
+            "another eligible player's hitbox rejects the nearest cell too"
+        );
+    }
+
+    #[test]
+    fn c28968_acorns_use_the_tile_overload_of_solid_tile2() {
+        // `SmartCursorHelper.cs:2065` calls `WorldGen.SolidTile2(Tile)`
+        // (`WorldGen.cs:70895-70912`), which has no platform arm: a
+        // top-sloped platform (19) is not an acorn ground.
+        let mut world = bare();
+        // The grass neighbours keep the removal pass (`:2106-2146`) alive;
+        // only the platform cell can be a candidate under the old indexed
+        // overload (a top-sloped platform is not in the 15-tile list, so
+        // the grass cells' own rows are dropped).
+        put(&mut world, 24, 22, 2);
+        put(&mut world, 26, 22, 2);
+        let i = world.index(25, 22);
+        world.tiles[i] = Tile {
+            kind: 19,
+            flags: crate::tile::FLAG_ACTIVE,
+            ..Default::default()
+        };
+        world.tiles[i].set_slope(1); // top slope
+        let l = acorn_lookup(27, mouse_at(25, 21));
+        assert_eq!(
+            step_acorns(&world, &l, -1, -1),
+            None,
+            "a top-sloped platform fails the Tile-overload SolidTile2"
+        );
     }
 }

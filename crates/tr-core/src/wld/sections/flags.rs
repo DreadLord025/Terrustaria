@@ -1186,6 +1186,29 @@ mod tests {
         assert_eq!(&back.tree_tops[2..], &world.tree_tops[2..]);
     }
 
+    /// c29790-c29797: `LoadWorldFlags`/`SaveWorldFlags` keep the ice/jungle/hell
+    /// back styles and `moonPhase` as full `int` (`WorldFile.cs:2091-2093,2100`
+    /// read / `:1284-1286,1293` write), not a truncated byte: out-of-byte values
+    /// round-trip unchanged.
+    #[test]
+    fn c29790_back_styles_and_moon_phase_round_trip_any_i32() {
+        let mut world = World::new("BackStyles".into(), 8, 6);
+        world.ice_back_style = 300;
+        world.jungle_back_style = -5;
+        world.hell_back_style = 1000;
+        world.moon_phase = -7;
+        let mut w = crate::binio::Writer::new();
+        write(&mut w, &world);
+        let bytes = w.into_inner();
+        let mut r = crate::wld::Reader::new(&bytes);
+        let mut back = World::new("BackStyles".into(), 8, 6);
+        read(&mut r, &mut back, 329).expect("out-of-byte style/moon values load");
+        assert_eq!(back.ice_back_style, 300, "iceBackStyle keeps the full int32");
+        assert_eq!(back.jungle_back_style, -5, "jungleBackStyle keeps the sign");
+        assert_eq!(back.hell_back_style, 1000, "hellBackStyle keeps the full int32");
+        assert_eq!(back.moon_phase, -7, "moonPhase keeps the full int32");
+    }
+
     /// c3209 / a20-113: `WorldFileData.SetSeed` (`WorldFileData.cs:383-387`)
     /// stores `_seed = TranslateSeed(text)`, an `int` (`Crc32.Calculate`,
     /// `:389-400`, can be negative). The header parser zero-extends that int to

@@ -1490,6 +1490,8 @@ fn release_npc_impl(
         if let Some(p) = app.player.as_ref() {
             if let Some(slot) = players.get_mut(app.local_id as usize) {
                 *slot = crate::npc_target::session_candidate_for(p, kind);
+                // Audit 4 c12733 — the live tank-pet box (`NPC.cs:78654-78663`).
+                slot.tank_pet = crate::npc_target::tank_pet_candidate(p, &app.projectiles);
             }
         }
         for (&id, p) in &app.remote_players {

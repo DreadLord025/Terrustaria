@@ -3,12 +3,12 @@
 //! invented spellings (`ProjectileID.Count` = 1137, `ProjectileID.cs:2726`).
 //! The constant spellings are also the localization keys
 //! (`Lang.FillNameCacheArray<ProjectileID, short>("ProjectileName", ...)`,
-//! `Lang.cs:516`).
+//! `Lang.cs:547`).
 
 /// `ProjectileID`'s `short` constants — `(id, const name)`; the name cache
-/// filters on `FieldType == typeof(short)` (`Lang.cs:456-458`, `:516`), so
-/// the `int` alias `FixedDamageForRockets` (`ProjectileID.cs:46`) is
-/// excluded and id 60 keeps `MythrilDrill` (`ProjectileID.cs:674`).
+/// filters on `FieldType == typeof(short)` (`Lang.cs:488`, `:547`), so
+/// the `int` alias `FixedDamageForRockets` (`ProjectileID.cs:191`) is
+/// excluded and id 60 keeps `MythrilDrill` (`ProjectileID.cs:572`).
 pub const PROJECTILE_ID: &[(i32, &str)] = &[
     (0, "None"),
     (1, "WoodenArrowFriendly"),
@@ -1152,9 +1152,9 @@ pub const PROJECTILE_ID: &[(i32, &str)] = &[
 /// `ProjectileID.Count` (`ProjectileID.cs:2726`): 1137.
 pub const PROJECTILE_COUNT: i32 = 1137;
 
-/// `Main.projHook` (`Main.cs:701`, filled at `:6618-6624`): the projectiles
+/// `Main.projHook` (`Main.cs:782`, filled at `:6897-6909`): the projectiles
 /// whose `aiStyle` is 7 — the grappling hooks. The tooltip's equipable gate
-/// reads it (`Main.cs:20816`).
+/// reads it (`Main.cs:21220`).
 pub fn is_hook_projectile(id: i32) -> bool {
     matches!(
         id,
@@ -1208,10 +1208,10 @@ mod tests {
         for id in 0..PROJECTILE_COUNT {
             assert!(ids.contains(&id), "id {id} missing from the walk");
         }
-        // Id 60 carries only the `short` spelling. `ProjectileID.cs:46` has
+        // Id 60 carries only the `short` spelling. `ProjectileID.cs:191` has
         // `public const int FixedDamageForRockets = 60`, but the name cache
-        // filters on `FieldType == typeof(short)` (`Lang.cs:456-458`, `:516`),
-        // so the `int` alias drops out and `MythrilDrill` (`ProjectileID.cs:674`)
+        // filters on `FieldType == typeof(short)` (`Lang.cs:488`, `:547`),
+        // so the `int` alias drops out and `MythrilDrill` (`ProjectileID.cs:572`)
         // is the only one left.
         let at_60: Vec<&str> = PROJECTILE_ID
             .iter()
@@ -1220,7 +1220,7 @@ mod tests {
             .collect();
         assert_eq!(at_60, vec!["MythrilDrill"]);
         // The sampled spellings (`Shuriken = 3`, `None = 0`,
-        // `ProjectileID.cs:560`/`:554`).
+        // `ProjectileID.cs:458`/`:452`).
         assert_eq!(projectile_const_name(3), "Shuriken");
         assert_eq!(projectile_const_name(0), "None");
         for id in 0..PROJECTILE_COUNT {

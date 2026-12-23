@@ -35,10 +35,19 @@ use crate::gpu::{Gpu, offscreen_target_on};
 /// (`:151-152`), `uZoom` (`:156`), `uMultiChunkScene` (`:157`), `uImageSize[0]`
 /// (`:158`; `CheckCachedParameters` caches all four at `:125-135`) and the
 /// per-slot image sizes/samplers of the `_uAssetImages`/`_uCustomImages` loop
-/// (`:159-185`): the port sends only the noise image's dims as `image_size`
-/// (`uImageSize[1]`), and binds the water mask at image slot 1 without a
-/// `uImageSize[2]` or sampler (see [`FilterImages`]). Field order is the
-/// WGSL layout in `post.wgsl` — do not reorder one without the other.
+/// (`:159-185`). Vanilla's `WaterShaderData.Apply` binds two images: the
+/// ripple/distortion buffer at image index 1 (`WaterShaderData.cs:371`, an
+/// explicit `UseImage` row carrying `uImageSize[2]`) and
+/// `Main.waterTarget.Texture` at image index 2 with `SamplerState.PointClamp`
+/// (`WaterShaderData.cs:372` -> device `Textures[3]`/`SamplerStates[3]`/
+/// `uImageSize[3]`, `ScreenShaderData.cs:168-183`); `Main.waterTarget` is a
+/// `WorldSceneLayerTarget` `RenderTarget2D` in `BackBufferFormat`
+/// (`WorldSceneLayerTarget.cs:40`), not an R8 mask. The port sends only the
+/// noise image's dims as `image_size` (`uImageSize[1]`) and binds its own
+/// single R8 coverage mask at WGSL binding 5 with `scene_sampler` and no
+/// per-image size/sampler (see [`FilterImages`] and the docs/ANALYSIS.md
+/// WaterDistortion deviation). Field order is the WGSL layout in `post.wgsl`
+/// — do not reorder one without the other.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct FilterParams {
@@ -320,8 +329,17 @@ pub struct PostPipeline {
     params_bufs: Vec<wgpu::Buffer>,
     /// Bound when no water mask is supplied: 1x1, R = 0 (nothing is water).
     mask_fallback: (wgpu::Texture, wgpu::TextureView),
-    /// Nearest/clamp — pixel-exact scene read (identity precondition, DW-2.1).
+    /// Nearest/clamp — pixel-exact scene read for the non-distorting passes
+    /// (identity precondition, DW-2.1).
     scene_sampler: wgpu::Sampler,
+    /// The XNA `SpriteBatch` default `LinearClamp` (`FilterManager.cs:148,170`
+    /// begin with no sampler argument; `ScreenShaderData.Apply` only overrides
+    /// `SamplerStates[i + 1]`, never slot 0). The passes that displace the
+    /// scene uv (`FilterHeatDistortion`/`FilterMoonLordShake`/`FilterMoonLord`)
+    /// sample the scene through it; `WaterShaderData.Apply` sets slot 0 to
+    /// `PointClamp` (`WaterShaderData.cs:367`), so the water pass keeps the
+    /// nearest sampler.
+    scene_sampler_linear: wgpu::Sampler,
     /// POT arm of the vanilla noise sampler rule: `LinearWrap`
     /// (`ScreenShaderData.cs:175-177`). `Images/Misc/noise` is 256x256.
     noise_sampler: wgpu::Sampler,
@@ -465,6 +483,15 @@ impl PostPipeline {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
+        let scene_sampler_linear = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("post-scene-sampler-linear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
         let noise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("post-noise-sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -549,6 +576,7 @@ impl PostPipeline {
             params_bufs,
             mask_fallback: (mask_tex, mask_view),
             scene_sampler,
+            scene_sampler_linear,
             noise_sampler,
             noise_sampler_clamp,
             noise_sampler_point,

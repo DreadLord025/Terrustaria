@@ -26,8 +26,8 @@ pub struct ChatContext<'a> {
     pub eclipse: bool,
     pub slime_rain: bool,
     pub hard_mode: bool,
-    /// `Main.moonPhase` (0..7).
-    pub moon_phase: u8,
+    /// `Main.moonPhase` (0..7 at runtime; the `.wld` stores a raw `int`).
+    pub moon_phase: i32,
     pub remix_world: bool,
     pub raining: bool,
     pub storming: bool,

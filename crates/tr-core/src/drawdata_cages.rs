@@ -1,30 +1,31 @@
 //! The critter-cage animator — `Main.AnimateTiles_CritterCages`
-//! (`Main.cs:13511-16596`) plus its three helpers `UpdateOwlCageFrames`
-//! (`:16598-16604`), `UpdateDragonflyJarFrames` (`:16606-16615`) and the
-//! per-slot bodies `UpdateOwlCageFrame` (`:16617-16666`) /
-//! `UpdateDragonflyJarFrame` (`:16668-16727`).
+//! (`Main.cs:13784-16869`) plus its three helpers `UpdateOwlCageFrames`
+//! (`:16871-16877`), `UpdateDragonflyJarFrames` (`:16879-16888`) and the
+//! per-slot bodies `UpdateOwlCageFrame` (`:16890-16939`) /
+//! `UpdateDragonflyJarFrame` (`:16941-17002`).
 //!
-//! C# advances the per-slot `Main.*CageFrame` tables (`Main.cs:66901-66972`,
+//! C# advances the per-slot `Main.*CageFrame` tables (`Main.cs:1544-1688`,
 //! `Main.cageFrames = 25`) once per client update at the tail of
-//! `AnimateTiles` (`Main.cs:19303`), gated on `Main.critterCage` — a flag the
-//! tile draw sets while a cage tile is in view (`TileDrawing.cs:5672` etc.,
-//! cleared at the non-solid layer's start, `:474`). The draw side reads the
+//! `AnimateTiles` (`Main.cs:19583`), gated on `Main.critterCage` — a flag the
+//! tile draw sets while a cage tile is in view
+//! (`GameContent/Drawing/TileDrawing.cs:5780` etc., cleared at the non-solid
+//! layer's start, `:479`). The draw side reads the
 //! tables through `drawdata_furniture::cage_draw_data`'s `frame_of` lookup
 //! (W4-f14 wiring: `render/tiles.rs` after `apply_cases_a`, the C#
 //! first-switch position; the chest half rides the same post-pass at the
-//! `CacheSpecialDraws_Part2` position, `DrawSingleTile` `:993`).
+//! `CacheSpecialDraws_Part2` position, `DrawSingleTile` `:1002`).
 //!
 //! Determinism: every roll rides the caller's [`UnifiedRandom`] — the port's
 //! exact `Main.rand` Knuth subtractive stream — in source order, INCLUDING
 //! the draws the decompiled C# takes on paths whose result is discarded
-//! (the mallard/duck `Next(3)` short-circuit at `:13895`/`:13955`, the bird
-//! frame-1 `Next(3)` at `:14397`, the butterfly `Next(3, 16)` at `:16411`,
+//! (the mallard/duck `Next(3)` short-circuit at `:14168`/`:14228`, the bird
+//! frame-1 `Next(3)` at `:14670`, the butterfly `Next(3, 16)` at `:16684`,
 //! the jellyfish mode rolls). No other RNG is touched.
 //!
 //! State lifetime: the tables are PROCESS state in C# — allocated once
-//! (`Main.cs:66902-66972`) and never re-zeroed per world (the world-load
-//! reset `:8393-8394` covers `tileFrame`/`tileFrameCounter` only). The
-//! startup warm-up `Initialize_TileAndNPCData2` (`Main.cs:6800-6807`) runs
+//! (`Main.cs:1544-1688`) and never re-zeroed per world (the world-load
+//! reset `:8679-8680` covers `tileFrame`/`tileFrameCounter` only). The
+//! startup warm-up `Initialize_TileAndNPCData2` (`Main.cs:7086-7093`) runs
 //! 3600 ticks with `critterCage` forced true before any world loads; the
 //! port replays it in [`CritterCageAnimator::new`] on a fresh world-seed
 //! `Main.rand` clone (the documented `NamedRngs::global` seed deviation) —
@@ -36,7 +37,7 @@ use crate::unified_random::UnifiedRandom;
 
 const N: usize = CAGE_FRAMES as usize;
 
-/// One 1-D `Main.*CageFrame` table pair (`Main.cs:66902-66972`).
+/// One 1-D `Main.*CageFrame` table pair (`Main.cs:1544-1688`).
 #[derive(Clone, Debug, Default)]
 struct CageTable {
     frame: [i32; N],
@@ -44,7 +45,7 @@ struct CageTable {
 }
 
 /// One 2-D table pair (`butterfly[9, N]`, `dragonfly[7, N]`, `scorpion[2, N]`,
-/// `slug[3, N]`, `jellyfish[3, N]` — `Main.cs:66924-66966`).
+/// `slug[3, N]`, `jellyfish[3, N]` — `Main.cs:1594-1676`).
 #[derive(Clone, Debug)]
 struct CageTable2<const R: usize> {
     frame: [[i32; N]; R],
@@ -60,20 +61,20 @@ impl<const R: usize> Default for CageTable2<R> {
     }
 }
 
-/// `Main.critterCage` (`Main.cs:1445`) plus every `Main.*CageFrame` /
-/// `*FrameCounter` / `*Mode` array of `Main.cs:66902-66972`, in declaration
+/// `Main.critterCage` (`Main.cs:1546`) plus every `Main.*CageFrame` /
+/// `*FrameCounter` / `*Mode` array of `Main.cs:1544-1688`, in declaration
 /// order. All tables start zeroed; [`Self::new`] replays the C# startup
 /// warm-up so the first drawn frame is the post-init state.
 #[derive(Clone, Debug)]
 pub struct CritterCageAnimator {
     /// `Main.critterCage` — set by the draw while a cage is in view
-    /// (`TileDrawing.cs:5672/:5781/:5838/:5846/:5856/:5874/:5893/:5903`),
-    /// cleared at the non-solid layer start (`:474`); gates the tick.
+    /// (`GameContent/Drawing/TileDrawing.cs:5780/:5889/:5946/:5954/:5964/:5982/:6001/:6012`),
+    /// cleared at the non-solid layer start (`:479`); gates the tick.
     pub critter_cage: bool,
     bunny: CageTable,
     squirrel: CageTable,
-    /// `Main.squirrelCageFrameOrange` (`Main.cs:1455-1457`): animated
-    /// (`:13752-13885`) but read by NO draw arm — kept for stream fidelity.
+    /// `Main.squirrelCageFrameOrange` (`Main.cs:1556-1558`): animated
+    /// (`:14025-14158`) but read by NO draw arm — kept for stream fidelity.
     squirrel_orange: CageTable,
     mallard: CageTable,
     duck: CageTable,
@@ -97,7 +98,7 @@ pub struct CritterCageAnimator {
     turtle: CageTable,
     fairy_jar: CageTable,
     jellyfish: CageTable2<3>,
-    /// `Main.jellyfishCageMode` (`byte[3, cageFrames]`, `Main.cs:66948`) —
+    /// `Main.jellyfishCageMode` (`byte[3, cageFrames]`, `Main.cs:1640`) —
     /// the tile-light scanner's `cage_mode` input (`frame/draw.rs`).
     pub jellyfish_mode: [[u8; N]; 3],
     worm: CageTable,
@@ -120,11 +121,11 @@ impl Default for CritterCageAnimator {
 }
 
 impl CritterCageAnimator {
-    /// The zero tables (`Main.cs:66902-66972`) plus the startup warm-up
-    /// `Initialize_TileAndNPCData2` (`Main.cs:6800-6807`): `critterCage =
+    /// The zero tables (`Main.cs:1544-1688`) plus the startup warm-up
+    /// `Initialize_TileAndNPCData2` (`Main.cs:7086-7093`): `critterCage =
     /// true`, 3600 `AnimateTiles_CritterCages()` ticks, `critterCage =
     /// false`. `world_seed` seeds the warm-up's `Main.rand` clone (the C#
-    /// uses the process stream seeded `DateTime.Now.Ticks`, `:6463` — the
+    /// uses the process stream seeded `DateTime.Now.Ticks`, `:6746` — the
     /// port's documented world-seed stand-in); the caller's live stream is
     /// untouched.
     pub fn new(world_seed: i32) -> Self {
@@ -138,7 +139,7 @@ impl CritterCageAnimator {
         a
     }
 
-    /// The bare allocation state (`Main.cs:66902-66972`) — every table and
+    /// The bare allocation state (`Main.cs:1544-1688`) — every table and
     /// mode zero, `critterCage` false. No warm-up; the vanilla t=0 draw
     /// state the furniture tests pin.
     pub fn zeroed() -> Self {
@@ -187,7 +188,7 @@ impl CritterCageAnimator {
     /// The `frame_of(table, row, idx)` lookup
     /// [`crate::drawdata_furniture::cage_draw_data`] consumes — the C#
     /// `Main.<animal>CageFrame[row, idx]` reads of the four `case` groups
-    /// (`TileDrawing.cs:5674-5753/:5783-5830/:5833-5897/:5898-5907`).
+    /// `GameContent/Drawing/TileDrawing.cs:5782-5861/:5891-5938/:5941-6006/:6007-6017`).
     pub fn frame_of(&self, table: CageAnim, row: i32, idx: i32) -> i32 {
         let i = idx as usize;
         let r = row as usize;
@@ -229,11 +230,14 @@ impl CritterCageAnimator {
     }
 
     /// G6 key input (the `TileAnimator::anim_key` convention): FNV-1a over
-    /// every FRAME table's raw `i32` little-endian bytes, in struct order.
-    /// The counters and modes are deliberately excluded — they are animator
-    /// internals the draw never reads directly (`frame_of` is the only draw
-    /// input; the owl frame IS a pure counter function and rides via its
-    /// frame table). Deterministic, order-sensitive, no RNG.
+    /// every FRAME table's raw `i32` little-endian bytes, in struct order,
+    /// plus the mode bytes (each fed as `i32`): `jellyfish_mode` is a
+    /// tile-light input (`LightParams::cage_mode`, read by
+    /// `TileLightScanner`), and the fish-bowl/butterfly modes are animator
+    /// state that can flip without a frame change. The counters are
+    /// deliberately excluded — the draw never reads them (`frame_of` is the
+    /// only draw input; the owl frame IS a pure counter function and rides
+    /// via its frame table). Deterministic, order-sensitive, no RNG.
     pub fn anim_key(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         let mut feed = |v: i32| {
@@ -302,17 +306,30 @@ impl CritterCageAnimator {
                 feed(v);
             }
         }
+        for row in &self.jellyfish_mode {
+            for &m in row {
+                feed(m as i32);
+            }
+        }
+        for &m in &self.fish_bowl_mode {
+            feed(m as i32);
+        }
+        for row in &self.butterfly_mode {
+            for &m in row {
+                feed(m as i32);
+            }
+        }
         h
     }
 
     /// One client update — `Main.AnimateTiles_CritterCages()`
-    /// (`Main.cs:13511-16596`), in source order. The `critterCage` gate
-    /// (`:13513-13516`) returns before ANY draw; the per-animal loops then
+    /// (`Main.cs:13784-16869`), in source order. The `critterCage` gate
+    /// (`:13786-13789`) returns before ANY draw; the per-animal loops then
     /// run in the C# order (the orange squirrel loop rides between the
-    /// squirrel and the mallard, `:13752`).
+    /// squirrel and the mallard, `:14025`).
     pub fn animate_critter_cages(&mut self, rand: &mut UnifiedRandom) {
         if !self.critter_cage {
-            return; // Main.cs:13513-13516
+            return; // Main.cs:13786-13789
         }
         // Each shared-shape loop clones its table ONCE, walks all 25 slots
         // (only the loop's own table mutates inside it — same reads as the
@@ -385,7 +402,7 @@ impl CritterCageAnimator {
         for i in 0..N {
             self.step_pufferfish(i, rand);
         }
-        self.update_owl_cage_frames(rand); // Main.cs:15476
+        self.update_owl_cage_frames(rand); // Main.cs:15749
         let mut t = self.snail.clone();
         for i in 0..N {
             Self::step_snail(&mut t, i, 45, 3600, 60, 7200, rand);
@@ -406,7 +423,7 @@ impl CritterCageAnimator {
             self.step_worm(i, rand);
         }
         for r in 0..3 {
-            let wrap = [24, 31, 34][r]; // Main.cs:15859-15873
+            let wrap = [24, 31, 34][r]; // Main.cs:16132-16146
             for i in 0..N {
                 self.step_slug(r, i, wrap, rand);
             }
@@ -426,7 +443,7 @@ impl CritterCageAnimator {
         for i in 0..N {
             self.step_water_strider(i, rand);
         }
-        self.step_fairy_jar(rand); // Main.cs:16197-16227
+        self.step_fairy_jar(rand); // Main.cs:16470-16500
         for i in 0..N {
             self.step_fish_bowl(i, rand);
         }
@@ -438,7 +455,7 @@ impl CritterCageAnimator {
                 self.step_butterfly(r, i, rand);
             }
         }
-        self.update_dragonfly_jar_frames(rand); // Main.cs:16526
+        self.update_dragonfly_jar_frames(rand); // Main.cs:16799
         for r in 0..3 {
             for i in 0..N {
                 self.step_jellyfish(r, i, rand);
@@ -451,7 +468,7 @@ impl CritterCageAnimator {
     // clone keeps the borrow checker out of the `self` + `rand` split; the
     // mutated clone is written back before the next slot runs.
 
-    /// The bunny loop body (`Main.cs:13517-13617`) — a free fn over the
+    /// The bunny loop body (`Main.cs:13790-13890`) — a free fn over the
     /// caller's table clone; the write-back is the loop's tail.
     fn step_bunny(t: &mut CageTable, i: usize, rand: &mut UnifiedRandom) {
         let f = t.frame[i];
@@ -519,8 +536,8 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The squirrel loop body (`Main.cs:13618-13751`); the orange table
-    /// rides the SAME body (`:13752-13885`, `squirrelCageFrameOrange`) — a
+    /// The squirrel loop body (`Main.cs:13891-14024`); the orange table
+    /// rides the SAME body (`:14025-14158`, `squirrelCageFrameOrange`) — a
     /// free fn over the caller's table clone (the grey/orange split stays
     /// in `animate_critter_cages`). The 2..3 wrap rolls `Next(5)` (0 → idle
     /// 0, else loop 2) and the 11..12 arm counts `< 5` with the frame bump
@@ -608,11 +625,11 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The mallard loop body (`Main.cs:13886-14013`); the duck rides the
-    /// SAME body (`:14014-14141`). The idle arms' `(f == 0 && Next(3) != 0)
+    /// The mallard loop body (`Main.cs:14159-14286`); the duck rides the
+    /// SAME body (`:14287-14414`). The idle arms' `(f == 0 && Next(3) != 0)
     /// || (f == 4 && Next(5) == 0)` short-circuit is load-bearing for the
     /// stream: at f 4 the `Next(3)` is NOT drawn; at f 0 with `Next(3) == 0`
-    /// the `Next(5)` is NOT drawn (`:13895`/`:13955`).
+    /// the `Next(5)` is NOT drawn (`:14168`/`:14228`).
     fn step_duck(t: &mut CageTable, i: usize, rand: &mut UnifiedRandom) {
         let f = t.frame[i];
         if f == 0 || f == 4 {
@@ -682,7 +699,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The grebe loop (`Main.cs:14142-14211`): the counter bumps FIRST,
+    /// The grebe loop (`Main.cs:14415-14484`): the counter bumps FIRST,
     /// the idle thresholds roll per-slot (0/7 → `Next(300, 400)`, 16/20 →
     /// `Next(480, 600)`, else the static 5), then the frame arms.
     fn step_grebe(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -725,7 +742,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The seagull loop (`Main.cs:14212-14371`): the counter-first shape
+    /// The seagull loop (`Main.cs:14485-14644`): the counter-first shape
     /// with three threshold classes (0/14 → `Next(180, 250)`, 15..18 → 66,
     /// 9..13 → 78, else 6) and the two sub-counter ladders that re-derive
     /// the flap frame from `counter % 66` / `% 78` while below threshold.
@@ -769,7 +786,7 @@ impl CritterCageAnimator {
                 t.frame[i] = 0;
             }
         } else if preen {
-            // Main.cs:14269-14313 — the % 66 preen ladder.
+            // Main.cs:14542-14587 — the % 66 preen ladder.
             let n = t.counter[i] % 66;
             t.frame[i] = if n > 60 {
                 15
@@ -795,7 +812,7 @@ impl CritterCageAnimator {
                 15
             };
         } else if flap {
-            // Main.cs:14317-14369 — the % 78 flap ladder.
+            // Main.cs:14590-14643 — the % 78 flap ladder.
             let n = t.counter[i] % 78;
             t.frame[i] = if n > 72 {
                 9
@@ -827,8 +844,9 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The bird loop body (`Main.cs:14372-14507`); blue bird (`:14508-14643`)
-    /// and red bird (`:14644-14779`) ride the SAME body. The frame-1 arm's
+    /// The bird loop body (`Main.cs:14645-14780`); blue bird
+    /// (`:14781-14916`) and red bird (`:14917-15052`) ride the SAME body.
+    /// The frame-1 arm's
     /// `counter > Next(900, 18000) && Next(3) == 0` short-circuit keeps the
     /// second roll gated; the 2..5 arm rolls `Next(3)` only at frame 3.
     fn step_bird(t: &mut CageTable, i: usize, rand: &mut UnifiedRandom) {
@@ -919,7 +937,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The macaw loop (`Main.cs:14780-14878`): the `> 5` / `> 6` counter
+    /// The macaw loop (`Main.cs:15053-15151`): the `> 5` / `> 6` counter
     /// idioms (strict) and the two wrap rolls (`Next(3)` at 19/10).
     fn step_macaw(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.macaw;
@@ -984,7 +1002,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The scorpion loop (`Main.cs:14879-15038`), row-major over the 2-row
+    /// The scorpion loop (`Main.cs:15152-15311`), row-major over the 2-row
     /// table. The idle arm's nested `Next(7)/Next(4)/Next(3)` cascade and
     /// the 14..15 / 16..17 arms' unconditional `Next(5)` (drawn INSIDE the
     /// `>= 5` / `>= 5` counter gate, after the wrap) are verbatim.
@@ -1095,7 +1113,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The penguin loop (`Main.cs:15039-15203`). The 10..11 arm's
+    /// The penguin loop (`Main.cs:15312-15476`). The 10..11 arm's
     /// `> 3` wrap check always fires: the bump takes 10/11 to 11/12, so
     /// its `Next(3)` roll (→ 8 or 10) is live every time.
     fn step_penguin(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1179,7 +1197,7 @@ impl CritterCageAnimator {
             t.counter[i] = 0;
             t.frame[i] += 1;
             if t.frame[i] > 3 {
-                // Main.cs:15166 — always true: 10/11 bump to 11/12.
+                // Main.cs:15439 — always true: 10/11 bump to 11/12.
                 t.frame[i] = if rand.next_max(3) == 0 { 8 } else { 10 };
             }
         } else if (12..=14).contains(&f) {
@@ -1202,7 +1220,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The turtle loop (`Main.cs:15204-15233`): counter-first, the idle
+    /// The turtle loop (`Main.cs:15477-15506`): counter-first, the idle
     /// frames 0/15/31 roll `Next(180, 250)`, else the static 8.
     fn step_turtle(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.turtle;
@@ -1231,7 +1249,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The seahorse loop (`Main.cs:15234-15273`): counter-first with three
+    /// The seahorse loop (`Main.cs:15507-15546`): counter-first with three
     /// threshold classes (0/13 → `Next(220, 340)`, 4/9/17/22 → 10, ≥25 → 6,
     /// else 7).
     fn step_seahorse(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1269,12 +1287,12 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The pufferfish loop (`Main.cs:15274-15475`): frames 0..40 swim with
+    /// The pufferfish loop (`Main.cs:15547-15748`): frames 0..40 swim with
     /// a `Next(75)` puff roll per step; frames ≥41 run the inflate/deflate
     /// counter machine (`num24 = 7`, `num25 = 183`, `num26 = 175`).
     fn step_pufferfish(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.pufferfish;
-        let num22 = 40; // Main.cs:15274
+        let num22 = 40; // Main.cs:15547
         let f = t.frame[i];
         if (0..=num22).contains(&f) {
             t.counter[i] += 1;
@@ -1287,7 +1305,7 @@ impl CritterCageAnimator {
                 t.frame[i] = 0;
             }
             if rand.next_max(75) == 0 {
-                // Main.cs:15292-15325 — the puff start-frame switch.
+                // Main.cs:15565-15598 — the puff start-frame switch.
                 t.frame[i] = match t.frame[i] {
                     0..=2 => 41,
                     8..=10 => 46,
@@ -1300,16 +1318,16 @@ impl CritterCageAnimator {
             }
             return;
         }
-        let num24 = 7; // Main.cs:15329
-        let num25 = 5 * num24 * 5 + 8; // 183 (:15330)
-        let num26 = num25 - 8; // 175 (:15331)
+        let num24 = 7; // Main.cs:15602
+        let num25 = 5 * num24 * 5 + 8; // 183 (:15603)
+        let num26 = num25 - 8; // 175 (:15604)
         t.counter[i] += 1;
         if t.counter[i] < num26 {
             let mut num27 = t.counter[i] / num24;
             if num27 > 3 {
                 num27 = 3;
             }
-            // Main.cs:15340-15380 — the inflate ladder.
+            // Main.cs:15613-15653 — the inflate ladder.
             t.frame[i] = match t.frame[i] {
                 46..=50 => 46 + num27,
                 51..=55 => 51 + num27,
@@ -1319,7 +1337,7 @@ impl CritterCageAnimator {
                 _ => 41 + num27,
             };
         } else {
-            // Main.cs:15384-15424 — the fully-puffed hold frame.
+            // Main.cs:15657-15697 — the fully-puffed hold frame.
             t.frame[i] = match t.frame[i] {
                 46..=50 => 50,
                 51..=55 => 55,
@@ -1331,7 +1349,7 @@ impl CritterCageAnimator {
         }
         if t.counter[i] >= num25 {
             t.counter[i] = 0;
-            // Main.cs:15429-15473 — the deflate exit back to the swim row.
+            // Main.cs:15702-15746 — the deflate exit back to the swim row.
             t.frame[i] = match t.frame[i] {
                 41..=45 => 1,
                 46..=50 => 9,
@@ -1344,7 +1362,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// `Main.UpdateOwlCageFrames` (`Main.cs:16598-16604`) — the 25-slot
+    /// `Main.UpdateOwlCageFrames` (`Main.cs:16871-16877`) — the 25-slot
     /// loop over `UpdateOwlCageFrame`.
     fn update_owl_cage_frames(&mut self, rand: &mut UnifiedRandom) {
         for i in 0..N {
@@ -1352,7 +1370,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// `Main.UpdateOwlCageFrame` (`Main.cs:16617-16666`): the counter is a
+    /// `Main.UpdateOwlCageFrame` (`Main.cs:16890-16939`): the counter is a
     /// pure state machine (`% 40` phases × 4 blocks) — the frame is a
     /// function of the counter, no separate frame memory in the C# logic.
     fn update_owl_cage_frame(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1399,8 +1417,8 @@ impl CritterCageAnimator {
         t.frame[i] = num3;
     }
 
-    /// The snail loop body (`Main.cs:15477-15549`); snail2 rides the SAME
-    /// body with its own constants (`:15550-15622`): idle `Next(lo1, hi1)`
+    /// The snail loop body (`Main.cs:15750-15822`); snail2 rides the SAME
+    /// body with its own constants (`:15823-15895`): idle `Next(lo1, hi1)`
     /// = (45, 3600) / (30, 2700), hide `Next(lo2, hi2)` = (60, 7200) /
     /// (45, 5400). The DOUBLE `f == 1 && Next(3) == 0` arm is verbatim —
     /// the second roll only draws when the first missed.
@@ -1462,7 +1480,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The frog loop (`Main.cs:15623-15723`). The 18..23 arm's `> 17`
+    /// The frog loop (`Main.cs:15896-15996`). The 18..23 arm's `> 17`
     /// wrap fires EVERY 5-tick step (the frames are already past 17) —
     /// verbatim, with its `Next(3)` roll.
     fn step_frog(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1519,7 +1537,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The mouse loop (`Main.cs:15724-15829`).
+    /// The mouse loop (`Main.cs:15997-16102`).
     fn step_mouse(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.mouse;
         let f = t.frame[i];
@@ -1597,7 +1615,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The worm loop (`Main.cs:15830-15858`): every tick rolls
+    /// The worm loop (`Main.cs:16103-16131`): every tick rolls
     /// `Next(30, 91)` as the threshold, then `Next(4)` gates the bump.
     fn step_worm(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.worm;
@@ -1618,7 +1636,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The slug loop (`Main.cs:15874-15884`): `++counter >= Next(5, 15)`
+    /// The slug loop (`Main.cs:16132-16158`): `++counter >= Next(5, 15)`
     /// (a fresh roll EVERY tick), `++frame >= wrap` (24/31/34 per row).
     fn step_slug(&mut self, r: usize, i: usize, wrap: i32, rand: &mut UnifiedRandom) {
         let t = &mut self.slug;
@@ -1632,7 +1650,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The grasshopper loop (`Main.cs:15886-15948`).
+    /// The grasshopper loop (`Main.cs:16159-16221`).
     fn step_grasshopper(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.grasshopper;
         let f = t.frame[i];
@@ -1681,7 +1699,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The maggot loop (`Main.cs:15949-15985`): counter-first, idle frames
+    /// The maggot loop (`Main.cs:16222-16258`): counter-first, idle frames
     /// 0/6/18 roll `Next(100, 140)`, else the static 8.
     fn step_maggot(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.maggot;
@@ -1710,7 +1728,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The ladybug loop (`Main.cs:15986-16049`): the threshold roll is
+    /// The ladybug loop (`Main.cs:16259-16322`): the threshold roll is
     /// UNCONDITIONAL (`Next(10, 12)` first, then overridden by the frame
     /// class) — the base roll is drawn even when a later arm replaces it.
     fn step_ladybug(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1751,7 +1769,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The rat loop (`Main.cs:16050-16156`): counter-first with three
+    /// The rat loop (`Main.cs:16323-16429`): counter-first with three
     /// threshold classes (0/4 → `Next(40, 70)`, 8..11 → `Next(70, 110)`,
     /// >11 → 180, else 5), the % 90 grooming ladder and the % 10 ear-twitch.
     fn step_rat(&mut self, i: usize, rand: &mut UnifiedRandom) {
@@ -1794,7 +1812,7 @@ impl CritterCageAnimator {
                 t.frame[i] = 0;
             }
         } else if f > 11 {
-            // Main.cs:16107-16143 — the % 90 sleep-breath ladder.
+            // Main.cs:16380-16417 — the % 90 sleep-breath ladder.
             let n = t.counter[i] % 90;
             t.frame[i] = if n > 80 {
                 12
@@ -1824,7 +1842,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The water-strider loop (`Main.cs:16157-16196`): counter-first,
+    /// The water-strider loop (`Main.cs:16430-16469`): counter-first,
     /// idle 0/8 → `Next(110, 210)`, 17/20 → `Next(150, 260)`, else 5.
     fn step_water_strider(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.water_strider;
@@ -1861,7 +1879,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The fairy-jar block (`Main.cs:16197-16227`): slot 0 advances on its
+    /// The fairy-jar block (`Main.cs:16470-16500`): slot 0 advances on its
     /// own `> 5` counter (wrap 11); slots 1..24 are pure offsets of slot 0
     /// (`+ i % 12`, +1 at `% 2 == 0`, `% 5 == 0`, `% 8 == 0`, wrapped 12).
     fn step_fairy_jar(&mut self, _rand: &mut UnifiedRandom) {
@@ -1892,14 +1910,14 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The fish-bowl loop (`Main.cs:16228-16384`): the mode byte picks the
+    /// The fish-bowl loop (`Main.cs:16501-16657`): the mode byte picks the
     /// swim cadence (1 → 5 ticks, 2 → 20, 3 → `Next(5, 3600)` per tick,
     /// else ≤10 frames at 10 ticks); each mode arm rolls its own
     /// mode-refresh `Next(900)/Next(3600)` + `Next(5)`.
     fn step_fish_bowl(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.fish_bowl;
         let mode = &mut self.fish_bowl_mode;
-        let max_value = 5; // Main.cs:16230
+        let max_value = 5; // Main.cs:16503
         let f = t.frame[i];
         if mode[i] == 1 {
             if rand.next_max(900) == 0 {
@@ -2001,7 +2019,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The lava-fish-bowl loop (`Main.cs:16385-16397`): `counter >
+    /// The lava-fish-bowl loop (`Main.cs:16658-16670`): `counter >
     /// 4 + Next(3)` (a fresh roll every tick), wrap 26.
     fn step_lava_fish_bowl(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.lava_fish_bowl;
@@ -2015,10 +2033,10 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The butterfly loop (`Main.cs:16398-16525`), row-major over 9 rows.
+    /// The butterfly loop (`Main.cs:16671-16798`), row-major over 9 rows.
     /// EVERY tick draws the mode-refresh `Next(3600)` (+ `Next(5)`/`Next(2)`
     /// on a hit) AND the cadence `Next(3, 16)` — the cadence roll is drawn
-    /// even when the mode overrides it (`:16411`, the module-doc note).
+    /// even when the mode overrides it (`:16684`, the module-doc note).
     fn step_butterfly(&mut self, r: usize, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.butterfly;
         let mode = &mut self.butterfly_mode;
@@ -2045,7 +2063,7 @@ impl CritterCageAnimator {
         }
         let f = t.frame[r][i];
         if m >= 10 {
-            // The reverse-flight modes (:16428-16494).
+            // The reverse-flight modes (:16701-16767).
             if f <= 7 {
                 if t.counter[r][i] < num55 {
                     return;
@@ -2116,7 +2134,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// `Main.UpdateDragonflyJarFrames` (`Main.cs:16606-16615`) — the
+    /// `Main.UpdateDragonflyJarFrames` (`Main.cs:16879-16888`) — the
     /// 7-row × 25-slot walk over `UpdateDragonflyJarFrame`.
     fn update_dragonfly_jar_frames(&mut self, rand: &mut UnifiedRandom) {
         for r in 0..7 {
@@ -2126,7 +2144,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// `Main.UpdateDragonflyJarFrame` (`Main.cs:16668-16727`): frame 0
+    /// `Main.UpdateDragonflyJarFrame` (`Main.cs:16941-17002`): frame 0
     /// idles 300 ticks then picks a hover row via `NextFromList(1, 5, 9)`;
     /// the hover rows 1/5/9 step every 6 ticks and re-pick at 100
     /// (`NextFromList(0, 5, 5, 9, 9)` from row 1); the wing rows derive the
@@ -2172,7 +2190,7 @@ impl CritterCageAnimator {
         }
     }
 
-    /// The jellyfish loop (`Main.cs:16527-16595`), row-major over 3 rows.
+    /// The jellyfish loop (`Main.cs:16800-16868`), row-major over 3 rows.
     /// The mode rolls are sequential `if`s (NOT else-if — a mode set to 1
     /// this tick does not re-test the `== 2` arm until next tick anyway,
     /// but a 2 → 3 transition CAN draw both rolls in one tick); the
@@ -2240,7 +2258,7 @@ mod tests {
     use crate::drawdata_furniture::{cage_draw_data, CAGE_FRAMES};
 
     /// W4-f14 gate witness: `critterCage == false` returns before ANY draw
-    /// (Main.cs:13513-13516) — the stream is untouched and no table moves.
+    /// (Main.cs:13786-13789) — the stream is untouched and no table moves.
     #[test]
     fn w4_f14_the_gate_returns_before_any_draw() {
         let mut a = CritterCageAnimator::zeroed();
@@ -2272,14 +2290,14 @@ mod tests {
     }
 
     /// W4-f14 warm-up witness: `new(seed)` replays the 3600-tick
-    /// Initialize_TileAndNPCData2 warm-up (Main.cs:6800-6807) on a FRESH
+    /// Initialize_TileAndNPCData2 warm-up (Main.cs:7086-7093) on a FRESH
     /// clone — the caller's live stream is not consumed — and ends with
     /// the gate closed. Same seed → same post-warm-up tables.
     #[test]
     fn w4_f14_the_warmup_replays_on_a_clone_not_the_live_stream() {
         let a = CritterCageAnimator::new(123);
         let b = CritterCageAnimator::new(123);
-        assert!(!a.critter_cage, "the warm-up closes the gate (:6807)");
+        assert!(!a.critter_cage, "the warm-up closes the gate (:7093)");
         assert_eq!(a.anim_key(), b.anim_key(), "the warm-up is seeded");
         assert_ne!(
             a.anim_key(),
@@ -2309,8 +2327,17 @@ mod tests {
         a.butterfly.frame[8][2] = 9; // the 620 jar's row
         assert_ne!(k1, a.anim_key(), "a 2-D frame slot rides the key");
         let k2 = a.anim_key();
+        a.jellyfish_mode[1][4] = 2; // tile-light input: live without a frame move
+        let k3 = a.anim_key();
+        assert_ne!(k2, k3, "the jellyfish mode rides the key");
+        a.butterfly_mode[3][7] = 11;
+        assert_ne!(k3, a.anim_key(), "the butterfly mode rides the key");
+        let k4 = a.anim_key();
+        a.fish_bowl_mode[5] = 2;
+        assert_ne!(k4, a.anim_key(), "the fish-bowl mode rides the key");
+        let k5 = a.anim_key();
         a.bunny.counter[3] = 99; // counters are NOT draw input
-        assert_eq!(k2, a.anim_key(), "the counters stay out of the key");
+        assert_eq!(k5, a.anim_key(), "the counters stay out of the key");
     }
 
     /// W4-f14 frame_of witness: the lookup routes every CageAnim to its
@@ -2357,7 +2384,7 @@ mod tests {
     }
 
     /// W4-f14 owl witness: the owl frame is a pure counter function
-    /// (Main.cs:16617-16666). Driving one tick from counter-1 with the
+    /// (Main.cs:16890-16939). Driving one tick from counter-1 with the
     /// `% 40 != 0` bump arm (which short-circuits the Next(80) roll):
     /// 9 → 10 → block 0 phase 1 → frame 1; 29 → 30 → phase 3 folds to 1;
     /// 49 → 50 → block 1 → 8 - 1 = 7; 89 → 90 → block 2 → 7 + 1 = 8;
@@ -2381,7 +2408,7 @@ mod tests {
     }
 
     /// W4-f14 fairy-jar witness: slots 1..24 are pure offsets of slot 0
-    /// (Main.cs:16207-16227) — no RNG, the +1 bumps at % 2/% 5/% 8 and the
+    /// (Main.cs:16480-16500) — no RNG, the +1 bumps at % 2/% 5/% 8 and the
     /// wrap-12 fold.
     #[test]
     fn w4_f14_the_fairy_jar_slots_are_slot0_offsets() {
@@ -2405,7 +2432,7 @@ mod tests {
     }
 
     /// W4-f14 pufferfish witness: the puff roll's start-frame switch
-    /// (Main.cs:15292-15325) and the inflate ladder's 7-tick phases —
+    /// (Main.cs:15565-15598) and the inflate ladder's 7-tick phases —
     /// the frame stays in 0..70 and the deflate exits to the swim row.
     #[test]
     fn w4_f14_the_pufferfish_machine_stays_in_range() {
@@ -2435,8 +2462,8 @@ mod tests {
 
     /// W4-f14 order witness (include_str): the driver walks the loops in
     /// the C# source order — the orange squirrel between grey and mallard
-    /// (:13752), the owl between pufferfish and snail (:15476), the
-    /// dragonfly between butterfly and jellyfish (:16526).
+    /// (:14025), the owl between pufferfish and snail (:15749), the
+    /// dragonfly between butterfly and jellyfish (:16799).
     #[test]
     fn w4_f14_the_driver_order_matches_the_csharp() {
         let src = include_str!("drawdata_cages.rs");
@@ -2485,7 +2512,7 @@ mod tests {
             assert!(p > last, "{needle} must follow the previous loop");
             last = p;
         }
-        // The gate precedes every loop (Main.cs:13513-13516).
+        // The gate precedes every loop (Main.cs:13786-13789).
         assert!(pos("if !self.critter_cage") < pos("self.bunny = t;"));
     }
 }

@@ -1,20 +1,20 @@
 //! The wiring tool-mode UI (S1-W4-g81 residuals) — `WiresUI.WiresRadial`
-//! (`GameContent/UI/WiresUI.cs:98-692`), drawn by `HandleWiresUI` (`:698-702`)
+//! (`GameContent/UI/WiresUI.cs:93-694`), drawn by `HandleWiresUI` (`:700-704`)
 //! from `Main.DrawInterface_9_WireSelection` (`Main.cs:46196-46204`), the
 //! interface layer between the town-house banners (7) and the capture check
 //! (10) — under the inventory/hotbar/cursor layers.
 //!
 //! Three visuals, one state machine:
-//! * the radial FLOWER (`DrawFlower`, `:342-509`) — the right-click petal
+//! * the radial FLOWER (`DrawFlower`, `:337-511`) — the right-click petal
 //!   menu that XORs the `ToolMode` channel bits;
-//! * the cursor-area channel BADGES (`DrawCursorArea`, `:511-691`) — the
+//! * the cursor-area channel BADGES (`DrawCursorArea`, `:513-693`) — the
 //!   four wire-colour dots + the actuator dot beside the cursor, dimmed
 //!   when their channel is off, with the cutter's X overlay;
-//! * the fade-in LINE state (`LineUpdate`, `:114-148`) — the 0.05/tick
+//! * the fade-in LINE state (`LineUpdate`, `:109-143`) — the 0.05/tick
 //!   opacity ramp the badges ride.
 //!
-//! `WiresRadial.DrawLine` (`:195-340`) is DEAD CODE in the C# — `Draw`
-//! (`:189-193`) calls only `DrawFlower` + `DrawCursorArea`, and no other
+//! `WiresRadial.DrawLine` (`:190-335`) is DEAD CODE in the C# — `Draw`
+//! (`:184-188`) calls only `DrawFlower` + `DrawCursorArea`, and no other
 //! site calls it (verified by tree grep). Not ported; do not "fix" this
 //! by wiring it in.
 //!
@@ -24,14 +24,16 @@
 //! * `Player.cursorItemIconEnabled` is the port's sim latch
 //!   (`App.cursor_item_icon_enabled`, the wiring/mining in-reach write
 //!   `Player.cs:46756-46760`/`:45620-45624`, S1-W4-g81); `cursorItemIconID`
-//!   stays 0 for the wiring tools — the ID override system is the g86
-//!   research/244 seed's (the `:130` ID gate never trips here);
-//! * `Main.HoveringOverAnNPC` / `Main.SmartInteractShowingGenuine` /
-//!   `player.lastMouseInterface` have no port state — false stand-ins
-//!   (the smart-interact subsystem is a recorded unported leftover,
-//!   ANALYSIS "Smart cursor (M7-SMARTCURSOR-1)");
+//!   is `App.cursor_item_icon_id` (the g86 research/244 override latch) —
+//!   the `:125` ID gate reads both;
+//! * `Main.HoveringOverAnNPC` is the `npc_chat::bubble_npc` hover pick,
+//!   `Main.SmartInteractShowingGenuine` is `smart_interact.showing_genuine`
+//!   and `player.lastMouseInterface` is `App.last_mouse_interface` — all
+//!   wired through [`RadialInputs`];
 //! * the `mouseInterface = true` hover write folds into the port's
 //!   `over_ui_slot` mine-suppression stand-in through [`WiresRadial::hovering`].
+//!
+//! Line numbers cite the bundled 1.4.6.2 `WiresUI.cs` (705 lines).
 
 use glam::Vec2;
 use tr_core::smart_cursor::multi_tool_mode as mode;
@@ -40,29 +42,29 @@ use tr_render::SpriteRenderer;
 use crate::assets;
 use crate::ui::color;
 
-/// `WiresUI.Settings.MultiToolMode`'s default (`WiresUI.cs:92-95`): the
-/// static ctor seeds `ToolMode = Red`.
+/// `WiresUI.Settings.MultiToolMode`'s default (`WiresUI.cs:23`): the
+/// field initializer seeds `ToolMode = MultiToolMode.Red`.
 pub const TOOL_MODE_DEFAULT: u8 = mode::RED;
 
-/// `WiresUI.WiresRadial` (`WiresUI.cs:98-106`) + the `Settings`
+/// `WiresUI.WiresRadial` (`WiresUI.cs:93-101`) + the `Settings`
 /// `_lastActuatorEnabled` latch (`:25`). The `ToolMode` bitfield itself
 /// lives on the App (`wire_tool_mode`) — the smart-cursor lookup reads it
 /// (`Lookup::tool_mode`, the M7-SMARTCURSOR-1 seam).
 #[derive(Default)]
 pub struct WiresRadial {
-    /// `WiresRadial.position` (`:100`): the flower's anchor — the mouse
+    /// `WiresRadial.position` (`:95`): the flower's anchor — the mouse
     /// screen point at the right-click that opened it.
     pub position: Vec2,
-    /// `WiresRadial.active` (`:102`): the flower is open.
+    /// `WiresRadial.active` (`:97`): the flower is open.
     pub active: bool,
-    /// `WiresRadial.OnWiresMenu` (`:104`): a petal was hovered this frame
+    /// `WiresRadial.OnWiresMenu` (`:99`): a petal was hovered this frame
     /// (the `mouseInterface` write's source).
     pub on_wires_menu: bool,
-    /// `WiresRadial._lineOpacity` (`:106`): the badge fade, 0..=1.
+    /// `WiresRadial._lineOpacity` (`:101`): the badge fade, 0..=1.
     line_opacity: f32,
     /// The per-frame `mouseInterface` stand-in: true while a petal rides
     /// the pointer (the C# writes `player.mouseInterface = true` at
-    /// `:499`; the port folds it into `over_ui_slot`).
+    /// `:501`; the port folds it into `over_ui_slot`).
     pub hovering: bool,
     /// `Settings._lastActuatorEnabled` (`WiresUI.cs:25`): 2 after the
     /// Grand Design (3611) was held, 1 after the Multicolor Wrench
@@ -97,54 +99,61 @@ pub fn draw_tool_allow_actuators(held_kind: u16, held_count: u32, last: &mut i32
 pub struct RadialInputs {
     /// `Main.MouseScreen`.
     pub mouse: Vec2,
-    /// `Main.screenWidth/Height` — the line's bottom-centre anchor.
-    pub screen: Vec2,
-    pub held_kind: u16,
-    pub held_count: u32,
-    /// `Player.dead` (`:124`/`:163`).
+    /// `Player.dead` (`:119`/`:158`).
     pub dead: bool,
-    /// `Main.mouseItem.type > 0` (`:124`/`:163`).
+    /// `Main.mouseItem.type > 0` (`:119`/`:158`).
     pub mouse_item: bool,
     /// `Player.cursorItemIconEnabled` — the port's sim latch
     /// (`App.cursor_item_icon_enabled`, the wiring/mining in-reach write
-    /// `Player.cs:46756-46760`/`:45620-45624`); the icon ID stays 0 for
-    /// the wiring tools (`ItemIconCacheUpdate` writes only the cache,
-    /// `Main.cs:46515-46520`), so the `:130` ID gate never trips.
+    /// `Player.cs:46756-46760`/`:45620-45624`).
     pub icon_enabled: bool,
-    /// `Main.drawingPlayerChat` (`:119`).
+    /// `Player.cursorItemIconID` (`:125`) — `App.cursor_item_icon_id`
+    /// (the g86 research/244 override latch; non-zero over interactables
+    /// such as beds/chests, so the `:125` gate can trip with a wrench held).
+    pub cursor_icon_id: i32,
+    /// `Main.drawingPlayerChat` (`:114`).
     pub chat_open: bool,
-    /// `Player.mouseInterface` (`:136`/`:158`) — the port's slot-surface
+    /// `Player.mouseInterface` (`:131`/`:153`) — the port's slot-surface
     /// stand-in.
     pub mouse_interface: bool,
-    /// `Main.ingameOptionsWindow || Main.InGameUI.IsVisible` (`:136`).
+    /// `Player.lastMouseInterface` (`:131`/`:153`) — the draw-tail latch of
+    /// the previous frame's `mouseInterface` (`App.last_mouse_interface`).
+    pub last_mouse_interface: bool,
+    /// `Main.ingameOptionsWindow || Main.InGameUI.IsVisible` (`:131`).
     pub options_or_fancy: bool,
-    /// `Main.mouseRight && Main.mouseRightRelease` (`:170`) — the
+    /// `Main.mouseRight && Main.mouseRightRelease` (`:165`) — the
     /// press-after-release frame (the buff-bar gate's conjunction).
     pub right_press: bool,
-    /// `Main.mouseLeft && Main.mouseLeftRelease` (`:303`/`:475`/`:505`).
+    /// `Main.mouseLeft && Main.mouseLeftRelease` (`:298`/`:477`/`:507`).
     pub left_press: bool,
-    /// `Player.noThrow != 0` (`:170`).
+    /// `Player.noThrow != 0` (`:165`).
     pub no_throw: bool,
-    /// `Player.talkNPC != -1` (`:170`).
+    /// `Player.talkNPC != -1` (`:165`).
     pub talking: bool,
+    /// `Main.HoveringOverAnNPC` (`:165`) — the `HoverOverNPCs` chat-bubble
+    /// hover pick (`npc_chat::bubble_npc`, `Main.cs:44204-44208`).
+    pub hovering_over_npc: bool,
+    /// `Main.SmartInteractShowingGenuine` (`:173`) —
+    /// `smart_interact.showing_genuine`.
+    pub smart_interact_showing: bool,
 }
 
 impl WiresRadial {
-    /// `WiresRadial.Update` (`WiresUI.cs:108-112`): `FlowerUpdate` then
+    /// `WiresRadial.Update` (`WiresUI.cs:103-107`): `FlowerUpdate` then
     /// `LineUpdate`, in that order.
     pub fn update(&mut self, tool_mode_ui: bool, allow_actuators: bool, inp: &RadialInputs) {
         self.flower_update(tool_mode_ui, inp);
         self.line_update(tool_mode_ui, allow_actuators, inp);
     }
 
-    /// `WiresRadial.FlowerUpdate` (`WiresUI.cs:150-187`). The gamepad
-    /// centre-anchor arm (`:182-185`) folds out (no gamepad).
+    /// `WiresRadial.FlowerUpdate` (`WiresUI.cs:145-182`). The gamepad
+    /// centre-anchor arm (`:177-180`) folds out (no gamepad).
     fn flower_update(&mut self, tool_mode_ui: bool, inp: &RadialInputs) {
         if !tool_mode_ui {
             self.active = false;
             return;
         }
-        if inp.mouse_interface && !self.on_wires_menu {
+        if (inp.mouse_interface || inp.last_mouse_interface) && !self.on_wires_menu {
             self.active = false;
             return;
         }
@@ -154,21 +163,25 @@ impl WiresRadial {
             return;
         }
         self.on_wires_menu = false;
-        // `:170` — the right-click press edge; `LockGamepadTileUseButton`
-        // is false (no gamepad), `HoveringOverAnNPC`/
-        // `SmartInteractShowingGenuine` are false stand-ins.
-        if !inp.right_press || inp.no_throw || inp.talking {
+        // `:165` — the right-click press edge; `LockGamepadTileUseButton`
+        // is false (no gamepad).
+        if !inp.right_press
+            || inp.no_throw
+            || inp.hovering_over_npc
+            || inp.talking
+        {
             return;
         }
         if self.active {
             self.active = false;
-        } else {
+        } else if !inp.smart_interact_showing {
+            // `:173` — `else if (!Main.SmartInteractShowingGenuine)`.
             self.active = true;
             self.position = inp.mouse;
         }
     }
 
-    /// `WiresRadial.LineUpdate` (`WiresUI.cs:114-148`). The double
+    /// `WiresRadial.LineUpdate` (`WiresUI.cs:109-143`). The double
     /// `0.05 * Sign` step is verbatim: the clamp targets `num`, the
     /// opacity moves one 0.05 sign-step toward it, and snaps when the
     /// remainder is under one step.
@@ -183,12 +196,17 @@ impl WiresRadial {
             self.line_opacity = 0.0;
             return;
         }
-        // `:130` — `cursorItemIconEnabled && ID != 0 && ID != 3625`: the
-        // wiring tools keep ID 0, so the stand-in never trips this gate.
-        // `:136` — with no gamepad the clause reduces to
-        // `!icon_enabled && (!allow || mouseInterface || lastMouseInterface)`
-        // (lastMouseInterface: false stand-in).
-        if (!inp.icon_enabled && (!allow_actuators || inp.mouse_interface))
+        // `:125` — `cursorItemIconEnabled && ID != 0 && ID != 3625`: zeroes
+        // the line opacity for any icon override except the Multicolor
+        // Wrench (3625); the Grand Design (3611) is NOT exempt.
+        if inp.icon_enabled && inp.cursor_icon_id != 0 && inp.cursor_icon_id != 3625 {
+            self.line_opacity = 0.0;
+            return;
+        }
+        // `:131` — with no gamepad the clause reduces to
+        // `!icon_enabled && (!allow || mouseInterface || lastMouseInterface)`.
+        if (!inp.icon_enabled
+            && (!allow_actuators || inp.mouse_interface || inp.last_mouse_interface))
             || inp.options_or_fancy
         {
             self.line_opacity = 0.0;
@@ -214,9 +232,9 @@ impl WiresRadial {
         }
     }
 
-    /// `WiresRadial.Draw` (`WiresUI.cs:189-193`): the flower then the
+    /// `WiresRadial.Draw` (`WiresUI.cs:184-188`): the flower then the
     /// cursor badges. `tool_mode` is XORed in place by the petal clicks
-    /// (`:475-498`); returns nothing — the hover write rides
+    /// (`:479-499`); returns nothing — the hover write rides
     /// [`Self::hovering`].
     pub fn draw(
         &mut self,
@@ -231,7 +249,7 @@ impl WiresRadial {
         self.draw_cursor_area(r, lookups, *tool_mode, allow_actuators, inp);
     }
 
-    /// The petal anchor (`DrawFlower`, `WiresUI.cs:374-401`): the four
+    /// The petal anchor (`DrawFlower`, `WiresUI.cs:376-403`): the four
     /// colour petals ride `UnitX.RotatedBy(num5 * 2π/num3 - π/num4) * 45`
     /// with the 0↔3 index swap; the actuator petal uses `(i-1) = 4`; the
     /// cutter sits at the centre. `num3 = 4 + allow.ToInt()` (0/1 — NOT
@@ -256,7 +274,7 @@ impl WiresRadial {
     }
 
     /// The petal's `ToolMode` bit (`DrawFlower`'s click switch,
-    /// `WiresUI.cs:477-497`): i1 toggles GREEN, i2 BLUE — the draw order
+    /// `WiresUI.cs:479-499`): i1 toggles GREEN, i2 BLUE — the draw order
     /// is red/green/blue/yellow, NOT the bit order (verbatim).
     fn petal_bit(i: usize) -> u8 {
         match i {
@@ -269,7 +287,7 @@ impl WiresRadial {
         }
     }
 
-    /// `WiresRadial.DrawFlower` (`WiresUI.cs:342-509`).
+    /// `WiresRadial.DrawFlower` (`WiresUI.cs:337-511`).
     fn draw_flower(
         &mut self,
         r: &mut SpriteRenderer,
@@ -283,20 +301,19 @@ impl WiresRadial {
         }
         let vector = inp.mouse;
         let vector2 = self.position;
-        let cutter = *tool_mode & mode::CUTTER != 0;
         let mut any_hover = false;
         for i in 0..6usize {
             if !allow_actuators && i == 5 {
                 continue;
             }
-            // `:369-373` — the raw `1 << i` test, with the i==5 override
+            // `:371-375` — the raw `1 << i` test, with the i==5 override
             // to the ACTUATOR bit (the raw test would read Cutter).
             let mut on = *tool_mode & (1u8 << i) != 0;
             if i == 5 {
                 on = *tool_mode & mode::ACTUATOR != 0;
             }
             let vector4 = vector2 + Self::petal_offset(i, allow_actuators);
-            // `:402-429` — the angle-cone test and the `i == 4` `num2 < 20`
+            // `:404-431` — the angle-cone test and the `i == 4` `num2 < 20`
             // arm only seed `flag3`; the non-gamepad distance test then
             // OVERRIDES every petal, the centre included (`vector4 ==
             // vector2` there), so the centre's radius is 19, not 20.
@@ -307,7 +324,13 @@ impl WiresRadial {
             if hover {
                 any_hover = true;
             }
-            // `:438-453` — the petal base (cutter swaps 0/1 → 8/9) and
+            // `:440`/`:451` — C# re-reads `(Settings.ToolMode & Cutter) != 0`
+            // inside EVERY iteration, after the previous iteration's click
+            // XOR (`:494`): after clicking the centre cutter petal (i == 4)
+            // the following i == 5 actuator petal already uses the toggled
+            // state. Re-read it here, not once before the loop.
+            let cutter = *tool_mode & mode::CUTTER != 0;
+            // `:440-455` — the petal base (cutter swaps 0/1 → 8/9) and
             // the glyph: colours 2+i, cutter 7 vs 6, actuator 10.
             let petal = lookups.wire_ui[(if cutter { 8 } else { 0 }) + hover as usize];
             let glyph = lookups.wire_ui[match i {
@@ -321,7 +344,7 @@ impl WiresRadial {
                 }
                 _ => 10,
             }];
-            // `:455-471` — the off-channel tints. The C# assigns color2
+            // `:459-473` — the off-channel tints. The C# assigns color2
             // twice ((100..) then (120..) / (150..) then (80..)); only
             // the second assignment survives (verbatim result).
             let (mut c_petal, mut c_glyph) = ([255u8; 4], [255u8; 4]);
@@ -338,13 +361,13 @@ impl WiresRadial {
                 if inp.left_press {
                     *tool_mode ^= Self::petal_bit(i);
                 }
-                // `:499-500` — the flower writes mouseInterface
+                // `:501-502` — the flower writes mouseInterface
                 // unconditionally on hover (the dead DrawLine's
                 // conditional form is NOT this one).
                 self.on_wires_menu = true;
                 self.hovering = true;
             }
-            // `:502-503` — both quads at scale 1, origin Size/2.
+            // `:504-505` — both quads at scale 1, origin Size/2.
             push_centred(r, lookups, petal, vector4, 1.0, color::tint(c_petal));
             push_centred(r, lookups, glyph, vector4, 1.0, color::tint(c_glyph));
         }
@@ -353,7 +376,7 @@ impl WiresRadial {
         }
     }
 
-    /// The badge's channel index (`DrawCursorArea`, `WiresUI.cs:556-586`):
+    /// The badge's channel index (`DrawCursorArea`, `WiresUI.cs:558-588`):
     /// the i→num4 map (0→3, 1→2, 2→1, 3→0, 4→5) then the num5 1↔2 swap —
     /// net i0→3 (yellow), i1→1 (green bit), i2→2 (blue bit), i3→0 (red),
     /// i4→5 (actuator). The DISPLAY order left-to-right is
@@ -373,7 +396,7 @@ impl WiresRadial {
         }
     }
 
-    /// The badge colour by num4 (`WiresUI.cs:592-610`): red (253,58,61),
+    /// The badge colour by num4 (`WiresUI.cs:594-612`): red (253,58,61),
     /// blue (83,180,253), green (83,253,153), yellow (253,254,83),
     /// actuator WhiteSmoke (245,245,245); the HotPink default is
     /// unreachable (num4 ∈ {0,1,2,3,5}).
@@ -387,8 +410,8 @@ impl WiresRadial {
         }
     }
 
-    /// The badge offset (`WiresUI.cs:643-682`, the `flag == false` arms —
-    /// `flag` is the constant false at `:538`, the cursorScale branch is
+    /// The badge offset (`WiresUI.cs:645-683`, the `flag == false` arms —
+    /// `flag` is the constant false at `:540`, the cursorScale branch is
     /// dead): the actuator layout is the diamond ±12/±6, the plain layout
     /// the 0.7-scaled cross.
     pub fn badge_offset(num4: usize, allow_actuators: bool) -> Vec2 {
@@ -412,7 +435,7 @@ impl WiresRadial {
         }
     }
 
-    /// `WiresRadial.DrawCursorArea` (`WiresUI.cs:511-691`).
+    /// `WiresRadial.DrawCursorArea` (`WiresUI.cs:513-693`).
     fn draw_cursor_area(
         &self,
         r: &mut SpriteRenderer,
@@ -427,7 +450,7 @@ impl WiresRadial {
         let Some(sheet) = lookups.builder_acc else {
             return;
         };
-        // `:517-530` — the anchor: mouse + (10,25); without the actuator
+        // `:519-532` — the anchor: mouse + (10,25); without the actuator
         // petal the non-gamepad arm adds (-20,10).
         let mut anchor = inp.mouse + Vec2::new(10.0, 25.0);
         if !allow_actuators {
@@ -448,7 +471,7 @@ impl WiresRadial {
                 3 => 0,
                 _ => 5,
             };
-            // `:587-591` — the raw `1 << num5` test with the num5==5
+            // `:589-593` — the raw `1 << num5` test with the num5==5
             // actuator override.
             let mut on = tool_mode & (1u8 << num5) != 0;
             if num5 == 5 {
@@ -456,11 +479,11 @@ impl WiresRadial {
             }
             let mut c = Self::badge_color(num4);
             if !on {
-                // `:613` — Lerp(color, Black, 0.65): XNA's byte lerp.
+                // `:615` — Lerp(color, Black, 0.65): XNA's byte lerp.
                 c = lerp_to_black_65(c);
             }
             let vec = (anchor + Self::badge_offset(num4, allow_actuators)).floor();
-            // `:684-689` — the 10x10 back plate (128,0), the 6x6 channel
+            // `:686-691` — the 10x10 back plate (128,0), the 6x6 channel
             // dot (140,2), and the cutter's 6x6 X (148,2) in the grey.
             push_frame(r, lookups, sheet, vec, (128, 0, 10, 10), scale_rgba(grey, num2));
             push_frame(r, lookups, sheet, vec, (140, 2, 6, 6), scale_rgba(c, num2));
@@ -498,7 +521,7 @@ fn scale_rgba(c: [u8; 4], scale: f32) -> [f32; 4] {
 }
 
 /// One whole-sheet quad centred on `pos` at `scale` (the radial's
-/// `origin = Size/2` draws, `WiresUI.cs:502-503`).
+/// `origin = Size/2` draws, `WiresUI.cs:504-505`).
 fn push_centred(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -517,7 +540,7 @@ fn push_centred(
 }
 
 /// One source-rect quad of the BuilderIcons sheet, centred on `pos`
-/// (`origin = rectangle.Size()/2`, scale 1 — `WiresUI.cs:684-688`).
+/// (`origin = rectangle.Size()/2`, scale 1 — `WiresUI.cs:686-690`).
 fn push_frame(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -547,13 +570,13 @@ mod tests {
 
     #[test]
     fn the_tool_mode_default_is_red() {
-        // `WiresUI.cs:92-95`: the static ctor seeds Red.
+        // `WiresUI.cs:23`: the field initializer seeds Red.
         assert_eq!(TOOL_MODE_DEFAULT, 1);
     }
 
     #[test]
     fn the_actuator_latch_follows_the_held_tool() {
-        // `WiresUI.cs:79-88`: 3611 latches 2, 3625 latches 1, the getter
+        // `WiresUI.cs:75-90`: 3611 latches 2, 3625 latches 1, the getter
         // returns last == 2 — the latch survives the tool switch-away.
         let mut last = 0;
         assert!(!draw_tool_allow_actuators(509, 1, &mut last));
@@ -578,7 +601,7 @@ mod tests {
 
     #[test]
     fn the_petal_click_bits_swap_green_and_blue() {
-        // `WiresUI.cs:477-497`: i1 → Green (2), i2 → Blue (4) — the draw
+        // `WiresUI.cs:479-499`: i1 → Green (2), i2 → Blue (4) — the draw
         // order is red/green/blue/yellow, not the bit order.
         assert_eq!(WiresRadial::petal_bit(0), mode::RED);
         assert_eq!(WiresRadial::petal_bit(1), mode::GREEN);
@@ -590,7 +613,7 @@ mod tests {
 
     #[test]
     fn the_petal_angles_match_the_rotated_unit_x() {
-        // `WiresUI.cs:361-395`: num3 = 5, num4 = 11 with actuators.
+        // `WiresUI.cs:363-403`: num3 = 5, num4 = 11 with actuators.
         // i0 (num5=3): angle 3*2π/5 - π/11; the offset is 45 px along it.
         let a = 3.0 * std::f32::consts::TAU / 5.0 - std::f32::consts::PI / 11.0;
         let off = WiresRadial::petal_offset(0, true);
@@ -607,7 +630,7 @@ mod tests {
 
     #[test]
     fn the_badge_channel_map_is_the_double_swap() {
-        // `WiresUI.cs:556-586`: i0→num4 3→num5 3, i1→2→1, i2→1→2,
+        // `WiresUI.cs:558-588`: i0→num4 3→num5 3, i1→2→1, i2→1→2,
         // i3→0→0, i4→5→5.
         assert_eq!(WiresRadial::badge_channel(0), 3);
         assert_eq!(WiresRadial::badge_channel(1), 1);
@@ -618,7 +641,7 @@ mod tests {
 
     #[test]
     fn the_badge_colours_are_the_csharp_table() {
-        // `WiresUI.cs:592-610`.
+        // `WiresUI.cs:594-612`.
         assert_eq!(WiresRadial::badge_color(0), [253, 58, 61, 255]);
         assert_eq!(WiresRadial::badge_color(1), [83, 180, 253, 255]);
         assert_eq!(WiresRadial::badge_color(2), [83, 253, 153, 255]);
@@ -637,7 +660,7 @@ mod tests {
 
     #[test]
     fn the_badge_offsets_are_the_diamond_and_the_scaled_cross() {
-        // `WiresUI.cs:643-682`. The 0.7 scale is f32: 12*0.7 = 8.3999996.
+        // `WiresUI.cs:645-683`. The 0.7 scale is f32: 12*0.7 = 8.3999996.
         assert_eq!(WiresRadial::badge_offset(0, true), Vec2::new(-12.0, 0.0));
         assert_eq!(WiresRadial::badge_offset(1, true), Vec2::new(-6.0, 12.0));
         assert_eq!(WiresRadial::badge_offset(5, true), Vec2::ZERO);
@@ -649,25 +672,26 @@ mod tests {
 
     #[test]
     fn the_line_opacity_ramps_in_005_steps_and_snaps() {
-        // `WiresUI.cs:142-147`: from 0 with value=true, min 0.75 — the
+        // `WiresUI.cs:137-142`: from 0 with value=true, min 0.75 — the
         // clamp target jumps to 0.75, the opacity climbs 0.05/tick and
         // snaps at the remainder < 0.05.
         let mut w = WiresRadial::default();
         let inp = RadialInputs {
             mouse: Vec2::ZERO,
-            screen: Vec2::new(1280.0, 720.0),
-            held_kind: 3611,
-            held_count: 1,
             dead: false,
             mouse_item: false,
             icon_enabled: false,
+            cursor_icon_id: 0,
             chat_open: false,
             mouse_interface: false,
+            last_mouse_interface: false,
             options_or_fancy: false,
             right_press: false,
             left_press: false,
             no_throw: false,
             talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
         };
         w.line_update(true, true, &inp);
         assert!((w.line_opacity - 0.05).abs() < 1e-6);
@@ -685,7 +709,7 @@ mod tests {
 
     #[test]
     fn the_opacity_tie_holds_at_one_math_sign_zero() {
-        // `WiresUI.cs:144`: `Math.Sign(0f)` is 0 - at opacity 1.0 the
+        // `WiresUI.cs:138`: `Math.Sign(0f)` is 0 - at opacity 1.0 the
         // clamp target num is also 1.0, so the step adds nothing and the
         // snap leaves it at 1.0. Rust's f32::signum(+0.0) = +1 would
         // overshoot to 1.05 (and the `< 0.05` snap would NOT pull it
@@ -696,19 +720,20 @@ mod tests {
         };
         let inp = RadialInputs {
             mouse: Vec2::ZERO,
-            screen: Vec2::new(1280.0, 720.0),
-            held_kind: 3611,
-            held_count: 1,
             dead: false,
             mouse_item: false,
             icon_enabled: false,
+            cursor_icon_id: 0,
             chat_open: false,
             mouse_interface: false,
+            last_mouse_interface: false,
             options_or_fancy: false,
             right_press: false,
             left_press: false,
             no_throw: false,
             talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
         };
         w.line_update(true, true, &inp);
         assert_eq!(w.line_opacity, 1.0, "the tie must not overshoot");
@@ -719,38 +744,142 @@ mod tests {
 
     #[test]
     fn the_flower_opens_on_the_right_press_and_toggles_closed() {
-        // `WiresUI.cs:170-186`.
+        // `WiresUI.cs:165-181`.
         let mut w = WiresRadial::default();
         let mut inp = RadialInputs {
             mouse: Vec2::new(400.0, 300.0),
-            screen: Vec2::new(1280.0, 720.0),
-            held_kind: 3611,
-            held_count: 1,
             dead: false,
             mouse_item: false,
             icon_enabled: false,
+            cursor_icon_id: 0,
             chat_open: false,
             mouse_interface: false,
+            last_mouse_interface: false,
             options_or_fancy: false,
             right_press: true,
             left_press: false,
             no_throw: false,
             talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
         };
         w.flower_update(true, &inp);
         assert!(w.active);
         assert_eq!(w.position, Vec2::new(400.0, 300.0));
         w.flower_update(true, &inp);
         assert!(!w.active, "the second press closes");
-        // noThrow refuses the open (`:170`).
+        // noThrow refuses the open (`:165`).
         inp.no_throw = true;
         w.flower_update(true, &inp);
         assert!(!w.active);
     }
 
     #[test]
+    fn the_flower_gates_follow_the_csharp_mouse_npc_and_smart_interact_arms() {
+        // `WiresUI.cs:153`, `:165`, `:173`.
+        let mut inp = RadialInputs {
+            mouse: Vec2::new(400.0, 300.0),
+            dead: false,
+            mouse_item: false,
+            icon_enabled: false,
+            cursor_icon_id: 0,
+            chat_open: false,
+            mouse_interface: false,
+            last_mouse_interface: true,
+            options_or_fancy: false,
+            right_press: true,
+            left_press: false,
+            no_throw: false,
+            talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
+        };
+        // `:153` — lastMouseInterface closes the flower like mouseInterface.
+        let mut w = WiresRadial {
+            active: true,
+            ..Default::default()
+        };
+        w.flower_update(true, &inp);
+        assert!(!w.active);
+        inp.last_mouse_interface = false;
+        // `:165` — HoveringOverAnNPC refuses the right-press arm.
+        inp.hovering_over_npc = true;
+        w.flower_update(true, &inp);
+        assert!(!w.active);
+        inp.hovering_over_npc = false;
+        // `:173` — SmartInteractShowingGenuine suppresses the open.
+        inp.smart_interact_showing = true;
+        w.flower_update(true, &inp);
+        assert!(!w.active);
+        inp.smart_interact_showing = false;
+        w.flower_update(true, &inp);
+        assert!(w.active);
+    }
+
+    #[test]
+    fn the_line_icon_id_gate_exempts_only_3625() {
+        // `WiresUI.cs:125`: enabled + ID != 0 && ID != 3625 zeroes the line
+        // (3611 is not exempt); the 3625 Multicolor Wrench passes through.
+        let mut inp = RadialInputs {
+            mouse: Vec2::ZERO,
+            dead: false,
+            mouse_item: false,
+            icon_enabled: true,
+            cursor_icon_id: 6135,
+            chat_open: false,
+            mouse_interface: false,
+            last_mouse_interface: false,
+            options_or_fancy: false,
+            right_press: false,
+            left_press: false,
+            no_throw: false,
+            talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
+        };
+        let mut w = WiresRadial {
+            line_opacity: 0.5,
+            ..Default::default()
+        };
+        w.line_update(true, true, &inp);
+        assert_eq!(w.line_opacity, 0.0, "ID 6135 zeroes the line");
+        inp.cursor_icon_id = 3625;
+        w.line_opacity = 0.5;
+        w.line_update(true, true, &inp);
+        assert!((w.line_opacity - 0.55).abs() < 1e-6, "3625 is exempt");
+    }
+
+    #[test]
+    fn the_line_closes_on_last_mouse_interface() {
+        // `WiresUI.cs:131`: `mouseInterface || lastMouseInterface`.
+        let inp = RadialInputs {
+            mouse: Vec2::ZERO,
+            dead: false,
+            mouse_item: false,
+            icon_enabled: true,
+            cursor_icon_id: 0,
+            chat_open: false,
+            mouse_interface: false,
+            last_mouse_interface: true,
+            options_or_fancy: false,
+            right_press: false,
+            left_press: false,
+            no_throw: false,
+            talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
+        };
+        let mut w = WiresRadial {
+            line_opacity: 0.5,
+            ..Default::default()
+        };
+        w.line_update(true, true, &inp);
+        assert_eq!(w.line_opacity, 0.0);
+    }
+
+    #[test]
     fn the_dead_player_zeroes_the_line_and_closes_the_flower() {
-        // `WiresUI.cs:124-128` / `:163-168`.
+        // `WiresUI.cs:119-123` / `:158-163`.
         let mut w = WiresRadial {
             line_opacity: 1.0,
             active: true,
@@ -758,19 +887,20 @@ mod tests {
         };
         let inp = RadialInputs {
             mouse: Vec2::ZERO,
-            screen: Vec2::new(1280.0, 720.0),
-            held_kind: 3611,
-            held_count: 1,
             dead: true,
             mouse_item: false,
             icon_enabled: false,
+            cursor_icon_id: 0,
             chat_open: false,
             mouse_interface: false,
+            last_mouse_interface: false,
             options_or_fancy: false,
             right_press: false,
             left_press: false,
             no_throw: false,
             talking: false,
+            hovering_over_npc: false,
+            smart_interact_showing: false,
         };
         w.update(true, true, &inp);
         assert!(!w.active);

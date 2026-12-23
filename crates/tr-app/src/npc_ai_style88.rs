@@ -6,29 +6,29 @@
 //! ## Census
 //!
 //! The census of `this.aiStyle = 88;` across the decompiled tree
-//! returns exactly ONE assignment: `NPC.cs:15606`, the
-//! `else if (this.type == 477)` row (`:15600-15615`) — the Mothron
-//! (`ID/NPCID.cs:11627`). No dynamic `aiStyle` reassignment to 88
+//! returns exactly ONE assignment: `NPC.cs:15646`, the
+//! `else if (this.type == 477)` row (`:15640-15655`) — the Mothron
+//! (`ID/NPCID.cs:12021`). No dynamic `aiStyle` reassignment to 88
 //! exists. The kind IS wired: `NpcKind::Mothron` (id 477,
 //! `npc/data.rs`), `ai_style()` → 88, and the axis match dispatches
-//! `88 => self.axis_style88(...)` (`npc.rs:9025`), which builds the
-//! env and drains the outcome (`npc.rs:14574-14614`).
+//! `88 => self.axis_style88(...)` (`npc.rs:10304`), which builds the
+//! env and drains the outcome (`npc.rs:18063-18110`).
 //!
 //! ## The machine
 //!
-//! The head (`:37829-37833`): `num1229 = 7` (the egg+spawn brood
+//! The head (`:38240-38244`): `num1229 = 7` (the egg+spawn brood
 //! cap), `noTileCollide = false`, `noGravity = true`, kb =
-//! `GetKnockbackMultiplier_ScaledByDifficulty(0.2)` (`NPC.cs:7031`),
+//! `GetKnockbackMultiplier_ScaledByDifficulty(0.2)` (`NPC.cs:7065-7068`),
 //! `damage = defDamage` (the difficulty-scaled 80 row, `NPC.cs:18209`).
 //!
-//! The eclipse gate (`:37834-37866`): no eclipse → state −1 (the
+//! The eclipse gate (`:38245-38277`): no eclipse → state −1 (the
 //! flee); a dead/inactive/absent target retargets, dead-or->3000 px
 //! → −1; else >1000 px while `ai[0] > 1` demotes to the 1 chase.
 //!
-//! State −1 flee (`:37867-37873`): the (0,−8) ×9/10 steer,
+//! State −1 flee (`:38278-38284`): the (0,−8) ×9/10 steer,
 //! noTileCollide + dontTakeDamage.
 //!
-//! State 0 hover (`:37874-37975`): retarget, the ±2 X direction
+//! State 0 hover (`:38285-38386`): retarget, the ±2 X direction
 //! pick, the ×9/10 rotation ease, the collideX/Y bounce
 //! (`velocity *= −oldVelocity × 0.5`, ±4 caps — the C#'s literal
 //! product, NOT a plain reflect); the (player −200 Y) hover point:
@@ -39,32 +39,32 @@
 //! RE-ROLLS), 1 → the 3 swoop, 2 → the 4 egg run only when
 //! `CountNPCS(478) + CountNPCS(479) < 7` (else re-roll).
 //!
-//! State 1 chase (`:37976-38010`): collide flags cleared,
+//! State 1 chase (`:38387-38421`): collide flags cleared,
 //! noTileCollide + kb 0, the retarget guard, the vx direction, the
 //! ×9/10 rotation (0.08), the <300 px + free-space return to 0, the
 //! `7 + len/100` ×25-weight steer.
 //!
-//! State 2 ram (`:38011-38082`): damage = `(int)(defDamage × 0.5)`
+//! State 2 ram (`:38422-38493`): damage = `(int)(defDamage × 0.5)`
 //! (the f64 product), kb 0, the dead-target bail to 0, the ±10 X
 //! direction pick, the ×4/5 rotation, the collide bounces, the
 //! (player −20 Y) point, `ai[2] += 1/45` (+1/60 expert), the
 //! `4 + ai[2] + len/120` ×20-weight steer; >240 ticks OR LOS-lost → 0.
 //!
-//! State 3 swoop setup (`:38083-38119`): kb 0 + noTileCollide, the
+//! State 3 swoop setup (`:38494-38530`): kb 0 + noTileCollide, the
 //! ×4/5 rotation (0.07), the (player −12 Y ±400 X) run-up point, the
 //! >350 X + <20 Y alignment → 3.1, `ai[1] += 1/30`, the
 //! `8 + ai[1]` ×4-weight steer.
 //!
-//! State 3.1 wind-up (`:38120-38158`): the ×16 / 8-weight steer at
+//! State 3.1 wind-up (`:38531-38569`): the ×16 / 8-weight steer at
 //! the −12 Y point, >10 ticks → `velocity = vector179` verbatim,
 //! state 3.2 with `ai[1] = direction` (the double write, verbatim).
 //!
-//! State 3.2 dash (`:38159-38188`): damage = `(int)(defDamage × 1.3)`,
+//! State 3.2 dash (`:38570-38599`): damage = `(int)(defDamage × 1.3)`,
 //! collide flags cleared, `ai[2] += 1/30`,
 //! `vx = (16 + ai[2]) × ai[1]`; past ±260 X: free-space → 0, else
 //! >800 X → 1; the ×4/5 rotation.
 //!
-//! State 4 egg-site scan (`:38189-38258`): the above-surface flag,
+//! State 4 egg-site scan (`:38600-38669`): the above-surface flag,
 //! retarget, ai[0..2] zeroed, then the 1000-iteration scan — TWO
 //! draws per iteration (`Next(−num1244, num1244+1)` X with
 //! `num1244 = 30 + i/50`, `Next(−num1245, num1245+1)` Y with
@@ -72,12 +72,12 @@
 //! consumed), the ≤50-row lava/in-world/surface fall, the <600 px
 //! accept → 4.1 with the site in ai[1]/ai[2].
 //!
-//! State 4.1 approach (`:38259-38293`): the ±2 X direction, the
+//! State 4.1 approach (`:38670-38708`): the ±2 X direction, the
 //! ×9/10 rotation, noTileCollide, the site point
 //! `(x·16+8, y·16−20)`, the `6 + len/150` cap-10 speed, <10 px →
 //! 4.2, the SafeNormalize ×10-weight steer + the speed cap.
 //!
-//! State 4.2 lay (`:38294-38350`): the ×9/10 rotation, kb 0 +
+//! State 4.2 lay (`:38709-38767`): the ×9/10 rotation, kb 0 +
 //! noTileCollide, the ×4 / 2-weight steer + cap; within 4 px:
 //! `ai[3]++`, at 70 (expert `(int)(70×0.75)` = 52) the egg 478
 //! spawn request (`NewNPC` at `(x·16+8, y·16)`, `ai[3]`-paced), at
@@ -86,12 +86,12 @@
 //!
 //! ## RNG census (by construction)
 //!
-//! 1. State 0's justHit `Next(10,30)` (`:37944`).
-//! 2. State 0's attack loop `Next(3)` per iteration (`:37956`) —
+//! 1. State 0's justHit `Next(10,30)` (`:38355`).
+//! 2. State 0's attack loop `Next(3)` per iteration (`:38367`) —
 //!    the LOS/brood gates can RE-ROLL (an unbounded loop).
-//! 3. State 4's scan: exactly 2 draws per iteration (`:38204-38205`),
+//! 3. State 4's scan: exactly 2 draws per iteration (`:38615-38616`),
 //!    consumed BEFORE the SolidTile continue.
-//! 4. State 4.2's exit `Next(3)` (`:38329`) — only when the brood
+//! 4. State 4.2's exit `Next(3)` (`:38746`) — only when the brood
 //!    count is under the cap (the C# `&&` short-circuit).
 //! The steers/TargetClosest/CanHit/SolidCollision are deterministic.
 //!
@@ -103,12 +103,12 @@
 //!   pool (the style75 host-scan precedent).
 //! * The egg spawn is a REQUEST ([`Style88Outcome::egg_spawn`]) —
 //!   the sim's `NewNPC` drain owns the slot. The C#
-//!   `Main.npc[num1254].netUpdate = true` (`:38320`) rides
+//!   `Main.npc[num1254].netUpdate = true` (`:38737`) rides
 //!   [`Style88Outcome::egg_spawn_net_update`]; the current
 //!   `wants_sphere` drain does not read it yet (the wiring gap is
 //!   that drain in `npc.rs`, outside this module). The C#
 //!   `Start = base.whoAmI` 5th argument is a fixed-slot scan hint
-//!   (`GetAvailableNPCSlot`, `NPC.cs:80797-80828`) with no port
+//!   (`GetAvailableNPCSlot`, `NPC.cs:81776-81807`) with no port
 //!   analogue: the sim appends into a compacted vec.
 //! * The `damage` writes ride [`Style88Outcome::damage`] (the
 //!   port's `damage_override` seam); `defDamage` is the scaled 80 row.
@@ -134,9 +134,9 @@ pub struct MothronDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit44` (`ID/SoundID.cs:1300`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit44` (`ID/SoundID.cs:248`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath46` (`ID/SoundID.cs:1360`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath46` (`ID/SoundID.cs:368`).
     pub death_sound: (i32, i32),
     pub value: f32,
     pub knock_back_resist: f32,
@@ -166,13 +166,13 @@ pub struct Style88Env<'a> {
     pub world: &'a World,
     pub players: &'a [TargetCandidate],
     pub ticker: u64,
-    /// `this.difficulty` (`NPC.cs:7033`).
+    /// `this.difficulty` (`NPC.cs:6549`).
     pub difficulty: f32,
     /// `Main.expertMode`.
     pub expert: bool,
     /// `Main.eclipse` (`:38245`).
     pub eclipse: bool,
-    /// `NPC.CountNPCS(478) + NPC.CountNPCS(479)` (`:38379`/`:38740`)
+    /// `NPC.CountNPCS(478) + NPC.CountNPCS(479)` (`:38379`/`:38746`)
     /// — the sim's pool scan.
     pub brood_count: i32,
     pub rng: &'a mut UnifiedRandom,
@@ -194,7 +194,7 @@ pub struct Style88Outcome {
     /// The state-4.2 egg spawn request: the tile site (the C#
     /// `NewNPC(..., x*16+8, y*16, 478, whoAmI)`, `:38736`). The C#
     /// `whoAmI` fifth argument is `Start`, the `GetAvailableNPCSlot`
-    /// scan hint (`NPC.cs:80797-80828`), NOT a parent link; the port's
+    /// scan hint (`NPC.cs:81776-81807`), NOT a parent link; the port's
     /// sim appends into a compacted vec, so the hint has no analogue.
     pub egg_spawn: Option<(i32, i32)>,
     /// The C# `Main.npc[num1254].netUpdate = true` (`:38737`) — the
@@ -217,7 +217,7 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// `Utils.SafeNormalize` (`Utils.cs:1837-1844`) — the style74 shape.
+/// `Utils.SafeNormalize` (`Utils.cs:1928-1935`) — the style74 shape.
 fn safe_normalize(x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
     if (x == 0.0 && y == 0.0) || x.is_nan() || y.is_nan() {
         (dx, dy)
@@ -226,7 +226,7 @@ fn safe_normalize(x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
     }
 }
 
-/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7031`)
+/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7065-7068`)
 /// over the Classic/Master curve (the style87 seam).
 fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     let m = if difficulty <= 1.0 {
@@ -267,7 +267,7 @@ fn solid_collision(npc: &Npc, world: &World) -> bool {
     crate::player::Player::solid_collision(world, npc.x, npc.y, w, h)
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70132`): null →
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`): null →
 /// true (the out-of-world catch), else the full-solid predicate
 /// (active, solid, not solid-top, not half, no slope, not actuated).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -284,7 +284,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `WorldGen.InWorld(x, y, 5)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, 5)` (`WorldGen.cs:9640-9647`).
 fn in_world5(world: &World, x: i32, y: i32) -> bool {
     x >= 5 && x < world.width - 5 && y >= 5 && y < world.height - 5
 }
@@ -303,7 +303,7 @@ fn bounce(v: f32, old_v: f32) -> f32 {
     r
 }
 
-/// One fixed step of the aiStyle-88 arm (`NPC.cs:38238-38767`), in
+/// One fixed step of the aiStyle-88 arm (`NPC.cs:38238-38768`), in
 /// C# order. `npc` is the Mothron (type 477 — the census's only
 /// kind). The caller owns the raw flight integration and drains the
 /// requests.
@@ -826,7 +826,7 @@ mod tests {
         assert_eq!(d.rarity, 1);
     }
 
-    /// `:37834-37841` + `:37867-37873` — no eclipse: state −1, the
+    /// `:38245-38252` + `:38278-38284` — no eclipse: state −1, the
     /// (0,−8) ×9/10 flee steer, noTileCollide + dontTakeDamage.
     #[test]
     fn w4_d32_s88_the_no_eclipse_flee() {
@@ -849,7 +849,7 @@ mod tests {
         assert_eq!(out.damage, 80, "the head restores defDamage");
     }
 
-    /// `:37887-37910` — the collide bounce is the LITERAL product
+    /// `:38298-38321` — the collide bounce is the LITERAL product
     /// `v × (−oldV) × 0.5` with the ±4 caps (not a plain reflect).
     #[test]
     fn w4_d32_s88_the_collide_bounce_is_the_literal_product() {
@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(bounce(2.0, -3.0), 3.0);
     }
 
-    /// `:37941-37974` — the justHit acceleration draws Next(10,30);
+    /// `:38352-38385` — the justHit acceleration draws Next(10,30);
     /// the ≥180 attack loop re-rolls until a gate passes. In the air
     /// world LOS is clear, so roll 0 accepts; the oracle pins the
     /// stream.
@@ -897,7 +897,7 @@ mod tests {
         assert!(n.ai[0] == 2.0 || n.ai[0] == 3.0 || n.ai[0] == 4.0);
     }
 
-    /// `:37968-37972` — the brood cap: at 7 the roll-2 arm re-rolls
+    /// `:38379-38383` — the brood cap: at 7 the roll-2 arm re-rolls
     /// (the loop keeps drawing until 0-with-LOS or 1).
     #[test]
     fn w4_d32_s88_the_brood_cap_rerolls_the_egg_arm() {
@@ -920,7 +920,7 @@ mod tests {
         assert!(n.ai[0] == 2.0 || n.ai[0] == 3.0, "never the egg run at cap");
     }
 
-    /// `:38013`/`:38161` — the damage scalings: (int)(80×0.5) = 40,
+    /// `:38424`/`:38572` — the damage scalings: (int)(80×0.5) = 40,
     /// (int)(80×1.3) = 104 (the f64 product truncation).
     #[test]
     fn w4_d32_s88_the_ram_and_dash_damage_scalings() {
@@ -940,7 +940,7 @@ mod tests {
         assert_eq!(n.vx, (16.0 + 1.0 / 30.0) * 1.0);
     }
 
-    /// `:38141-38157` — the wind-up exit: velocity = the ×16 steer
+    /// `:38552-38568` — the wind-up exit: velocity = the ×16 steer
     /// verbatim, ai[1] = direction (the double write).
     #[test]
     fn w4_d32_s88_the_windup_exit_latches_the_direction() {
@@ -963,7 +963,7 @@ mod tests {
         assert_eq!(n.vy, ny * 16.0);
     }
 
-    /// `:38198-38255` — the scan: the Mothron BELOW the surface
+    /// `:38609-38666` — the scan: the Mothron BELOW the surface
     /// (flag96 false) in the EMPTY air world — every sampled tile is
     /// non-solid, the fall runs its full 50 rows and `num1246 <= 0`
     /// rejects — all 1000 iterations × 2 draws fire.
@@ -989,7 +989,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:38309-38337` — the lay: ai[3] 70 → the egg request; 140 →
+    /// `:38720-38748` — the lay: ai[3] 70 → the egg request; 140 →
     /// the exit with the brood-gated Next(3); expert shortens to
     /// 52/104 ((int)(70×0.75)).
     #[test]

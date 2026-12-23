@@ -30,8 +30,8 @@ pub use wall::{
 mod hammer;
 pub use hammer::{
     can_pound_tile, forbids_sloping, is_a_hammer_target, is_tile_poundable, pound_damage,
-    pound_tile, slope_tile, smooth_slope, smooth_slope_one, try_finding_wall_to_hammer,
-    try_pound_tile, PoundOutcome,
+    pound_tile, pound_tile_record, slope_tile, slope_tile_record, smooth_slope, smooth_slope_one,
+    try_finding_wall_to_hammer, try_pound_tile, try_pound_tile_record, PoundOutcome,
 };
 mod paint;
 pub use paint::{
@@ -1169,7 +1169,7 @@ pub fn shift_trapdoor(
 /// the interaction path sends false). The success plays the pitched 8 at
 /// `(x*16+16, y*16+16)` (`:52293`, app-side via the returned cue position).
 /// The gate's `CoordinateHeights` are {18,16,16,16,18} (the registry def,
-/// `TileObjectData.cs:2300`), full height 94 — the row walk finds the clicked
+/// `TileObjectData.cs:2301`), full height 94 — the row walk finds the clicked
 /// cell's row inside the style block.
 ///
 /// The body lives in [`shift::shift_tall_gate`] (a18-e3-1 / a18-e5-2: ONE
@@ -1179,8 +1179,8 @@ pub fn shift_trapdoor(
 /// (`:52279-52285`, collected into [`ShiftResult::wire_skips`], a18-e3-2)
 /// are the canonical ones. This entry only adapts the
 /// `(bool, drops, wire_skips, cues)` seam onto [`ShiftResult`]; the
-/// `full_h <= 0` guard the canonical still lacks is the remaining
-/// `edit/shift.rs` follow-up (a18-e3-9).
+/// `full_height <= 0` guard lives in the canonical `edit/shift.rs`
+/// (a18-e3-9 closed).
 pub fn shift_tall_gate(
     world: &mut World,
     x: i32,
@@ -1388,10 +1388,6 @@ pub fn open_door(
 /// the research/95 union-exec — the C# skips precede the trailing reframe,
 /// which reads no skip state, so collecting them out and inserting after
 /// the call is order-identical).
-/// EmptyTile` occupancy gate (the wired caller, `Wiring.cs:1463`); the port
-/// has no wiring so the interaction path always sends `false`. `cell_blocked`
-/// is the player/NPC overlap check of `EmptyTile` (`Collision.cs:1359` —
-/// with `ignoreTiles: true` the tile check is skipped, entities are not).
 /// `rng` threads the caller's ACTIVE `genRand` stream (W4-g83 contract §2,
 /// the [`open_door`] note).
 pub fn close_door(

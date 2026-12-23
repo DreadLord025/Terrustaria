@@ -249,6 +249,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // re-stamp right after their pre-light grow, before any post-AddLight
     // write and before the generic fadeIn/burn-out tail (`:2158-2206`).
     d.light_scale_sample = d.scale;
+    // First-ladder `AddLight` scale (`Dust.cs:491-1121`, `dust_lights.rs`):
+    // the entry scale is the exact scale every first-ladder light arm reads
+    // (the light precedes the arm's own post-light writes: 309 `*= 0.97`
+    // `:497`, 230 `+= 0.02` `:658`, 261 drift `:726-735`), so it captures the
+    // PRE-`fadeIn` branch the C# takes at `:2158` even on the ramp-crossing
+    // tick (206/174 re-stamp after their pre-light decrement below).
+    d.arm_light_scale = Some(d.scale);
 
     // ---- FIRST ladder: the standalone ifs `:486-887` (post-move) ----
 
@@ -351,6 +358,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // from the new scale — the feed reads the post-decrement record.
     if ty == 206 {
         d.scale -= 0.1;
+        d.arm_light_scale = Some(d.scale); // `:815` decrement precedes the light
     }
     // `:825-835` — type 163: AddLight (`:834`) only — S1-E-5.
     // `:836-846` — type 205: AddLight (`:845`) only — S1-E-5.
@@ -365,6 +373,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // (`:886`) from the new scale — the feed reads the post-decrement record.
     if ty == 174 {
         d.scale -= 0.01;
+        d.arm_light_scale = Some(d.scale); // `:880` decrement precedes the light
     }
 
     // ---- FIRST ladder: the big else-if chain `:888-1904` ----
@@ -374,7 +383,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         // *15) and NEVER used — dead. The two draws are kept (stream fidelity).
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_range(-100, 101);
-        // `:820`.
+        // `:893`.
         d.scale -= 0.01;
     } else if matches!(
         ty,
@@ -400,11 +409,11 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             | 307
             | 310
     ) {
-        // `:822-1023` — the torch/fire family. `:824-827` the gravity half.
+        // `:895-1097` — the torch/fire family. `:897-900` the gravity half.
         if !d.no_gravity {
             d.velocity.y += 0.05;
         }
-        // `:828-849` — the 229/228/279 Vector2 customData follower:
+        // `:901-921` — the 229/228/279 Vector2 customData follower:
         // `vector4 = customData - position`; if non-zero XNA-normalize; then
         // `velocity = (velocity * 4 + vector4 * velocity.Length()) / 5`.
         // (The NPC/Player halves stay dropped: the port's player/npc tags are
@@ -420,10 +429,10 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                 d.velocity = (d.velocity * 4.0 + v * len) / 5.0;
             }
         }
-        // `:850-1022` — the family AddLight chain (the per-type caps + torch
+        // `:923-1096` — the family AddLight chain (the per-type caps + torch
         // ids) — S1-E-5 (`dust_lights::torch_family_light`).
     } else if ty == 306 {
-        // `:1024-1036`.
+        // `:1098-1110`.
         if !d.no_gravity {
             d.velocity.y += 0.05;
         }
@@ -433,8 +442,8 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity *= 0.25;
         }
     } else if ty == 269 {
-        // `:1037-1053` — Sandnado: AddLight (`:1046`, S1-E-5) + the Vector2
-        // customData velocity half (`:1048-1052`):
+        // `:1111-1127` — Sandnado: AddLight (`:1120`, S1-E-5) + the Vector2
+        // customData velocity half (`:1122-1126`):
         // `velocity.X += 1f * Sign(customData.X - position.X) * scale`
         // (`Math.Sign` returns 0 at zero).
         if let Some(cd) = d.custom_vec {
@@ -449,7 +458,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.x += 1.0 * sign * d.scale;
         }
     } else if ty == 159 {
-        // `:1054-1091` — AddLight (`:1061`, S1-E-5) then the motion split.
+        // `:1128-1165` — AddLight (`:1135`, S1-E-5) then the motion split.
         if d.no_gravity {
             if d.scale < 0.7 {
                 d.velocity *= 1.075;
@@ -465,7 +474,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.x += rng.next_range(-10, 11) as f32 * 0.02;
             d.velocity.y += rng.next_range(-10, 11) as f32 * 0.02;
             if rng.next_max(5) == 0 {
-                // `:1086-1088` — the child NewDust (noGravity, scale*2.5).
+                // `:1160-1162` — the child NewDust (noGravity, scale*2.5).
                 env.spawns.push(DustChildSpawn {
                     position: d.position,
                     width: 4,
@@ -476,8 +485,8 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 164 {
-        // `:1092-1129` — AddLight (`:1099`, S1-E-5); the 159 shape with the
-        // gravity scale sign flipped (`-= 0.005f`, `:1118`).
+        // `:1166-1203` — AddLight (`:1173`, S1-E-5); the 159 shape with the
+        // gravity scale sign flipped (`-= 0.005f`, `:1192`).
         if d.no_gravity {
             if d.scale < 0.7 {
                 d.velocity *= 1.075;
@@ -493,7 +502,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.x += rng.next_range(-10, 11) as f32 * 0.02;
             d.velocity.y += rng.next_range(-10, 11) as f32 * 0.02;
             if rng.next_max(5) == 0 {
-                // `:1124-1126`.
+                // `:1198-1200`.
                 env.spawns.push(DustChildSpawn {
                     position: d.position,
                     width: 4,
@@ -527,9 +536,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 304 {
-        // `:1159-1190` — the shimmer sine + the alpha ladder; the Player
-        // customData homing (`:1176-1189`) is dropped.
-        // `Dust.cs:1161` is `(float)Math.Sin(dust.rotation) / 5f`: the float arg is
+        // `:1233-1265` — the shimmer sine + the alpha ladder; the Player
+        // customData homing (`:1250-1264`) is dropped.
+        // `Dust.cs:1235` is `(float)Math.Sin(dust.rotation) / 5f`: the float arg is
         // promoted to double, so compute the sine in f64 and round back to f32.
         d.velocity.y = (d.rotation as f64).sin() as f32 / 5.0;
         d.rotation += 0.015;
@@ -543,13 +552,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 184 {
-        // `:1191-1198`.
+        // `:1266-1273`.
         if !d.no_gravity {
             d.velocity *= 0.0;
             d.scale -= 0.01;
         }
     } else if ty == 160 || ty == 162 {
-        // `:1199-1233` — AddLight (`:1208`/`:1212`, S1-E-5).
+        // `:1274-1308` — AddLight (`:1283`/`:1287`, S1-E-5).
         if d.no_gravity {
             d.velocity *= 0.8;
             d.velocity.x += rng.next_range(-20, 21) as f32 * 0.04;
@@ -560,7 +569,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.x += rng.next_range(-10, 11) as f32 * 0.02;
             d.velocity.y += rng.next_range(-10, 11) as f32 * 0.02;
             if d.scale as f64 > 0.3 && rng.next_max(50) == 0 {
-                // `:1228-1230` — the child at pos-4, 1x1, scale*1.5.
+                // `:1303-1305` — the child at pos-4, 1x1, scale*1.5.
                 env.spawns.push(DustChildSpawn {
                     position: Vec2::new(d.position.x - 4.0, d.position.y - 4.0),
                     width: 1,
@@ -571,13 +580,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 168 {
-        // `:1234-1246` — AddLight (`:1241`, S1-E-5).
+        // `:1309-1321` — AddLight (`:1316`, S1-E-5).
         d.scale += 0.03;
         d.velocity.x += rng.next_range(-10, 11) as f32 * 0.02;
         d.velocity.y += rng.next_range(-10, 11) as f32 * 0.02;
         d.velocity *= 0.99;
     } else if (139..143).contains(&ty) {
-        // `:1247-1265`.
+        // `:1322-1340`.
         d.velocity.x *= 0.98;
         d.velocity.y *= 0.98;
         if d.velocity.y < 1.0 {
@@ -591,17 +600,17 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.rotation -= 0.005;
         }
     } else if matches!(ty, 326 | 327 | 328 | 14 | 16 | 31 | 46 | 124 | 186 | 188 | 303) {
-        // `:1266-1324`.
+        // `:1341-1399`.
         d.velocity.y *= 0.98;
         d.velocity.x *= 0.98;
         if ty == 31 {
-            // `:1272-1276` the float customData velocity add — dropped (that
-            // tag kind is not carried). `:1277-1296` the NPC customData
+            // `:1347-1351` the float customData velocity add — dropped (that
+            // tag kind is not carried). `:1352-1371` the NPC customData
             // follower: `Dust::custom_npc` carries the `Main.npc` slot; the
             // `position - oldPosition` displacement is applied at the draft of
             // the tick (`minecart.rs`, mirroring the type-272 follower), and
             // the rest of the branch runs here ahead of the `noGravity`
-            // `else if` (`:1297`).
+            // `else if` (`:1372`).
             if d.custom_npc.is_some() {
                 if d.no_gravity {
                     d.velocity *= 1.02;
@@ -626,7 +635,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
         if ty == 303 && d.no_gravity {
-            // `:1309-1323`.
+            // `:1384-1398`.
             d.velocity *= 1.02;
             d.scale += 0.03;
             if d.alpha < 90 {
@@ -639,15 +648,15 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 32 {
-        // `:1325-1333`.
+        // `:1400-1408`.
         d.scale -= 0.01;
         d.velocity.x *= 0.96;
         if !d.no_gravity {
             d.velocity.y += 0.1;
         }
     } else if (244..=247).contains(&ty) {
-        // `:1334-1401` — the spin + the alpha/scale ramp; the GetColor-fed
-        // AddLight (`:1337`,`:1399`) is S1-E-5 (the colour multipliers feed only
+        // `:1409-1476` — the spin + the alpha/scale ramp; the GetColor-fed
+        // AddLight (`:1412-1414`,`:1474`) is S1-E-5 (the colour multipliers feed only
         // the light, so no physics reads them).
         d.rotation += 0.1 * d.scale;
         if d.alpha < 255 {
@@ -665,22 +674,22 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if ty == 43 {
-        // `:1402-1448` — the spin, the GetColor-fed light terms, the ramp, the
-        // death check, the AddLight (`:1441`, S1-E-5), the Player customData
-        // follower (`:1443`) dropped.
+        // `:1477-1523` — the spin, the GetColor-fed light terms, the ramp, the
+        // death check, the AddLight (`:1516`, S1-E-5), the Player customData
+        // follower (`:1518-1522`) dropped.
         d.rotation += 0.1 * d.scale;
-        // `:1405-1414` — num48/49/50 = light/270 * scale*1.07 * dust.color/255,
-        // computed from the PRE-ramp scale (the C# reads them before `:1415`).
+        // `:1480-1489` — num48/49/50 = light/270 * scale*1.07 * dust.color/255,
+        // computed from the PRE-ramp scale (the C# reads them before `:1490`).
         let c = (env.light_color)(
             (d.position.x / 16.0) as i32,
             (d.position.y / 16.0) as i32,
         );
-        // `Dust.cs:1412-1414` groups the RHS as `num48 *= (scale * 1.07f) * colorMul`,
+        // `Dust.cs:1487-1489` groups the RHS as `num48 *= (scale * 1.07f) * colorMul`,
         // so the products associate as `(light/270) * ((scale*1.07) * color/255)`.
         let num48 = c.r as f32 / 270.0 * (d.scale * 1.07 * (d.color.r as f32 / 255.0));
         let num49 = c.g as f32 / 270.0 * (d.scale * 1.07 * (d.color.g as f32 / 255.0));
         let num50 = c.b as f32 / 270.0 * (d.scale * 1.07 * (d.color.b as f32 / 255.0));
-        // `:1415-1434` — the alpha/scale ramp.
+        // `:1490-1509` — the alpha/scale ramp.
         if d.alpha < 255 {
             d.scale += 0.09;
             if d.scale >= 1.0 {
@@ -695,14 +704,14 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                 d.scale -= 0.01;
             }
         }
-        // `:1435-1438` — the full-dark kill reads the PRE-ramp terms (the else
+        // `:1510-1513` — the full-dark kill reads the PRE-ramp terms (the else
         // AddLight is S1-E-5).
         if (num48 as f64) < 0.05 && (num49 as f64) < 0.05 && (num50 as f64) < 0.05 {
             d.active = false;
         }
     } else if matches!(ty, 15 | 57 | 58 | 274 | 292) {
-        // `:1449-1481` — the per-axis damp; inside `!noLightEmittance` the
-        // noLight damp (`:1460-1463`) then AddLight (`:1470`/`:1474`/`:1478`,
+        // `:1524-1556` — the per-axis damp; inside `!noLightEmittance` the
+        // noLight damp (`:1535-1537`) then AddLight (`:1545`/`:1549`/`:1553`,
         // S1-E-5).
         d.velocity.y *= 0.98;
         d.velocity.x *= 0.98;
@@ -710,7 +719,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity *= 0.95;
         }
     } else if ty == 204 {
-        // `:1482-1493`.
+        // `:1557-1568`.
         if d.fade_in > d.scale {
             d.scale += 0.02;
         } else {
@@ -718,9 +727,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
         d.velocity *= 0.95;
     } else if matches!(ty, 110 | 111 | 112 | 113 | 114 | 311 | 312 | 313) {
-        // `:1494-1565` — AddLight only (the per-type torch/colour arms) — S1-E-5.
+        // `:1569-1640` — AddLight only (the per-type torch/colour arms) — S1-E-5.
     } else if ty == 66 {
-        // `:1566-1589` — the spin, the damp, the grow; AddLight (`:1588`, S1-E-5).
+        // `:1641-1664` — the spin, the damp, the grow; AddLight (`:1663`, S1-E-5).
         if d.velocity.x < 0.0 {
             d.rotation -= 1.0;
         } else {
@@ -748,15 +757,15 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.no_light = false;
         }
     } else if ty == 20 || ty == 21 || ty == 231 {
-        // `:1622-1646` — the grow + damp; AddLight (`:1635`/`:1640`/`:1644`,
+        // `:1697-1721` — the grow + damp; AddLight (`:1710`/`:1715`/`:1719`,
         // S1-E-5).
         d.scale += 0.005;
         d.light_scale_sample = d.scale; // `:1699-1719` — AddLight reads the post-grow scale
         d.velocity.y *= 0.94;
         d.velocity.x *= 0.94;
     } else if ty == 27 || ty == 45 {
-        // `:1647-1693` — the 27 fadeIn burn-down, the damp/grow, the noLight
-        // player-push, AddLight (`:1692`, S1-E-5).
+        // `:1722-1768` — the 27 fadeIn burn-down, the damp/grow, the noLight
+        // player-push, AddLight (`:1767`, S1-E-5).
         if ty == 27 && d.fade_in >= 100.0 {
             if (d.scale as f64) >= 1.5 {
                 d.scale -= 0.01;
@@ -776,12 +785,12 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         // and the two `-= 0.06` scale writes (`:1746-1753`).
         d.light_scale_sample = d.scale;
         if d.no_light {
-            // `:1673-1674` num66 *= 0.1 feeds only the light (S1-E-5).
+            // `:1748` num66 *= 0.1 feeds only the light (S1-E-5).
             d.scale -= 0.06;
             if d.scale < 1.0 {
                 d.scale -= 0.06;
             }
-            // `:1679-1686` — the wet half-push vs the full push.
+            // `:1754-1761` — the wet half-push vs the full push.
             if env.player_wet {
                 d.position += Vec2::new(env.player_vx, env.player_vy) * 0.5;
             } else {
@@ -789,14 +798,14 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     } else if matches!(ty, 55 | 56 | 73 | 74) {
-        // `:1694-1734` — the damp; AddLight (`:1706`/`:1714`/`:1722`/`:1731`,
+        // `:1769-1809` — the damp; AddLight (`:1781`/`:1789`/`:1797`/`:1806`,
         // S1-E-5).
         d.velocity *= 0.98;
     } else if ty == 71 || ty == 72 {
-        // `:1735-1744` — the damp; AddLight (`:1743`, S1-E-5).
+        // `:1810-1819` — the damp; AddLight (`:1818`, S1-E-5).
         d.velocity *= 0.98;
     } else if ty == 76 {
-        // `:1745-1763` — `Main.snowDust++` (`:1747`) feeds the env delta
+        // `:1820-1838` — `Main.snowDust++` (`:1822`) feeds the env delta
         // (the sand_storm_count pattern; the caller lands pool.snow_dust).
         *env.snow_dust += 1;
         // The grow, the player-fall lerp + push, the solid damp.
@@ -813,7 +822,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity *= 0.25;
         }
     } else if ty == 270 {
-        // `:1764-1780`.
+        // `:1839-1855`.
         d.velocity *= 1.0050251;
         d.scale += 0.01;
         d.rotation = 0.0;
@@ -821,21 +830,21 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.scale *= 0.95;
             d.velocity *= 0.25;
         } else {
-            // `Dust.cs:1776/1815` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
+            // `Dust.cs:1851/1890` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
             // f32 product is promoted to double for the sine, then rounded back to f32.
             d.velocity.y = ((d.position.x * 0.0043982295) as f64).sin() as f32 * 2.0;
             d.velocity.y -= 3.0;
             d.velocity.y /= 20.0;
         }
     } else if ty == 271 {
-        // `:1781-1788`.
+        // `:1856-1863`.
         d.velocity *= 1.0050251;
         d.scale += 0.003;
         d.rotation = 0.0;
         d.velocity.y -= 4.0;
         d.velocity.y /= 6.0;
     } else if ty == 268 {
-        // `:1789-1818` — the flying sand. `SandStormCount++` (`:1791`).
+        // `:1864-1893` — the flying sand. `SandStormCount++` (`:1866`).
         *env.sand_storm_count += 1;
         d.velocity *= 1.0050251;
         d.scale += 0.01;
@@ -854,13 +863,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.scale *= 0.9;
             d.velocity *= 0.25;
         } else {
-            // `Dust.cs:1776/1815` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
+            // `Dust.cs:1851/1890` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
             // f32 product is promoted to double for the sine, then rounded back to f32.
             d.velocity.y = ((d.position.x * 0.0043982295) as f64).sin() as f32 * 2.0;
             d.velocity.y += 3.0;
         }
     } else if !d.no_gravity && ty != 41 && ty != 44 && ty != 309 {
-        // `:1819-1829` — the generic gravity fall (the chain's final else-if).
+        // `:1894-1904` — the generic gravity fall (the chain's final else-if).
         if ty == 107 {
             d.velocity *= 0.9;
         } else {
@@ -868,13 +877,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
     }
 
-    // ---- Standalone ifs `:1830-1996` ----
+    // ---- Standalone ifs `:1905-2071` ----
 
-    // `:1830-1833` — the blood family 5/273 noGravity shrink.
+    // `:1905-1908` — the blood family 5/273 noGravity shrink.
     if (ty == 5 || ty == 273) && d.no_gravity {
         d.scale -= 0.04;
     }
-    // `:1834-1874` — the bubble/drip family.
+    // `:1909-1949` — the bubble/drip family.
     if matches!(
         ty,
         308 | 33 | 52 | 266 | 98 | 99 | 100 | 101 | 102 | 103 | 104 | 105 | 123 | 288
@@ -909,12 +918,12 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.y += 0.15;
         }
     }
-    // `:1875-1996` — the else-if sub-chain (35/152 noGravity, then the light
+    // `:1950-2071` — the else-if sub-chain (35/152 noGravity, then the light
     // arms, then the 34/35/152 wet arm).
     if ty == 35 && d.no_gravity {
-        // `:1875-1897` — AddLight (`:1896`, S1-E-5).
+        // `:1950-1972` — AddLight (`:1971`, S1-E-5).
         d.scale += 0.03;
-        d.light_scale_sample = d.scale; // `:1952-1971` — AddLight reads the post-grow scale
+        d.light_scale_sample = d.scale; // `:1966-1971` — AddLight reads the post-grow scale
         if d.scale < 1.0 {
             d.velocity.y += 0.075;
         }
@@ -925,7 +934,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.rotation -= 0.01;
         }
     } else if ty == 152 && d.no_gravity {
-        // `:1898-1914`.
+        // `:1973-1989`.
         d.scale += 0.03;
         if d.scale < 1.0 {
             d.velocity.y += 0.075;
@@ -937,13 +946,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.rotation -= 0.01;
         }
     } else if ty == 67 || ty == 92 {
-        // `:1915-1927` — AddLight (`:1926`, S1-E-5) only.
+        // `:1990-2002` — AddLight (`:2001`, S1-E-5) only.
     } else if ty == 185 {
-        // `:1928-1940` — AddLight (`:1939`, S1-E-5) only.
+        // `:2003-2015` — AddLight (`:2014`, S1-E-5) only.
     } else if ty == 107 {
-        // `:1941-1952` — AddLight (`:1950`, S1-E-5) only.
+        // `:2016-2027` — AddLight (`:2025`, S1-E-5) only.
     } else if ty == 34 || ty == 35 || ty == 152 {
-        // `:1953-1996` — the wet bubble arm.
+        // `:2028-2071` — the wet bubble arm.
         if !(env.wet_collision)(Vec2::new(d.position.x, d.position.y - 8.0), 4.0, 4.0) {
             d.scale = 0.0;
         } else {
@@ -967,20 +976,20 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                 d.velocity.x = 0.25;
             }
         }
-        // `:1987-1995` — the 35 AddLight (`:1994`, S1-E-5) reads the post-wet
+        // `:2062-2070` — the 35 AddLight (`:2069`, S1-E-5) reads the post-wet
         // scale (0 when dry / alpha-killed) BEFORE the fade tail below.
         if ty == 35 {
             d.light_scale_sample = d.scale;
         }
     }
 
-    // ---- Standalone ifs `:1997-2074` ----
+    // ---- Standalone ifs `:2072-2149` ----
 
-    // `:1997-2005` — type 68: AddLight (`:2004`, S1-E-5) only.
-    // `:2006-2014` — type 70: AddLight (`:2013`, S1-E-5) only.
-    // `:2015-2074` — the 41/44/else else-if chain.
+    // `:2072-2080` — type 68: AddLight (`:2079`, S1-E-5) only.
+    // `:2081-2089` — type 70: AddLight (`:2088`, S1-E-5) only.
+    // `:2090-2149` — the 41/44/else else-if chain.
     if ty == 41 {
-        // `:2015-2042` — the jitter + clamp + grow; AddLight (`:2041`, S1-E-5).
+        // `:2090-2117` — the jitter + clamp + grow; AddLight (`:2116`, S1-E-5).
         d.velocity.x += rng.next_range(-10, 11) as f32 * 0.01;
         d.velocity.y += rng.next_range(-10, 11) as f32 * 0.01;
         if (d.velocity.x as f64) > 0.75 {
@@ -996,9 +1005,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.y = -0.75;
         }
         d.scale += 0.007;
-        d.light_scale_sample = d.scale; // `:2110-2116` — AddLight reads the post-grow scale
+        d.light_scale_sample = d.scale; // `:2111-2116` — AddLight reads the post-grow scale
     } else if ty == 44 {
-        // `:2043-2070` — the jitter + clamp + grow; AddLight (`:2069`, S1-E-5).
+        // `:2118-2145` — the jitter + clamp + grow; AddLight (`:2144`, S1-E-5).
         d.velocity.x += rng.next_range(-10, 11) as f32 * 0.003;
         d.velocity.y += rng.next_range(-10, 11) as f32 * 0.003;
         if (d.velocity.x as f64) > 0.35 {
@@ -1014,23 +1023,23 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity.y = -0.35;
         }
         d.scale += 0.0085;
-        d.light_scale_sample = d.scale; // `:2138-2144` — AddLight reads the post-grow scale
+        d.light_scale_sample = d.scale; // `:2139-2144` — AddLight reads the post-grow scale
     } else if ty != 304 {
-        // `:2071-2074` — the generic air drag.
+        // `:2146-2149` — the generic air drag.
         d.velocity.x *= 0.99;
     }
 
-    // ---- `:2075-2129` ----
+    // ---- `:2150-2206` ----
 
-    // `:2075-2078` — type 322 gravity shrink.
+    // `:2150-2153` — type 322 gravity shrink.
     if ty == 322 && !d.no_gravity {
         d.scale *= 0.98;
     }
-    // `:2079-2082` — the generic rotation rebuild (79/268/304 exempt).
+    // `:2154-2157` — the generic rotation rebuild (79/268/304 exempt).
     if ty != 79 && ty != 268 && ty != 304 {
         d.rotation += d.velocity.x * 0.5;
     }
-    // `:2083-2129` — the fadeIn ramp.
+    // `:2158-2206` — the fadeIn ramp.
     if d.fade_in > 0.0 && d.fade_in < 100.0 {
         if ty == 235 {
             // `:2160-2177` — the homing ramp.
@@ -1064,7 +1073,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.fade_in = 0.0;
         }
     } else if ty != 304 {
-        // `:2119-2129` — the burn-out tail.
+        // `:2196-2206` — the burn-out tail.
         if ty == 213 || ty == 260 {
             d.scale -= 0.2;
         } else {
@@ -1072,10 +1081,10 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
     }
 
-    // ---- SECOND chain `:2130-2334` (the matched arms suppress the tail) ----
+    // ---- SECOND chain `:2207-2411` (the matched arms suppress the tail) ----
 
     if (130..=134).contains(&ty) {
-        // `:2130-2172` — AddLight (`:2139`/`:2143`/`:2147`/`:2151`, S1-E-5).
+        // `:2207-2249` — AddLight (`:2216`/`:2220`/`:2224`/`:2228`, S1-E-5).
         d.light_scale_sample = d.scale; // `:2209` num111 — before the post-AddLight writes
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1092,7 +1101,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
         true
     } else if ty == 278 {
-        // `:2173-2202` — AddLight (`:2182`, S1-E-5).
+        // `:2250-2279` — AddLight (`:2259`, S1-E-5).
         d.light_scale_sample = d.scale; // `:2252` num112 — before the post-AddLight writes and `*= 0.9`
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1103,7 +1112,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.velocity *= 0.95;
             d.scale -= 0.0025;
         }
-        // `:2197-2201` — WorldGen.SolidTile(Framing.GetTileSafely(pos)).
+        // `:2274-2278` — WorldGen.SolidTile(Framing.GetTileSafely(pos)).
         if solid_tile(env.world, (d.position.x / 16.0) as i32, (d.position.y / 16.0) as i32)
             && d.fade_in == 0.0
             && !d.no_gravity
@@ -1113,8 +1122,8 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
         true
     } else if (219..=223).contains(&ty) {
-        // `:2203-2244` — AddLight (`:2214`/`:2218`/`:2222`/`:2226`, S1-E-5);
-        // the Player customData follower (`:2239-2243`) dropped.
+        // `:2280-2321` — AddLight (`:2291`/`:2295`/`:2299`/`:2303`, S1-E-5);
+        // the Player customData follower (`:2316-2320`) dropped.
         d.light_scale_sample = d.scale; // `:2282` num113 — before the post-AddLight writes
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1126,8 +1135,8 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.scale -= 0.0025;
         true
     } else if ty == 226 {
-        // `:2245-2279` — AddLight (`:2254`, S1-E-5); the Player (`:2265-2269`)
-        // and Color (`:2270-2277`) customData halves dropped.
+        // `:2322-2356` — AddLight (`:2331`, S1-E-5); the Player (`:2342-2346`)
+        // and Color (`:2347-2354`) customData halves dropped.
         d.light_scale_sample = d.scale; // `:2324` num114 — shared by `:2331` and `:2352`
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1139,7 +1148,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.scale -= 0.01;
         true
     } else if ty == 331 {
-        // `:2280-2302` — AddLight (`:2299`, S1-E-5).
+        // `:2357-2379` — AddLight (`:2376`, S1-E-5).
         d.light_scale_sample = d.scale; // `:2359` num115 — before the post-AddLight writes
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1151,8 +1160,8 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.scale -= 0.01;
         true
     } else if ty == 272 {
-        // `:2303-2334` — AddLight (`:2312`, S1-E-5); the Player (`:2323-2327`)
-        // and NPC (`:2328-2332`) customData followers dropped.
+        // `:2380-2411` — AddLight (`:2389`, S1-E-5); the Player (`:2400-2404`)
+        // and NPC (`:2405-2409`) customData followers dropped.
         d.light_scale_sample = d.scale; // `:2382` num116 — before the post-AddLight writes
         if d.no_gravity {
             d.velocity *= 0.93;
@@ -1164,7 +1173,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.scale -= 0.01;
         true
     } else {
-        // `:2335-2342` — the final `else if (type != 304 && noGravity)` gravity
+        // `:2412-2419` — the final `else if (type != 304 && noGravity)` gravity
         // tail is the SKELETON's (the hook returns false → the caller applies
         // it). No arm matched here.
         false

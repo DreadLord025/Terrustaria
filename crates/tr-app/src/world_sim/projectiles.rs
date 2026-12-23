@@ -385,7 +385,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (S1-P-i09 — the old snapshot ignored them).
     let use_input_live = !app.mouse_interface_now()
         && !app.map.as_ref().is_some_and(|m| m.open)
-        && app.minimap_hover.is_none();
+        && app.minimap_hover.is_none()
+        && !app.block_mouse;
+    // `Player.controlUseItem` (`TriggersSet.cs:837-843`): `MouseLeft` gated
+    // by `!Main.blockMouse && !player.mouseInterface`, zeroed each tick by
+    // `ResetControls` (`Player.cs:24945`).
+    let control_use_item = app.mine_down && use_input_live && !app.block_mouse;
     let inputs = YoyoInputs {
         aim: app
             .player
@@ -2941,6 +2946,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // on the same tick through the shared `break_drop_events` lane.
     let cut_kills = app.projectiles.drain_cut_kills();
     crate::world_sim::editing::resolve_projectile_cut_kills(app, cut_kills);
+    // c17951/c17952/c17954 — the Poulder death's `SpreadTile`-tail
+    // `WorldGen.SlopeTile` flatten push (`WorldGen.cs:82294-82305`): every
+    // live player intersecting the flattened (slope == 0) cell rides to its
+    // top, booked in `gfxOffY` (`editing::slope_quiet`'s helper).
+    for (lx, ly) in app.projectiles.drain_boulder_lifts() {
+        crate::world_sim::editing::lift_player_from_flattened_cell(app, lx, ly);
+    }
     // The 655 bee-hive death's bee spawns (`:75116-75118`): `NPC.NewNPC`'s
     // Bottom placement (`NPC.cs:80769-80770` — the Queen-Bee volley precedent,
     // `world_sim/npcs.rs:5507`), the rolled velocity kicks, `netUpdate`.
@@ -3022,36 +3034,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // The §8.2 echoes: SP discards (the netMode-0 return).
         for (n, ex, ey, d) in app.wiring.take_door_echoes() {
             app.send_door_toggle(n as u8, ex, ey, d);
-        }
-    }
-    // S1-W4-g81 residuals — the Wire Kite's owner writes
-    // (`Projectile.cs:35825-35832`), drained after the walk (the golf
-    // `PlayerWrites` shape): ChangeDir(Sign(velocity.X)), heldProj,
-    // SetDummyItemTime(2), itemRotation = 0, and the right-click kill's
-    // Main.blockMouse.
-    for (slot, tick) in app.projectiles.drain_kite_ticks() {
-        if let Some(p) = app.player.as_mut() {
-            if let Some(dir) = tick.facing {
-                p.facing = dir;
-            }
-            if tick.held_proj {
-                p.held_proj = slot as i32;
-            }
-            if tick.zero_item_rotation {
-                p.item_rotation = 0.0;
-            }
-        }
-        if let Some(frames) = tick.dummy_item_time {
-            // `SetDummyItemTime(2)` — the swing/item timers re-arm to 2
-            // ticks so the held kite never starts a new use (the spear
-            // hold's write-back precedent).
-            app.swing = frames as f32 / 60.0;
-            app.item_time = frames as f32 / 60.0;
-            // `SetDummyItemTime` (`Player.cs:4420-4429`): itemTimeMax = frames + 1.
-            app.item_time_max = (frames + 1) as f32 / 60.0;
-        }
-        if tick.block_mouse {
-            app.block_mouse = true;
         }
     }
     // `Kill()`'s type-651 mass-wire intents (`Projectile.cs:72051-72067` →
@@ -3142,7 +3124,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
 /// W4-d6 residual 7 — the 298-orb chain end-to-end (written, NOT run —
 /// code-only mode): the Spectre-Hood hit queues the intent, the pass-tail
 /// drain spawns the orb centred, and the armed style-52 dispatch flies it
-/// into the player for the contact heal (`Projectile.cs:28504-28532`).
+/// into the player for the contact heal (`Projectile.cs:28865-28888`).
 #[cfg(test)]
 mod w4_d6_heal_orb_chain_tests {
     use super::*;
@@ -3214,7 +3196,7 @@ mod w4_d6_heal_orb_chain_tests {
                 .slots()
                 .iter()
                 .any(|p| p.active && p.kind == SPIRIT_HEAL),
-            "the contact killed the orb (:28526)"
+            "the contact killed the orb (:28888)"
         );
         let p = app.player.as_ref().unwrap();
         assert!(p.hp > 50, "the contact healed");
@@ -3685,8 +3667,6 @@ mod s1_e_21h_sound_stream_tests {
                 .position(|p| p.active && p.kind == JESTERS_ARROW)
                 .expect("the arrow lives");
             app.projectiles.slots_mut()[slot].time_left = 1;
-            app.projectiles.slots_mut()[slot].w = 8.0;
-            app.projectiles.slots_mut()[slot].h = 8.0;
             app
         }
         // Muted: the death cue's pitch draw is refused before the case-2
@@ -3699,10 +3679,10 @@ mod s1_e_21h_sound_stream_tests {
         // trail (`Next(3)` type pick + one `NewDust`, 7 draws) queues on the
         // dying sub-step BEFORE the Kill burst.
         let _ = dust_witness.next_max(3);
-        witness_new_dust(&mut dust_witness, 8, 8);
+        witness_new_dust(&mut dust_witness, 10, 10);
         for _ in 0..60 {
             let _ = dust_witness.next_max(3);
-            witness_new_dust(&mut dust_witness, 8, 8);
+            witness_new_dust(&mut dust_witness, 10, 10);
         }
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
@@ -3728,10 +3708,10 @@ mod s1_e_21h_sound_stream_tests {
         let mut witness = UnifiedRandom::new(0);
         let _ = witness.next_range(-6, 7);
         let _ = witness.next_max(3);
-        witness_new_dust(&mut witness, 8, 8);
+        witness_new_dust(&mut witness, 10, 10);
         for _ in 0..60 {
             let _ = witness.next_max(3);
-            witness_new_dust(&mut witness, 8, 8);
+            witness_new_dust(&mut witness, 10, 10);
         }
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),

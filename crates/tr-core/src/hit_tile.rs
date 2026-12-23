@@ -1,26 +1,29 @@
-//! `Terraria.HitTile` (`HitTile.cs:9-477`) — the per-player mining damage
+//! `Terraria.HitTile` (`HitTile.cs:9-471`) — the per-player mining damage
 //! book: 500 slots keyed by `(x, y, hitType)` (1 = tile, 2 = wall), each
 //! carrying an accumulated `damage` that breaks the tile at 100
 //! (`Player.PickTile`, `Player.cs:53769`). The port keeps the slot data,
 //! the LRU order and the TTL decay verbatim; the draw-side fields
 //! (`animationTimeElapsed`/`animationDirection`, the `DrawFreshAnimations`
-//! miner's wobble, `:335-471`) stay in the render layer's crack overlay.
+//! miner's wobble, `:333-470`) stay in the render layer's crack overlay.
 //!
 //! RNG (`HitTile.cs`): `HitTileObject.Clear` rolls `crackStyle` from the
-//! static `HitTile.rand` (`:36-45`, the no-repeat-of-`lastCrack` loop) and
+//! static `HitTile.rand` (`:36-43`, the no-repeat-of-`lastCrack` loop) and
 //! `AddDamage` draws `Main.rand.NextFloat()` for the wobble direction
-//! (`:66`). The port's crack-style stream is the world-seeded
+//! (`:64`). The port's crack-style stream is the world-seeded
 //! `App::mine_crack_rng` (the recorded determinism deviation, ANALYSIS
 //! "The tile-crack overlay"); the wobble direction is render-only and not
-//! drawn. Both draws are therefore OUT of this module — the sim book takes
+//! drawn (its `animationDirection` is never read by `DrawFreshAnimations`).
+//! Both draws are therefore OUT of this module — the sim book takes
 //! no RNG, so the mining tick adds no draws to any stream (the C#'s
 //! `Main.rand` wobble draw rides the `UpdatePlayers` swap; its absence is
-//! recorded with the other render-only deviations). The book still tracks
+//! recorded with the other render-only deviations, ANALYSIS "The pickaxe
+//! mining census (S1-P-i29)" → Deliberate deviations). The book still tracks
 //! WHEN the C# roll would have happened: `clear_generation` bumps in every
-//! `clear()` (`:40-45` sits inside `Clear`), so the render-side roll cannot
+//! `clear()` (`:40-44` sits inside `Clear`), so the render-side roll cannot
 //! miss a same-frame clear + reuse of one slot.
 
-/// `HitTileObject` (`HitTile.cs:11-68`) — the sim half.
+/// `HitTileObject` (`HitTile.cs:11-66`) — the sim half; `crackStyle`
+/// (`:23`) lives render-side (`render::tile_cracks::CrackStyles`, W4-g77).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitTileObject {
     pub x: i32,
@@ -29,18 +32,14 @@ pub struct HitTileObject {
     /// `HitTileObject.type` — 0 = unused, 1 = tile, 2 = wall.
     pub kind: i32,
     pub time_to_live: i32,
-    /// `HitTileObject.crackStyle` — rolled by the render layer
-    /// (the port's `render::tile_cracks::CrackStyles`, W4-g77); the book
-    /// keeps the slot free of it.
-    pub crack_style: i32,
     /// The render layer's reuse detector. `HitTileObject.Clear`
-    /// (`HitTile.cs:29-46`) is the only place the C# rolls `crackStyle`,
+    /// (`HitTile.cs:29-44`) is the only place the C# rolls `crackStyle`,
     /// so `CrackStyles` rerolls whenever this counter advances: a slot
     /// cleared and re-prepared inside one frame still gets a fresh roll,
-    /// while a `SetPosition`/`UpdatePosition` move (`:55-59`, `:181-187`)
+    /// while a `SetPosition`/`UpdatePosition` move (`:53-57`, `:179-185`)
     /// leaves it untouched. Every `clear()` site bumps it (the ctor
-    /// `:120-124`, `SortSlots` `:230-232`, the TTL/gone-tile prune
-    /// `:285-333`).
+    /// `:118-123`, `SortSlots`'s `:213`, the TTL/gone-tile prune
+    /// `:283-331`).
     pub clear_generation: u32,
     /// `HitTileObject.AddDamage`'s `animationTimeElapsed = 0` edge
     /// (`HitTile.cs:59-65`, reset at `:63`). Bumped on EVERY real
@@ -52,10 +51,10 @@ pub struct HitTileObject {
 }
 
 impl HitTileObject {
-    /// `HitTileObject.Clear` (`HitTile.cs:29-46`) minus the crack-style
+    /// `HitTileObject.Clear` (`HitTile.cs:29-44`) minus the crack-style
     /// roll (the render layer owns it — see the module doc). Bumps
     /// `clear_generation` so the lazy render roll still fires after a
-    /// same-frame clear + reuse (`HitTile.cs:40-45` rolls on the Clear).
+    /// same-frame clear + reuse (`HitTile.cs:40-44` rolls on the Clear).
     pub fn clear(&mut self) {
         self.x = 0;
         self.y = 0;
@@ -65,20 +64,20 @@ impl HitTileObject {
         self.clear_generation = self.clear_generation.wrapping_add(1);
     }
 
-    /// `HitTileObject.Prepare` (`HitTile.cs:48-53`).
+    /// `HitTileObject.Prepare` (`HitTile.cs:46-51`).
     pub fn prepare(&mut self, x: i32, y: i32, hit_type: i32) {
         self.x = x;
         self.y = y;
         self.kind = hit_type;
     }
 
-    /// `HitTileObject.SetPosition` (`HitTile.cs:55-59`).
+    /// `HitTileObject.SetPosition` (`HitTile.cs:53-57`).
     pub fn set_position(&mut self, x: i32, y: i32) {
         self.x = x;
         self.y = y;
     }
 
-    /// `HitTileObject.AddDamage` (`HitTile.cs:61-67`) minus the wobble
+    /// `HitTileObject.AddDamage` (`HitTile.cs:59-65`) minus the wobble
     /// draw (module doc): the damage adds, the TTL resets to 60, and
     /// `hit_generation` bumps (the C#'s `animationTimeElapsed = 0` at
     /// `:63` fires on every call, zero damage included).
@@ -89,16 +88,16 @@ impl HitTileObject {
     }
 }
 
-/// `HitTile.TILE` (`HitTile.cs:72`).
+/// `HitTile.TILE` (`HitTile.cs:70`).
 pub const TILE: i32 = 1;
-/// `HitTile.WALL` (`HitTile.cs:74`).
+/// `HitTile.WALL` (`HitTile.cs:72`).
 pub const WALL: i32 = 2;
-/// `HitTile.MAX_HITTILES` (`HitTile.cs:76`) — the order array is 501 long.
+/// `HitTile.MAX_HITTILES` (`HitTile.cs:74`) — the order array is 501 long.
 pub const MAX_HITTILES: usize = 500;
-/// `HitTile.TIMETOLIVE` (`HitTile.cs:78`).
+/// `HitTile.TIMETOLIVE` (`HitTile.cs:76`).
 pub const TIMETOLIVE: i32 = 60;
 
-/// The per-player `HitTile` book (`HitTile.cs:84-88`).
+/// The per-player `HitTile` book (`HitTile.cs:82-86`).
 #[derive(Clone, Debug)]
 pub struct HitTile {
     pub data: [HitTileObject; MAX_HITTILES + 1],
@@ -113,7 +112,7 @@ impl Default for HitTile {
 }
 
 impl HitTile {
-    /// `HitTile()` (`HitTile.cs:115-126`): every slot cleared, the order
+    /// `HitTile()` (`HitTile.cs:113-124`): every slot cleared, the order
     /// identity, the buffer at 0. The static `rand` reseed is the render
     /// layer's (module doc).
     pub fn new() -> Self {
@@ -130,7 +129,7 @@ impl HitTile {
         }
     }
 
-    /// `HitTile.TryFinding` (`HitTile.cs:128-147`): the order walk for a
+    /// `HitTile.TryFinding` (`HitTile.cs:126-145`): the order walk for a
     /// live slot of the hit type at the cell; the first unused slot past
     /// index 0 ends the scan.
     pub fn try_finding(&self, x: i32, y: i32, hit_type: i32) -> Option<usize> {
@@ -148,7 +147,7 @@ impl HitTile {
         None
     }
 
-    /// `HitTile.TryClearingAndPruning` (`HitTile.cs:149-157`).
+    /// `HitTile.TryClearingAndPruning` (`HitTile.cs:147-155`).
     pub fn try_clearing_and_pruning(
         &mut self,
         x: i32,
@@ -163,7 +162,7 @@ impl HitTile {
         }
     }
 
-    /// `HitTile.ClearThisTile(x, y)` (`HitTile.cs:101-113`): every slot at the
+    /// `HitTile.ClearThisTile(x, y)` (`HitTile.cs:99-111`): every slot at the
     /// cell clears and prunes — the `17` reader's client tail
     /// (`HitTile.ClearAllTilesAtThisLocation`, `MessageBuffer.cs:1160-1163`,
     /// the local player's book is the port's single one).
@@ -184,7 +183,7 @@ impl HitTile {
         }
     }
 
-    /// `HitTile.HitObject` (`HitTile.cs:159-179`): the existing slot for
+    /// `HitTile.HitObject` (`HitTile.cs:157-177`): the existing slot for
     /// the cell, or the buffer slot prepared for it.
     pub fn hit_object(&mut self, x: i32, y: i32, hit_type: i32) -> usize {
         for i in 0..=MAX_HITTILES {
@@ -202,7 +201,7 @@ impl HitTile {
         self.buffer_location
     }
 
-    /// `HitTile.UpdatePosition` (`HitTile.cs:181-187`) — the mannequin /
+    /// `HitTile.UpdatePosition` (`HitTile.cs:179-185`) — the mannequin /
     /// weapon-rack redirects (`Player.cs:53990`, `:54004`, `:54010`).
     pub fn update_position(&mut self, tile_id: usize, x: i32, y: i32) {
         if tile_id <= MAX_HITTILES {
@@ -210,7 +209,7 @@ impl HitTile {
         }
     }
 
-    /// `HitTile.AddDamage` (`HitTile.cs:189-206`): the bounds guard, the
+    /// `HitTile.AddDamage` (`HitTile.cs:187-204`): the bounds guard, the
     /// zero-damage-on-buffer refusal, the `updateAmount: false` preview
     /// (the `DoesPickTargetTransformOnKill` read, `Player.cs:54049`) and
     /// the LRU sort. Returns the slot's damage after the add.
@@ -229,10 +228,10 @@ impl HitTile {
         self.data[tile_id].damage
     }
 
-    /// `HitTile.SortSlots` (`HitTile.cs:208-238`): the buffer slot promotes
+    /// `HitTile.SortSlots` (`HitTile.cs:206-236`): the buffer slot promotes
     /// to order[0] (the old tail becomes the new buffer, cleared), any
     /// other slot bubbles up to order[1]. The C# then writes
-    /// `order[1] = tileId` unconditionally (`:236`), so a found slot that
+    /// `order[1] = tileId` unconditionally (`:234`), so a found slot that
     /// already sits at order[0] is duplicated to order[1]; the port mirrors
     /// that. The unreachable not-found walk is not skipped: with `num =
     /// MAX_HITTILES + 1` the bubble reads and writes `order[501]` and panics,
@@ -266,7 +265,7 @@ impl HitTile {
         }
     }
 
-    /// `HitTile.Clear` (`HitTile.cs:240-255`): the slot clears and sinks
+    /// `HitTile.Clear` (`HitTile.cs:238-253`): the slot clears and sinks
     /// to the order tail.
     pub fn clear(&mut self, tile_id: usize) {
         if tile_id > MAX_HITTILES {
@@ -284,13 +283,13 @@ impl HitTile {
         self.order[MAX_HITTILES] = tile_id;
     }
 
-    /// `HitTile.Prune` (`HitTile.cs:257-283`): the per-slot TTL decay, then
+    /// `HitTile.Prune` (`HitTile.cs:255-281`): the per-slot TTL decay, then
     /// the bubble that sinks the cleared slots past the live ones. The C#
     /// resets `num = 1` ONCE before the `while (flag)` loop and never
     /// advances it — the bubble re-walks `1..499` every pass until no swap
     /// lands (a verbatim quirk; the port keeps it). The
     /// `tile_active`/`wall_at` closures stand in for the `Main.tile` reads
-    /// (`:291`, `:319-331`).
+    /// (`:289`, `:317-329`).
     pub fn prune(
         &mut self,
         tile_active: impl Fn(i32, i32) -> bool,
@@ -328,7 +327,7 @@ impl HitTile {
     }
 }
 
-/// `HitTile.Prune(ref HitTileObject)` (`HitTile.cs:285-333`): the TTL
+/// `HitTile.Prune(ref HitTileObject)` (`HitTile.cs:283-331`): the TTL
 /// countdown and the damage decay ladder — `< 12` loses 10, `< 24` loses
 /// 7, `< 36` loses 5, `< 48` loses 2 per prune; a negative damage or a
 /// gone tile/wall clears the slot. Returns whether the slot cleared.
@@ -399,8 +398,8 @@ mod tests {
         assert_eq!(book.data[id].time_to_live, 60, "each hit resets the TTL");
     }
 
-    /// S1-P-i29 — the zero-damage-on-buffer refusal (`HitTile.cs:195-198`)
-    /// and the `updateAmount: false` preview (`:199-202`).
+    /// S1-P-i29 — the zero-damage-on-buffer refusal (`HitTile.cs:193-196`)
+    /// and the `updateAmount: false` preview (`:197-200`).
     #[test]
     fn s1_p_i29_the_buffer_zero_guard_and_the_preview() {
         let mut book = HitTile::new();
@@ -415,7 +414,7 @@ mod tests {
         assert_eq!(book.data[id].damage, 30, "the preview wrote nothing");
     }
 
-    /// S1-P-i29 — the TTL decay ladder (`HitTile.cs:297-313`): a 40-damage
+    /// S1-P-i29 — the TTL decay ladder (`HitTile.cs:295-311`): a 40-damage
     /// hit decays 2/tick while the TTL is 48..36, then 5, 7, 10 — the
     /// damage drains to nothing if the player stops hitting.
     #[test]
@@ -429,7 +428,7 @@ mod tests {
         assert_eq!(book.data[id].time_to_live, 59);
         // Gate V3: walk the TTL down to 48 (11 more prunes): the decay arm
         // fires on the prune that LANDS below 48 (`timeToLive--` THEN the
-        // `< 48` check, `HitTile.cs:297-313`), so TTL 48 still keeps 40.
+        // `< 48` check, `HitTile.cs:295-311`), so TTL 48 still keeps 40.
         for _ in 0..11 {
             book.prune(always_active, no_wall);
         }
@@ -453,8 +452,8 @@ mod tests {
     }
 
     /// S1-P-i29 — a gone tile clears its slot on the next prune
-    /// (`HitTile.cs:319-326`); a gone wall clears the wall slot
-    /// (`:327-331`).
+    /// (`HitTile.cs:317-323`); a gone wall clears the wall slot
+    /// (`:325-329`).
     #[test]
     fn s1_p_i29_the_gone_tile_and_wall_clear() {
         let mut book = HitTile::new();
@@ -473,8 +472,8 @@ mod tests {
     }
 
     /// S1-P-i29 — the LRU order: a fresh hit promotes to order[0], the
-    /// buffer rotates to the old tail (`HitTile.cs:208-238`), and Clear
-    /// sinks the slot (`:240-255`).
+    /// buffer rotates to the old tail (`HitTile.cs:206-236`), and Clear
+    /// sinks the slot (`:238-253`).
     #[test]
     fn s1_p_i29_the_lru_order_and_clear() {
         let mut book = HitTile::new();
@@ -482,7 +481,7 @@ mod tests {
         book.add_damage(a, 10, true);
         let b = book.hit_object(2, 2, TILE);
         book.add_damage(b, 10, true);
-        // Gate V3: the faithful C# `SortSlots` (`HitTile.cs:208-238`) rotates
+        // Gate V3: the faithful C# `SortSlots` (`HitTile.cs:206-236`) rotates
         // the BUFFER to order[0] (order[0] = the NEW bufferLocation = the old
         // tail), and the just-hit slot lands at order[1]. So after two fresh
         // hits the newest hit `b` leads the LIVE entries at order[1], with the
@@ -500,8 +499,8 @@ mod tests {
         assert_eq!(book.data[a].kind, 0);
     }
 
-    /// S1-P-i29 — `TryClearingAndPruning` (`HitTile.cs:149-157`) finds and
-    /// clears the cell's slot; `UpdatePosition` (`:181-187`) moves it.
+    /// S1-P-i29 — `TryClearingAndPruning` (`HitTile.cs:147-155`) finds and
+    /// clears the cell's slot; `UpdatePosition` (`:179-185`) moves it.
     #[test]
     fn s1_p_i29_try_clearing_and_update_position() {
         let mut book = HitTile::new();

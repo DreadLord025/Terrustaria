@@ -26,11 +26,12 @@
 //! `tenthAnniversary` vet + loot arms (a02-S2-1/2/3).
 //!
 //! Solidity-window deviations still open here (`Main.tileSolid` pokes have no
-//! mutable port table — the `TILE_SOLID` set is static):
+//! mutable port table — the `TILE_SOLID` set is static; per-tile live slots
+//! on `World` cover the ones that bite):
 //! * the `Main.tileSolid[137] = false` window the `JungleShrines` tail opens
-//!   (`:16223`) until the SmoothWorld restore (`:16706`) is not modelled —
-//!   the dart-trap 137 reads solid in every later pass (the hive.rs window
-//!   precedent; `docs/ANALYSIS.md`).
+//!   (`:16223`) until the SmoothWorld restore (`:16706`) rides the
+//!   `World::tile_solid_137` live slot (cleared at the end of
+//!   `pass_jungle_shrines`, restored in `surface::pass_smooth_world`).
 //! * the `Main.tileSolid[484] = false` altar-pass head (`:15842`, never
 //!   restored) is carried where it bites: `pass_altars`'s own floor gate
 //!   refuses a 484 seat (the `Sets.Boulders` veto already covers the
@@ -140,20 +141,39 @@ pub(crate) fn place_chest_kind(world: &mut World, x: i32, y: i32, kind: u16, sty
     true
 }
 
-/// `WorldGen.SolidTile(tile)` (`WorldGen.cs:70717-70745`) — the
-/// `TileObject.CanPlace` AnchorBottom floor: active solid, no solid-top
-/// kind, flat (slope 0), no half brick, not actuated-inactive. This is the
-/// chest def's `AnchorType.SolidTile` disjunct (`TileObject.cs:388-390`);
-/// the `SolidWithTop` / `SolidSide` arm (`:392-414` — platform and
-/// bottom-slope floors) stays out: the worldgen hosts all anchor on flat
-/// natural terrain.
+/// `TileObject.CanPlace`'s AnchorBottom predicate for the chest 21/467 defs
+/// (`TileObjectData.cs:3470`/`:3480`: `SolidTile | SolidWithTop | SolidSide`,
+/// evaluated in `TileObject.cs:376-427`): `nactive`, then the SolidTile arm
+/// (solid, no solid-top, no attach veto, flat `blockType() == 0`, not an
+/// `AnchorInvalidTiles` kind), the SolidWithTop arm (platform with a proper
+/// top frame and no half brick, or a solid-top solid) and the SolidSide arm
+/// (bottom slopes, `blockType()` 4/5, not an invalid anchor).
 fn chest_floor(t: &Tile) -> bool {
-    t.active()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+    if !t.active() || t.inactive() {
+        return false;
+    }
+    // `TileObject.cs:390/:416`: `isValidTileAnchor` rejects the shared
+    // `AnchorInvalidTiles` list (`TileObjectData.cs:2113-2117`).
+    let invalid_anchor = crate::tileobject::def_for_tile(TILE_CHEST)
+        .is_some_and(|d| d.anchor_invalid_tiles.contains(&t.kind));
+    if crate::tiledata::TILE_SOLID.has(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
-        && t.slope() == 0
-        && !t.half_brick()
-        && !t.inactive()
+        && !crate::torch::no_attach_pub(t.kind)
+        && crate::tileobject::block_type(t) == 0
+        && !invalid_anchor
+    {
+        return true;
+    }
+    if crate::tiledata::SET_PLATFORMS.has(t.kind) {
+        return !t.half_brick() && crate::torch::platform_proper_top_frame(t.frame_x);
+    }
+    if crate::tiledata::TILE_SOLID.has(t.kind) && crate::tiledata::TILE_SOLID_TOP.has(t.kind) {
+        return true;
+    }
+    crate::tiledata::TILE_SOLID.has(t.kind)
+        && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+        && matches!(crate::tileobject::block_type(t), 4 | 5)
+        && !invalid_anchor
 }
 
 /// The resolved chest style — `AddBuriedChest`'s `num9` arm
@@ -221,21 +241,23 @@ pub(crate) fn get_next_jungle_chest_item(cycle: &mut u32, rng: &mut super::Rng) 
 /// `pass_rng("Jungle Chests")` slot (the shape-level pass rode the shared
 /// `srng`; the isolation is the recorded stream change).
 ///
-/// Deviations: the port has no global `StructureMap`, so the cross-pass
-/// protected-rect intersection is carried by a pass-local `protected` vec
-/// (the shrine rects accumulate via `AddProtectedStructure`); the hive/
-/// temple avoidance is the C#'s own 30-radius tile/wall proximity veto.
-/// The `tileSolid[137] = false` window (`:16223`) has no mutable port
-/// table — the dart-trap solidity is read by the temple/trap passes at
-/// their own slots (the hive.rs window precedent). The sub-vanilla valve:
-/// when the y band `[(worldSurface+rockLayer)/2, maxTilesY-400)` collapses
-/// (a 512-tall world), the C# `Next` would throw — the port skips the pass.
+/// Deviations: the hive/temple avoidance is the C#'s own 30-radius
+/// tile/wall proximity veto. The `structure-map` stand-in is the shared
+/// `GenVars.protected_structures` vec (passed in by the pipeline, which
+/// carries the Shimmer 200×200 rect and the earlier passes' protected
+/// rectangles, and receives the shrine rects via `AddProtectedStructure`
+/// back into the same slice). The `tileSolid[137] = false` window (`:16223`,
+/// restored at SmoothWorld `:16706`) rides `World::tile_solid_137`. The
+/// sub-vanilla valve: when the y band `[(worldSurface+rockLayer)/2,
+/// maxTilesY-400)` collapses (a 512-tall world), the C# `Next` would throw —
+/// the port skips the pass.
 pub(crate) fn pass_jungle_shrines(
     world: &mut World,
     dungeon_x: i32,
     world_surface: f64,
     rock_layer: f64,
     jungle_hut: u16,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> Vec<(i32, i32)> {
     let mut chests = Vec::new();
@@ -270,7 +292,6 @@ pub(crate) fn pass_jungle_shrines(
     // (the jungle's dungeon-opposite side). The branch is carried for the
     // shape; `dungeon_x > width/2` selects it.
     let dungeon_left = dungeon_x <= width / 2;
-    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut num4 = 0i32;
     let mut i = 0f64;
     while i < count {
@@ -314,7 +335,7 @@ pub(crate) fn pass_jungle_shrines(
                     }
                     j += 3;
                 }
-                if !can_place_padded(world, area, 1, &protected) {
+                if !can_place_padded(world, area, 1, protected.as_slice()) {
                     flag = true;
                 }
             }
@@ -406,6 +427,9 @@ pub(crate) fn pass_jungle_shrines(
         }
         i += 1.0;
     }
+    // `:16223`: the JungleShrines tail opens the dart-trap non-solid window
+    // (restored by SmoothWorld `:16706`).
+    world.tile_solid_137 = false;
     chests
 }
 
@@ -578,8 +602,8 @@ pub(crate) fn pass_altars(
     if y_hi <= y_lo {
         return placed;
     }
-    // `:15868`: `oceanDepths(num2, num3)` (`:10963-10974`, the
-    // `oceanLevel` `:4351`), the shimmer safety radius, and the dualDungeons
+    // `:15868`: `oceanDepths(num2, num3)` (`WorldGen.cs:10989-11000`, the
+    // `oceanLevel` `:4351`; `:10960-10987` is `BiomeTileCheck`), the shimmer safety radius, and the dualDungeons
     // inner potential-bounds arm (`InAnyPotentialDungeonBounds(num2, num3, 0,
     // inner: true)` — the outer rect shrunk by `innerBuffer` 10,
     // `DungeonUtils.cs:2113-2133`).
@@ -1403,16 +1427,6 @@ pub(crate) fn add_buried_chest(
         {
             return false;
         }
-        // `:36361-36364`: the remix centre-bottom band refuses the scan (the
-        // temple's restored anchor — the buried chest never spawns in the
-        // central deep band on a remix world).
-        if world.seeds.contains(SeedFlags::REMIX)
-            && (x as f64) > world.width as f64 * 0.37
-            && (x as f64) < world.width as f64 * 0.63
-            && k > world.height - 250
-        {
-            return false;
-        }
         // `:36330-36360`: the trySlope flatten + the style-17 exclusion.
         // The gate reads the live `tileSolid` table — the caller's window
         // bits ride it (the Water Chests slot has 162 non-solid).
@@ -1448,6 +1462,17 @@ pub(crate) fn add_buried_chest(
                 saved_here = world.tile(x, k).unwrap().slope() as i32;
                 world.tile_mut(x, k).unwrap().set_slope(0);
             }
+        }
+        // `:36361-36364`: the remix centre-bottom band refuses the scan (the
+        // temple's restored anchor — the buried chest never spawns in the
+        // central deep band on a remix world). C# checks it AFTER the
+        // trySlope flatten, so the flattened slopes stay flattened.
+        if world.seeds.contains(SeedFlags::REMIX)
+            && (x as f64) > world.width as f64 * 0.37
+            && (x as f64) < world.width as f64 * 0.63
+            && k > world.height - 250
+        {
+            return false;
         }
         // `:36365-36375`: the ±2 boulder/altar veto.
         for n in (x - 2)..=(x + 2) {
@@ -1658,7 +1683,16 @@ pub(crate) fn add_buried_chest(
             chest_kind = 467;
         }
         // `:36622-36625`: the place one row above the floor.
-        if place_buried_chest_kind(world, x - 1, k - 1, not_near, style, chest_kind) {
+        if place_buried_chest_kind(
+            world,
+            x - 1,
+            k - 1,
+            not_near,
+            style,
+            chest_kind,
+            ice_solid,
+            spike_solid,
+        ) {
             super::chest_stock::stock_placed_chest(
                 world,
                 stock.as_deref_mut(),
@@ -1695,7 +1729,7 @@ pub(crate) fn add_buried_chest(
 /// test (the temple's `solid_p2` generalised with the ice bit).
 fn solid_tile_window(world: &World, x: i32, y: i32, ice_solid: bool, spike_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
-        // The C#'s null tile reads solid (`:70717`).
+        // The C#'s null tile reads solid (`:70876`).
         return true;
     };
     if t.kind == 162 && !ice_solid {
@@ -1773,9 +1807,19 @@ fn place_buried_chest_kind(
     not_near: bool,
     style: i32,
     kind: u16,
+    ice_solid: bool,
+    spike_solid: bool,
 ) -> bool {
     if kind == TILE_CHEST {
-        return super::temple::place_buried_chest(world, x, y, not_near, style);
+        return super::temple::place_buried_chest_window(
+            world,
+            x,
+            y,
+            not_near,
+            style,
+            ice_solid,
+            spike_solid,
+        );
     }
     let Some(def) = crate::tileobject::def_for_tile(kind) else {
         return false;
@@ -1784,6 +1828,14 @@ fn place_buried_chest_kind(
         || world
             .tile(x + 1, y + 1)
             .is_some_and(|t| td::SET_BOULDERS.has(t.kind))
+    {
+        return false;
+    }
+    if world.tile(x, y + 1).is_some_and(|t| {
+        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
+    }) || world.tile(x + 1, y + 1).is_some_and(|t| {
+        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
+    })
     {
         return false;
     }
@@ -5317,8 +5369,8 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     world.tile_solid_190 = false;
     world.tile_solid_192 = false;
     let world_surface = layers.world_surface;
-    // oceanLevel (`WorldGen.cs:10963-10974` reads `WorldGen.oceanLevel` =
-    // `(worldSurface + rockLayer)/2 + 40`, the C2/evil.rs convention).
+    // oceanLevel (`WorldGen.cs:4351` = `(worldSurface + rockLayer)/2 + 40`;
+    // `oceanDepths` itself is `WorldGen.cs:10989-11000`, the C2/evil.rs convention).
     let ocean_level = (world_surface + layers.rock_layer) / 2.0 + 40.0;
     let beach = super::ocean::ZONE_MARGIN;
     // Sub-vanilla widths (< 2*ZONE_MARGIN) have no inland x; the C#
@@ -6491,7 +6543,15 @@ mod tests {
     #[test]
     fn the_shrine_pass_places_the_hut_material_and_wall() {
         let mut w = jungle_world(1200, 1000);
-        let spots = pass_jungle_shrines(&mut w, 1000, 250.0, 450.0, 119, &mut Rng(0x5EED));
+        let spots = pass_jungle_shrines(
+            &mut w,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut Vec::new(),
+            &mut Rng(0x5EED),
+        );
         assert!(!spots.is_empty(), "the pass places huts on the grass band");
         for &(x, y) in &spots {
             // The hut half-extents roll `Next(2, 4)` (2 or 3), so the shell
@@ -6524,7 +6584,15 @@ mod tests {
     fn the_shrine_pass_is_reproducible_for_a_seed() {
         let run = || {
             let mut w = jungle_world(1200, 1000);
-            let spots = pass_jungle_shrines(&mut w, 1000, 250.0, 450.0, 120, &mut Rng(42));
+            let spots = pass_jungle_shrines(
+                &mut w,
+                1000,
+                250.0,
+                450.0,
+                120,
+                &mut Vec::new(),
+                &mut Rng(42),
+            );
             (w, spots)
         };
         let (a, sa) = run();
@@ -6538,7 +6606,15 @@ mod tests {
     #[test]
     fn the_shrine_pass_skips_a_collapsed_band() {
         let mut w = jungle_world(1200, 512);
-        let spots = pass_jungle_shrines(&mut w, 1000, 250.0, 450.0, 119, &mut Rng(7));
+        let spots = pass_jungle_shrines(
+            &mut w,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut Vec::new(),
+            &mut Rng(7),
+        );
         assert!(spots.is_empty(), "the collapsed band places nothing");
     }
 
@@ -6556,8 +6632,15 @@ mod tests {
                 hived.tiles[i].kind = 225;
             }
         }
-        let spots_hived =
-            pass_jungle_shrines(&mut hived, 1000, 250.0, 450.0, 119, &mut Rng(3));
+        let spots_hived = pass_jungle_shrines(
+            &mut hived,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut Vec::new(),
+            &mut Rng(3),
+        );
         assert!(
             !spots_hived.is_empty(),
             "the hive-free origins still build (the veto is local)"
@@ -6565,7 +6648,15 @@ mod tests {
         // The same seed over the hive-free band: the stamped box must change
         // at least one accept/retry, proving the scan really ran.
         let mut clean = jungle_world(1200, 1000);
-        let spots_clean = pass_jungle_shrines(&mut clean, 1000, 250.0, 450.0, 119, &mut Rng(3));
+        let spots_clean = pass_jungle_shrines(
+            &mut clean,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut Vec::new(),
+            &mut Rng(3),
+        );
         assert!(
             spots_hived != spots_clean,
             "the hive box changed the origin walk (the veto fired)"

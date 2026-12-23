@@ -2063,7 +2063,7 @@ pub(crate) fn spawn_item_drop_with_prefix(
 /// `center`, e.g. the extractinator's cursor drop,
 /// `Player.DropItemFromExtractinator` `Player.cs:42081-42089`). `pos` is the
 /// `WorldItem` CENTER (`Item.cs:41928 worldItem.Center = center`), so the
-/// 14×14 box is placed at `pos - SIZE/2` exactly like
+/// 16×16 box is placed at `pos - SIZE/2` exactly like
 /// [`spawn_item_drop_centre`]. The draws keep the C# `Item.NewItem` order
 /// (`Item.cs:41922` `item.Prefix(prefix)` → `:41934-41943` the two integer
 /// velocity draws) — all on `rng`, the site's stage stream (`Item.Prefix`
@@ -2459,7 +2459,7 @@ pub(crate) fn spawn_inventory_overflow_drop(
 /// 16×16 `WorldItem` box (`WorldItem.cs:138`) at `(x*16+16, y*16+16)`; the
 /// tile variant above fed the tile TOP-LEFT (+1 px), landing every object
 /// drop ~15 px left/up of the C# centre. This entry takes the CENTRE (the
-/// `ObjectDrop::spawn_center_px` conversion) and places the port's 14×14
+/// `ObjectDrop::spawn_center_px` conversion) and places the port's 16×16
 /// box at `centre − SIZE/2` — the same box-centre convention, no +1. The
 /// draws are identical to [`spawn_item_drop_px`] (the same body). The per-cell
 /// / pot / tree / wall drops keep the tile variant (their own gap is the
@@ -2562,7 +2562,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // validates it (a valid positive prefix is kept without a draw, a rejected
     // one re-rolls on `Main.rand`, `Item.cs:498-613`), and no `velocity`
     // argument means only `Item.NewItem`'s velocity pair is drawn
-    // (`:49749-49750`). `ReserveForLocalPlayer` also sets
+    // (`:41941-41942`). `ReserveForLocalPlayer` also sets
     // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` (`Item.cs:41949-41952`)
     // in single-player, which `spawn_inventory_overflow_drop` applies.
     // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
@@ -2756,9 +2756,9 @@ fn drop_interrupt_actions(app: &mut App) {
     }
 }
 
-/// `Item.RequestNewItem` → `Item.NewItem` (`Item.cs:49639-49771`) with the
-/// player drop's EXPLICIT velocity (`Player.cs:5199`): the `velocity.HasValue`
-/// arm (`Item.cs:49738-49741`) skips the scatter draws entirely, and
+/// `Item.RequestNewItem` → `Item.NewItem` (`Item.cs:41846-41964`) with the
+/// player drop's EXPLICIT velocity (`Player.cs:5194`): the `velocity.HasValue`
+/// arm (`Item.cs:41930-41933`) skips the scatter draws entirely, and
 /// `item.Prefix(prefix)` with the carried prefix draws nothing either
 /// (`Item.cs:511-514`: only `-1/-2` roll) — a player drop is DRAW-FREE.
 ///
@@ -2766,7 +2766,7 @@ fn drop_interrupt_actions(app: &mut App) {
 /// top-left box sits at `center - SIZE/2` (`WorldItem.Center` setter).
 /// The ownership arms `grabDelayTime = DefaultGrabDelay` for the named
 /// player (`WorldItem.ApplySpawnOwnership`, `:306-313`); the
-/// `enemyGrabDelayTime` twin (`Item.cs:49757-49760`) gates the monster
+/// `enemyGrabDelayTime` twin (`Item.cs:41949-41952`) gates the monster
 /// grab (`WorldItem.cs:405`) — W4-g15 lane 5 ports it (the named-player
 /// arm sets it, the all-players 255 arm does not).
 fn spawn_player_drop(
@@ -2781,7 +2781,7 @@ fn spawn_player_drop(
     grab_delay_player: u8,
 ) {
     if count == 0 {
-        // `Item.NewItem`'s `stack <= 0` early return (`Item.cs:49660-49663`).
+        // `Item.NewItem`'s `stack <= 0` early return (`Item.cs:41852-41855`).
         return;
     }
     // `Item.cs:41860-41906` — the seasonal Heart 58 / Star 184 remap runs
@@ -2801,7 +2801,7 @@ fn spawn_player_drop(
         velocity.y,
         0.0,
     );
-    // `Item.cs:49737` — `wet = Collision.WetCollision(position, width, height)`
+    // `Item.cs:41929` — `wet = Collision.WetCollision(position, width, height)`
     // (the C# runs it right after `Center` is assigned).
     drop.wet = crate::player::wet_collision(
         world,
@@ -2811,9 +2811,9 @@ fn spawn_player_drop(
         crate::item::SIZE,
     );
     drop.apply_grab_delay(grab_delay_player);
-    // `Item.cs:49752` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
+    // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
     drop.age_ticks = overflow_protection_offset(kind);
-    // `Item.cs:49757-49760` — the named-player ownership arm also sets the
+    // `Item.cs:41949-41952` — the named-player ownership arm also sets the
     // monster-grab clock (the all-players 255 arm does not). W4-g15 lane 5.
     if grab_delay_player != 255 {
         drop.apply_enemy_grab_delay();
@@ -2823,15 +2823,15 @@ fn spawn_player_drop(
 
 /// W4-d11 DOC-SWEEP — the Nebula set's magic on-hit pickup drop
 /// (`Projectile.cs:13829` → `Item.RequestNewItem` → `Item.NewItem`,
-/// `Item.cs:49654-49771`): the proc's explicit velocity (`:49738-49741`'s
+/// `Item.cs:41846-41964`): the proc's explicit velocity (`:41930-41933`'s
 /// `velocity.HasValue` arm) skips the scatter draws, `prefix: 0` draws
 /// nothing (`Item.Prefix`'s `:511-514` early return), and `ownership: None`
 /// arms NO grab delay in single-player (`WorldItem.ApplySpawnOwnership`'s
 /// switch falls through, `WorldItem.cs:293-313`) — the drop is immediately
 /// grabbable and the spawn is DRAW-FREE. `center` is the victim's centre
 /// (`targetNPC.Center`); the port's top-left box sits at `center - SIZE/2`
-/// (the `WorldItem.Center` setter convention; the C# 12×12 pickup box vs the
-/// port's uniform 14 px `SIZE` is the recorded item-box stand-in).
+/// (the `WorldItem.Center` setter convention; the C# 16×16 pickup box,
+/// `WorldItem.cs:138`, equals the port's uniform 16 px `SIZE`, `item.rs:1028`).
 pub(crate) fn spawn_nebula_pickup(
     items: &mut Vec<ItemDrop>,
     kind: u16,
@@ -2851,7 +2851,7 @@ pub(crate) fn spawn_nebula_pickup(
     push_world_drop(items, drop);
 }
 
-/// `Item.NewItem`'s heart/star seasonal remap (`Item.cs:49668-49714`),
+/// `Item.NewItem`'s heart/star seasonal remap (`Item.cs:41860-41906`),
 /// S1-P-i52. The C# branch order: `tenthAnniversaryWorld` first (ONE
 /// `NextFromList` = `Next(len)` draw per remapped kind, `Utils.cs:1213-1216`),
 /// else halloween AND xMas (one `Next(2)`), else halloween alone (58→1734,
@@ -2870,7 +2870,7 @@ pub fn seasonal_pickup_kind(
     rng: &mut UnifiedRandom,
 ) -> u16 {
     if tenth_anniversary {
-        // `:49668-49678` — the two independent `if`s, list order verbatim.
+        // `:41860-41870` — the two independent `if`s, list order verbatim.
         if kind == 58 {
             return [1734u16, 1867, 58][rng.next_max(3) as usize];
         }
@@ -2878,7 +2878,7 @@ pub fn seasonal_pickup_kind(
             return [1735u16, 1868, 184][rng.next_max(3) as usize];
         }
     } else if halloween && xmas {
-        // `:49679-49689`.
+        // `:41871-41881`.
         if kind == 58 {
             return [1734u16, 1867][rng.next_max(2) as usize];
         }
@@ -2886,7 +2886,7 @@ pub fn seasonal_pickup_kind(
             return [1735u16, 1868][rng.next_max(2) as usize];
         }
     } else {
-        // `:49692-49713` — the deterministic remaps, no draws.
+        // `:41882-41906` — the deterministic remaps, no draws.
         if halloween {
             if kind == 58 {
                 return 1734;
@@ -2956,7 +2956,7 @@ mod shimmer_tests {
     /// A 100x100 world with a stone floor at y = 60 and a shimmer pool on top
     /// of it (rows 58-59), the player standing beside it. The world is wide
     /// and deep enough for `CheckInWorld`'s 20-tile fluff
-    /// (`WorldGen.InWorld(pos, 20)`, `WorldItem.cs:573-588`): the old 40x40
+    /// (`WorldGen.InWorld(pos, 20)`, `WorldItem.cs:582-598`): the old 40x40
     /// fixture put the drop at y = 19 / x = 30, inside the top/side fluff
     /// bands, so every drop was aired out on its first tick and the pool was
     /// empty. The geometry relative to the pool is unchanged (floor +1 row,
@@ -2969,7 +2969,7 @@ mod shimmer_tests {
         // The floor row 60 (solid) with the two-row shimmer pool 58-59 on top
         // (a drop resting in the liquid has shimmer both in its box and in the
         // tile above it — `CanShimmerAtPosition`'s `position.Y/16 - 1`,
-        // `WorldItem.cs:762`).
+        // `WorldItem.cs:767`).
         for x in 0..100 {
             let i = w.index(x, 60);
             w.tiles[i] = Tile {
@@ -3030,9 +3030,9 @@ mod shimmer_tests {
         // started the ramp on tick 1 (the stale-by-design 91). The ramp
         // itself is the C#'s `+= 0.01f` accumulation: the f32 undershoot at
         // the 90th sum puts the >0.9 crossing on ramp-tick 91 = update-tick
-        // 92 (`WorldItem.cs:518-536`, the same arithmetic both sides).
+        // 92 (`WorldItem.cs:527-546`, the same arithmetic both sides).
         // The ramp is the C#'s `+= 0.01f` accumulation crossing >0.9
-        // (`WorldItem.cs:518-536`); the f32 sum crosses on the 91st ramping
+        // (`WorldItem.cs:527-546`); the f32 sum crosses on the 91st ramping
         // tick. W4-e19: the faithful `WetCollision` surface offset
         // (`Collision.cs:1610-1612`, liquid 255 → surface +0.0625 px) means
         // the resting drop's centre-shrunk probe first overlaps on tick 2
@@ -3087,7 +3087,7 @@ mod shimmer_tests {
         for _ in 0..120 {
             update_items(&mut app, 1.0 / 60.0);
         }
-        // The coin arm airs the drop out (`WorldItem.cs:1711-1712`).
+        // The coin arm airs the drop out (`WorldItem.cs:1747-1750`).
         assert!(app.items.is_empty(), "the coin drop vanished");
         // The luck got the merged stack (4 * 100) within 1000 px of the player.
         let luck = app.player.as_ref().unwrap().luck_state.coin_luck;
@@ -3102,7 +3102,7 @@ mod shimmer_tests {
             update_items(&mut app, 1.0 / 60.0);
         }
         // The decraft spawns one item of 2 units (amount 2 x the 1-unit
-        // ingredient — `WorldItem.cs:1808-1823`'s maxStack chunking) and airs
+        // ingredient — `WorldItem.cs:1853-1858`'s maxStack chunking) and airs
         // the source out (60 - 2*30).
         let spawns: Vec<&ItemDrop> = app.items.iter().filter(|d| d.kind == 225).collect();
         assert_eq!(spawns.len(), 1);
@@ -3168,7 +3168,7 @@ mod shimmer_tests {
         assert!(!progression(&app, 27), "no transmute, no TRANSMUTE_ITEM");
     }
 
-    /// S1-E-18e — `WorldItem.cs:1849`'s shared tail notifies progression 27
+    /// S1-E-18e — `WorldItem.cs:1875-1880`'s shared tail notifies progression 27
     /// (TRANSMUTE_ITEM) after any arm that reaches it, the decraft included.
     #[test]
     fn s1_e_18e_a_shimmer_transmute_credits_transmute_item() {
@@ -3205,7 +3205,7 @@ mod shimmer_tests {
         app.items.push(d);
         let before = app.items[0].pos.y;
         // W4-f47 re-derivation onto the faithful MoveInWorld: `wetVelocity`
-        // is captured at UpdateItem's head (`WorldItem.cs:379-384`) from the
+        // is captured at UpdateItem's head (`WorldItem.cs:388-393`) from the
         // PRE-UpdateShimmer velocity (0 here), so the rise UpdateShimmer arms
         // (`velocity.Y -= 0.05`, `:486-489`) does not integrate until the
         // NEXT tick — the C#'s ref-wetVelocity lag. Tick 1 holds position
@@ -3225,7 +3225,7 @@ mod shimmer_tests {
     // draw-census twins live in item.rs's w4_f47ds block).
     // -----------------------------------------------------------------
 
-    /// The entry splash (`WorldItem.cs:881-958`): a dry drop falling into
+    /// The entry splash (`WorldItem.cs:887-970`): a dry drop falling into
     /// the shimmer pool arms `wetCount = 20` and bursts 10 dust 308 (the
     /// `Next(6)` colour switch) through the shared pool, all on the
     /// `UpdateItems` stream. The camera parks at the pool so the spawn
@@ -3354,7 +3354,7 @@ mod shimmer_tests {
 
     #[test]
     fn w4_e19_the_transform_tail_cuts_velocity_and_resets_shimmer_time() {
-        // `WorldItem.cs:1835-1845` — after the transform the surviving drop
+        // `WorldItem.cs:1867-1878` — after the transform the surviving drop
         // gets shimmerTime = 1, shimmerWet = true, velocity *= 0.1.
         let mut app = shimmer_world();
         let mut d = resting_drop(11, 3);
@@ -3367,7 +3367,7 @@ mod shimmer_tests {
         assert!(d.shimmered);
         assert_eq!(d.kind, 699);
         // The tail set shimmerTime = 1 at the transform tick (the stack
-        // survived). The decay arm (`:538-545`) is NOT gated on `!shimmered`
+        // survived). The decay arm (`:547-554`) is NOT gated on `!shimmered`
         // (a shimmered drop's ramp condition is false, so it falls to the
         // decay), so the 1.0 dries 0.01/tick over the remaining ~28 ticks —
         // it is below 1 but still positive (the GrabItems gate re-opens at 0).
@@ -3382,7 +3382,7 @@ mod shimmer_tests {
 
     #[test]
     fn w4_e19_the_transform_spawns_the_shimmer_effect_dust() {
-        // `WorldItem.cs:1846` → `ShimmerEffect` (`:1669-1688`): 20 dust 309.
+        // `WorldItem.cs:1878` → `ShimmerEffect` (`:1693-1721`): 20 dust 309.
         let mut app = shimmer_world();
         // The full dust budget (the flow_app default is 0 — every spawn
         // would hit the >90% pressure band's `Next(4)` refusal, leaving only
@@ -3399,7 +3399,7 @@ mod shimmer_tests {
 
     #[test]
     fn w4_e19_the_decraft_spawns_shimmered_ingredients_at_the_center() {
-        // `WorldItem.cs:1825` → `SpawnShimmeredItem` (`:628-637`): the
+        // `WorldItem.cs:1853-1858` → `SpawnShimmeredItem` (`:633-648`): the
         // ingredient spawns shimmered (shimmerTime 1, shimmerWet) at the
         // source's Centre with the alternating fan velocity, prefix 0.
         let mut app = shimmer_world();
@@ -3420,7 +3420,7 @@ mod shimmer_tests {
 
     #[test]
     fn w4_e19_the_coin_merge_does_not_recalculate_luck_eagerly() {
-        // `Player.cs:18090-18101` — AddCoinLuck sets coinLuck + luckNeedsSync
+        // `Player.cs:18191-18202` — AddCoinLuck sets coinLuck + luckNeedsSync
         // only; RecalculateLuck runs on the per-tick UpdateLuck, NOT here.
         // The port's add_coin_luck adds the merged stack without rebuilding
         // `luck` (the old apply called recalculate_luck eagerly).
@@ -3451,7 +3451,7 @@ mod rand_light_witness {
     /// A dry 100x100 world, stone floor from row 60 down, the player parked
     /// at x = 10 tiles — the drops sit at x = 28..34 tiles, outside the pickup
     /// magnet. The world clears `CheckInWorld`'s 20-tile fluff
-    /// (`WorldGen.InWorld(pos, 20)`, `WorldItem.cs:573-588`); the old 40x40
+    /// (`WorldGen.InWorld(pos, 20)`, `WorldItem.cs:582-598`); the old 40x40
     /// fixture put the drops at y = 19, inside the top band, so the items pass
     /// aired them out before the flicker arms ran.
     fn dry_world() -> App {
@@ -3494,7 +3494,7 @@ mod rand_light_witness {
         // Slot order: 520 (draw), 2 (draw-free skip), 521 (draw), 2 (skip),
         // 58 (draw), 2 (no arm), 3456 (essScale, draw-free). (116/501 gained
         // their own faithful dust draws in the W4-g15 dust port —
-        // `WorldItem.cs:1211-1222`/`:1295-1303` — so they are no longer
+        // `WorldItem.cs:1229-1241`/`:1324-1332` — so they are no longer
         // draw-free skips and the witness uses plain blocks for that role.)
         for (i, kind) in [520u16, 2, 521, 2, 58, 2, 3456].iter().enumerate() {
             app.items.push(resting(*kind, 28.0 + i as f32));
@@ -3541,8 +3541,8 @@ mod rand_light_witness {
     #[test]
     fn a_world_without_flicker_kinds_stays_draw_free() {
         let mut app = dry_world();
-        // 116/501 now draw their dust gates (`WorldItem.cs:1211-1222`/
-        // `:1295-1303`), so this muted-path witness uses only the genuinely
+        // 116/501 now draw their dust gates (`WorldItem.cs:1229-1241`/
+        // `:1324-1332`), so this muted-path witness uses only the genuinely
         // draw-free kinds: blocks and the two essScale fragments.
         for (i, kind) in [2u16, 3456, 2, 3459, 2].iter().enumerate() {
             app.items.push(resting(*kind, 28.0 + i as f32));
@@ -3573,7 +3573,7 @@ mod spawn_rng_tests {
     use tr_core::UnifiedRandom;
 
     /// DW-4.2 (with DW-4.1): `Item.NewItem`'s draws — the `Prefix(-1)` roll
-    /// (`Item.cs:49730`) then the velocity PAIR (`:49749-49750`, integer
+    /// (`Item.cs:41922`) then the velocity PAIR (`:41941-41942`, integer
     /// `Next` calls on the 0.1 lattice) — ride the CALLER's stage stream as
     /// one stream; the stream joins, the C# order is preserved.
     #[test]
@@ -3584,7 +3584,14 @@ mod spawn_rng_tests {
         // order — `Prefix` first (`:49730`), then the two velocity ints
         // (`:49749-49750`).
         let mut expect = UnifiedRandom::new(4242);
-        let expected_prefix = crate::prefix::roll_prefix(1, -1, &mut expect);
+        // Independent oracle: replay `Item.Prefix(-1)`'s C# draws by hand
+        // instead of calling `roll_prefix` — `Next(4)` no-prefix gate
+        // (`Item.cs:538`), then RollAPrefix's `Next(40)` on kind 1's sword
+        // table (`Item.cs:1141`); index 19 is prefix 54, which is not in
+        // `ReducedNaturalChance`, so `:550` draws nothing on this seed.
+        assert_eq!(expect.next_max(4), 3, "the 1/4 no-prefix gate misses (Item.cs:538)");
+        assert_eq!(expect.next_max(40), 19, "RollAPrefix index on the sword table (Item.cs:1141)");
+        let expected_prefix = 54u16;
         let _ = expect.next_range(-30, 31);
         let _ = expect.next_range(-40, -15);
 
@@ -3599,13 +3606,13 @@ mod spawn_rng_tests {
         );
     }
 
-    /// W4-g78 FIX-ONCE (research/375 §2): the centre entry places the 14×14
+    /// W4-g78 FIX-ONCE (research/375 §2): the centre entry places the 16×16
     /// box at `centre − SIZE/2` — a chest's (21) 32×32 rect at tile (10, 18)
-    /// centres the drop's box at (176, 304) exactly. The OLD top-left feed
-    /// landed the box centre at (168, 295) — 8 px left / 9 px up (the C#
-    /// WorldItem box is 16×16 centred on the rect centre; the port's 14×14
-    /// box keeps its own size, only the CENTRE is fixed here). The draws
-    /// stay byte-identical to the px entry (only the position differs).
+    /// centres the drop's box at (176, 304) exactly (`WorldItem.cs:138`
+    /// width = height = 16). The OLD top-left feed landed the box centre
+    /// 8 px left / 9 px up of the rect centre; only the CENTRE is fixed
+    /// here. The draws stay byte-identical to the px entry (only the
+    /// position differs).
     #[test]
     fn w4_g78_the_centre_spawn_lands_the_box_on_the_rect_centre() {
         let mut items = Vec::new();
@@ -3948,11 +3955,12 @@ mod lava_burn_tests {
         );
     }
 
-    /// W4-g15 lane 5 — the reservation gate (`WorldItem.cs:683` / `:159`):
+    /// W4-g15 lane 5 — the reservation gate (`WorldItem.cs:694` / `:159`):
     /// a drop reserved for ANOTHER peer neither burns in lava nor combines
-    /// with its neighbours (and a differently-reserved neighbour is NOT
-    /// protected). The port's `net_reserved` map carries the MP reservation;
-    /// SP leaves it empty (the gate is vacuous there).
+    /// with its neighbours — the `:167` equal-reservation term refuses to
+    /// merge an unreserved neighbour into it. The port's `net_reserved` map
+    /// carries the MP reservation; SP leaves it empty (the gate is vacuous
+    /// there).
     #[test]
     fn w4_g15_a_foreign_reserved_drop_neither_burns_nor_combines() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -3962,27 +3970,29 @@ mod lava_burn_tests {
         player.y = 496.0 * TILE_PX;
         app.player = Some(player);
         // Two rare-0 dirt drops inside the 30 px merge window, both in the
-        // lava pool; slot 0 is reserved for peer 3 (not us, not 255).
+        // lava pool: slot 0 is UNRESERVED, slot 1 is reserved for peer 3
+        // (not us, not 255). Putting the unreserved stack in the lower slot
+        // makes its upward combine scan reach slot 1, so the `:167`
+        // equal-reservation gate is exercised.
         app.items.push(ItemDrop::new(
             2, 5, 0, 200.0 * TILE_PX, 498.0 * TILE_PX, 0.0, 0.0, 0.0,
         ));
         app.items.push(ItemDrop::new(
             2, 3, 0, 200.0 * TILE_PX + 10.0, 498.0 * TILE_PX, 0.0, 0.0, 0.0,
         ));
-        app.net_reserved.insert(0, (3, 15));
+        app.net_reserved.insert(1, (3, 15));
         update_items(&mut app, 1.0 / 60.0);
-        // The foreign reservation protects slot 0 (`WorldItem.cs:683`), but
-        // the UNRESERVED twin is a different owner: `TryCombiningIntoNearbyItems`
-        // requires EQUAL reservations (`:167`) and `CheckLavaDeath` only skips
-        // the reserved drop (`:683`), so the unreserved 3-stack burns.
+        // Slot 0 scans slot 1 but the reservations differ (`:167`), so the
+        // stacks do not combine; `CheckLavaDeath` burns the unreserved slot 0
+        // and skips the foreign-reserved slot 1 (`:694`).
         assert_eq!(app.items.len(), 1, "only the reserved drop survived the lava");
-        assert_eq!(app.items[0].count, 5, "and did not combine (:167)");
-        // The reservation cleared: the next tick burns BOTH (the player is
-        // far outside the grab rectangle, so the grab pass never touches
-        // them — the lava check is the only consumer).
-        app.net_reserved.remove(&0);
+        assert_eq!(app.items[0].count, 3, "and did not combine (:167)");
+        // The reservation cleared: the remaining reserved drop burns (the
+        // player is far outside the grab rectangle, so the grab pass never
+        // touches it — the lava check is the only consumer).
+        app.net_reserved.clear();
         update_items(&mut app, 1.0 / 60.0);
-        assert!(app.items.is_empty(), "the unreserved drops burned");
+        assert!(app.items.is_empty(), "the unreserved drop burned");
     }
 }
 
@@ -4058,9 +4068,10 @@ mod make_a_wish_tests {
         assert!(app.audio.played_count() > before, "the RainbowBoulder cue");
     }
 
-    /// The gate row (`WorldItem.cs:592`): a dry coin, a multi-stack, a
-    /// shimmer-wet coin, an undelayed coin, an all-players-delayed coin, or
-    /// a non-desert player all refuse the grant.
+    /// The gate row (`WorldItem.cs:602`): a dry coin, a multi-stack, a
+    /// shimmer-wet coin, an all-players-delayed coin, or a non-desert player
+    /// all refuse the grant (the zero-delay case is covered by
+    /// `c2792_zero_grab_delay_does_not_grant`).
     #[test]
     fn w4_g15_the_wish_gate_refuses_the_wrong_states() {
         // Dry coin.
@@ -4219,7 +4230,7 @@ mod check_in_world_tests {
         app
     }
 
-    /// `CheckInWorld` (`WorldItem.cs:573-588`): a rare-0 drop beyond the
+    /// `CheckInWorld` (`WorldItem.cs:582-598`): a rare-0 drop beyond the
     /// 20-tile fluff airs out; a boss bag (RecoverableImportantItem) is
     /// recovered to the spawn cell centre with zero velocity.
     #[test]
@@ -4267,7 +4278,7 @@ mod fill_bucket_tests {
         app
     }
 
-    /// `TryFillBucket` (`WorldItem.cs:548-571`): the gate refuses when it is
+    /// `TryFillBucket` (`WorldItem.cs:557-580`): the gate refuses when it is
     /// not raining, when there is no world surface (and no remix), when the
     /// drop is below the surface, or when the centre wall blocks wind. The
     /// draws are NOT consumed on a refused gate (the C# returns before them).
@@ -4528,7 +4539,7 @@ mod copper_slime_tests {
     }
 
     /// W4-g15 lane 5 — the `enemyGrabDelayTime` clock (`WorldItem.cs:28`,
-    /// `:449-452`): the named-player ownership arm sets it to 100
+    /// `:458-461`): the named-player ownership arm sets it to 100
     /// (`Item.cs:49757-49760`), it decrements per update, and the monster
     /// grab gate (`WorldItem.cs:414`) refuses while it is positive. The all-players 255
     /// arm does NOT set it.
@@ -4574,7 +4585,7 @@ mod pickup_tests {
     /// A grounded 100x100 world; the stone floor starts at row 60 and the
     /// player stands mid-world just above it. The world is deep/wide enough
     /// for `CheckInWorld`'s 20-tile fluff (`WorldGen.InWorld(pos, 20)`,
-    /// `WorldItem.cs:573-588`) on BOTH axes — a 40x40 fixture put the player
+    /// `WorldItem.cs:582-598`) on BOTH axes — a 40x40 fixture put the player
     /// (x = 10, y = 18) and every drop at x/y inside the fluff bands, so the
     /// items pass aired them out before the assertions could see them.
     fn pickup_world() -> App {
@@ -4799,7 +4810,7 @@ mod pickup_tests {
     /// S1-P-i47 — `GrabItems`' pull half (`Player.cs:35256-35306`): a drop
     /// inside the grab rectangle but outside the hitbox is PULLED, not
     /// teleported — `PullItem_Common`'s 0.45/tick acceleration, the
-    /// `being_grabbed` raw-velocity tick (`WorldItem.cs:425-435`), then the
+    /// `being_grabbed` raw-velocity tick (`WorldItem.cs:434-444`), then the
     /// direct-hitbox pickup a few ticks later.
     #[test]
     fn the_grab_rectangle_pulls_before_the_hitbox_collects() {
@@ -5498,7 +5509,7 @@ mod pickup_tests {
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "pulled, not teleported");
         let d = &app.items[0];
-        // The grabbed tick applies the blend raw (`WorldItem.cs:425-435`)
+        // The grabbed tick applies the blend raw (`WorldItem.cs:434-444`)
         // and clears the flag — the -2.4 velocity moved the drop 2.4 px.
         assert!(
             (d.vel.x - -2.4).abs() < 1e-3,
@@ -5689,6 +5700,46 @@ mod pickup_tests {
         let s = seasonal_pickup_kind(184, true, false, false, &mut rng);
         assert_eq!(s, [1735u16, 1868, 184][twin.next_max(3) as usize]);
         assert_eq!(rng.peek(), twin.peek(), "the anniversary arm draws once per kind");
+    }
+
+    /// Audit 4 c25212-c25216 — the shared `Item.NewItem` spawn funnel runs
+    /// the seasonal remap BEFORE the prefix/scatter draws, reading the
+    /// installed world season flags (`install_season_flags`): a Halloween
+    /// heart 58 spawns as 1734 with no remap draw; the tenth-anniversary
+    /// `Next(3)` list can return 58 itself and must draw only ONCE.
+    #[test]
+    fn c25212_the_spawn_funnel_remaps_hearts_and_stars_once() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut w = tr_core::world::World::new("season".into(), 100, 100);
+        w.halloween = true;
+        w.xmas = false;
+        install_season_flags(&w);
+        let items = &mut Vec::new();
+        let mut rng = UnifiedRandom::new(5);
+        let mut twin = UnifiedRandom::new(5);
+        spawn_item_drop_centre(items, &mut rng, 58, 1, Vec2::new(160.0, 160.0));
+        assert_eq!(items[0].kind, 1734, "Halloween heart remaps before Prefix");
+        let _ = twin.next_range(-30, 31);
+        let _ = twin.next_range(-40, -15);
+        assert_eq!(rng.peek(), twin.peek(), "deterministic remap draws nothing");
+        let mut w = tr_core::world::World::new("tenth".into(), 100, 100);
+        w.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        install_season_flags(&w);
+        let items = &mut Vec::new();
+        let mut rng = UnifiedRandom::new(9);
+        let mut twin = UnifiedRandom::new(9);
+        spawn_item_drop_centre(items, &mut rng, 58, 1, Vec2::new(160.0, 160.0));
+        let want = [1734u16, 1867, 58][twin.next_max(3) as usize];
+        assert_eq!(items[0].kind, want, "anniversary heart list order");
+        let _ = twin.next_range(-30, 31);
+        let _ = twin.next_range(-40, -15);
+        assert_eq!(
+            rng.peek(),
+            twin.peek(),
+            "exactly one remap draw + one scatter pair (no double remap)"
+        );
+        // Restore the thread-local for any later test on this thread.
+        install_season_flags(&tr_core::world::World::new("classic".into(), 100, 100));
     }
 }
 #[cfg(test)]

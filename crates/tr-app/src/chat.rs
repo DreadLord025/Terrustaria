@@ -580,9 +580,9 @@ fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) ->
 /// `GlyphSnippet` whose `Text` is the canonical `[g:N]`/`[gx:N]`/`[gp:N]`/
 /// `[gn:N]` and whose `ForcedStyle` is carried as `style`; any other text is
 /// the plain `TextSnippet(text)` fallback. `int.TryParse` accepts a negative
-/// index (`:269` rejects only `>= 26`). The port has no
-/// `TextureAssets.TextGlyph` sheet, so the span is not drawn (the C#
-/// `size = 26 * scale` layout reserve is kept, docs/ANALYSIS.md).
+/// index (`:269` rejects only `>= 26`). The draw is
+/// `ui::draw_chat_glyph` over `Lookups::ui_glyph_sheet`
+/// (`TextureAssets.TextGlyph[0]` = `Images/UI/Glyphs_0`, `AssetInitializer.cs:586`).
 fn glyph_span(text: &str, original: &str, style: Option<u8>, tag: &str) -> ChatSpan {
     if let Some(v) = try_parse_int(text) {
         if v < 26 {
@@ -1087,10 +1087,24 @@ pub struct ChatMonitor {
     /// (`Main.cs:18338-18346` trims only inside `if (text != Main.chatText)`).
     /// The draw's width trim gates on this and clears it (F13).
     pub text_dirty: bool,
+    /// Live IME preedit (`Platform.Get<IImeService>().CompositionString`,
+    /// `Main.cs:42063`), fed from winit `WindowEvent::Ime::Preedit`/`Commit`
+    /// (`app/loop.rs`); the input draw appends it in
+    /// `imeCompositionStringColor` after the parsed `chatText` (`:42064-42067`).
+    pub ime_composition: String,
+    /// The window's `set_ime_allowed` latch (`app/loop.rs`): `true` while
+    /// the open input has enabled winit IME delivery.
+    pub ime_allowed: bool,
+    /// `SetIMEPanelAnchor(new Vector2(88 + x, screenHeight - 36), 0)`
+    /// (`Main.cs:42061-42062`) in logical pixels times the draw's `ui_scale`,
+    /// recorded by `ui::draw_chat`; `app/loop.rs` maps it into the window's
+    /// `set_ime_cursor_area`. `None` while the chat is closed.
+    pub ime_anchor: Option<(f32, f32)>,
     /// `Main.mouseTextColor` (`Main.cs:18216-18223`, 190..=255) — the
     /// `ChatManager.WaveColor` pulse (`ChatManager.cs:37-42`,
     /// `TextSnippet.GetVisibleColor` `:41-48`). The App copies it before the
-    /// draw; `0` is the derive-default sentinel and reads as 255.
+    /// draw; `0` is the live value before the first oscillator tick and
+    /// renders transparent (`Color.Lerp(color, Black, 1)`), not a sentinel.
     pub wave_color: u8,
     /// `Main.HoverItem` set by a hovered `[i:…]` chat snippet
     /// (`ItemTagHandler.ItemSnippet.OnHover`, `ItemTagHandler.cs:29-33`).
@@ -1179,15 +1193,12 @@ pub struct ChatMonitor {
 }
 
 impl ChatMonitor {
-    /// `Main.mouseTextColor` with the derive-default 0 sentinel read as 255
-    /// (`ItemRarity.GetColor`'s `new Color(mouseTextColor,...)`,
-    /// `ItemRarity.cs:29`).
+    /// `Main.mouseTextColor` as the live byte (`ItemRarity.GetColor`,
+    /// `ItemRarity.cs:29`: `new Color(mouseTextColor, mouseTextColor,
+    /// mouseTextColor, mouseTextColor)`; `WaveColor` `ChatManager.cs:38-44`
+    /// reads the same raw byte — no 0→255 substitution).
     fn mouse_text_color(&self) -> u8 {
-        if self.wave_color == 0 {
-            255
-        } else {
-            self.wave_color
-        }
+        self.wave_color
     }
 
     /// `RemadeChatMonitor.AddNewMessage` (`:40-52`): insert at the head,

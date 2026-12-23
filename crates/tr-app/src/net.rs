@@ -1586,6 +1586,11 @@ pub struct PlayerNet {
     pub vy: f32,
     pub hp: i32,
     pub max_hp: i32,
+    /// `Main.player[id].statDefense` (`Player.cs:18428`): no network packet
+    /// carries it (`MessageBuffer.cs` never writes `statDefense`), so on the
+    /// host a remote slot stays at the default 0 — the value
+    /// `Main.AnyPlayerReadyToFightKingSlime` (`Main.cs:67011`) reads.
+    pub stat_defense: i32,
     /// `Main.player[id].statLifeMax2` — the EFFECTIVE max life (base
     /// `statLifeMax` + buff/equip headroom, `Player.cs:18489`/`:10275`),
     /// carried on the port's `13 PlayerState` extension from the owning
@@ -1906,6 +1911,7 @@ impl Default for PlayerNet {
             vy: 0.0,
             hp: 100,
             max_hp: 100,
+            stat_defense: 0,
             stat_life_max2: 100,
             facing: 1,
             selected: 0,
@@ -5371,18 +5377,19 @@ pub enum S2c {
     /// same `Chest.Unlock`/`WorldGen.UnlockDoor`/`Chest.Lock` on the client.
     LockAndUnlock(LockAndUnlock),
     /// `119 CombatTextString` - a peer's combat text, the 81 string twin
-    /// (`NetMessage.SendCombatText`; W4-g50).
+    /// (`NetMessage.cs:1201-1209`; zero send sites in 1.4.6.2, dead like
+    /// 132; W4-g50).
     CombatTextString(CombatTextString),
     /// `84 PlayerStealth` - a peer's stealth value, relayed by the host
-    /// (`MessageBuffer.cs:3257`; W4-g50).
+    /// (`MessageBuffer.cs:3338-3352`; W4-g50).
     PlayerStealth(PlayerStealth),
     /// `86 TileEntitySharing` - one entity's create/update/removal
     /// (`TileEntity.Write(networkSend: true)`, `NetMessage.cs:1216-1225`;
     /// W4-g50).
     TileEntitySharing(TileEntitySharing),
     /// `88 ItemTweaker` - a world item's inner-stat tweak
-    /// (`NetMessage.cs:1232-1296`; the client handler applies the gated
-    /// writes to `ItemDrop::inner`, `MessageBuffer.cs:3400-3462`; the codec
+    /// (`NetMessage.cs:1245-1300`; the client handler applies the gated
+    /// writes to `ItemDrop::inner`, `MessageBuffer.cs:3406-3461`; the codec
     /// is byte-verbatim; W4-g50).
     ItemTweaker(ItemTweaker),
     /// `90 SpawnInstancedItem` - the 21 body, instanced + reserved for the
@@ -9616,7 +9623,9 @@ impl SectionRange {
 /// generation. The port's pool slots are stable, so the key rides as the
 /// same layout.
 pub fn projectile_key(owner: u8, slot: usize, generation: u16) -> i32 {
-    ((generation as i32) << 18) | ((slot as i32) << 8) | owner as i32
+    // `ProjectileKey.Pack` (`ProjectileKey.cs:31`) masks the generation to
+    // 14 bits (c23684): an unmasked generation would spill into the sign bit.
+    (((generation as i32) & 0x3FFF) << 18) | ((slot as i32) << 8) | owner as i32
 }
 
 /// The inverse split of [`projectile_key`].
@@ -14958,8 +14967,8 @@ mod tests {
         // The ids are in the shared C# reader ignore group
         // (`MessageBuffer.cs:4643-4650`), so a bare C2s frame is accepted and
         // dropped on the host too.
-        for (id, want) in [(44u8, 44u8), (67, 67)] {
-            let d = C2s::decode(id, &mut NetReader::new(&[])).expect("decode");
+        for (mid, want) in [(44u8, 44u8), (67, 67)] {
+            let d = C2s::decode(mid, &mut NetReader::new(&[])).expect("decode");
             assert_eq!(d.msg_id(), want);
         }
     }
@@ -19413,7 +19422,7 @@ mod tests {
     /// W4-g51 id-140: kinds 1/2 (the client's town-slime transform requests)
     /// C2s, kind 0 (the host's credits-roll remaining time) S2c — the same
     /// kind byte + int body (`NetMessage.cs:1627-1630`) gated per direction
-    /// by the C# readers (`MessageBuffer.cs:4344-4369`).
+    /// by the C# readers (`MessageBuffer.cs:4344-4370`).
     #[test]
     fn w4_g51_misc_event_value_c2s_round_trips() {
         // kinds 1/2 are the client's town-slime transform requests

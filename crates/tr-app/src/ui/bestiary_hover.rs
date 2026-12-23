@@ -238,8 +238,9 @@ pub fn tick(
     if mouse_over_edge(crate::ui::in_rect(mouse, forward), &mut sounds.page_forward) {
         play = true;
     }
-    // The Back panel (`MakeExitButton`, `UIBestiaryTest.cs:364-380`): a
-    // `UIImageButton`, so its `MouseOver:58-62` is the plain rising edge.
+    // The Back panel (`MakeExitButton`, `UIBestiaryTest.cs:368-383`): a
+    // `UITextPanel<LocalizedText>` + `FadedMouseOver` (`PlaySound(12)`,
+    // `UIBestiaryTest.cs:378,464-469`), a plain rising edge.
     let back_panel_rect = layout::back_rect(&layout::panel_rect(screen_size));
     if mouse_over_edge(crate::ui::in_rect(mouse, back_panel_rect), &mut sounds.back_panel) {
         play = true;
@@ -270,7 +271,7 @@ pub fn tick(
         play = true;
     }
 
-    // The grid card (`UIBestiaryEntryButton.MouseOver:150-152`): sound when
+    // The grid card (`UIBestiaryEntryButton.MouseOver:151-160`): sound when
     // the hovered card changes (a fresh MouseOver). The slot maps through
     // the page start to the working-set entry; an empty slot is no card.
     //

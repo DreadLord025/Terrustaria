@@ -182,15 +182,17 @@ fn add_buff_time_additively_to_cap(buff_type: i32) -> i32 {
 /// `resist_cold` / `dead_cells_potion_station` / `expert_mode` /
 /// `master_mode` mirror `Player.resistCold`, `Player.deadCellsPotionStation`
 /// and `Main.expertMode` / `Main.masterMode` (`Player.cs:1134`, `:2632`,
-/// `Main.cs:2897-2899`). `buff_frame_wiring` ORs the per-tick buff grants
-/// into `resist_cold`/`dead_cells_potion_station` (`buff_frame_wiring.rs:605`,
-/// `:612`); both difficulty flags are stamped from the world difficulty every
+/// `Main.cs:2897-2899`). `buff_frame_wiring` (`fold_debuff`) ORs the per-tick
+/// buff grants into `resist_cold`/`dead_cells_potion_station`
+/// (`buff_frame_wiring.rs:712`, `:705`); both difficulty flags are stamped
+/// from the world difficulty every
 /// tick — `expert_mode` in `world_sim/player.rs` (`update_player`,
 /// `app.expert_mode()`) and `master_mode` in `world_sim/npcs.rs`'s NPC tick
 /// (`npc_master_mode(world)`), matching the live `Main.expertMode`/
 /// `Main.masterMode` getters (a08-b01-4).
-/// What `AddBuff` needs in addition is the `ResetEffects` clear, which
-/// `resist_cold` is still missing — see that field.
+/// `ResetEffects` clears both flags per tick: `resist_cold` at `player.rs:16656`
+/// (`update_with_grapple_pooled`) and `player.rs:9545` (`update_dead_impl`),
+/// `dead_cells_potion_station` at `player.rs:16651`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuffSlots {
     /// `Player.buffType[44]`; 0 = empty slot.
@@ -201,10 +203,9 @@ pub struct BuffSlots {
     pub buff_immune: [bool; BUFF_ID_COUNT],
     /// `Player.resistCold` - set by the Warmth buff (124, `Player.cs:10356-10359`)
     /// and cleared every tick by `ResetEffects`' `resistCold = false;`
-    /// (`Player.cs:18835`, also `UpdateDead` `:17067`). NOTE: that per-tick clear
-    /// lives in `player.rs` `reset_effects` and is still missing there, so the
-    /// flag currently latches `true` forever once Warmth fires (audit
-    /// a08-b01-1 - cross-file fix).
+    /// (`Player.cs:18835`, also `UpdateDead` `:17067`). The clear is wired per
+    /// tick in `player.rs` (`update_with_grapple_pooled` `:16656`,
+    /// `update_dead_impl` `:9545`).
     pub resist_cold: bool,
     /// c0499 — the pre-decrement `buffTime` of the 151 slot (0 when absent),
     /// stashed by [`BuffSlots::update_buffs_tick`] so the late head grant can

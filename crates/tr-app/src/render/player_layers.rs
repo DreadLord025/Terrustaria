@@ -2782,7 +2782,7 @@ pub(crate) fn face_head_offset_from_helmet(
 
 /// `ArmorIDs.Face.Sets.DrawInFaceUnderHairLayer`
 /// (`CreateBoolSet(false, 5)`, `ArmorIDs.cs:2184`): the Blindfold draws inside
-/// `DrawPlayer_21_Head_TheFace` (`PlayerDrawLayers.cs:2585-2613`) instead of
+/// `DrawPlayer_21_Head_TheFace` (`PlayerDrawLayers.cs:2574-2641`) instead of
 /// the late `22_FaceAcc` (`:2809`).
 pub(crate) fn face_draws_under_hair(face: i16) -> bool {
     face == 5
@@ -3223,16 +3223,20 @@ fn sheet_px_uv(tex: &BgTex, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
 
 /// `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:4218-4249`): the
 /// sleeping pose rotates every sprite's position around the player's
-/// `fullRotationOrigin` and adds the rotation to each sprite's own. (The
-/// `ignorePlayerRotation` opt-outs — the mount strip `Mount.cs:6059` and the
-/// beheaded halo — are unreachable while asleep: the sleep dismounts and
-/// there is no halo.)
+/// `fullRotationOrigin` and adds the rotation to each sprite's own. The
+/// `ignorePlayerRotation` opt-outs (`:4240`) skip that transform — the
+/// EyebrellaCloud sprites (`:4198`, `:4203`) — while the mount strip
+/// (`Mount.cs:6131`) is unreachable asleep (the sleep dismounts).
 pub(crate) fn apply_player_rotation(sprites: &mut [LayerSprite], pivot: [f32; 2], rotation: f32) {
     if rotation == 0.0 {
         return;
     }
     let (sin, cos) = rotation.sin_cos();
     for sp in sprites.iter_mut() {
+        // `PlayerDrawLayers.cs:4240`: `if (!value.ignorePlayerRotation)`.
+        if sp.part == PlayerPart::Eyebrella {
+            continue;
+        }
         let dx = sp.pos[0] - pivot[0];
         let dy = sp.pos[1] - pivot[1];
         sp.pos = [
@@ -6087,7 +6091,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
     (loc, rot)
 }
 
-/// `DrawPlayer_27_HeldItem` (`PlayerDrawLayers.cs:3043-3195`): the held item
+/// `DrawPlayer_27_HeldItem` (`PlayerDrawLayers.cs:3148-3588`): the held item
 /// pivots on `itemLocation` — the useStyle/holdStyle anchors from
 /// `Player.ItemCheck` (`Player.cs:50935-51288` at rest, `:51382-52107` while
 /// swinging) — with rotation `itemRotation`, plus `gfxOffY`
@@ -7021,7 +7025,10 @@ fn held_item_layers_inner(
     // `PlayerDrawLayers.cs:3183`: `holdStyle != 0 && !pulley`, then the
     // `CanVisuallyHoldItem` override. Hanging on a rope suppresses the item.
     let flag2 = s.hold_style != 0 && !s.pulley && s.can_visually_hold;
-    if s.item_size[0] <= 0.0 || !(flag || flag2) {
+    // `PlayerDrawLayers.cs:3194`: `shadow != 0`, `frozen`, `!(flag | flag2)`,
+    // `num <= 0` (`heldItem.type`), `dead`, `noUseGraphic` and the wet/noWet
+    // and Torch-God gates all return before any held sprite is emitted.
+    if s.shadow != 0.0 || s.item_type <= 0 || s.item_size[0] <= 0.0 || !(flag || flag2) {
         return Vec::new();
     }
     if s.just_dropped_an_item || s.frozen || s.dead {
@@ -7731,7 +7738,7 @@ fn held_item_layers_inner(
     out
 }
 
-/// `DrawPlayer_30_BladedGlove` (`PlayerDrawLayers.cs:3749-3766`): the claw
+/// `DrawPlayer_30_BladedGlove` (`PlayerDrawLayers.cs:3869-3888`): the claw
 /// item (`Item.claw`, only 1827 — `Main.cs:6793-6795`) is drawn a second time
 /// at `ItemLocation` with the plain `(0.5W − 0.5W·dir, H)` origin, i.e. no
 /// use-style arc. It sits inside the `TorsoPlus/Minus` pair
@@ -8263,7 +8270,7 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // `DrawPlayer_09_Wings`' `shader = drawinfo.cWings`
             // (`PlayerDrawLayers.cs:672` and the whole wing band).
             PlayerPart::Wings => s.c_wings,
-            // `PlayerDrawSet.cs:386-391/2100` + `PlayerDrawHelper.cs:38-48`:
+            // `PlayerDrawSet.cs:386-391` + `PlayerDrawHelper.cs:38-48`:
             // the hair shader (`hairDyePacked`); with no head armor
             // (`drawPlayer.head == 0`) the HairShader case applies
             // `Armor.Apply(cHead)` instead of the hair shader, and with a
@@ -8961,7 +8968,8 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
 /// `LegacyPlayerRenderer.cs:185-255` sequence for the starter player. The
 /// mount rides the vanilla layer order: `DrawPlayer_02_MountBehindPlayer`
 /// (`PlayerDrawLayers.cs:211`, behind everything) and
-/// `DrawPlayer_23_MountFront` (`:2912`, after the arms).
+/// `DrawPlayer_23_MountFront` (`PlayerDrawLayers.cs:3010`, called at
+/// `LegacyPlayerRenderer.cs:227` before `25_Shield` and `28_ArmOverItem`).
 /// `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:199-218`): the half of a
 /// `backHairDraw` style that sits behind the body. Its source rect is
 /// `hairBackFrame` — the full 54-px frame (`PlayerDrawSet.cs:1779`); the
@@ -10437,7 +10445,12 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         body = rest;
         head_layers = head;
     }
-    let mut out = Vec::with_capacity(body.len() + arms.len() + item.len() + shield.len() + 10);
+    let mut out = Vec::with_capacity(body.len() + arms.len() + item.len() + shield.len() + 12);
+    // `LegacyPlayerRenderer.cs:165-167`: `01_2_JimsCloak` runs inside the
+    // TorsoPlus/Minus pair, before `02_MountBehindPlayer`.
+    if let Some(cloak) = jims_cloak_layer(s, a) {
+        out.push(cloak);
+    }
     // `:217-218`: drawType 0 then 1, both behind everything.
     // `Mount.cs:5995-6003`: the second `Add(item)` sits OUTSIDE the
     // `texture2D2 != null` branch, so each pass adds two DrawData: the base
@@ -10476,20 +10489,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         None => true,
         Some(m) => matches!(m.id, 57 | 58 | 59 | 60),
     };
-    if backpack_ok {
-        if let Some(bp) = body_acc_layer(
-            s,
-            s.backpack,
-            crate::id_tables::ARMOR_BACK_COUNT,
-            PlayerPart::Backpack,
-            a.acc_back.get(s.backpack.max(0) as usize).copied().flatten(),
-            0.0,
-            s.body_frame,
-            body_light,
-        ) {
-            out.push(bp);
-        }
-    }
+    out.extend(backpack_layers(s, a, body_light, backpack_ok));
     if let Some(mut tail) = body_acc_layer(
         s,
         s.tail,
@@ -10500,7 +10500,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         s.body_frame,
         body_light,
     ) {
-        if !s.female {
+        // `PlayerDrawLayers.cs:577-580`: `if (!drawPlayer.Male)` =
+        // `if s.female` (s.female is `!player.male()`).
+        if s.female {
             tail.pos[0] += 2.0 * if s.facing < 0.0 { -1.0 } else { 1.0 };
         }
         if s.sitting {
@@ -10554,8 +10556,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     out.extend(long_coat_layers(s, a, true));
     out.extend(body);
     // `:223` 32_FrontAcc_FrontPart when the front accessory draws in the
-    // neck-acc layer (front 13 always, front 6 on body row 5).
-    if front_acc_in_neck_layer(s) {
+    // neck-acc layer (front 13 always, front 6 on body row 5), for every
+    // mount that does NOT handle the head draw.
+    if !head_handled && front_acc_in_neck_layer(s) {
         if let Some(front) = front_acc_front_half(s, a) {
             let strips = front_acc_shimmer_strips(s, a, false, front.pos);
             out.push(front);
@@ -10578,10 +10581,25 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     }
     if head_handled {
         out.extend(head_layers);
+        // `PlayerDrawLayers.cs:3021-3026`: inside `23_MountFront` (mount 54,
+        // `mountHandlesHeadDraw`) the neck-layer `32_FrontAcc_FrontPart` is
+        // drawn AFTER `21_Head` and `22_FaceAcc`, in the TorsoMinus/Plus
+        // pair (so no torsoOffset).
+        if front_acc_in_neck_layer(s) {
+            if let Some(front) = front_acc_front_half(s, a) {
+                let strips = front_acc_shimmer_strips(s, a, false, front.pos);
+                out.push(front);
+                out.extend(strips);
+            }
+        }
     }
-    // `:228` 24_Pulley, then `:230` 32_FrontAcc_BackPart (the right half).
+    // `:228` 24_Pulley, then `:229` `DrawPlayer_JimsDroneRadio`, then `:230`
+    // 32_FrontAcc_BackPart (the right half).
     if let Some(pulley) = pulley_layer(s, a) {
         out.push(pulley);
+    }
+    if let Some(radio) = drone_radio_layer(s, a) {
+        out.push(radio);
     }
     if let Some(front) = front_acc_back_half(s, a) {
         let strips = front_acc_shimmer_strips(s, a, true, front.pos);
@@ -11348,7 +11366,7 @@ mod tests {
 
     #[test]
     fn test_dw_1_3_pivots_and_mirror() {
-        // Raw constants (`PlayerDrawLayers.cs:4082-4090`).
+        // Raw constants (`PlayerDrawLayers.cs:4208-4216`).
         assert_eq!(COMPOSITE_PIVOT_BACK, [6.0, 2.0]);
         assert_eq!(COMPOSITE_PIVOT_FRONT, [-5.0, 0.0]);
         // `GetCompositeOffset_*` mirror X by direction, Y by gravity.
@@ -11408,7 +11426,7 @@ mod tests {
             .unwrap();
         // pivot = center + front offset = (100+20-5, 200+28+0);
         // origin_c = (20-5, 28); pos = pivot - R*origin_c, plus the
-        // column-7 nudge `(facing, +1)` (`PlayerDrawLayers.cs:3604-3608`).
+        // column-7 nudge `(facing, +1)` (`PlayerDrawLayers.cs:3706-3709`).
         let (sin, cos) = 0.75f32.sin_cos();
         let expected = [
             115.0 - (15.0 * cos - 28.0 * sin) + 1.0,
@@ -11592,9 +11610,15 @@ mod tests {
             extra_38: None,
             flame_8: None,
             extra_171: None,
+            extra_174: None,
             item_flame_1866: None,
             extra_105: None,
             extra_67: None,
+            extra_153: None,
+            extra_261: None,
+            extra_212: None,
+            extra_213: None,
+            backpacks: [None; 10],
             extra_277: None,
             extra_275: None,
             armor_head: Vec::new(),
@@ -11667,7 +11691,7 @@ mod tests {
             swing_anim_ticks: 0.0,
             swing_max_ticks: 1.0,
             use_animation: 0,
-            item_type: 0,
+            item_type: 24,
             item_uv: None,
             item_size: [16.0, 16.0],
             item_scale: 1.0,
@@ -11678,6 +11702,7 @@ mod tests {
             light_head_bright: [1.0, 1.0, 1.0],
             light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
+            owned_projectile_902: 0,
             head_rotation: 0.0,
             frozen: false,
             wet: false,
@@ -11840,7 +11865,7 @@ mod tests {
     }
 
     /// BUG-18 — the vanity/social armor column (slots 10/11/12) overrides
-    /// the drawn trio per body part (`PlayerFrame`, `Player.cs:35765-35767`):
+    /// the drawn trio per body part (`PlayerFrame`, `Player.cs:36103-36105`):
     /// `Player.head = GetEffectiveArmor(10).headSlot >= 0 ? 10 : 0`, etc.
     /// Equipping only the social set must still draw a fully clothed player
     /// (the pre-fix path read slots 0..2 alone and drew the naked skin).
@@ -12059,7 +12084,7 @@ mod tests {
     }
 
     /// W4-f41 final sweep — the player-worn Party Hat (head 195, item 3732
-    /// `headSlot = 195`, `Item.cs:33061-33067`): `GetHairSettings` puts 195
+    /// `headSlot = 195`, `Item.cs:28015-28019`): `GetHairSettings` puts 195
     /// in the `hatHair` set (`Player.cs:16880/16902`), so the ALT hair strip
     /// draws UNDER the hat (`PlayerDrawLayers.cs:2104-2109`) and the hat
     /// takes the normal-hat 52-px crop over it (`:2254-2281`) — unlike the
@@ -12116,6 +12141,7 @@ mod tests {
         let hood = BgTex { uv: [0.0, 0.0, 0.5, 1.0], w: 40.0, h: 1120.0 };
         let mask = BgTex { uv: [0.5, 0.0, 1.0, 1.0], w: 40.0, h: 1120.0 };
         let a = PlayerAssets {
+            armor_head: vec![None, Some(sheet()), Some(sheet()), Some(sheet()), Some(sheet())],
             armor_head_spectre_hood: Some(hood),
             armor_head_spectre_mask: Some(mask),
             ..fixture()
@@ -12136,10 +12162,13 @@ mod tests {
             let s = PlayerCompositeState { head_armor: slot, ..state() };
             assert!(!parts(&body_layers(&s, &a)).contains(&PlayerPart::Hair));
         }
-        // An unported slot beyond the packed array draws no helmet (the
-        // pre-fix behaviour for every non-1..4 id) — and a missing sheet
-        // is the same skip.
-        assert!(helmet(66).is_none(), "the robe's body slot is not a head");
+        // A slot inside the `armor_head` table is looked up from it, while a
+        // slot beyond its end is skipped by the bounds guard.
+        assert!(
+            helmet(1).is_some(),
+            "the control slot 1 is looked up in armor_head"
+        );
+        assert!(helmet(66).is_none(), "slot 66 is beyond the armor_head table");
         let bare = PlayerAssets { armor_head_spectre_hood: None, ..fixture() };
         let s = PlayerCompositeState { head_armor: 101, ..state() };
         assert!(
@@ -12341,7 +12370,7 @@ mod tests {
         // `remaining = 1`): `itemRotation = (1 - 0.5) * (-1) * 3.5 - 0.3 =
         // -2.05` (`Player.cs:50858`); `itemLocation` start third for a 16x16
         // frame = `position - (8 - 6, -10)` = (100+20-2, 200+10+10) =
-        // (118, 220) (`Player.cs:50776-50843`); grip origin `(0, 16)`
+        // (118, 220) (`Player.cs:51423-51566`); grip origin `(0, 16)`
         // (`PlayerDrawLayers.cs:3161`).
         let mut s = state();
         s.swing = 1.0; // itemAnimation == itemAnimationMax: the swing start
@@ -12390,8 +12419,9 @@ mod tests {
         assert!((item8.pos[1] - expected8[1]).abs() < 1e-4);
 
         // useStyle 9: the bow hold `(0.5, 0.4)` of the frame
-        // (`:3162-3174`); the rotation is the style's own — at the swing
-        // start `lerpValue = 0`, so `itemRotation = 0.7 * direction`
+        // (useStyle 9 hold: `PlayerDrawLayers.cs:3274-3285`); the rotation is the
+        // style's own - at the swing start `lerpValue = 0`, so
+        // `itemRotation = 0.7 * direction`
         // (`Player.cs:50888`), not the useStyle-1 sweep.
         let mut s9 = s;
         s9.use_style = 9;
@@ -12457,7 +12487,7 @@ mod tests {
 
     #[test]
     fn rest_hold_anchors_the_torch_at_the_hand() {
-        // `Player.cs:50275-50460` (holdStyle == 1): the generic anchor is
+        // `Player.cs:50971-51168` (holdStyle == 1): the generic anchor is
         // `position.X + width/2 + (frame.W/2 + 2) * direction`,
         // `position.Y + 24`, with `itemRotation = 0`. A 20x28 torch facing
         // right: anchor = (100+20+12, 200+10+24) = (132, 234); the grip
@@ -12576,7 +12606,7 @@ mod tests {
         }
     }
 
-    /// F6-6 — `PlayerDrawSet.cs:2037-2042`: a female player's torso and both
+    /// F6-6 - `PlayerDrawSet.cs:2043-2048`: a female player's torso and both
     /// shoulder composite cells shift two rows down; the arm cells do not.
     #[test]
     fn f6_6_female_shifts_the_torso_and_both_shoulders_two_rows() {
@@ -12607,7 +12637,8 @@ mod tests {
         assert!((f(&female_arms) - 0.75).abs() < 1e-6);
     }
 
-    /// F6-7 — `HidesHead` (`PlayerDrawLayers.cs:2512`, `:2544`): head 38 hides
+    /// F6-7 — `HidesHead` (`ArmorIDs.cs:18`; `PlayerDrawLayers.cs:2578`,
+    /// `PlayerDrawHeadLayers.cs:32`; `GetHatStacks` at `:2541-2549`): head 38 hides
     /// the whole face block; 39 (a normal hat) keeps it.
     #[test]
     fn f6_7_hides_head_suppresses_the_face_block() {
@@ -12676,8 +12707,8 @@ mod tests {
         );
     }
 
-    /// F6-14 — the per-item offset switch (`PlayerDrawLayers.cs:3094-3159`)
-    /// and the 425/507 vertical flip (`:3195-3216`).
+    /// F6-14 — the per-item offset switch (`PlayerDrawLayers.cs:3202-3271`)
+    /// and the 425/507 vertical flip (`:3307-3328`).
     #[test]
     fn f6_14_item_offsets_and_the_vanity_flips() {
         let mut base = state();
@@ -12690,11 +12721,28 @@ mod tests {
         let mut breaker = base;
         breaker.item_type = 426;
         let bb = held_item_layers(&breaker)[0];
-        assert_ne!(plain.pos, bb.pos, "426 gets the (6,-6) origin nudge");
+        // 426: `UsesBetterMeleeItemLocation` adds `(4, -2) * Directions` to
+        // `ItemLocation` (`Player.cs:51560-51565`) and the origin gains
+        // `(6, -6) * Directions` (`:3227-3232`, applied at `:3291`), so the
+        // top-left moves by `(4, -2) - Rot(rotation) * (6, -6)`.
+        let (rsin, rcos) = bb.rotation.sin_cos();
+        let expected = [
+            plain.pos[0] + 4.0 - (6.0 * rcos - (-6.0) * rsin),
+            plain.pos[1] - 2.0 - (6.0 * rsin + (-6.0) * rcos),
+        ];
+        assert!(
+            (bb.pos[0] - expected[0]).abs() < 1e-4 && (bb.pos[1] - expected[1]).abs() < 1e-4,
+            "426 gets the (6,-6) origin nudge: {:?} vs {:?}",
+            bb.pos,
+            expected
+        );
         let mut flip = base;
         flip.item_type = 425;
         let f = held_item_layers(&flip)[0];
         assert!(f.uv[1] > f.uv[3], "425 flips vertically");
+        flip.item_type = 507;
+        let f507 = held_item_layers(&flip)[0];
+        assert!(f507.uv[1] > f507.uv[3], "507 flips vertically");
         // GetItemLight (UI/ItemSlot.cs:3785-3826): the pulse truncates by ess.
         let c = get_item_light([1.0, 1.0, 1.0, 1.0], 520, 0.5, [1.0, 0.0, 0.0], 1.0);
         assert!((c[0] - 127.0 / 255.0).abs() < 1e-6, "{c:?}");
@@ -12730,8 +12778,8 @@ mod tests {
         assert!(held_item_layers(&s).is_empty());
     }
 
-    /// F6-16 — `Player.cs:50281-50456` holdStyle-1 specials and the
-    /// `:51065-51090` useStyle-4 num15/num16.
+    /// F6-16 — `Player.cs:50971-51169` holdStyle-1 specials and the
+    /// `Player.cs:51779-51804` useStyle-4 num15/num16.
     #[test]
     fn f6_16_hold_style_one_specials_and_hold_up_offsets() {
         let mut s = state();
@@ -12752,16 +12800,16 @@ mod tests {
         u.swing = 0.5;
         u.item_type = 5114;
         let (loc, _) = use_item_placement(&u, 1.0, 20.0, 30.0);
-        // `Player.cs:51083`: X = position.X + width*0.5 + (frame.W/2 - 9 -
+        // `Player.cs:51797`: X = position.X + width*0.5 + (frame.W/2 - 9 -
         // rot*14*dir - 4 - num15)*dir. `pos_x` (= player.x = position.X = 110)
         // plus the 20-wide body's `width*0.5` (10) plus the item offset.
         assert!((loc[0] - (110.0 + 10.0 + (10.0 - 9.0 - 4.0 - 10.0))).abs() < 1e-6);
-        // `Player.cs:51084`: Y = position.Y + frame.H/2 + 4 + mountOffset + num16.
+        // `Player.cs:51798`: Y = position.Y + frame.H/2 + 4 + mountOffset + num16.
         assert!((loc[1] - (210.0 + 15.0 + 4.0 - 2.0)).abs() < 1e-6);
     }
 
     /// F6-19/F6-20 — the per-body front-shoulder offsets and body 190's
-    /// shoulders-in-back reset (`PlayerDrawSet.cs:2025-2031`, `:2050-2239`).
+    /// shoulders-in-back reset (`PlayerDrawSet.cs:2056-2239`).
     #[test]
     fn f6_19_20_shoulder_offsets_and_body_190() {
         assert_eq!(front_shoulder_offset_x(55, 7), -4.0);
@@ -12880,7 +12928,7 @@ mod tests {
         assert!((col(PlayerPart::Hair)[0] - 0.9).abs() < 1e-6);
     }
 
-    /// F6-11 — `IsBottomOverridden` (`PlayerDrawLayers.cs:1152-1209`): the
+    /// F6-11 - `IsBottomOverridden` (`PlayerDrawLayers.cs:1205-1216`): the
     /// override leg set and shoe 15 suppress the skin/pants/shoes stack; the
     /// shoe-15 `AccShoes` layer takes over.
     #[test]
@@ -12904,7 +12952,7 @@ mod tests {
         assert!(ps.contains(&PlayerPart::AccShoes));
     }
 
-    /// F6-17 — `PlayerDrawSet.cs:386-391`/`:2100`: the hair layer carries the
+    /// F6-17 - `PlayerDrawSet.cs:386-391`: the hair layer carries the
     /// `hairDye` shader (`PackShader`), and with no head armor
     /// (`PlayerDrawHelper.cs:38-42`) the `cHead` armor dye.
     #[test]
@@ -13097,8 +13145,9 @@ mod tests {
 
     #[test]
     fn mount_layers_order_behind_and_in_front() {
-        // DW-5.1 — `PlayerDrawLayers.cs:211` (behind everything) and `:2912`
-        // (after the arms).
+        // DW-5.1 - `PlayerDrawLayers.cs:211` (behind everything) and `:3010`
+        // `DrawPlayer_23_MountFront` (called at `LegacyPlayerRenderer.cs:227`,
+        // before `25_Shield` and `28_ArmOverItem`).
         let a = fixture();
         let mut s = state();
         s.mount = Some(MountDraw {
@@ -13117,7 +13166,7 @@ mod tests {
             PlayerPart::Mount,
             "back layer first"
         );
-        // The Unicorn has no front strip (`Mount.cs:1469-1471` — only the
+        // The Unicorn has no front strip (`Mount.cs:1481-1484` - only the
         // back texture), so only the back pass draws: base + the second
         // `Add(item)` with no glow texture (`Mount.cs:5995-6003`).
         assert_eq!(
@@ -13177,7 +13226,7 @@ mod tests {
 
     #[test]
     fn mount_frame_math_matches_the_c_draw() {
-        // DW-5.2 — `Mount.cs:5554-5561` position, `:5717-5722` the frame
+        // DW-5.2 - `Mount.cs:5622-5629` position, `:5717-5722` the frame
         // band (`frameH = textureHeight / totalFrames`, `Height -= 2`), the
         // flip mirrors both the UV and the `xOffset * direction` offset.
         let a = fixture(); // sheet(): uv [0,0,1,1], 360x224
@@ -13325,15 +13374,32 @@ mod tests {
         assert!((base.color[1] - 0.75).abs() < 1e-5);
         assert!((base.color[2] - 0.8).abs() < 1e-5);
         assert!((base.color[3] - 1.0).abs() < 1e-5);
-        // Pixie drawType 3: the Fairy Queen colour with `A *= 0.65`.
-        let extra = mount_strip(&s, &a, 3).expect("pixie extra");
+        // Pixie drawType 3: the Fairy Queen colour with `A *= 0.65`; the C#
+        // passes `drawPlayer.whoAmI` (`Mount.cs:5820`), so the local player's
+        // name (`Projectile.cs:21695-21736`) selects a dev-name branch.
         let center = player_center(&s);
         let p = glam::Vec2::new(center[0], center[1]);
         let fq = crate::mount_dust::fairy_queen_weapons_color_full(
             "Player", true, p, p, 0.41, 1.0, 0.15, 1.0, 0.7,
         );
+        set_fairy_player_name("");
+        let extra = mount_strip(&s, &a, 3).expect("pixie extra");
+        set_fairy_player_name("Leinfors");
+        let extra_dev = mount_strip(&s, &a, 3).expect("pixie extra (dev name)");
+        set_fairy_player_name("");
+        let fq_dev = crate::mount_dust::fairy_queen_weapons_color_full(
+            "Leinfors", true, p, p, 0.41, 1.0, 0.15, 1.0, 0.7,
+        );
         assert!((extra.color[0] - fq.r as f32 / 255.0).abs() < 1e-6);
         assert!((extra.color[3] - (fq.a as f32 / 255.0 * 0.65)).abs() < 1e-6);
+        assert!((extra_dev.color[0] - fq_dev.r as f32 / 255.0).abs() < 1e-6);
+        assert!(
+            (extra_dev.color[3] - (fq_dev.a as f32 / 255.0 * 0.65)).abs() < 1e-6
+        );
+        assert!(
+            (extra_dev.color[0] - extra.color[0]).abs() > 1e-4,
+            "the Leinfors dev-name branch changes the hue"
+        );
         // Type 7 drawType 3: `(250,250,250,255) * stealth * (1 - shadow)`.
         s.light = [1.0, 1.0, 1.0];
         s.stealth = 0.5;
@@ -13529,7 +13595,7 @@ mod tests {
 
     #[test]
     fn the_bed_offset_table_is_verbatim() {
-        // DW-2.3 — `SetOffsetbyBed` (`PlayerSleepingHelper.cs:226-279`).
+        // DW-2.3 - `SetOffsetbyBed` (`GameContent/PlayerSleepingHelper.cs:227-280`).
         assert_eq!(bed_visual_offset(0), [-9.0, 1.0], "the default arm");
         assert_eq!(bed_visual_offset(8), [-11.0, 1.0]);
         assert_eq!(bed_visual_offset(13), [-11.0, -3.0]);
@@ -13545,17 +13611,29 @@ mod tests {
     #[test]
     fn the_sleep_rotation_spins_the_set_around_the_pivot() {
         // DW-2.3 — `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:
-        // 4218-4249`): every sprite's position rotates around the pivot and
-        // its own rotation gains the full rotation.
-        let mut sprites = vec![LayerSprite {
-            part: PlayerPart::TorsoSkin,
-            pos: [110.0, 210.0],
-            size: [40.0, 56.0],
-            uv: [0.0, 0.0, 1.0, 1.0],
-            color: [1.0; 4],
-            rotation: 0.0,
-            dye: 0,
-        }];
+        // 4218-4249`): every sprite without `ignorePlayerRotation` has its
+        // position rotated around the pivot and its own rotation gains the
+        // full rotation; the EyebrellaCloud sprites (`:4198`, `:4203`) opt out.
+        let mut sprites = vec![
+            LayerSprite {
+                part: PlayerPart::TorsoSkin,
+                pos: [110.0, 210.0],
+                size: [40.0, 56.0],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                color: [1.0; 4],
+                rotation: 0.0,
+                dye: 0,
+            },
+            LayerSprite {
+                part: PlayerPart::Eyebrella,
+                pos: [120.0, 220.0],
+                size: [40.0, 10.0],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                color: [1.0; 4],
+                rotation: 0.0,
+                dye: 0,
+            },
+        ];
         let pivot = [100.0, 200.0];
         let rot = std::f32::consts::FRAC_PI_2;
         apply_player_rotation(&mut sprites, pivot, rot);
@@ -13564,6 +13642,10 @@ mod tests {
         assert!((sp.pos[0] - (pivot[0] - 10.0)).abs() < 1e-4);
         assert!((sp.pos[1] - (pivot[1] + 10.0)).abs() < 1e-4);
         assert!((sp.rotation - rot).abs() < 1e-6);
+        // `ignorePlayerRotation` (`:4240`): the EyebrellaCloud sprite stays put.
+        let cloud = &sprites[1];
+        assert_eq!(cloud.pos, [120.0, 220.0]);
+        assert_eq!(cloud.rotation, 0.0);
         // The zero rotation pass is a no-op (the standing player).
         apply_player_rotation(&mut sprites, pivot, 0.0);
         assert!((sprites[0].rotation - rot).abs() < 1e-6);
@@ -13648,7 +13730,7 @@ mod tests {
 
     #[test]
     fn the_enabled_front_arm_carries_the_one_pixel_nudge() {
-        // `PlayerDrawLayers.cs:3604-3608`: an enabled composite front arm
+        // `PlayerDrawLayers.cs:3706-3709`: an enabled composite front arm
         // (column 7) shifts the arm stack one pixel along the facing and one
         // down; the shoulder keeps its anchor. The API exposes the nudge
         // through the arm sprite positions only.
@@ -13803,9 +13885,15 @@ mod player_draw_tests {
             extra_38: None,
             flame_8: None,
             extra_171: None,
+            extra_174: None,
             item_flame_1866: None,
             extra_105: None,
             extra_67: None,
+            extra_153: None,
+            extra_261: None,
+            extra_212: None,
+            extra_213: None,
+            backpacks: [None; 10],
             extra_277: None,
             extra_275: None,
             armor_head: Vec::new(),
@@ -13874,7 +13962,7 @@ mod player_draw_tests {
             swing_anim_ticks: 0.0,
             swing_max_ticks: 1.0,
             use_animation: 0,
-            item_type: 0,
+            item_type: 24,
             item_uv: None,
             item_size: [0.0, 0.0],
             item_scale: 1.0,
@@ -13885,6 +13973,7 @@ mod player_draw_tests {
             light_head_bright: [1.0, 1.0, 1.0],
             light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
+            owned_projectile_902: 0,
             head_rotation: 0.0,
             frozen: false,
             wet: false,
@@ -15085,7 +15174,7 @@ mod player_draw_tests {
         s.use_animation = 2;
         s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
         s.item_size = [24.0, 24.0];
-        s.item_type = 0;
+        s.item_type = 24;
         assert_eq!(
             weapon_draw_order_for(&s),
             WeaponDrawOrder::OverFrontArm,
@@ -15373,7 +15462,7 @@ mod w5_player_visual_tests {
             swing_anim_ticks: 0.0,
             swing_max_ticks: 1.0,
             use_animation: 0,
-            item_type: 0,
+            item_type: 24,
             item_uv: None,
             item_size: [0.0, 0.0],
             item_scale: 1.0,
@@ -15384,6 +15473,7 @@ mod w5_player_visual_tests {
             light_head_bright: [1.0, 1.0, 1.0],
             light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
+            owned_projectile_902: 0,
             head_rotation: 0.0,
             frozen: false,
             wet: false,

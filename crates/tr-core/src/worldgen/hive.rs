@@ -573,6 +573,24 @@ pub(crate) fn pass_beehives_into(
 /// larva is not a solid kind), and at the Larva slot the boot table's
 /// solid 225 floor stands (the Piles pass restored it, `:19454`).
 fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
+    // `:60070-60073`: `PlaceTile`'s pre-dispatch
+    // `tile.Clear(Tile | TilePaint | Slope)` on the inactive anchor runs
+    // BEFORE the `Place3x3` body/floor gates (`:59970` → `:54081-54107`),
+    // so a refused placement still clears the anchor. Mirrors `Tile.Clear`
+    // (`Tile.cs:744-777`): `Tile` resets type/active/frames, `TilePaint`
+    // is `ClearBlockPaintAndCoating` (paint + Glow `fullbrightBlock(false)`,
+    // `:904-909`; `invisibleBlock` is not modelled here), `Slope` clears
+    // the slope and half-brick. The wall/liquid/wire/actuator survive.
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        let idx = world.index(x, y);
+        let t = &mut world.tiles[idx];
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.set_paint(0);
+    }
     // `:54081-54094`: the 3×3 body must be clear (x-1..x+1 × y-2..y).
     for i in x - 1..x + 2 {
         for j in y - 2..y + 1 {
@@ -587,18 +605,6 @@ fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
         if !crate::edit::solid_tile2(world, k, y + 1) {
             return false;
         }
-    }
-    // `:60070-60072`: `PlaceTile`'s pre-write `tile.Clear(Tile |
-    // TilePaint | Slope)` on the anchor when it is not active. The nine
-    // writes below re-set the tile itself (type/frames/active), but the
-    // slope, the half-brick flag and the block paint/coating must not
-    // survive the placement (`Tile.Clear`, `Tile.cs:746-777`).
-    if world.tile(x, y).is_some_and(|t| !t.active()) {
-        let idx = world.index(x, y);
-        let t = &mut world.tiles[idx];
-        t.set_slope(0);
-        t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
-        t.set_paint(0);
     }
     // `:54134-54172`: the nine writes — style 0 (`num2 = 0`), the
     // `num = -2` offset: rows y-2/y-1/y carry frameY 0/18/36.
@@ -620,9 +626,10 @@ fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
 /// anchor, the stand re-clear (the same 3×4 shape `CreateStandForLarva`
 /// wrote) and the 231 placement. The `tileSolid[229/232/162]` pokes are
 /// the boot-table deferral (module doc); `progress.Set` draws nothing.
-pub(crate) fn pass_larva(world: &mut World, anchors: &LarvaAnchors) {
-    for i in 0..anchors.num {
-        let (num, num2) = (anchors.x[i], anchors.y[i]);
+/// This is the single implementation: `structures::pass_larva` and the
+/// production `pipeline::step_larva` both funnel through it.
+pub(crate) fn pass_larva(world: &mut World, larva: &[(i32, i32)]) {
+    for &(num, num2) in larva {
         // `:21045-21061`: the stand re-clear — NO iteration guards here
         // (the C# loop is unguarded; the anchors are clamped 5..max-5).
         for j in num - 1..=num + 1 {
@@ -640,8 +647,10 @@ pub(crate) fn pass_larva(world: &mut World, anchors: &LarvaAnchors) {
                 }
             }
         }
-        // `:21062`: PlaceTile(num, num2, 231, mute: true) → Place3x3.
+        // `:21062`: PlaceTile(num, num2, 231, mute: true) → Place3x3 +
+        // SquareTileFrame (`:60564-60567`).
         place_larva_3x3(world, num, num2);
+        crate::edit::square_tile_frame_gen_legacy(world, num, num2);
     }
 }
 

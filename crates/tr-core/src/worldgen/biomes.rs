@@ -359,9 +359,8 @@ fn place_first_pass_mud(
 ) {
     // The C# reads `GenVars.CurrentDungeonGenVars.dungeonSide * xSpeedScale`
     // (`JunglePass.cs:76`) with the side rolled by `genRand.Next(2)`
-    // (`WorldGen.cs:11371`, `DungeonSide.cs:5-9`). The side is a parameter so
-    // the pass can hand it the drawn value; today `pass_jungle` forwards the
-    // fixed Right (+1 — the port's dungeon sits right, see its doc).
+    // (`WorldGen.cs:11371`, `DungeonSide.cs:5-9`). The side is a parameter;
+    // `pass_jungle` threads the caller's drawn `dungeonSide` (`pipeline.rs`).
     let strength = rng.range((250.0 * ws) as i32, (500.0 * ws) as i32);
     let steps = rng.range(50, 150);
     tile_runner(
@@ -421,9 +420,9 @@ fn place_gems_at(
     }
 }
 
-/// `JunglePass.GenerateTunnelToSurface` (`:92-191`): the jungle chasm — a
+/// `JunglePass.GenerateTunnelToSurface` (`:92-213`): the jungle chasm — a
 /// walker rising to the surface that carves Manhattan diamonds (`KillTile`,
-/// `:148` — the worldgen carve convention deactivates the tile and keeps the
+/// `:170` — the worldgen carve convention deactivates the tile and keeps the
 /// wall) until six clean tiles stand above the surface, branching side
 /// runners past the 10th step. The drunk early-exit is a secret-seed branch.
 /// The branches run with `GenVars.mudWall` still armed (`:53`…`:59`), so their
@@ -444,12 +443,12 @@ fn generate_tunnel_to_surface(
     let mut vel_x = rng.range(-10, 11) as f64 * 0.1;
     let mut vel_y = rng.range(10, 20) as f64 * 0.1;
     let mut steps_since_branch = 0i32;
-    // `bool flag = true; while (flag)` (`:102-103`): the clean-tile check
+    // `bool flag = true; while (flag)` (`:124-125`): the clean-tile check
     // sets `flag = false` but the iteration still runs to its end
-    // (`JunglePass.cs:119-189`) — no early break.
+    // (`JunglePass.cs:127-212`) — no early break.
     let mut flag = true;
     while flag {
-        // The exit check (`:105-123`): above the surface, six consecutive
+        // The exit check (`:127-145`): above the surface, six consecutive
         // tiles (this row and the five above, clamped into the world) with
         // no wall and no active tile end the tunnel.
         if py < world_surface {
@@ -467,12 +466,12 @@ fn generate_tunnel_to_surface(
                 flag = false;
             }
         }
-        // `GenVars.JungleX = (int)vector.X` (`:124`) — write-only in
+        // `GenVars.JungleX = (int)vector.X` (`:146`) — write-only in
         // 1.4.5.8 (reset `WorldGen.cs:8332`), not modelled.
-        // The radius wobble (`:125-133`).
+        // The radius wobble (`:147-155`).
         radius += rng.range(-20, 21) as f64 * 0.1;
         radius = radius.clamp(5.0, 10.0);
-        // The carve rect clamped to `[10, max-10]` (`:134-141`).
+        // The carve rect clamped to `[10, max-10]` (`:156-163`).
         let left = ((px - radius * 0.5) as i32).clamp(10, world.width - 10);
         let right = ((px + radius * 0.5) as i32).clamp(10, world.width - 10);
         let top = ((py - radius * 0.5) as i32).clamp(10, world.height - 10);
@@ -494,7 +493,7 @@ fn generate_tunnel_to_surface(
             }
         }
         steps_since_branch += 1;
-        // The side-branch runner (`:153-162`): `num4` starts at -2 and the
+        // The side-branch runner (`:174-184`): `num4` starts at -2 and the
         // `Next(2) == 0` draw maps it to +2.
         if steps_since_branch > 10 && rng.range(0, 50) < steps_since_branch {
             steps_since_branch = 0;
@@ -524,7 +523,7 @@ fn generate_tunnel_to_surface(
                 },
             );
         }
-        // The move + velocity updates (`:163-189`): Y rises (clamped
+        // The move + velocity updates (`:185-211`): Y rises (clamped
         // `[-2, 0]`), X wanders with the +-200-tile pullback draws.
         px += vel_x;
         py += vel_y;
@@ -583,7 +582,7 @@ fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: 
     }
 }
 
-/// `WorldGen.MudWallRunner` (`:77212-77274`): the shrinking random walk that
+/// `WorldGen.MudWallRunner` (`WorldGen.cs:78354-78433`): the shrinking random walk that
 /// clears walls (`wall = 0`) inside its Manhattan discs below the surface.
 fn mud_wall_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32, world_surface: f64) {
     let radius = rng.range(8, 21) as f64;
@@ -597,7 +596,7 @@ fn mud_wall_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32, world_surfa
     while radius > 0.0 && num3 > 0.0 {
         let disc = radius * (num3 / steps);
         num3 -= 1.0;
-        // The rect clamps are `[0, maxTiles]` here (`:77228-77239`).
+        // The rect clamps are `[0, maxTiles]` here (`:78387-78402`).
         let left = ((px - disc * 0.5) as i32).clamp(0, world.width);
         let right = ((px + disc * 0.5) as i32).clamp(0, world.width);
         let top = ((py - disc * 0.5) as i32).clamp(0, world.height);
@@ -623,7 +622,7 @@ fn mud_wall_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32, world_surfa
     }
 }
 
-/// `JunglePass.GenerateFinishingTouches` (`:208-257`): (a) the `20*ws` big
+/// `JunglePass.GenerateFinishingTouches` (`:230-280`): (a) the `20*ws` big
 /// mud runners wandering from the second blob's centre, (b) the `10*ws`
 /// pocket walks carving empty/liquid caves (types -1/-2) on mud spots,
 /// (c) the `300*ws` dirt pockets with their `Next(4)` gem tails.
@@ -641,7 +640,7 @@ fn generate_finishing_touches(
     underground_desert: Option<super::desert::Rect>,
 ) {
     let (mut num, mut num2) = (old_x, old_y);
-    // (a) `for i <= 20*ws` (`:213-219`).
+    // (a) `for i <= 20*ws` (`:235-241`).
     for _ in 0..(20.0 * ws).floor() as i32 + 1 {
         num += rng.range((-5.0 * ws) as i32, (6.0 * ws) as i32);
         num2 += rng.range((-5.0 * ws) as i32, (6.0 * ws) as i32);
@@ -666,7 +665,7 @@ fn generate_finishing_touches(
             },
         );
     }
-    // (b) `for j <= 10*ws` (`:220-241`): re-pick the anchor on a mud 59 tile
+    // (b) `for j <= 10*ws` (`:242-263`): re-pick the anchor on a mud 59 tile
     // (the C# reads `.type` — inactive sky mud qualifies), then `8*ws`
     // +-30 walk steps carving pockets.
     for _ in 0..(10.0 * ws).floor() as i32 + 1 {
@@ -700,7 +699,7 @@ fn generate_finishing_touches(
             );
         }
     }
-    // (c) `for l <= 300*ws` (`:242-256`).
+    // (c) `for l <= 300*ws` (`:264-278`).
     for _ in 0..(300.0 * ws).floor() as i32 + 1 {
         (num, num2) = pick_mud_spot(world, rng, ws, old_x, old_y);
         let strength = rng.range(4, 10);
@@ -766,7 +765,7 @@ fn pick_mud_spot(world: &World, rng: &mut Rng, ws: f64, old_x: i32, old_y: i32) 
     }
 }
 
-/// `MudCavesToJungleGrass` (`WorldGen.cs:12468-12499`): the full-map sweep
+/// `MudCavesToJungleGrass` (`WorldGen.cs:12510-12542`): the full-map sweep
 /// spreading jungle grass 60 onto exposed mud 59 (`grassSpread` reset per
 /// tile), then the tiny-clump removal scan. RNG-free. The secret-seed
 /// branches (`NotTheBees`, `DoSurfaceIsMushrooms`) are out of scope.
@@ -775,7 +774,7 @@ pub(crate) fn pass_mud_caves_to_jungle_grass(world: &mut World) {
         for j in 0..world.height {
             if world.tile(i, j).is_some_and(|t| t.active()) {
                 // `WorldGen.grassSpread = 0; SpreadGrass(i, j, 59, 60)`
-                // (`:12484-12487`).
+                // (`:12526-12527`).
                 let mut grass_spread = 0i32;
                 spread_jungle_grass(
                     world,
@@ -794,15 +793,15 @@ pub(crate) fn pass_mud_caves_to_jungle_grass(world: &mut World) {
     }
 }
 
-/// `WorldGen.SpreadGrass` (`:75146-75270`), the slice the mud sweep runs:
-/// the `InWorld(10)` guard (`:9688`), the kind gate, the 3x3 scan with the
-/// C# `flag` semantics (`:75171-75199` — proceed iff some scanned tile is
+/// `WorldGen.SpreadGrass` (`:75978-76089`), the slice the mud sweep runs:
+/// the `InWorld(10)` guard (`:9640`), the kind gate, the 3x3 scan with the
+/// C# `flag` semantics (`:76018-76033` — proceed iff some scanned tile is
 /// inactive/non-solid; lava re-arms the flag and breaks the inner scan
-/// only), the `CanBeClearedDuringGeneration` gate (`:80168` — the tiledata
+/// only), the `CanBeClearedDuringGeneration` gate (`:81677` — the tiledata
 /// set; 59 is in it), the plain kind write (mud 59 is not in
 /// `Conversion.Grass`, `TileID.cs:86` — and no trees exist during
 /// generation, so `TryConvertingOrKillingTreesAbove...` is a no-op) and the
-/// 3x3 recursion with the `grassSpread < 1000` cap (`:75251-75263`).
+/// 3x3 recursion with the `grassSpread < 1000` cap (`:76063-76084`).
 /// (`growth.rs::spread_grass` carried an earlier slice whose neighbour gate
 /// was inverted vs the C#; fixed 2026-11-09 by M5-SPREAD-1 — both growth
 /// consumers now share the C# `flag` semantics.)
@@ -815,7 +814,7 @@ fn spread_jungle_grass(
     repeat: bool,
     grass_spread: &mut i32,
 ) {
-    // `!InWorld(i, j, 10)` (`:75152`).
+    // `!InWorld(i, j, 10)` (`:75982`).
     if i < 10 || i >= world.width - 10 || j < 10 || j >= world.height - 10 {
         return;
     }
@@ -825,7 +824,7 @@ fn spread_jungle_grass(
     {
         return;
     }
-    // The 3x3 scan (`:75171-75199`).
+    // The 3x3 scan (`:76018-76033`).
     let mut flag = true;
     for k in (i - 1)..=(i + 1) {
         for l in (j - 1)..=(j + 1) {
@@ -844,21 +843,21 @@ fn spread_jungle_grass(
         return;
     }
     // `!CanBeClearedDuringGeneration(type, i, j, skipDualDungeonCheck: true)`
-    // (`:75202`) — the dual-dungeon branch is secret-seed only.
+    // (`:76034`) — the dual-dungeon branch is secret-seed only.
     if !world
         .tile(i, j)
         .is_some_and(|t| crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION.has(t.kind))
     {
         return;
     }
-    // The flower-27 exclusions (`:75203-75206`) guard the evil/moss grasses,
+    // The flower-27 exclusions (`:76034`) guard the evil/moss grasses,
     // not jungle grass 60.
-    // The write (`:75219-75223`): the type only — walls and liquid kept;
+    // The write (`:76055-76056`): the type only — walls and liquid kept;
     // `SquareTileFrame` is the re-frame pass the port defers.
     if let Some(tile) = world.tile_mut(i, j) {
         tile.kind = grass;
     }
-    // The recursion (`:75234-75251`).
+    // The recursion (`:76063-76084`).
     if !repeat {
         return;
     }
@@ -877,12 +876,12 @@ fn spread_jungle_grass(
     }
 }
 
-/// `WorldGen.ScanTileColumnAndRemoveClumps` (`:10196-10225`): per column,
-/// every run of fewer than `tileCounterMax` (20, `:86940`) consecutive solid
+/// `WorldGen.ScanTileColumnAndRemoveClumps` (`:10174-10200`): per column,
+/// every run of fewer than `tileCounterMax` (20, `:4265`) consecutive solid
 /// `CanBeClearedDuringGeneration` tiles whose connected component (the
-/// `tileCounter` flood fill, `:10069-10096`, bounded at 20 with the C#'s
+/// `tileCounter` flood fill, `:10043-10070`, bounded at 20 with the C#'s
 /// `[5, max-5]` guard) is also under 20 is deactivated (`tileCounterKill`,
-/// `:10098-10107`). RNG-free.
+/// `:10072-10080`). RNG-free.
 fn scan_tile_column_and_remove_clumps(world: &mut World, x: i32) {
     const TILE_COUNTER_MAX: usize = 20;
     let qualifies = |world: &World, k: i32, l: i32| -> bool {
@@ -903,11 +902,11 @@ fn scan_tile_column_and_remove_clumps(world: &mut World, x: i32) {
             continue;
         }
         if num > 0 && (num as usize) < TILE_COUNTER_MAX {
-            // `tileCounter(x, y)` + `tileCounterKill()` (`:10215-10221`).
+            // `tileCounter(x, y)` + `tileCounterKill()` (`:10192-10195`).
             let mut component: Vec<(i32, i32)> = Vec::with_capacity(TILE_COUNTER_MAX);
             let mut queue = vec![(x, y)];
             while let Some((k, l)) = queue.pop() {
-                // The `tileCounterNext` guard (`:10078-10079`).
+                // The `tileCounterNext` guard (`:10052`).
                 if k < 5 || k > world.width - 5 || l < 5 || l > world.height - 5 {
                     continue;
                 }
@@ -918,7 +917,7 @@ fn scan_tile_column_and_remove_clumps(world: &mut World, x: i32) {
                     continue;
                 }
                 if component.len() >= TILE_COUNTER_MAX {
-                    continue; // `tileCounterNum >= tileCounterMax` (`:10080`)
+                    continue; // `tileCounterNum >= tileCounterMax` (`:10052`)
                 }
                 component.push((k, l));
                 queue.push((k - 1, l));
@@ -992,7 +991,7 @@ pub(crate) fn pass_dirt_to_mud(
 }
 
 /// The glowing mushroom pass (`GlowingMushroomPatches`,
-/// `WorldGen.cs:12544-12756`): `maxTilesX / 700` clusters (capped at
+/// `WorldGen.cs:12592-12809`): `maxTilesX / 700` clusters (capped at
 /// `GenVars.maxMushroomBiomes = 50`) in the cavern band, each placed after the
 /// rejection scans and grown by `ShroomPatch` plus five siblings; a full
 /// `SpreadGrass(59, 70)` sweep then converts the mud to mushroom grass and the
@@ -1033,8 +1032,8 @@ pub(crate) fn pass_mushroom(
         }
     }
     // `num = maxTilesX / 700.0`, clamped to maxMushroomBiomes = 50
-    // (`:12566-12570`). The loop bound is the DOUBLE comparison
-    // `(double)k < num` (`:12570`) — a fractional count runs its ceiling
+    // (`:12616-12621`). The loop bound is the DOUBLE comparison
+    // `(double)k < num` (`:12621`) — a fractional count runs its ceiling
     // (width 6400 → 9.142… → 10 clusters; W4-g42 G1).
     let max_biomes = 50usize;
     let num = (w as f64 / 700.0).min(max_biomes as f64);
@@ -1045,14 +1044,14 @@ pub(crate) fn pass_mushroom(
         let mut attempts = 0;
         loop {
             // The middle 60% band, widening to 95% after w/4 attempts
-            // (`:12578-12582`). C# ALWAYS draws the middle-band sample first
+            // (`:12628-12632`). C# ALWAYS draws the middle-band sample first
             // and, on a widening attempt, draws the wide-band value over it —
             // so a widening attempt consumes TWO `genRand.Next` samples.
             let mut x = rng.range((w as f64 * 0.2) as i32, (w as f64 * 0.8) as i32);
             if attempts > w / 4 {
                 x = rng.range((w as f64 * 0.025) as i32, (w as f64 * 0.975) as i32);
             }
-            // The y band (`:12586-12597`): the non-remix
+            // The y band (`:12633-12646`): the non-remix
             // `rockLayer + 50 .. maxTilesY - 300`; the remix arm
             // `worldSurface + 50 .. rockLayer - 50`; the errorWorld arm
             // (unless not-the-bees) draws `Next(200, maxTilesY - 300)` and
@@ -1088,7 +1087,7 @@ pub(crate) fn pass_mushroom(
             }
             if !reject {
                 // The 500-tile separation from the accepted patches
-                // (`:12636-12645`) — `Vector2D.Distance < 500`, the squared
+                // (`:12690-12696`) — `Vector2D.Distance < 500`, the squared
                 // compare is the same predicate.
                 if positions
                     .iter()
@@ -1097,11 +1096,11 @@ pub(crate) fn pass_mushroom(
                     reject = true;
                 }
             }
-            // `num2++` then the `num2 > maxTilesX / 2` break (`:12656-12660`).
+            // `num2++` then the `num2 > maxTilesX / 2` break (`:12711-12715`).
             attempts += 1;
             if !reject {
                 // The accept gate `!flag && numMushroomBiomes <
-                // maxMushroomBiomes` (`:12646`): a valid site at the cap
+                // maxMushroomBiomes` (`:12698`): a valid site at the cap
                 // places NOTHING and exits the while (flag stays false) —
                 // it does not retry (W4-g42 G1).
                 if positions.len() < max_biomes {
@@ -1116,8 +1115,8 @@ pub(crate) fn pass_mushroom(
                             rng,
                         );
                     }
-                    // The position records AFTER the six patches (`:12653-
-                    // 12655`).
+                    // The position records AFTER the six patches (`:12707-
+                    // 12709`).
                     positions.push((x, y));
                 }
                 break;
@@ -1151,7 +1150,7 @@ pub(crate) fn pass_mushroom(
             }
         }
     }
-    // The tidy sweep (`:12694-12754`): the rail-shaped grass clumps are re-formed
+    // The tidy sweep (`:12748-12808`): the rail-shaped grass clumps are re-formed
     // (killed or re-mudded) and every fourth grass tile seeds a fresh grass
     // cell in its +/-20x+/-20 neighbourhood.
     for i in 0..w {
@@ -1167,11 +1166,11 @@ pub(crate) fn pass_mushroom(
     }
 }
 
-/// The 100-tile rejection scan (`:12611-12635`): a live patch of ice, the
+/// The 100-tile rejection scan (`:12661-12686`): a live patch of ice, the
 /// desert sands, the jungle grass, the other caves' tiles, the underground
-/// desert rect (`GenVars.UndergroundDesertLocation.Contains`, `:12630-12634`
+/// desert rect (`GenVars.UndergroundDesertLocation.Contains`, `:12675-12679`
 /// — W4-g42 G2) or the out-of-world edge vetoes the site. The dualDungeons
-/// bounds veto (`:12618-12627`) is applied before this scan in
+/// bounds veto (`:12648-12660`) is applied before this scan in
 /// [`pass_mushroom`] (`intersects_any_potential_dungeon_bounds`, c31268/69).
 fn shroom_site_rejected(world: &World, x: i32, y: i32, desert: Option<super::desert::Rect>) -> bool {
     let (w, h) = (world.width, world.height);
@@ -1201,7 +1200,7 @@ fn shroom_site_rejected(world: &World, x: i32, y: i32, desert: Option<super::des
     false
 }
 
-/// `WorldGen.ShroomPatch` (`:79862-79982`): the elliptical walk placing mud
+/// `WorldGen.ShroomPatch` (`:81310-81456`): the elliptical walk placing mud
 /// (59) and hollowing the dome core, converting pre-existing walls to the
 /// unsafe mushroom wall, then two mud runners per step.
 #[allow(clippy::too_many_arguments)]

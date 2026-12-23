@@ -6,8 +6,8 @@
 //!
 //! The geometry constants follow the source: the 72 px cells
 //! (`UIBestiaryEntryButton.cs:27-28`), the 72 px grid division
-//! (`UIBestiaryEntryGrid.cs:95-100`), the inventory button's
-//! `(498, 278) 30x30` hover rect (`Main.cs:42442`).
+//! (`UIBestiaryEntryGrid.cs:79-86`), the inventory button's
+//! `(498, 278) 30x30` hover rect (`Main.cs:43565-43566`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -24,25 +24,26 @@ use crate::npc::NpcKind;
 pub const CELL: f32 = 72.0;
 
 /// The inventory's emote button — `DrawEmoteBubblesButton`'s rect
-/// (`Main.cs:42369-42408`: num=534, num2=244+30+4=278, the 30x30 box).
+/// (`Main.cs:43502-43554`, `:43510-43511`: num=534, num2=244+30+4=278, the
+/// 30x30 box).
 pub const EMOTE_BUTTON_RECT: [f32; 4] = [534.0, 278.0, 30.0, 30.0];
 
-/// `DrawEmoteBubblesButton`'s live rect (`Main.cs:42370-42389`): the base
+/// `DrawEmoteBubblesButton`'s live rect (`Main.cs:43512-43522`): the base
 /// `(534, 278)` box, then `if (Main.ChestOrShopUIVisible) { num2 += 168;
 /// num += 5; }` and `if (Main.editChest) { num2 += 24; }`. K1-1.
 pub fn emote_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
     let (mut x, mut y) = (EMOTE_BUTTON_RECT[0], EMOTE_BUTTON_RECT[1]);
     if chest_or_shop {
-        x += 5.0; // `num += 5` (`:42383`)
-        y += 168.0; // `num2 += 168` (`:42381`)
+        x += 5.0; // `num += 5` (`:43516`)
+        y += 168.0; // `num2 += 168` (`:43514`)
     }
     if edit_chest {
-        y += 24.0; // `num2 += 24` (`:42388`)
+        y += 24.0; // `num2 += 24` (`:43521`)
     }
     [x, y, EMOTE_BUTTON_RECT[2], EMOTE_BUTTON_RECT[3]]
 }
 
-/// `true` while the cursor is over the emote button (`:42393`'s
+/// `true` while the cursor is over the emote button (`:43526`'s
 /// `rectangle.Contains` — half-open: left/top inclusive, right/bottom
 /// excluded), in the live chest/shop/edit-shifted rect.
 pub fn emote_button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
@@ -52,20 +53,20 @@ pub fn emote_button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> b
 
 /// The inventory button's base hover rect — `DrawBestiaryIcon`'s
 /// `rectangle = new Rectangle(num, num2, 30, 30)` with the sheet-position
-/// constants resolved (`Main.cs:42438-42442`: num=498, num2=244+30+4=278).
+/// constants resolved (`Main.cs:43565-43566`: num=498, num2=244+30+4=278).
 pub const BUTTON_RECT: [f32; 4] = [498.0, 278.0, 30.0, 30.0];
 
-/// `DrawBestiaryIcon`'s live rect (`Main.cs:42434-42444`): the base
+/// `DrawBestiaryIcon`'s live rect (`Main.cs:43567-43576`): the base
 /// `(498, 278)` box with the same chest/shop + edit shift as the emote button
 /// (`num += 5`, `num2 += 168`, `num2 += 24`). K1-1.
 pub fn bestiary_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
     let (mut x, mut y) = (BUTTON_RECT[0], BUTTON_RECT[1]);
     if chest_or_shop {
-        x += 5.0; // `num += 5` (`:42438`)
-        y += 168.0; // `num2 += 168` (`:42436`)
+        x += 5.0; // `num += 5` (`:43571`)
+        y += 168.0; // `num2 += 168` (`:43569`)
     }
     if edit_chest {
-        y += 24.0; // `num2 += 24` (`:42443`)
+        y += 24.0; // `num2 += 24` (`:43576`)
     }
     [x, y, BUTTON_RECT[2], BUTTON_RECT[3]]
 }
@@ -182,7 +183,8 @@ pub fn bestiary_space(panel: &[f32; 4]) -> [f32; 4] {
 /// `UIBestiaryEntryInfoPage.cs:30-31`): `Width 230`, `Height (12, 1)`,
 /// `HAlign 1` inside the middle container (`:145`). The page is ALWAYS
 /// present beside the grid; an empty selection leaves its list empty
-/// (`FillInfoForEntry(null)`, `:492-495`).
+/// (`FillInfoForEntry(null)`, `UIBestiaryTest.cs:498`; the method is
+/// `UIBestiaryEntryInfoPage.cs:111-119`).
 pub fn info_page_rect(panel: &[f32; 4]) -> [f32; 4] {
     let mid = middle_rect(panel);
     // `Height = (12, 1)` = parentH + 12, but `UIElement.MaxHeight` defaults
@@ -191,7 +193,7 @@ pub fn info_page_rect(panel: &[f32; 4]) -> [f32; 4] {
     [mid[0] + mid[2] - 230.0, mid[1], 230.0, mid[3]]
 }
 
-/// `GetEntriesToShow` (`UIBestiaryEntryGrid.cs:79-85`): the space divided
+/// `GetEntriesToShow` (`UIBestiaryEntryGrid.cs:79-86`): the space divided
 /// by 72 — no row growth, no minimum; the roster pages instead
 /// (`OffsetLibraryByPages`). Zero-sized axes stay zero (the C# has no
 /// `.max(1)` — an empty space shows no entries).
@@ -333,8 +335,8 @@ pub fn first_display_index(info_display_indices: &[Option<i32>]) -> Option<i32> 
 
 // --- the biome portrait backdrops (W4-e23 remainder) ----------------------------
 
-/// The world-evil preference rows (`BestiaryDatabaseNPCsPopulator.cs:634`/
-/// `:636`): the Desert Djinn 533 and the Tomb Crawler 529 wrap a
+/// The world-evil preference rows (`BestiaryDatabaseNPCsPopulator.cs:546`/
+/// `:548`): the Desert Djinn 533 and the Tomb Crawler 529 wrap a
 /// `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`
 /// (CorruptUndergroundDesert, CrimsonUndergroundDesert) instead of the plain
 /// preference wrap. `Matches` picks the corrupt provider when
@@ -356,7 +358,7 @@ const WORLD_EVIL_PREFERENCE: &[(i32, u32, u32)] = &[
 
 /// The Moon Lord's own background provider
 /// (`MoonLordPortraitBackgroundProviderBestiaryInfoElement.cs:10-18`, added
-/// at `BestiaryDatabaseNPCsPopulator.cs:639`): `MapBG1` at `Color.Black`.
+/// at `BestiaryDatabaseNPCsPopulator.cs:551`): `MapBG1` at `Color.Black`.
 /// It is a plain (non-preferred) provider appended last, so it supplies the
 /// portrait COLOR even when a preferred tag won the image
 /// (`NPCPortraitInfoElement.cs:71-75`).
@@ -528,18 +530,18 @@ pub fn info_page_scroll(view_position: f32, wheel: f32) -> f32 {
     view_position - wheel
 }
 
-/// `UIList.RecalculateChildren`' row stack (`UIList.cs:116-128`): each row
+/// `UIList.RecalculateChildren`' row stack (`UIList.cs:118-130`): each row
 /// sits at the running height, `ListPadding` between rows (a single row
-/// takes no padding, `:122`). Returns `(row_tops, total_height)` — the
-/// total is `UIList.GetTotalHeight` (`:63-66`), the scrollbar's
-/// `maxViewSize` (`UIList.UpdateScrollbar:130-137`).
+/// takes no padding, `:124`). Returns `(row_tops, total_height)` — the
+/// total is `UIList.GetTotalHeight` (`:65-68`), the scrollbar's
+/// `maxViewSize` (`UIList.UpdateScrollbar:132-139`).
 pub fn info_page_row_layout(heights: &[f32], list_padding: f32) -> (Vec<f32>, f32) {
     let mut tops = Vec::with_capacity(heights.len());
     let mut y = 0.0;
     for (i, &h) in heights.iter().enumerate() {
         tops.push(y);
-        let pad = if heights.len() == 1 { 0.0 } else { list_padding }; // `:122`
-        y += h + pad; // `:125`
+        let pad = if heights.len() == 1 { 0.0 } else { list_padding }; // `:124`
+        y += h + pad; // `:127`
     }
     (tops, y)
 }
@@ -547,7 +549,7 @@ pub fn info_page_row_layout(heights: &[f32], list_padding: f32) -> (Vec<f32>, f3
 /// The info page's list view height — the page's inner height after the
 /// `(2, 4, 2, 4)` list padding (`UIBestiaryEntryInfoPage.cs:40-42`): the
 /// scrollbar's `viewSize` (`UIList.UpdateScrollbar` reads
-/// `GetInnerDimensions().Height`, `UIList.cs:134`).
+/// `GetInnerDimensions().Height`, `UIList.cs:136`).
 pub fn info_page_view_height(page: [f32; 4]) -> f32 {
     page[3] - INFO_PAGE_LIST_PADDING[1] - INFO_PAGE_LIST_PADDING[3]
 }
@@ -562,7 +564,7 @@ pub fn info_page_set_view(view: f32, max_view: f32, position: f32) -> (f32, f32)
 }
 
 /// The info-page scrollbar's press (`UIScrollbar.LeftMouseDown`,
-/// `UIScrollbar.cs:126-143`) — the shared [`super::panel`] helpers over
+/// `UIScrollbar.cs:127-145`) — the shared [`super::panel`] helpers over
 /// the page's bar rect. Returns `(new position, drag latch)`; `None` when
 /// the press is off the bar. The bar is always attached (`CheckScrollBar`
 /// forces `canScroll`, `:95`), so there is no detach gate here.
@@ -793,20 +795,20 @@ pub fn info_item_rate_pos(line: [f32; 4], text_w: f32, text_scale: f32) -> [f32;
 }
 
 /// The border colour pair (`UIBestiaryInfoItemLine.cs:34`, `MouseOver`/
-/// `MouseOut` `:158-167`): idle `(89, 116, 213)`, hovered
+/// `MouseOut` `:161-170`): idle `(89, 116, 213)`, hovered
 /// `Colors.FancyUIFatButtonMouseOver`. The C# `MouseOver` handler also fires
-/// sound 12 (`:160`); `BestiaryHoverSounds::info_row` + `tick_info_row`
+/// sound 12 (`:163`); `BestiaryHoverSounds::info_row` + `tick_info_row`
 /// (`ui/bestiary_hover.rs:72-80`) implement that edge and the frame tick feeds
 /// the hovered row through `info_page_hovered_row` (`app/frame/world.rs:72-99`).
 pub fn info_item_line_border(hovered: bool) -> [u8; 4] {
     if hovered {
-        uistate::FANCY_UI_FAT_BUTTON_MOUSE_OVER // `:161`
+        uistate::FANCY_UI_FAT_BUTTON_MOUSE_OVER // `:164`
     } else {
-        [89, 116, 213, 255] // `:34`/`:166`
+        [89, 116, 213, 255] // `:34`/`:169`
     }
 }
 
-/// `SetBestiaryNotesOnItemCache` (`UIBestiaryInfoItemLine.cs:137-156`): the
+/// `SetBestiaryNotesOnItemCache` (`UIBestiaryInfoItemLine.cs:140-158`): the
 /// non-null, non-whitespace condition descriptions joined with `"\n"`; a
 /// null condition list leaves the notes untouched (the port returns the
 /// empty string — the C# `string.Join` over an empty list is `""` too).
@@ -817,7 +819,7 @@ pub fn bestiary_notes(conditions: &[Option<&str>]) -> String {
     for c in conditions {
         if let Some(desc) = c {
             if !desc.trim().is_empty() {
-                list.push(*desc); // `:148-152`
+                list.push(*desc); // `:149-155`
             }
         }
     }
@@ -998,7 +1000,7 @@ pub fn progress_bar_rect(panel: &[f32; 4]) -> [f32; 4] {
     [inner[0], inner[1] + inner[3] - 15.0, inner[2], 15.0]
 }
 
-/// `GetCompletionPercentText` (`UIBestiaryTest.cs:190-196`):
+/// `GetCompletionPercentText` (`UIBestiaryTest.cs:192-199`):
 /// `Language.GetTextValueWith("BestiaryInfo.PercentCollected", { Percent =
 /// Utils.PrettifyPercentDisplay(report.CompletionPercent, "P2") })` — the
 /// "{Percent} Collected" row with the trimmed two-decimal share.
@@ -1016,11 +1018,11 @@ pub fn completion_percent_text(fraction: f32) -> String {
 }
 
 /// `NPCKillCounterInfoElement.ProvideUIElement`'s hover line
-/// (`NPCKillCounterInfoElement.cs:90-96`): the kill count's tooltip is
+/// (`NPCKillCounterInfoElement.cs:92-98`): the kill count's tooltip is
 /// `BestiaryInfo.Slain` ("Slain"), the count itself is the raw integer
-/// (`:46`, `:68` — scale 0.85) beside the grave icon (item 321, `:75-77`).
-/// `GetKillCount` (`:98-101`) returns null/0 before the first kill and the
-/// element is skipped (`:26-30`).
+/// (`:46`, `:69` — scale 0.85) beside the grave icon (item 321, `:78-80`).
+/// `GetKillCount` (`:100-103`) returns null/0 before the first kill and the
+/// element is skipped (`:27-31`).
 pub fn kill_counter_text(kills: i32) -> Option<String> {
     if kills < 1 {
         return None;
@@ -1029,9 +1031,9 @@ pub fn kill_counter_text(kills: i32) -> Option<String> {
 }
 
 /// `NPCStatsReportInfoElement`'s knockback label
-/// (`NPCStatsReportInfoElement.cs:123`): `> 0.8` High, `> 0.4` Med,
+/// (`NPCStatsReportInfoElement.cs:124-136`): `> 0.8` High, `> 0.4` Med,
 /// `<= 0` None, else Low (`BestiaryInfo.Knockback{High,Medium,None,Low}`).
-/// Below tier 2 the whole stats block prints "???" (`:124-128`).
+/// Below tier 2 the whole stats block prints "???" (`:137-141`).
 pub fn knockback_label(resist: f32, stats_known: bool) -> String {
     if !stats_known {
         return "???".to_string();
@@ -1059,22 +1061,22 @@ pub const STAT_ICON_SIZE: [f32; 2] = [96.0, 31.0];
 /// 47x31).
 pub const COIN_ICON_SIZE: [f32; 2] = [47.0, 31.0];
 
-/// `ProvideUIElement`'s 2x2 icon lattice (`NPCStatsReportInfoElement.cs:69-96`):
+/// `ProvideUIElement`'s 2x2 icon lattice (`NPCStatsReportInfoElement.cs:69-97`):
 /// `num = 99` column pitch, `num2 = 35` row pitch, `num3 = 3` left inset,
 /// `num4 = 0` top. Append order: HP (3, 0), Attack (3, 35),
 /// Defense (102, 35), Knockback (102, 0). `origin` is the block's top-left.
 pub fn stats_grid_rects(origin: [f32; 2]) -> [[f32; 4]; 4] {
-    let (num, num2, num3, num4) = (99.0, 35.0, 3.0, 0.0); // `:69-72`
+    let (num, num2, num3, num4) = (99.0, 35.0, 3.0, 0.0); // `:70-73`
     [
-        [origin[0] + num3, origin[1] + num4, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // HP `:73-77`
-        [origin[0] + num3, origin[1] + num4 + num2, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Attack `:78-82`
-        [origin[0] + num3 + num, origin[1] + num4 + num2, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Defense `:83-87`
-        [origin[0] + num3 + num, origin[1] + num4, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Knockback `:88-92`
+        [origin[0] + num3, origin[1] + num4, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // HP `:74-78`
+        [origin[0] + num3, origin[1] + num4 + num2, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Attack `:79-83`
+        [origin[0] + num3 + num, origin[1] + num4 + num2, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Defense `:84-88`
+        [origin[0] + num3 + num, origin[1] + num4, STAT_ICON_SIZE[0], STAT_ICON_SIZE[1]], // Knockback `:89-93`
     ]
 }
 
 /// The value `UIText`'s draw position inside a stat/coin icon
-/// (`:129-160`, `:217-244`): `HAlign 1`, `VAlign 0.5`, `Left = left`
+/// (`:142-177`, `:229-258`): `HAlign 1`, `VAlign 0.5`, `Left = left`
 /// (-10 for the grid, -7 for the coins), scale `text_scale`. The element
 /// is `text_w x 16*scale` (`UIText.InternalSetText:186` pins the
 /// non-wrapped height at 16), centred vertically, then `DrawSelf` rides
@@ -1087,12 +1089,12 @@ pub fn stat_value_pos(icon: [f32; 4], text_w: f32, text_scale: f32, left: f32) -
 }
 
 /// The coin row's four denomination strings
-/// (`NPCStatsReportInfoElement.cs:99-119`): `(int)MonetaryValue` split
+/// (`NPCStatsReportInfoElement.cs:100-120`): `(int)MonetaryValue` split
 /// into platinum/gold/silver/copper, each clamped (999/99/99/99), a
 /// denomination whose division is `< 1` prints `"-"`. Below tier 2 (or
-/// `HideStats`) all four become `"?"` (`:124-128`).
+/// `HideStats`) all four become `"?"` (`:137-141`).
 pub fn coin_strings(value: f32, stats_known: bool) -> [String; 4] {
-    let num7 = value as i32; // `:99`
+    let num7 = value as i32; // `:100`
     let mut out = [
         (num7 / 1000000).clamp(0, 999).to_string(),
         (num7 % 1000000 / 10000).clamp(0, 99).to_string(),
@@ -1100,29 +1102,29 @@ pub fn coin_strings(value: f32, stats_known: bool) -> [String; 4] {
         (num7 % 100).clamp(0, 99).to_string(),
     ];
     if num7 / 1000000 < 1 {
-        out[0] = "-".to_string(); // `:104-107`
+        out[0] = "-".to_string(); // `:105-108`
     }
     if num7 / 10000 < 1 {
-        out[1] = "-".to_string(); // `:108-111`
+        out[1] = "-".to_string(); // `:109-112`
     }
     if num7 / 100 < 1 {
-        out[2] = "-".to_string(); // `:112-115`
+        out[2] = "-".to_string(); // `:113-116`
     }
     if num7 < 1 {
-        out[3] = "-".to_string(); // `:116-119`
+        out[3] = "-".to_string(); // `:117-120`
     }
     if !stats_known {
-        out = ["?".to_string(), "?".to_string(), "?".to_string(), "?".to_string()]; // `:126`
+        out = ["?".to_string(), "?".to_string(), "?".to_string(), "?".to_string()]; // `:140`
     }
     out
 }
 
-/// The coin row's icon rects (`:176-198`): `num9 = num3 = 3` left,
+/// The coin row's icon rects (`:190-228`): `num9 = num3 = 3` left,
 /// `num10 = num8 + 8 = 78` top (the separator sits at 70, `num8` took
-/// `+4` at `:175`), `num11 = 49` pitch — platinum 3, gold 52, silver
+/// `+4` at `:189`), `num11 = 49` pitch — platinum 3, gold 52, silver
 /// 102 (`+1`), copper 151 (`+1`). Only denominations whose string is not
-/// `"-"` append their icon (`:199-214`); the caller gates the whole row
-/// on `value > 0` (`:166`).
+/// `"-"` append their icon (`:213-228`); the caller gates the whole row
+/// on `value > 0` (`:179`).
 pub fn coin_row_rects(origin: [f32; 2]) -> [[f32; 4]; 4] {
     let (num9, num10, num11) = (3.0, 78.0, 49.0);
     [
@@ -1133,26 +1135,26 @@ pub fn coin_row_rects(origin: [f32; 2]) -> [[f32; 4]; 4] {
     ]
 }
 
-/// The stats block's height (`:165`, `:249-251`): `num8 = 66`, `+4` for
+/// The stats block's height (`:178`, `:263-266`): `num8 = 66`, `+4` for
 /// the coin separator and `+34` for the coin row when `value > 0`, then
 /// `Height.Pixels = num8 + 4` — 70 without coins, 108 with.
 pub fn stats_block_height(has_coins: bool) -> f32 {
     let mut num8 = 66.0;
     if has_coins {
-        num8 += 4.0; // `:175`
-        num8 += 34.0; // `:249`
+        num8 += 4.0; // `:189`
+        num8 += 34.0; // `:263`
     }
-    num8 + 4.0 // `:251`
+    num8 + 4.0 // `:266`
 }
 
 /// `NPCKillCounterInfoElement.ProvideUIElement`'s panel
-/// (`NPCKillCounterInfoElement.cs:43-65`): the row is 30 tall (`num3`),
+/// (`NPCKillCounterInfoElement.cs:44-66`): the row is 30 tall (`num3`),
 /// the `Stat_Panel` panel `Width (-8 + num4, 1)` with `num4 = -3`
-/// (`:51`), `Height 30`, `Left -8`, `HAlign 1`, bg `(43, 56, 101)`,
-/// `PaddingRight 5` (`:65`). `content` is the list's content box,
+/// (`:52`), `Height 30`, `Left -8`, `HAlign 1`, bg `(43, 56, 101)`,
+/// `PaddingRight 5` (`:66`). `content` is the list's content box,
 /// `row_top` the row's y.
 pub fn kill_counter_panel_rect(content: [f32; 4], row_top: f32) -> [f32; 4] {
-    let w = content[2] - 8.0 + -3.0; // `:56`
+    let w = content[2] - 8.0 + -3.0; // `:57`
     [content[0] + content[2] - 8.0 - w, row_top, w, 30.0] // `:61-62`
 }
 
@@ -1190,7 +1192,7 @@ pub fn drop_rate_text(state: UnlockState, rate: f32, stack_min: i32, stack_max: 
 }
 
 /// `ModifyEntriesThatNeedIt_NameOverride` + the Moon Lord inline override
-/// (`BestiaryDatabaseNPCsPopulator.cs:638-648`, `:640-642`): the four entries
+/// (`BestiaryDatabaseNPCsPopulator.cs:505-510`, `:550-560`): the four entries
 /// whose NamePlate AND icon use a non-`NPCName.*` language key. The key is
 /// resolved with `Language.GetTextValue` (`UnlockableNPCEntryIcon.cs:209-220`,
 /// `NamePlateInfoElement.cs:19-31`), so the override is used for the card
@@ -1244,11 +1246,11 @@ fn flavor_text_key(entry: &crate::bestiary::BestiaryEntryDef) -> String {
 /// (`FlavorTextBestiaryInfoElement.cs:20-23`).
 ///
 /// The biome-flavor fallback (`TryGivingEntryFlavorTextIfItIsMissing`,
-/// `BestiaryDatabaseNPCsPopulator.cs:773-800`, run at `:637`): entries whose
+/// `BestiaryDatabaseNPCsPopulator.cs:685-714`, run at `:549`): entries whose
 /// factory found no per-NPC row carry a `Bestiary_BiomeText.biome_<Tail>`
 /// element instead — the generated `FLAVOR_FALLBACK` table replays the
 /// preference-first / highest-`DisplayTextPriority` pick. That element is
-/// added WITHOUT an Exists check (`:798`), so the fallback row shows from
+/// added WITHOUT an Exists check (`:712`), so the fallback row shows from
 /// tier 2 unconditionally (`Language.GetText` prints the key itself when
 /// the translation is missing — `lang::text`'s same contract).
 pub fn flavor_text(entry: &crate::bestiary::BestiaryEntryDef, state: UnlockState) -> Option<String> {
@@ -1275,14 +1277,14 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 }
 
 /// `true` while the cursor is over the inventory's bestiary button
-/// (`Main.cs:42448`'s `rectangle.Contains(mouse)` — half-open edges), in the
+/// (`Main.cs:43581`'s `rectangle.Contains(mouse)` — half-open edges), in the
 /// live chest/shop/edit-shifted rect (K1-1).
 pub fn button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
     let r = bestiary_button_rect(chest_or_shop, edit_chest);
     super::in_rect(mouse, r)
 }
 
-/// `DrawBestiaryIcon` (`Main.cs:42423-42485`): the 2-frame `Images/UI/Bestiary`
+/// `DrawBestiaryIcon` (`Main.cs:43556-43610`): the 2-frame `Images/UI/Bestiary`
 /// sheet drawn frame-hover, inset 2 px per side, centred in the 30x30 rect.
 pub fn draw_inventory_button(
     r: &mut SpriteRenderer,
@@ -1294,7 +1296,7 @@ pub fn draw_inventory_button(
     let Some(sheet) = lookups.ui_bestiary_button else {
         return;
     };
-    // `value.Frame(2, 1, flag ? 1 : 0)`, `rectangle2.Width -= 2` (`:42464-42467`).
+    // `value.Frame(2, 1, flag ? 1 : 0)`, `rectangle2.Width -= 2` (`:43599-43601`).
     draw_two_frame_button(
         r,
         lookups,
@@ -1304,11 +1306,11 @@ pub fn draw_inventory_button(
     );
 }
 
-/// `DrawEmoteBubblesButton` (`Main.cs:42369-42408`): the same two-frame
+/// `DrawEmoteBubblesButton` (`Main.cs:43502-43554`): the same two-frame
 /// button treatment at `EMOTE_BUTTON_RECT` — `TextureAssets.EmoteMenuButton`
 /// (`AssetInitializer.cs:313`: `Images\UI\Emotes`), frame 1 while the
-/// pointer is inside `rectangle` (`:42393`), inset 2 px per side
-/// (`:42402-42406`). The draw call was missing entirely before §14: the
+/// pointer is inside `rectangle` (`:43526`), inset 2 px per side
+/// (`:43543-43545`). The draw call was missing entirely before §14: the
 /// button had a hitbox and a click handler but no sprite.
 pub fn draw_emote_button(
     r: &mut SpriteRenderer,
@@ -1330,8 +1332,8 @@ pub fn draw_emote_button(
 }
 
 /// The shared `value.Frame(2, 1, flag ? 1 : 0)` + the 2 px inset body of
-/// `DrawBestiaryIcon` (`:42464-42467`) and `DrawEmoteBubblesButton`
-/// (`:42397-42406`) — both sheets are horizontal 2-frame strips, so the
+/// `DrawBestiaryIcon` (`:43599-43601`) and `DrawEmoteBubblesButton`
+/// (`:43543-43545`) — both sheets are horizontal 2-frame strips, so the
 /// frame is a column slice, never a row one.
 fn draw_two_frame_button(
     r: &mut SpriteRenderer,
@@ -1344,17 +1346,30 @@ fn draw_two_frame_button(
     // `DrawBestiaryIcon` (`Main.cs:43599-43604`) crops the SOURCE rect by
     // 2 px (`rectangle2.Width -= 2; .Height -= 2`) and draws it at scale 1
     // into the matching destination — the frame is not scaled down.
-    let mut uv = sheet_frame_uv(sheet, lookups.atlas_size, 2, 1, hover as usize);
-    uv[2] -= 2.0 / lookups.atlas_size.0 as f32;
-    uv[3] -= 2.0 / lookups.atlas_size.1 as f32;
+    let uv = two_frame_button_uv(sheet, lookups.atlas_size, hover);
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, [1.0; 4]);
+}
+
+/// The source uv of a `Frame(2, 1, flag ? 1 : 0)` button sheet after the C#
+/// `rectangle2.Width -= 2; .Height -= 2` crop (`Main.cs:43543-43548`,
+/// `:43599-43604`): column `hover as usize` of the integer `width / 2` strip,
+/// its right/bottom edges pulled in by 2 px.
+pub(crate) fn two_frame_button_uv(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    hover: bool,
+) -> [f32; 4] {
+    let mut uv = sheet_frame_uv(sheet, atlas, 2, 1, hover as usize);
+    uv[2] -= 2.0 / atlas.0 as f32;
+    uv[3] -= 2.0 / atlas.1 as f32;
+    uv
 }
 
 /// Where a 2-frame button sheet lands inside its rect: the source frame
 /// (`width / 2`, the full height) cropped by 2 px on the right/bottom and
 /// drawn 1:1, centred (`DrawBestiaryIcon`'s `rectangle2.Width -= 2;
 /// .Height -= 2`).
-fn two_frame_dst(sheet: &tr_render::SheetRect, rect: [f32; 4]) -> [f32; 4] {
+pub(crate) fn two_frame_dst(sheet: &tr_render::SheetRect, rect: [f32; 4]) -> [f32; 4] {
     let frame_w = (sheet.width / 2) as f32;
     let frame_h = sheet.height as f32;
     let cx = rect[0] + rect[2] * 0.5;
@@ -1443,7 +1458,7 @@ pub fn draw_screen_pulsed(
     pulse: super::UiPulse,
     opaque_tooltip_box: bool,
 ) {
-    // `UIBestiaryTest.Draw` (`:515-519`) only draws the state; `IngameFancyUI.
+    // `UIBestiaryTest.Draw` (`:519+`) only draws the state; `IngameFancyUI.
     // Draw` hides the HUD and leaves the world at full brightness — there is
     // NO backdrop (K6-17).
     draw_panel_chrome(r, lookups, screen);
@@ -1451,10 +1466,15 @@ pub fn draw_screen_pulsed(
     // The grid and the info page draw SIDE BY SIDE (`BuildPage:132-146`):
     // the space holds the grid, the 230 px page rides `HAlign 1` beside it
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
-    // the list, `:492-495`).
-    draw_grid(r, lookups, screen, tracker, ui, mouse, pulse);
+    // the list, `UIBestiaryTest.cs:498`).
+    // `UIBestiaryEntryButton.DrawSelf` (`UIBestiaryEntryButton.cs:143-149`)
+    // only queues the hovered card's icon text via `Main.MouseText`, so the
+    // card hover is returned and replayed in the deferred
+    // `DrawPendingMouseText` pass (`Main.cs:46185-46198`) with the other
+    // hovers — never painted inline inside the grid loop.
+    let grid_hover = draw_grid(r, lookups, screen, tracker, ui, mouse);
     // c2409 — the info-page hover tooltips do not paint inside the list's
-    // `OverflowHidden` scissor (`UIList.cs:59`): the C# rows only fill
+    // `OverflowHidden` scissor (`UIList.cs:61`): the C# rows only fill
     // `Main._mouseTextCache` via `MouseText` (`UIBestiaryInfoItemLine.cs:124-129`,
     // `NPCStatsReportInfoElement.cs:274-304`, `NPCKillCounterInfoElement.cs:92-98`,
     // `FilterProviderInfoElement.cs:105-112`, `Main.cs:20447-20466`), and
@@ -1487,17 +1507,17 @@ pub fn draw_screen_pulsed(
         pulse,
     );
 
-    // The completion bar — `FillProgressBottomBar` (`UIBestiaryTest.cs:158-179`)
-    // + `ShowStats_Completion`/`GetCompletionPercentText` (`:181-196`):
-    // `GetUnlockProgress` (`:497-513`) counts every entry past
+    // The completion bar — `FillProgressBottomBar` (`UIBestiaryTest.cs:159-181`)
+    // + `ShowStats_Completion`/`GetCompletionPercentText` (`:183-199`):
+    // `GetUnlockProgress` (`:501-517`) counts every entry past
     // `NotKnownAtAll_0` over the ORIGINAL roster — NOT the working set and
     // NOT only the fully-unlocked ones; `CompletionPercent`
     // (`BestiaryUnlockProgressReport.cs:9-19`) is that share, 1 for an empty
     // roster. The bar: `UIColoredSliderSimple` 15 px tall, full width, bottom
-    // of the 20 px bottom strip (`:167-175`), FilledColor (51, 137, 255),
+    // of the 20 px bottom strip (`:169-177`), FilledColor (51, 137, 255),
     // EmptyColor (35, 43, 81); the percent label rides the hover
-    // (`ShowStats_Completion` -> `MouseText`, `:181-188`).
-    // `DrawValueBarDynamicWidth` (`:20-37`): the `Images/UI/ColorBar` spliced
+    // (`ShowStats_Completion` -> `MouseText`, `:183-190`).
+    // `DrawValueBarDynamicWidth` (`UIColoredSliderSimple.cs:20-37`): the `Images/UI/ColorBar` spliced
     // panel (frame 5/4/4/4) over the whole 15 px rect, then the inset rect
     // (x+5, w-4, y+4, h-4) filled Empty/Filled.
     let panel = panel_rect(screen);
@@ -1524,18 +1544,25 @@ pub fn draw_screen_pulsed(
         r.white_uv(),
         super::color::tint([35, 43, 81, 255]),
     );
+    // `destinationRectangle.Width = (int)((float)destinationRectangle.Width *
+    // FillPercent)` (`UIColoredSliderSimple.cs:34-36`): the filled width is
+    // cut to whole pixels, not a fractional quad.
+    let fill_w = (inset[2] * pct.clamp(0.0, 1.0)).trunc();
     r.push_ui_sprite(
         [inset[0], inset[1]],
-        [inset[2] * pct.clamp(0.0, 1.0), inset[3]],
+        [fill_w, inset[3]],
         r.white_uv(),
         super::color::tint([51, 137, 255, 255]),
     );
-    if super::in_rect(mouse, bar) {
+    // `ShowStats_Completion` (`UIBestiaryTest.cs:183-190`) only queues the
+    // label via `Main.MouseText`; it is replayed by the deferred pass below.
+    let bar_hover = if super::in_rect(mouse, bar) {
         // `Language.GetTextValueWith("BestiaryInfo.PercentCollected", {Percent})`
-        // (`:192-195`) — "{Percent} Collected", the P2-prettified share.
-        let label = completion_percent_text(pct);
-        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, pulse);
-    }
+        // (`:194-198`) — "{Percent} Collected", the P2-prettified share.
+        Some(completion_percent_text(pct))
+    } else {
+        None
+    };
 
     // `MakeExitButton` (`:368-383`): the 0.7-large Back panel; `FadedMouseOut`
     // (`:471-475`, c2389) latches the `*0.8` restore after the first hover.
@@ -1559,8 +1586,17 @@ pub fn draw_screen_pulsed(
         back_hovered,
     );
     // The deferred `DrawPendingMouseText` pass (`Main.cs:46185-46198`): the
-    // queued info-page hovers replay unclipped, over the page border and the
-    // rest of the state.
+    // hovered card (`UIBestiaryEntryButton.DrawSelf`, `UIBestiaryEntryButton.cs:143-149`),
+    // the completion bar (`ShowStats_Completion`, `UIBestiaryTest.cs:183-190`)
+    // and the queued info-page hovers all only fill `Main._mouseTextCache`
+    // (`Main.cs:20447-20466`, last `MouseText` wins) and replay unclipped
+    // after the state, over the page border and the rest of the UI.
+    if let Some(label) = bar_hover {
+        draw_info_hover(r, lookups, mouse, screen, InfoHover::Text(label), pulse, opaque_tooltip_box);
+    }
+    if let Some(label) = grid_hover {
+        draw_info_hover(r, lookups, mouse, screen, InfoHover::Text(label), pulse, opaque_tooltip_box);
+    }
     for hover in info_hovers {
         draw_info_hover(r, lookups, mouse, screen, hover, pulse, opaque_tooltip_box);
     }
@@ -1596,13 +1632,12 @@ fn draw_grid(
     tracker: &WorldBestiary,
     ui: &super::bestiary_screen::BestiaryUi,
     mouse: Vec2,
-    pulse: super::UiPulse,
-) {
+) -> Option<String> {
     let panel = panel_rect(screen);
     let rect = bestiary_space(&panel);
     let (cols, rows) = grid_metrics(&rect);
     if cols == 0 || rows == 0 {
-        return;
+        return None;
     }
     let capacity = cols * rows;
     // `FillBestiarySpaceWithEntries` (`UIBestiaryEntryGrid.cs:37-71`): the
@@ -1631,22 +1666,18 @@ fn draw_grid(
         let cell = grid_cell_rect(&rect, cols, rows, col, row);
         draw_card(r, lookups, cell, entry, tracker, idx, hovered == Some(slot));
     }
-    // `UIBestiaryEntryButton.DrawSelf` (`UIBestiaryEntryButton.cs:142-148`):
-    // the hovered card prints the icon's hover text — the NPC name once
+    // `UIBestiaryEntryButton.DrawSelf` (`UIBestiaryEntryButton.cs:143-149`):
+    // the hovered card queues the icon's hover text — the NPC name once
     // known, "???" while locked (`UnlockableNPCEntryIcon.GetHoverText`,
-    // `:209-221`).
+    // `:209-221`). `Main.MouseText` only fills `_mouseTextCache`
+    // (`Main.cs:20447-20466`), so it is returned to the deferred
+    // `DrawPendingMouseText` replay instead of drawn here.
     if let Some(idx) = hovered.and_then(|s| ui.entry_at_slot(s)) {
         let entry = &crate::bestiary::ENTRIES[idx];
         let state = crate::bestiary::unlock_state_gate(entry, tracker);
-        super::tooltip::draw_mouse_text(
-            r,
-            lookups,
-            mouse,
-            &entry_hover_text(entry, state),
-            screen,
-            pulse,
-        );
+        return Some(entry_hover_text(entry, state));
     }
+    None
 }
 
 /// One `UIBestiaryEntryButton` (`:20-102`): the inner 68 px box holds

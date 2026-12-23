@@ -675,6 +675,11 @@ impl App {
                                 self.creative_powers
                                     .set(PowerId::RainStrength, PowerState::Slider(v));
                                 let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                                // `Main.cs:66491`: the `StartRain` coin-rain broadcast
+                                // (`Lang.gen[93]`) sits inside StartRain, so the slider
+                                // path fires it too (same `0 -> >0` edge detector as
+                                // `weather.rs:694`).
+                                let coin_before = self.world.coin_rain;
                                 let rng = self.rngs.global();
                                 self.rain.set_rain_power(
                                     &mut Some(rng),
@@ -683,6 +688,10 @@ impl App {
                                     self.wind.remix_world,
                                     luck,
                                 );
+                                if coin_before == 0 && self.world.coin_rain > 0 {
+                                    self.chat
+                                        .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                                }
                             }
                         }
                         j::CATEGORY_PERSONAL => {
@@ -1387,9 +1396,16 @@ impl App {
             let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
             // `Main.StartRain` draws from the shared `Main.rand` stream
             // (`self.rngs.global()`), not Rain's private splitmix.
+            // `Main.cs:66491`: its coin-rain broadcast (`Lang.gen[93]`) fires
+            // on the `0 -> >0` transition of `world.coin_rain`.
+            let coin_before = self.world.coin_rain;
             let rng = self.rngs.global();
             self.rain
                 .set_rain_power(&mut Some(rng), v, &mut self.world, self.wind.remix_world, luck);
+            if coin_before == 0 && self.world.coin_rain > 0 {
+                self.chat
+                    .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+            }
         }
     }
 

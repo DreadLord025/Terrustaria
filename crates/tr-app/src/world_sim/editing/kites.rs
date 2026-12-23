@@ -1,11 +1,11 @@
 //! W4-d16 — the kite items' use-path (`ItemID.Sets.IsAKite`,
-//! `ID/ItemID.cs:411` — the SAME 24 ids as `PlaceTileOnAltUse` `:412` and
-//! `HasAProjectileThatHasAUsabilityCheck`): the LMB launch
+//! `ID/ItemID.cs:155` — the SAME 24 ids as `PlaceTileOnAltUse` `:157` and
+//! `HasAProjectileThatHasAUsabilityCheck` `:175`): the LMB launch
 //! (`ItemCheck_Shoot`'s generic tail `Player.cs:50047` — the kite kinds
 //! carry no per-item arm), the RMB channel arm (`ItemCheck_OwnerOnlyCode`
 //! `:43949-43953` — `altFunctionUse == 2 && holdStyle != 0` →
 //! `StartChanneling()`, the PARAMETERLESS overload `:53616-53620` — no
-//! cancel key), the channel release (`ItemCheck`'s flag5 `:43202-43204`
+//! cancel key), the channel release (`ItemCheck`'s flag5 `:43202-43205`
 //! reads `controlUseTile` for kites, NOT `controlUseItem`), the holdStyle
 //! hack (`ItemCheck_HackHoldStyles` `:53521-53538`) and the use refusals
 //! (`ItemCheck_CheckCanUse_Inner`'s pulley gate `:52719-52722` +
@@ -13,18 +13,18 @@
 //! `ItemCheck_CheckUsabilityOfProjectiles` `:52954-52957` — a live kite
 //! refuses EVERY new use, LMB and RMB alike). The RMB anchor placement
 //! rides the generic tile route (`PlaceThing_Tiles` `:40107` — the kite
-//! rows are `createTile = 723`, `Item.DefaultToKite` `Item.cs:40051`).
+//! rows are `createTile = 723`, `Item.DefaultToKite` `Item.cs:40051-40059`).
 //!
 //! Skips (ANALYSIS "W4-d16 kite residuals"): the per-slot `holdStyle`
 //! mutation has no port item-instance field — the scan derives the flag
-//! per tick from the pool (the fishing-bobber hack's shape, `:53507-53519`);
-//! the hack's `ChangeDir` is render-side (the `kite_step` facing write
-//! precedent); `TryInterruptingItemUsage` (`Player.cs:24338-24420`) +
+//! per tick from the pool (the fishing-bobber hack's shape, `:53507-53519`)
+//! and applies the hack's `ChangeDir` flip toward the last live same-shoot
+//! kite (`:53535`); `TryInterruptingItemUsage` (`Player.cs:24338-24422`) +
 //! `Projectile.Interrupt` (`:22304-22314`) have NO caller in the
 //! decompiled tree (census — the hotbar-switch kill rides the AI's
 //! held-shoot mismatch gate instead). W4-d16 residual 8 LANDED the afk
 //! auto-kite: the `afkCounter`/`afkCounterForKiting` fields
-//! (`Player.cs:977-978`, `AFKTimeNeededForAutoKiting` `:980`), the
+//! (`Player.cs:972/978`, `AFKTimeNeededForAutoKiting` `:980`), the
 //! standing-still counter (`:25678-25695`),
 //! the `selectedKite` scan (`RefreshAutoKitingFromItemTypeAndSlot`
 //! `:12926-12932`) and the `PickItemSelectionOverride` afk arm
@@ -38,11 +38,9 @@ use crate::item::ItemSlot;
 use crate::projectile_ai_kites::KITE_KINDS;
 use crate::registry;
 
-/// `ItemID.Sets.IsAKite` (`ID/ItemID.cs:411`): the 24 kite item ids —
+/// `ItemID.Sets.IsAKite` (`ID/ItemID.cs:155`): the 24 kite item ids —
 /// 4367-4371, 4379, 4610-4613, 4648-4651, 4669-4671, 4674-4677, 4681,
-/// 4683-4684 (`Item.cs:37239-37244`/`:37281-37282`/`:38246-38253`/
-/// `:38275-38276`/`:38359-38363`/`:38501-38508`/`:38525-38536`/
-/// `:38551-38553`/`:38563-38567`).
+/// 4683-4684 (the `DefaultToKite` case ladder `Item.cs:31488-32627`).
 pub(super) const KITE_ITEMS: [u16; 24] = [
     4367, 4368, 4369, 4370, 4371, 4379, 4610, 4611, 4612, 4613, 4648, 4649,
     4650, 4651, 4669, 4670, 4671, 4674, 4675, 4676, 4677, 4681, 4683, 4684,
@@ -55,10 +53,13 @@ pub(super) fn is_kite(kind: u16) -> bool {
 /// `ItemCheck_HackHoldStyles`' kite half (`Player.cs:53521-53538`):
 /// holdStyle 1 while a same-shoot projectile of this owner is live and
 /// the use timers are zero (`!ItemTimeIsZero || itemAnimation != 0`
-/// returns early with holdStyle 0). The port derives the flag per tick
-/// (the module-doc skip — no item-instance field).
-pub(super) fn kite_hold_out(app: &App, held: ItemSlot) -> bool {
-    if !is_kite(held.kind) || held.count == 0 {
+/// returns early with holdStyle 0); each live match also calls
+/// `ChangeDir` toward its center (`:53535`, `(!(kite.Center.X - Center.X
+/// < 0f)) ? 1 : -1`, the last matching slot wins). Keys on the item TYPE
+/// only (`:53521`), no stack. The port derives the flag per tick (the
+/// module-doc skip — no item-instance field).
+pub(super) fn kite_hold_out(app: &mut App, held: ItemSlot) -> bool {
+    if !is_kite(held.kind) {
         return false;
     }
     if app.item_time > 0.0 || app.swing > 0.0 {
@@ -67,9 +68,23 @@ pub(super) fn kite_hold_out(app: &App, held: ItemSlot) -> bool {
     let Some(shoot) = registry::projectile(held.kind) else {
         return false;
     };
-    app.projectiles.slots().iter().any(|p| {
-        p.active && p.owner == app.local_id as u8 && p.kind == shoot
-    })
+    let local = app.local_id as u8;
+    let player_cx = app.player.as_ref().map_or(0.0, |p| p.center().0);
+    let mut dir = None;
+    for p in app.projectiles.slots() {
+        if p.active && p.owner == local && p.kind == shoot {
+            let (kite_cx, _) = p.center();
+            // `:53535` — `ChangeDir((!(Center.X - Center.X < 0f)) ? 1 : -1)`.
+            dir = Some(if kite_cx - player_cx < 0.0 { -1 } else { 1 });
+        }
+    }
+    let Some(dir) = dir else {
+        return false;
+    };
+    if let Some(p) = app.player.as_mut() {
+        p.change_dir(&app.world, dir);
+    }
+    true
 }
 
 /// `ItemCheck_CheckCanUse_Inner`'s kite refusals: the pulley gate
@@ -78,7 +93,7 @@ pub(super) fn kite_hold_out(app: &App, held: ItemSlot) -> bool {
 /// false` for ANY live same-owner kite; the
 /// `HasAProjectileThatHasAUsabilityCheck` set is the same 24 ids).
 pub(super) fn kite_use_refused(app: &App, held: ItemSlot) -> bool {
-    if !is_kite(held.kind) || held.count == 0 {
+    if !is_kite(held.kind) {
         return false;
     }
     if app.player.as_ref().is_some_and(|p| p.pulley) {
@@ -98,17 +113,23 @@ pub(super) fn kite_use_refused(app: &App, held: ItemSlot) -> bool {
 }
 
 /// The kite channel release (`ItemCheck`'s flag5, `Player.cs:43197-43217`
-/// with the `:43202-43204` kite override — `flag5 = controlUseTile`):
+/// with the `:43202-43205` kite override — `flag5 = controlUseTile`):
 /// while the held item is a kite, the latch holds on the RIGHT button,
-/// not the left. Runs at the hoisted tick-head clear (the i23 seam) —
-/// the generic `!mine_down` clear would drop a held RMB channel.
+/// not the left; the `:43206-43209` pending-inventory-actions veto and the
+/// `:43210-43213` buffered switch force flag5 false for kites too. Keys on
+/// the item TYPE only (`:43202`), no stack. Runs at the hoisted tick-head
+/// clear (the i23 seam) — the generic `!mine_down` clear would drop a held
+/// RMB channel.
 pub(super) fn kite_channel_release(app: &App, held: ItemSlot) -> bool {
     is_kite(held.kind)
-        && held.count > 0
         && (!app.place_down
             || app.mouse_interface_now()
             || app.map.as_ref().is_some_and(|m| m.open)
             || app.minimap_hover.is_some()
+            // `:43206-43209` — `Main.LocalPlayerHasPendingInventoryActions`
+            // forces flag5 false (the hoisted clear's model, editing.rs).
+            || !app.mouse_item.is_air()
+            || app.fake_cursor.item_type() != 0
             // `:43210-43213` — the buffered switch forces flag5 false for
             // EVERY item, kites included.
             || app.selection.has_buffered_change())
@@ -117,13 +138,25 @@ pub(super) fn kite_channel_release(app: &App, held: ItemSlot) -> bool {
 /// The RMB channel arm (`ItemCheck_OwnerOnlyCode` `Player.cs:43949-43953`:
 /// `altFunctionUse == 2 && IsAKite && holdStyle != 0` → `StartChanneling()`
 /// — the parameterless overload, NO cancel key). The port's alt-2 stand-in
-/// is the right-button press edge (the M4-PROJ-8 targeting convention).
-/// Returns whether the channel armed.
+/// is the right-button press edge (the M4-PROJ-8 targeting convention);
+/// the alt-use flag preconditions are still enforced: `!controlUseItem`
+/// (LMB up), `releaseUseItem`, not slot 58 and no pending inventory
+/// actions (`ItemCheck_ManageRightClickFeatures` `:31822`), and
+/// `!selectedItemState.HasBufferedChange` (`:43143`). Returns whether the
+/// channel armed.
 pub(super) fn kite_channel_arm(app: &mut App, held: ItemSlot, hold_out: bool) -> bool {
     if !is_kite(held.kind) || held.count == 0 || !hold_out {
         return false;
     }
-    if !app.place_down || app.mouse_interface_now() {
+    if !app.place_down
+        || app.mouse_interface_now()
+        || app.mine_down
+        || !app.mine_released
+        || app.selected == 58
+        || !app.mouse_item.is_air()
+        || app.fake_cursor.item_type() != 0
+        || app.selection.has_buffered_change()
+    {
         return false;
     }
     let Some(p) = app.player.as_mut() else {
@@ -176,7 +209,7 @@ pub(crate) fn afk_counter_tick(
         return;
     };
     let held = app.inventory[app.selected];
-    let held_is_kite = held.count > 0 && is_kite(held.kind);
+    let held_is_kite = is_kite(held.kind);
     let still = is_considered_standing_still(p.vx, p.vy)
         && (item_animation == 0 || held_is_kite)
         && !p.control_up
@@ -209,19 +242,20 @@ pub(crate) fn afk_counter_tick(
 /// `ResetEffects` clears `selectedKite = -1` (`:18533`) ahead of the
 /// scan; the port's reset lives in the `Player::update` ResetEffects
 /// block, so this only pins. `selected_kite <= -1` keeps the first pin.
+#[cfg(test)]
 pub(crate) fn refresh_selected_kite(app: &mut App) {
     let Some(p) = app.player.as_mut() else {
         return;
     };
     let held = app.inventory[app.selected];
-    if p.selected_kite <= -1 && held.count > 0 && is_kite(held.kind) {
+    if p.selected_kite <= -1 && is_kite(held.kind) {
         p.selected_kite = app.selected as i32;
     }
     for (j, slot) in app.inventory.iter().enumerate() {
         if p.selected_kite > -1 {
             break;
         }
-        if slot.count > 0 && is_kite(slot.kind) {
+        if is_kite(slot.kind) {
             p.selected_kite = j as i32;
         }
     }
@@ -371,7 +405,7 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
     // Main.rand.Next(3);` → `Projectile.ai[1]`, which `AI_160_Kites`'s
     // `case 826: frame = (int)ai[1]` (`Projectile.cs:49522-49523`) reads.
     // The draw rides the `UpdatePlayers` stream (`ItemCheck` under the
-    // `Main.cs:17754` swap) before the spawn; every other kite keeps 0.
+    // `Main.cs:18034` swap) before the spawn; every other kite keeps 0.
     let ai1 = if proj == 826 {
         app.rngs
             .stream(crate::app::RngKey::UpdatePlayers)
@@ -430,12 +464,12 @@ mod w4_d16_kite_use_tests {
         app
     }
 
-    /// The 24-id census (`ID/ItemID.cs:411`): every id has an item row
+    /// The 24-id census (`ID/ItemID.cs:155`): every id has an item row
     /// whose shoot is a DefaultToKite kind, createTile 723, useStyle 1,
     /// useTime/useAnimation 15, shootSpeed 8, channel FALSE (the kite's
     /// channel is the parameterless `StartChanneling()` arm, not the
-    /// item flag — `Item.DefaultToKite` `Item.cs:47828-47838` →
-    /// `DefaultToThrownWeapon(projId, 15, 8f)` `:48455-48466`).
+    /// item flag — `Item.DefaultToKite` `Item.cs:40051-40059` →
+    /// `DefaultToThrownWeapon(projId, 15, 8f)` `:40669-40680`).
     #[test]
     fn w4_d16_kite_the_item_rows_match_default_to_kite() {
         assert_eq!(KITE_ITEMS.len(), KITE_KINDS.len());

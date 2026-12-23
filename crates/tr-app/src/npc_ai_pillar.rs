@@ -1,5 +1,5 @@
 //! S1-D-3 (B-6a) — the Lunar Pillar machine, `NPC.AI()`'s
-//! `else if (this.aiStyle == 94)` block (`NPC.cs:38968-39383`), ported as
+//! `else if (this.aiStyle == 94)` block (`NPC.cs:39393-39808`), ported as
 //! pure fns + a Ctx/Effects seam. WIRED by W4-c2 (`npc.rs::ai_094_pillar_family`
 //! on the style axis + the `world_sim/npcs.rs` death-pass intercept); the
 //! original B-6a landing was code-only (the witness tests WRITTEN, NOT RUN),
@@ -9,10 +9,10 @@
 //!
 //! | Pillar | NPCID | NPCID.cs | SetDefaults (`aiStyle = 94`) |
 //! | --- | --- | --- | --- |
-//! | Solar | **517** `LunarTowerSolar` | `:11711` | `NPC.cs:15256` (130×270, 20000 hp, dmg 0, def 20) |
-//! | Vortex | **422** `LunarTowerVortex` | `:11689` | `NPC.cs:15179` |
-//! | Nebula | **507** `LunarTowerNebula` | `:11687` | `NPC.cs:15108` |
-//! | Stardust | **493** `LunarTowerStardust` | `:11659` | `NPC.cs:14995` |
+//! | Solar | **517** `LunarTowerSolar` | `:12105` | `NPC.cs:15296` (130×270, 20000 hp, dmg 0, def 20) |
+//! | Vortex | **422** `LunarTowerVortex` | `:12083` | `NPC.cs:15219` |
+//! | Nebula | **507** `LunarTowerNebula` | `:12081` | `NPC.cs:15148` |
+//! | Stardust | **493** `LunarTowerStardust` | `:12053` | `NPC.cs:15035` |
 //!
 //! The audit's id table (`53-audit-pillars.md` §0) matches. The port's
 //! `NpcKind::{Solar,Vortex,Nebula,Stardust}Tower` already claim aiStyle 94
@@ -20,17 +20,17 @@
 //! (`npc/data.rs:2312`); their NET ids are the pre-existing 113/114/115/146
 //! collision (audit §0, the S1-F-1 family — NOT fixed here).
 //!
-//! **SolarGoop 519** (`NPCID.cs:11715`): the audit's port-spec guessed an
+//! **SolarGoop 519** (`NPCID.cs:12109`): the audit's port-spec guessed an
 //! "aiStyle-3 fighter row" — WRONG. `SetDefaults` case 519
 //! (`NPC.cs:15449-15463`) is **aiStyle 99** (26×26, dmg 120, def 0,
 //! lifeMax 1, noGravity, tile-colliding (`noTileCollide = false`), no
 //! hit/death sound, kbResist 0);
-//! the style-99 arm (`NPC.cs:39927-39990`) is the goop's whole machine:
-//! the landing latch (`vy == 0 && ai[0] == 0` → `ai[0] = 1`, `:39929-39935`),
+//! the style-99 arm (`NPC.cs:40361-40427`) is the goop's whole machine:
+//! the landing latch (`vy == 0 && ai[0] == 0` → `ai[0] = 1`, `:40363-40369`),
 //! the 5-tick pinned dissolve (`position = oldPosition`, `HitEffect(0,9999)`
-//! + `active = false` at `ai[1] >= 5`, `:39936-39947`), the 0.2 gravity /
-//! 12 cap (`:39948-39952`), the `velocity.ToRotation() - π/2` spin
-//! (`:39953`) and the dust trail (`:39958-39989`). The goop KIND + machine
+//! + `active = false` at `ai[1] >= 5`, `:40370-40381`), the 0.2 gravity /
+//! 12 cap (`:40382-40386`), the `velocity.ToRotation() - π/2` spin
+//! (`:40387`) and the dust trail (`:40392-40426`). The goop KIND + machine
 //! are a follow-up census row; this module emits the spawn REQUEST
 //! (vanilla id 519, bottom-anchored, with the C#'s launch velocity) so the
 //! wiring wave needs no re-derivation.
@@ -40,7 +40,7 @@
 //! `npc.rs:12553-12606` (`update_ancient_cultist`, the towers' dispatch at
 //! `npc.rs:3936-3940`) is an invented ~50-line body: it counts **ai[2] as
 //! a 180-tick self-kill timer** (ai[2] is the C#'s dissolve FLAG, set only
-//! by `checkDead` `NPC.cs:78080-78086`), never reads the shield state
+//! by `checkDead` `NPC.cs:79036-79042`), never reads the shield state
 //! (`world.tower_shield_*` — pillars killable from tick 1), fires the 579
 //! ritual at the player centre EVERY tick (no ai[1] cooldown, no count
 //! gates, no tile scan, no 578 branch) and discards `rng` (`:12605`).
@@ -52,19 +52,19 @@
 //!
 //! | C# block | Range | Status here |
 //! | --- | --- | --- |
-//! | `checkDead` dissolve intercept + `PrepareForDeathAnimation` | `NPC.cs:78080-78086`, `:78032-78038` | PORTED (`check_dead_pillar_intercept`) |
-//! | ai[2]==1 dissolve arm (velocity clamp, opacity, 180 death) | `:38970-39067` | PORTED FULLY (W4-e2: body ring 39007 + plume 39022 + the 6-burst 39039 with its SelectRandom(1,18) sound + the 241 tail 39052 all armed) |
-//! | ai[3] shield-break flash cycle | `:39069-39100` | PORTED (sounds as effect flags) |
-//! | per-type `dontTakeDamage = Shield != 0` gate | `:39101-39115` | PORTED (`pillar_shield`) |
-//! | TargetClosest + localAI[0] regen + sine bob | `:39116-39131`, `:39190-39195` | PORTED (the regen's inert-counter quirk kept, see below) |
-//! | ground hover Down(10)/Down(20)/Down(30) | `:39132-39153` | PORTED (`find_down_solid`, `Conditions.IsSolid`) |
-//! | edge clamps incl. the `maxTilesX*16` Y-axis quirk + surface floor | `:39154-39189` | PORTED (quirk copied, not "fixed") |
-//! | 517 Solar arm → SolarGoop 519 spawn | `:39347-39382` | PORTED FULLY (the one complete spawn arm) |
-//! | 493 Stardust arm → `SpawnStardustMark_StardustTower` | `:39196-39224`, `NPC.cs:44315-44401` | PORTED (`stardust_mark_tree`, called at `:823`); ambient dust 39200/39209 + ai[1] cooldown |
-//! | 507 Nebula arm (dust only — no attack in C# either) | `:39226-39247` | W4-e2 ambient dust 39230/39239 armed; nothing else exists to port |
-//! | 422 Vortex arms (3240-px no-LOS + 1080-px window pick) | `:39249-39345` | PORTED (`vortex_attack_arms`, called at `:841`); ambient dust 39253/39262 + ai[1] cooldown |
-//! | 629 shield-chip loop (spawn sites + −1 spend) | `:79279-79320`, `Projectile.cs:72944-72979` | SEAMS ONLY (`bolt_host_pillar`, `bolt_shield_spend`) — R72 wires |
-//! | death → apocalypse chain | `:79321-79345` | already FAITHFUL (`world_sim/npcs.rs:3360-3406`) — untouched |
+//! | `checkDead` dissolve intercept + `PrepareForDeathAnimation` | `NPC.cs:79036-79042`, `:78988-78994` | PORTED (`check_dead_pillar_intercept`) |
+//! | ai[2]==1 dissolve arm (velocity clamp, opacity, 180 death) | `:39395-39492` | PORTED FULLY (W4-e2: body ring 39432 + plume 39447 + the 6-burst 39464 with its SelectRandom(1,18) sound + the 241 tail 39477 all armed) |
+//! | ai[3] shield-break flash cycle | `:39494-39525` | PORTED (sounds as effect flags) |
+//! | per-type `dontTakeDamage = Shield != 0` gate | `:39526-39540` | PORTED (`pillar_shield`) |
+//! | TargetClosest + localAI[0] regen + sine bob | `:39541-39556`, `:39615-39620` | PORTED (the regen's inert-counter quirk kept, see below) |
+//! | ground hover Down(10)/Down(20)/Down(30) | `:39557-39578` | PORTED (`find_down_solid`, `Conditions.IsSolid`) |
+//! | edge clamps incl. the `maxTilesX*16` Y-axis quirk + surface floor | `:39579-39614` | PORTED (quirk copied, not "fixed") |
+//! | 517 Solar arm → SolarGoop 519 spawn | `:39772-39807` | PORTED FULLY (the one complete spawn arm) |
+//! | 493 Stardust arm → `SpawnStardustMark_StardustTower` | `:39621-39650`, `NPC.cs:44315-44401` | PORTED (`stardust_mark_tree`, called at `:823`); ambient dust 39625/39634 + ai[1] cooldown |
+//! | 507 Nebula arm (dust only — no attack in C# either) | `:39651-39673` | W4-e2 ambient dust 39655/39664 armed; nothing else exists to port |
+//! | 422 Vortex arms (3240-px no-LOS + 1080-px window pick) | `:39674-39771` | PORTED (`vortex_attack_arms`, called at `:841`); ambient dust 39678/39687 + ai[1] cooldown |
+//! | 629 shield-chip loop (spawn sites + −1 spend) | `:80236-80277`, `Projectile.cs:74299-74334` | SEAMS ONLY (`bolt_host_pillar`, `bolt_shield_spend`) — R72 wires |
+//! | death → apocalypse chain | `:80278-80301` | already FAITHFUL (`world_sim/npcs.rs:3360-3406`) — untouched |
 //!
 //! Attack-arm exact ranges (all four armed):
 //! * **Stardust mark tree** `SpawnStardustMark_StardustTower`
@@ -80,12 +80,12 @@
 //!   `NPC.cs:44403-44485`) is `stardust_mark_worm` (the same BFS with the
 //!   `< 3` 402 gate and the `Center` root); the worm arm stages both on
 //!   `wants_stardust_mark_tree`.
-//! * **Vortex 3240-px arm** (`:39275-39300`): `ai[1] = 60 + Next(120)`,
+//! * **Vortex 3240-px arm** (`:39700-39725`): `ai[1] = 60 + Next(120)`,
 //!   count gate `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`, the
 //!   player-top tile up-scan (≤10 rows, stop at solid or Y≤10), 579 at
 //!   `(X*16+8, Y*16+24)` when the gate holds else 578 at `+17` with
 //!   KnockBack 1 (ai1 stays 0, `NPC.cs:39723`).
-//! * **Vortex 1080-px arm** (`:39301-39345`): `ai[1] = 420 + Next(360)`,
+//! * **Vortex 1080-px arm** (`:39726-39771`): `ai[1] = 420 + Next(360)`,
 //!   count gate `CountNPCS(427)+3*CountNPCS(426)+CountNPCS(428) < 20`, the
 //!   100-try `Next(playerTile±20)` X-then-Y window pick with the 3-tile
 //!   tower / 8-tile player exclusion boxes, `!nactive()` + `lava()` (the C#
@@ -98,29 +98,29 @@
 //! # RNG by construction
 //!
 //! Every `Main.rand` draw the ported blocks make is threaded in C# order:
-//! * dissolve arm: `Next(5)` (`:39003`, drawn even at ai[1]≥120 — left
-//!   operand first), 3×`Next(4)` only while ai[1]<150 (`:39016-39030`),
-//!   `Next(5)` (`:39031`), `Next(3)` (`:39050`);
-//! * per-type ambient gates: `Next(5)` + 3×`Next(5)` (`:39198/:39207`,
-//!   `:39228/:39237`, `:39251/:39260`, `:39351/:39360`);
-//! * solar spawn: `RandomVector2` X-then-Y (`Utils.cs:2431-2434`, two
+//! * dissolve arm: `Next(5)` (`:39428`, drawn even at ai[1]≥120 — left
+//!   operand first), 3×`Next(4)` only while ai[1]<150 (`:39441-39455`),
+//!   `Next(5)` (`:39456`), `Next(3)` (`:39475`);
+//! * per-type ambient gates: `Next(5)` + 3×`Next(5)` (`:39623/:39632`,
+//!   `:39653/:39662`, `:39676/:39685`, `:39776/:39785`);
+//! * solar spawn: `RandomVector2` X-then-Y (`Utils.cs:2591-2594`, two
 //!   `NextDouble`), `RotatedByRandom(π/4)` two `NextDouble`
-//!   (`Utils.cs:1697-1700`), the speed `NextFloat` (`:39377`).
+//!   (`Utils.cs:1777-1780`), the speed `NextFloat` (`:39802`).
 //!
 //! W4-e2 (the dust-sites batch): the ambient per-type bodies (sites
-//! 39200/39209/39230/39239/39253/39262/39353/39362) and the dissolve's
-//! body ring + plume (39007/39022) now ride the live `DustPool`
+//! 39625/39634/39655/39664/39678/39687/39778/39787) and the dissolve's
+//! body ring + plume (39432/39447) now ride the live `DustPool`
 //! (`new_dust`) on the SAME stream — the gate draws stay in C# order and
 //! a passed gate rolls the pool internals + the explicit
 //! `NextFloat`/`RotatedByRandom` jitter. The witnesses below replay them
 //! through mirrored pool calls. W4-e2 batch 5 arms the LAST two dissolve
-//! sites verbatim: the 6-dust burst (39039, `:39031-39049` — per outer
+//! sites verbatim: the 6-dust burst (39464, `:39456-39474` — per outer
 //! iteration the RotatedByRandom pair + the NextFloat radius + the
 //! num1294 NextFloat, then 6 × (pool internals + the scale NextFloat),
 //! then the `PlaySound(3, vector196, SelectRandom(1,18))` — the pick's
-//! ONE `Next(2)` draw (`Utils.cs:2459-2462`) rides the stream HERE, the
+//! ONE `Next(2)` draw (`Utils.cs:2620-2623`) rides the stream HERE, the
 //! case-3 pitch draw rides the audio drain's attenuation gate, the
-//! `NpcSoundCue::NpcHit` seam) and the 241 tail (39052, `:39050-39056` —
+//! `NpcSoundCue::NpcHit` seam) and the 241 tail (39477, `:39475-39481` —
 //! the ambient body shape WITHOUT the 0.8 outer factor and at 4π/3).
 //! All four arms are armed: the 493/422 attack bodies' rearm/window/BFS
 //! draws ride `stardust_mark_tree` (`:916-1019`, called from the 493 arm
@@ -130,16 +130,16 @@
 //! # Faithful quirks kept (do not "fix")
 //!
 //! * The Y edge clamp uses `num1302 = Main.maxTilesX * 16` — the X extent
-//!   on BOTH axes (`:39154-39155`).
+//!   on BOTH axes (`:39579-39580`).
 //! * The regen counter is INERT in vanilla: `localAI[0]++` when far
-//!   (`:39117-39120`), then the SECOND if's else resets it to 0 whenever
-//!   it is < 60 (`:39121-39130`) — the counter can never accumulate past
+//!   (`:39542-39545`), then the SECOND if's else resets it to 0 whenever
+//!   it is < 60 (`:39546-39555`) — the counter can never accumulate past
 //!   1 through this arm alone, so the +200 heal only fires from an
 //!   externally seeded ≥59. Ported exactly; the stand-in's
 //!   `caster_counter` accumulation was a different (wrong) machine.
-//! * The dissolve clamp is two SEQUENTIAL ifs (`:38973-38980`): vy=0.24
+//! * The dissolve clamp is two SEQUENTIAL ifs (`:39398-39405`): vy=0.24
 //!   → +0.02 → 0.26 → −0.02 → 0.24 in one tick.
-//! * `Opacity` is a view over `alpha` (`NPC.cs:6820-6829`): the setter is
+//! * `Opacity` is a view over `alpha` (`NPC.cs:6851-6861`): the setter is
 //!   `(int)Clamp((1-value)*255, 0, 255)` — the two-step f32 order kept.
 //! * `Conditions.IsSolid` (`Conditions.cs:84-98`) is `InWorld(x,y,10) &&
 //!   active() && tileSolid[type]` — platforms COUNT, actuated tiles are
@@ -148,13 +148,13 @@
 #![allow(dead_code)] // the machine is WIRED (W4-c2); the 629 seams (`bolt_host_pillar`/`bolt_shield_spend`) stay R72's — the live B-6b loop owns the sites.
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{session_candidate, target_closest};
+use crate::npc_target::{session_candidate_for, target_closest};
 use crate::player::Player;
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// The four pillar kinds' vanilla type ids (`ID/NPCID.cs:11659-11711`).
+/// The four pillar kinds' vanilla type ids (`ID/NPCID.cs:12053-12105`).
 /// The port's net ids (113/114/115/146) are the pre-existing collision —
 /// consumers of THIS table must use the vanilla ids (audit §0).
 pub fn pillar_vanilla_id(kind: NpcKind) -> Option<u16> {
@@ -167,7 +167,7 @@ pub fn pillar_vanilla_id(kind: NpcKind) -> Option<u16> {
     }
 }
 
-/// The per-type shield read (`NPC.cs:39101-39115`'s switch): the C#
+/// The per-type shield read (`NPC.cs:39526-39540`'s switch): the C#
 /// statics `NPC.ShieldStrengthTower<Kind>` ride the port's World fields
 /// (`world.rs:347-350`, the faithful state fns at
 /// `world_sim/npcs.rs:1570-1608`).
@@ -181,10 +181,10 @@ pub fn pillar_shield(world: &World, kind: NpcKind) -> i32 {
     }
 }
 
-/// `NPC.checkDead`'s pillar intercept (`NPC.cs:78080-78086`): on death
+/// `NPC.checkDead`'s pillar intercept (`NPC.cs:79036-79042`): on death
 /// with `ai[2] != 1` the tower does NOT die — it enters the dissolve.
 /// Returns true when the death was intercepted (the caller keeps the NPC
-/// in the roster). `PrepareForDeathAnimation` (`:78032-78038`):
+/// in the roster). `PrepareForDeathAnimation` (`:78988-78994`):
 /// `life = lifeMax`, `dontTakeDamage = true`, `netUpdate = true`;
 /// `SetStrikePhaseChange` (`NPC.cs:91951-91957`) is a `netMode == 1`-only write
 /// — the predicted client strike latches `PendingDamage.phase_change` from
@@ -192,58 +192,58 @@ pub fn pillar_shield(world: &World, kind: NpcKind) -> i32 {
 ///
 /// The sim's death sweep (`world_sim/npcs.rs:3352+`) calls this BEFORE
 /// the retain, the same shape as the crystal's intercept already landed
-/// at `npcs.rs:2094-2106` (`NPC.cs:78087-78095`). WIRED by W4-c2 at the
+/// at `npcs.rs:2094-2106` (`NPC.cs:79043-79051`). WIRED by W4-c2 at the
 /// death sweep's head (`world_sim/npcs.rs`, before the `hp > 0` retain).
 pub fn check_dead_pillar_intercept(npc: &mut Npc) -> bool {
     if pillar_vanilla_id(npc.kind).is_none() || npc.ai[2] == 1.0 {
         return false;
     }
-    // :78082-78083
+    // :79038-79039
     npc.ai[2] = 1.0;
     npc.ai[1] = 0.0;
-    // PrepareForDeathAnimation :78034-78036
+    // PrepareForDeathAnimation :78990-78992
     npc.hp = npc.max_hp;
     npc.dont_take_damage = true;
     npc.net_update = true;
     true
 }
 
-/// The 629 bolt's mob→host census (`NPC.cs:79279-79320`, inside
+/// The 629 bolt's mob→host census (`NPC.cs:80236-80277`, inside
 /// `checkDead`'s pre-death switch): a dying celestial mob of one of the
 /// four id sets sends ONE 629 at its centre with `ai0 = FindFirstNPC(<host
 /// type>)` while the matching shield stands. NOTE: SolarGoop **519 is
-/// NOT in the solar set** (412-419 + 518 only, `:79279-79287`) — goop
+/// NOT in the solar set** (412-419 + 518 only, `:80236-80244`) — goop
 /// deaths never chip the shield. R72 wires the spawn sites; this table is
 /// the seam (keyed on VANILLA ids — the port's tower net ids are wrong).
 pub fn bolt_host_pillar(dead_type: u16) -> Option<NpcKind> {
     match dead_type {
-        // :79279-79287 — solar: 412-419 + 518 (SolarSpearman).
+        // :80236-80244 — solar: 412-419 + 518 (SolarSpearman).
         412..=419 | 518 => Some(NpcKind::SolarTower),
-        // :79293-79296 — vortex: 425/426/427/429.
+        // :80250-80253 — vortex: 425/426/427/429.
         425 | 426 | 427 | 429 => Some(NpcKind::VortexTower),
-        // :79302-79305 — nebula: 420/421/423/424.
+        // :80259-80262 — nebula: 420/421/423/424.
         420 | 421 | 423 | 424 => Some(NpcKind::NebulaTower),
-        // :79311-79315 — stardust: 402/405/407/409/411.
+        // :80268-80272 — stardust: 402/405/407/409/411.
         402 | 405 | 407 | 409 | 411 => Some(NpcKind::StardustTower),
         _ => None,
     }
 }
 
-/// The 629 contact spend (`Projectile.cs:72944-72979`): the shield drops
-/// by **−1 per bolt** regardless of damage (`:72953`'s
+/// The 629 contact spend (`Projectile.cs:74299-74334`): the shield drops
+/// by **−1 per bolt** regardless of damage (`:74308`'s
 /// `Clamp(Shield - 1, 0, ShieldStrengthTowerMax)`), and the host's
 /// `ai[3] = 1` flash trigger fires only when the shield was non-zero
-/// (`:72949-72951`). Returns that flash condition; the caller (R72's
+/// (`:74304-74306`). Returns that flash condition; the caller (R72's
 /// contact resolver) sets `host.ai[3] = 1.0` when true and
-/// `host.net_update = true` unconditionally (`:72977`). The C# selects
+/// `host.net_update = true` unconditionally (`:74332`). The C# selects
 /// the shield by `Main.npc[(int)ai[0]].type` — the HOST NPC's type, not
 /// a tower ordinal (the live `projectile.rs:13502-13521` spend's defect
 /// 2, audit §3.1); this fn takes the resolved host kind.
 ///
 /// The `downed_tower_*` flags are NOT written here — they belong to the
-/// tower's DEATH (`NPC.cs:79321-79345`, already faithful at
+/// tower's DEATH (`NPC.cs:80278-80301`, already faithful at
 /// `world_sim/npcs.rs:3360-3391`). `shield_max` is
-/// `world_sim/npcs.rs::tower_shield_max` (`NPC.cs:6795-6806`).
+/// `world_sim/npcs.rs::tower_shield_max` (`NPC.cs:6826`).
 pub fn bolt_shield_spend(world: &mut World, host: NpcKind, shield_max: i32) -> bool {
     let strength = match host {
         NpcKind::SolarTower => &mut world.tower_shield_solar,
@@ -259,11 +259,11 @@ pub fn bolt_shield_spend(world: &mut World, host: NpcKind, shield_max: i32) -> b
 
 /// The machine's environment inputs (the C# statics the port folds).
 pub struct PillarCtx {
-    /// `Main.isThereAWorldSurface` (`:39178`) — true in the port's worlds.
+    /// `Main.isThereAWorldSurface` (`:39603`) — true in the port's worlds.
     pub has_world_surface: bool,
-    /// `Main.remixWorld` (`:39186`) — unmodelled, the wiring passes false.
+    /// `Main.remixWorld` (`:39611`) — unmodelled, the wiring passes false.
     pub remix_world: bool,
-    /// `Main.getGoodWorld` (`:39186`) — unmodelled, the wiring passes false.
+    /// `Main.getGoodWorld` (`:39611`) — unmodelled, the wiring passes false.
     pub get_good_world: bool,
     /// `Main.EverLastingTicker` for `TargetClosest`'s frame stamp.
     pub ticker: u64,
@@ -285,22 +285,22 @@ impl PillarCtx {
     }
 }
 
-/// The SolarGoop spawn request (`NPC.cs:39376-39380`): `NewNPC(..., 519,
+/// The SolarGoop spawn request (`NPC.cs:39801-39805`): `NewNPC(..., 519,
 /// base.whoAmI)` — the trailing `whoAmI` is the slot-search START hint
-/// (`NPC.cs:80750`'s `Start` parameter), NOT ai0; the goop spawns with
+/// (`NPC.cs:81729`'s `Start` parameter), NOT ai0; the goop spawns with
 /// ai[0..3] = 0, target 255, and `Bottom = ((int)v198.X, (int)v198.Y)`
-/// (`NPC.cs:80770`). The resolver sets the velocity + netUpdate.
+/// (`NPC.cs:81749`). The resolver sets the velocity + netUpdate.
 #[derive(Clone, Copy, Debug)]
 pub struct SolarGoopSpawn {
     /// The bottom anchor, already `(int)`-cast as `NewNPC` receives it.
     pub bottom_x: i32,
     pub bottom_y: i32,
-    /// `-UnitY.RotatedByRandom(π/4) * (7 + NextFloat*5)` (`:39377`).
+    /// `-UnitY.RotatedByRandom(π/4) * (7 + NextFloat*5)` (`:39802`).
     pub vx: f32,
     pub vy: f32,
 }
 
-/// The Vortex attack spawn (`NPC.cs:39294`/`:39298`): the ritual marker
+/// The Vortex attack spawn (`NPC.cs:39719`/`:39723`): the ritual marker
 /// 579 or the window marker 578, at the C# `NewProjectile` point with zero
 /// velocity. Both carry `ai1 = 0`: the `1f` in the 578 call is the
 /// **KnockBack** argument (`NPC.cs:39723`, Damage 0), not ai1 — it rides
@@ -318,7 +318,7 @@ pub struct VortexShotSpawn {
     pub knock_back: f32,
 }
 
-/// One Stardust mark 540 (`NPC.cs:43887`): position + launch velocity +
+/// One Stardust mark 540 (`NPC.cs:44381`): position + launch velocity +
 /// `ai0 = -depth*10`, `ai1 = 0.5 + NextFloat*0.5`.
 #[derive(Clone, Copy, Debug)]
 pub struct StardustMarkSpawn {
@@ -331,8 +331,8 @@ pub struct StardustMarkSpawn {
 }
 
 /// The Stardust mark tree request (`SpawnStardustMark_StardustTower`,
-/// `NPC.cs:43821-43907`): every 540 spawn plus the carried kind row written
-/// to the LAST mark's `localAI[0]` (`:43901`).
+/// `NPC.cs:44315-44401`): every 540 spawn plus the carried kind row written
+/// to the LAST mark's `localAI[0]` (`:44395`).
 #[derive(Clone, Debug)]
 pub struct StardustMarkRequest {
     pub spawns: Vec<StardustMarkSpawn>,
@@ -365,29 +365,29 @@ pub struct PillarRoster {
 /// The machine's effect requests (the seam the wiring wave drains).
 #[derive(Default)]
 pub struct PillarEffects {
-    /// The 517 arm's SolarGoop 519 spawn (`:39374-39382`).
+    /// The 517 arm's SolarGoop 519 spawn (`:39799-39807`).
     pub solar_goop: Option<SolarGoopSpawn>,
-    /// The 422 arm's 579/578 spawn (`:39275-39345`) — at most one per tick.
+    /// The 422 arm's 579/578 spawn (`:39674-39771`) — at most one per tick.
     pub vortex_shot: Option<VortexShotSpawn>,
-    /// The 493 arm's mark tree (`:43821-43907`).
+    /// The 493 arm's mark tree (`:44315-44401`).
     pub stardust_mark: Option<StardustMarkRequest>,
-    /// The dissolve reached ai[1] ≥ 180 (`:39061-39066`): `life = 0` was
+    /// The dissolve reached ai[1] ≥ 180 (`:39486-39491`): `life = 0` was
     /// written; the caller runs `HitEffect(0, 1337)` + the death sweep
     /// (the intercept passes through — ai[2] is already 1).
     pub dissolve_finished: bool,
     /// `SoundID.NPCDeath58` = (4, 58) on the shield-state flip
-    /// (`:39087-39090`, `SoundID.cs:1372`).
+    /// (`:39512-39515`, `SoundID.cs:392`).
     pub shield_break_sound: bool,
-    /// `SoundID.NPCDeath3` = (4, 3) at ai[3] == 1 (`:39091-39094`,
-    /// `SoundID.cs:1317`).
+    /// `SoundID.NPCDeath3` = (4, 3) at ai[3] == 1 (`:39516-39519`,
+    /// `SoundID.cs:282`).
     pub shield_hit_sound: bool,
     /// The dissolve's 60-tick drone, `PlaySound(4, Center, 22)`
-    /// (`:39057-39060`).
+    /// (`:39482-39485`).
     pub dissolve_drone_sound: bool,
-    /// W4-e2 site 39039 — the burst's per-iteration
+    /// W4-e2 site 39464 — the burst's per-iteration
     /// `PlaySound(3, vector196, Utils.SelectRandom(Main.rand, 1, 18))`
-    /// (`:39047`): (position.x, position.y, style). The SelectRandom
-    /// pick's ONE `Next(2)` draw (`Utils.cs:2459-2462`,
+    /// (`:39472`): (position.x, position.y, style). The SelectRandom
+    /// pick's ONE `Next(2)` draw (`Utils.cs:2620-2623`,
     /// `choices[Next(len)]` → 1 or 18) rides the machine's stream at the
     /// C# call position (AFTER the iteration's 6 dusts). Up to 3 per tick,
     /// in outer-loop order.
@@ -399,7 +399,7 @@ pub struct PillarEffects {
     pub dissolve_burst_sounds: Vec<(f32, f32, i32)>,
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -435,14 +435,14 @@ fn distance(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((dx * dx + dy * dy) as f64).sqrt() as f32
 }
 
-/// `Utils.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4` —
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` —
 /// truncation toward zero, then the arithmetic shift.
 fn tile_coord(v: f32) -> i32 {
     (v as i32) >> 4
 }
 
-/// `Vector2.UnitY.RotatedByRandom(max)` (`Utils.cs:1697-1700` +
-/// `:1675-1684`): TWO `NextDouble` draws (+max then −max), then the
+/// `Vector2.UnitY.RotatedByRandom(max)` (`Utils.cs:1777-1780` +
+/// `:1744-1753`): TWO `NextDouble` draws (+max then −max), then the
 /// double cos/sin rotation of (0, 1) → (−sin, cos).
 fn rotated_unit_y_random(rng: &mut UnifiedRandom, max_radians: f64) -> (f32, f32) {
     let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
@@ -467,7 +467,7 @@ fn ambient_dust(
 ) {
     let (w, h) = npc.size();
     let (cx, cy) = npc.center();
-    // `:39198-39204` etc — the 241 body dust at Left, box (width,
+    // `:39623-39629` etc — the 241 body dust at Left, box (width,
     // INTEGER height/2), default speeds/alpha/colour/scale. Post-writes:
     // position = Center + UnitY.RotatedByRandom(2π/3) * (width/2,
     // height/2) * (0.8 + NextFloat·0.2) — INTEGER halves; velocity.X = 0,
@@ -487,7 +487,7 @@ fn ambient_dust(
         d.velocity.x = 0.0;
         d.velocity.y = d.velocity.y.abs() * 0.25;
     }
-    // `:39205-39216` etc — the three top-plume gates. Per i: the spawn at
+    // `:39630-39641` etc — the three top-plume gates. Per i: the spawn at
     // Top + (−width·(0.33 − 0.11·i), −20), box ((int)(width·(0.66 −
     // 0.22·i)), 20), plume type, defaults. Post-writes: velocity.X = 0,
     // velocity.Y = −|velocity.Y − i + vy − 4|·1, noGravity, fadeIn 1,
@@ -516,7 +516,7 @@ fn ambient_dust(
 }
 
 /// The aiStyle-94 step, one tick, in the C#'s block order
-/// (`NPC.cs:38968-39383`). The caller integrates position afterwards
+/// (`NPC.cs:39393-39808`). The caller integrates position afterwards
 /// (the C# arm ends before `UpdateCollision`; the towers are
 /// `noGravity`/`noTileCollide` — the generic pass integrates straight
 /// through). `Main.netMode != 1` folds to true (single-player port).
@@ -710,7 +710,7 @@ pub fn pillar_ai_step(
     // ---- the per-type shield gate (:39101-39115) ----
     npc.dont_take_damage = pillar_shield(world, npc.kind) != 0;
     // ---- TargetClosest + the regen (:39116-39130) ----
-    let cand = session_candidate(player);
+    let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], false, 94, ctx.ticker);
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (pcx, pcy) = player.center();
@@ -932,13 +932,13 @@ fn stardust_mark_tree(
         list.push(407);
     }
     if list.is_empty() {
-        // `:43905` — the empty-list fallback.
+        // `:44399` — the empty-list fallback.
         npc.ai[1] = 30.0;
         return;
     }
-    // `:43838` — `Utils.SelectRandom(Main.rand, list.ToArray())`.
+    // `:44332` — `Utils.SelectRandom(Main.rand, list.ToArray())`.
     let carrier = list[rng.next_max(list.len() as i32) as usize];
-    // `:43839-43841`.
+    // `:44333-44335`.
     npc.ai[1] = (30 * rng.next_range(5, 16)) as f32;
     let num2 = rng.next_range(3, 6);
     let num3 = rng.next_range(0, 4);
@@ -954,7 +954,7 @@ fn stardust_mark_tree(
     });
 }
 
-/// The shared BFS of `SpawnStardustMark_StardustTower` (`NPC.cs:43850-43903`)
+/// The shared BFS of `SpawnStardustMark_StardustTower` (`NPC.cs:44340-44394`)
 /// and `SpawnStardustMark_StardustWorm` (`NPC.cs:44430-44483`): `root` is the
 /// first `list2` row, `num2`/`num3` the already-drawn depth/jitter values.
 /// Returns the 540 spawns in `NewProjectile` order (the LAST is the `num4`
@@ -974,10 +974,10 @@ fn stardust_mark_bfs(
         let (item, depth0, dir0) = list2[0];
         let mut num7 = 1i32;
         let mut num8 = 1i32;
-        // `:43853` — `Next(3) != 0 || num5 == 1` (drawn only after the
+        // `:44347` — `Next(3) != 0 || num5 == 1` (drawn only after the
         // non-random operands pass).
         if num5 > 0 && num3 > 0 && (rng.next_max(3) != 0 || num5 == 1) {
-            // `:43855` — `Next(Math.Max(1, depth))`.
+            // `:44349` — `Next(Math.Max(1, depth))`.
             num8 = rng.next_range(0, depth0.max(1));
             num7 += 1;
             num3 -= 1;
@@ -985,12 +985,12 @@ fn stardust_mark_bfs(
         for i in 0..num7 {
             let mut num9 = dir0;
             if num5 == 0 {
-                // `:43864` — `Utils.SelectRandom<int>(Main.rand, -1, 1)`.
+                // `:44358` — `Utils.SelectRandom<int>(Main.rand, -1, 1)`.
                 num9 = if rng.next_max(2) == 0 { -1 } else { 1 };
             } else if i == 1 {
                 num9 = -num9;
             }
-            // `:43870` — parity base + the jitter + the direction term.
+            // `:44364` — parity base + the jitter + the direction term.
             let parity_dir = if num5 % 2 == 0 { 1.0f32 } else { -1.0f32 };
             let mut num10 = (if num5 % 2 == 0 { 0.0f32 } else { PI })
                 + (0.5 - rng.next_float()) * (PI / 4.0)
@@ -1001,13 +1001,16 @@ fn stardust_mark_bfs(
                 num12 = num8;
             }
             if num5 == 0 {
-                // `:43877-43881` — the root overwrites both (two more
+                // `:44373-44374` — the root overwrites both (two more
                 // `NextFloat` on the same stream).
                 num10 = (0.5 - rng.next_float()) * (PI / 4.0);
                 num11 = 100.0 + 100.0 * rng.next_float();
             }
-            // `(-Vector2.UnitY).RotatedBy(num10) * num11`.
-            let mut vector = Vec2::new(num10.sin(), -num10.cos()) * num11;
+            // `(-Vector2.UnitY).RotatedBy(num10) * num11` — C# RotatedBy
+            // (`Utils.cs:1744-1752`) widens `num10` to double, evaluates
+            // Math.Cos/Sin in f64 and rounds each once to f32.
+            let a10 = num10 as f64;
+            let mut vector = Vec2::new(a10.sin() as f32, -(a10.cos() as f32)) * num11;
             if num12 - 1 < 0 {
                 vector = Vec2::ZERO;
             }
@@ -1021,7 +1024,7 @@ fn stardust_mark_bfs(
                 ai0: -(num5 as f32) * 10.0,
                 ai1,
             });
-            // `:43889` — `num5 < num2 && depth > 0`.
+            // `:44383` — `num5 < num2 && depth > 0`.
             if num5 < num2 && depth0 > 0 {
                 list2.push((item + vector, num12 - 1, num9));
             }
@@ -1041,7 +1044,7 @@ fn stardust_mark_bfs(
 /// `Center` root (`:44428`) and the shared BFS; the LAST 540 carries the
 /// picked kind in `localAI[0]` (`:44484`). `None` on the empty list
 /// (`:44418-44421` — no `localAI[0]` write). No `ai[1]` rearm (unlike the
-/// tower's `:43839-43841`).
+/// tower's `:44333-44335`).
 pub fn stardust_mark_worm(
     npc: &Npc,
     rng: &mut UnifiedRandom,
@@ -1075,7 +1078,7 @@ pub fn stardust_mark_worm(
     })
 }
 
-/// `NPC.AI`'s aiStyle-94 type-422 arms (`NPC.cs:39275-39345`): the 3240-px
+/// `NPC.AI`'s aiStyle-94 type-422 arms (`NPC.cs:39700-39770`): the 3240-px
 /// no-LOS ritual (579/578 at the scanned player-top column) and the
 /// 1080-px window pick (579 at a 100-try free tile).
 fn vortex_attack_arms(
@@ -1088,20 +1091,20 @@ fn vortex_attack_arms(
 ) {
     let (ccx, ccy) = npc.center();
     let (pcx, pcy) = player.center();
-    // `:39275` — the 3240-px arm. `Main.player[target].active` is folded
+    // `:39700` — the 3240-px arm. `Main.player[target].active` is folded
     // true (single live local player; no `Player.active` in the port).
     if npc.ai[1] <= 0.0
         && !player.dead
         && distance(pcx, pcy, ccx, ccy) < 3240.0
         && !crate::projectile::can_hit_line(world, ccx, ccy, 0.0, 0.0, pcx, pcy, 0.0, 0.0)
     {
-        // `:39277` — `60 + Next(120)`.
+        // `:39702` — `60 + Next(120)`.
         npc.ai[1] = (60 + rng.next_range(0, 120)) as f32;
-        // `:39278` — `Main.player[target].Top.ToTileCoordinates()`:
+        // `:39703` — `Main.player[target].Top.ToTileCoordinates()`:
         // `Entity.Top` = `(position.X + width/2, position.Y)`.
-        let mut point_x = ((player.x + player.width * 0.5) / 16.0) as i32;
-        let mut point_y = (player.y / 16.0) as i32;
-        // `:39279` — `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`.
+        let mut point_x = tile_coord(player.x + player.width * 0.5);
+        let mut point_y = tile_coord(player.y);
+        // `:39704` — `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`.
         let ritual = roster.vortex_larva + roster.vortex_hornet + roster.vortex_queen < 14;
         for _ in 0..10 {
             if pillar_solid_tile(world, point_x, point_y) {
@@ -1113,7 +1116,7 @@ fn vortex_attack_arms(
             point_y -= 1;
         }
         if ritual {
-            // `:39294` — the 579 ritual marker at `(X*16+8, Y*16+24)`,
+            // `:39719` — the 579 ritual marker at `(X*16+8, Y*16+24)`,
             // `ai1 = 0`, KnockBack 0 (`NPC.cs:39719`).
             fx.vortex_shot = Some(VortexShotSpawn {
                 kind: 579,
@@ -1123,7 +1126,7 @@ fn vortex_attack_arms(
                 knock_back: 0.0,
             });
         } else {
-            // `:39298` — the 578 lightning at `+17`; the C#'s `1f` is the
+            // `:39723` — the 578 lightning at `+17`; the C#'s `1f` is the
             // KNOCKBACK, not ai1 (`NPC.cs:39723`), so `ai1` stays 0.
             fx.vortex_shot = Some(VortexShotSpawn {
                 kind: 578,
@@ -1134,7 +1137,7 @@ fn vortex_attack_arms(
             });
         }
     }
-    // `:39301` — the 1080-px window arm. `Main.player[target].active` is
+    // `:39726` — the 1080-px window arm. `Main.player[target].active` is
     // folded true (single live local player; no `Player.active` in the port).
     if npc.ai[1] <= 0.0
         && !player.dead
@@ -1142,19 +1145,19 @@ fn vortex_attack_arms(
         && player.y - npc.y < 400.0
         && roster.vortex_hornet + 3 * roster.vortex_queen + roster.vortex_larva < 20
     {
-        // `:39303` — `420 + Next(360)`.
+        // `:39728` — `420 + Next(360)`.
         npc.ai[1] = (420 + rng.next_range(0, 360)) as f32;
-        let point7_x = (ccx / 16.0) as i32;
-        let point7_y = (ccy / 16.0) as i32;
-        let point8_x = (pcx / 16.0) as i32;
-        let point8_y = (pcy / 16.0) as i32;
+        let point7_x = tile_coord(ccx);
+        let point7_y = tile_coord(ccy);
+        let point8_x = tile_coord(pcx);
+        let point8_y = tile_coord(pcy);
         let vector = Vec2::new(pcx, pcy) - Vec2::new(ccx, ccy);
         let (radius, tower_gap, player_gap, solid_gap) = (20i32, 3i32, 8i32, 2i32);
         let mut tries = 0;
         let mut done = vector.length() > 2000.0;
         while !done && tries < 100 {
             tries += 1;
-            // `:39320-39321` — X then Y `Next(min, max+1)`.
+            // `:39745-39746` — X then Y `Next(min, max+1)`.
             let x = rng.next_range(point8_x - radius, point8_x + radius + 1);
             let y = rng.next_range(point8_y - radius, point8_y + radius + 1);
             let outside_player = y < point8_y - player_gap
@@ -1168,14 +1171,14 @@ fn vortex_attack_arms(
             if !outside_player || !outside_tower {
                 continue;
             }
-            // `:39322` — `!Main.tile[x, y].nactive()` (actuated cells pass).
+            // `:39747` — `!Main.tile[x, y].nactive()` (actuated cells pass).
             if world
                 .tile(x, y)
                 .is_some_and(|t| t.active() && !t.inactive())
             {
                 continue;
             }
-            // `:39325` — `Main.tile[x, y].lava()`: the C# `Tile.lava()`
+            // `:39750` — `Main.tile[x, y].lava()`: the C# `Tile.lava()`
             // (`Tile.cs:345-348`) tests the type bits only (`(bTileHeader &
             // 0x60) == 32`), so a lava-flagged cell with zero liquid still
             // rejects the candidate (no `liquid > 0` amount guard).
@@ -1259,7 +1262,7 @@ mod tests {
     }
 
     /// W4-e2 mirror: replay ONE ambient body-dust hit's draws
-    /// (`NPC.cs:39198-39204` etc) — the NewDust(Left, width, height/2,
+    /// (`NPC.cs:39623-39628` etc) — the NewDust(Left, width, height/2,
     /// 241) internals, then RotatedByRandom(2π/3)'s two NextDouble, then
     /// the (0.8 + NextFloat·0.2) scale float. The permissive empty pool
     /// never culls, so the spawn always lands.
@@ -1277,7 +1280,7 @@ mod tests {
     }
 
     /// W4-e2 mirror: replay ONE ambient top-plume hit's draws
-    /// (`NPC.cs:39205-39216` etc) — the NewDust(Top + offset, box, 20,
+    /// (`NPC.cs:39630-39640` etc) — the NewDust(Top + offset, box, 20,
     /// plume) internals, then the (1 + NextFloat + i·0.3) scale float.
     fn mirror_ambient_plume(
         mpool: &mut DustPool, mirror: &mut UnifiedRandom, dc: &SpawnCtx,
@@ -1295,7 +1298,7 @@ mod tests {
 
     #[test]
     fn b6a_the_intercept_keeps_the_tower_alive_and_arms_the_dissolve() {
-        // NPC.cs:78080-78086 + PrepareForDeathAnimation :78032-78038.
+        // NPC.cs:79036-79042 + PrepareForDeathAnimation :78988-78994.
         let mut n = tower(NpcKind::SolarTower, 1535.0, 1330.0);
         n.hp = 0;
         n.ai[1] = 42.0;
@@ -1317,7 +1320,7 @@ mod tests {
 
     #[test]
     fn b6a_the_dissolve_clamps_velocity_toward_quarter_with_two_sequential_ifs() {
-        // :38972-38980 — vy = 0.24 → +0.02 → 0.26 → −0.02 → 0.24.
+        // :39397-39405 — vy = 0.24 → +0.02 → 0.26 → −0.02 → 0.24.
         let w = air_world();
         let p = far_player(&w);
         let mut n = tower(NpcKind::VortexTower, 1535.0, 1330.0);
@@ -1331,7 +1334,7 @@ mod tests {
         assert_eq!(n.vx, 0.0);
         assert_eq!(n.ai[1], 1.0);
         assert!(n.dont_take_damage);
-        // A fast fall decays 0.02/tick toward 0.25 (:38977-38980).
+        // A fast fall decays 0.02/tick toward 0.25 (:39402-39405).
         n.vy = 3.0;
         pillar_ai_step(&mut n, &w, &p, &mut rng, &PillarCtx::classic(0), &mut fx, &mut DustPool::new(), &permissive_ctx(&w));
         assert!((n.vy - 2.98).abs() < 1e-5);
@@ -1339,7 +1342,7 @@ mod tests {
 
     #[test]
     fn b6a_the_dissolve_fades_after_120_and_dies_at_180() {
-        // :38983-38986 + :39061-39066; the Opacity setter :6826-6829.
+        // :39408-39410 + :39486-39491; the Opacity setter :6851-6861.
         let w = air_world();
         let p = far_player(&w);
         let mut n = tower(NpcKind::NebulaTower, 1535.0, 1330.0);
@@ -1362,10 +1365,10 @@ mod tests {
 
     #[test]
     fn b6a_the_dissolve_gate_draws_ride_in_csharp_order() {
-        // W4-e2: :39003 Next(5) (+ the 3-dust body ring on a pass while
-        // ai[1]<120); :39020 3×Next(4) (+ plume bodies, ai[1]<150);
-        // :39031 Next(5) (+ 3×(6-dust burst + SelectRandom Next(2)));
-        // :39050 Next(3) (+ the 241 tail). The mirror replays gate +
+        // W4-e2: :39428 Next(5) (+ the 3-dust body ring on a pass while
+        // ai[1]<120); :39445 3×Next(4) (+ plume bodies, ai[1]<150);
+        // :39456 Next(5) (+ 3×(6-dust burst + SelectRandom Next(2)));
+        // :39475 Next(3) (+ the 241 tail). The mirror replays gate +
         // ALL FOUR armed bodies through the same pool calls and
         // compares full stream state.
         let w = air_world();
@@ -1380,12 +1383,12 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut fx = PillarEffects::default();
         pillar_ai_step(&mut n, &w, &p, &mut rng, &PillarCtx::classic(0), &mut fx, &mut pool, &dc);
-        // The dissolve clamps vy to 0.25 before the dust (:38972-38980);
+        // The dissolve clamps vy to 0.25 before the dust (:39397-39405);
         // the position is unchanged (the arm returns before integration).
         // The post-writes (position/velocity/scale) draw NOTHING beyond the
         // RotatedByRandom pair + the two NextFloat scales mirrored below.
         let (dx, dy) = (1535.0f32, 1330.0f32);
-        // :39003 — the body gate; on a pass + ai[1]<120 the 3-dust ring.
+        // :39428 — the body gate; on a pass + ai[1]<120 the 3-dust ring.
         let ai1_after = 1.0f32; // the step incremented ai[1] 0 → 1
         if mirror.next_max(5) == 0 && ai1_after < 120.0 {
             for _ in 0..3 {
@@ -1399,7 +1402,7 @@ mod tests {
                 mirror.next_float(); // the 1 + NextFloat + i·0.3 scale
             }
         }
-        // :39016-39030 — the three Next(4) plume gates (ai[1]<150).
+        // :39441-39454 — the three Next(4) plume gates (ai[1]<150).
         if ai1_after < 150.0 {
             for num1292 in 0..3 {
                 if mirror.next_max(4) == 0 {
@@ -1414,7 +1417,7 @@ mod tests {
                 }
             }
         }
-        // :39031 — the burst gate; on a pass + ai[1]<150 the 3×(6-dust
+        // :39456 — the burst gate; on a pass + ai[1]<150 the 3×(6-dust
         // burst + SelectRandom pick). Per outer iteration: the
         // RotatedByRandom pair, the 0.7·NextFloat radius, the num1294
         // NextFloat, then 6 × (NewDust(vector196, 4, 4) internals + the
@@ -1435,7 +1438,7 @@ mod tests {
                 mirror.next_max(2); // SelectRandom(1, 18)
             }
         }
-        // :39050 — the tail gate; on a pass + ai[1]<150 the 241 tail:
+        // :39475 — the tail gate; on a pass + ai[1]<150 the 241 tail:
         // NewDust(Left, width, INTEGER height/2, 241) internals, the
         // RotatedByRandom(4π/3) pair, the (0.8 + NextFloat·0.2) float.
         if mirror.next_max(3) != 0 && ai1_after < 150.0 {
@@ -1460,7 +1463,7 @@ mod tests {
         assert_eq!(rng2, mirror2);
     }
 
-    /// W4-e2 site 39039 — the burst's shape: 6 dusts per outer iteration
+    /// W4-e2 site 39460-39474 — the burst's shape: 6 dusts per outer iteration
     /// at the SAME point (position = vector196 exactly), velocity.X is
     /// the spawn jitter × num1294, velocity.Y = -|jitter| × num1294,
     /// noGravity + fadeIn 1, scale = 1.5 + NextFloat + i·0.13 (the
@@ -1473,7 +1476,7 @@ mod tests {
         let dc = permissive_ctx(&w);
         let p = far_player(&w);
         // Seed scan: find a stream whose FIRST Next(5) passes (the ring
-        // gate) AND whose :39031 Next(5) passes — the burst is rare
+        // gate) AND whose :39456 Next(5) passes — the burst is rare
         // (1/25 per tick); the witness pins the passed shape.
         let mut seed = 0u64;
         let mut found = None;
@@ -1542,7 +1545,7 @@ mod tests {
         }
     }
 
-    /// W4-e2 site 39052 — the 241 tail: the ambient body shape at 4π/3
+    /// W4-e2 site 39477-39480 — the 241 tail: the ambient body shape at 4π/3
     /// WITHOUT the 0.8 outer factor; velocity.X = 0, velocity.Y =
     /// |jitter|·0.25 (POSITIVE — the fall), NO noGravity/fadeIn/scale
     /// writes. The mirror replays the tick and compares the tail slot.
@@ -1551,7 +1554,7 @@ mod tests {
         let w = air_world();
         let dc = permissive_ctx(&w);
         let p = far_player(&w);
-        // Seed scan: the :39050 Next(3) != 0 gate passes on ~2/3 of
+        // Seed scan: the :39475 Next(3) != 0 gate passes on ~2/3 of
         // streams; take the first seed where the whole tick's tail
         // fires (the earlier gates' bodies replay through the mirror).
         let mut n = tower(NpcKind::VortexTower, 1535.0, 1330.0);
@@ -1611,7 +1614,7 @@ mod tests {
         }
         let tail_idx = if mirror.next_max(3) != 0 && ai1 < 150.0 {
             let idx = mpool.new_dust(&mut mirror, &dc, &w, Vec2::new(dx, dy + hi as f32 / 2.0), wi, hi / 2, 241, 0.0, 0.0, 0, Color::default(), 1.0);
-            // `:39052-39055` — the custom position/velocity overwrite (the
+            // `:39477-39480` — the custom position/velocity overwrite (the
             // 4π/3 ellipse, NO 0.8 outer factor). The mirror must apply it
             // too, or it compares the raw NewDust position.
             let (rx, ry) = rotated_unit_y_random(&mut mirror, 4.188790321350098);
@@ -1645,7 +1648,7 @@ mod tests {
 
     #[test]
     fn b6a_the_shield_gate_reads_the_world_state_per_type() {
-        // :39101-39115 — dontTakeDamage = ShieldStrengthTower<Kind> != 0.
+        // :39526-39540 — dontTakeDamage = ShieldStrengthTower<Kind> != 0.
         let mut w = air_world();
         let p = far_player(&w);
         let mut n = tower(NpcKind::SolarTower, 1535.0, 1330.0);
@@ -1665,7 +1668,7 @@ mod tests {
 
     #[test]
     fn b6a_the_flash_cycle_flips_sounds_and_wraps_at_120() {
-        // :39069-39100 — the flip plays NPCDeath58; ai[3]==1 without a
+        // :39494-39525 — the flip plays NPCDeath58; ai[3]==1 without a
         // flip plays NPCDeath3; ai[3] wraps past 120.
         let mut w = air_world();
         let p = far_player(&w);
@@ -1697,7 +1700,7 @@ mod tests {
 
     #[test]
     fn b6a_the_regen_counter_is_inert_like_vanilla() {
-        // :39117-39130 — the second if's else zeroes the counter every
+        // :39542-39555 — the second if's else zeroes the counter every
         // tick it is < 60: a far player never accumulates past 1.
         let w = air_world();
         let mut p = Player::spawn(&w);
@@ -1723,7 +1726,7 @@ mod tests {
 
     #[test]
     fn b6a_the_hover_lifts_over_near_ground() {
-        // :39139-39143 — solid 5 rows under the bottom → Y -= 1.5·0.5.
+        // :39564-39568 — solid 5 rows under the bottom → Y -= 1.5·0.5.
         let mut w = air_world();
         {
             let t = w.tile_mut(100, 105).unwrap();
@@ -1750,7 +1753,7 @@ mod tests {
 
     #[test]
     fn b6a_the_y_edge_clamp_uses_the_x_extent_quirk() {
-        // :39154-39155/:39173-39177 — num1302 = maxTilesX*16 = 3200 on a
+        // :39579-39580/:39598-39602 — num1302 = maxTilesX*16 = 3200 on a
         // 200×300 world; center.Y > 2240 → 2160 (NOT the 4800 extent).
         let w = air_world();
         let p = far_player(&w);
@@ -1780,7 +1783,7 @@ mod tests {
 
     #[test]
     fn b6a_the_solar_arm_spawns_the_goop_with_the_csharp_launch() {
-        // :39374-39382 — the full arm: the spawn request, the 60 rearm,
+        // :39799-39806 — the full arm: the spawn request, the 60 rearm,
         // the speed band [7, 12), the upward launch.
         let w = air_world();
         let mut p = Player::spawn(&w);
@@ -1813,9 +1816,9 @@ mod tests {
 
     #[test]
     fn b6a_the_solar_tick_draws_nine_rolls_in_order() {
-        // W4-e2: the 4 ambient Next(5) gates (:39351/:39360) + (on a pass)
+        // W4-e2: the 4 ambient Next(5) gates (:39776/:39785) + (on a pass)
         // the armed body/plume internals, then the spawn's RandomVector2
-        // pair (:39376) + RotatedByRandom pair (:39377) + the speed float.
+        // pair (:39801) + RotatedByRandom pair (:39802) + the speed float.
         // The mirror replays every draw through the same pool calls.
         let w = air_world();
         let dc = permissive_ctx(&w);
@@ -1888,7 +1891,7 @@ mod tests {
 
     #[test]
     fn b6a_the_bolt_spend_chips_one_and_flashes_only_while_standing() {
-        // Projectile.cs:72949-72953 — −1 per bolt, clamp 0..max, the
+        // Projectile.cs:74299-74308 — −1 per bolt, clamp 0..max, the
         // ai[3]=1 trigger only when the shield was non-zero.
         let mut w = air_world();
         w.tower_shield_solar = 100;
@@ -1910,7 +1913,7 @@ mod tests {
 
     #[test]
     fn b6a_the_bolt_host_census_matches_the_checkdead_switch() {
-        // NPC.cs:79279-79320 — the four id sets; 519 (SolarGoop) is NOT
+        // NPC.cs:80236-80277 — the four id sets; 519 (SolarGoop) is NOT
         // in the solar set; the pillars themselves are not mobs.
         for id in [412u16, 413, 414, 415, 416, 417, 418, 419, 518] {
             assert_eq!(bolt_host_pillar(id), Some(NpcKind::SolarTower), "{id}");
@@ -1935,7 +1938,7 @@ mod tests {
         assert_eq!(pillar_vanilla_id(NpcKind::StardustTower), Some(493));
     }
 
-    /// I9-24 — the Stardust mark tree (`NPC.cs:43821-43907`): the 540 spawn
+    /// I9-24 — the Stardust mark tree (`NPC.cs:44315-44401`): the 540 spawn
     /// list is non-empty, the `ai[1] = 30 * Next(5,16)` rearm lands in
     /// [150, 450] and the carried kind is one of 405/402/407.
     #[test]
@@ -1977,7 +1980,7 @@ mod tests {
         assert_eq!(n.ai[1], 30.0, "the empty-list fallback");
     }
 
-    /// I9-24 — the Vortex 3240-px no-LOS ritual (`NPC.cs:39275-39300`): a
+    /// I9-24 — the Vortex 3240-px no-LOS ritual (`NPC.cs:39700-39725`): a
     /// wall between the tower and the player fires the 579 ritual marker at
     /// the scanned player-top column, `ai1 = 0`.
     #[test]
@@ -2055,8 +2058,8 @@ mod tests {
         // player exclusion boxes (`:39732-39735`).
         let (ccx, ccy) = n.center();
         let (pcx, pcy) = p.center();
-        let (p7x, p7y) = ((ccx / 16.0) as i32, (ccy / 16.0) as i32);
-        let (p8x, p8y) = ((pcx / 16.0) as i32, (pcy / 16.0) as i32);
+        let (p7x, p7y) = (tile_coord(ccx), tile_coord(ccy));
+        let (p8x, p8y) = (tile_coord(pcx), tile_coord(pcy));
         let mut mirror = UnifiedRandom::new(11);
         mirror.next_range(0, 360); // the `ai[1]` rearm draw
         let mut chosen = None;
@@ -2157,7 +2160,10 @@ mod tests {
                     num10 = (0.5 - mirror.next_float()) * (PI / 4.0);
                     num11 = 100.0 + 100.0 * mirror.next_float();
                 }
-                let mut vector = Vec2::new(num10.sin(), -num10.cos()) * num11;
+                // `(-Vector2.UnitY).RotatedBy(num10)` (`Utils.cs:1744-1752`):
+                // double Math.Sin/Cos, rounded once to f32.
+                let a10 = num10 as f64;
+                let mut vector = Vec2::new(a10.sin() as f32, -(a10.cos() as f32)) * num11;
                 if num12 - 1 < 0 {
                     vector = Vec2::ZERO;
                 }

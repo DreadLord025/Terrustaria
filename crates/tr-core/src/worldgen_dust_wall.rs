@@ -1,5 +1,5 @@
 //! W4-g14 batch 2 — `WorldGen.KillWall_MakeWallDust`
-//! (`WorldGen.cs:61345-62158`), sites 62140/62144/62151/62155 of the
+//! (`WorldGen.cs:61942-62755`), sites 62737/62741/62748/62752 of the
 //! research/65 census, plus the `PlaceTile` kind-22/140 arm (site
 //! 60287) which lives in `worldgen_dust.rs`.
 //!
@@ -15,7 +15,7 @@
 //! colour (`Main.DiscoR/G/B`) is a caller snapshot — the App owns the
 //! cycle (`app/mod.rs:839`), tr-core takes the bytes.
 //!
-//! The spawn tail (`:62138-62157`) is a four-way if/else chain:
+//! The spawn tail (`:62735-62754`) is a four-way if/else chain:
 //! wall 348 → velocity ×0.4; wall 44/346 → the type-66 disco puff
 //! (alpha 100, scale 0.75, noGravity); the range-gated generic arm →
 //! wall 76's blue-tinted 0.75 or the plain `num >= 0` spawn. Walls
@@ -28,7 +28,7 @@ use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 use glam::Vec2;
 
-/// The wall dust-type ladder, switch half (`WorldGen.cs:61347-61655`):
+/// The wall dust-type ladder, switch half (`WorldGen.cs:61945-62252`):
 /// `num = 0`, then the big switch over `tileCache.wall`. The six
 /// genRand arms roll `gen` exactly where the C# evaluates them.
 fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
@@ -60,7 +60,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
         238 => 61,
         239 => 242,
         240 => 135,
-        // `:61453-61456` — genRand arm.
+        // `:62050-62053` — genRand arm.
         3 | 246 => {
             if gen_rng.next_max(2) != 0 {
                 1
@@ -74,7 +74,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
         48..=58 | 185 | 250..=260 | 274 | 314 => 1,
         59 | 61 | 261 | 262 => 0,
         62 | 263 => 0,
-        // `:61507-61510` — genRand arm.
+        // `:62104-62107` — genRand arm.
         69 | 264 => {
             if gen_rng.next_max(2) != 0 {
                 17
@@ -86,7 +86,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
         71 | 266 => 80,
         79 | 267 => 37,
         81 | 268 => 123,
-        // `:61527-61531` — genRand arm (the == 0 polarity).
+        // `:62124-62128` — genRand arm (the == 0 polarity).
         83 | 234 | 269 => {
             if gen_rng.next_max(2) == 0 {
                 1
@@ -99,7 +99,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
         188..=191 | 276..=279 => 37,
         192..=195 | 280..=283 => 117,
         196..=199 | 284..=287 => 0,
-        // `:61572-61577` — genRand arm.
+        // `:62169-62174` — genRand arm.
         200 | 202 | 288 | 290 => {
             if gen_rng.next_max(2) != 0 {
                 70
@@ -108,7 +108,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
             }
         }
         201 | 289 => 17,
-        // `:61582-61585` — genRand arm.
+        // `:62179-62182` — genRand arm.
         203 | 291 => {
             if gen_rng.next_max(2) != 0 {
                 68
@@ -118,7 +118,7 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
         }
         204 | 205 | 207 | 292 | 293 | 295 => 0,
         206 | 294 => 1,
-        // `:61598-61607` — genRand arm.
+        // `:62195-62204` — genRand arm.
         208..=211 | 296..=299 => {
             if gen_rng.next_max(2) != 0 {
                 125
@@ -140,8 +140,8 @@ fn wall_dust_type_switch(wall: u16, gen_rng: &mut UnifiedRandom) -> i32 {
     }
 }
 
-/// The wall dust-type ladder, if-chain half (`WorldGen.cs:61656-
-/// 62137`): the sequential overrides AFTER the switch. Each `if` runs
+/// The wall dust-type ladder, if-chain half (`WorldGen.cs:62253-
+/// 62734`): the sequential overrides AFTER the switch. Each `if` runs
 /// in C# order; the five genRand arms (186, 182, 93, 144, 27) roll only
 /// when their wall matches. The 153-166 band's inner switch is a
 /// no-op for the walls it does not list (the C# leaves `num` alone).
@@ -216,7 +216,7 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
         num = 25;
     }
     if wall == 186 {
-        // `:61750` — genRand arm.
+        // `:62347` — genRand arm.
         num = gen_rng.next_range(68, 71);
     }
     if wall == 319 {
@@ -289,11 +289,11 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
         num = 226;
     }
     if wall == 182 {
-        // `:61854` — genRand arm.
+        // `:62451` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 23 } else { 6 };
     }
     if (153..=166).contains(&wall) {
-        // `:61858-61888` — the inner switch (no default: unlisted walls
+        // `:62455-62485` — the inner switch (no default: unlisted walls
         // keep `num`).
         match wall {
             154 | 158 => num = 86,
@@ -322,7 +322,7 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
         num = 286;
     }
     if (88..=93).contains(&wall) {
-        // `:61910-61917` — the 93 arm rolls genRand.
+        // `:62507-62514` — the 93 arm rolls genRand.
         num = 86 + wall as i32 - 88;
         if wall == 93 {
             num = gen_rng.next_range(88, 94);
@@ -410,7 +410,7 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
         num = 26;
     }
     if wall == 144 {
-        // `:62084` — genRand arm.
+        // `:62681` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 118 } else { 10 };
     }
     if wall == 75 {
@@ -429,7 +429,7 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
         num = 36;
     }
     if wall == 27 {
-        // `:62108` — genRand arm.
+        // `:62705` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 1 } else { 7 };
     }
     if wall == 138 {
@@ -457,7 +457,7 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
 }
 
 /// `WorldGen.KillWall_MakeWallDust(i, j, tileCache)`
-/// (`WorldGen.cs:61345-62158`): the wall-break dust. The type ladder
+/// (`WorldGen.cs:61942-62755`): the wall-break dust. The type ladder
 /// (switch + overrides above) runs FIRST on `gen`, then the four-way
 /// spawn tail on `rng`. `disco` is the `(Main.DiscoR, DiscoG, DiscoB)`
 /// snapshot. Returns the spawned slot (the C# returns void; the port
@@ -477,7 +477,7 @@ pub fn kill_wall_make_wall_dust(
     let num = wall_dust_type_switch(wall, gen_rng);
     let num = wall_dust_type_overrides(wall, num, gen_rng);
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
-    // `:62138-62141` — wall 348: the plain spawn, velocity ×0.4.
+    // `:62735-62738` — wall 348: the plain spawn, velocity ×0.4.
     if wall == 348 {
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
@@ -487,7 +487,7 @@ pub fn kill_wall_make_wall_dust(
         }
         return idx;
     }
-    // `:62142-62146` — wall 44/346: the disco puff.
+    // `:62739-62743` — wall 44/346: the disco puff.
     if matches!(wall, 44 | 346) {
         let idx = dust.new_dust(
             rng,
@@ -508,14 +508,14 @@ pub fn kill_wall_make_wall_dust(
         }
         return idx;
     }
-    // `:62147-62157` — the range-gated generic arm: walls 116-135
+    // `:62744-62754` — the range-gated generic arm: walls 116-135
     // (inclusive, three bands) spawn nothing.
     if !(133..=135).contains(&wall)
         && !(116..=125).contains(&wall)
         && !(126..=132).contains(&wall)
     {
         if wall == 76 {
-            // `:62151` — the blue-tinted 0.75.
+            // `:62748` — the blue-tinted 0.75.
             return dust.new_dust(
                 rng,
                 ctx,
@@ -532,7 +532,7 @@ pub fn kill_wall_make_wall_dust(
             );
         }
         if num >= 0 {
-            // `:62155` — the plain spawn.
+            // `:62752` — the plain spawn.
             return dust.new_dust(
                 rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
             );
@@ -564,11 +564,11 @@ mod tests {
         }
     }
 
-    /// W4-g14 — site 62155: a plain wall (4, stone) resolves num 7 via
+    /// W4-g14 — site 62752: a plain wall (4, stone) resolves num 7 via
     /// the override chain and spawns one type-7 dust; the ladder drew
     /// NOTHING on gen (no genRand arm matches wall 4). RE-DERIVED: the C#
     /// call is `Dust.NewDust(new Vector2(i*16, j*16), 16, 16, num)`
-    /// (`WorldGen.cs:62155`), so the spawn is the 16x16 box with its own
+    /// (`WorldGen.cs:62752`), so the spawn is the 16x16 box with its own
     /// jitter — mirrored against a `new_dust` of the same shape, not pinned
     /// to the raw cell origin.
     #[test]
@@ -596,7 +596,7 @@ mod tests {
         streams_agree(&mut gen_rng, &mut gtail); // the ladder drew nothing
     }
 
-    /// W4-g14 — site 62140: wall 348 spawns num 57 with velocity ×0.4;
+    /// W4-g14 — site 62737: wall 348 spawns num 57 with velocity ×0.4;
     /// the switch's 348 arm is draw-free.
     #[test]
     fn w4_g14_wall_348_damps_velocity() {
@@ -620,7 +620,7 @@ mod tests {
         streams_agree(&mut rng, &mut m);
     }
 
-    /// W4-g14 — site 62144: wall 44 spawns the type-66 disco puff —
+    /// W4-g14 — site 62741: wall 44 spawns the type-66 disco puff —
     /// alpha 100, scale 0.75, noGravity, the caller's disco bytes.
     #[test]
     fn w4_g14_wall_44_disco_puff() {
@@ -641,9 +641,32 @@ mod tests {
         // real window is [0.6, 0.9] (`Dust.cs:197-198`); a wrong `Scale`
         // argument (e.g. 0.80 -> 0.936) must not pass.
         assert!(d.scale >= 0.6 && d.scale <= 0.9);
+        // The spawn is the 16x16 box at the cell origin (3*16, 3*16) with
+        // its own jitter, mirrored against a `new_dust` of the same shape
+        // (`WorldGen.cs:62741`).
+        let mut mpool = DustPool::new();
+        let mut m = UnifiedRandom::new(13);
+        let midx = mpool.new_dust(
+            &mut m,
+            &c,
+            &w,
+            Vec2::new(48.0, 48.0),
+            16,
+            16,
+            66,
+            0.0,
+            0.0,
+            100,
+            Color::new(200, 100, 50, 255),
+            0.75,
+        );
+        mpool.slot_mut(midx).no_gravity = true;
+        assert_eq!(d.position, mpool.slot(midx).position);
+        assert_eq!(d.velocity, mpool.slot(midx).velocity);
+        assert_eq!(d.frame_x, mpool.slot(midx).frame_x);
     }
 
-    /// W4-g14 — site 62151: wall 76 resolves num 4 and takes the
+    /// W4-g14 — site 62748: wall 76 resolves num 4 and takes the
     /// blue-tinted arm (alpha 75, Color(0,80,255,100), scale 0.75).
     #[test]
     fn w4_g14_wall_76_blue_tint() {
@@ -703,32 +726,86 @@ mod tests {
         streams_agree(&mut gen_rng, &mut mgen);
     }
 
-    /// W4-g14 — the genRand switch arms roll in C# order: wall 27
-    /// (if-chain) and wall 3 (switch) each draw one Next(2); a wall
-    /// that matches neither draws nothing. The type picks mirror the
-    /// drawn polarity.
+    /// W4-g14 — all eleven genRand ladder arms roll in C# order (switch
+    /// 61945-62252 then the 62253-62734 override chain): one draw per
+    /// matching arm and the type mirrors the drawn polarity / range.
+    /// `Next(2)` arms are run under both polarities (one seed per outcome).
     #[test]
     fn w4_g14_wall_genrand_arms_roll_once() {
         let w = world();
         let c = ctx();
-        for (wall, switch_arm) in [(3u16, true), (27u16, false)] {
-            let mut pool = DustPool::new();
-            let mut rng = UnifiedRandom::new(37);
-            let mut gen_rng = UnifiedRandom::new(41);
-            let mut mgen = UnifiedRandom::new(41);
-            let roll = mgen.next_max(2);
-            let idx = kill_wall_make_wall_dust(
-                1, 1, wall, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
-            );
-            let want = if switch_arm {
-                if roll != 0 { 1 } else { 14 }
-            } else if roll != 0 {
-                1
+        #[derive(Clone, Copy)]
+        enum Roll {
+            Ne(i32, i32),
+            Eq(i32, i32),
+            Range(i32, i32),
+        }
+        let cases: &[(u16, Roll)] = &[
+            (3, Roll::Ne(1, 14)),
+            (246, Roll::Ne(1, 14)),
+            (69, Roll::Ne(17, 14)),
+            (264, Roll::Ne(17, 14)),
+            (83, Roll::Eq(1, 117)),
+            (234, Roll::Eq(1, 117)),
+            (269, Roll::Eq(1, 117)),
+            (200, Roll::Ne(70, 69)),
+            (202, Roll::Ne(70, 69)),
+            (288, Roll::Ne(70, 69)),
+            (290, Roll::Ne(70, 69)),
+            (203, Roll::Ne(68, 69)),
+            (291, Roll::Ne(68, 69)),
+            (208, Roll::Ne(125, 155)),
+            (211, Roll::Ne(125, 155)),
+            (296, Roll::Ne(125, 155)),
+            (299, Roll::Ne(125, 155)),
+            (186, Roll::Range(68, 71)),
+            (182, Roll::Ne(23, 6)),
+            (93, Roll::Range(88, 94)),
+            (144, Roll::Ne(118, 10)),
+            (27, Roll::Ne(1, 7)),
+        ];
+        // Two fresh seeds whose first `Next(2)` is 0 and 1 respectively.
+        let mut seed0 = None;
+        let mut seed1 = None;
+        let mut s = 0i32;
+        while seed0.is_none() || seed1.is_none() {
+            if UnifiedRandom::new(s).next_max(2) == 0 {
+                seed0.get_or_insert(s);
             } else {
-                7
-            };
-            assert_eq!(pool.slot(idx).dust_type, want, "wall {wall}");
-            streams_agree(&mut gen_rng, &mut mgen);
+                seed1.get_or_insert(s);
+            }
+            s += 1;
+        }
+        let (seed0, seed1) = (seed0.unwrap(), seed1.unwrap());
+        for &(wall, roll) in cases {
+            for seed in [seed0, seed1] {
+                let mut pool = DustPool::new();
+                let mut rng = UnifiedRandom::new(37);
+                let mut gen_rng = UnifiedRandom::new(seed);
+                let mut mgen = UnifiedRandom::new(seed);
+                let want = match roll {
+                    Roll::Ne(a, b) => {
+                        if mgen.next_max(2) != 0 {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    Roll::Eq(a, b) => {
+                        if mgen.next_max(2) == 0 {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    Roll::Range(lo, hi) => mgen.next_range(lo, hi),
+                };
+                let idx = kill_wall_make_wall_dust(
+                    1, 1, wall, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+                );
+                assert_eq!(pool.slot(idx).dust_type, want, "wall {wall} seed {seed}");
+                streams_agree(&mut gen_rng, &mut mgen);
+            }
         }
     }
 

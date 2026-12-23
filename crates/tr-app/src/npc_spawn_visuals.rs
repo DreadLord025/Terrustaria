@@ -901,7 +901,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
 /// `teleport_dust.rs::portal_color` is the surviving copy (same
 /// canonical `ui::color::hsl_to_rgb`); the merger drops this one with
 /// the teleport family.
-#[cfg(test)] // FOLD-SOURCE duplicate of `main_dust::npc_teleport` (merger drops it; test-only now)
+#[cfg(test)] // FOLD-SOURCE duplicate of `teleport_dust::portal_color` (merger drops it; test-only now)
 pub fn portal_color(color_index: i32) -> Color {
     let rgb = if color_index % 2 != 0 {
         crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)

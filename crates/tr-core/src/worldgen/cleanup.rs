@@ -640,17 +640,27 @@ fn is_it_a_trigger(t: &Tile) -> bool {
 
 /// `Tile.ResetToType` (`Tile.cs:249-259`): liquid 0, `sTileHeader = 32`
 /// (active, no half-brick/actuator/inactive), `bTileHeader`/`bTileHeader2`/
-/// `bTileHeader3` 0 (the slope/paint `meta` and the wall frame — `bTileHeader2/3`
-/// hold wallFrameX/Y, `Tile.cs:454-492`), frames 0, the new kind. The wall is
-/// kept (the C# does not touch it).
-fn reset_to_type(t: &mut Tile, kind: u16) {
-    t.liquid = 0;
-    t.flags = FLAG_ACTIVE;
-    t.meta = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
-    t.wall_frame = 0;
-    t.kind = kind;
+/// `bTileHeader3` 0 (the slope/paint `meta`, the wall frame — `bTileHeader2/3`
+/// hold wallFrameX/Y, `Tile.cs:454-492` — the wall paint/coatings in
+/// `World::extras` and the framing variants in `World::variants`), frames 0,
+/// the new kind. The wall is kept (the C# does not touch it).
+fn reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
+    if !world.in_bounds(x, y) {
+        return;
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.liquid = 0;
+        t.flags = FLAG_ACTIVE;
+        t.meta = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.wall_frame = 0;
+        t.kind = kind;
+    }
+    let idx = world.index(x, y);
+    world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
 }
 
 /// `WorldGen.ClearBrokenTraps` (`WorldGen.cs:27115-27233`): flood-fill the
@@ -696,7 +706,7 @@ fn clear_broken_traps_capped(
         if num <= 0 {
             break;
         }
-        // `:26856` — `Utils.Swap(ref t, ref t2)` with NO clear (e20
+        // `:27131` — `Utils.Swap(ref t, ref t2)` with NO clear (e20
         // research-148 §3b, VERIFIED against the C#): when the inner loop
         // breaks on the 2000-pop cap with `t` still non-empty, the leftover
         // cells survive in the swapped-in `t2` and are processed BEFORE the
@@ -713,7 +723,7 @@ fn clear_broken_traps_capped(
                 break;
             }
             let item = t.remove(0);
-            // `:26867` — InWorld(item, 5).
+            // `:27142` — InWorld(item, 5).
             if item.0 < 5
                 || item.1 < 5
                 || item.0 >= world.width - 5
@@ -721,13 +731,13 @@ fn clear_broken_traps_capped(
             {
                 continue;
             }
-            // `:26872` — `if (tile.wire())`: the RED bit only (`Tile.cs:623-626`),
+            // `:27147` — `if (tile.wire())`: the RED bit only (`Tile.cs:623-626`),
             // not any of the four colours. A blue/green/yellow network is never
             // visited and a red run never walks into a differently-coloured one.
             if !world.wires.get(item.0, item.1, crate::wiring::WireColor::Red) {
                 continue;
             }
-            // `:26874-26875` — record the cell in both lists.
+            // `:27149-27150` — record the cell in both lists.
             visited.push(item);
             list.push(item);
             let tile = world.tile(item.0, item.1).copied().unwrap_or_default();
@@ -740,7 +750,7 @@ fn clear_broken_traps_capped(
             if has_trigger && has_trap {
                 break;
             }
-            // `:26888-26907` — queue the four neighbours not already in list.
+            // `:27163-27182` — queue the four neighbours not already in list.
             for (nx, ny) in [
                 (item.0 - 1, item.1),
                 (item.0 + 1, item.1),
@@ -756,11 +766,11 @@ fn clear_broken_traps_capped(
             break;
         }
     }
-    // `:26915-26918` — a working circuit is left alone.
+    // `:27190-27193` — a working circuit is left alone.
     if has_trigger && has_trap {
         return;
     }
-    // `:26919-26957` — strip the broken network.
+    // `:27194-27232` — strip the broken network.
     for &(x, y) in &list {
         world.wires.set(x, y, crate::wiring::WireColor::Red, false);
         let tile = world.tile(x, y).copied().unwrap_or_default();
@@ -768,7 +778,7 @@ fn clear_broken_traps_capped(
             if let Some(t) = world.tile_mut(x, y) {
                 t.flags &= !crate::tile::FLAG_ACTUATOR;
             }
-            // `:26926-26940` — a boulder above with frameX % 16 == 0 resets
+            // `:27201-27215` — a boulder above with frameX % 16 == 0 resets
             // the 2×2 boulder block above to stone.
             let above = world.tile(x, y - 1).copied().unwrap_or_default();
             if td::SET_BOULDERS.has(above.kind) && above.frame_x % 16 == 0 {
@@ -779,15 +789,13 @@ fn clear_broken_traps_capped(
                             .is_some_and(|t| t.active() && td::SET_BOULDERS.has(t.kind));
                         if boulder {
                             clear_wire_bits(world, x + i, y + j);
-                            if let Some(t) = world.tile_mut(x + i, y + j) {
-                                reset_to_type(t, 1);
-                            }
+                            reset_to_type(world, x + i, y + j, 1);
                         }
                     }
                 }
             }
         }
-        // `:26942-26956` — the trap tile dies (except the statue 105); the
+        // `:27217-27231` — the trap tile dies (except the statue 105); the
         // trigger tile dies too, except the minecart track 314 (frameX = 1).
         // The C# calls the 2-arg `KillTile(x, y)` (`noItem = false` default,
         // `:63517`), but `KillTile` itself forces `noItem = true` whenever
@@ -838,7 +846,7 @@ pub(crate) fn remove_broken_traps(world: &mut World, rng: &mut Rng, opts: &GenOp
 
 // --- W4-d106 R6: Final Cleanup ----------------------------------------------
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:4449`) — the ±380 ocean margins the
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`) — the ±380 ocean margins the
 /// surface partial-liquid clear and the remix conversion band read.
 const BEACH_DISTANCE: i32 = 380;
 
@@ -929,18 +937,30 @@ fn clear_wire_bits(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `Tile.ClearEverything` (`Tile.cs:110-121`): every header + the wall zero.
-fn clear_everything(t: &mut Tile) {
-    t.kind = 0;
-    t.wall = 0;
-    t.liquid = 0;
-    t.flags = 0;
-    t.meta = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
+/// `Tile.ClearEverything` (`Tile.cs:110-121`): every header + the wall zero —
+/// the wall frame (`bTileHeader2/3`), the wall paint/coating bits
+/// (`World::extras`) and the framing variants (`World::variants`) included.
+fn clear_everything(world: &mut World, x: i32, y: i32) {
+    if !world.in_bounds(x, y) {
+        return;
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.wall = 0;
+        t.liquid = 0;
+        t.flags = 0;
+        t.meta = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.wall_frame = 0;
+    }
+    let idx = world.index(x, y);
+    world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
 }
 
-/// `WorldGen.FillWallHolesInArea` (`WorldGen.cs:9886-9898`): the column scan
+/// `WorldGen.FillWallHolesInArea` (`WorldGen.cs:9860-9872`): the column scan
 /// over `[max(left,0), min(right,width)]` (the inclusive bound is guarded by
 /// the `i < width` test), each column's wall-hole fill summed (the total is
 /// unused by the caller).
@@ -954,7 +974,7 @@ fn fill_wall_holes_in_area(world: &mut World, left: i32, top: i32, right: i32, b
     }
 }
 
-/// `WorldGen.FillWallHolesInColumn` (`WorldGen.cs:9900-9926`): walk the column
+/// `WorldGen.FillWallHolesInColumn` (`WorldGen.cs:9874-9900`): walk the column
 /// top→bottom; a wall-0 cell that follows a walled cell starts a hole fill.
 fn fill_wall_holes_in_column(world: &mut World, x: i32, start_y: i32, end_y: i32) -> i32 {
     let mut num = 0;
@@ -977,7 +997,7 @@ fn fill_wall_holes_in_column(world: &mut World, x: i32, start_y: i32, end_y: i32
     num
 }
 
-/// `WorldGen.FillWallHolesInSpot` (`WorldGen.cs:9928-10053`): the 150-cap BFS
+/// `WorldGen.FillWallHolesInSpot` (`WorldGen.cs:9902-10027`): the 150-cap BFS
 /// over the wall-0 region reachable through open (inactive-neighbour) cells,
 /// then the majority-wall fill (default wall 2 when no wall borders the hole).
 /// The wall-count ledger keeps insertion order so the strict-`>` majority pick
@@ -1018,7 +1038,7 @@ fn fill_wall_holes_in_spot(world: &mut World, origin_x: i32, origin_y: i32, max_
                 }
                 continue;
             }
-            // `:9976-10000` — the open-cell test: an inactive neighbour in the
+            // `:9950-9974` — the open-cell test: an inactive neighbour in the
             // horizontal or vertical cross lets the hole spread.
             let mut flag = false;
             for nx in (item.0 - 1)..=(item.0 + 1) {
@@ -1036,7 +1056,7 @@ fn fill_wall_holes_in_spot(world: &mut World, origin_x: i32, origin_y: i32, max_
                 }
             }
             if flag {
-                // `:10003-10022` — left, right, up, down (the C# order).
+                // `:9975-9997` — left, right, up, down (the C# order).
                 for nb in [
                     (item.0 - 1, item.1),
                     (item.0 + 1, item.1),
@@ -1053,7 +1073,7 @@ fn fill_wall_holes_in_spot(world: &mut World, origin_x: i32, origin_y: i32, max_
     if visited.len() == 1 {
         return false;
     }
-    // `:10030-10043` — the majority wall (strict `>` → first-seen wins ties).
+    // `:10004-10017` — the majority wall (strict `>` → first-seen wins ties).
     let mut wall: u16 = 0;
     let mut num = -1i32;
     for &(w, c) in &wall_counts {
@@ -1065,7 +1085,7 @@ fn fill_wall_holes_in_spot(world: &mut World, origin_x: i32, origin_y: i32, max_
     if num == -1 {
         wall = 2;
     }
-    // `:10044-10051` — fill every hole cell that still has no wall.
+    // `:10018-10025` — fill every hole cell that still has no wall.
     for &(x, y) in &visited {
         if let Some(t) = world.tile_mut(x, y) {
             if t.wall == 0 {
@@ -1076,8 +1096,8 @@ fn fill_wall_holes_in_spot(world: &mut World, origin_x: i32, origin_y: i32, max_
     true
 }
 
-/// The sand-family hardened conversion (`WorldGen.cs:22184-22204` /
-/// `:22221-22236`): sand 53 → 397, ebonsand 112 → 398, crimsand 234 → 399,
+/// The sand-family hardened conversion (`WorldGen.cs:22374-22399` /
+/// `:22411-22431`): sand 53 → 397, ebonsand 112 → 398, crimsand 234 → 399,
 /// slush 224 → snow 147, silt 123 → stone 1.
 fn harden_sand(kind: u16) -> u16 {
     match kind {
@@ -1090,14 +1110,14 @@ fn harden_sand(kind: u16) -> u16 {
     }
 }
 
-/// The Final Cleanup whole-world sweep (`WorldGen.cs:22150-22378`), i-outer /
+/// The Final Cleanup whole-world sweep (`WorldGen.cs:22344-22576`), i-outer /
 /// j-inner over the full map. The 323 and dungeon-56 `KillTile` calls draw from
-/// the one FinalCleanup `genRand` (`WorldGen.cs:22301-22318`), threaded in as
+/// the one FinalCleanup `genRand` (`WorldGen.cs:22499-22516`), threaded in as
 /// `rng`; every other arm is a tile-state test.
 /// `ws` is `Main.worldSurface` (the real layer anchor — the port's
 /// `world.world_surface` is only written at the world tail, so the pass reads
 /// `gv.layers()`; see [`final_cleanup`]). The per-cell `TileFrame(i, j)`
-/// (`:22376`) and the palm re-frame (`:22240`) ride the post-pipeline framing
+/// (`:22574`) and the palm re-frame (`:22434`) ride the post-pipeline framing
 /// seam (the port carries no gen-time `TileFrame`).
 fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOptions, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
@@ -1107,7 +1127,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
     let ocean_level = (ws + rock_layer) / 2.0 + 40.0;
     for i in 0..width {
         for j in 0..height {
-            // `:22155-22242` — the sand-family fall column.
+            // `:22349-22436` — the sand-family fall column.
             let sand_kind = kind_at(world, i, j);
             let is_sand = matches!(sand_kind, 53 | 112 | 234 | 224 | 123);
             if world.tile(i, j).is_some_and(|t| t.active())
@@ -1116,13 +1136,13 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
             {
                 let below_active = world.tile(i, j + 1).is_some_and(|t| t.active());
                 let below_cut = crate::tileobject::tile_cut(kind_at(world, i, j + 1));
-                // `:22157` — the surface fall gate.
+                // `:22351` — the surface fall gate.
                 if (j as f64) < ws + 10.0
                     && (!below_active || below_cut)
                     && wall_at(world, i, j + 1) != 191
                     && !super::spider_gem_moss::ocean_depths(world, i, j, ocean_level)
                 {
-                    // `:22159-22168` — the 314-track veto within 10 below.
+                    // `:22353-22362` — the 314-track veto within 10 below.
                     let mut num = 10;
                     let mut num2 = j + 1;
                     for k in num2..(num2 + 10) {
@@ -1131,7 +1151,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                             break;
                         }
                     }
-                    // `:22169-22179` — drop the sand down the open column.
+                    // `:22363-22373` — drop the sand down the open column.
                     while (!world.tile(i, num2).is_some_and(|t| t.active())
                         || crate::tileobject::tile_cut(kind_at(world, i, num2)))
                         && num > 0
@@ -1150,7 +1170,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                         num2 += 1;
                         num -= 1;
                     }
-                    // `:22180-22205` — a full 10-drop onto air hardens the base.
+                    // `:22374-22399` — a full 10-drop onto air hardens the base.
                     if num == 0 && !world.tile(i, num2).is_some_and(|t| t.active()) {
                         if let Some(t) = world.tile_mut(i, num2) {
                             t.kind = harden_sand(sand_kind);
@@ -1160,7 +1180,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                         .tile(i, num2)
                         .is_some_and(|t| t.active() && fc_solid_not_top(t.kind))
                     {
-                        // `:22206-22210` — flatten the solid support.
+                        // `:22400-22404` — flatten the solid support.
                         if let Some(t) = world.tile_mut(i, num2) {
                             t.set_slope(0);
                             t.flags &= !FLAG_HALF_BRICK;
@@ -1170,20 +1190,20 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     .tile(i, j + 1)
                     .is_some_and(|t| fc_solid_not_top(t.kind) && (t.top_slope() || t.half_brick()))
                 {
-                    // `:22212-22216` — flatten a sloped/half support below.
+                    // `:22406-22410` — flatten a sloped/half support below.
                     if let Some(t) = world.tile_mut(i, j + 1) {
                         t.set_slope(0);
                         t.flags &= !FLAG_HALF_BRICK;
                     }
                 } else {
-                    // `:22217-22237` — no fall: harden the sand in place.
+                    // `:22411-22431` — no fall: harden the sand in place.
                     if let Some(t) = world.tile_mut(i, j) {
                         t.kind = harden_sand(sand_kind);
                     }
                 }
-                // `:22238-22241` — the palm above re-frames (framing seam).
+                // `:22432-22435` — the palm above re-frames (framing seam).
             }
-            // `:22243-22247` — sandstone/hardened-sand walls hold lava.
+            // `:22437-22441` — sandstone/hardened-sand walls hold lava.
             let wall = wall_at(world, i, j);
             if (wall == 187 || wall == 216) && liquid_at(world, i, j) > 0 && !remix && !dual_dungeons {
                 if let Some(t) = world.tile_mut(i, j) {
@@ -1191,14 +1211,14 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     t.set_liquid_kind(LiquidKind::Lava);
                 }
             }
-            // `:22248-22252` — the dart trap 137 loses its slope/half-brick.
+            // `:22442-22446` — the dart trap 137 loses its slope/half-brick.
             if kind_at(world, i, j) == 137 {
                 if let Some(t) = world.tile_mut(i, j) {
                     t.set_slope(0);
                     t.flags &= !FLAG_HALF_BRICK;
                 }
             }
-            // `:22253-22300` — the boulder 2x2 normalisation + altar-26 veto.
+            // `:22447-22498` — the boulder 2x2 normalisation + altar-26 veto.
             if world.tile(i, j).is_some_and(|t| t.active() && td::SET_BOULDERS.has(t.kind)) {
                 let (bkind, fx, fy) = {
                     let t = world.tile(i, j).unwrap();
@@ -1224,7 +1244,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 }
                 if flag {
-                    // `:22278-22299` — an altar above: the rolling cactus 484
+                    // `:22476-22497` — an altar above: the rolling cactus 484
                     // becomes hardened sand 397, every other boulder dirt 0.
                     let ty: u16 = if bkind == 484 { 397 } else { 0 };
                     for n in 0..2 {
@@ -1241,11 +1261,11 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 }
             }
-            // `:22301-22304` — a palm 323 in liquid dies.
+            // `:22499-22502` — a palm 323 in liquid dies.
             if kind_at(world, i, j) == 323 && liquid_at(world, i, j) > 0 {
                 kill_tile(world, i, j, true, &mut rng.0);
             }
-            // `:22305-22318` — the dungeon-wall liquid strip.
+            // `:22503-22516` — the dungeon-wall liquid strip.
             if WALL_DUNGEON.contains(&wall) {
                 if let Some(t) = world.tile_mut(i, j) {
                     t.set_liquid_kind(LiquidKind::Water);
@@ -1263,7 +1283,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 }
             }
-            // `:22319-22333` — the minecart-track 314 liquid strip (15 up, 1 down).
+            // `:22517-22531` — the minecart-track 314 liquid strip (15 up, 1 down).
             if world.tile(i, j).is_some_and(|t| t.active() && t.kind == 314) && !extra_liquid {
                 let num10 = 15;
                 let num11 = 1;
@@ -1282,18 +1302,18 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     num12 += 1;
                 }
             }
-            // `:22334-22339` — the gold-coin pile 332 extends onto air below.
+            // `:22532-22537` — the gold-coin pile 332 extends onto air below.
             if world.tile(i, j).is_some_and(|t| t.active() && t.kind == 332)
                 && !world.tile(i, j + 1).is_some_and(|t| t.active())
             {
+                clear_everything(world, i, j + 1);
                 if let Some(t) = world.tile_mut(i, j + 1) {
-                    clear_everything(t);
                     t.flags |= FLAG_ACTIVE;
                     t.kind = 332;
                 }
                 clear_wire_bits(world, i, j + 1);
             }
-            // `:22340-22343` — the surface partial-liquid clear (Clouds veto).
+            // `:22538-22541` — the surface partial-liquid clear (Clouds veto).
             if i > BEACH_DISTANCE
                 && i < width - BEACH_DISTANCE
                 && (j as f64) < ws
@@ -1310,7 +1330,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     t.liquid = 0;
                 }
             }
-            // `:22344-22375` — the painting wall inheritance.
+            // `:22542-22573` — the painting wall inheritance.
             if world.tile(i, j).is_some_and(|t| t.active() && td::SET_PAINTINGS.has(t.kind)) {
                 let no_wall = world.tile(i, j).is_some_and(|t| t.wall == 0);
                 if no_wall && in_world_f(world, i, j, 2) {
@@ -1330,12 +1350,12 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 }
             }
-            // `:22376` — TileFrame(i, j) rides the post-pipeline framing seam.
+            // `:22574` — TileFrame(i, j) rides the post-pipeline framing seam.
         }
     }
 }
 
-/// `WorldGen.GetWorldSize` (`WorldGen.cs:6559-6570`): ≤4200 → 0, ≤6400 → 1,
+/// `WorldGen.GetWorldSize` (`WorldGen.cs:6505-6516`): ≤4200 → 0, ≤6400 → 1,
 /// else 2.
 fn get_world_size(width: i32) -> i32 {
     if width <= 4200 {
@@ -1347,7 +1367,7 @@ fn get_world_size(width: i32) -> i32 {
     }
 }
 
-/// The poo-668 scatter (`WorldGen.cs:22379-22422`): count 3/6/9 by world size
+/// The poo-668 scatter (`WorldGen.cs:22577-22620`): count 3/6/9 by world size
 /// (anniversary ×5), the 3000-attempt valve, `Next(50, w-50)` ×
 /// `Next(50, h-200)` picks, a Dirt-set tile (Mud too under notTheBees) becomes
 /// the Dirtiest Block 668 via ClearTile + active.
@@ -1396,7 +1416,7 @@ fn poo_scatter(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
 }
 
-/// `Final Cleanup` (`GenPassNameID.FinalCleanup`, `WorldGen.cs:22141-22490`)
+/// `Final Cleanup` (`GenPassNameID.FinalCleanup`, `WorldGen.cs:22335-22688`)
 /// — W4-d106 R6. The wall-hole fill, the surface-desert gate, the whole-world
 /// sweep and the poo-668 scatter; the final `Liquid.LiquidCheck` merge sweep
 /// composes at `step_seed_finish`'s tail. The classic body draws the
@@ -1407,22 +1427,22 @@ fn poo_scatter(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
 /// after this pass).
 ///
 /// KEEP-ONE at the batch-B merge (research-312 §1.3/§2.2): the seed `Finish*`
-/// dispatch (`:22423-22447`) rides `step_seed_finish` — g41's
+/// dispatch (`:22621-22645`) rides `step_seed_finish` — g41's
 /// `finish_no_traps.rs` / `not_the_bees.rs` / `finish_remix.rs` hosts own those
 /// tails (d106's local copies dropped, re-running would double-draw); the
-/// ShimmerCleanUp arm (`:22472`) composes at g36's graft (g36's
+/// ShimmerCleanUp arm (`:22670`) composes at g36's graft (g36's
 /// `shimmer.rs::shimmer_clean_up` is the survivor). The vampire /
 /// ShimmerSpawnHalfOfWorld / RainbowSand arms read flags the port's classic
 /// path never sets (documented stand-ins); `FinalizeSecretSeeds` + the
 /// anniversary paint-trees tail ride `step_seed_finish` (`micro_finish` /
 /// `micro_surface`); the NPC / angler / extra-spawn tails are no-port-state
-/// no-ops. `notTheBees = false` / `getGoodWorldGen = false` (`:22486-22487`)
+/// no-ops. `notTheBees = false` / `getGoodWorldGen = false` (`:22684-22685`)
 /// are static resets the port's immutable `opts` does not model.
 pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut Streams, opts: &GenOptions) {
     let ws = gv.layers().world_surface;
     let rock_layer = gv.layers().rock_layer;
     // A1-1: ONE FinalCleanup pass stream for the whole body (the C#
-    // `genRand` at `:22141-22490` is a single per-pass UnifiedRandom). The
+    // `genRand` at `:22335-22688` is a single per-pass UnifiedRandom). The
     // surface-desert head gate and the poo scatter draw from it in order; the
     // stashed continuation feeds `step_seed_finish`.
     let mut fc_rng = streams.pass_rng();
@@ -1432,9 +1452,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // The live slot mirror follows the same poke (the `World::tile_solid_484`
     // model; the classic world keeps 484 non-solid to the end of worldgen).
     world.tile_solid_484 = false;
-    // `:22144` — the wall-hole fill over the surface band.
+    // `:22338` — the wall-hole fill over the surface band.
     fill_wall_holes_in_area(world, 0, 0, world.width, ws as i32);
-    // `:22146-22149` — the surface-desert gate
+    // `:22340-22343` — the surface-desert gate
     // (`surfaceIsDesertNormalFunction` = surfaceIsDesert && !noSurface).
     if opts.micro_flags.contains(MicroSeedFlags::SURFACE_IS_DESERT)
         && !opts.micro_flags.contains(MicroSeedFlags::NO_SURFACE)
@@ -1448,21 +1468,21 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
             active,
         );
     }
-    // `:22150-22378` — the whole-world sweep.
+    // `:22344-22576` — the whole-world sweep.
     final_cleanup_sweep(world, ws, rock_layer, opts, &mut fc_rng);
-    // `:22379-22422` — the poo-668 scatter, continuing the pass stream above.
+    // `:22577-22620` — the poo-668 scatter, continuing the pass stream above.
     poo_scatter(world, &mut fc_rng, opts);
     // Matrix-88 §6.4 stream note (a): stash the scatter's Rng so the
     // ShimmerCleanUp compose-hunk at `step_seed_finish`'s tail CONTINUES the
     // scatter's draw sequence (the C# genRand is ONE per-pass instance; a
     // fresh `pass_rng("Final Cleanup")` would replay the scatter's draws).
-    // A1-1: the merge sweep at `:22473-22483` is part of the same FinalCleanup
+    // A1-1: the merge sweep at `:22671-22681` is part of the same FinalCleanup
     // pass, but the C# runs it AFTER `ShimmerCleanUp`; the port therefore
     // executes it once, at the tail of `step_seed_finish`, continuing the
-    // stream stashed below (`WorldGen.cs:22473-22483`). Snapshotting the
+    // stream stashed below (`WorldGen.cs:22671-22681`). Snapshotting the
     // continuation into `gv` lets that step resume the same stream.
     gv.final_cleanup_rng = Some(fc_rng);
-    // `:22423-22447` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
+    // `:22621-22645` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
     // drunk / NotTheBees+FinishNotTheBees / FinishGetGoodWorld / FinishRemixWorld)
     // rides `step_seed_finish` — the M5-SEED-1 seam. KEEP-ONE at the batch-B
     // merge: g41's `finish_no_traps.rs` / `not_the_bees.rs` / `finish_remix.rs`
@@ -1476,19 +1496,19 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // ported there; `RandomizeWorldSpawn` stays blocked on the unported
     // `Utils.CheckForGoodTeleportationSpot`).
     // `:22665` — FinalizeSecretSeeds rides `step_seed_finish`.
-    // `:22468-22471` — the anniversary paint-trees/mushrooms tail rides
+    // `:22666-22669` — the anniversary paint-trees/mushrooms tail rides
     // `step_seed_finish` (the M5-SEED-1 seam).
-    // `:22472` — ShimmerCleanUp: KEEP-ONE (research-88 §2.1/§6.4/§7,
+    // `:22670` — ShimmerCleanUp: KEEP-ONE (research-88 §2.1/§6.4/§7,
     // research-312 §2.2): g36's `shimmer.rs::shimmer_clean_up` is the surviving
     // arm and composes at the TAIL of g41's `step_seed_finish` on the threaded
     // scatter Rng at the g36 graft. d106's local copy (plus `shimmerator`)
     // dropped here; the call re-lands with the compose-hunk (the stream-trap
     // fix — ONE `pass_rng("Final Cleanup")` through scatter → cleanup — is
     // published in research-312 §2.2 and pinned by the retire witness).
-    // `:22473-22483` — the final whole-world LiquidCheck merge sweep is
+    // `:22671-22681` — the final whole-world LiquidCheck merge sweep is
     // executed once, in `pipeline.rs::step_seed_finish`, after this pass's
     // `Finish*` tails and `ShimmerCleanUp` (the C# order).
-    // `:22484-22488` — ExtraSpawnPointManager / TownNPCPositionsCleanup /
+    // `:22682-22686` — ExtraSpawnPointManager / TownNPCPositionsCleanup /
     // AnglerQuestSwap are no-port-state no-ops; the `notTheBees = false` /
     // `getGoodWorldGen = false` static resets do not map onto immutable opts.
 }
@@ -1572,7 +1592,9 @@ mod tests {
     /// [`clear_broken_traps_capped`] calls it over the 2×2 block.
     #[test]
     fn reset_to_type_clears_the_wall_frame_and_headers() {
-        let mut t = Tile {
+        let mut w = World::new("cleanup".into(), 200, 200);
+        let idx = w.index(100, 100);
+        w.tiles[idx] = Tile {
             kind: 138,
             wall: 4,
             frame_x: 18,
@@ -1585,7 +1607,10 @@ mod tests {
             meta: 0xff,
             wall_frame: 0x23,
         };
-        reset_to_type(&mut t, 1);
+        w.set_extras_at(idx, 0xe7);
+        w.variants[idx] = 0x0f;
+        reset_to_type(&mut w, 100, 100, 1);
+        let t = *w.tile(100, 100).unwrap();
         assert_eq!(t.kind, 1, "the new kind");
         assert_eq!(t.wall, 4, "the wall is kept (Tile.cs:249-259)");
         assert_eq!(t.wall_frame, 0, "bTileHeader2/3 zeroed -> wall_frame 0");
@@ -1593,6 +1618,36 @@ mod tests {
         assert_eq!(t.flags, FLAG_ACTIVE, "only the active bit survives");
         assert_eq!(t.meta, 0, "slope + paint cleared");
         assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!(w.extras_at(idx), 0, "bTileHeader coatings/paint zeroed");
+        assert_eq!(w.frame_number(idx), 0, "bTileHeader2 frameNumber zeroed");
+        assert_eq!(w.wall_frame_number(idx), 0, "bTileHeader2 wallFrameNumber zeroed");
+    }
+
+    /// audit 4 c30158-c30161 (`Tile.cs:110-121`): `ClearEverything` zeroes
+    /// every header — wall_frame, the `extras` paint/coating bits and the
+    /// `variants` framing pair — plus the wall and the kind.
+    #[test]
+    fn clear_everything_zeroes_wall_frame_extras_and_variants() {
+        let mut w = World::new("cleanup".into(), 200, 200);
+        let idx = w.index(100, 100);
+        w.tiles[idx] = Tile {
+            kind: 332,
+            wall: 4,
+            frame_x: 18,
+            frame_y: 36,
+            liquid: 120,
+            flags: 0xff,
+            meta: 0xff,
+            wall_frame: 0x23,
+        };
+        w.set_extras_at(idx, 0xff);
+        w.variants[idx] = 0x0f;
+        clear_everything(&mut w, 100, 100);
+        let t = *w.tile(100, 100).unwrap();
+        assert_eq!(t, Tile::default(), "ClearEverything -> default tile");
+        assert_eq!(w.extras_at(idx), 0);
+        assert_eq!(w.frame_number(idx), 0);
+        assert_eq!(w.wall_frame_number(idx), 0);
     }
 
     // --- W4-d106 R5 witnesses (written NOT run — code-only branch) ----------
@@ -1723,7 +1778,7 @@ mod tests {
         gv
     }
 
-    /// The sand-fall column (`:22155-22205`): a sand tile over air near the
+    /// The sand-fall column (`:22349-22431`): a sand tile over air near the
     /// surface drops down the open column; a full 10-drop onto air hardens the
     /// base to 397. The world is 1024 wide so the column sits outside the ±380
     /// `oceanDepths` beach margins (a 512-wide world is all beach).
@@ -1743,7 +1798,7 @@ mod tests {
         assert_eq!(w.tile(512, 100).unwrap().kind, 53, "the origin stays sand");
     }
 
-    /// The poo-668 scatter (`:22379-22422`) is deterministic (a == b) and
+    /// The poo-668 scatter (`:22577-22620`) is deterministic (a == b) and
     /// converts Dirt-set tiles to the Dirtiest Block 668.
     #[test]
     fn r6_the_poo_scatter_is_deterministic() {
@@ -1769,7 +1824,7 @@ mod tests {
         assert!((1..=3).contains(&poo), "the poo blocks landed: {poo}");
     }
 
-    /// The wall-hole fill (`:9886-10053`): a wall-0 pocket enclosed by walls
+    /// The wall-hole fill (`:9860-10027`): a wall-0 pocket enclosed by walls
     /// fills with the majority wall; the 150-cap and the single-cell veto hold.
     #[test]
     fn r6_the_wall_hole_fill_uses_the_majority_wall() {
@@ -1811,7 +1866,7 @@ mod tests {
 
     // --- W4-d106 retire witnesses (written NOT run — code-only branch) -------
 
-    /// The final LiquidCheck merge sweep (`:22473-22483`) visits y-OUTER /
+    /// The final LiquidCheck merge sweep (`:22671-22681`) visits y-OUTER /
     /// x-INNER: a lava cell with a water neighbour to its LEFT merges to
     /// obsidian 56 only when the left cell was already zeroed by the earlier
     /// visit in the same row — a x-outer sweep would see the water still

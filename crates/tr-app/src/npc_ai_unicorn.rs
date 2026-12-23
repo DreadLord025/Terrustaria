@@ -99,20 +99,8 @@ fn target_player<'a>(npc: &Npc, player: &'a Player) -> &'a Player {
 
 /// W4-f42 — the session-player `TargetCandidate` (the inline shape the
 /// chase arm uses, hoisted for the Tumbleweed's desert-despawn retarget).
-fn cand_of(player: &Player) -> TargetCandidate {
-    TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    }
+fn cand_of(player: &Player, kind: NpcKind) -> TargetCandidate {
+    crate::npc_target::session_candidate_for(player, kind)
 }
 
 /// The shared chase/turn state machine + movement core of
@@ -380,7 +368,8 @@ pub(crate) fn unicorn_step_with_dust(
     // session player IS the target (the `zone_desert` pre-stamp).
     if tumbler && !npc.zone_desert {
         let num9 = npc.facing;
-        target_closest(npc, world, &[cand_of(p)], true, 26, 0);
+        let cand = cand_of(p, npc.kind);
+        target_closest(npc, world, &[cand], true, 26, 0);
         if !npc.zone_desert {
             npc.encourage_despawn(10);
             npc.ai[3] = num;
@@ -401,7 +390,8 @@ pub(crate) fn unicorn_step_with_dust(
         if (horseman || npc.kind == NpcKind::Hellhound) && !world.pumpkin_moon {
             npc.encourage_despawn(10);
         } else {
-            target_closest(npc, world, &[cand_of(player)], true, 26, 0);
+            let cand = cand_of(player, npc.kind);
+            target_closest(npc, world, &[cand], true, 26, 0);
         }
     } else {
         // `:63341-63365` — the wander tail.

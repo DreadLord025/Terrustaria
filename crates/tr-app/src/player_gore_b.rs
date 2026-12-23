@@ -1,9 +1,10 @@
 //! Player-side `Gore.NewGore*` sites, wave B: the dash launch + the
 //! sandstorm hold visuals + the team-hair-dye sparkle
 //! (`Player.cs:21194-24474`). W4-g17 wiring wave: the dash==1 tail is
-//! LIVE — the `player.rs` dash start queues `pending_dash_gores` and
-//! `world_sim::player`'s drain runs [`dash_launch_gores`] on the
-//! `UpdatePlayers` stream. The hair-dye GORE arm is LIVE too:
+//! LIVE — `player.rs` queues `pending_dash_dust` and its
+//! `take_dash_dust()` hands `DashDust { dash: 1, active: false }` to
+//! `world_sim::player`'s `UpdatePlayers` drain, which runs
+//! [`dash_launch_gores`]. The hair-dye GORE arm is LIVE too:
 //! `UpdateHairDyeDust`'s `:24461-24472` half runs through
 //! [`hair_dye_gore_arm`] from the same tick-tail drain that calls
 //! `player_dust2::hair_dye_puff` (which owns only the `:24449-24460` dust
@@ -41,7 +42,7 @@
 //! * Hair dye: the `Next(45)` dust gate ALWAYS draws; the `Next(225)`
 //!   gore gate ALWAYS draws (the C# runs both ifs unconditionally).
 //!   When the gore gate hits: `Next(276,283)` type, the position
-//!   `Next(width)` + `Next(8)` (2), kicks (2), then the six post
+//!   `Next(width)` + `Next(8)` (2), kicks (2), then the five post
 //!   rolls: X/Y `Next(-50,51)` multipliers, scale `Next(-20,21)`,
 //!   X/Y `Next(-50,51)` adds, the Y decrement and the `+vel*0.2`
 //!   (the last two are arithmetic).
@@ -214,7 +215,7 @@ pub struct HairDyeGoreState {
 
 /// `Player.UpdateHairDyeDust`'s DUST arm (`Player.cs:24449-24460`):
 /// the `Next(45)` gate ALWAYS draws; when it hits, one type
-/// `Next(139,143)` dust + the six post rolls. Test-only twin of the live
+/// `Next(139,143)` dust + the five post rolls. Test-only twin of the live
 /// `player_dust2::hair_dye_puff` dust half; it must run FIRST in C# order
 /// (the gore arm's `Next(225)` gate follows it).
 #[allow(dead_code)] // UNWIRED twin — reachable only from `mod tests`; the live half is `player_dust2::hair_dye_puff`
@@ -233,7 +234,7 @@ pub fn hair_dye_dust_arm(
             rng, ctx, world, Vec2::new(state.x, state.y),
             state.width, 8, ty, 0.0, 0.0, 0, Color::default(), 1.2,
         );
-        // `:24452-24459` — the six rolls + the arithmetic tail.
+        // `:24452-24459` — the five rolls + the arithmetic tail.
         let d = dust.slot_mut(idx);
         d.velocity.x *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
         d.velocity.y *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
@@ -248,7 +249,7 @@ pub fn hair_dye_dust_arm(
 /// `Player.UpdateHairDyeDust`'s GORE arm (`Player.cs:24461-24472`,
 /// site 4): the `Next(225)` gate ALWAYS draws; when it hits, type
 /// `Next(276,283)` at `(x + Next(width), y + Next(8))`, the player
-/// velocity, then the six post rolls. LIVE: `world_sim::player`'s hair-dye
+/// velocity, then the five post rolls. LIVE: `world_sim::player`'s hair-dye
 /// drain calls this right after `player_dust2::hair_dye_puff` (the dust
 /// half) on the same `UpdatePlayers` stream, so the gate + spawn fire once.
 pub fn hair_dye_gore_arm(
@@ -268,7 +269,7 @@ pub fn hair_dye_gore_arm(
         );
         let vel = Vec2::new(state.vx, state.vy);
         let idx = gore.new_gore(rng, world, pos, vel, ty, 1.0);
-        // `:24464-24471` — the six rolls + the arithmetic tail.
+        // `:24464-24471` — the five rolls + the arithmetic tail.
         let g = gore.slot_mut(idx);
         g.velocity.x *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
         g.velocity.y *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
@@ -416,7 +417,7 @@ mod tests {
                 break;
             }
         }
-        let seed = hit_seed.expect("a both-gates seed exists in 0..500");
+        let seed = hit_seed.expect("a both-gates seed exists in 0..2_000_000");
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(seed);

@@ -9,11 +9,11 @@
 //! `NPC.cs:11550`).
 //!
 //! **WIRED.** `NpcKind::LostGirl` carries `ai_style() == 42` (the
-//! `npc/data.rs` rows) and `update_rng`'s `42 =>` arm (`npc.rs:9872-9878`)
-//! runs [`lost_girl_ai`] every tick (`npc.rs:9876`); on the transform tick
+//! `npc/data.rs` rows) and `update_rng`'s `42 =>` arm (`npc.rs:9886-9892`)
+//! runs [`lost_girl_ai`] every tick (`npc.rs:9890`); on the transform tick
 //! the arm swaps the kind via `Npc::transform_to_kind(NpcKind::Nymph)`
-//! (`npc.rs:9877`), which also resets `frame_counter` (`npc.rs:16305`,
-//! inside `fn transform_to_kind` at `npc.rs:16251`). [`transform_to`]
+//! (`npc.rs:9891`), which also resets `frame_counter` (`npc.rs:16321`,
+//! inside `fn transform_to_kind` at `npc.rs:16267`). [`transform_to`]
 //! with [`NYMPH`] applies the `Transform(196)` maths (`NPC.cs:30413`)
 //! inside the lost-girl step.
 //!
@@ -43,7 +43,7 @@
 //! * `frameCounter = 0.0` (`SetDefaults`, `NPC.cs:8569`) is written by
 //!   [`transform_to`] into the public `Npc::frame_counter` beside the
 //!   `frame` reset (the `transform_to_kind` / `update_stardust_cell`
-//!   convention, `npc.rs:16305`).
+//!   convention, `npc.rs:16321`).
 //! * The stat swap (damage 10→35, defense 30→16, kb 0.5→0.4, rarity 2,
 //!   value 2 gold both) rides the kind tables — [`LOST_GIRL`]/[`NYMPH`]
 //!   carry the cited rows for the wiring step; only `lifeMax` (the
@@ -115,7 +115,7 @@ pub const NYMPH: KindDefaults = KindDefaults {
 /// `SetTargetTrackingValues` keys its bottom-edge facing arm on
 /// `aiStyle == 3` (`:78717-78723`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
-    let cand = crate::npc_target::session_candidate(player);
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, ai_style, 0);
@@ -125,7 +125,7 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// default arguments the arm passes (`Transform(196)`: ai0..3 = 0,
 /// `withReposition = true`), on the host path (`Main.netMode != 1`,
 /// `:82066`). The kind/stat-table swap is `Npc::transform_to_kind`
-/// (`npc.rs:9877`, the arm's caller); this applies the generic Transform
+/// (`npc.rs:9891`, the arm's caller); this applies the generic Transform
 /// maths the C# runs around `SetDefaults`.
 pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDefaults) {
     // `:82068-82071` — the value-zero flag and the life share inputs.
@@ -211,7 +211,7 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
 /// One fixed step of the aiStyle-42 arm (`NPC.cs:30386-30416`). Returns
 /// `true` on the tick `Transform(196)` fires (`:30413`) — the transform
 /// maths is applied via [`transform_to`] with [`NYMPH`]; the arm's caller
-/// (`npc.rs:9876-9878`) then swaps `npc.kind` via
+/// (`npc.rs:9890-9892`) then swaps `npc.kind` via
 /// `Npc::transform_to_kind(NpcKind::Nymph)`. No RNG parameter: the arm is
 /// draw-free by construction (see the module doc).
 pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {

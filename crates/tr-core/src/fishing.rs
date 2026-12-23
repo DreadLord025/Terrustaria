@@ -1526,20 +1526,24 @@ mod tests {
 // The catch side of the engine: `FishDropRuleList.TryGetItemDropType`
 // (`FishDropRuleList.cs:10-21`) walks the registered rules in order and
 // the first whose conditions and rarity match wins; stoppers (an empty
-// item list) end the walk with no item (`FishDropRule.cs:15-51`). This
+// item list, or a `Rarity.Any` rule with `ChanceDenominator == ChanceNumerator`
+// — `FishDropRule.IsStopper` `:15-29`) end the walk with no item
+// (`FishDropRule.cs:15-51`). This
 // half of the module ports the rule machinery (`FishDropRule.cs`,
 // `AFishDropRulePopulator.cs`'s condition/rarity families `:41-172`),
 // the full vanilla table (`GameContentFishDropPopulator.cs`'s 142
 // invocations -> 158 rules, in `Populate()`'s execution order `:10-30`),
 // the quest-fish gating (`FishingConditions.cs:5-27`), the context
-// preparation (`Projectile.PrepareFishingContext` `:20857-20908`), the
-// enemy roll (`FishingCheck_RollEnemySpawns` `:20804-20835`) and the
-// lava fallback (`Projectile.cs:20774-20797`).
+// preparation (`Projectile.PrepareFishingContext` `:20884-20935`), the
+// enemy roll (`FishingCheck_RollEnemySpawns` `:20831-20862`) and the
+// lava fallback (`Projectile.cs:20801-20824`).
 //
 // Deviations (ANALYSIS "Fishing drop rules (M7-FISH-2)"): the bobber
 // projectile's flight (aiStyle 61) and the chum-bucket projectile stay
-// out until the pole family lands; the RNG rides the caller's stream,
-// so a roll is fully deterministic per seed.
+// out until the pole family lands; the rule walk draws on its own
+// `rule_random()` stream (`Projectile._context.Random`, fixed seed 1 —
+// the C# `TickCount` seed is unobservable), never on the caller's
+// `Main.rand` stream, so post-bite caller draws stay aligned.
 
 /// `AFishingCondition`'s registered families
 /// (`AFishDropRulePopulator.cs:99-172`) plus the two quest-fish variants
@@ -1681,7 +1685,7 @@ pub struct FishingContext {
     pub blood_moon: bool,
     /// `Main.rockLayer` — kept as f64: the C# compares the int tile row
     /// against the fractional boundary (`AFishDropRulePopulator.cs:147`,
-    /// `Projectile.cs:20897`), so truncating it flips the equality edge.
+    /// `Projectile.cs:20924`), so truncating it flips the equality edge.
     pub rock_layer: f64,
     pub combat_book_was_used: bool,
     pub world_width: i32,
@@ -2121,7 +2125,7 @@ pub fn vanilla_drop_rules() -> FishDropRuleList {
     list
 }
 
-/// `Projectile.PrepareFishingContext` (`:20857-20908`): the zone reads,
+/// `Projectile.PrepareFishingContext` (`:20884-20935`): the zone reads,
 /// the dungeon gate, the jungle's 50% nullification, the remix surface
 /// rule, the evil XOR, the snow/jungle tie-break, the dungeon's desert
 /// clear, the remix-ocean roll and the infected-desert roll. Mutates the
@@ -2133,15 +2137,15 @@ pub fn prepare_fishing_context(c: &mut FishingContext, rng: &mut dyn DropRng) {
     let mut snow = c.zone_snow;
     let mut dungeon = c.zone_dungeon;
     let mut desert = c.zone_desert;
-    // `:20864-20867` — the dungeon needs Skeletron.
+    // `:20891-20894` — the dungeon needs Skeletron.
     if !c.downed_boss3 {
         dungeon = false;
     }
-    // `:20868-20871` — the jungle's coin nullification.
+    // `:20895-20898` — the jungle's coin nullification.
     if c.not_the_bees_world && !c.remix_world && rng.next_range(0, 2) == 0 {
         jungle = false;
     }
-    // `:20872-20887` — the remix surface clears both evils; otherwise the
+    // `:20899-20914` — the remix surface clears both evils; otherwise the
     // evil XOR keeps exactly one.
     if c.remix_world && c.height_level == 0 {
         corrupt = false;
@@ -2153,20 +2157,20 @@ pub fn prepare_fishing_context(c: &mut FishingContext, rng: &mut dyn DropRng) {
             corrupt = false;
         }
     }
-    // `:20888-20891` — the snow/jungle tie-break drops the snow half.
+    // `:20915-20918` — the snow/jungle tie-break drops the snow half.
     if snow && jungle && rng.next_range(0, 2) == 0 {
         snow = false;
     }
-    // `:20892-20896` — the dungeon clears the desert.
+    // `:20919-20923` — the dungeon clears the desert.
     if dungeon {
         desert = false;
     }
-    // `:20897` — the remix ocean's 1-in-3 roll under the rock layer.
+    // `:20924` — the remix ocean's 1-in-3 roll under the rock layer.
     let remix_ocean = c.remix_world
         && c.height_level == 1
         && (c.y as f64) >= c.rock_layer
         && rng.next_range(0, 3) == 0;
-    // `:20905` — the infected desert's coin.
+    // `:20932` — the infected desert's coin.
     let infected_desert = desert && rng.next_range(0, 2) == 0;
     c.rolled_corruption = corrupt;
     c.rolled_crimson = crimson;
@@ -2177,7 +2181,7 @@ pub fn prepare_fishing_context(c: &mut FishingContext, rng: &mut dyn DropRng) {
     c.rolled_remix_ocean = remix_ocean;
 }
 
-/// `FishingCheck_RollEnemySpawns` (`Projectile.cs:20804-20835`): the
+/// `FishingCheck_RollEnemySpawns` (`Projectile.cs:20831-20862`): the
 /// blood-moon spawn roll — the early-out (lava/honey/day), the `Next(6)`
 /// gate (3 with the BloodRod), then the red-slime / hardmode / classic
 /// tables.
@@ -2191,7 +2195,7 @@ pub fn roll_enemy_spawns(
     unlocked_slime_red_spawn: bool,
     rng: &mut dyn DropRng,
 ) -> i32 {
-    // `:20806` — the early-out.
+    // `:20833` — the early-out.
     if in_lava || in_honey || !blood_moon || day_time {
         return 0;
     }
@@ -2202,7 +2206,7 @@ pub fn roll_enemy_spawns(
     if rng.next_range(0, max_value) != 0 {
         return 0;
     }
-    // `:20819-20833` — the spawn table.
+    // `:20846-20860` — the spawn table.
     if !unlocked_slime_red_spawn && rng.next_range(0, 5) == 0 {
         return 682;
     }
@@ -2218,7 +2222,7 @@ pub fn roll_enemy_spawns(
     pool[rng.next_range(0, pool.len() as i32) as usize] as i32
 }
 
-/// The catch's lava fallback (`Projectile.cs:20774-20797`): the lava-capable
+/// The catch's lava fallback (`Projectile.cs:20801-20824`): the lava-capable
 /// count across `IsLavaBait[bait]`, `CanFishInLava[pole]` and
 /// `accLavaFishing` — `>= 3` adds 480 ticks to `localAI[1]`, `>= 2` adds 240.
 /// The middle argument is the POLE-ONLY set membership (`ItemID.cs:1305`:
@@ -2247,10 +2251,10 @@ pub fn lava_fallback_ticks(
     }
 }
 
-/// `SetFishingCheckResults`' outcome (`Projectile.cs:20739-20802`): the
+/// `SetFishingCheckResults`' outcome (`Projectile.cs:20766-20829`): the
 /// bobber's post-bite state. The caller writes `ai[1]`, `localAI[1]`,
 /// `localAI[2]` and `netUpdate` from it; the sonar popup/sound and the
-/// lava-fishing achievement (19, `:20798-20801`) ride the caller.
+/// lava-fishing achievement (19, `:20825-20828`) ride the caller.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FishingResults {
     /// The rolled item (`FishDropsDB.TryGetItemDropType`), 0 = none.
@@ -2266,18 +2270,18 @@ pub struct FishingResults {
     pub local_ai2: f32,
     /// A bite landed (item or enemy) — `netUpdate = true`.
     pub net_update: bool,
-    /// W4-c36 — `:20798-20801`: `fisher.CanFishInLava && fisher.inLava` fires
+    /// W4-c36 — `:20825-20828`: `fisher.CanFishInLava && fisher.inLava` fires
     /// `HandleSpecialEvent(19)` → GO_LAVA_FISHING ("Do"). The pure fn reports
     /// the condition; the caller completes the row.
     pub lava_fishing_achievement: bool,
 }
 
-/// `SetFishingCheckResults` (`Projectile.cs:20739-20802`): the enemy roll,
+/// `SetFishingCheckResults` (`Projectile.cs:20766-20829`): the enemy roll,
 /// the item roll, the bite-countdown writes and the lava fallback. Draw
-/// order: enemy roll (`:20741`) → item roll (`:20742`) → the item arm's
-/// `Next(-240,-90)` (`:20754`) → the enemy arm's `Next(-240,-90)` (`:20768`,
+/// order: enemy roll (`:20768`) → item roll (`:20769`) → the item arm's
+/// `Next(-240,-90)` (`:20781`) → the enemy arm's `Next(-240,-90)` (`:20795`,
 /// OVERWRITES the item arm when both landed — the verbatim quirk). The lava
-/// fallback (`:20774-20797`) fires only when NEITHER landed.
+/// fallback (`:20801-20824`) fires only when NEITHER landed.
 pub fn set_fishing_check_results(
     attempt: &FishingAttempt,
     zones: &FishingContext,
@@ -2292,7 +2296,7 @@ pub fn set_fishing_check_results(
     acc_lava_fishing: bool,
     rng: &mut dyn DropRng,
 ) -> FishingResults {
-    // `:20741` — the enemy roll.
+    // `:20768` — the enemy roll.
     let rolled_enemy = roll_enemy_spawns(
         attempt.in_lava,
         attempt.in_honey,
@@ -2303,7 +2307,7 @@ pub fn set_fishing_check_results(
         unlocked_slime_red_spawn,
         rng,
     );
-    // `:20742` — the item roll (the AnyEnemies stopper reads the enemy).
+    // `:20769` — the item roll (the AnyEnemies stopper reads the enemy).
     // C# runs the rule walk on `FishingContext.Random` (`FishingContext.cs:8`,
     // the static `Projectile._context`, `Projectile.cs:507`), a separate
     // `UnifiedRandom` whose draws never advance `Main.rand`; the caller's
@@ -2323,7 +2327,7 @@ pub fn set_fishing_check_results(
         ..Default::default()
     };
     let mut flag = false;
-    // `:20744-20759` — the item arm.
+    // `:20771-20786` — the item arm.
     if rolled_item > 0 {
         out.ai1 = rng.next_range(-240, -90) as f32 - attempt.fishing_level as f32;
         out.local_ai1 = rolled_item as f32;
@@ -2331,7 +2335,7 @@ pub fn set_fishing_check_results(
         out.net_update = true;
         flag = true;
     }
-    // `:20760-20773` — the enemy arm (overwrites the item arm's writes).
+    // `:20787-20800` — the enemy arm (overwrites the item arm's writes).
     if rolled_enemy > 0 {
         out.ai1 = rng.next_range(-240, -90) as f32 - attempt.fishing_level as f32;
         out.local_ai1 = -rolled_enemy as f32;
@@ -2339,23 +2343,23 @@ pub fn set_fishing_check_results(
         out.net_update = true;
         flag = true;
     }
-    // `:20774-20797` — the lava fallback (no bite, in lava).
+    // `:20801-20824` — the lava fallback (no bite, in lava).
     if !flag && attempt.in_lava {
-        // `:20781` — the middle source is the POLE-ONLY
+        // `:20808` — the middle source is the POLE-ONLY
         // `ItemID.Sets.CanFishInLava[PoleItemType]` (`ItemID.cs:1305`:
         // 2422 only), NOT `attempt.can_fish_in_lava` — that field is the
-        // pole/bait/accessory OR (`:20637`) the condition and achievement
+        // pole/bait/accessory OR (`:20663`) the condition and achievement
         // read, so passing it here double-counted bait/accessory.
         let pole_can_fish_in_lava = pole_item == 2422;
         out.local_ai1 +=
             lava_fallback_ticks(is_lava_bait, pole_can_fish_in_lava, acc_lava_fishing);
     }
-    // W4-c36 — `:20798-20801`: the lava-fishing achievement condition.
+    // W4-c36 — `:20825-20828`: the lava-fishing achievement condition.
     out.lava_fishing_achievement = attempt.can_fish_in_lava && attempt.in_lava;
     out
 }
 
-/// `AI_061`'s negative-`ai[1]` bite kick (`Projectile.cs:53843-53860`): while
+/// `AI_061`'s negative-`ai[1]` bite kick (`Projectile.cs:54768-54785`): while
 /// the countdown runs negative, a settled bobber (`velocity.Y == 0`, or
 /// honey-wet with `|velocity.Y| <= 0.01`) gets a random kick and its wet
 /// flags clear; then `ai[1] += Next(1,5)`, clamped to 0 with `localAI[1] = 0`
@@ -2368,13 +2372,13 @@ pub fn bite_kick(
     rng: &mut dyn DropRng,
 ) -> (f32, f32, Option<(f32, f32)>, bool) {
     let mut kick = None;
-    // `:53845-53852` — the kick (the wet-flag clears ride the caller).
+    // `:54770-54777` — the kick (the wet-flag clears ride the caller).
     if velocity_y == 0.0 || (honey_wet && velocity_y.abs() <= 0.01) {
         let vy = rng.next_range(100, 500) as f32 * 0.015;
         let vx = rng.next_range(-100, 101) as f32 * 0.015;
         kick = Some((vx, vy));
     }
-    // `:53853-53859` — the countdown advance.
+    // `:54778-54784` — the countdown advance.
     let mut ai1 = ai1 + rng.next_range(1, 5) as f32;
     let mut local_ai1 = local_ai1;
     let mut net = false;
@@ -2386,7 +2390,7 @@ pub fn bite_kick(
     (ai1, local_ai1, kick, net)
 }
 
-/// `AI_061_FishingBobber_GetWaterLine` (`Projectile.cs:53863-53891`): the
+/// `AI_061_FishingBobber_GetWaterLine` (`Projectile.cs:54788-54819`): the
 /// liquid surface line at the bobber's centre column — the tile above, the
 /// tile itself, then the tile below, each `Y*16 - liquid/16`; the fallback
 /// is the bobber's bottom edge.

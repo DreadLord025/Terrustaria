@@ -394,6 +394,7 @@ impl WorldGenJob {
                     &opts,
                     Some(&mut chest_stock),
                     Some(&mut chest_prefix_sweep),
+                    Some(crate::registry::item_rare),
                     &mut hook,
                 );
                 // `GenerateWorld`'s finally clears `isGeneratingOrLoadingWorld`
@@ -464,7 +465,11 @@ impl WorldGenJob {
                                     // arms) resolves through the language table,
                                     // otherwise the rolled category pick.
                                     given_name: if rec.given_name_key.is_empty() {
-                                        super::starter_npc_name(rec.kind, rec.name_roll)
+                                        super::starter_npc_name(
+                                            rec.kind,
+                                            rec.name_roll,
+                                            rec.name_variation,
+                                        )
                                     } else {
                                         crate::lang::text(rec.given_name_key)
                                     },

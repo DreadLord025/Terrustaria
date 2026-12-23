@@ -3478,9 +3478,9 @@ pub fn parse_hex_color(hex: &str) -> Option<[f32; 3]> {
     ]))
 }
 
-/// `Click_PasteHex` (`:1337-1347`): a clipboard hex colour lands on the
+/// `Click_PasteHex` (`:1364-1375`): a clipboard hex colour lands on the
 /// active category through `ApplyPendingColor`'s `_selectedPicker` switch, and
-/// the parsed vector becomes `_currentColorHSL` (`:1343`). Returns that raw
+/// the parsed vector becomes `_currentColorHSL` (`:1371`). Returns that raw
 /// vector when the clipboard held a parseable colour.
 pub fn paste_hex(
     draft: &mut NewPlayerDraft,
@@ -3493,9 +3493,9 @@ pub fn paste_hex(
 }
 
 /// The template's colour keys, in `Click_PastePlayerTemplate`'s order
-/// (`:1476-1503`) and `GetPlayerTemplateValues`' spellings (`:1371-1397`),
+/// (`:1498-1525`) and `GetPlayerTemplateValues`' spellings (`:1391-1418`),
 /// mapped to the [`NewPlayerDraft::set_color_of`] category. The C# lower-cases
-/// every pasted key (`:1436-1440`), so [`apply_player_template`] looks them up
+/// every pasted key (`:1458-1462`), so [`apply_player_template`] looks them up
 /// lower-cased.
 const TEMPLATE_COLOR_KEYS: [(&str, usize); 7] = [
     ("hairColor", 3),
@@ -3507,13 +3507,13 @@ const TEMPLATE_COLOR_KEYS: [(&str, usize); 7] = [
     ("shoeColor", 9),
 ];
 
-/// `GetPlayerTemplateValues` (`:1349-1406`): the JSON the Copy-template button
+/// `GetPlayerTemplateValues` (`:1377-1427`): the JSON the Copy-template button
 /// copies. The source key order, `version`, `hairStyle`, `clothingStyle`,
 /// `voiceStyle`, `voicePitch` and the seven `GetHexText` colours are kept;
 /// `PlayerInput.PrettyPrintProfiles` (`PlayerInput.cs:2016-2035`) is a no-op for
 /// this flat object (it only rewrites nested-object/array indentation), and
 /// `Formatting.Indented` is [`serde_json::to_string_pretty`]. W4-e10: the
-/// voice pair rides the draft's live fields (`:1362-1369`).
+/// voice pair rides the draft's live fields (`:1389-1390`).
 pub fn player_template(draft: &NewPlayerDraft) -> String {
     let mut map = serde_json::Map::new();
     map.insert("version".into(), json!(1));
@@ -3548,15 +3548,135 @@ fn template_int(v: &serde_json::Value) -> Option<i32> {
     v.as_i64().map(|n| n as i32)
 }
 
-/// `Click_PastePlayerTemplate` (`:1414-1510`): parse a clipboard template and
+/// Newtonsoft's `JsonConvert.DeserializeObject<Dictionary<string, object>>`
+/// (`UICharacterCreation.cs:1453`) runs with `JsonTextReader` defaults, which
+/// accept `//` and `/* */` comments, single-quoted strings/keys, unquoted
+/// property names and trailing commas; `serde_json` rejects all of them. This
+/// pre-normaliser rewrites those constructs (outside strings) so a hand-edited
+/// clipboard template parses like the C#.
+fn normalize_newtonsoft_json(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && i + 1 < chars.len() {
+            if chars[i + 1] == '/' {
+                i += 2;
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if chars[i + 1] == '*' {
+                i += 2;
+                while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                    i += 1;
+                }
+                i = (i + 2).min(chars.len());
+                continue;
+            }
+        }
+        if c == '\'' {
+            out.push('"');
+            i += 1;
+            while i < chars.len() {
+                let d = chars[i];
+                if d == '\\' && i + 1 < chars.len() {
+                    let e = chars[i + 1];
+                    if e == '\'' {
+                        out.push('\'');
+                    } else if e == '"' {
+                        out.push_str("\\\"");
+                    } else {
+                        out.push('\\');
+                        out.push(e);
+                    }
+                    i += 2;
+                    continue;
+                }
+                if d == '\'' {
+                    out.push('"');
+                    i += 1;
+                    break;
+                }
+                if d == '"' {
+                    out.push_str("\\\"");
+                } else {
+                    out.push(d);
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' {
+            out.push('"');
+            i += 1;
+            while i < chars.len() {
+                let d = chars[i];
+                out.push(d);
+                i += 1;
+                if d == '\\' && i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                } else if d == '"' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                i += 1;
+                continue;
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' || c == '$' {
+            let start = i;
+            while i < chars.len()
+                && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$')
+            {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            let mut j = i;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len()
+                && chars[j] == ':'
+                && !matches!(word.as_str(), "true" | "false" | "null")
+            {
+                out.push('"');
+                out.push_str(&word);
+                out.push('"');
+            } else {
+                out.push_str(&word);
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// `Click_PastePlayerTemplate` (`:1435-1532`): parse a clipboard template and
 /// land its fields on the draft. The C# takes the substring from the first `{`
 /// to the last `}` (so surrounding prose is tolerated), lower-cases every key
 /// for case-insensitive lookup, and validates each value against the screen's
 /// tables before writing. Returns whether the paste ran to completion; a
 /// malformed JSON object or a value whose `(long)`/`(double)`/`(string)` unbox
 /// throws returns `false` after the earlier fields stay applied, mirroring the
-/// source's `catch` (`:1507-1509`) that skips `Click_CharClothStyle`.
-/// W4-e10 lands the voice pair (`:1462-1475` — `voiceStyle` validated against
+/// source's `catch` (`:1529-1531`) that skips `Click_CharClothStyle`.
+/// W4-e10 lands the voice pair (`:1484-1497` — `voiceStyle` validated against
 /// `_validVoiceStyles`, `voicePitch` written raw).
 pub fn apply_player_template(
     draft: &mut NewPlayerDraft,
@@ -3573,13 +3693,14 @@ pub fn apply_player_template(
         return false;
     };
     // `JsonConvert.DeserializeObject<Dictionary<string, object>>(...)`; a parse
-    // failure is swallowed by the source's `catch` (`:1507-1509`).
+    // failure is swallowed by the source's `catch` (`:1529-1531`).
+    let lenient = normalize_newtonsoft_json(&value[..=end]);
     let Ok(serde_json::Value::Object(root)) =
-        serde_json::from_str::<serde_json::Value>(&value[..=end])
+        serde_json::from_str::<serde_json::Value>(&lenient)
     else {
         return false;
     };
-    // `dictionary2[item.Key.ToLower()] = item.Value` (`:1436-1440`).
+    // `dictionary2[item.Key.ToLower()] = item.Value` (`:1458-1462`).
     let mut fields: HashMap<String, &serde_json::Value> = HashMap::new();
     for (k, v) in &root {
         fields.insert(k.to_lowercase(), v);
@@ -3589,7 +3710,7 @@ pub fn apply_player_template(
         return false;
     }
     // Every field below is a hard unbox in the C#: a present value of the
-    // wrong JSON type throws, aborting the rest of the paste (`:1443-1502`).
+    // wrong JSON type throws, aborting the rest of the paste (`:1463-1525`).
     if let Some(v) = fields.get("hairstyle") {
         let Some(h) = template_int(v) else { return false };
         if HAIRSTYLES.contains(&h) {
@@ -3603,15 +3724,15 @@ pub fn apply_player_template(
             draft.skin_variant = c;
         }
     }
-    // `voiceStyle` (`:1462-1469`): validated against `_validVoiceStyles`.
+    // `voiceStyle` (`:1484-1491`): validated against `_validVoiceStyles`.
     if let Some(v) = fields.get("voicestyle") {
         let Some(v) = template_int(v) else { return false };
         if VALID_VOICE_STYLES.contains(&v) {
             draft.voice_variant = v;
         }
     }
-    // `voicePitch` (`:1470-1475`): `(float)(double)value2` — written raw, no
-    // clamp (`_pitchAmount` tracks it, `:1474`). A JSON integer is a boxed
+    // `voicePitch` (`:1492-1497`): `(float)(double)value2` — written raw, no
+    // clamp (`_pitchAmount` tracks it, `:1496`). A JSON integer is a boxed
     // `long` and the `(double)` cast throws, so only a JSON float lands.
     if let Some(v) = fields.get("voicepitch") {
         if !v.is_f64() {
@@ -3634,14 +3755,14 @@ pub fn apply_player_template(
 
 // --- The census-only 888 sites (W4-g22 DOC-SWEEP) ---------------------------------
 
-/// The armor row's seven `EquipArmor*` handlers (`UICharacterCreation.cs:530-
-/// 613`) each play 12 before the assignment (`:532`/`:538`/`:549`/`:560`/
-/// `:571`/`:582`/`:599`). The screen keeps `_maleArmor`/`_femaleArmor` on
-/// [`CreationState`] and `UpdatePreviewItems` (`:637-647`) writes the live
+/// The armor row's seven `EquipArmor*` handlers (`UICharacterCreation.cs:531-
+/// 614`) each play 12 before the assignment (`:533`/`:539`/`:550`/`:561`/
+/// `:572`/`:583`/`:600`). The screen keeps `_maleArmor`/`_femaleArmor` on
+/// [`CreationState`] and `UpdatePreviewItems` (`:638-648`) writes the live
 /// gender's trio into the preview. `(head, body, leg)` per gender; the
 /// Formal/Swimming pairs differ per gender, the other five share one
 /// assignment (`_femaleArmor = (_maleArmor = ...)`). The Swimming female
-/// also carries `Accessory1Item = 208` (`:611`) — see
+/// also carries `Accessory1Item = 208` (`:612`) — see
 /// [`armor_assignment_accessory`].
 ///
 /// MENU-FINAL census correction: `button` here is the HANDLER census order
@@ -3649,29 +3770,29 @@ pub fn apply_player_template(
 /// NOT the layout order. Only FIVE handlers are subscribed in 1.4.5.8
 /// (`:355/:362/:369/:376/:383`): the layout's `armor_buttons`
 /// `[HAlign 0/.5/.25/.75/1]` map to `[None, Hallowed, Silver, Formal,
-/// Swimming]` = census ids `[0, 4, 2, 5, 6]`; `EquipArmorGold` (`:536`) and
-/// `EquipArmorFuneral` (`:558`) are declared but never subscribed — dead
+/// Swimming]` = census ids `[0, 4, 2, 5, 6]`; `EquipArmorGold` (`:537`) and
+/// `EquipArmorFuneral` (`:559`) are declared but never subscribed — dead
 /// handlers, kept in the census for completeness.
 pub fn armor_assignment(button: usize, male: bool) -> (i32, i32, i32) {
     match button {
-        0 => (0, 0, 0),                                  // None (`:533`)
-        1 => (92, 83, 79),                               // Gold (`:541-543`)
-        2 => (91, 82, 78),                               // Silver (`:552-554`)
-        3 => (4704, 4705, 4706),                         // Funeral (`:563-565`)
-        4 => (5660, 551, 552),                           // Hallowed (`:574-576`)
-        5 if male => (239, 240, 241),                    // Formal (`:585-587`)
-        5 => (3478, 3479, 0),                            // Formal female (`:591-593`)
-        6 if male => (237, 3785, 5649),                  // Swimming (`:602-604`)
-        6 => (237, 5646, 5647),                          // Swimming female (`:608-610`)
+        0 => (0, 0, 0),                                  // None (`:534`)
+        1 => (92, 83, 79),                               // Gold (`:542-544`)
+        2 => (91, 82, 78),                               // Silver (`:553-555`)
+        3 => (4704, 4705, 4706),                         // Funeral (`:564-566`)
+        4 => (5660, 551, 552),                           // Hallowed (`:575-577`)
+        5 if male => (239, 240, 241),                    // Formal (`:586-588`)
+        5 => (3478, 3479, 0),                            // Formal female (`:592-594`)
+        6 if male => (237, 3785, 5649),                  // Swimming (`:603-605`)
+        6 => (237, 5646, 5647),                          // Swimming female (`:609-611`)
         _ => (0, 0, 0),
     }
 }
 
-/// The Swimming female's `Accessory1Item = 208` (`:611`) — the only
+/// The Swimming female's `Accessory1Item = 208` (`:612`) — the only
 /// accessory any `EquipArmor*` assigns (the flipper). Every other
 /// handler/gender leaves the accessory slots at 0. The C# field is never read
-/// either: `UpdatePreviewItems` writes only `armor[0..2]` (`:637-647`).
-#[allow(dead_code)] // no reader in the C# either (`UpdatePreviewItems`, `:637-647`)
+/// either: `UpdatePreviewItems` writes only `armor[0..2]` (`:638-648`).
+#[allow(dead_code)] // no reader in the C# either (`UpdatePreviewItems`, `:638-648`)
 pub fn armor_assignment_accessory(button: usize, male: bool) -> i32 {
     if button == 6 && !male { 208 } else { 0 }
 }
@@ -3681,7 +3802,7 @@ pub fn armor_assignment_accessory(button: usize, male: bool) -> i32 {
 /// Hallowed, Silver, Formal, Swimming. Gold/Funeral are dead handlers.
 pub const ARMOR_LAYOUT_HANDLERS: [usize; 5] = [0, 4, 2, 5, 6];
 
-/// The armor row's cue — every `EquipArmor*` plays 12 (`:532-599`); the
+/// The armor row's cue — every `EquipArmor*` plays 12 (`:533-600`); the
 /// runtime path is `Click::Armor` → [`click_cue`], and this helper keeps the
 /// seven-handler census answer for the cue test.
 #[allow(dead_code)] // census helper; the runtime cue table answers Click::Armor
@@ -3689,7 +3810,7 @@ pub fn armor_click_cue(_button: usize) -> u32 {
     12
 }
 
-/// `Click_VoicePitch` (`:1040-1043`) plays 12 and nothing else — the pitch
+/// `Click_VoicePitch` (`:1064-1068`) plays 12 and nothing else — the pitch
 /// slider's drag chrome is the documented no-audio deviation, but the
 /// CLICK cue is its own site. Census-only (the voice state is unported).
 #[allow(dead_code)] // census-only - the voice state is unported
@@ -3697,17 +3818,17 @@ pub fn voice_pitch_click_cue() -> u32 {
     12
 }
 
-/// `HandleBackButtonUsage` (`:2366-2380`): the gamepad Back on a non-Info
+/// `HandleBackButtonUsage` (`:2391-2405`): the gamepad Back on a non-Info
 /// category plays 12 and re-selects CharInfo; on CharInfo it falls through
-/// to `GoBack` (11, `:1212`). Returns the cue id. Census-only — the gamepad
+/// to `GoBack` (11, `:1237`). Returns the cue id. Census-only — the gamepad
 /// snap points are out of scope (§J.3); the port's Escape/Back rides the
 /// mouse `Click_GoBack` path instead.
 #[allow(dead_code)] // census-only - the gamepad snap points are out of scope
 pub fn back_button_usage_cue(category: usize) -> u32 {
     if category != 0 {
-        12 // `:2370`
+        12 // `:2395`
     } else {
-        11 // `GoBack` (`:1212`)
+        11 // `GoBack` (`:1237`)
     }
 }
 
@@ -3731,41 +3852,41 @@ pub enum Click {
     /// `UIHairStyleButton.cs:66-70`).
     Hair(i32),
     /// A cloth-style button (`Click_CharClothStyle` -> `skinVariant`,
-    /// `:1277-1291`).
+    /// `:1304-1318`).
     ClothStyle(i32),
-    /// The name plate (`Click_Naming`, `:1659-1666`).
+    /// The name plate (`Click_Naming`, `:1681-1687`).
     Name,
-    /// The Create panel (`Click_NamingAndCreating`, `:1668-1682`).
+    /// The Create panel (`Click_NamingAndCreating`, `:1689-1703`).
     Create,
-    /// The Back panel (`Click_GoBack` -> `GoBack`, `:1205-1222`).
+    /// The Back panel (`Click_GoBack` -> `GoBack`, `:1232-1249`).
     Back,
-    /// The HSL menu's Copy button (`Click_CopyHex`, `:1331-1335`).
+    /// The HSL menu's Copy button (`Click_CopyHex`, `:1358-1362`).
     CopyHex,
-    /// The HSL menu's Paste button (`Click_PasteHex`, `:1337-1347`).
+    /// The HSL menu's Paste button (`Click_PasteHex`, `:1364-1375`).
     PasteHex,
     /// The HSL menu's Randomize button (`Click_RandomizeSingleColor`,
-    /// `:1779-1787`).
+    /// `:1804-1812`).
     RandomizeColor,
     /// The cloth menu's Copy-template button
-    /// (`Click_CopyPlayerTemplate`, `:1408-1412`).
+    /// (`Click_CopyPlayerTemplate`, `:1429-1433`).
     CopyTemplate,
     /// The cloth menu's Paste-template button
-    /// (`Click_PastePlayerTemplate`, `:1414-1510`).
+    /// (`Click_PastePlayerTemplate`, `:1435-1532`).
     PasteTemplate,
     /// The cloth menu's Randomize button (`Click_RandomizePlayer`,
-    /// `:1545-1657`).
+    /// `:1567-1679`).
     RandomizePlayer,
-    /// W4-e10 — the voice prev button (`Click_VoiceCycleBack`, `:1529-1533`):
+    /// W4-e10 — the voice prev button (`Click_VoiceCycleBack`, `:1551-1555`):
     /// `CycleVoiceStyle(-1)` + the preview.
     VoicePrev,
     /// W4-e10 — the voice next button (`Click_VoiceCycleForward`,
-    /// `:1535-1539`): `CycleVoiceStyle(+1)` + the preview.
+    /// `:1557-1561`): `CycleVoiceStyle(+1)` + the preview.
     VoiceNext,
-    /// W4-e10 — the voice play button (`Click_VoicePlay`, `:1512-1515`): the
+    /// W4-e10 — the voice play button (`Click_VoicePlay`, `:1534-1537`): the
     /// preview alone.
     VoicePlay,
     /// One of the five preview-armour buttons (`EquipArmorNone/Hallowed/
-    /// Silver/Formal/Swimming`, `UICharacterCreation.cs:530-613`), indexed by
+    /// Silver/Formal/Swimming`, `UICharacterCreation.cs:531-614`), indexed by
     /// the layout's `armor_buttons` order (`[HAlign 0/.5/.25/.75/1]`,
     /// `:348-384`).
     Armor(usize),
@@ -3776,34 +3897,34 @@ pub enum Click {
 /// handlers (the 888 inline-cue census, `UICharacterCreation.cs`). Every
 /// handler plays its own `SoundEngine.PlaySound` BEFORE its state write;
 /// `None` means the port has no live control for the site (the voice-pitch
-/// click `:1042` is dead because its `UIColoredSlider` element is 0 px tall,
-/// and the gamepad `HandleBackButtonUsage` `:2370` is out of scope). The App
+/// click `:1066` is dead because its `UIColoredSlider` element is 0 px tall,
+/// and the gamepad `HandleBackButtonUsage` `:2395` is out of scope). The App
 /// plays the answer through `chest::play_menu_sound` (10/11/12 →
 /// Menu_Open/Menu_Close/Menu_Tick).
 pub fn click_cue(click: Click) -> Option<u32> {
     Some(match click {
-        // `Click_ColorPicker` (`:1239`), `Click_ClothStyles` (`:1252`),
-        // `Click_HairStyles` (`:1261`), `Click_CharInfo` (`:1270`) — all
+        // `Click_ColorPicker` (`:1266`), `Click_ClothStyles` (`:1279`),
+        // `Click_HairStyles` (`:1288`), `Click_CharInfo` (`:1297`) — all
         // four category handlers play 12.
         Click::Category(_) => 12,
-        // `Click_CharClothStyle` (`:1288`) — the variant pick plays 12
-        // (the armor-guard re-entry through `EquipArmorNone` `:1281`
-        // plays the same 12, `:532`).
+        // `Click_CharClothStyle` (`:1315`) — the variant pick plays 12
+        // (the armor-guard re-entry through `EquipArmorNone` `:1308`
+        // plays the same 12, `:533`).
         Click::ClothStyle(_) => 12,
-        // `Click_Naming` (`:1661`) and `Click_NamingAndCreating` (`:1670`)
+        // `Click_Naming` (`:1683`) and `Click_NamingAndCreating` (`:1691`)
         // play 10 BEFORE the keyboard opens / the character finishes.
         Click::Name | Click::Create => 10,
-        // `GoBack` (`:1212`) plays 11 before the dirty check parks the
+        // `GoBack` (`:1239`) plays 11 before the dirty check parks the
         // mode-40 confirm or the char select reopens.
         Click::Back => 11,
-        // `Click_CopyHex` (`:1333`) / `Click_PasteHex` (`:1339`) play 12
+        // `Click_CopyHex` (`:1360`) / `Click_PasteHex` (`:1366`) play 12
         // before the clipboard read/write (a failed paste still played).
         Click::CopyHex | Click::PasteHex => 12,
-        // `Click_CopyPlayerTemplate` (`:1410`) / `Click_PastePlayerTemplate`
-        // (`:1416`) play 12 before the clipboard read/write.
+        // `Click_CopyPlayerTemplate` (`:1431`) / `Click_PastePlayerTemplate`
+        // (`:1437`) play 12 before the clipboard read/write.
         Click::CopyTemplate | Click::PasteTemplate => 12,
-        // `Click_RandomizePlayer` (`:1547`) and `Click_RandomizeSingleColor`
-        // (`:1781`) play 12 before the `Main.rand` rolls.
+        // `Click_RandomizePlayer` (`:1569`) and `Click_RandomizeSingleColor`
+        // (`:1806`) play 12 before the `Main.rand` rolls.
         Click::RandomizePlayer | Click::RandomizeColor => 12,
         // `UIDifficultyButton.LeftMouseDown` (`UIDifficultyButton.cs:84`)
         // plays 12 after the difficulty write — the row is a button of its
@@ -3813,7 +3934,7 @@ pub fn click_cue(click: Click) -> Option<u32> {
         // plays 12 after the hair write.
         Click::Hair(_) => 12,
         // Every `EquipArmor*` handler plays 12 before its assignment
-        // (`UICharacterCreation.cs:532-599`).
+        // (`UICharacterCreation.cs:533-600`).
         Click::Armor(_) => 12,
         _ => return None,
     })
@@ -3825,13 +3946,13 @@ pub fn click_cue(click: Click) -> Option<u32> {
 /// 12 once on the hover edge, re-arming on exit; the hair buttons also inherit
 /// `UIImageButton.MouseOver`'s 12, so they tick twice — see
 /// [`hover_tick_count`]) plus the two
-/// `FadedMouseOver` panels (Back/Create, `:1226` — sound on every
+/// `FadedMouseOver` panels (Back/Create, `:1251-1256` — sound on every
 /// `MouseOver` event, which the framework fires on the enter edge only,
 /// `UIElement.cs:510-520`) and the ten `UIColoredImageButton.MouseOver`
 /// category buttons (`UIColoredImageButton.cs:95`). The ids are stable per
 /// element so the App's edge latch (`front_hover_hit`) fires once per
 /// enter; `None` over anything silent (the plates' name button latches too
-/// — `UICharacterNameButton.cs:69` — id 100).
+/// — `UICharacterNameButton.cs:69` — id 400, clear of the 20..232 hair range).
 pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
     hover_element_scrolled(l, category, mouse, 0.0)
 }
@@ -3852,15 +3973,19 @@ pub fn hover_element_scrolled(
         }
     }
     if in_rect(mouse, l.back) {
-        return Some(10); // `FadedMouseOver` (`:1226`)
+        return Some(10); // `FadedMouseOver` (`:1251-1256`)
     }
     if in_rect(mouse, l.create) {
-        return Some(11); // `FadedMouseOver` (`:1226`)
+        return Some(11); // `FadedMouseOver` (`:1251-1256`)
     }
     match middle_for(category) {
+        // `UIElement.GetElementAt` (`UIElement.cs:330-347`) only descends into
+        // a child that itself `ContainsPoint`s: the menu children are gated by
+        // the middle container's own rect (c22139).
+        _ if !in_rect(mouse, l.middle) => {}
         MiddleMenu::Info => {
             if in_rect(mouse, l.info_name) {
-                return Some(100); // `UICharacterNameButton.cs:69`
+                return Some(400); // `UICharacterNameButton.cs:69`
             }
             for (k, _) in DIFFICULTY_IDS.iter().enumerate() {
                 if in_rect(mouse, l.difficulty_buttons[k]) {
@@ -3939,8 +4064,9 @@ pub fn hover_element_scrolled(
 /// (`UIImageButton.cs:58-62`) and `UIHairStyleButton.DrawSelf` plays 12 again
 /// on its `_hovered && !_soundedHover` latch (`UIHairStyleButton.cs:43-49`),
 /// so a hair button ticks TWICE on the enter frame. The App's edge latch
-/// (`front_hover_tick`, `app/loop.rs`) replays one tick per edge; it should
-/// play this count for `hit - 1000` (the CharCreation id base).
+/// (`front_hover_tick`, `app/loop.rs`) plays this count for `hit - 1000` (the
+/// CharCreation id base); the name plate's id 400 sits outside 20..233 so the
+/// range check never miscounts it.
 pub fn hover_tick_count(id: u32) -> u32 {
     if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
         2
@@ -3955,8 +4081,8 @@ pub fn hover_tick_count(id: u32) -> u32 {
 /// cloth-style buttons + the template Copy/Paste/Randomize row (ClothStyles),
 /// and the hex Copy/Paste + Randomize row (the HSL menu). The HSL rows drag
 /// through [`hsl_sliders_update`] (the draw pass). The six Copy/Paste/Randomize
-/// buttons map to their `Click_*` handlers (`:1331-1347`, `:1408-1510`,
-/// `:1545-1657`, `:1779-1787`); the clipboard itself lives in
+/// buttons map to their `Click_*` handlers (`:1358-1375`, `:1429-1532`,
+/// `:1567-1679`, `:1804-1812`); the clipboard itself lives in
 /// [`super::clipboard`] and the pure transforms in [`paste_hex`] /
 /// [`player_template`] / [`apply_player_template`] / [`randomize_player`].
 pub fn click_at(l: &Layout, category: usize, mouse: Vec2) -> Click {
@@ -3973,13 +4099,13 @@ pub fn click_at_scrolled(
     mouse: Vec2,
     hair_scroll: f32,
 ) -> Click {
-    // The categories bar (`MakeCategoriesBar`, `:730-768`).
+    // The categories bar (`MakeCategoriesBar`, `:732-801`).
     for id in CATEGORY_IDS {
         if in_rect(mouse, l.categories[id]) {
             return Click::Category(id);
         }
     }
-    // The always-present pair (`:1177-1203`).
+    // The always-present pair (`:1202-1230`).
     if in_rect(mouse, l.back) {
         return Click::Back;
     }
@@ -3987,9 +4113,12 @@ pub fn click_at_scrolled(
         return Click::Create;
     }
     match middle_for(category) {
+        // c22139: the middle container gates its menu children just like the
+        // hover path (`UIElement.GetElementAt`, `UIElement.cs:330-347`).
+        _ if !in_rect(mouse, l.middle) => {}
         MiddleMenu::Info => {
             if in_rect(mouse, l.info_name) {
-                return Click::Name; // `Click_Naming` (`:863`)
+                return Click::Name; // `Click_Naming` (`:866`)
             }
             for (k, id) in DIFFICULTY_IDS.iter().enumerate() {
                 if in_rect(mouse, l.difficulty_buttons[k]) {
@@ -4017,7 +4146,7 @@ pub fn click_at_scrolled(
         MiddleMenu::ClothStyles => {
             for (i, style) in VALID_CLOTH_STYLES.iter().enumerate() {
                 if in_rect(mouse, l.cloth_buttons[i]) {
-                    return Click::ClothStyle(*style); // `:1284-1287`
+                    return Click::ClothStyle(*style); // `:1313-1317`
                 }
             }
             // The five preview-armour buttons (`:348-390`).
@@ -4048,13 +4177,13 @@ pub fn click_at_scrolled(
             // (`UIElement.cs:327-338`); play is appended last (`:504`), so it
             // wins both 13 px overlaps — reverse the append order here.
             if in_rect(mouse, l.voice_button) {
-                return Click::VoicePlay; // `:503`
+                return Click::VoicePlay; // `:504`
             }
             if in_rect(mouse, l.voice_next) {
-                return Click::VoiceNext; // `:472`
+                return Click::VoiceNext; // `:473`
             }
             if in_rect(mouse, l.voice_prev) {
-                return Click::VoicePrev; // `:461`
+                return Click::VoicePrev; // `:462`
             }
         }
         // The HSL menu's rows drag in the draw pass; the hex panel and the
@@ -4082,7 +4211,7 @@ pub fn click_at_scrolled(
 // --- Tooltips ---------------------------------------------------------------------
 
 /// The hovered element, as `UICharacterCreation.Draw`'s tooltip chain reads
-/// them (`:1876-1979`). The voice entries exist so the chain mirrors the
+/// them (`:1901-2004`). The voice entries exist so the chain mirrors the
 /// source; the port draws their chrome without audio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoverTarget {
@@ -4094,38 +4223,38 @@ pub enum HoverTarget {
     PasteTemplate,
     RandomizePlayer,
     /// W4-e10 — the pitch slider's `UISliderBase.CurrentAimedSlider` read
-    /// (`:1924-1927`).
+    /// (`:1949-1952`).
     VoicePitch,
-    /// W4-e10 — the prev/next `TexturePackButtons` (`:1928-1935`).
+    /// W4-e10 — the prev/next `TexturePackButtons` (`:1953-1960`).
     VoicePrev,
     VoiceNext,
     VoicePlay,
-    /// The five preview-armour buttons (`:1904-1922`), layout order.
+    /// The five preview-armour buttons (`:1929-1947`), layout order.
     PreviewArmor(usize),
 }
 
-/// `UICharacterCreation.Draw`'s tooltip strings (`:1880-1979`), from the
+/// `UICharacterCreation.Draw`'s tooltip strings (`:1904-2004`), from the
 /// `en-US` localization (`UI.CopyColorToClipboard` etc.).
 pub fn tooltip_for(hovered: HoverTarget) -> Option<String> {
     Some(match hovered {
-        HoverTarget::CopyHex => crate::lang::text("UI.CopyColorToClipboard"),       // `:1880-1883`
-        HoverTarget::PasteHex => crate::lang::text("UI.PasteColorFromClipboard"),   // `:1884-1887`
-        HoverTarget::RandomizeColor => crate::lang::text("UI.RandomizeColor"),      // `:1888-1891`
-        HoverTarget::CopyTemplate => crate::lang::text("UI.CopyPlayerToClipboard"), // `:1892-1895`
-        HoverTarget::PasteTemplate => crate::lang::text("UI.PastePlayerFromClipboard"), // `:1896-1899`
-        HoverTarget::RandomizePlayer => crate::lang::text("UI.RandomizePlayer"),    // `:1900-1903`
-        HoverTarget::VoicePitch => crate::lang::text("UI.PlayerCreateVoicePitch"),  // `:1924-1927`
-        HoverTarget::VoicePrev => crate::lang::text("UI.PlayerCreateVoicePrev"),    // `:1928-1932`
-        HoverTarget::VoiceNext => crate::lang::text("UI.PlayerCreateVoiceNext"),    // `:1933-1935`
-        HoverTarget::VoicePlay => crate::lang::text("UI.PlayerCreateVoicePlay"),    // `:1936-1939`
-        // The preview-armour row (`:1904-1922`).
+        HoverTarget::CopyHex => crate::lang::text("UI.CopyColorToClipboard"),       // `:1905-1908`
+        HoverTarget::PasteHex => crate::lang::text("UI.PasteColorFromClipboard"),   // `:1909-1912`
+        HoverTarget::RandomizeColor => crate::lang::text("UI.RandomizeColor"),      // `:1913-1916`
+        HoverTarget::CopyTemplate => crate::lang::text("UI.CopyPlayerToClipboard"), // `:1917-1920`
+        HoverTarget::PasteTemplate => crate::lang::text("UI.PastePlayerFromClipboard"), // `:1921-1924`
+        HoverTarget::RandomizePlayer => crate::lang::text("UI.RandomizePlayer"),    // `:1925-1928`
+        HoverTarget::VoicePitch => crate::lang::text("UI.PlayerCreateVoicePitch"),  // `:1949-1952`
+        HoverTarget::VoicePrev => crate::lang::text("UI.PlayerCreateVoicePrev"),    // `:1953-1956`
+        HoverTarget::VoiceNext => crate::lang::text("UI.PlayerCreateVoiceNext"),    // `:1957-1960`
+        HoverTarget::VoicePlay => crate::lang::text("UI.PlayerCreateVoicePlay"),    // `:1961-1964`
+        // The preview-armour row (`:1929-1947`).
         HoverTarget::PreviewArmor(0) => crate::lang::text("UI.PreviewArmorNone"),
         HoverTarget::PreviewArmor(1) => crate::lang::text("UI.PreviewArmorHallowed"),
         HoverTarget::PreviewArmor(2) => crate::lang::text("UI.PreviewArmorSilver"),
         HoverTarget::PreviewArmor(3) => crate::lang::text("UI.PreviewArmorFormal"),
         HoverTarget::PreviewArmor(4) => crate::lang::text("UI.PreviewArmorSwimming"),
         HoverTarget::PreviewArmor(_) => return None,
-        // The categories (`:1940-1979`): `UI.PlayerCreateCategory*`.
+        // The categories (`:1965-2004`): `UI.PlayerCreateCategory*`.
         HoverTarget::Category(0) => crate::lang::text("UI.PlayerCreateCategoryInfo"),
         HoverTarget::Category(1) => crate::lang::text("UI.PlayerCreateCategoryBodyStyle"),
         HoverTarget::Category(2) => crate::lang::text("UI.PlayerCreateCategoryHairStyle"),
@@ -4150,7 +4279,7 @@ fn mouse_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str) -
 
 /// `Utils.DrawBorderStringFourWay`'s four border passes at ±2 px
 /// (`Utils.cs:2468-2475`) — the hover tooltip's ring
-/// (`UICharacterCreation.cs:1992`), unlike `Utils.DrawBorderString`'s ±1.5.
+/// (`UICharacterCreation.cs:2017`), unlike `Utils.DrawBorderString`'s ±1.5.
 const TOOLTIP_FOUR_WAY: [[f32; 2]; 4] = [
     [-2.0, 0.0],
     [2.0, 0.0],
@@ -4268,7 +4397,7 @@ fn voice_number_x(button: [f32; 4], text_w: f32) -> f32 {
 /// makes the timing unobservable. `time` is `Main.GlobalTimeWrappedHourly`
 /// (the preview's animation clock, `:92`); `mouse_down` feeds the HSL drag
 /// latch. Mutates the draft like the source's draw-side paths do
-/// (`:1102-1124`, `:2011-2021`). The merge compose (W4-e10 × W4-g22): returns
+/// (`:1100-1151`, `:2036-2046`). The merge compose (W4-e10 × W4-g22): returns
 /// BOTH cue answers — the voice-picker cues (the pitch bar's Menu_Tick + the
 /// debounce preview) and the HSL bars' highlight flags (the
 /// `hsl_sliders_update` answer) so the App can run the W4-g22 DOC-SWEEP cue
@@ -4285,13 +4414,13 @@ pub fn draw(
 ) -> (VoicePreviewCues, [bool; 3]) {
     let l = layout(screen, 0.0);
 
-    // `PreparePreview_Main`'s `TryAutoAssigningHair` (`:615-635`) runs every
-    // frame before the preview draws; the Draw-time dirty check (`:2011-2021`)
+    // `PreparePreview_Main`'s `TryAutoAssigningHair` (`:616-636`) runs every
+    // frame before the preview draws; the Draw-time dirty check (`:2036-2046`)
     // then sees the auto-assigned template.
     preview_hair(&mut state.draft, state.hair_picked);
     state.draft.refresh_dirty();
     // `_charName.SetContents` is called only by a finished naming
-    // (`UICharacterCreation.cs:1684-1702`). `Click_Naming` (`:1681-1687`)
+    // (`UICharacterCreation.cs:1705-1723`). `Click_Naming` (`:1681-1687`)
     // never touches `_player.name`, and `OnCanceledNaming` (`:1712-1715`)
     // restores the screen with the old name intact, so the plate always
     // shows the committed draft name (a04/a13-flow-01-2).
@@ -4307,7 +4436,7 @@ pub fn draw(
     }
     // W4-e10 — the pitch bar's drag + the preview debounce (the same
     // `DrawSelf`/`OnUpdate` chain, `UIColoredSlider.cs:46-102` +
-    // `PitchSliderUpdate` `:649-656`). Clears the per-frame preview latch.
+    // `PitchSliderUpdate` `:650-657`). Clears the per-frame preview latch.
     // `DrawValueBar` (`UIColoredSlider.cs:86`) evaluates `GetPitchSlider`
     // (`UICharacterCreation.cs:699-701`) BEFORE `_slideKeyboardAction` (`:92`)
     // = `SetPitchSlider_Keyboard` writes: snapshot the knob's value first.
@@ -4326,10 +4455,10 @@ pub fn draw(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    // The preview (`MakeCharPreview`, `:236-252`): 80x80, Top -70, scale 1.5,
+    // The preview (`MakeCharPreview`, `:236-253`): 80x80, Top -70, scale 1.5,
     // animated, `hasBackPanel: false` — no `PlayerBackground` (`:100-103`'s
     // guard). `PreparePreview_Main` faces right and auto-assigns the hair
-    // (`:615-621`). The variant-aware assets make the Style/Hair selections
+    // (`:616-621`). The variant-aware assets make the Style/Hair selections
     // drive the picture (`TextureAssets.Players[skinVariant, part]`,
     // `TextureAssets.PlayerHair[hair]`).
     let anchor = preview_anchor(l.preview);
@@ -4357,22 +4486,22 @@ pub fn draw(
         state.draft.hair,
     );
 
-    // The categories bar (`MakeCategoriesBar`, `:730-768`), in append order —
+    // The categories bar (`MakeCategoriesBar`, `:732-801`), in append order —
     // the seven pickers, then Clothing, HairStyle, CharInfo.
     for id in CATEGORY_IDS {
         let rect = l.categories[id];
         let hovered = in_rect(mouse, rect);
         let selected = state.category == id;
         let (icon, icon_color, middle) = match id {
-            // The seven colour pickers: the picker's own colour (`:735-741`),
-            // the Eye button's `ColorEyeBack` middle (`:742`) — `cc_colors[2]`.
+            // The seven colour pickers: the picker's own colour (`:737-743`),
+            // the Eye button's `ColorEyeBack` middle (`:744`) — `cc_colors[2]`.
             3..=9 => (
                 category_texture(id).and_then(|k| lookups.cc_colors[k]),
                 state.draft.color_of(id).unwrap_or([255; 4]),
                 if id == 4 { lookups.cc_colors[2] } else { None },
             ),
-            // Clothing: the male/female icon at `Color.Transparent` (`:743`,
-            // `:748`) — the `ColorCharacter` stack draws instead (`:747-759`).
+            // Clothing: the male/female icon at `Color.Transparent` (`:745`,
+            // `:750`) — the `ColorCharacter` stack draws instead (`:749-761`).
             1 => (
                 if is_male(state.draft.skin_variant) {
                     lookups.cc_cloth_styles[0]
@@ -4383,13 +4512,13 @@ pub fn draw(
                 None,
             ),
             // HairStyle: the `HairStyle_Hair` icon in the live hair colour
-            // (`:760-764`, `:1867`) with the `HairStyle_Arrow` middle (`:762`).
+            // (`:762-766`, `:1891`) with the `HairStyle_Arrow` middle (`:764`).
             2 => (
                 lookups.cc_hair_style,
                 state.draft.hair_color,
                 lookups.cc_hair_arrow,
             ),
-            // CharInfo (`:765-768`).
+            // CharInfo (`:767-770`).
             _ => (lookups.cc_char_info, [255; 4], None),
         };
         uistate::draw_colored_image_button(
@@ -4404,7 +4533,7 @@ pub fn draw(
             hovered,
         );
         // The Clothing button's 7-frame `ColorCharacter` stack, tinted by the
-        // draft colours (`:747-759`, `:800-808`) — 26x34 frames of a 26x238
+        // draft colours (`:749-761`, `:803-811`) — 26x34 frames of a 26x238
         // sheet (`Terraria.IO.Data.ResourcePacksDefaultInfo.tsv`).
         if id == 1 {
             if let Some(sheet) = lookups.cc_color_character {
@@ -4440,7 +4569,7 @@ pub fn draw(
         }
     }
 
-    // The separator (`:770-778`).
+    // The separator (`:772-781`).
     panel::draw_horizontal_separator(
         r,
         lookups,
@@ -4479,15 +4608,15 @@ pub fn draw(
         }
     }
 
-    // Back / Create (`:1177-1203`): the hover pair swaps inside
-    // `uistate::draw_text_panel` (`FadedMouseOver`, `:1224-1229`). After the
+    // Back / Create (`:1202-1230`): the hover pair swaps inside
+    // `uistate::draw_text_panel` (`FadedMouseOver`, `:1225-1226`). After the
     // first hover-out `FadedMouseOut` leaves the creation pair at `*0.8`
-    // (`:1231-1235`), not the `UIPanel` ctor's `*0.7`; the latch tracks that.
+    // (`:1258-1262`), not the `UIPanel` ctor's `*0.7`; the latch tracks that.
     let back_hover = in_rect(mouse, l.back);
     let create_hover = in_rect(mouse, l.create);
     let back_style = fat_style_for_hover_latch(&mut state.back_hovered_ever, back_hover);
     let create_style = fat_style_for_hover_latch(&mut state.create_hovered_ever, create_hover);
-    // These are `UITextPanel(..., large: true)` (`:1177,1190`), so their
+    // These are `UITextPanel(..., large: true)` (`:1204,1217`), so their
     // centred pen uses the Death-font width (`UITextPanel.cs:132` + `:98`), not
     // the Mouse font. Measuring with the Mouse font shifted both labels right
     // — the same `bug 14` `world_creation.rs` and `char_select.rs` fixed.
@@ -4510,8 +4639,8 @@ pub fn draw(
         create_hover,
     );
 
-    // The hover tooltip (`:1980-1993`): the hovered element's string at the
-    // cursor + (16, 16), clamped to the screen the way `:1984-1991` does.
+    // The hover tooltip (`:2005-2018`): the hovered element's string at the
+    // cursor + (16, 16), clamped to the screen the way `:2009-2016` does.
     if let Some(text) = hover_tooltip(&l, state, mouse) {
         let w = hud_text_width(r, lookups, &text, 1.0);
         let mut x = mouse.x + 16.0;
@@ -4522,7 +4651,7 @@ pub fn draw(
         if x > screen.x - w {
             x = screen.x - 460.0;
         }
-        // `DrawBorderStringFourWay` (±2 ring, `UICharacterCreation.cs:1992`),
+        // `DrawBorderStringFourWay` (±2 ring, `UICharacterCreation.cs:2017`),
         // not `DrawBorderString`'s ±1.5. The centre is the pulsing
         // `Main.mouseTextColor` (`Main.cs:18494-18505`, 190..=255) — RGB and
         // alpha both equal that byte (`:2017`), so the tint is the pulse.
@@ -4542,7 +4671,7 @@ pub fn draw(
     (voice_cues, highlight)
 }
 
-/// `UICharacterCreation.Draw`'s tooltip resolution (`:1880-1979`) over the
+/// `UICharacterCreation.Draw`'s tooltip resolution (`:1904-2004`) over the
 /// port's live elements.
 fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<String> {
     for id in CATEGORY_IDS {
@@ -4551,6 +4680,9 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
         }
     }
     match middle_for(state.category) {
+        // c22139: the middle container gates its children (`UIElement.IsMouseHovering`
+        // only reaches children under the `GetElementAt` chain).
+        _ if !in_rect(mouse, l.middle) => {}
         MiddleMenu::Hsl { .. } => {
             for (k, target) in [
                 HoverTarget::CopyHex,
@@ -4578,7 +4710,7 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
                     return tooltip_for(target);
                 }
             }
-            // The preview-armour row's tooltips (`:1904-1922`).
+            // The preview-armour row's tooltips (`:1929-1947`).
             for (k, _) in l.armor_buttons.iter().enumerate() {
                 if in_rect(mouse, l.armor_buttons[k]) {
                     return tooltip_for(HoverTarget::PreviewArmor(k));
@@ -4611,7 +4743,7 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
     None
 }
 
-/// `MakeInfoMenu` (`:845-944`): the name plate, the difficulty column's four
+/// `MakeInfoMenu` (`:848-968`): the name plate, the difficulty column's four
 /// spliced fills and the description highlight.
 fn draw_info_menu(
     r: &mut SpriteRenderer,
@@ -5942,7 +6074,7 @@ mod tests {
         assert_eq!(hover_element(&l, 0, centre(l.categories[3])), Some(3));
         assert_eq!(hover_element(&l, 0, centre(l.back)), Some(10));
         assert_eq!(hover_element(&l, 0, centre(l.create)), Some(11));
-        assert_eq!(hover_element(&l, 0, centre(l.info_name)), Some(100));
+        assert_eq!(hover_element(&l, 0, centre(l.info_name)), Some(400));
         assert_eq!(hover_element(&l, 0, centre(l.difficulty_buttons[1])), Some(13));
         assert_eq!(hover_element(&l, 2, centre(hair_button(l.hair_grid, 0))), Some(20));
         assert_eq!(hover_element(&l, 1, centre(l.cloth_buttons[0])), Some(300));
@@ -5953,6 +6085,12 @@ mod tests {
         assert_eq!(hover_element(&l, 2, centre(hair_button(l.hair_grid, 200))), None);
         // The preview and the panel border are silent.
         assert_eq!(hover_element(&l, 0, centre(l.preview)), None);
+        // c22139: the middle container (y 326..486) gates its children
+        // (`UIElement.GetElementAt`), so the template row's bottom 5 px
+        // (486..491) is dead to both hover and click in the C#.
+        let below_middle = Vec2::new(878.0, 488.0);
+        assert_eq!(hover_element(&l, 1, below_middle), None);
+        assert_eq!(click_at_scrolled(&l, 1, below_middle, 0.0), Click::None);
     }
 
     /// W4-g22 DOC-SWEEP witness — the HSL bars' two cue latches
@@ -6247,10 +6385,30 @@ mod tests {
         assert_eq!(c.hair, 0);
         assert_eq!(c.skin_variant, 6);
 
-        // Malformed JSON is swallowed (`catch`, `:1507-1509`).
+        // Malformed JSON is swallowed (`catch`, `:1529-1531`).
         let mut d = NewPlayerDraft::new();
         assert!(!apply_player_template(&mut d, &mut false, "{not json}"));
         assert_eq!(d, NewPlayerDraft::new());
+
+        // c22136/c22137: Newtonsoft's reader (`:1453`) accepts `//` and
+        // `/* */` comments, single-quoted strings/keys, unquoted keys and
+        // trailing commas; the paste path normalises them first.
+        let mut e = NewPlayerDraft::new();
+        assert!(apply_player_template(
+            &mut e,
+            &mut false,
+            "{\n // patch\n version: 1, 'hairStyle': 51, \"clothingStyle\": 5, }",
+        ));
+        assert_eq!(e.hair, 51);
+        assert_eq!(e.skin_variant, 5);
+        let mut f = NewPlayerDraft::new();
+        assert!(apply_player_template(
+            &mut f,
+            &mut false,
+            "{/* c */\"version\": 1, \"hairStyle\": 7, \"shirtColor\": \"#112233\",}",
+        ));
+        assert_eq!(f.hair, 7);
+        assert_eq!(f.shirt_color, hsl_to_rgb_scaled(rgb_to_hsl_scaled([0x11, 0x22, 0x33, 255])));
     }
 
     #[test]
@@ -7322,6 +7480,10 @@ mod tests {
         assert_eq!(hover_tick_count(20 + 212), 2); // hair 212 -> id 232
         assert_eq!(hover_tick_count(19), 1);
         assert_eq!(hover_tick_count(20 + 213), 1);
+        // c22138: hair 80 -> id 100 still ticks twice (the name plate moved
+        // to id 400, outside the hair range).
+        assert_eq!(hover_tick_count(100), 2);
+        assert_eq!(hover_tick_count(400), 1);
         // Other creation hover ids (`hover_element_scrolled`) tick once.
         assert_eq!(hover_tick_count(10), 1); // Back FadedMouseOver
         assert_eq!(hover_tick_count(300), 1); // UIClothStyleButton

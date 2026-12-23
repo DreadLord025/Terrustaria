@@ -571,10 +571,15 @@ fn card_frame_machine(p: &mut Projectile) {
 /// ANALYSIS); `owner` feeds the 1024 return state. Returns `true` when the
 /// 1024's stuck→return transition armed its inline `Damage()` (`:41460`) —
 /// the dispatch runs the full PVE walk for it (the 117 burst precedent).
-/// c1990: the transition returns immediately so that walk sees the STUCK
-/// rect — C#'s `Damage()` precedes the `ai[0] == 2f` block (`:41527-41567`)
-/// and `UpdatePosition` (`:20466`); the return block runs on the next
-/// sub-step.
+/// The transition does NOT run the `ai[0] == 2f` block on the same call when
+/// the dispatch drives it: C#'s `Damage()` (`:41460`) precedes the
+/// `ai[0] == 2f` block (`:41527-41567`) and `UpdatePosition` (`:20466`), so
+/// the live dispatch runs the recall walk on the stuck rect (the `true`
+/// return) and then calls [`target_sticker_step_dusted_return`] in the same
+/// tick for the return block (16-speed velocity, latch fan, step integrate;
+/// the Damage rolls stay before the latch-fan dust draws). The single-call
+/// entries ([`target_sticker_step`] / [`target_sticker_step_dusted`], the
+/// witness tests) continue straight into the return block in that one call.
 ///
 /// RNG census (c1989 — the six `Dust.NewDust*` sites spend their C# draws in
 /// C# order; `StickerDust::DrawsOnly` replays the internals, the dust bodies
@@ -606,6 +611,21 @@ fn card_frame_machine(p: &mut Projectile) {
 /// instead (`HandleMovement`'s 1024 arm `:18303-18318`); the `Shimmer()`
 /// bounce arm (`:22424`, the card is in the type list) is the shimmer
 /// layer's documented skip.
+/// The phase selector of [`target_sticker_step_core`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StickerStage {
+    /// Run the whole `AI_113_TargetSticker` body in one call (tests).
+    Full,
+    /// Stop right after the 1024 stuck→return transition (`ai[0] = 2f`,
+    /// `velocity = Zero`, `:41450-41462`) so the caller can run the inline
+    /// `Damage()` (`:41460`) on the stuck rect before the return block.
+    StopBeforeReturn,
+    /// Run only the `ai[0] == 2f` block (`:41527-41567`) and the movement
+    /// tail (the second half of that same tick; no alpha fade, no `ai[0]`
+    /// 0/1 blocks).
+    ResumeReturn,
+}
+
 #[allow(dead_code)] // witness-test entry; the live dispatch calls target_sticker_step_dusted
 pub(crate) fn target_sticker_step(
     p: &mut Projectile,
@@ -615,15 +635,13 @@ pub(crate) fn target_sticker_step(
     owner: Option<StickerOwner>,
 ) -> bool {
     let mut sink = StickerDust::DrawsOnly;
-    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink)
+    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink, StickerStage::Full)
 }
 
 /// The `DustPool`-wired entry of [`target_sticker_step`] (c1989): identical
 /// behaviour, but the aiStyle-113 dust bodies are emitted through `dust` (the
 /// six `Dust.NewDust` internals land inside `DustPool::new_dust*`, C# order,
-/// with the Dust.cs screen-rectangle cull and maxDustToDraw gates). This is
-/// the entry the live aiStyle-113 dispatch in `projectile.rs` calls with the
-/// dispatch's `dust`/`dust_ctx`.
+/// with the Dust.cs screen-rectangle cull and maxDustToDraw gates).
 pub(crate) fn target_sticker_step_dusted(
     p: &mut Projectile,
     world: &World,
@@ -637,7 +655,67 @@ pub(crate) fn target_sticker_step_dusted(
         dust,
         ctx: dust_ctx,
     };
-    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink)
+    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink, StickerStage::Full)
+}
+
+/// The live aiStyle-113 dispatch's entry: the `AI_113_TargetSticker` body up
+/// to and including the 1024 stuck→return transition (`ai[0] = 2f`,
+/// `velocity = Zero`; `:41450-41462`), stopping BEFORE the `ai[0] == 2f`
+/// block. Returns `true` when the transition armed the inline `Damage()`
+/// (`:41460`) — the caller runs that walk on the stuck rect and then calls
+/// [`target_sticker_step_dusted_return`] for the rest of the same tick (C#
+/// order: `Damage()` before the return block's latch-fan dust draws).
+pub(crate) fn target_sticker_step_dusted_to_return(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    owner: Option<StickerOwner>,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) -> bool {
+    let mut sink = StickerDust::Pool {
+        dust,
+        ctx: dust_ctx,
+    };
+    target_sticker_step_core(
+        p,
+        world,
+        npcs,
+        rng,
+        owner,
+        &mut sink,
+        StickerStage::StopBeforeReturn,
+    )
+}
+
+/// The second half of the 1024 transition tick: the `ai[0] == 2f` return
+/// block (`:41527-41567`: frame machine, owner kill check, the 16-speed
+/// velocity toward the owner, the return-latch dust fan) then the movement
+/// tail (`UpdatePosition` `:20466` via `kill_step`). The alpha fade and the
+/// `ai[0] == 0/1` blocks are NOT re-run.
+pub(crate) fn target_sticker_step_dusted_return(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    owner: Option<StickerOwner>,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    let mut sink = StickerDust::Pool {
+        dust,
+        ctx: dust_ctx,
+    };
+    let _ = target_sticker_step_core(
+        p,
+        world,
+        npcs,
+        rng,
+        owner,
+        &mut sink,
+        StickerStage::ResumeReturn,
+    );
 }
 
 fn target_sticker_step_core(
@@ -647,19 +725,26 @@ fn target_sticker_step_core(
     rng: &mut dyn DropRng,
     owner: Option<StickerOwner>,
     sink: &mut StickerDust<'_>,
+    stage: StickerStage,
 ) -> bool {
     use crate::projectile::{
         DAYBREAK, DEAD_CELLS_KILLING_DECK_CARD, STARDUST_CELL_MINION_SHOT, TENTACLE_SPIKE,
         BLOOD_BUTCHERER,
     };
     let card = p.kind == DEAD_CELLS_KILLING_DECK_CARD;
+    let resume = matches!(stage, StickerStage::ResumeReturn);
+    let mut transitioned = false;
     // `:41240-41252` — the alpha fade: `num = 25`, the 614 reads 63.
-    let num = if p.kind == STARDUST_CELL_MINION_SHOT { 63 } else { 25 };
-    if p.alpha > 0 {
-        p.alpha -= num;
-    }
-    if p.alpha < 0 {
-        p.alpha = 0;
+    // Skipped on the `ResumeReturn` half of the transition tick (it already
+    // ran in the first half of the same `AI()` call).
+    if !resume {
+        let num = if p.kind == STARDUST_CELL_MINION_SHOT { 63 } else { 25 };
+        if p.alpha > 0 {
+            p.alpha -= num;
+        }
+        if p.alpha < 0 {
+            p.alpha = 0;
+        }
     }
     if p.ai[0] == 0.0 {
         if card {
@@ -869,12 +954,17 @@ fn target_sticker_step_core(
                 // STUCK position, BEFORE the `ai[0] == 2f` block
                 // (`:41527-41567`: the return velocity + latch fan) and
                 // `UpdatePosition` (`:20466`) integrate the return step.
-                // c1990: the dispatch runs the recall walk on this `true`
-                // return, so stop here; the `ai[0] == 2` block runs on the
-                // next sub-step at the stuck slot.
+                // The live dispatch drives the split: this call stops here
+                // (`StopBeforeReturn`) so its recall walk sees the stuck
+                // rect, then `target_sticker_step_dusted_return` runs the
+                // `ai[0] == 2` block in the SAME tick (C# falls straight into
+                // it); the single-call witness entries run it here.
                 p.vel = Vec2::ZERO;
                 p.ai[0] = 2.0;
-                return true;
+                transitioned = true;
+                if matches!(stage, StickerStage::StopBeforeReturn) {
+                    return true;
+                }
             } else {
                 p.kill_time_left = p.time_left;
                 p.active = false;
@@ -1006,12 +1096,12 @@ fn target_sticker_step_core(
         p.tile_collide = false;
         let Some(pl) = owner else {
             // `!player.active` — the inactive player kills the card (the
-            // transition's inline Damage() ran on the earlier sub-step's
-            // request, c1990).
+            // transition's inline Damage() ran before this block in the same
+            // tick's first half).
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            return false;
+            return transitioned;
         };
         let proj_rect = tr_core::whip::Rect::new(
             p.pos.x as i32, p.pos.y as i32, p.w as i32, p.h as i32,
@@ -1020,7 +1110,7 @@ fn target_sticker_step_core(
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            return false;
+            return transitioned;
         }
         let dir = (pl.center - Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5))
             .normalize_or_zero();
@@ -1070,7 +1160,7 @@ fn target_sticker_step_core(
     // `:40890-40897` — the 614/636 light casts: SKIPPED (no light layer).
     // `AI_113_UpdateDrawLayer` (`:40901-40919`): draw-only, the F3 skip.
     // Movement: the kill-on-tile stand-in; the card sticks to tiles instead
-    // (`HandleMovement`'s 1024 arm `:18287-18302`).
+    // (`HandleMovement`'s 1024 arm `:18303-18318`).
     if card && p.tile_collide && p.ai[0] < 2.0 {
         // `GetCollisionParams` (`:19982-19986`): the card's collision box is
         // 4×4 centred (`Center - (4,4) * 0.5`).
@@ -1079,20 +1169,27 @@ fn target_sticker_step_core(
         let oy = p.pos.y + p.h * 0.5 - ch * 0.5;
         let nx = ox + p.vel.x;
         let ny = oy + p.vel.y;
-        let hit = crate::player::collides_rect(world, nx, oy, cw, ch)
-            || crate::player::collides_rect(world, ox, ny, cw, ch);
-        if hit {
+        let hit_x = crate::player::collides_rect(world, nx, oy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, ox, ny, cw, ch);
+        if hit_x || hit_y {
             if p.ai[0] == 0.0 {
-                // `:18291-18293` — HitTiles (skip) + the Item10 cue.
+                // `:18307-18309` — HitTiles (skip) + the Item10 cue, then
+                // `position += velocity` with the TileCollision-resolved
+                // velocity (the blocked axis zeroed).
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
-                // `:18309` — position += velocity (the pre-normalised step).
-                p.pos += p.vel;
+                p.pos += Vec2::new(
+                    if hit_x { 0.0 } else { p.vel.x },
+                    if hit_y { 0.0 } else { p.vel.y },
+                );
             }
-            // `:18311-18316` — the tile pin: ai[0]=1, ai[1]=-1, the velocity
-            // collapses to its unit heading.
+            // `:18311-18317` — the tile pin: ai[0]=1, ai[1]=-1, the velocity
+            // collapses to its unit heading (`lastVelocity.SafeNormalize`).
             p.ai[0] = 1.0;
             p.ai[1] = -1.0;
             p.vel = p.vel.normalize_or_zero();
+            // `UpdatePosition` (`:20466`) integrates the unit latch step in
+            // the same tick.
+            p.pos += crate::projectile_wet::free_move_velocity(p);
             return false;
         }
         // No contact: integrate the full step (the collision box is centred,
@@ -1101,7 +1198,7 @@ fn target_sticker_step_core(
         return false;
     }
     kill_step(p, world);
-    false
+    transitioned
 }
 
 /// `AI()`'s aiStyle-36 arm (`Projectile.cs:27622-27802`) for the bees
@@ -1711,7 +1808,7 @@ mod tests {
     }
 
     /// The molotov fades in over 3 ticks then falls after 15
-    /// (`Projectile.cs:30172-30188`).
+    /// (`Projectile.cs:30595-30617`, `aiStyle == 68`).
     #[test]
     fn s1_p_i28_molotov_fade_and_gravity() {
         let w = empty_world();
@@ -1738,7 +1835,7 @@ mod tests {
     }
 
     /// The molotov primes (resize 80, kb 8, alpha 255) at timeLeft<=3
-    /// (`Projectile.cs:30223-30234`).
+    /// (`Projectile.cs:30654-30665`).
     #[test]
     fn s1_p_i28_molotov_primes_at_low_timeleft() {
         let w = empty_world();
@@ -1758,8 +1855,8 @@ mod tests {
         assert!((p.pos.x - 467.0).abs() < 1e-6);
     }
 
-    /// The bone javelin's flying arc falls FROM age 45 (`Projectile.cs:40618`
-    /// `if (this.ai[1] >= (float)num4)` with `num4 = 45`): `ai[1]++` runs
+    /// The bone javelin's flying arc falls FROM age 45 (`Projectile.cs:41288-41295`
+    /// `if (ai[1] >= (float)num4)` with `num4 = 45`): `ai[1]++` runs
     /// first, so the 45th tick already reaches 45 and applies the gravity.
     #[test]
     fn s1_p_i28_bone_javelin_flying_arc() {
@@ -1782,7 +1879,7 @@ mod tests {
     }
 
     /// The stuck javelin expires at localAI[0] >= 900 (60*15)
-    /// (`Projectile.cs:40753`).
+    /// (`Projectile.cs:41429-41432`, `num11 = 15` at `:41349`).
     #[test]
     fn s1_p_i28_bone_javelin_stick_expires() {
         let w = empty_world();
@@ -1851,7 +1948,7 @@ mod tests {
     }
 
     /// The bone javelin's Daybroken gates on the stick pin
-    /// (`Projectile.cs:11335`).
+    /// (`Projectile.cs:11272-11275`).
     #[test]
     fn s1_p_i28_bone_javelin_daybroken_pin_gate() {
         let mut p = proj(BONE_JAVELIN);
@@ -1932,7 +2029,7 @@ mod tests {
     }
 
     /// The molotov death burst's per-fire draw order: X pair, Y pair, type
-    /// (`Projectile.cs:73946-73948`), six fires.
+    /// (`Projectile.cs:75385-75393`), six fires.
     #[test]
     fn s1_p_i28_molotov_death_draw_order() {
         let mut p = proj(MOLOTOV_COCKTAIL);
@@ -2044,10 +2141,11 @@ mod tests {
     }
 
     /// W4-d7 F4 — the two `alpha == 0` dust windows are now live emitters.
-    /// The Ale (669) `flag35` branch (`Projectile.cs:30209-30220`) spawns two
+    /// The Ale (669) `flag35` branch (`Projectile.cs:30638-30651`, flags at
+    /// `:30598-30599`) spawns two
     /// dusts × (offset NextFloat + 6 NewDust internals + scale NextFloat +
     /// colour Next(2)) = **18** draws; the cocktail (399) `flag34` branch
-    /// (`:30191-30207`) spawns ONE type-6 dust = 6 internals + the type-6
+    /// (`:30620-30637`) spawns ONE type-6 dust = 6 internals + the type-6
     /// tweak = **7** draws. A counting rng pins both censuses (the old
     /// `next_range(0,1)` probe was vacuously 0).
     #[test]
@@ -2193,8 +2291,8 @@ mod tests {
         TraceRng { trace: String::new() }
     }
 
-    /// The Daybreak's softer fall (`:40622-40628`): 0.995 / 0.15 FROM age 45,
-    /// and the 614 alpha fade reads 63 (`:40565-40567`).
+    /// The Daybreak's softer fall (`:41294-41305`): 0.995 / 0.15 FROM age 45,
+    /// and the 614 alpha fade reads 63 (`:41240-41244`).
     #[test]
     fn w4_d12_f1_daybreak_fall_and_cell_fade() {
         let w = empty_world();
@@ -2207,8 +2305,8 @@ mod tests {
         }
         assert_eq!(p.vel.y, 0.0, "no gravity through age 44");
         target_sticker_step(&mut p, &w, &[], &mut rng, None);
-        assert!((p.vel.y - 0.15).abs() < 1e-6, "the 636 adds 0.15 (:40626)");
-        assert!((p.vel.x - 9.95).abs() < 1e-6, "the 636 decays 0.995 (:40625)");
+        assert!((p.vel.y - 0.15).abs() < 1e-6, "the 636 adds 0.15 (:41301)");
+        assert!((p.vel.x - 9.95).abs() < 1e-6, "the 636 decays 0.995 (:41300)");
         assert_eq!(p.alpha, 0, "the 636 fades 25/tick, clamped at 0");
         assert_eq!(rng.floats + rng.doubles + rng.ints, 0, "the 636 draws ZERO");
         let mut c = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
@@ -2218,14 +2316,14 @@ mod tests {
         n.hp = 100;
         n.max_hp = 100;
         target_sticker_step(&mut c, &w, std::slice::from_ref(&n), &mut rng, None);
-        assert_eq!(c.alpha, 255 - 63, "the 614 fades 63 (:40566)");
+        assert_eq!(c.alpha, 255 - 63, "the 614 fades 63 (:41243)");
         // The chase lerp: (0*4 + normalize(delta)*14)/5 → length 2.8.
-        assert!((c.vel.length() - 2.8).abs() < 1e-4, "the 14-speed /5 lerp (:40600-40606)");
+        assert!((c.vel.length() - 2.8).abs() < 1e-4, "the 14-speed /5 lerp (:41276-41285)");
         assert!(c.vel.x > 0.0, "the target is to the +X side");
         assert_eq!(c.ai[1], 0.0, "the chase branch does NOT age ai[1]");
     }
 
-    /// The 614 chase kills on a dead/invalid target (`:40594-40597`).
+    /// The 614 chase kills on a dead/invalid target (`:41270-41275`).
     #[test]
     fn w4_d12_f1_cell_chase_kills_on_dead_target() {
         let w = empty_world();
@@ -2247,8 +2345,8 @@ mod tests {
     }
 
     /// W4-d12 FINAL item 4 — the 614 chase reads `ai[1]`, NOT `ai[0]`
-    /// (`Projectile.cs:40594` `int num2 = (int)this.ai[1]`). The DOC-SWEEP
-    /// item-1 fix seats the Cell fire's target in ai1 (`:66088` ai0=0/
+    /// (`Projectile.cs:41270` `int num2 = (int)ai[1]`). The DOC-SWEEP
+    /// item-1 fix seats the Cell fire's target in ai1 (`Player.cs:6949` ai0=0/
     /// ai1=num13); this witness pins the CONSEQUENCE at the chase machine:
     /// with the target at index 1 (to the −X side) and a dead NPC at index
     /// 0 (to the +X side), a correctly-seated shot (ai1=1) chases −X toward
@@ -2276,8 +2374,8 @@ mod tests {
         let mut p = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
         p.active = true;
         p.pos = Vec2::new(500.0, 500.0);
-        p.ai[0] = 0.0; // the fire passes ai0 = 0 (:66088)
-        p.ai[1] = 1.0; // the target index rides ai1 (:66088)
+        p.ai[0] = 0.0; // the fire passes ai0 = 0 (Player.cs:6949)
+        p.ai[1] = 1.0; // the target index rides ai1 (Player.cs:6949)
         target_sticker_step(&mut p, &w, &npcs, &mut rng, None);
         assert!(p.active, "the live target at ai1=1 keeps the shot alive");
         assert!(p.vel.x < 0.0, "the chase aims at NPC 1 (−X), not NPC 0 (+X)");
@@ -2292,7 +2390,7 @@ mod tests {
         assert!(!mis.active, "the chase reads ai1: index 0 is the dead NPC");
     }
 
-    /// The stick lifetimes (`:40673-40689`): the Daybreak 5·MaxUpdates = 10 s
+    /// The stick lifetimes (`:41349-41365`): the Daybreak 5·MaxUpdates = 10 s
     /// (600 ticks), the Tentacle Spike / Blood Butcherer 9·MaxUpdates = 540.
     #[test]
     fn w4_d12_f1_stick_lifetimes() {
@@ -2309,7 +2407,7 @@ mod tests {
         target_sticker_step(&mut day, &w, std::slice::from_ref(&n), &mut rng, None);
         assert!(day.active, "599 < 600");
         target_sticker_step(&mut day, &w, std::slice::from_ref(&n), &mut rng, None);
-        assert!(!day.active, "600 >= 5 * 2 * 60 (:40674-40677)");
+        assert!(!day.active, "600 >= 5 * 2 * 60 (:41350-41353)");
         let mut spike = proj(crate::projectile::TENTACLE_SPIKE);
         spike.active = true;
         spike.ai[0] = 1.0;
@@ -2318,7 +2416,7 @@ mod tests {
         target_sticker_step(&mut spike, &w, std::slice::from_ref(&n), &mut rng, None);
         assert!(spike.active, "539 < 540");
         target_sticker_step(&mut spike, &w, std::slice::from_ref(&n), &mut rng, None);
-        assert!(!spike.active, "540 >= 9 * 1 * 60 (:40678-40685)");
+        assert!(!spike.active, "540 >= 9 * 1 * 60 (:41354-41361)");
     }
 
     /// The card's 1024 flight tick-1 census (c1989, `:41312-41322`):
@@ -2360,9 +2458,10 @@ mod tests {
     /// `:41450-41462`): no solid tile in the ±7 scan → ai[0]=2, velocity
     /// zero, and the inline Damage() request — the C# `ResetLocalNPCHitImmunity();
     /// Damage();` reads the hitbox at the STUCK position BEFORE the
-    /// `ai[0] == 2f` return block (`:41527-41567`) and `UpdatePosition`
-    /// (`:20466`) integrate the return step (c1990). The return state flies
-    /// at the owner at 16 (`:40866`) on the next sub-step.
+    /// `ai[0] == 2f` return block (`:41527-41567`), which then runs in the
+    /// SAME `AI_113_TargetSticker` call (the card flies at the owner at 16,
+    /// the latch fan fires and `UpdatePosition` `:20466` integrates the step
+    /// on the transition tick).
     #[test]
     fn w4_d12_f1_card_returns_to_owner() {
         let w = empty_world();
@@ -2381,20 +2480,11 @@ mod tests {
         let dmg = target_sticker_step(&mut p, &w, &[], &mut rng, Some(owner));
         assert!(dmg, "the transition arms the inline Damage() (:41460)");
         assert_eq!(p.ai[0], 2.0, "the return state");
-        // c1990: the stuck slot survives for the caller's recall walk.
-        assert_eq!(p.vel, Vec2::ZERO, "velocity = Vector2.Zero (:41454)");
-        assert_eq!(p.pos, Vec2::new(500.0, 500.0), "still at the stuck position");
-        assert_eq!(p.local_ai[1], 0.0, "the return latch waits for the next sub-step");
-        assert_eq!(rng.floats, 24, "only the stick-entry ring this tick");
-        assert_eq!(rng.ints, 72, "stick ring 12×6 NewDust internals (:41370)");
-        assert_eq!(rng.doubles, 0);
-        // Next sub-step: the ai[0] == 2 block aims at the owner and runs the
-        // latch fan, then UpdatePosition integrates the 16-speed step.
-        let dmg2 = target_sticker_step(&mut p, &w, &[], &mut rng, Some(owner));
-        assert!(!dmg2, "no second inline Damage()");
+        // Same call falls into the ai[0] == 2f block (:41527-41567): the
+        // 16-speed return velocity + the latch fan + the UpdatePosition step.
         assert!((p.vel.length() - 16.0).abs() < 1e-4, "the 16-speed return");
         assert!(p.vel.y < 0.0, "the owner is above");
-        assert_eq!(p.local_ai[1], 1.0, "the return latch fired");
+        assert_eq!(p.local_ai[1], 1.0, "the return latch fired this tick");
         assert_eq!(p.pos, Vec2::new(500.0, 484.0), "the return step integrates (:20466)");
         assert_eq!(rng.floats, 24 + 24, "the stick ring + the 6×4 latch fan");
         assert_eq!(
@@ -2403,6 +2493,15 @@ mod tests {
             "c1989: stick ring 12×6 + return latch 6×6 NewDust internals"
         );
         assert_eq!(rng.doubles, 0);
+        // The next sub-step re-aims at the owner (no second Damage request,
+        // the latch is spent).
+        let dmg2 = target_sticker_step(&mut p, &w, &[], &mut rng, Some(owner));
+        assert!(!dmg2, "no second inline Damage()");
+        assert!((p.vel.length() - 16.0).abs() < 1e-4, "the 16-speed return");
+        assert_eq!(p.local_ai[1], 1.0, "the return latch stays spent");
+        assert_eq!(p.pos, Vec2::new(500.0, 468.0), "the return step integrates (:20466)");
+        assert_eq!(rng.floats, 48, "no new dust draws after the latch");
+        assert_eq!(rng.ints, 108, "no new dust draws after the latch");
         // A dead owner kills the returning card (`:40858-40862`).
         let dead_owner = StickerOwner {
             center: Vec2::new(508.0, 400.0),

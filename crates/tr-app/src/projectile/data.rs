@@ -8291,6 +8291,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 483 SeedlerNut death bursts spawn: 10x10, aiStyle 1, friendly,
             // melee, `extraUpdates = 1` (stock 3600 life / tileCollide).
             484 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false, RESET_STATE),
+            // `Projectile.cs:10409-10417` — the MeleeBone (1111) the Bone
+            // Sword (1166) / Bone Pickaxe (1320) on-hit arm spawns: 16x16,
+            // aiStyle 2, `scale = 1.2f`, friendly, melee (`melee` census
+            // below); the stock penetrate 1 / timeLeft 3600 / tileCollide
+            // true stand.
+            1111 => (16.0, 16.0, 2, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 1.2)),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -10213,7 +10219,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // the row; no frame machine steps it after.
         CHUM_BUCKET => 4,
         // W4-d19 — the Zoologist strikes' 8-frame sheets
-        // (`Main.cs:8694-8695`) — `AI_183_ZoologistStrike`'s per-tick
+        // (`Main.cs:8980-8981`) — `AI_183_ZoologistStrike`'s per-tick
         // frame advance clamps at 7 (`Projectile.cs:43104-43108`).
         ZOOLOGIST_STRIKE_GREEN | ZOOLOGIST_STRIKE_RED => 8,
         // W4-d80 — the Phantom Phoenix's 8-frame sheet (`Main.cs:8456`) —

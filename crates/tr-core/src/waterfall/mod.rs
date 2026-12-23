@@ -14,6 +14,7 @@ use crate::lighting::{DynamicLight, LightMap, LightStyle};
 use crate::tile::{LiquidKind, Tile};
 use crate::UnifiedRandom;
 use crate::world::World;
+use crate::particles::{DustPool, SpawnCtx};
 
 /// `WaterfallManager.maxTypes`: `Images/Waterfall_0..27`.
 pub const MAX_TYPES: usize = 28;
@@ -71,8 +72,8 @@ pub struct WaterfallDraw {
 /// A `WaterfallManager.TrySparkling` spawn: the `Dust.NewDust` position in world
 /// pixels (`x*16 - direction*7, y*16 + 6`, `WaterfallManager.cs:1061`). The dust
 /// has zero velocity and `DustID.Sparkle`'s frame 43. `frame_y` is the
-/// `Dust.NewDust` row (`10 * Next(3)`, `Dust.cs:175`) and `scale` the initial
-/// `Dust.scale` (`(1 + Next(-20,21)*0.01) * 0.5`, `Dust.cs:190-191`).
+/// `Dust.NewDust` row (`10 * Next(3)`, `Dust.cs:182`) and `scale` the initial
+/// `Dust.scale` (`(1 + Next(-20,21)*0.01) * 0.5`, `Dust.cs:197-198`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SparkleSpawn {
     pub x: f32,
@@ -82,13 +83,13 @@ pub struct SparkleSpawn {
 }
 
 /// One `Main.ambient*fallX/Y/Strength` triple `DrawWaterfall` leaves behind —
-/// the water-style scan (`WaterfallManager.cs:328-332` init, `:708-729`
-/// accumulation, `:960-962` store) or the lavafall scan (`:333-337` init,
-/// `:685-707` accumulation, `:963-965` store): the summed near-screen strength
+/// the water-style scan (`WaterfallManager.cs:328-332` init, `:709-732`
+/// accumulation, `:962-964` store) or the lavafall scan (`:333-337` init,
+/// `:685-708` accumulation, `:965-967` store): the summed near-screen strength
 /// of the contributing falls and the nearest segment's cell-centre world pixel
 /// (`x*16+8` / `y*16+8`). `x`/`y` stay `-1` when no contributing fall was
-/// visited (honey falls contribute to neither scan); `Main.cs:67230-67234`
-/// resets both triples on world load.
+/// visited (honey falls contribute to neither scan); `Main.cs:2383-2399`
+/// field initializers reset both triples on world load.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmbientScan {
     pub x: f32,
@@ -145,11 +146,11 @@ pub struct WaterfallManager {
     gfx_quality: f32,
     find_waterfall_count: i32,
     /// The `Main.ambientWaterfallX/Y/Strength` static triple. `Draw` never
-    /// resets it (`WaterfallManager.cs:1118-1173` only re-arms each fall and
+    /// resets it (`WaterfallManager.cs:1165-1221` only re-arms each fall and
     /// clears `Main.drewLava`); the stores happen inside each `DrawWaterfall`
-    /// call (`:960-965`), so a frame with **no** active pass keeps the previous
-    /// frame's last-pass values. Seeded with the `Main.cs:67229-67234` world-load
-    /// reset (`AmbientScan::default()`) because the port's manager is per-world.
+    /// call (`:962-967`), so a frame with **no** active pass keeps the previous
+    /// frame's last-pass values. Seeded with the `Main.cs:2383-2399` field
+    /// initializers (`AmbientScan::default()`) because the port's manager is per-world.
     water_ambient: AmbientScan,
     /// `Main.ambientLavafallX/Y/Strength`, same lifetime as [`Self::water_ambient`].
     lava_ambient: AmbientScan,
@@ -169,12 +170,12 @@ pub struct WaterfallManager {
     snow_frame_counter: i32,
     snow_frame_foreground: i32,
 
-    /// `Main.DiscoR/G/B` (`Main.cs:959-963`) for the disco waterfall (tile
+    /// `Main.DiscoR/G/B` (`Main.cs:1042-1045`) for the disco waterfall (tile
     /// 160). The cycle itself is `Main.DoUpdate_AnimateDiscoRGB`
-    /// (`Main.cs:19591-19648`), owned by the app's shared disco state
+    /// (`Main.cs:19871-19928`), owned by the app's shared disco state
     /// (`world_sim::clock::advance_disco`); the manager only READS the
-    /// statics — `StylizeColor` case 2 (`WaterfallManager.cs:1010-1012`) and
-    /// `AddLight` case 2 (`:1084`) — so the app feeds them through
+    /// statics — `StylizeColor` case 2 (`WaterfallManager.cs:1011-1014`) and
+    /// `AddLight` case 2 (`:1091-1096`) — so the app feeds them through
     /// [`Self::set_disco_rgb`] before every `draw`, exactly like the
     /// `set_show_invisible` latch. (W4-g75 final sweep `d118f7ba`, folded.)
     disco_r: i32,
@@ -190,8 +191,8 @@ pub struct WaterfallManager {
     pending_quads: Vec<WaterfallDraw>,
 
     /// `WaterfallManager._shouldShowInvisibleBlocksAndWalls` (`:74`): the
-    /// static latch `Draw()` refreshes per frame (`:1120`) and `GetAlpha`
-    /// reads (`:1037`). False until the app latches it.
+    /// static latch `Draw()` refreshes per frame (`:1167`) and `GetAlpha`
+    /// reads (`:1039`). False until the app latches it.
     show_invisible_blocks_and_walls: bool,
 }
 
@@ -217,8 +218,8 @@ impl WaterfallManager {
             // (`Main.cs:6468`); one per world here, so a fresh world keeps the
             // vanilla 0-29-frame delay before its first scan.
             find_waterfall_count: 0,
-            // `Main.ambient*fall*` start at the `Main.cs:67229-67234` world-load
-            // reset; a no-active-pass frame keeps the previous frame's values.
+            // `Main.ambient*fall*` start at the `Main.cs:2383-2399` field
+            // initializers; a no-active-pass frame keeps the previous frame's values.
             water_ambient: AmbientScan::default(),
             lava_ambient: AmbientScan::default(),
             list_revision: 0,
@@ -260,9 +261,9 @@ impl WaterfallManager {
     }
 
     /// Feed the shared `Main.DiscoR/G/B` statics the disco fall reads
-    /// (`StylizeColor` case 2, `WaterfallManager.cs:1010-1012`; `AddLight`
-    /// case 2, `:1084`). The C# manager has NO cycle of its own —
-    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19591-19648`) steps the
+    /// (`StylizeColor` case 2, `WaterfallManager.cs:1011-1014`; `AddLight`
+    /// case 2, `:1091-1096`). The C# manager has NO cycle of its own —
+    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19871-19928`) steps the
     /// statics once per update; the app owns that cycle
     /// (`world_sim::clock::advance_disco`) and latches the values here
     /// before every `draw`, the `set_show_invisible` pattern.
@@ -298,7 +299,7 @@ impl WaterfallManager {
 
     /// `WaterfallManager.UpdateFrame` (`WaterfallManager.cs:257-323`) — advances
     /// once per 60 Hz tick. The disco cycle is NOT here: the C# manager has no
-    /// `DiscoR/G/B` state, `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19591-19648`)
+    /// `DiscoR/G/B` state, `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19871-19928`)
     /// steps the shared statics and the app latches them via `set_disco_rgb`.
     /// `Main.mouseTextColor` (the light flicker) lives in `crate::lighting`.
     pub fn update_tick(&mut self) {
@@ -382,8 +383,8 @@ impl WaterfallManager {
     /// `[x0, y0, x1, y1]`; the `-1`/`+2` margins and the `waterfallDist`/`+20`
     /// pads (`WaterfallManager.cs:123-126`) are applied here verbatim.
     /// `forced` is the call-site flag: `Main.instantBGTransitionCounter == 10`
-    /// at the draw-time call (`Main.cs:61841`) or the capture-time `true`
-    /// (`:56968`).
+    /// at the draw-time call (`Main.cs:63543-63545`) or the capture-time `true`
+    /// (`Main.cs:58581`).
     pub fn find_waterfalls(&mut self, world: &World, view: [i32; 4], forced: bool) {
         self.find_waterfall_count += 1;
         if self.find_waterfall_count < 30 && !forced {
@@ -495,11 +496,11 @@ impl WaterfallManager {
         }
     }
 
-    /// `WaterfallManager.Draw`'s head latch (`WaterfallManager.cs:1120`):
+    /// `WaterfallManager.Draw`'s head latch (`WaterfallManager.cs:1167`):
     /// `_shouldShowInvisibleBlocksAndWalls = Main.ShouldShowInvisibleBlocksAndWalls()`
-    /// — read by `GetAlpha`'s default arm (`:1037`) so the Echo coating /
+    /// — read by `GetAlpha`'s default arm (`:1039`) so the Echo coating /
     /// monolith view keeps the wall damp. The app passes its
-    /// `LightParams::draw_invisible_walls` (`Main.cs:58023-58030`).
+    /// `LightParams::draw_invisible_walls` (`Main.cs:59650-59657`).
     pub fn set_show_invisible(&mut self, show: bool) {
         self.show_invisible_blocks_and_walls = show;
     }
@@ -511,7 +512,7 @@ impl WaterfallManager {
         self.gfx_quality = quality.clamp(0.0, 1.0);
     }
 
-    /// `WaterfallManager.Draw` (`WaterfallManager.cs:1118-1174`): resets
+    /// `WaterfallManager.Draw` (`WaterfallManager.cs:1165-1221`): resets
     /// `stopAtStep` and runs one `DrawWaterfall(style, liquidAlpha[i])` pass per
     /// water style with a non-zero alpha. The water-style index maps to the
     /// waterfall texture pass (`liquidAlpha[0]→0`, `liquidAlpha[2]→3`,
@@ -527,7 +528,7 @@ impl WaterfallManager {
     /// derives them from the camera exactly as the original's unscaled screen.
     ///
     /// `drew_lava` is `Main.drewLava` at entry (`Main.cs:1101`): the reset at
-    /// the top of this method (`WaterfallManager.cs:1125`) leaves it false
+    /// the top of this method (`WaterfallManager.cs:1172`) leaves it false
     /// for every pass, so in the port's single-call shape it only gates the
     /// typed/rain/disco skips when a caller passes a stale true — the
     /// `DoDraw_Waterfalls` site (`Main.cs:63281`) runs after `DrawWaters`,
@@ -535,12 +536,12 @@ impl WaterfallManager {
     ///
     /// Returns the `AddLight` rows plus the `Main.ambientWaterfallX/Y/Strength`
     /// and `Main.ambientLavafallX/Y/Strength` scans of the LAST active pass
-    /// (`WaterfallManager.cs:960-965` — each `DrawWaterfall` call overwrites
+    /// (`WaterfallManager.cs:962-967` — each `DrawWaterfall` call overwrites
     /// both triples after resetting its locals at `:328-337`). Honey falls
     /// (kind 14) feed neither scan: the second ambience arm excludes them
-    /// verbatim (`:708`). `Draw` never resets the statics, so a frame with no
+    /// verbatim (`:709`). `Draw` never resets the statics, so a frame with no
     /// active pass returns the previous frame's last-pass values (the
-    /// `Main.cs:67229-67234` load reset only until the first pass stores).
+    /// `Main.cs:2383-2399` field initializers only until the first pass stores).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -568,6 +569,7 @@ impl WaterfallManager {
             &mut sparkle_rng,
             screen,
             drew_lava,
+            None,
         )
     }
 
@@ -587,11 +589,21 @@ impl WaterfallManager {
         sparkle_rng: &mut UnifiedRandom,
         screen: ScreenInfo,
         drew_lava: bool,
+        // `WaterfallManager.cs:1063`: production passes the shared `Main.dust`
+        // pool + spawn ctx so `TrySparkling` allocates the type-43 dust inline
+        // through `Dust.NewDust` (occupancy, pressure, cull, slot budget).
+        // `None` keeps the legacy recorded-spawn lane for the deterministic
+        // `draw` wrapper / unit tests.
+        dust: Option<(&mut DustPool, &SpawnCtx)>,
     ) -> (Vec<DynamicLight>, AmbientScan, AmbientScan) {
+        let (mut dust_pool, spawn_ctx) = match dust {
+            Some((d, c)) => (Some(d), Some(c)),
+            None => (None, None),
+        };
         for w in &mut self.waterfalls[..self.current_max] {
             w.stop_at_step = self.waterfall_dist;
         }
-        // `WaterfallManager.Draw` (`WaterfallManager.cs:1125`): the walk
+        // `WaterfallManager.Draw` (`WaterfallManager.cs:1172`): the walk
         // clears `Main.drewLava` before the first pass, so every pass of this
         // call sees false regardless of the value at entry (`drew_lava`
         // documents the call-site state — `Main.cs:63281` runs after
@@ -604,7 +616,7 @@ impl WaterfallManager {
         let mut quads = Vec::new();
         let mut lights = Vec::new();
         // `Main.ambientWaterfall*`/`ambientLavafall*` are manager-persistent
-        // statics: each pass overwrites both triples (`WaterfallManager.cs:960-965`),
+        // statics: each pass overwrites both triples (`WaterfallManager.cs:962-967`),
         // so the last active pass wins, and a frame with no active pass carries
         // the previous frame's values forward instead of resetting them.
         let mut water_ambient = self.water_ambient;
@@ -635,6 +647,8 @@ impl WaterfallManager {
                     &mut *sparkle_rng,
                     screen,
                     drew_lava,
+                    dust_pool.as_deref_mut(),
+                    spawn_ctx,
                     &mut quads,
                     &mut lights,
                 );
@@ -830,7 +844,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:61841`: `FindWaterfalls(instantBGTransitionCounter == 10)` —
+    /// `Main.cs:63543-63545`: `FindWaterfalls(instantBGTransitionCounter == 10)` —
     /// the forced flag bypasses the 30-tick gate mid-window, exactly like the
     /// load-time `forced: true` (`WaterfallManager.cs:110`).
     #[test]
@@ -851,7 +865,7 @@ mod tests {
 
     /// `WaterfallManager.cs:236-251`: the lava fountain (tile 717) spawns a
     /// type-26 fall one row below when the cell underneath is open — the
-    /// third cloud arm (196 → 11, 460 → 22, 717 → 26). (The `:708` scan
+    /// third cloud arm (196 → 11, 460 → 22, 717 → 26). (The `:709` scan
     /// list omits 26, but the rain arm `continue`s at `:525` before the
     /// scan block — see the draw witness's fold correction.)
     /// (W4-g75 final sweep `f4e3071f`, folded; supersedes the closeout's
@@ -875,7 +889,7 @@ mod tests {
     /// `WaterfallManager.cs:116-117`: `waterfallDist = (int)(75f*gfxQuality) + 25`
     /// and `qualityMax = (int)(maxWaterfallCount*gfxQuality)` — the scan-time
     /// budgets scale with `Main.gfxQuality` ([`WaterfallManager::set_gfx_quality`],
-    /// clamped to 0..1). The `:420`/`:441`/`:452`/`:463` gates read `qualityMax`.
+    /// clamped to 0..1). The `:179`/`:212`/`:228`/`:244` gates read `qualityMax`.
     #[test]
     fn gfx_quality_scales_the_waterfall_budgets() {
         let mut w = world_with_air();
@@ -1179,10 +1193,10 @@ mod tests {
         }
     }
 
-    /// `WaterfallManager.cs:685-707` + `:963-965`: the lavafall triple is the
+    /// `WaterfallManager.cs:685-708` + `:965-967`: the lavafall triple is the
     /// summed near-screen strength of the kind-1 segments and the nearest
     /// segment's cell-centre world pixels; no lava fall leaves the
-    /// `Main.cs:67232-67234` load reset (-1, -1, 0).
+    /// `Main.cs:2383-2399` field initializers (-1, -1, 0).
     #[test]
     fn lavafall_scan_sums_strength_and_tracks_the_nearest_cell() {
         let w = lava_spout_world();
@@ -1235,7 +1249,7 @@ mod tests {
         assert_eq!(scan, AmbientScan::default());
     }
 
-    /// `WaterfallManager.cs:963-965`: each `DrawWaterfall` pass overwrites the
+    /// `WaterfallManager.cs:965-967`: each `DrawWaterfall` pass overwrites the
     /// triple. With two active water styles both passes re-draw the lava fall
     /// (only the rain arm zeroes stopAtStep, `:524`), so the last pass's scan
     /// equals the first's segment-for-segment — the store is the last pass's.
@@ -1276,7 +1290,7 @@ mod tests {
                 // The head cell bends LEFT off the half-brick spout
                 // (`WaterfallManager.cs:625-634`, the honey-filled right
                 // neighbour), so the straight drop runs down column 9; its
-                // quads take the `[num21, 0, ...]` source (`:851-861`).
+                // quads take the `[num21, 0, ...]` source (`:829`/`:842`).
                 .find(|d| d.texture == 1 && d.pos[0] == 9.0 * 16.0)
                 .expect("the lava fall draws")
                 .source[0]
@@ -1296,10 +1310,10 @@ mod tests {
         assert_eq!(lava_x(&mut mgr), 64);
     }
 
-    /// `WaterfallManager.StylizeColor` case 1 (`WaterfallManager.cs:995-1008`):
+    /// `WaterfallManager.StylizeColor` case 1 (`WaterfallManager.cs:997-1010`):
     /// the lava tint floors every channel at `190 * alpha` — an unlit fall
     /// still glows at 190/255, and `GetAlpha` keeps lava at alpha 1.0 even
-    /// below `worldSurface` (`:1034`).
+    /// below `worldSurface` (`:1036`).
     #[test]
     fn lava_quads_carry_the_190_self_glow_floor() {
         // A tall world so the fall walks the full 100 steps and reaches
@@ -1327,14 +1341,14 @@ mod tests {
         assert!(!lava.is_empty());
         // The head segment: (int)(190 * 1.0) / 255 on every channel, alpha 255.
         assert_eq!(lava[0].color, [190.0 / 255.0, 190.0 / 255.0, 190.0 / 255.0, 1.0]);
-        // The fade tail (`GetAlpha`'s last-10-steps ramp, `:1039-1042`) scales
+        // The fade tail (`GetAlpha`'s last-10-steps ramp, `:1041-1044`) scales
         // the floor with alpha: the final segment (k = 99) fades to 0.1.
         let last = lava.last().unwrap();
         assert!((last.color[0] - 19.0 / 255.0).abs() < 1e-6);
         assert!(last.color[0] < 190.0 / 255.0);
     }
 
-    /// `WaterfallManager.AddLight` case 1 (`WaterfallManager.cs:1071-1075`):
+    /// `WaterfallManager.AddLight` case 1 (`WaterfallManager.cs:1073-1081`):
     /// `(0.55 + (270 - mouseTextColor)/900) * 0.4` red-dominant, one row per
     /// walked cell — the flicker rides the shared `mouseTextColor` pulse.
     #[test]
@@ -1422,7 +1436,7 @@ mod tests {
         };
         // The head cell is the half-brick spout with honey on its right, so
         // the walk bends LEFT (`WaterfallManager.cs:625-634`) and the head
-        // quad takes the num32 = -1 arm's `16 + num21` source (`:874-889`).
+        // quad takes the num32 = -1 arm's `16 + num21` source (`:891-924`, line 922).
         // Tick 0: slowFrame 0 — 16 px into the sheet's first 32 px frame.
         assert_eq!(honey_x(&mut mgr), 16);
         // 7 ticks advance slowFrame to 1 (`UpdateFrame`'s >6 gate).
@@ -1438,11 +1452,11 @@ mod tests {
         assert_eq!(honey_x(&mut mgr), 16 + 64);
     }
 
-    /// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1035`): honey rides a
-    /// flat 0.8 — no wall/surface 0.6 damp, no pass-alpha multiply (unlike the
-    /// water default arm), and `StylizeColor` has no case 14 (`:993-1025`), so
+    /// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1032-1046`): honey rides a
+    /// flat 0.8 (`:1037`) — no wall/surface 0.6 damp, no pass-alpha multiply (unlike the
+    /// water default arm), and `StylizeColor` has no case 14 (`:989-1030`), so
     /// an unlit fall stays black: no 190 self-glow floor like lava's. The
-    /// last-10-steps fade (`:1039-1042`) still scales the 0.8.
+    /// last-10-steps fade (`:1041-1044`) still scales the 0.8.
     #[test]
     fn honey_alpha_is_flat_point_eight_without_a_glow_floor() {
         // A tall world so the fall walks the full 100 steps (k > 90 fade).
@@ -1457,7 +1471,7 @@ mod tests {
         put(&mut w, 11, 9, honey);
         put(&mut w, 11, 10, honey);
         // A stone wall behind the fall column: proves GetAlpha's type-14 arm
-        // never takes the default arm's wall 0.6 damp (`:1037`).
+        // never takes the default arm's wall 0.6 damp (`:1039`).
         for y in 9..115 {
             let i = w.index(9, y);
             w.tiles[i].wall = 1;
@@ -1469,7 +1483,7 @@ mod tests {
         mgr.update_tick();
         let light = LightMap::new(); // unlit: GetColor returns black
         let style = LightStyle::for_mode(crate::lighting::LightMode::Color);
-        // Pass alpha 0.5 must NOT scale the typed-fall 0.8 (`:1032-1038`).
+        // Pass alpha 0.5 must NOT scale the typed-fall 0.8 (`:1032-1040`).
         let mut alpha = [0.0f32; 15];
         alpha[0] = 0.5;
         mgr.draw(&w, &light, &style, 0.0, &alpha, 190, 0, screen_at(0.0, 0.0), false);
@@ -1512,7 +1526,7 @@ mod tests {
         assert!((head.color[0] - expected).abs() < 1e-6);
         // No StylizeColor case 14: the tint is exactly the light times 0.8,
         // never lifted to lava's floor. Control: the same dim cell as a kind-1
-        // lava fall still takes `max(num, 190*alpha)` (`:997-1004`), so honey
+        // lava fall still takes `max(num, 190*alpha)` (`:997-1010`), so honey
         // must stay strictly below it.
         for (x, y) in [(11, 9), (11, 10)] {
             let i = w.index(x, y);
@@ -1539,11 +1553,11 @@ mod tests {
         assert!(head.color[0] > 0.0, "a lit honey fall is visible");
     }
 
-    /// `WaterfallManager.AddLight` (`WaterfallManager.cs:1067-1116`) has no
+    /// `WaterfallManager.AddLight` (`WaterfallManager.cs:1069-1163`) has no
     /// case 14: the honey fall emits no light. And both ambience scans skip
     /// it — the kind-1 arm (`:685`) and the water arm's verbatim exclusion
-    /// (`:708` `num12 != 14`) — so a honey-only world leaves BOTH triples at
-    /// the `Main.cs:67230-67234` load reset.
+    /// (`:709` `num12 != 14`) — so a honey-only world leaves BOTH triples at
+    /// the `Main.cs:2383-2399` field initializers.
     #[test]
     fn honey_falls_emit_no_light_and_feed_neither_ambience_scan() {
         let w = honey_spout_world();
@@ -1563,14 +1577,14 @@ mod tests {
         assert!(mgr.take_quads().iter().any(|d| d.texture == 14));
     }
 
-    /// `WaterfallManager.cs:708-729` + `:960-962`: the water triple is the
+    /// `WaterfallManager.cs:709-732` + `:962-964`: the water triple is the
     /// summed near-screen strength of the walked water segments and the
     /// nearest segment's cell-centre world pixels — the arm the honey fall
     /// is excluded from. The walk geometry replays the C# direction chain:
     /// the half-brick head cannot fall straight (`:609`'s `!tile3.halfBrick()`
     /// gate), and the liquid-filled right neighbour bends it left (`:625-634`),
     /// so the 51 visited cells are (10,10), (9,10), then (9,11..59) until the
-    /// world edge. Also pins the verbatim `:725-728` quirk: the Y sentinel
+    /// world edge. Also pins the verbatim `:727-731` quirk: the Y sentinel
     /// stores the X distance (`num3 = num38`), which is 0 at the head, so the
     /// stored Y never updates again. (g75's re-derivation of the g74 fixture
     /// walk — same cell set as the original g73 replay.)
@@ -1608,7 +1622,7 @@ mod tests {
         assert!(scan.strength > 0.0);
     }
 
-    /// `WaterfallManager.cs:725-728` verbatim quirk: the Y-distance arm tests
+    /// `WaterfallManager.cs:727-731` verbatim quirk: the Y-distance arm tests
     /// num39 but stores num38 (the X distance) into the num3 sentinel. On a
     /// straight drop num38 is 0 for every row, so the head row already pins
     /// num3 = 0 and no later row can pass the strict `<` — ambientWaterfallY
@@ -1633,7 +1647,7 @@ mod tests {
         assert_eq!(scan.y, 10.0 * 16.0 + 8.0, "the quirk freezes Y at the head");
     }
 
-    /// `WaterfallManager.cs:698-707`: the LAVAFALL Y arm carries the same
+    /// `WaterfallManager.cs:703-707`: the LAVAFALL Y arm carries the same
     /// verbatim quirk — it tests the Y distance num36 but stores the X distance
     /// num35 into the num8 sentinel, so the stored Y freezes at the head. Screen
     /// centre y = 184: head row 10 has num36 = 16 but stores num8 = num35 = 0
@@ -1655,12 +1669,12 @@ mod tests {
         assert_eq!(lava.y, 10.0 * 16.0 + 8.0, "the quirk freezes Y at the head");
     }
 
-    // ---- g73 union witnesses folded back (written, not run — code-only) ----
+    // ---- g73 union witnesses folded back ----
 
     /// A world without falls runs one active pass over an empty list: the
     /// locals reset (`WaterfallManager.cs:328-337`) is stored verbatim
-    /// (`:960-965`) — (-1, -1, 0) on BOTH triples, the `Main.cs:67230-67234`
-    /// load reset.
+    /// (`:962-967`) — (-1, -1, 0) on BOTH triples, the `Main.cs:2383-2399`
+    /// field initializers.
     #[test]
     fn an_empty_pass_stores_the_load_reset_triple() {
         let w = world_with_air();
@@ -1675,7 +1689,7 @@ mod tests {
         assert_eq!(lava, AmbientScan::default());
     }
 
-    /// `WaterfallManager.cs:960-962`: each `DrawWaterfall` pass overwrites the
+    /// `WaterfallManager.cs:962-964`: each `DrawWaterfall` pass overwrites the
     /// triple. With two active water styles both passes re-draw the water fall
     /// (only the rain arm zeroes stopAtStep, `:524`), so the last pass's scan
     /// equals the first's segment-for-segment — the store is the last pass's.
@@ -1717,9 +1731,9 @@ mod tests {
     /// The scan runs per visited CELL, not per quad: a fall boxed in on both
     /// sides with liquid in the cell takes the `num29++` else (`:640-645`)
     /// and the case-0 arm skips the body quad (`liquid > 0 && !halfBrick`,
-    /// `:926-930`) — but the scan block (`:708-730`) already ran for it, so
+    /// `:926-930`) — but the scan block (`:709-732`) already ran for it, so
     /// the cell contributes its full strength 1.0. Also pins the verbatim
-    /// `:725-728` quirk: the Y sentinel stores the X distance (`num3 =
+    /// `:727-731` quirk: the Y sentinel stores the X distance (`num3 =
     /// num38`), so the stored Y stays the FIRST cell's row (10) even though
     /// the screen centre sits on row 12 — only the X minimum keeps updating.
     #[test]
@@ -1857,7 +1871,7 @@ mod tests {
         assert_eq!(rain_quads(&mut mgr, screen_at(-1600.0, 0.0)), 0);
     }
 
-    // ---- FALLS RESIDUALS census witnesses (written, not run — code-only) ----
+    // ---- FALLS RESIDUALS census witnesses ----
 
     fn shimmer_spout_world() -> World {
         let mut w = world_with_air();
@@ -1927,14 +1941,14 @@ mod tests {
         assert_eq!(shimmer_x(&mut mgr), 16 + 64);
     }
 
-    /// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1036`): shimmer rides
-    /// a flat 0.75 — no wall/surface damp, no pass-alpha multiply; no
+    /// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1032-1046`): shimmer rides
+    /// a flat 0.75 (`:1038`) — no wall/surface damp, no pass-alpha multiply; no
     /// `StylizeColor` case 25, so the `color5` argument's RGB is just the
     /// (unlit) light and alpha is `(int)(255 * 0.75) = 191`. The C# type-25
     /// `DrawWaterfall(int, ...)` overload DISCARDS that RGB and rebuilds the
     /// vertex colours from `Lighting.GetCornerColors` +
     /// `SetShimmerVertexColors` (`LiquidRenderer.cs:746-759`), so only the
-    /// alpha is meaningful here. The `:1039-1042` tail fade still scales it.
+    /// alpha is meaningful here. The `:1041-1044` tail fade still scales it.
     #[test]
     fn shimmer_alpha_is_flat_point_seven_five() {
         let mut w = World::new("test".into(), 80, 300);
@@ -1974,7 +1988,7 @@ mod tests {
         assert!((last.color[3] - 19.0 / 255.0).abs() < 1e-6);
     }
 
-    /// `WaterfallManager.cs:969-985`: the `DrawWaterfall(int, ...)` overload
+    /// `WaterfallManager.cs:971-987`: the `DrawWaterfall(int, ...)` overload
     /// receives the walked cell `(num13, num14)` and `GetAlpha`'s opacity —
     /// the shimmer consumer's `GetCornerColors(x, y)` /
     /// `SetShimmerVertexColors(..., opacity, x, y)` inputs. Every quad of a
@@ -2012,10 +2026,10 @@ mod tests {
         assert!(col9.iter().all(|q| q.cell[1] >= 10));
     }
 
-    /// `WaterfallManager.AddLight` case 25 (`WaterfallManager.cs:1107-1113`):
+    /// `WaterfallManager.AddLight` case 25 (`WaterfallManager.cs:1153-1161`):
     /// the shimmer fall DOES emit light — `num = 0.7 + (270-mouseTextColor)/900`,
     /// green `(0.7 + (270-mtc)/125) * 0.25` — while both ambience scans still
-    /// exclude it (`:685` kind-1 arm, `:708`'s verbatim `num12 != 25`).
+    /// exclude it (`:685` kind-1 arm, `:709`'s verbatim `num12 != 25`).
     #[test]
     fn shimmer_falls_emit_light_but_feed_neither_ambience_scan() {
         let w = shimmer_spout_world();
@@ -2041,7 +2055,7 @@ mod tests {
 
     /// `WaterfallManager.cs:220-235`: the sand fountain (tile 460) spawns a
     /// type-22 fall one row below when the cell underneath is open — the
-    /// third member of the `:708` exclusion list (11/12/22).
+    /// third member of the `:709` exclusion list (11/12/22).
     #[test]
     fn sand_fountain_tile_460_drops_below() {
         let mut w = world_with_air();
@@ -2216,7 +2230,7 @@ mod tests {
     }
 
     // ---- W4-g73 closeout: the per-fountain-type frame tables (census rows
-    // 196/460/717 → waterfall types 11/22/26; written, not run — code-only) ----
+    // 196/460/717 → waterfall types 11/22/26) ----
 
     /// `WaterfallManager.UpdateFrame` (`WaterfallManager.cs:279-322`): the
     /// three rain-family counters advance at their OWN rates — rain fg every
@@ -2257,7 +2271,7 @@ mod tests {
     /// draws TWO sheets — the background texture 27 at 0.4 × the fade and the
     /// foreground texture 26 at 0.9 × the fade, both with the flat
     /// `Color(255,255,255,127)` tint (`:463`), and every cell seeds `AddLight`
-    /// case 26 (`:464`/`:1077-1081`: `(0.55 + (270-mouseText)/900) * 0.6`).
+    /// case 26 (`:464`/`:1082-1090`: `(0.55 + (270-mouseText)/900) * 0.6`).
     /// Even columns lead the lava-rain frames by 3/2 (`:398-408`), odd columns
     /// ride them raw (`:431-433`). (W4-g75 final sweep `f4e3071f`, folded;
     /// replaces the closeout's duplicate draft.)
@@ -2266,7 +2280,7 @@ mod tests {
     /// `water_scan.strength > 0` for this fixture, but the type-26 arm
     /// `continue`s at `:525` BEFORE the typed-walk scan block (`:685-729`) —
     /// the rain-arm falls (11/22/26 alike) feed NEITHER ambience triple from
-    /// their own draw arm. The `:708` list's omission of 26 only matters for
+    /// their own draw arm. The `:709` list's omission of 26 only matters for
     /// a fall CONVERTED to a non-excluded type mid-walk (`:663-677`). The
     /// corrected assertions keep every other hand-replay; recorded in
     /// ANALYSIS "W4-g73 FALLS CLOSEOUT".
@@ -2370,7 +2384,7 @@ mod tests {
 
     /// The disco fall (tile 160 → type 2, `WaterfallManager.cs:665-666`)
     /// reads the SHARED `Main.DiscoR/G/B` statics, not a manager-local cycle:
-    /// `StylizeColor` case 2 (`:1010-1012`) and `AddLight` case 2 (`:1084`).
+    /// `StylizeColor` case 2 (`:1011-1014`) and `AddLight` case 2 (`:1091-1096`).
     /// The app latches them via `set_disco_rgb` (the `set_show_invisible`
     /// pattern); the fixture puts the disco ball under the bent column so
     /// the cell above it converts (`num34 = tile5.type`, `:654-661`).
@@ -2403,11 +2417,11 @@ mod tests {
         assert!((disco.color[0] - 153.0 / 255.0).abs() < 1e-6);
         assert_eq!(disco.color[1], 0.0);
         assert_eq!(disco.color[2], 0.0);
-        // AddLight case 2 (`:1084`): DiscoR/255 * 0.2. The C# `AddLight` runs
+        // AddLight case 2 (`:1091-1096`): DiscoR/255 * 0.2. The C# `AddLight` runs
         // at the TOP of the step (`:548`), BEFORE the `:663-677` conversion —
         // so the converted cell (9, 11) DRAWS type 2 but lights with its OLD
         // type 0 (no source). The ball's kind 160 IS solid
-        // (`Main.tileSolid[160] = true`, `Main.cs:7447`), so the solid
+        // (`Main.tileSolid[160] = true`, `Main.cs:7733`), so the solid
         // `tile5` turns the walk's lean LEFT: the next step is (8, 11), whose
         // AddLight is the first to see num12 = 2, and the latched colour
         // lands there (column 8 then continues down).
@@ -2417,7 +2431,7 @@ mod tests {
             "the disco cell lights with the latched colour"
         );
         // A new latch re-tints the next pass (the cycle lives in the app).
-        // `draw`'s head re-arms stop_at_step for every fall (:1121-1123), so
+        // `draw`'s head re-arms stop_at_step for every fall (:1168-1171), so
         // the second pass walks the same cells without a rescan.
         mgr.set_disco_rgb([0, 255, 0]);
         mgr.draw(&w, &light, &style, 0.0, &active_alpha(), 190, 0, screen_at(0.0, 0.0), false);
@@ -2432,7 +2446,7 @@ mod tests {
 
     /// `WaterfallManager.UpdateFrame` (`WaterfallManager.cs:257-323`) has NO
     /// disco arm — the C# manager carries no `DiscoR/G/B` state at all;
-    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19591-19648`) owns the cycle
+    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19871-19928`) owns the cycle
     /// and the manager only reads the statics. The port's `update_tick` must
     /// not advance a private cycle (the old port did, out of phase with the
     /// app's shared one); the init value is `Main.Initialize`'s `DiscoR = 255`

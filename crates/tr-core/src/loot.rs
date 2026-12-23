@@ -2111,7 +2111,7 @@ impl DropCondition for Cond {
             Cond::FrostMoonDropGateForTrophies => {
                 f.frost_moon && moon_trophy_gate(info.rng, false, info.is_expert, f.wave_number)
             }
-            // `HalloweenWeapons` (`Conditions.cs:805-828`): the value/damage/
+            // `HalloweenWeapons` (`Conditions.cs:800-823`): the value/damage/
             // defense caps over the difficulty multipliers (folded into the
             // caps by the caller).
             Cond::HalloweenWeapons => {
@@ -2183,7 +2183,7 @@ impl DropCondition for Cond {
             Cond::EyeOfCthulhuDefeatedAndNoAltarsInWorld => f.eoc_defeated_no_altars,
             Cond::EmpressOfLightIsGenuinelyEnraged => f.empress_enraged,
             Cond::FromCertainWaveAndAbove(wave) => f.wave_number >= wave,
-            // The yoyo gates (`Conditions.cs:1699-1790`): the depth/hardmode
+            // The yoyo gates (`Conditions.cs:1136-1244`): the depth/hardmode
             // bands over a worth-dropping NPC.
             Cond::YoyoCascade => {
                 !f.hard_mode
@@ -2226,7 +2226,7 @@ impl DropCondition for Cond {
             }
             Cond::NeverTrue => false,
             // `Conditions.RedHatSkeletron` (`Conditions.cs:543-548`) →
-            // `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:66671-66682`):
+            // `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:67535-67546`):
             // type 35 → `ai[3] == 1`, 36/32 → `localAI[3] == 1`, 33 →
             // `ai[3] == 1`; every other kind refuses.
             Cond::RedHatSkeletron => {
@@ -2390,20 +2390,17 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
     fn chained_rules(&self) -> &[ChainRule] {
         &self.chains
     }
+    /// `DropPerPlayerOnThePlayer.CanDrop` (`DropPerPlayerOnThePlayer.cs:13-20`):
+    /// the optional condition gates the rule; the resolver evaluates it here
+    /// before `try_dropping_item` (`ItemDropResolver.cs:23-42`).
+    fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
+        self.condition.as_ref().is_none_or(|c| c.can_drop(info))
+    }
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
         out: &mut dyn DropSink,
     ) -> DropAttemptResult {
-        // The condition rides the rule itself (the C# passes it to the
-        // constructor; `CanDrop` folds it in).
-        if let Some(cond) = &self.condition {
-            if !cond.can_drop(info) {
-                return DropAttemptResult {
-                    state: DropResultState::DoesntFillConditions,
-                };
-            }
-        }
         // `DropPerPlayerOnThePlayer.TryDroppingItem`
         // (`DropPerPlayerOnThePlayer.cs:22-29`): the stack
         // `info.rng.Next(min, max + 1)` is a CALL ARGUMENT to
@@ -2411,33 +2408,31 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // draws ONCE, BEFORE the per-player gate (the C# argument
         // evaluation order), even when every gate misses. The gate is
         // the PLAIN `rng.Next(chanceDenominator) < chanceNumerator`
-        // (`CommonCode.cs:45/:51` — NOT RollLuck), and the CommonCode
-        // tail zeroes `npc.value` unconditionally (`CommonCode.cs:55`).
+        // (`CommonCode.cs:46/:53` — NOT RollLuck), and the CommonCode
+        // tail zeroes `npc.value` unconditionally (`CommonCode.cs:57`).
         //
-        // The loop below is the single-player arm: `netMode != 2` takes ONE
-        // plain `Next(chanceDenominator)` roll (`CommonCode.cs:52-54`), which
-        // `active_players == 1` reproduces exactly (the live SP death path
-        // passes 1). The server arm's 255-slot
-        // `player.active && npc.playerInteraction[i]` walk (`:44-50`) is not
+        // `Main.netMode != 2` (`CommonCode.cs:53-56`): exactly ONE plain
+        // `Next(chanceDenominator)` roll regardless of `ActivePlayersCount`
+        // (so `active_players == 0` still rolls once). The server arm's
+        // 255-slot `player.active && (npc.playerInteraction[i] ||
+        // !interactionRequired)` walk (`CommonCode.cs:43-51`) is not
         // modelled: `DropAttemptInfo` carries no net-mode/player-interaction
-        // snapshot and net play does not drive loot yet.
+        // snapshot and net play does not drive loot yet (the live death path
+        // is this single-player arm).
         let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-        let mut hit = false;
-        for _ in 0..info.active_players {
-            if info.rng.next_range(0, self.chance_denominator.max(1)) < 1 {
-                hit = true;
-                out.push(
-                    DropRequest {
-                        item: self.item,
-                        stack,
-                        scattered: false,
-                        resets_money: true,
-                    },
-                    &mut *info.rng,
-                );
-            }
+        let hit = info.rng.next_range(0, self.chance_denominator.max(1)) < 1;
+        if hit {
+            out.push(
+                DropRequest {
+                    item: self.item,
+                    stack,
+                    scattered: false,
+                    resets_money: true,
+                },
+                &mut *info.rng,
+            );
         }
-        // `CommonCode.cs:55` zeroes `npc.value` on the unconditional tail,
+        // `CommonCode.cs:57` zeroes `npc.value` on the unconditional tail,
         // even when every gate missed. The caller only sees the requests, so
         // signal the side effect with an item-less request (`item = 0` is
         // skipped by the drop loop, exactly like `DropItemFromNPC`'s
@@ -2556,7 +2551,7 @@ fn slime_can_contain_items(kind: i32) -> bool {
     SLIME_CAN_CONTAIN_ITEMS.contains(&kind)
 }
 
-/// `WorldGen.StatueStyleToItem` (`WorldGen.cs:37928-37988`): the statue
+/// `WorldGen.StatueStyleToItem` (`WorldGen.cs:38353-38416`): the statue
 /// spawn style → the item id the statue's mimic drops. The C#'s default arm
 /// (`438 + style - 2`) covers styles 2..42, 83+ and negatives.
 pub fn statue_style_to_item(style: i32) -> i32 {
@@ -2622,6 +2617,11 @@ impl ItemDropRule for SlimeBodyItemDropRule {
     fn chained_rules(&self) -> &[ChainRule] {
         &self.chains
     }
+    /// `SlimeBodyItemDropRule.ReportDroprates` (`SlimeBodyItemDropRule.cs:118-121`):
+    /// the chains report at rate 1 with the feed unchanged.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        report_chained_rules(self.chained_rules(), 1.0, drops, feed);
+    }
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         // `SlimeBodyItemDropRule.CanDrop` (`:14-21`): the slime set gates the
         // kind, then `ai[1]` must name a valid item id.
@@ -2665,6 +2665,11 @@ impl StatueMimicItemDropRule {
 impl ItemDropRule for StatueMimicItemDropRule {
     fn chained_rules(&self) -> &[ChainRule] {
         &self.chains
+    }
+    /// `StatueMimicItemDropRule.ReportDroprates` (`StatueMimicItemDropRule.cs:24-27`):
+    /// the chains report at rate 1 with the feed unchanged.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
     fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
         // `StatueMimicItemDropRule.CanDrop` (`:14-20`): `ai[1]` names a valid
@@ -3118,6 +3123,21 @@ mod report_tests {
             .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].conditions, vec![Cond::RemixSeed]);
+
+        // c28565-c28568: `SlimeBodyItemDropRule.cs:118-121` and
+        // `StatueMimicItemDropRule.cs:24-27` forward their chains at rate 1.
+        let mut drops = Vec::new();
+        chain_on_success(SlimeBodyItemDropRule::new(), common(1325, 2, 1, 1))
+            .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].item_id, 1325);
+        assert!((drops[0].drop_rate - 0.5).abs() < 1e-6);
+        let mut drops = Vec::new();
+        chain_on_success(StatueMimicItemDropRule::new(), common(1325, 2, 1, 1))
+            .report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].item_id, 1325);
+        assert!((drops[0].drop_rate - 0.5).abs() < 1e-6);
     }
 }
 
@@ -4621,6 +4641,47 @@ mod s1_e_14_tests {
                 expected,
                 "type {kind} ai[3] {ai3} localAI[3] {local3}"
             );
+        }
+    }
+
+    /// c28561/c28563/c28564: `DropPerPlayerOnThePlayer.CanDrop`
+    /// (`DropPerPlayerOnThePlayer.cs:13-20`) checks the optional condition
+    /// before `TryDroppingItem`, and the non-server CommonCode arm
+    /// (`CommonCode.cs:53-56`) takes exactly ONE `Next(chanceDenominator)`
+    /// roll regardless of the active-player count (0 or 4 included).
+    #[test]
+    fn drop_per_player_condition_gates_can_drop_and_rolls_once() {
+        let rule = DropPerPlayerOnThePlayer::new(
+            4797,
+            4,
+            1,
+            1,
+            Some(Box::new(Cond::IsMasterMode)),
+        );
+        // Not master: `can_drop` refuses before any RNG draw.
+        let mut rng = ScriptRng::new(&[], &[]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::DoesntFillConditions);
+        assert!(out.is_empty());
+        drop(i);
+        assert!(rng.ranges.is_empty());
+
+        // Master with 0/1/4 active players: stack draw + ONE gate draw.
+        for players in [0u32, 1, 4] {
+            let mut rng = ScriptRng::new(&[], &[1, 0]);
+            let mut i = DropAttemptInfo {
+                is_master: true,
+                active_players: players,
+                ..info_npc(&mut rng, LootNpc::default())
+            };
+            let mut out = Vec::new();
+            resolve_rule(rule.as_ref(), &mut i, &mut out);
+            assert_eq!(out.len(), 1, "players {players}");
+            assert_eq!(out[0].item, 4797);
+            drop(i);
+            assert_eq!(rng.ranges, [(1, 2), (0, 4)], "players {players}");
         }
     }
 

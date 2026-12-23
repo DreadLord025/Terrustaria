@@ -556,7 +556,7 @@ pub(crate) struct GenVars {
     /// (`reset_genvars` writes it, [`run`] publishes it to the world).
     pub(crate) world_id: i32,
     /// The threaded Micro Biomes Rng: the C# runs the whole Micro Biomes
-    /// pass (`WorldGen.cs:20901-21421`) on one `genRand`, so the port threads
+    /// pass (`WorldGen.cs:21068-21422`) on one `genRand`, so the port threads
     /// a single `pass_rng()` instance through the six split steps
     /// (dead man's chests, thin ice, sword shrines, campsites, mining
     /// explosives, mahogany trees — whose adapter ends with the pass's
@@ -1540,9 +1540,9 @@ pub(crate) const VANILLA_CHAIN: &[PassDecl] = &[
 // --- special-seed pass pruning ----------------------------------------------
 pub(crate) const DUAL_DUNGEON_DISABLED_PASSES: [&str; 12] = [
     // W4-d101 pass 8: `GenPassNameID.IceBiome` IS "Generate Ice Biome"
-    // (`GenPassNameID.cs:239`) — the `:12312` biome generator this lane
+    // (`GenPassNameID.cs:37`) — the `:12312` biome generator this lane
     // ports. The pre-pass-8 table said "Ice", which is
-    // `FragileIceOverIceBiomeWater` (`:280`, the `:16667` pass the C# does
+    // `FragileIceOverIceBiomeWater` (`:119`, the `:16667` pass the C# does
     // NOT prune) — corrected to the C# string now that the real step
     // exists.
     "Generate Ice Biome",      // GenPassNameID.IceBiome            "Generate Ice Biome"
@@ -2225,7 +2225,7 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // draws nothing (the 3×4 clear + the Place3x3-231 writes are
     // deterministic).
     step!("larva", "Larva", step_larva),
-    // The Micro Biomes slot (`WorldGen.cs:20901-21421`): the six
+    // The Micro Biomes slot (`WorldGen.cs:21068-21422`): the six
     // micro-biome blocks — plus the pass's post-mahogany tail (the long /
     // standard `TrackGenerator` runs and the `placeLavaTrap` sweep, executed
     // at the end of `step_mahogany_trees`) — run AFTER the cave-walls pass
@@ -2244,15 +2244,15 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     step!("campsites", "Micro Biomes", step_campsites),
     step!("mining explosives", "Micro Biomes", step_mining_explosives),
     step!("mahogany trees", "Micro Biomes", step_mahogany_trees),
-    // The vanilla Settle Liquids Again slot (`WorldGen.cs:21246`): after the
-    // Micro Biomes family (`:20901`) and immediately before Cactus (`:21310`)
+    // The vanilla Settle Liquids Again slot (`WorldGen.cs:21423`): after the
+    // Micro Biomes family (`:21068`) and immediately before Cactus (`:21487`)
     // — W4-d106 R2. The port slots it right before the cacti step (the Cactus
     // pass, the nearest executed vanilla neighbour). The settle engine is
     // deterministic over the tile state (no RNG draw), so the insertion shifts
     // no other step's ledger.
     step!("settle liquids again", "Settle Liquids Again", step_settle_liquids_again),
     step!("cacti", "Cactus, Palm Trees, & Coral", step_cacti),
-    // The vanilla Tile Cleanup slot (`WorldGen.cs:21520`): after Cactus
+    // The vanilla Tile Cleanup slot (`WorldGen.cs:21699`): after Cactus
     // (`:21310`) and before Lihzahrd Altars (`:21943`) — W4-d106 R3. The
     // pass draws only its own `pass_rng()` stream (the drip
     // block), so the insertion shifts no other step's ledger.
@@ -2319,7 +2319,7 @@ fn step_weight(vanilla: &str) -> f64 {
 }
 
 /// The executed step's `GenPassNameID` key — the `Step::vanilla` mapping
-/// (`GenPassNameID.cs:223-330`'s string values) for a display name
+/// (`GenPassNameID.cs:5-219`'s string values) for a display name
 /// (`EXECUTED_PIPELINE`'s `name`, what `GenProgressHook::begin_step` and
 /// `progress::step_message` carry). `None` for a step that executes no
 /// vanilla pass (`vanilla == ""` — the span planner, the lava layer, the
@@ -2928,7 +2928,7 @@ fn step_seed_finish(
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
     {
-        do_error_world_finish(world, &mut fc_rng, opts);
+        do_error_world_finish(world, &mut fc_rng, opts, streams.item_rare);
     }
     // `WorldGen.cs:662-674`: `if (teamBasedSpawns.Enabled) { settings = ...;
     // ExtraSpawnPointManager.GenerateExtraSpawns(); }` — settings: spawnType
@@ -3297,11 +3297,10 @@ fn error_world_chest_swap_immune(slot: Option<&crate::save::ChestItem>) -> bool 
 /// `SecretSeed.DoErrorWorldFinish` (`WorldGen.cs:1288-1546`): the error
 /// world's chest-item swap, tile sweep, wire reconnection and 379 liquid boxes.
 ///
-/// Documented residuals (see the F162 report):
-/// - `errorWorldBalancedChests` (`:257-267`, `errorWorld && active >= 6`): the
-///   equal-`Item.rare` gate needs the item rarity table, which lives in
-///   tr-app's itemdata (not tr-core) — all draws run, the swap is skipped on
-///   such worlds until a cross-file rarity accessor exists.
+/// `errorWorldBalancedChests` (`:257-267`, `errorWorld && active >= 6`): the
+/// swap (`:1323-1329`) still runs for a pair with equal `Item.rare`; the
+/// kind+prefix -> rare lookup comes from the app's itemdata (`item_rare`,
+/// `None` on the no-hook test paths). All draws run identically either way.
 ///
 /// `:1533-1545`: the town-NPC → Old-Man (37) swap runs over the gen-time
 /// starter ledger (`World.gen_npcs`, filled by `SpawnStarterNPCs` before
@@ -3310,6 +3309,7 @@ fn do_error_world_finish(
     world: &mut World,
     rng: &mut Rng,
     opts: &GenOptions,
+    item_rare: Option<fn(u16, u8) -> i32>,
 ) {
     use crate::seeds::MicroSeedFlags;
     use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
@@ -3366,8 +3366,16 @@ fn do_error_world_finish(
         while error_world_chest_swap_immune(world.chests[num5 as usize].slots.get(num6)) {
             num6 = rng.range(0, max_items) as usize;
         }
-        // `:1323-1329`: swap the two `Item`s (`Clone` + assign both ways).
-        if !balanced {
+        // `:1323-1329`: swap the two `Item`s (`Clone` + assign both ways)
+        // when `!errorWorldBalancedChests` or the two `Item.rare` values are
+        // equal. The rare lookup is `None` only on the no-hook paths (empty
+        // chests), where the balanced arm keeps its old skip.
+        let equal_rare = item_rare.is_some_and(|rare| {
+            let a = world.chests[num2 as usize].slots[num4];
+            let b = world.chests[num5 as usize].slots[num6];
+            rare(a.kind, a.prefix) == rare(b.kind, b.prefix)
+        });
+        if !balanced || equal_rare {
             let (a, b) = (num2 as usize, num5 as usize);
             let item_a = world.chests[a].slots[num4];
             let item_b = world.chests[b].slots[num6];
@@ -3600,6 +3608,7 @@ fn do_error_world_finish(
         npc.given_name_key = "";
         npc.variation = -1;
         npc.name_roll = 0;
+        npc.name_variation = -1;
     }
 }
 
@@ -5228,6 +5237,10 @@ fn step_dungeon(
             ));
         }
     }
+    // One reborrowable hook handle for both dungeon arms (borrowing
+    // `streams.progress` inside the match/loop fights the `&mut Streams`
+    // borrow checker).
+    let mut progress = streams.progress.as_deref_mut();
     let (entrance_x, entrance_y, generating_dungeon_x) = match (gv.dungeon_setup, data_vars.first()) {
         (Some(setup), Some(vars)) => dungeon::generate_dungeon_with_data_variables(
             world,
@@ -5238,7 +5251,7 @@ fn step_dungeon(
             &setup,
             vars,
             streams.chest_stock.as_deref_mut(),
-            None,
+            progress.as_deref_mut(),
         ),
         _ => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
     };
@@ -5276,7 +5289,7 @@ fn step_dungeon(
                     &dual.setups[i],
                     vars,
                     streams.chest_stock.as_deref_mut(),
-                    None,
+                    progress.as_deref_mut(),
                 ),
                 None => dungeon::generate_dungeon_with_setup(
                     world,
@@ -5470,14 +5483,20 @@ fn step_jungle_shrines(
     let world_surface = gv.layers().world_surface;
     let rock_layer = gv.layers().rock_layer;
     let jungle_hut = gv.jungle_hut;
-    gv.shrine_spots = structures::pass_jungle_shrines(
+    // `StructureMap.CanPlace` reads the GLOBAL protected map (Shimmer's
+    // 200×200 rect from `step_shimmer`, the hives and other earlier passes),
+    // and `AddProtectedStructure(area)` (`WorldGen.cs:16211`) writes the
+    // shrine rects back into it.
+    let spots = structures::pass_jungle_shrines(
         world,
         dungeon_x,
         world_surface,
         rock_layer,
         jungle_hut,
+        &mut gv.protected_structures,
         &mut streams.pass_rng(),
     );
+    gv.shrine_spots = spots;
 }
 
 fn step_chests(
@@ -8182,7 +8201,7 @@ fn track_get_rope_ends(
 /// `TileFrameImportant` 314 tail (`WorldGen.cs:86801-86806`) reframes the
 /// rope ends above/below a reframed track when the neighbour cell is a
 /// track / platform / planter 380 / rope.
-fn track_handle_rope_end_framing(
+pub(crate) fn track_handle_rope_end_framing(
     world: &mut World,
     x: i32,
     y: i32,
@@ -8687,7 +8706,10 @@ fn step_living_trees(
     if skyblock_deny_all_generation(opts) || no_surface_no_living_trees {
         return;
     }
-    let map = gv.map();
+    let map = gv
+        .map
+        .as_ref()
+        .expect("the terrain height-map step did not run");
     let mut rng = streams.pass_rng();
     living_trees::plant_living_trees_ctx(
         world,
@@ -8701,6 +8723,8 @@ fn step_living_trees(
         &gv.m_cave_x,
         gv.shimmer_position,
         gv.dual_dungeons.as_ref(),
+        &mut gv.hell_chest,
+        &gv.hell_chest_item,
     );
 }
 
@@ -9151,7 +9175,7 @@ fn step_water_plants(
     ocean::water_plants(world, &layers, &mut streams.pass_rng());
 }
 
-/// The vanilla Settle Liquids Again slot (`WorldGen.cs:21246-21309`) —
+/// The vanilla Settle Liquids Again slot (`WorldGen.cs:21423-21486`) —
 /// W4-d106 R2: the second liquid settle, on the shared `QuickWater` /
 /// `WaterCheck` / quick-settle-loop machinery. Draws no RNG.
 fn step_settle_liquids_again(
@@ -9850,7 +9874,14 @@ fn spawn_remix_solid(world: &World, x: i32, y: i32) -> bool {
 /// them from boot, so a generated world must too: `framing` keeps the stored
 /// frames of these kinds and the kill cascade reaches them.
 pub(crate) fn boot_statics(world: &mut World) {
-    world.frame_important = vec![false; td::TILE_COUNT];
+    // `Main.tileFrameImportant` is the compiled startup table (`Main.cs:1429`,
+    // `:7232+`; c3210): mirror the whole compiled `tileobject::frame_important`
+    // table (kind 10/Door included), not a sparse subset, as the v2 parser
+    // does. The explicit assignments below are kept as documentation of the
+    // families the worldgen passes rely on.
+    world.frame_important = (0..td::TILE_COUNT)
+        .map(|kind| crate::tileobject::frame_important(kind as u16))
+        .collect();
     world.frame_important[tree::TREE as usize] = true;
     // The rest of the tree trunks (`Main.cs:7678/:7760-7775`): the ash trunk
     // 72 and the variant kinds 583-589 (the gem trees), 596/616 (the vanity
@@ -13205,14 +13236,12 @@ mod tests {
         let mut world = build();
         let mut rng = Rng::from_seed(7);
         let mut probe = Rng::from_seed(7);
-        let expected = if probe.range(0, 2) != 0 { 1024 - 290 } else { 290 };
+        let base = if probe.range(0, 2) != 0 { 1024 - 290 } else { 290 };
+        // The scan then draws `Next(-5, 6)` for the column (`:19695-19721`).
+        let expected = base + probe.range(-5, 6);
         pass_spawn_point(&mut world, 100.0, false, &mut rng, &anniversary);
         assert_eq!(world.spawn_y, 100);
-        assert!(
-            (world.spawn_x - expected).abs() <= 5,
-            "beach column {expected} +-5, got {}",
-            world.spawn_x
-        );
+        assert_eq!(world.spawn_x, expected, "beach column {expected}");
         // Shimmer-ocean: the dungeon-side beach, no `Next(2)` draw.
         let shimmer = GenOptions {
             flags: SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY),
@@ -13220,15 +13249,17 @@ mod tests {
         };
         let mut left_world = build();
         pass_spawn_point(&mut left_world, 100.0, true, &mut Rng::from_seed(7), &shimmer);
-        assert!(
-            (left_world.spawn_x - 290).abs() <= 5,
+        let left_expected = 290 + Rng::from_seed(7).range(-5, 6);
+        assert_eq!(
+            left_world.spawn_x, left_expected,
             "dungeon-left beach, got {}",
             left_world.spawn_x
         );
         let mut right_world = build();
         pass_spawn_point(&mut right_world, 100.0, false, &mut Rng::from_seed(7), &shimmer);
-        assert!(
-            (right_world.spawn_x - (1024 - 290)).abs() <= 5,
+        let right_expected = (1024 - 290) + Rng::from_seed(7).range(-5, 6);
+        assert_eq!(
+            right_world.spawn_x, right_expected,
             "dungeon-right beach, got {}",
             right_world.spawn_x
         );
@@ -13241,8 +13272,9 @@ mod tests {
             &mut Rng::from_seed(7),
             &GenOptions::default(),
         );
-        assert!(
-            (classic_world.spawn_x - 512).abs() <= 5,
+        let classic_expected = 512 + Rng::from_seed(7).range(-5, 6);
+        assert_eq!(
+            classic_world.spawn_x, classic_expected,
             "classic centre column, got {}",
             classic_world.spawn_x
         );
@@ -13883,6 +13915,7 @@ mod tests {
                 seed: sky.seed,
                 chest_stock: None,
                 tenth_chest_sweep: None,
+                item_rare: None,
                 progress: Some(&mut hook),
             };
             apply_step(step, &mut world, &mut gv, &mut streams, &sky, &noise, &config)

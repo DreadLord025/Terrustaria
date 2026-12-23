@@ -131,7 +131,7 @@ impl VariableText {
         })
     }
 
-    /// `VariableText.CheckConditionsAndLoadArgs` (`VariableText.cs:73-94`):
+    /// `VariableText.CheckConditionsAndLoadArgs` (`VariableText.cs:74-95`):
     /// every `{?Name}`/`{?!Name}` condition must equal its required bool
     /// (a missing/non-bool lookup answers false) AND every `{Name}` variable
     /// must resolve non-null. The args land in `out` in variable order.
@@ -155,14 +155,14 @@ impl VariableText {
         true
     }
 
-    /// `VariableText.ConditionsMet` (`VariableText.cs:96-99`): the same
+    /// `VariableText.ConditionsMet` (`VariableText.cs:97-100`): the same
     /// check `TryFormat` runs — conditions AND non-null variables.
     pub(super) fn conditions_met(&self, lookup: &dyn Fn(&str) -> Option<Substitution>) -> bool {
         let mut args = Vec::with_capacity(self.variables.len());
         self.check_conditions_and_load_args(lookup, &mut args)
     }
 
-    /// `VariableText.TryFormat` (`VariableText.cs:101-112`): `None` when a
+    /// `VariableText.TryFormat` (`VariableText.cs:102-113`): `None` when a
     /// condition or a variable is missing.
     pub(super) fn try_format(
         &self,
@@ -215,7 +215,7 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// `{index[,alignment][:spec]}`, and the `{{` / `}}` escapes. A spec is either
 /// the .NET standard numeric formatter the substitutions can reach (`D`, `F`,
 /// `N`, `G`, `E`, `P`, `X`, invariant `.`/`,` separators — the default English
-/// culture, while the C# uses the thread culture `LanguageManager.cs:95` sets)
+/// culture, while the C# uses the thread culture `LanguageManager.cs:97-98` sets)
 /// or the custom positive;negative;zero grammar Terraria's tooltip rows use
 /// (`{0:+0;-#}`, `CommonItemTooltip.PrefixArmorPenetration`/`PrefixTagDamage`).
 /// Any other spec keeps the argument unchanged instead of throwing
@@ -278,15 +278,24 @@ fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String,
                 }
                 // Collect an optional alignment and the format specifier:
                 // `{index[,alignment][:format]}`. A positive width right-aligns
-                // (space padding before), a negative one left-aligns.
-                let mut spec_start = j;
+                // (space padding before), a negative one left-aligns. .NET
+                // ignores whitespace around the index/alignment tokens
+                // (`string.Format("{0 ,5}", 42)` = "   42").
+                let skip_ws = |j: &mut usize| {
+                    while matches!(chars.get(*j), Some(c) if c.is_ascii_whitespace()) {
+                        *j += 1;
+                    }
+                };
                 let mut alignment: Option<isize> = None;
+                skip_ws(&mut j);
                 if chars.get(j) == Some(&',') {
                     let mut k = j + 1;
+                    skip_ws(&mut k);
                     let mut negative = false;
                     if chars.get(k) == Some(&'-') {
                         negative = true;
                         k += 1;
+                        skip_ws(&mut k);
                     }
                     let mut width = String::new();
                     while let Some(c) = chars.get(k) {
@@ -302,9 +311,10 @@ fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String,
                             alignment = Some(if negative { -w } else { w });
                         }
                         j = k;
-                        spec_start = j;
                     }
                 }
+                skip_ws(&mut j);
+                let mut spec_start = j;
                 if chars.get(j) == Some(&':') {
                     j += 1;
                     spec_start = j;
@@ -745,11 +755,18 @@ fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
             ))
         }
         'G' | 'g' => {
-            // .NET Core 3.0+ (`Number.Formatting.cs:521-536`): `G`/`G0` is
-            // the shortest round-trippable string; `G<n>` keeps `n`
-            // significant digits (even for an integral argument, which .NET
-            // formats through the double path: `long.MaxValue.ToString("G15")`
-            // is `9.22337203685478E+18`).
+            // .NET Core 3.0+ (`Number.Formatting.cs`): a fractional argument's
+            // `G`/`G0` is the shortest round-trippable string, and `G<n>`
+            // keeps `n` significant digits even for an integral argument
+            // (`long.MaxValue.ToString("G15")` is `9.22337203685478E+18`).
+            // An Int64 argument's `G`/`G0` stays exact, though:
+            // `long.MaxValue.ToString("G")` is `9223372036854775807`, never
+            // the f64 9.223372036854776E+18.
+            if matches!(precision, Some(0) | None) {
+                if let Ok(value) = arg.parse::<i64>() {
+                    return Some(value.to_string());
+                }
+            }
             let value: f64 = arg.parse().ok()?;
             Some(match precision {
                 Some(0) | None => format_net_general_shortest(value),
@@ -761,20 +778,250 @@ fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
     }
 }
 
+/// One token of a .NET custom numeric format section after unescaping (`\c`
+/// and `'...'`/`"..."` are literals).
+#[derive(Clone, Copy)]
+enum CustomToken {
+    Hole(char),
+    Dot,
+    Comma,
+    Literal(char),
+    Percent(char),
+}
+
+/// The numeric argument of a custom format section (non-negative magnitude).
+#[derive(Clone, Copy)]
+enum CustomMagnitude {
+    Int(u64),
+    Float(f64),
+}
+
+/// Split a custom numeric format section into tokens (`\c` and `'...'` /
+/// `"..."` literals lose their delimiters, `.NET` `(5).ToString("\"x\"0")` =
+/// "x5").
+fn tokenize_custom_section(section: &str) -> Vec<CustomToken> {
+    let raw: Vec<char> = section.chars().collect();
+    let mut tokens = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            '\\' => {
+                i += 1;
+                if let Some(&c) = raw.get(i) {
+                    tokens.push(CustomToken::Literal(c));
+                }
+            }
+            quote @ ('\'' | '"') => {
+                i += 1;
+                while i < raw.len() && raw[i] != quote {
+                    tokens.push(CustomToken::Literal(raw[i]));
+                    i += 1;
+                }
+            }
+            '0' | '#' => tokens.push(CustomToken::Hole(raw[i])),
+            '.' => tokens.push(CustomToken::Dot),
+            ',' => tokens.push(CustomToken::Comma),
+            c @ ('%' | '\u{2030}') => tokens.push(CustomToken::Percent(c)),
+            c => tokens.push(CustomToken::Literal(c)),
+        }
+        i += 1;
+    }
+    tokens
+}
+
+/// Render one section of the .NET custom numeric grammar for a non-negative
+/// magnitude: integer `0`/`#` holes fill right-to-left (overflow before the
+/// leftmost hole), fractional holes fill left-to-right from the fraction
+/// rounded ties-to-even to the hole count (`(5).ToString("0.0")` = "5.0",
+/// `(12.345).ToString("0.0")` = "12.3", `(5).ToString("#.##")` = "5"), `,` is
+/// the group placeholder, `%`/`‰` scale by 100/1000. `sign` is the leading `-`
+/// for a single-section spec (a negative section carries its own).
+fn render_custom_section(section: &str, magnitude: CustomMagnitude, sign: &str) -> String {
+    let tokens = tokenize_custom_section(section);
+    let decimal_at = tokens.iter().position(|t| matches!(t, CustomToken::Dot));
+    let (int_tokens, frac_tokens) = match decimal_at {
+        Some(d) => (&tokens[..d], &tokens[d + 1..]),
+        None => (&tokens[..], &tokens[0..0]),
+    };
+    let scale_exp: u32 = tokens
+        .iter()
+        .map(|t| match t {
+            CustomToken::Percent('%') => 2,
+            CustomToken::Percent(_) => 3,
+            _ => 0,
+        })
+        .sum();
+    let frac_len = frac_tokens
+        .iter()
+        .filter(|t| matches!(t, CustomToken::Hole(_)))
+        .count();
+    let (int_digits, frac_digits) = match magnitude {
+        CustomMagnitude::Int(value) => (
+            (u128::from(value) * 10u128.pow(scale_exp)).to_string(),
+            String::new(),
+        ),
+        CustomMagnitude::Float(value) => {
+            // Like `P` (`format_percent_magnitude`), a `%`/`‰` shift moves the
+            // exact decimal point in one rounding step (no binary multiply).
+            let scaled = format!("{:.*}", frac_len + scale_exp as usize, value);
+            let (whole, frac) = match scaled.split_once('.') {
+                Some((whole, frac)) => (whole, frac),
+                None => (scaled.as_str(), ""),
+            };
+            let mut combined = String::with_capacity(whole.len() + scale_exp as usize);
+            combined.push_str(whole);
+            combined.push_str(&frac[..scale_exp as usize]);
+            let trimmed = combined.trim_start_matches('0');
+            let whole = if trimmed.is_empty() { "0" } else { trimmed };
+            (
+                whole.to_string(),
+                frac[scale_exp as usize..].to_string(),
+            )
+        }
+    };
+    // .NET's custom formatter has no significant digits for zero, so no '#'
+    // hole is filled: `(0).ToString("##")` is "", not "0" (a '0' hole still
+    // pads below).
+    let int_digits = if int_digits == "0" {
+        ""
+    } else {
+        int_digits.as_str()
+    };
+    let int_holes: Vec<usize> = int_tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches!(t, CustomToken::Hole(_)))
+        .map(|(i, _)| i)
+        .collect();
+    // A ',' between integer digit holes is the group-separator placeholder,
+    // not a literal: `(1234).ToString("#,#")` is "1,234".
+    let is_group_marker = |i: usize| {
+        matches!(int_tokens[i], CustomToken::Comma) && int_holes.iter().any(|h| *h > i)
+    };
+    let grouping = (0..int_tokens.len()).any(is_group_marker);
+    let mut fill: Vec<Option<char>> = vec![None; int_holes.len()];
+    let mut di = int_digits.len();
+    for k in (0..int_holes.len()).rev() {
+        if di > 0 {
+            di -= 1;
+            fill[k] = Some(int_digits.as_bytes()[di] as char);
+        } else if matches!(int_tokens[int_holes[k]], CustomToken::Hole('0')) {
+            fill[k] = Some('0');
+        }
+    }
+    let overflow = &int_digits[..di];
+    let mut rendered = String::new();
+    // With grouping the integer digits are collected separately so the
+    // separators land inside the whole integer run (overflow plus holes).
+    let mut integer_digits = String::new();
+    let mut integer_at: Option<usize> = None;
+    let mut k = 0usize;
+    let mut overflow_done = false;
+    if int_holes.is_empty() {
+        if decimal_at.is_some() {
+            rendered.push_str(int_digits);
+        }
+    }
+    for (i, token) in int_tokens.iter().enumerate() {
+        match token {
+            CustomToken::Hole(_) => {
+                if !overflow_done && i == int_holes[0] {
+                    if grouping {
+                        integer_at.get_or_insert(rendered.len());
+                        integer_digits.push_str(overflow);
+                    } else {
+                        rendered.push_str(overflow);
+                    }
+                    overflow_done = true;
+                }
+                if let Some(d) = fill[k] {
+                    if grouping {
+                        integer_at.get_or_insert(rendered.len());
+                        integer_digits.push(d);
+                    } else {
+                        rendered.push(d);
+                    }
+                }
+                k += 1;
+            }
+            CustomToken::Comma if is_group_marker(i) => {}
+            CustomToken::Comma => rendered.push(','),
+            CustomToken::Dot => rendered.push('.'),
+            CustomToken::Literal(c) | CustomToken::Percent(c) => rendered.push(*c),
+        }
+    }
+    if let Some(at) = integer_at {
+        rendered.insert_str(at, &group_digits(&integer_digits));
+    }
+    if decimal_at.is_some() {
+        let frac_holes: Vec<usize> = frac_tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(t, CustomToken::Hole(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let frac_fill: Vec<char> = (0..frac_holes.len())
+            .map(|j| {
+                if j < frac_digits.len() {
+                    frac_digits.as_bytes()[j] as char
+                } else {
+                    '0'
+                }
+            })
+            .collect();
+        // `#` is the optional-digit hole: trailing zeros are dropped
+        // (`(5).ToString("#.##")` = "5", `(5).ToString("0.0")` = "5.0").
+        let mut emit_holes = frac_holes.len();
+        while emit_holes > 0 {
+            let j = emit_holes - 1;
+            if matches!(frac_tokens[frac_holes[j]], CustomToken::Hole('#'))
+                && frac_fill[j] == '0'
+            {
+                emit_holes -= 1;
+            } else {
+                break;
+            }
+        }
+        let mut frac_out = String::new();
+        let mut j = 0usize;
+        for token in frac_tokens {
+            match token {
+                CustomToken::Hole(_) => {
+                    if j < emit_holes {
+                        frac_out.push(frac_fill[j]);
+                    }
+                    j += 1;
+                }
+                CustomToken::Comma => frac_out.push(','),
+                CustomToken::Dot => frac_out.push('.'),
+                CustomToken::Literal(c) | CustomToken::Percent(c) => frac_out.push(*c),
+            }
+        }
+        if frac_holes.is_empty() || emit_holes > 0 {
+            rendered.push('.');
+        }
+        rendered.push_str(&frac_out);
+    }
+    format!("{sign}{rendered}")
+}
+
 /// The `{0:spec}` formatter. A single-section standard specifier
 /// (`D`/`N`/`F`/`G`/`E`/`P`/`X` plus an optional precision) is delegated to
 /// [`apply_standard_spec`]; everything else is the custom grammar .NET's
-/// `int.ToString(specifier)` runs for the tooltip's `{0:+0;-#}` rows
+/// `string.Format` runs on the boxed substitution (`VariableText.cs:109` /
+/// `LocalizedText.cs:166`), including the tooltip's `{0:+0;-#}` rows
 /// (`CommonItemTooltip.PrefixArmorPenetration` / `PrefixTagDamage`,
 /// `Main.cs:21141`/`:21148`): up to three `;`-separated sections
-/// (positive;negative;zero), each a literal run with `0` mandatory digit holes
-/// and `#` optional-digit holes, filled right-to-left. A `,` between integer
-/// digit holes is the group separator (`(1234).ToString("#,#")` = "1,234").
-/// With one section the sign prints outside it; with a negative section the
-/// magnitude prints WITHOUT the sign (the section's literals carry it). A
-/// literal-only spec renders its literals (`(5).ToString("abc")` = "abc"). A
-/// non-numeric argument or an unrecognised spec passes through unchanged (the
-/// port's defensive stand-in for C#'s `FormatException`).
+/// (positive;negative;zero), each with `0` mandatory digit holes, `#`
+/// optional-digit holes around the `.` decimal position, `,` grouping
+/// (`(1234).ToString("#,#")` = "1,234"), `%`/`‰` scaling, quoted/escaped
+/// literals, and integral or floating arguments. With one section the sign
+/// prints outside it; with a negative section the magnitude prints WITHOUT
+/// the sign (the section's literals carry it). A literal-only spec renders its
+/// literals (`(5).ToString("abc")` = "abc"). A non-numeric argument or an
+/// unrecognised spec passes through unchanged (the port's defensive stand-in
+/// for C#'s `FormatException`). Custom exponent specifiers (`E+0`/`e+0`) are
+/// not implemented (documented in `docs/ANALYSIS.md`).
 fn apply_format_spec(arg: &str, spec: &str) -> String {
     if spec.is_empty() {
         return arg.to_string();
@@ -792,18 +1039,31 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
             }
         }
     }
-    // The custom section grammar below is integral-only; a float argument or
-    // an unrecognised spec keeps the rendered text.
-    let Ok(value) = arg.parse::<i64>() else {
+    // The custom numeric grammar covers integral (`Int64`) and floating
+    // (`double`) substitutions; a non-numeric argument keeps the rendered text.
+    let (is_negative, is_zero, magnitude) = if let Ok(value) = arg.parse::<i64>() {
+        (
+            value < 0,
+            value == 0,
+            CustomMagnitude::Int(value.unsigned_abs()),
+        )
+    } else if let Ok(value) = arg.parse::<f64>() {
+        if let Some(special) = format_net_special(value) {
+            return special.to_string();
+        }
+        (
+            value < 0.0,
+            value == 0.0,
+            CustomMagnitude::Float(value.abs()),
+        )
+    } else {
         return arg.to_string();
     };
     let sections: Vec<&str> = spec.split(';').collect();
-    let (section, magnitude, sign) = if sections.len() >= 2 {
-        if value > 0 {
-            (sections[0], value as u64, "")
-        } else if value < 0 {
-            (sections[1], value.unsigned_abs(), "")
-        } else {
+    let (section, sign) = if sections.len() >= 2 {
+        if is_negative {
+            (sections[1], "")
+        } else if is_zero {
             // .NET: an empty third section behaves as if it were absent, so
             // zero reuses the positive section (`(0).ToString("a;b;;")` = "a").
             (
@@ -812,98 +1072,17 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
                     .filter(|s| !s.is_empty())
                     .copied()
                     .unwrap_or(sections[0]),
-                0u64,
                 "",
             )
+        } else {
+            (sections[0], "")
         }
-    } else if value < 0 {
-        (sections[0], value.unsigned_abs(), "-")
+    } else if is_negative {
+        (sections[0], "-")
     } else {
-        (sections[0], value as u64, "")
+        (sections[0], "")
     };
-    let sec: Vec<char> = section.chars().collect();
-    let holes: Vec<usize> = sec
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| matches!(c, '0' | '#'))
-        .map(|(i, _)| i)
-        .collect();
-    if holes.is_empty() {
-        return format!("{sign}{section}");
-    }
-    let digits = if magnitude == 0 {
-        // .NET's custom formatter has no significant digits for zero, so no
-        // '#' hole is filled: `(0).ToString("##")` is "", not "0" (a '0' hole
-        // still pads below).
-        String::new()
-    } else {
-        magnitude.to_string()
-    };
-    // Fill the holes right-to-left; a '0' hole past the digit run's left edge
-    // pads a zero, a '#' hole stays empty. Digits LEFT of the leftmost hole
-    // prepend before it (.NET's custom-format overflow rule: "0" on 123 is
-    // "123", not "3").
-    let mut fill: Vec<Option<char>> = vec![None; holes.len()];
-    let mut di = digits.len();
-    for k in (0..holes.len()).rev() {
-        if di > 0 {
-            di -= 1;
-            fill[k] = Some(digits.as_bytes()[di] as char);
-        } else if sec[holes[k]] == '0' {
-            fill[k] = Some('0');
-        }
-    }
-    // A ',' between integer digit holes is the group-separator placeholder,
-    // not a literal: `(1234).ToString("#,#")` is "1,234". A ',' outside that
-    // position (after the decimal place, or with no hole to its right) stays a
-    // literal.
-    let decimal_at = sec.iter().position(|c| *c == '.');
-    let in_integer_part = |i: usize| decimal_at.map_or(true, |d| i < d);
-    let is_group_marker = |i: usize| {
-        sec[i] == ','
-            && in_integer_part(i)
-            && holes.iter().any(|h| *h > i && in_integer_part(*h))
-    };
-    let grouping = (0..sec.len()).any(|i| is_group_marker(i));
-    let overflow = &digits[..di];
-    let mut rendered = String::new();
-    // With grouping the integer digits are collected separately so the
-    // separators land inside the whole integer run (overflow plus holes).
-    let mut integer_digits = String::new();
-    let mut integer_at: Option<usize> = None;
-    let mut k = 0usize;
-    let mut overflow_done = false;
-    for (i, c) in sec.iter().enumerate() {
-        let integer_slot = grouping && in_integer_part(i);
-        match c {
-            '0' | '#' => {
-                if !overflow_done && i == holes[0] {
-                    if integer_slot {
-                        integer_at.get_or_insert(rendered.len());
-                        integer_digits.push_str(overflow);
-                    } else {
-                        rendered.push_str(overflow);
-                    }
-                    overflow_done = true;
-                }
-                if let Some(d) = fill[k] {
-                    if integer_slot {
-                        integer_at.get_or_insert(rendered.len());
-                        integer_digits.push(d);
-                    } else {
-                        rendered.push(d);
-                    }
-                }
-                k += 1;
-            }
-            ',' if is_group_marker(i) => {}
-            literal => rendered.push(*literal),
-        }
-    }
-    if let Some(at) = integer_at {
-        rendered.insert_str(at, &group_digits(&integer_digits));
-    }
-    format!("{sign}{rendered}")
+    render_custom_section(section, magnitude, sign)
 }
 
 #[cfg(test)]
@@ -940,7 +1119,7 @@ mod w4_f28_tests {
         assert_eq!(format_net("{0:+0;-#}", &["x".into()]), "x");
         // A standard (non-section) specifier is honoured, not ignored: .NET
         // `AppendFormat` renders a numeric argument with its standard
-        // specifier (`LocalizedText.cs:166-169`, `VariableText.cs:108`), so
+        // specifier (`LocalizedText.cs:166-169`, `VariableText.cs:109`), so
         // `N0` groups `1234` as "1,234" (C# `Substitution`/`apply_standard_spec`).
         assert_eq!(format_net("{0:N0}", &["1234".into()]), "1,234");
     }
@@ -985,6 +1164,54 @@ mod w4_f28_tests {
         assert_eq!(format_net("{0:+0;-#;}", &["0".into()]), "+0");
         assert_eq!(format_net("{0:+0;-#;}", &["5".into()]), "+5");
         assert_eq!(format_net("{0:+0;-#;}", &["-5".into()]), "-5");
+    }
+
+    /// `G`/`G0` on an integral substitution keeps the exact Int64 digits
+    /// (`long.MaxValue.ToString("G")` = "9223372036854775807"), not the f64
+    /// 9.223372036854776E+18; `G<n>` still goes through the double path.
+    #[test]
+    fn general_g0_keeps_exact_integer_digits() {
+        assert_eq!(
+            format_net("{0:G}", &["9223372036854775807".into()]),
+            "9223372036854775807"
+        );
+        assert_eq!(
+            format_net("{0:G0}", &["9223372036854775807".into()]),
+            "9223372036854775807"
+        );
+        assert_eq!(
+            format_net("{0:G}", &["123456789012345678".into()]),
+            "123456789012345678"
+        );
+    }
+
+    /// The custom numeric grammar treats `.` as the decimal position and
+    /// formats floating substitutions: `(5).ToString("0.0")` = "5.0",
+    /// `(12.345).ToString("0.0")` = "12.3", `(5).ToString("#.##")` = "5",
+    /// `(1234).ToString("0.00")` = "1234.00"; `%` scales by 100 and quoted
+    /// literals lose their delimiters; whitespace around an alignment is
+    /// ignored (`string.Format("{0 ,5}", 42)` = "   42").
+    #[test]
+    fn custom_numeric_specs_honour_the_decimal_point_and_floats() {
+        assert_eq!(format_net("{0:0.0}", &["5".into()]), "5.0");
+        assert_eq!(format_net("{0:0.0}", &["42".into()]), "42.0");
+        assert_eq!(format_net("{0:0.00}", &["5".into()]), "5.00");
+        assert_eq!(format_net("{0:00.00}", &["5".into()]), "05.00");
+        assert_eq!(format_net("{0:0.00}", &["1234".into()]), "1234.00");
+        assert_eq!(format_net("{0:#.##}", &["5".into()]), "5");
+        assert_eq!(format_net("{0:0.0}", &["12.345".into()]), "12.3");
+        assert_eq!(format_net("{0:0.0}", &["2.567".into()]), "2.6");
+        assert_eq!(format_net("{0:0.0}", &["7.26".into()]), "7.3");
+        assert_eq!(format_net("{0:0.0}", &["1.25".into()]), "1.2");
+        assert_eq!(format_net("{0:0.00}", &["5.5".into()]), "5.50");
+        assert_eq!(format_net("{0:#.##}", &["5.5".into()]), "5.5");
+        assert_eq!(format_net("{0:0000}", &["1.25".into()]), "0001");
+        assert_eq!(format_net("{0:0%}", &["5".into()]), "500%");
+        assert_eq!(format_net("{0:0%}", &["0.5".into()]), "50%");
+        assert_eq!(format_net("{0:+0.0;-#.0}", &["-2.5".into()]), "-2.5");
+        assert_eq!(format_net("{0:\"x\"0}", &["5".into()]), "x5");
+        assert_eq!(format_net("{0 ,5}", &["42".into()]), "   42");
+        assert_eq!(format_net("{0, 5}", &["42".into()]), "   42");
     }
 
     /// .NET Core 3.0+ (`VariableText.cs:109` -> `StringBuilder.AppendFormat`):

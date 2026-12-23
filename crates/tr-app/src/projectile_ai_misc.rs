@@ -1945,6 +1945,7 @@ pub(crate) fn ai_super_star(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
     screen: Option<(Vec2, Vec2)>,
+    gore: Option<(&mut tr_core::gore::GorePool, &World)>,
 ) {
     // `:22263-22268` — the alpha ramp and its floor.
     p.alpha -= 10;
@@ -1980,6 +1981,14 @@ pub(crate) fn ai_super_star(
         // XNA `Rectangle.Intersects` тАФ the strict edge comparisons.
         sl < hx + hw && hx < sl + sw && st < hy + hh && hy < st + sh
     });
+    match gore {
+        // `:22276-22279` — the live pool path (`super_star_trail` owns the
+        // `Next(6)` gate + `SelectRandom(16,17,17,17)` + the NewGore kicks).
+        Some((g, world)) => {
+            let ctx = crate::projectile_gore_a::TrailCtx { on_screen, anniversary: false };
+            crate::projectile_gore_a::super_star_trail(p, &ctx, g, rng, world);
+        }
+        None => {
     if on_screen && rng.next_range(0, 6) == 0 {
         // `Utils.SelectRandom(Main.rand, 16, 17, 17, 17)` тАФ one `Next(4)`
         // (`Utils.cs:2459-2462`); the gore body is skipped, the NewGore
@@ -1987,6 +1996,8 @@ pub(crate) fn ai_super_star(
         let _ = rng.next_range(0, 4);
         let _ = rng.next_range(10, 31);
         let _ = rng.next_range(-20, 21);
+    }
+        }
     }
     // `:22280-22291` тАФ the two type-228 dust gates are WIRED: the caller
     // (`projectile.rs`'s aiStyle-151 dispatch) runs `super_star_dust` per
@@ -6979,7 +6990,7 @@ mod w4_d16_151_tests {
         let mut rng = census();
         // Off-screen (`None`): the gore gate short-circuits BEFORE its
         // Next(6) ╤В╨Р╨д the census sees only the cue (the dust gates ride the dispatch).
-        ai_super_star(&mut p, &mut rng, None);
+        ai_super_star(&mut p, &mut rng, None, None);
         assert_eq!(p.alpha, 245, "255 ╤В╨Ш╨в 10");
         assert_eq!(p.sound_delay, 20, "20 + Next(40)=0");
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)), "Item9");
@@ -6990,7 +7001,7 @@ mod w4_d16_151_tests {
         p.alpha = 105;
         p.sound_delay = -1; // the latch ╤В╨Р╨д no re-arm, no draw
         let mut rng2 = census();
-        ai_super_star(&mut p, &mut rng2, None);
+        ai_super_star(&mut p, &mut rng2, None, None);
         assert_eq!(p.alpha, 100, "the floor");
         assert_eq!(rng2.ranges, Vec::new(), "the latch spends no Next(40) and no dust gate");
         // `direction` is the projectile's own field (`Entity.cs:20` starts
@@ -7001,14 +7012,14 @@ mod w4_d16_151_tests {
         assert_eq!(p3.direction, 1, "Entity.cs:20");
         p3.vel = Vec2::new(-3.0, 4.0);
         p3.sound_delay = -1;
-        ai_super_star(&mut p3, &mut census(), None);
+        ai_super_star(&mut p3, &mut census(), None, None);
         assert!((p3.rot - 0.035).abs() < 1e-6, "the fresh-direction spin: {}", p3.rot);
         // Once the post-move write has set direction = -1 (vel.X < 0,
         // `:17028-17030`), the next tick mirrors the spin.
         p3.rot = 0.0;
         p3.alpha = 255;
         p3.direction = -1;
-        ai_super_star(&mut p3, &mut census(), None);
+        ai_super_star(&mut p3, &mut census(), None, None);
         assert!((p3.rot + 0.035).abs() < 1e-6, "the mirrored spin: {}", p3.rot);
     }
 
@@ -7022,7 +7033,7 @@ mod w4_d16_151_tests {
         p.sound_delay = -1;
         let mut rng = census();
         // The screen centre on the star, any size ╤В╨Р╨д the box intersects.
-        ai_super_star(&mut p, &mut rng, Some((Vec2::new(1612.0, 812.0), Vec2::new(800.0, 600.0))));
+        ai_super_star(&mut p, &mut rng, Some((Vec2::new(1612.0, 812.0), Vec2::new(800.0, 600.0))), None);
         assert_eq!(
             rng.ranges,
             vec![(0, 6), (0, 4), (10, 31), (-20, 21)],
@@ -7032,7 +7043,7 @@ mod w4_d16_151_tests {
         let mut p2 = star();
         p2.sound_delay = -1;
         let mut rng2 = census();
-        ai_super_star(&mut p2, &mut rng2, Some((Vec2::new(9000.0, 9000.0), Vec2::new(800.0, 600.0))));
+        ai_super_star(&mut p2, &mut rng2, Some((Vec2::new(9000.0, 9000.0), Vec2::new(800.0, 600.0))), None);
         assert_eq!(rng2.ranges, Vec::new());
     }
 

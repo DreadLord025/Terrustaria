@@ -868,7 +868,7 @@ with `update_minimap_keys` per research/84 §10.1), plus 1
 `app::clicks::w4_e18_map_icon_row_tests::w4_e18_the_map_icon_row_opens_the_map_and_sets_the_style`,
 1 `map::tests::w4_e18_a_corrupt_map_is_copied_to_bad_and_cleared`, 1
 `map::tests::w4_e18_the_map_delay_skips_the_first_two_exports`, 1
-`app::frame::draw::w4_e18_fullmap_draw_head_tests::w4_e18_the_fullmap_draw_head_closes_the_dialog_and_inventory`.
+`app::frame::draw::w4_e18_fullmap_draw_head_tests::w4_e18_the_fullmap_draw_head_closes_only_the_map`.
 SIX existing `map::tests` witnesses re-pinned with `map_delay = 0` (e18's five — mapTime/
 reveal-window/mapEnabled/scene-box/updateMap — plus the union-only
 `w4_f46_the_export_arms_update_map_even_on_an_empty_intersect`, which the e18 branch never had).

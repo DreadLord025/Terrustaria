@@ -951,7 +951,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_fist_hover_triples_the_sign_cross() {
-        // `NPC.cs:19508-19553`: the 12-speed aim, the 0.4 step, the
+        // `NPC.cs:19508-19552`: the 12-speed aim, the 0.4 step, the
         // TRIPLE add on a sign cross (0.4 + 0.8).
         let (vx, _) = fist_hover_velocity(0.0, 0.0, 1600.0, 1600.0, 1600.0, 1600.0);
         assert_eq!(vx, 0.0); // dx == 0, vx == 0: neither branch runs.
@@ -1112,10 +1112,10 @@ mod tests {
     }
 
     /// One `NewDust` default block on an empty pool under the 50 % band
-    /// (`Dust.cs:153-193`): the two position `Next(box-4)` rolls (the box
+    /// (`Dust.cs:160-199`): the two position `Next(box-4)` rolls (the box
     /// clamps to >= 5), the velocity `Next(-20,21)` pair, the frame
     /// `Next(3)`, the scale `Next(-20,21)`; then the per-type tweak — the
-    /// 6/228 family adds one `Next(-10,6)` (`Dust.cs:214-220`), 31/306
+    /// 6/228 family adds one `Next(-10,6)` (`Dust.cs:221-225`), 31/306
     /// add nothing. ChildSafety is disabled (the pool default).
     fn new_dust_draws(r: &mut UnifiedRandom, dust_type: i32, box_w: i32, box_h: i32) {
         r.next_max(box_w.max(5) - 4);
@@ -1129,7 +1129,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:19638-19655` — the dead-part smoke's full draw census: the
+    /// `NPC.cs:19638-19656` — the dead-part smoke's full draw census: the
     /// type-31 block, the three post rolls (alpha `Next(100)`, vy
     /// `Next(10)`, fadeIn `Next(10)`), the `Next(10)` ember gate, and on a
     /// pass the type-6 block + the `Next(20)` lift gate + the `Next(10)`
@@ -1197,7 +1197,7 @@ mod tests {
         assert!((d.scale - scale).abs() < 1e-6);
     }
 
-    /// `NPC.cs:19388-19400` — the wind-up's draw census: Circular(80,80)'s
+    /// `NPC.cs:19388-19401` — the wind-up's draw census: Circular(80,80)'s
     /// two `NextFloat`s, Circular(20,20)'s two, then the 0x0-box
     /// `NewDustPerfect` block (clamped 5x5) + the 228 tweak's
     /// `Next(-10,6)`; the post writes are field-only (fadeIn 1.5, scale
@@ -1234,7 +1234,7 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `NPC.cs:19467-19471` - the dash trail: the `Next(2)` gate draws
+    /// `NPC.cs:19467-19472` - the dash trail: the `Next(2)` gate draws
     /// EVERY tick (the mirror replays 200 ticks, both gate outcomes); on
     /// a pass, Circular(20,20)'s two floats + the 306 block (no tweak),
     /// velocity = the parent's * 0.5, scale 2, OurFavoriteColor

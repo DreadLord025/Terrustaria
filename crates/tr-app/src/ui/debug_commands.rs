@@ -506,6 +506,40 @@ const ROW_HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
 const DARK_GRAY: [f32; 4] = [169.0 / 255.0, 169.0 / 255.0, 169.0 / 255.0, 1.0];
 /// `Color.Gold` — the description text (`:63`).
 const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
+
+/// The magnifier `UIImageButton` rect (`VAlign 0.5`, `UIWrappedSearchBar.cs:
+/// 103-110`): texture-sized 22x22 (`Button_Search`), left of the box panel.
+pub fn search_button_rect(panel: &[f32; 4]) -> [f32; 4] {
+    let rect = search_rect(panel);
+    [rect[0], rect[1] + (rect[3] - 22.0) * 0.5, 22.0, 22.0]
+}
+
+/// The cancel `UIImageButton` rect: a child of the box panel (`HAlign 1`,
+/// `Left -2`, `UIWrappedSearchBar.cs:143-148`), the 24x24 `UI/SearchCancel`
+/// sheet (`UIImageButton` is texture-sized, `UIImageButton.cs:30-33`).
+pub fn search_cancel_rect(panel: &[f32; 4]) -> [f32; 4] {
+    let rect = search_rect(panel);
+    let box_x = rect[0] + SEARCH_BUTTON_W + 3.0;
+    let box_w = rect[2] - SEARCH_BUTTON_W - 3.0;
+    [
+        box_x + box_w - SEARCH_CANCEL_W - 2.0,
+        rect[1] + (rect[3] - SEARCH_CANCEL_W) * 0.5,
+        SEARCH_CANCEL_W,
+        SEARCH_CANCEL_W,
+    ]
+}
+
+/// The hover test for one `UIDebugCommandItem` row: `UIElement.GetElementAt`
+/// (`UIElement.cs:333-358`) only descends into the `UIList` when the list's
+/// own `ContainsPoint` passes, so a row clipped by the viewport scissor cannot
+/// be hovered through the gap above the list (`UIDebugCommandItem.cs:88-99`
+/// paints the hover colours in `MouseOver` only).
+fn row_hover(list: &[f32; 4], shifted: [f32; 4], mouse: Vec2) -> bool {
+    let vy0 = shifted[1].max(list[1]);
+    let vy1 = (shifted[1] + shifted[3]).min(list[1] + list[3]);
+    vy1 > vy0 && in_rect(mouse, [shifted[0], vy0, shifted[2], vy1 - vy0])
+}
+
 /// `UIDebugCommandsList.Draw` — the state has no `Draw`/`DrawSelf` override
 /// (`UIDebugCommandsList.cs:15-165`) and `IngameFancyUI.Draw`
 /// (`IngameFancyUI.cs:190-230`) adds no full-screen dim: the page paints
@@ -519,6 +553,7 @@ pub fn draw_screen(
     mouse: Vec2,
     multiplayer: bool,
     dragging: bool,
+    back_faded: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -535,7 +570,7 @@ pub fn draw_screen(
 
     draw_search_bar(r, lookups, &panel, search, mouse);
     draw_title(r, lookups, &container);
-    draw_back(r, lookups, &container, mouse);
+    draw_back(r, lookups, &container, mouse, back_faded);
 
     let rows = visible_commands(search);
     let list = list_rect(&panel);
@@ -553,7 +588,7 @@ pub fn draw_screen(
             lookups,
             shifted,
             &COMMANDS[row],
-            in_rect(mouse, shifted),
+            row_hover(&list, shifted, mouse),
             multiplayer,
         );
     }
@@ -591,6 +626,23 @@ pub fn draw_screen(
         lookups.ui_scrollbar_blue,
         panel::scrollbar_handle_tint(dragging, hovering)[0],
     );
+
+    // `UIDebugCommandItem.DrawSelf`'s hover tooltip (`:51-56`): while a row is
+    // hovered it publishes the fake item `Main.DisplayAndGetFakeItem(
+    // ItemRarityColor.StrongRed10)` with the command name override and the
+    // `MouseOver` (`:88-99`) hardcoded lines. `Main.MouseTextInner`
+    // (`Main.cs:46190-46192`) paints it as the frame's top mouse-text overlay,
+    // after the UI and unclipped by the list scissor.
+    if let Some(command) = (0..=count)
+        .take_while(|&slot| first + slot < rows.len())
+        .find_map(|slot| {
+            let rect = row_rect(&list, first + slot);
+            let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
+            row_hover(&list, shifted, mouse).then(|| &COMMANDS[rows[first + slot]])
+        })
+    {
+        draw_command_help_tooltip(r, lookups, mouse, command, screen);
+    }
 }
 
 /// The `UIWrappedSearchBar` (`AddSearchBar`, `UIWrappedSearchBar.cs:95-151`):
@@ -633,7 +685,21 @@ fn draw_search_bar(
         0.8,
     );
     let (tx, ty) = search_text_pos(box_rect);
-    text::hud_text(r, lookups, tx, ty, 0.8, tint, &shown);
+    // `UITextBox` is a `UITextPanel<string>` (`UISearchBar.cs:52`): its
+    // `DrawText` calls the generic `Utils.DrawBorderString` (`UITextPanel.cs:
+    // 168`), whose shadow is `color.MultiplyRGBA(Black)` — the four ±1.5 px
+    // passes fade with the text alpha ([`text::BORDER_STRING_SHADOW`]).
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        BorderFont::Ui,
+        tx,
+        ty,
+        0.8,
+        &text::BORDER_STRING_SHADOW,
+        tint,
+        &shown,
+    );
     // The magnifier (`UIImageButton`): `UIWrappedSearchBar`'s theme defaults to
     // Blue (`UIWrappedSearchBar.cs:77`; `UIDebugCommandsList.cs:46-53` passes
     // no theme), so the base sheet is `Button_Search` (`:98`), not the Red
@@ -641,7 +707,7 @@ fn draw_search_bar(
     // full White idle and hovered (`UIImageButton.cs:51`); the hovered
     // `Button_Search_Border` (`:108`) draws OVER the base image
     // (`UIImageButton.cs:52-55`), not instead of it.
-    let button = [rect[0], rect[1] + (rect[3] - 22.0) * 0.5, 22.0, 22.0];
+    let button = search_button_rect(&panel);
     if let Some(sheet) = lookups.ui_search_icon_blue {
         super::push_whole(r, lookups, &sheet, button, [1.0; 4]);
     }
@@ -653,18 +719,14 @@ fn draw_search_bar(
     // The cancel cross (`HAlign 1, Left -2`, `:142-147`). It never calls
     // `SetVisibility`, so idle is `White * _visibilityInactive` (0.4)
     // (`UIImageButton.cs:15,51`).
+    let cancel = search_cancel_rect(panel);
     if let Some(sheet) = lookups.ui_search_cancel {
-        let w = sheet.width as f32;
-        let h = sheet.height as f32;
-        let hovered = in_rect(
-            mouse,
-            [box_rect[0] + box_rect[2] - w - 2.0, rect[1] + (rect[3] - h) * 0.5, w, h],
-        );
+        let hovered = in_rect(mouse, cancel);
         super::push_whole(
             r,
             lookups,
             &sheet,
-            [box_rect[0] + box_rect[2] - w - 2.0, rect[1] + (rect[3] - h) * 0.5, w, h],
+            cancel,
             if hovered {
                 [1.0; 4]
             } else {
@@ -694,12 +756,29 @@ fn draw_title(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4]) {
 }
 
 /// The Back panel (`UI.Back`, 0.7 large, the `FadedMouseOver`/`Out` pair,
-/// `:67-76` / `:127-138`).
-fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4], mouse: Vec2) {
+/// `:67-76` / `:127-138`). `back_faded` is the `FadedMouseOut` latch: the
+/// panel starts at `UIPanel.cs:20`'s `*0.7` and keeps the `*0.8` restore
+/// (`fat_button_style_after_hover_out`) after the first mouse-out
+/// (`UIDebugCommandsList.cs:136`).
+fn draw_back(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    container: &[f32; 4],
+    mouse: Vec2,
+    back_faded: bool,
+) {
     let rect = back_rect(container);
     let label = lang::text("UI.Back");
-    let style = super::cards::fat_button_style();
-    let w = text::hud_text_width(r, lookups, &label, style.text_scale);
+    let style = if back_faded {
+        super::cards::fat_button_style_after_hover_out()
+    } else {
+        super::cards::fat_button_style()
+    };
+    // `SetText` measures the LARGE panel's label through `FontAssets.DeathText`
+    // (`UITextPanel.cs:80-90, 126-133`); `draw_text_panel` applies `text_scale`
+    // (0.7) once to the unscaled measure (`_textSize = MeasureString * textScale`),
+    // so the MouseText measure at 0.7 was double-scaled off-centre.
+    let w = text::large_text_width(r, lookups, &label);
     uistate::draw_text_panel(r, lookups, rect, &style, &label, w, in_rect(mouse, rect));
 }
 
@@ -755,6 +834,35 @@ fn draw_row(
         desc_color,
         command.description,
     );
+}
+
+/// `UIDebugCommandItem.MouseOver`'s `_preparedTooltip` (`:88-99`): the
+/// description (its newlines flattened to spaces) wrapped through
+/// `FontAssets.ItemStack.CreateWrappedText(…, 480f, culture)` and handed to
+/// `ItemTooltip.FromHardcodedText` as `[wrapped, " ", "Authority:  " +
+/// Command.Requirements]`.
+fn command_tooltip_text(wrapped: &str, requirements: u32) -> String {
+    format!("{wrapped}\n \nAuthority:  {}", requirement_name(requirements))
+}
+
+/// The row's fake-item tooltip (`DrawSelf` `:51-56`, the StrongRed10 name
+/// override plus the prepared lines), drawn by
+/// [`super::worldgen_debug::draw_fake_item_tooltip`].
+fn draw_command_help_tooltip(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    mouse: Vec2,
+    command: &DebugCommand,
+    screen: Vec2,
+) {
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.item_font.as_ref(),
+        &command.description.replace('\n', " "),
+        480.0,
+        crate::lang::active_culture(),
+    );
+    let desc = command_tooltip_text(&wrapped, command.requirements);
+    super::worldgen_debug::draw_fake_item_tooltip(r, lookups, mouse, command.name, &desc, screen);
 }
 
 #[cfg(test)]
@@ -916,6 +1024,34 @@ mod tests {
         assert_eq!(search_text_pos(box_rect), (449.0, 256.0));
     }
 
+    /// c22401 — `UIElement.GetElementAt` (`UIElement.cs:327-358`) only reaches
+    /// a row through the `UIList`'s own `ContainsPoint`, so a row straddling
+    /// the top edge after a partial scroll is hoverable only inside the list
+    /// viewport, not in the gap above it.
+    #[test]
+    fn c22401_row_hover_is_clipped_to_the_list_viewport() {
+        let p = panel_rect(&container_rect(Vec2::new(1600.0, 900.0)));
+        let list = list_rect(&p);
+        assert_eq!(list[1], 292.0);
+        // scroll 20: row 0 spans y 272..302, scissored to 292..302.
+        let shifted = [list[0], list[1] - 20.0, list[2], ROW_H];
+        assert!(!row_hover(&list, shifted, Vec2::new(500.0, 280.0)));
+        assert!(row_hover(&list, shifted, Vec2::new(500.0, 295.0)));
+        // A fully visible row keeps its whole rect.
+        let row1 = [list[0], list[1] + 15.0, list[2], ROW_H];
+        assert!(row_hover(&list, row1, Vec2::new(500.0, 300.0)));
+        assert!(!row_hover(&list, row1, Vec2::new(500.0, 312.0)));
+    }
+
+    /// c22402 — the hover-sound hit rects of the magnifier and cancel
+    /// `UIImageButton`s (the cancel one matches `click_at`'s `[586,252,24,24]`).
+    #[test]
+    fn c22402_search_button_and_cancel_hover_rects_match_the_click_table() {
+        let p = panel_rect(&container_rect(Vec2::new(1600.0, 900.0)));
+        assert_eq!(search_button_rect(&p), [412.0, 253.0, 22.0, 22.0]);
+        assert_eq!(search_cancel_rect(&p), [586.0, 252.0, 24.0, 24.0]);
+    }
+
     /// c2471 / c2472 — `UIDebugCommandsList` draws no full-screen backdrop
     /// (`UIDebugCommandsList.cs:15-165` has no `Draw`/`DrawSelf` override;
     /// `IngameFancyUI.Draw`, `IngameFancyUI.cs:190-230`, adds no dim) and its
@@ -965,5 +1101,26 @@ mod tests {
         // The full 62-row list scrolls: 536 * 486/2170 = 120.04 -> 120 (+7).
         let (_, full) = panel::scrollbar_rects_at(sb, 486.0, content_height(62), 0.0);
         assert_eq!(full, [1168.0, 234.0, 20.0, 127.0]);
+    }
+
+    /// c22411 — `UIDebugCommandItem.MouseOver` (`:88-99`) builds the tooltip
+    /// lines `[wrapped description, " ", "Authority:  " + Requirements]`;
+    /// `DrawSelf` (`:51-56`) publishes them through the StrongRed10 fake item.
+    #[test]
+    fn c22411_the_hover_tooltip_text_is_description_blank_authority() {
+        // `hh` (`COMMANDS[12]`) is a `Client` command.
+        assert_eq!(COMMANDS[12].name, "hh");
+        assert_eq!(
+            command_tooltip_text("Opens a list of all the debug commands", COMMANDS[12].requirements),
+            "Opens a list of all the debug commands\n \nAuthority:  Client"
+        );
+        // The composite requirement uses the `[Flags]` formatter.
+        let showdebug = COMMANDS.iter().find(|c| c.name == "showdebug").unwrap();
+        assert!(command_tooltip_text("d", showdebug.requirements)
+            .ends_with("\n \nAuthority:  MultiplayerRPC, LocalServer"));
+        // The draw wires the hovered row to the fake-item tooltip.
+        let src = include_str!("debug_commands.rs");
+        let screen = &src[src.find("pub fn draw_screen(").unwrap()..src.find("fn draw_search_bar(").unwrap()];
+        assert!(screen.contains("draw_command_help_tooltip("));
     }
 }

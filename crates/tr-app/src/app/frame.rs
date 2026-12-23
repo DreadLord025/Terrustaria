@@ -1443,7 +1443,7 @@ impl App {
         // `:63590` is `!gamePaused`-gated, inside the draw-side reveal pass).
         self.map_phase(dt);
         // The `OnAchievementCompleted` subscribers (`AchievementManager.cs:
-        // 180-187` → `InGameNotificationsTracker.AddCompleted` +
+        // 200-207` → `InGameNotificationsTracker.AddCompleted` +
         // `AchievementInitializer.OnAchievementCompleted`): the completions
         // the update branch queued this frame become popups + the chat line
         // + the cue. S1-E-26 wave A.

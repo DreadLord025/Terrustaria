@@ -415,7 +415,11 @@ pub struct SpriteRenderer {
     /// coordinate `p` to `p * S` physical pixels (top-left anchored, the
     /// `SpriteBatch.Begin(..., Main.UIScaleMatrix)` convention).
     globals_ui_scaled: wgpu::Buffer,
-    bind_ui_scaled: wgpu::BindGroup,
+    /// Scaled-UI bind groups indexed by [`AtlasSampler::index`]: `ui` and
+    /// `overlay_ui` use [`ui_sampler`] (`AnisotropicClamp`, the
+    /// `UIElement.cs:213-240` interface sampler); the scaled `map_back` keeps
+    /// `PointClamp` (the `DrawMap` batches pin it, `Main.cs:56841`, `:56997`).
+    bind_ui_scaled: [wgpu::BindGroup; ATLAS_SAMPLER_COUNT],
     /// The minimap tile `map` bind group under the scaled UI globals (the
     /// fullscreen map stays physical). Built with the map texture.
     bind_map_scaled: Option<wgpu::BindGroup>,
@@ -452,6 +456,13 @@ pub struct SpriteRenderer {
     /// (`WorldSceneLayerTarget.UpdateContent`'s screen-size override,
     /// `WorldSceneLayerTarget.cs:49`). The composite/capture paths read it.
     pub(crate) screen_override: Option<[f32; 2]>,
+    /// The live surface size in physical pixels — the screen bound `push_clip`
+    /// clamps a UI clip rect to when `screen_override` is `None`
+    /// (`UIElement.GetClippingRectangle`'s `screenWidth/Height * UIScale`
+    /// clamp, `UIElement.cs:263-268`). Seeded from `gpu.config` at construction
+    /// and refreshed on every `draw_ranges` call (a surface resize keeps the
+    /// same renderer).
+    surface_size: [f32; 2],
     /// Ring of instance buffers so the CPU never rewrites a buffer the GPU may still
     /// be reading (B3). Three buffers stay ahead of `desired_maximum_frame_latency` (≤2).
     instances: Vec<wgpu::Buffer>,
@@ -542,6 +553,15 @@ pub enum AtlasSampler {
 /// The number of [`AtlasSampler`] variants (the bind-group array length).
 pub const ATLAS_SAMPLER_COUNT: usize = 3;
 
+/// Bit set in [`SpriteInstance::blend`] above the [`BlendMode`] discriminant,
+/// tagging the instances a player batch pushed under
+/// `LegacyPlayerRenderer.MountedSamplerState` (`LegacyPlayerRenderer.cs:264-269`:
+/// a mounted player with a non-zero `fullRotation`). `draw_ranges` splits the
+/// `world` range on this bit and binds [`player_sampler`]'s family for those
+/// runs; the shader ignores `blend` (it is a CPU-only draw tag, like the
+/// `BlendMode` discriminant).
+pub const MOUNTED_SAMPLER_TAG: u32 = 1 << 8;
+
 impl AtlasSampler {
     /// Array index into the per-sampler bind-group families.
     #[inline]
@@ -582,6 +602,16 @@ pub fn player_sampler(draw_to_screen: bool, mounted_rotating: bool) -> AtlasSamp
     }
 }
 
+/// The XNA sampler of the `Main.UIScaleMatrix` interface draws: `UIElement.Draw`
+/// begins its batches with `SamplerState.AnisotropicClamp` (`UIElement.cs:213-240`);
+/// the legacy interface layers' null sampler is `LinearClamp`
+/// (`GameInterfaceLayer.cs:39`), never `PointClamp`. Both are linear-clamp-like;
+/// the scaled atlas has no mip chain, so the anisotropic variant reproduces the
+/// UIElement path. Only `DrawMap`'s map batches pin `PointClamp`.
+pub fn ui_sampler() -> AtlasSampler {
+    AtlasSampler::AnisotropicClamp
+}
+
 /// The atlas sampler: XNA `SamplerState.PointClamp` — nearest min/mag/mip,
 /// clamp on both axes. This is the C# *default* path, the frame rendered
 /// through the capture targets (`!drawToScreen`): `Camera.Sampler` is
@@ -606,10 +636,10 @@ pub fn player_sampler(draw_to_screen: bool, mounted_rotating: bool) -> AtlasSamp
 /// * a mounted player with `fullRotation != 0`: `MountedSamplerState`
 ///   returns `AnisotropicClamp` when `!drawToScreen` (`LinearClamp`
 ///   otherwise, `LegacyPlayerRenderer.cs:22-32`), selected at
-///   `LegacyPlayerRenderer.cs:265-268`. The bind group family is built, but
-///   the per-player range split inside the fused `world` range still needs
-///   the `tr-app` player batch to tag its pushes (cross-file follow-up), so
-///   live frames keep sampling the mounted player with the active default.
+///   `LegacyPlayerRenderer.cs:265-268`. The player batch tags its world pushes
+///   with [`MOUNTED_SAMPLER_TAG`] and `draw_ranges` splits the `world` range on
+///   that bit (`world_draw_runs`), binding [`player_sampler`]'s family for
+///   those runs.
 /// Every other draw uses `PointClamp` and is unaffected.
 pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     atlas_sampler_descriptor_for(AtlasSampler::PointClamp)
@@ -957,17 +987,41 @@ impl SpriteRenderer {
                 "bg-ui-anisotropic",
             ),
         ];
-        let bind_ui_scaled = Self::mk_bind_atlas(
-            device,
-            &layout,
-            &sampler,
-            &globals_ui_scaled,
-            &page0_view,
-            &dye_table,
-            &font_view,
-            &view,
-            "bg-ui-scaled",
-        );
+        let bind_ui_scaled = [
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &sampler,
+                &globals_ui_scaled,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui-scaled",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &linear_sampler,
+                &globals_ui_scaled,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui-scaled-linear",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &anisotropic_sampler,
+                &globals_ui_scaled,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui-scaled-anisotropic",
+            ),
+        ];
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite"),
@@ -996,25 +1050,9 @@ impl SpriteRenderer {
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<SpriteInstance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x2,
-                            1 => Float32x2,
-                            2 => Float32x2,
-                            3 => Float32x2,
-                            4 => Float32x4,
-                            5 => Float32,
-                            6 => Float32,
-                            7 => Uint32,
-                            8 => Uint32,
-                            9 => Float32x4,
-                            10 => Uint32,
-                            // J5-11: the four per-corner vertex colours
-                            // (TL, TR, BL, BR) — `sprite.wgsl` locations 11-14.
-                            11 => Float32x4,
-                            12 => Float32x4,
-                            13 => Float32x4,
-                            14 => Float32x4,
-                        ],
+                        // c32279: the one production attribute list — the
+                        // layout test reads the same fn instead of a copy.
+                        attributes: &instance_vertex_attrs(),
                     })],
                     compilation_options: Default::default(),
                 },
@@ -1036,7 +1074,7 @@ impl SpriteRenderer {
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     // Deliberate deviation from `Main.Rasterizer`
-                    // (`CullCounterClockwise`, `Main.cs:56690`/`:62002`):
+                    // (`CullCounterClockwise`, `Main.cs:566`/`:44322`):
                     // every quad is emitted front-facing (the corner walk in
                     // `sprite.wgsl:103-110` is clockwise in clip space), and
                     // flips are UV swaps, never negative-size geometry, so
@@ -1134,6 +1172,7 @@ impl SpriteRenderer {
             draw_to_screen: false,
             dye_table,
             screen_override: None,
+            surface_size: [gpu.config.width as f32, gpu.config.height as f32],
             instances,
             frame_index: 0,
             capacity,
@@ -1591,7 +1630,7 @@ impl SpriteRenderer {
 
     /// Background-range sprite with four per-corner vertex colours (J5-11):
     /// the underground dirt backdrop's `!Main.drawToScreen` arm
-    /// (`Main.cs:53463` `Lighting.GetCornerColors`), where two triangles lit
+    /// (`Main.cs:54925-54928` `Lighting.GetCornerColors`), where two triangles lit
     /// by the four corner colours replace the old flat `Lighting.GetColor`
     /// tint. `corners` are TL, TR, BL, BR (`VertexColors` order). The flat
     /// [`Self::push_back_sprite`] path is unchanged — it sets all four corners
@@ -1625,7 +1664,7 @@ impl SpriteRenderer {
 
     /// World-range sprite with four per-corner vertex colours and a paint id
     /// (J5-11): `WallDrawing.DrawWalls`'s `Lighting.GetCornerColors(j, i, out
-    /// vertices)` arm (`WallDrawing.cs:139`). The C# draws a 32x32 wall sprite
+    /// vertices)` arm (`WallDrawing.cs:141`). The C# draws a 32x32 wall sprite
     /// centred on the 16 px cell, so the quad's four vertices land exactly on
     /// the cell's corners; one per-vertex quad replaces the old 2x2 flat-quad
     /// split (`push_wall_lit`). `corners` are TL, TR, BL, BR.
@@ -1689,7 +1728,7 @@ impl SpriteRenderer {
     /// explicit blend batch (W4-c39). **Currently unused — zero call sites**:
     /// the event skies' lantern glow is drawn through `push_screen_rot`
     /// (`render/lantern_sky.rs`, the f40 port) into
-    /// [`Self::push_back_sprite_rot`], so the `LanternSky.cs:246-250`
+    /// [`Self::push_back_sprite_rot`], so the `LanternSky.cs:251-253`
     /// origin/blend shape survives here only as a documented API. `pos`
     /// is the UNROTATED top-left (`anchor − origin` for a C#
     /// `Draw(position, …, origin, …)` call); the instance pipeline rotates
@@ -1914,7 +1953,8 @@ impl SpriteRenderer {
     }
 
     /// `push_sprite_origin_rot` with a `PaintID` — the vine-strip segments
-    /// (`TileDrawing.DrawVineStrip`'s `DrawNature`, `TileDrawing.cs:9124`)
+    /// (`TileDrawing.DrawVineStrip`'s `DrawNature`, `TileDrawing.cs:9225`/
+    /// `:9318`, `:9384`)
     /// draw through the paint system's recolored texture AND rotate about
     /// the segment origin; the port folds both into one instance.
     /// TOP-LEFT convention: `pos = position − origin` (see
@@ -2071,7 +2111,7 @@ impl SpriteRenderer {
     /// `pos − R(rot)·origin` (at `rot = 0` that is `pos − origin`). The old
     /// `pos + origin − R·origin` treated `pos` as the un-rotated top-left
     /// (the *world*-range convention in [`Self::push_sprite_origin_rot`], which
-    /// `TileDrawing.cs:8181/8197` passes as `cell*16 − (40,24)`); every
+    /// `TileDrawing.cs:8368/8373` passes as `cell*16 − (40,24)`); every
     /// `screen_fx` caller instead passes the C# `position`, so that formula
     /// displaced each sprite by `+origin` (inferno: `+200*num4*zoom`).
     pub fn push_fx_sprite_origin_rot(
@@ -2329,7 +2369,7 @@ impl SpriteRenderer {
     pub fn begin_frame(&mut self) {
         self.clear_ranges(&FRAME_CLEARED);
         self.clip.clear();
-        // TileBatch.End's state reset (TileBatch.cs:538-555, 717-724):
+        // TileBatch.End's state reset (TileBatch.cs:538-555, 718-725):
         // the cursor and the pass epoch never carry across frames.
         self.tile_batch.reset();
     }
@@ -2343,7 +2383,7 @@ impl SpriteRenderer {
     pub fn begin_world_batch(&mut self) {
         self.world.clear();
         // `TileBatch.End` resets the pass state (`TileBatch.cs:538-555`,
-        // `:717-724`): a new per-callback batch cannot inherit the previous
+        // `:718-725`): a new per-callback batch cannot inherit the previous
         // pass's armed layer stack or epoch, so the next unarmed push starts
         // at layer 0 of pass 0 instead of `previous + 1`.
         self.tile_batch.reset();
@@ -2459,9 +2499,10 @@ impl SpriteRenderer {
         self.clip.clear();
     }
 
-    /// `UIElement.Draw`'s `OverflowHidden` enter (`UIElement.cs:222-229`): the
-    /// new scissor is `GetClippingRectangle` — `rect` intersected with the
-    /// enclosing one (`:265-268`) — and every sprite pushed until the matching
+    /// `UIElement.Draw`'s `OverflowHidden` enter (`UIElement.cs:226-233`): the
+    /// new scissor is `GetClippingRectangle` — `rect` clamped to the screen
+    /// (`:263-268`) and intersected with the enclosing one (`:269-274`) — and
+    /// every sprite pushed until the matching
     /// [`pop_clip`](Self::pop_clip) is discarded outside it.
     ///
     /// `rect` is in framebuffer pixels with a top-left origin at UI scale 1.
@@ -2483,13 +2524,32 @@ impl SpriteRenderer {
             return;
         }
         let s = self.ui_scale * self.clip_scale;
-        // The `screenWidth/Height * UIScale` clamp (`UIElement.cs:261-264`)
-        // is not reproduced: the fragment test already discards off-screen
-        // pixels and callers pass in-frame logical rects, so it is inert here.
-        self.clip.push(scaled_clip_rect(rect, s));
+        // `GetClippingRectangle`'s screen clamp (`UIElement.cs:263-268`):
+        // `num = (int)(screenWidth * UIScale)` where `screenWidth`/`Height`
+        // is the LOGICAL screen (`PlayerInput.SetZoom_UI` sets
+        // `(int)(original * (1/UIScale))`, `PlayerInput.cs:2537-2540,2585`).
+        // With a `screen_override` that logical extent is the override; else
+        // it is the last observed surface size divided by `ui_scale` (the
+        // HUD grid). Multiplying it by `s` lands on the scaled pixel space of
+        // `scaled_clip_rect`. A rect with a negative origin shifts (C# clamps
+        // X/Y to 0 and keeps the width) instead of cropping: `[-10, 0, 50, 20]`
+        // becomes `[0, 0, 50, 20]`, not `[0, 0, 40, 20]`.
+        let screen = match self.screen_override {
+            Some([w, h]) => [w, h],
+            None => {
+                let inv = if self.ui_scale > 0.0 { 1.0 / self.ui_scale } else { 1.0 };
+                [
+                    (self.surface_size[0] * inv) as i32 as f32,
+                    (self.surface_size[1] * inv) as i32 as f32,
+                ]
+            }
+        };
+        let scaled = scaled_clip_rect(rect, s);
+        self.clip
+            .push(clamp_clip_to_screen(scaled, screen, s));
     }
 
-    /// `UIElement.Draw`'s restore (`:231-237`): back to the enclosing scissor.
+    /// `UIElement.Draw`'s restore (`UIElement.cs:235-241`): back to the enclosing scissor.
     pub fn pop_clip(&mut self) {
         self.clip.pop();
     }
@@ -2657,6 +2717,7 @@ impl SpriteRenderer {
         // S1-G-13 consumers: the layer callbacks override the framebuffer
         // size (the padded layer texture, `WorldSceneLayerTarget.cs:49`);
         // `None` keeps the surface size — the frozen default.
+        self.surface_size = [gpu.config.width as f32, gpu.config.height as f32];
         let (w, h) = match self.screen_override {
             Some([w, h]) => (w, h),
             None => (gpu.config.width as f32, gpu.config.height as f32),
@@ -2759,7 +2820,7 @@ impl SpriteRenderer {
         }
 
         // S1-G-11 (research/41 D-3/D-11): the TileBatch layered flush
-        // (`TileBatch.cs:672-725`) — stably reorder each range by the
+        // (`TileBatch.cs:673-726`) — stably reorder each range by the
         // per-instance sort key INSIDE each contiguous blend run, never
         // across a run boundary (the C#'s End/Begin blend batches flush in
         // push order). All-zero keys (the frozen default: no SetLayer ever
@@ -2913,8 +2974,14 @@ impl SpriteRenderer {
             }
             if world_half && !self.world.is_empty() {
                 let start = self.back.len() as u32;
-                pass.set_bind_group(0, &self.bind_world[sampler_index], &[]);
-                stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.world, start);
+                stats.draw_calls += draw_world_runs(
+                    &mut pass,
+                    &self.pipelines,
+                    &self.bind_world,
+                    &self.world,
+                    start,
+                    self.draw_to_screen,
+                );
             }
             // c1710: the style-2 map overlay batch — the map-texture quad
             // (`overlay_map`, C# `MapRenderer.DrawMap` at `Main.cs:57127`
@@ -2937,7 +3004,7 @@ impl SpriteRenderer {
             }
             if world_half && !self.overlay_ui.is_empty() {
                 let start = (self.back.len() + self.world.len() + self.overlay_map.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui_scaled, &[]);
+                pass.set_bind_group(0, &self.bind_ui_scaled[ui_sampler().index()], &[]);
                 stats.draw_calls +=
                     draw_blend_runs(&mut pass, &self.pipelines, &self.overlay_ui, start);
             }
@@ -2958,10 +3025,10 @@ impl SpriteRenderer {
                     + self.overlay_ui.len()
                     + self.fx.len()) as u32;
                 let bind = if self.map_uses_ui_scale {
-                    &self.bind_ui_scaled
-                } else {
                     // `DrawMap`'s batches pin `SamplerState.PointClamp`
                     // (`Main.cs:56841`, `:56997`).
+                    &self.bind_ui_scaled[AtlasSampler::PointClamp.index()]
+                } else {
                     &self.bind_ui[AtlasSampler::PointClamp.index()]
                 };
                 pass.set_bind_group(0, bind, &[]);
@@ -2994,7 +3061,7 @@ impl SpriteRenderer {
                     + self.fx.len()
                     + self.map_back.len()
                     + self.map.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui_scaled, &[]);
+                pass.set_bind_group(0, &self.bind_ui_scaled[ui_sampler().index()], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.ui, start);
             }
         }
@@ -3002,6 +3069,33 @@ impl SpriteRenderer {
         gpu.queue.submit(Some(encoder.finish()));
         stats
     }
+}
+
+/// The vertex attributes of `sprite.wgsl`'s `Instance` struct — the ONE
+/// production layout `SpriteRenderer::new` hands to `create_render_pipeline`
+/// and the layout test checks (`c32279`: the test used to duplicate the
+/// literal, so a production reorder went unnoticed). Attribute order encodes
+/// the offsets, so the list must not be reordered independently of the struct.
+fn instance_vertex_attrs() -> [wgpu::VertexAttribute; 15] {
+    wgpu::vertex_attr_array![
+        0 => Float32x2,
+        1 => Float32x2,
+        2 => Float32x2,
+        3 => Float32x2,
+        4 => Float32x4,
+        5 => Float32,
+        6 => Float32,
+        7 => Uint32,
+        8 => Uint32,
+        9 => Float32x4,
+        10 => Uint32,
+        // J5-11: the four per-corner vertex colours
+        // (TL, TR, BL, BR) — `sprite.wgsl` locations 11-14.
+        11 => Float32x4,
+        12 => Float32x4,
+        13 => Float32x4,
+        14 => Float32x4,
+    ]
 }
 
 /// `UIElement.GetClippingRectangle`'s scaled rect (`UIElement.cs:256-262`):
@@ -3031,6 +3125,27 @@ fn scaled_clip_rect(rect: ClipRect, scale: f32) -> ClipRect {
         (far_x - origin_x) as i32 as f32,
         (far_y - origin_y) as i32 as f32,
     ]
+}
+
+/// `UIElement.GetClippingRectangle`'s screen clamp (`UIElement.cs:263-268`)
+/// applied to the scaled rect in the source order:
+/// `num = (int)(screen_w * scale)`, `num2 = (int)(screen_h * scale)`,
+/// `X = clamp(X, 0, num)`, `Y = clamp(Y, 0, num2)`,
+/// `W = clamp(W, 0, num - X)`, `H = clamp(H, 0, num2 - Y)`.
+/// The current-scissor intersection (`:269-274`) is [`ClipStack::push`]'s
+/// `intersect`. `screen == [0.0, 0.0]` (no surface observed yet) leaves the
+/// rect unchanged. Pure so the clamp is unit-testable without a GPU.
+fn clamp_clip_to_screen(rect: ClipRect, screen: [f32; 2], scale: f32) -> ClipRect {
+    if screen[0] <= 0.0 || screen[1] <= 0.0 {
+        return rect;
+    }
+    let num = (screen[0] * scale) as i32 as f32;
+    let num2 = (screen[1] * scale) as i32 as f32;
+    let x = rect[0].clamp(0.0, num);
+    let y = rect[1].clamp(0.0, num2);
+    let w = rect[2].clamp(0.0, num - x);
+    let h = rect[3].clamp(0.0, num2 - y);
+    [x, y, w, h]
 }
 
 /// The number of instances one `draw_ranges` call actually uploads and
@@ -3111,11 +3226,18 @@ fn draw_blend_runs(
     start: u32,
 ) -> u32 {
     let mut draws = 0;
-    for (mode, run_start, run_end) in blend_runs(range) {
-        pass.set_pipeline(&pipelines[(mode as usize).min(pipelines.len() - 1)]);
+    for_each_blend_run(range, |mode, run_start, run_end| {
+        // c32273: an out-of-range blend id falls back to the AlphaBlend
+        // pipeline — `SpriteBatch.Begin`'s default state — not to the last
+        // pipeline (`Multiply`).
+        pass.set_pipeline(
+            pipelines
+                .get(mode as usize)
+                .unwrap_or(&pipelines[BlendMode::AlphaBlend as usize]),
+        );
         pass.draw(0..6, (start + run_start)..(start + run_end));
         draws += 1;
-    }
+    });
     draws
 }
 
@@ -3124,8 +3246,18 @@ fn draw_blend_runs(
 /// GPU. An all-alpha range yields exactly one run (the pre-S1-G-3 single
 /// draw); the Lightsbane sequence alpha…multiply×6, additive×2, alpha…
 /// (`Main.cs:28171-28182`) yields one run per C# `Begin` batch.
+#[cfg(test)]
 fn blend_runs(range: &[SpriteInstance]) -> Vec<(u32, u32, u32)> {
     let mut runs = Vec::new();
+    for_each_blend_run(range, |mode, start, end| runs.push((mode, start, end)));
+    runs
+}
+
+/// Allocation-free walk of the contiguous same-blend runs (`c32274`): the
+/// hot paths (`draw_blend_runs`, `reorder_layered`) visit the `(mode, start,
+/// end)` boundaries in place instead of collecting a `Vec` per range per
+/// frame.
+fn for_each_blend_run(range: &[SpriteInstance], mut visit: impl FnMut(u32, u32, u32)) {
     let mut run_start = 0usize;
     while run_start < range.len() {
         let mode = range[run_start].blend;
@@ -3133,30 +3265,98 @@ fn blend_runs(range: &[SpriteInstance]) -> Vec<(u32, u32, u32)> {
         while run_end < range.len() && range[run_end].blend == mode {
             run_end += 1;
         }
-        runs.push((mode, run_start as u32, run_end as u32));
+        visit(mode, run_start as u32, run_end as u32);
+        run_start = run_end;
+    }
+}
+
+/// The `world`-range draw runs as `(sampler index, blend mode, start, end)`:
+/// contiguous instances sharing the [`MOUNTED_SAMPLER_TAG`] bit and the
+/// [`BlendMode`] discriminant. Untagged runs take the camera sampler
+/// ([`default_sampler`]); tagged runs take `player_sampler(draw_to_screen,
+/// true)` (`MountedSamplerState`, `LegacyPlayerRenderer.cs:264-269`). Pure so
+/// the split is unit-testable without a GPU.
+fn world_draw_runs(range: &[SpriteInstance], draw_to_screen: bool) -> Vec<(usize, u32, u32, u32)> {
+    let mut runs = Vec::new();
+    let mut run_start = 0usize;
+    while run_start < range.len() {
+        let tag = range[run_start].blend & MOUNTED_SAMPLER_TAG;
+        let mode = range[run_start].blend & !MOUNTED_SAMPLER_TAG;
+        let mut run_end = run_start + 1;
+        while run_end < range.len()
+            && range[run_end].blend & MOUNTED_SAMPLER_TAG == tag
+            && range[run_end].blend & !MOUNTED_SAMPLER_TAG == mode
+        {
+            run_end += 1;
+        }
+        let sampler = player_sampler(draw_to_screen, tag != 0).index();
+        runs.push((sampler, mode, run_start as u32, run_end as u32));
         run_start = run_end;
     }
     runs
+}
+
+/// The `world`-range draw with its per-run sampler bind group: each
+/// [`world_draw_runs`] run sets its [`AtlasSampler`] family (`bind_world`)
+/// and its blend pipeline, then draws its instances. An untagged range yields
+/// the exact pre-`MOUNTED_SAMPLER_TAG` draws (one bind group, one pipeline per
+/// blend run).
+fn draw_world_runs(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipelines: &[wgpu::RenderPipeline; 3],
+    bind_world: &[wgpu::BindGroup; ATLAS_SAMPLER_COUNT],
+    range: &[SpriteInstance],
+    start: u32,
+    draw_to_screen: bool,
+) -> u32 {
+    let mut draws = 0;
+    for (sampler, mode, run_start, run_end) in world_draw_runs(range, draw_to_screen) {
+        pass.set_bind_group(0, &bind_world[sampler], &[]);
+        // c32273: unknown blend id → AlphaBlend (the default batch state).
+        pass.set_pipeline(
+            pipelines
+                .get(mode as usize)
+                .unwrap_or(&pipelines[BlendMode::AlphaBlend as usize]),
+        );
+        pass.draw(0..6, (start + run_start)..(start + run_end));
+        draws += 1;
+    }
+    draws
 }
 
 /// S1-G-11: the `TileBatch.End` layered flush applied to one range — each
 /// contiguous same-blend run is stably sorted by the instance's `sort` key,
 /// never across a blend-run boundary (the C# flushes each `Begin` blend batch
 /// before re-beginning the next, `Main.cs:28143-28182`). The flush is inlined
-/// here: `windows(2).any` (the predicate of `crate::batch::needs_reorder`)
-/// skips an already-ascending run, so the frozen all-zero default stays
-/// allocation-free and byte-identical, and `sort_by_key` (the stable sort of
-/// `TileBatch.cs:675`, pinned by `crate::batch::sorted_draw_order`) orders a
-/// layered run.
+/// here: the leading `windows(2).any` scan skips an already-ascending range
+/// (the frozen all-zero default) without allocating or sorting, and
+/// `sort_by_key` (the stable sort of `TileBatch.cs:675`, pinned by
+/// `crate::batch::sorted_draw_order`) orders a layered run. The run walk is
+/// in place (`c32275`/`c32277`: no `Vec` per range per frame).
 fn reorder_layered(range: &mut [SpriteInstance]) {
     let key = |i: &SpriteInstance| (i.sort[1] as u64) << 32 | i.sort[0] as u64;
-    for (_, start, end) in blend_runs(range) {
-        let run = &mut range[start as usize..end as usize];
+    // Fast path: no descending key inside any blend run (an all-zero range
+    // included) — nothing to sort, zero allocations.
+    if !range
+        .windows(2)
+        .any(|w| w[0].blend == w[1].blend && key(&w[0]) > key(&w[1]))
+    {
+        return;
+    }
+    let mut run_start = 0usize;
+    while run_start < range.len() {
+        let mode = range[run_start].blend;
+        let mut run_end = run_start + 1;
+        while run_end < range.len() && range[run_end].blend == mode {
+            run_end += 1;
+        }
+        let run = &mut range[run_start..run_end];
         if run.windows(2).any(|w| key(&w[0]) > key(&w[1])) {
             // `sort_by_key` is stable: equal keys (one batch) keep push
             // order — the C#'s per-bucket slice chain (`TileBatch.cs:686-715`).
             run.sort_by_key(key);
         }
+        run_start = run_end;
     }
 }
 
@@ -3300,8 +3500,10 @@ mod tests {
     // ---- S1-G-4: the tint's colour-space parity (research/41 D-5) ----
 
     /// The piecewise sRGB EOTF the GPU applies to an `Rgba8UnormSrgb` view —
-    /// the same curve the WGSL helpers implement (`sprite.wgsl`). Kept here so
-    /// the parity test and the shader cannot drift apart silently.
+    /// the same curve the WGSL helpers implement (`sprite.wgsl`). Kept here
+    /// for the CPU parity test; `sprite_wgsl_tint_algebra_matches_the_reference`
+    /// pins the actual `sprite.wgsl` text to this curve so the two cannot
+    /// drift apart silently (c32278).
     fn srgb_decode(c: f32) -> f32 {
         if c <= 0.04045 {
             c / 12.92
@@ -3383,6 +3585,34 @@ mod tests {
             max_decode_both > max_exact,
             "the decode-both form was no worse either ({max_decode_both})"
         );
+    }
+
+    /// S1-G-4 drift guard (c32278): the parity/round-trip tests above compute
+    /// only with the Rust copies of the curve, so this test reads the ACTUAL
+    /// `sprite.wgsl` and pins the two pieces the parity claim rests on — the
+    /// `srgb_decode`/`srgb_encode` piecewise formulas and the fragment's
+    /// gamma-product tint (`srgb_decode_rgb(srgb_encode_rgb(tex) * tint)`).
+    /// A shader edit of the curve constants or the tint algebra fails here
+    /// instead of passing silently; `sprite_wgsl_compiles_headless` keeps the
+    /// naga-validity half.
+    #[test]
+    fn sprite_wgsl_tint_algebra_matches_the_reference() {
+        let src = include_str!("sprite.wgsl");
+        let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+        let decode = "fn srgb_decode(c: f32) -> f32 { if (c <= 0.04045) { return c / 12.92; } return pow((c + 0.055) / 1.055, 2.4); }";
+        let encode = "fn srgb_encode(c: f32) -> f32 { if (c <= 0.0031308) { return c * 12.92; } return 1.055 * pow(c, 1.0 / 2.4) - 0.055; }";
+        let tint = "let baked = srgb_encode_rgb(painted.rgb); let tint = srgb_decode_rgb(baked * max(in.color.rgb, vec3<f32>(0.0)));";
+        for (what, snippet) in [
+            ("srgb_decode", decode),
+            ("srgb_encode", encode),
+            ("tint", tint),
+        ] {
+            let want: String = snippet.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(
+                compact.contains(&want),
+                "sprite.wgsl {what} drifted from the reference pin:\n{want}"
+            );
+        }
     }
 
     /// `sprite.wgsl` stays naga-valid after the S1-G-4 colour-space edits —
@@ -3477,28 +3707,12 @@ mod tests {
 
     #[test]
     fn the_shader_locations_cover_every_instance_field() {
-        // The vertex attributes declared in `new` (`vertex_attr_array!`) map
-        // 1:1 onto `sprite.wgsl`'s `Instance`, and the last one is the scissor
-        // rect (`@location(9)`, `clip`). Attribute order encodes the offsets,
-        // so the two lists must not be reordered independently.
-        let attrs = wgpu::vertex_attr_array![
-            0 => Float32x2,
-            1 => Float32x2,
-            2 => Float32x2,
-            3 => Float32x2,
-            4 => Float32x4,
-            5 => Float32,
-            6 => Float32,
-            7 => Uint32,
-            8 => Uint32,
-            9 => Float32x4,
-            10 => Uint32,
-            // J5-11: the four per-corner colours.
-            11 => Float32x4,
-            12 => Float32x4,
-            13 => Float32x4,
-            14 => Float32x4,
-        ];
+        // The vertex attributes are the SAME `instance_vertex_attrs()` list
+        // `SpriteRenderer::new` passes to the pipeline (c32279: no test-local
+        // copy), so a production reorder or format change fails here too.
+        // They map 1:1 onto `sprite.wgsl`'s `Instance`, and the scissor rect
+        // is `@location(9)` (`clip`).
+        let attrs = instance_vertex_attrs();
         let total: u64 = attrs.iter().map(|a| a.format.size()).sum();
         // The attributes now stop at the BR corner (location 14); the trailing
         // S1-G-11 `sort` words are CPU-only — the vertex `array_stride` still
@@ -4097,6 +4311,9 @@ mod tests {
         assert_eq!(player_sampler(true, false), LinearClamp);
         assert_eq!(player_sampler(false, true), AnisotropicClamp);
         assert_eq!(player_sampler(true, true), LinearClamp);
+        // c32230-c32232: the scaled UI range (`ui`/`overlay_ui`) takes the
+        // UIElement sampler, not the PointClamp default (`UIElement.cs:213-240`).
+        assert_eq!(ui_sampler(), AnisotropicClamp);
         assert_eq!(PointClamp.index(), 0);
         assert_eq!(LinearClamp.index(), 1);
         assert_eq!(AnisotropicClamp.index(), 2);
@@ -4125,6 +4342,54 @@ mod tests {
         assert_eq!(pt.mag_filter, wgpu::FilterMode::Nearest);
         assert_eq!(pt.min_filter, wgpu::FilterMode::Nearest);
         assert_eq!(pt.anisotropy_clamp, 1);
+    }
+
+    /// c32222-c32226 — the `world` range splits on [`MOUNTED_SAMPLER_TAG`]:
+    /// tagged pushes (a mounted player with `fullRotation != 0`,
+    /// `LegacyPlayerRenderer.cs:264-269`) draw through
+    /// `player_sampler(draw_to_screen, true)` (`AnisotropicClamp` under
+    /// `!drawToScreen`, `LinearClamp` under `drawToScreen`) while untagged
+    /// sprites keep `default_sampler`, and the blend mode still rides the low
+    /// bits of `blend`.
+    #[test]
+    fn w4_mounted_player_tag_selects_mounted_sampler_runs() {
+        let inst = |blend: u32| SpriteInstance {
+            pos: [0.0; 2],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: [0, 0],
+        };
+        let add = BlendMode::Additive as u32;
+        let range = [
+            inst(0),
+            inst(MOUNTED_SAMPLER_TAG),
+            inst(MOUNTED_SAMPLER_TAG | add),
+            inst(add),
+        ];
+        let runs = world_draw_runs(&range, false);
+        assert_eq!(
+            runs,
+            vec![
+                (AtlasSampler::PointClamp.index(), 0, 0, 1),
+                (AtlasSampler::AnisotropicClamp.index(), 0, 1, 2),
+                (AtlasSampler::AnisotropicClamp.index(), add, 2, 3),
+                (AtlasSampler::PointClamp.index(), add, 3, 4),
+            ]
+        );
+        // Under `drawToScreen` both the camera sampler and `MountedSamplerState`
+        // are `LinearClamp`: every run uses the same bind group.
+        for (sampler, _, _, _) in world_draw_runs(&range, true) {
+            assert_eq!(sampler, AtlasSampler::LinearClamp.index());
+        }
     }
 
     // ---- F148 c3447: GetClippingRectangle truncates the difference ----
@@ -4158,6 +4423,49 @@ mod tests {
         assert_eq!(
             scaled_clip_rect([10.25, 3.0, 9.5, 5.0], 2.0),
             [20.0, 6.0, 19.0, 10.0]
+        );
+    }
+
+    /// c32271/c32272 — `UIElement.cs:263-268`: after the scaled truncation,
+    /// X/Y clamp into `[0, num]`/`[0, num2]` and W/H into `[0, num - X]` /
+    /// `[0, num2 - Y]` with `num = (int)(screen_w * scale)`. The audit case:
+    /// `[-10, 0, 50, 20]` at scale 1 is shifted to `[0, 0, 50, 20]` (C# keeps
+    /// the 50 width), not cropped to `[0, 0, 40, 20]`; an over-screen rect is
+    /// cut at the far edge; scale 2 doubles the bound; a zero screen (no
+    /// surface observed) leaves the rect untouched.
+    #[test]
+    fn c32271_clip_rect_clamps_to_the_scaled_screen() {
+        let screen = [1920.0, 1080.0];
+        let scaled = scaled_clip_rect([-10.0, 0.0, 50.0, 20.0], 1.0);
+        assert_eq!(scaled, [-10.0, 0.0, 50.0, 20.0]);
+        assert_eq!(
+            clamp_clip_to_screen(scaled, screen, 1.0),
+            [0.0, 0.0, 50.0, 20.0]
+        );
+        // Negative on both axes keeps both sizes.
+        assert_eq!(
+            clamp_clip_to_screen([-5.0, -7.0, 30.0, 40.0], screen, 1.0),
+            [0.0, 0.0, 30.0, 40.0]
+        );
+        // Over the right/bottom edge is cut at the screen bound.
+        assert_eq!(
+            clamp_clip_to_screen([1900.0, 1070.0, 50.0, 20.0], screen, 1.0),
+            [1900.0, 1070.0, 20.0, 10.0]
+        );
+        // Entirely off-screen collapses to zero.
+        assert_eq!(
+            clamp_clip_to_screen([2000.0, 1100.0, 10.0, 10.0], screen, 1.0),
+            [1920.0, 1080.0, 0.0, 0.0]
+        );
+        // Scale 2: num = (int)(1920 * 2) = 3840.
+        assert_eq!(
+            clamp_clip_to_screen([3800.0, 0.0, 100.0, 10.0], screen, 2.0),
+            [3800.0, 0.0, 40.0, 10.0]
+        );
+        // No surface observed yet: unchanged.
+        assert_eq!(
+            clamp_clip_to_screen([-10.0, 0.0, 50.0, 20.0], [0.0, 0.0], 1.0),
+            [-10.0, 0.0, 50.0, 20.0]
         );
     }
 

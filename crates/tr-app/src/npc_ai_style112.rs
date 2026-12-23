@@ -957,8 +957,9 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                 circle_facing = true;
                 let t = npc.ai[3] - 15.0; // num3
                 let step = (t / 50.0) as i32; // num5
-                let mut phase = (step as f32).cos() * (std::f32::consts::PI * 2.0) / 16.0; // num2
-                let height = (step as f32 * 2.0).cos() * 10.0 + 8.0; // num4
+                let mut phase =
+                    ((step as f32) as f64).cos() as f32 * (std::f32::consts::PI * 2.0) / 16.0; // num2
+                let height = ((step as f32 * 2.0) as f64).cos() as f32 * 10.0 + 8.0; // num4
                 phase *= npc.facing as f32;
                 let here = fairy_circle_offset(t / 50.0, phase, height, npc.facing);
                 let next = fairy_circle_offset(t / 50.0 + 0.02, phase, height, npc.facing);
@@ -1048,26 +1049,32 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         let c = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
         // The Lerp NextFloat draws BEFORE the NewDust internals.
         let t = env.rng.next_float();
-        let idx = env.dust.new_dust_direct(
-            env.rng,
-            env.dust_ctx,
-            env.world,
-            c - Vec2::splat(num17 * 0.5),
-            (num17 + 4.0) as i32,
-            (num17 + 4.0) as i32,
-            278,
-            0.0,
-            0.0,
-            200,
-            lerp_color(c1, c2, t),
-            0.65,
-        );
-        {
-            let d = env.dust.slot_mut(idx);
-            d.velocity *= 0.0;
-            d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3;
-            d.no_gravity = true;
-            d.no_light = true;
+        // `Dust.cs:94-96` — on netMode == 2 `NewDust` returns the 6000
+        // sentinel after the Lerp argument draw, before the six internal
+        // rolls and `active = true`; the C# tail then touches only the
+        // dormant sentinel slot, never an active one.
+        if env.net_mode != 2 {
+            let idx = env.dust.new_dust_direct(
+                env.rng,
+                env.dust_ctx,
+                env.world,
+                c - Vec2::splat(num17 * 0.5),
+                (num17 + 4.0) as i32,
+                (num17 + 4.0) as i32,
+                278,
+                0.0,
+                0.0,
+                200,
+                lerp_color(c1, c2, t),
+                0.65,
+            );
+            {
+                let d = env.dust.slot_mut(idx);
+                d.velocity *= 0.0;
+                d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3;
+                d.no_gravity = true;
+                d.no_light = true;
+            }
         }
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
@@ -1812,5 +1819,38 @@ mod tests {
             assert_eq!(got.x.to_bits(), want.x.to_bits(), "cos @t={t}");
             assert_eq!(got.y.to_bits(), want.y.to_bits(), "sin @t={t}");
         }
+    }
+
+    /// c10461 — on netMode == 2 the glow-dust call still draws the Lerp
+    /// `NextFloat` (`NPC.cs:49218`) but `Dust.NewDust` returns 6000 at
+    /// `Dust.cs:94-96` before the six internal rolls / `active = true`.
+    #[test]
+    fn s112_c10461_server_glow_dust_skips_new_dust_internals() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = spawn_ctx();
+        let players = [cand(100000.0, 100000.0)];
+        let neighbors: [FairyNeighbor; 0] = [];
+        let mut rng = UnifiedRandom::new(112);
+        let mut oracle = UnifiedRandom::new(112);
+        let mut n = fairy(100.0, 100.0);
+        n.ai[2] = 7.0;
+        let mut env = Style112Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 2,
+            time_for_visuals: 2.0,
+            ticker: 7,
+            local_player: None,
+        };
+        let _ = style112_step(&mut n, 583, &mut env);
+        oracle.next_float(); // the Lerp argument only
+        assert_eq!(env.rng.peek(), oracle.peek(), "only the Lerp NextFloat");
+        let active = env.dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 0, "no dust slot activated on the server");
     }
 }

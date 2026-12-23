@@ -888,39 +888,6 @@ pub(crate) fn hellfire_hit_clamp(p: &mut Projectile) {
 // Kill() — the death spawns
 // ---------------------------------------------------------------------------
 
-/// `Kill()`'s 91/92 dust+gore prefix (`Projectile.cs:76765-76773`), drawn
-/// BEFORE the star spawn's positional rolls (`:76776-76777`; F486 c2343):
-/// 10 × `Dust.NewDust(position, width, height, 58, velocity.X * 0.1f,
-/// velocity.Y * 0.1f, 150, default, 1.2f)` (the 6 `Dust.cs:177-197`
-/// default-block internals per dust: X/Y position jitter, the two velocity
-/// jitters, the frame row and the scale roll) and 3 × `Gore.NewGore(position,
-/// new Vector2(velocity.X * 0.05f, velocity.Y * 0.05f), Main.rand.Next(16,
-/// 18))` (the argument type draw, then `Gore.cs:1401-1402`'s `Next(10, 31)`
-/// and `Next(-20, 21)` kicks). The bodies themselves stay on the dust/gore
-/// lanes (`projectile_death_dust.rs` seals 91/92 as deferred; the gore lane
-/// owns `falling_star_kill_gores`); this census restores the
-/// `UpdateProjectiles` stream position. `width`/`height` are the post-scale
-/// boxes (`:10727-10728`): 10×10 for 91, 19×19 for 92.
-fn star_kill_census(p: &Projectile, rng: &mut dyn DropRng) {
-    let w = (p.w as i32).max(5);
-    let h = (p.h as i32).max(5);
-    // `:76766-76769` — the 10 dust-58 default blocks.
-    for _ in 0..10 {
-        let _ = rng.next_range(0, w - 4); // position.X: `Next(width - 4) + 4`
-        let _ = rng.next_range(0, h - 4); // position.Y
-        let _ = rng.next_range(-20, 21); // velocity.X: `Next(-20, 21) * 0.1`
-        let _ = rng.next_range(-20, 21); // velocity.Y
-        let _ = rng.next_range(0, 3); // frame.Y: `10 * Next(3)`
-        let _ = rng.next_range(-20, 21); // scale: `Next(-20, 21) * 0.01`
-    }
-    // `:76770-76773` — the 3 `Next(16, 18)` type draws + NewGore's kicks.
-    for _ in 0..3 {
-        let _ = rng.next_range(16, 18);
-        let _ = rng.next_range(10, 31);
-        let _ = rng.next_range(-20, 21);
-    }
-}
-
 /// The Holy Arrow's `Kill()` arm (`Projectile.cs:76763-76802`): the star
 /// spawn. Returns the spawn request `(x, y, vx, vy, damage, ai0, ai1)`
 /// for the pool to resolve through `spawn_with_data_ai_owned` (the slot
@@ -936,8 +903,10 @@ fn star_kill_census(p: &Projectile, rng: &mut dyn DropRng) {
 /// re-spawn `:76774` gates on `ai[0] > 0` for kind 92, so a Holy star
 /// chains ONE more star at full star damage).
 ///
-/// RNG: the 10-dust + 3-gore burst runs FIRST (`:76765-76773`; F486 c2343,
-/// [`star_kill_census`]), then the 2 positional draws — `Next(-400, 400)`
+/// RNG: the 10-dust + 3-gore burst (`:76765-76773`) precedes these 2
+/// positional draws on the same stream — the dust is the death-dust lane's
+/// 91/92 arm and the 3 gores are `gore_death_arms`'s 91/92 arm
+/// (`projectile_gore_i::falling_star_kill_gores`) — then `Next(-400, 400)`
 /// then `Next(600, 900)` (`:76776-76777`). The `SoundID.Item10` cue is the
 /// sound skip.
 pub(crate) fn holy_arrow_kill(
@@ -948,9 +917,9 @@ pub(crate) fn holy_arrow_kill(
     if p.kind != HOLY_ARROW {
         return None;
     }
-    star_kill_census(p, rng);
-    // `:76774` — `(type == 91 || ...) && owner == Main.myPlayer`: the
-    // census above runs for every owner, the spawn only for the local one.
+    // `:76774` — `(type == 91 || ...) && owner == Main.myPlayer`: the spawn
+    // (and its 2 positional draws) only for the local owner; the dust and
+    // the 3 gores are the dust/gore lanes' (`:76765-76773`).
     if p.owner != local_owner {
         return None;
     }
@@ -971,8 +940,9 @@ pub(crate) fn holy_arrow_kill(
 /// same spawn shape as the Holy Arrow's but at FULL damage (`num673 =
 /// this.damage`, no /3, `:76786-76790`) and NO `ai[0] = 1` write (`:76799`
 /// sets only `ai[1]`) — so the chain is exactly two stars deep. The
-/// dust+gore census (`:76765-76773`) runs BEFORE the spawn gate on EVERY
-/// 92 death (even `ai[0] <= 0`); the spawn adds the same 2 positional draws.
+/// dust+gore burst (`:76765-76773`) precedes on the dust/gore lanes for
+/// EVERY 92 death (even `ai[0] <= 0`); the spawn adds the same 2 positional
+/// draws.
 pub(crate) fn falling_star_kill(
     p: &Projectile,
     rng: &mut dyn DropRng,
@@ -981,7 +951,6 @@ pub(crate) fn falling_star_kill(
     if p.kind != FALLING_STAR {
         return None;
     }
-    star_kill_census(p, rng);
     // `:76774` — `(type == 92 && ai[0] > 0f) && owner == Main.myPlayer`.
     if p.ai[0] <= 0.0 || p.owner != local_owner {
         return None;
@@ -1721,47 +1690,20 @@ mod tests {
         assert!(!hellfire_kill_resize(&mut q));
     }
 
-    /// `Kill()`'s 91/92 dust+gore census (`Projectile.cs:76766-76773`): the
-    /// 10 dust-58 NewDust default blocks (6 rolls each) then the 3 gores
-    /// (`Next(16, 18)` + the two NewGore kicks each).
-    fn star_kill_census_ranges(w: i32, h: i32) -> Vec<(i32, i32)> {
-        let mut v = Vec::new();
-        for _ in 0..10 {
-            v.extend_from_slice(&[
-                (0, w - 4),
-                (0, h - 4),
-                (-20, 21),
-                (-20, 21),
-                (0, 3),
-                (-20, 21),
-            ]);
-        }
-        for _ in 0..3 {
-            v.extend_from_slice(&[(16, 18), (10, 31), (-20, 21)]);
-        }
-        v
-    }
-
-    /// The Holy Arrow's star spawn (`:76763-76802`): the 10-dust + 3-gore
-    /// census FIRST (`:76765-76773`), then the 2 positional draws in order,
-    /// the 22-speed aim at the centre, damage/3, ai0 = 1, ai1 = position.Y.
+    /// The Holy Arrow's star spawn (`:76763-76802`): the 2 positional draws
+    /// in order (the 10-dust + 3-gore burst `:76765-76773` precedes on the
+    /// death-dust lane's 91/92 arm and `gore_death_arms`'s 91/92 arm), the
+    /// 22-speed aim at the centre, damage/3, ai0 = 1, ai1 = position.Y.
     #[test]
     fn the_holy_arrow_spawns_a_third_damage_star() {
         let mut p = shot(HOLY_ARROW);
         p.damage = 30;
-        // `:76766-76773` — the census precedes the two spawn rolls: 10×
-        // dust-58 NewDust internals (6 rolls each, box 10×10) + 3× gore
-        // (`Next(16, 18)` + the NewGore kicks). Script 69 zeros, then the
-        // positional rolls: Next(-400, 400) → 0, Next(600, 900) → 600 → the
-        // star at (1600, 200), aiming down at (1605, 805).
-        let mut rolls = vec![0i32; 69];
-        rolls.extend_from_slice(&[0, 600]);
-        let mut r = ScriptRng::new(rolls);
+        // The two spawn rolls: Next(-400, 400) → 0, Next(600, 900) → 600 →
+        // the star at (1600, 200), aiming down at (1605, 805).
+        let mut r = ScriptRng::new(vec![0, 600]);
         let (x, y, vx, vy, dmg, ai0, ai1) =
             holy_arrow_kill(&p, &mut r, 0).expect("the star");
-        let mut want = star_kill_census_ranges(10, 10);
-        want.extend_from_slice(&[(-400, 400), (600, 900)]);
-        assert_eq!(r.ranges, want);
+        assert_eq!(r.ranges, vec![(-400, 400), (600, 900)]);
         assert_eq!((x, y), (1600.0, 200.0));
         let len = (vx * vx + vy * vy).sqrt();
         assert!((len - 22.0).abs() < 1e-4, "the 22 speed");
@@ -1770,52 +1712,44 @@ mod tests {
         assert_eq!(ai0, 1.0);
         assert_eq!(ai1, 800.0);
         // The star's own re-spawn (`ai[0] > 0`, `:76774`): full damage,
-        // ai0 = 0 (no third star). F455: the 92 box is 19×19 post-scale, so
-        // the dust-58 `Next(width - 4)` rolls are (0, 15).
+        // ai0 = 0 (no third star). F455: the 92 box is 19×19 post-scale.
         let mut s = shot(FALLING_STAR);
         assert_eq!((s.w, s.h), (19.0, 19.0), "F455 c1862 post-scale box");
         s.damage = 10;
         s.ai[0] = 1.0;
-        let mut rolls = vec![0i32; 69];
-        rolls.extend_from_slice(&[0, 600]);
-        let mut r = ScriptRng::new(rolls);
+        let mut r = ScriptRng::new(vec![0, 600]);
         let (_, _, _, _, dmg, ai0, _) = falling_star_kill(&s, &mut r, 0).expect("the chain");
-        let mut want = star_kill_census_ranges(19, 19);
-        want.extend_from_slice(&[(-400, 400), (600, 900)]);
-        assert_eq!(r.ranges, want);
+        assert_eq!(r.ranges, vec![(-400, 400), (600, 900)]);
         assert_eq!(dmg, 10, "the star chains at FULL damage");
         assert_eq!(ai0, 0.0, "the chain stops at two");
-        // `ai[0] <= 0`: the spawn gate (`:76774`) is closed, but `Kill()`'s
-        // 91/92 arm still runs the dust+gore census above it (`:76765-76773`).
+        // `ai[0] <= 0`: the spawn gate (`:76774`) is closed here (the
+        // dust+gore burst above it is the dust/gore lanes').
         s.ai[0] = 0.0;
-        let mut r = ScriptRng::new(vec![0i32; 69]);
+        let mut r = ScriptRng::new(vec![]);
         assert!(falling_star_kill(&s, &mut r, 0).is_none(), "ai0 = 0: no spawn");
-        assert_eq!(
-            r.ranges,
-            star_kill_census_ranges(19, 19),
-            "the census still draws"
-        );
+        assert!(r.ranges.is_empty(), "no spawn rolls without the gate");
     }
 
     /// c21653-c21660: the star spawn (91/92) and the bee swarm (469) are
-    /// gated on `owner == Main.myPlayer` (`:76774`, `:78074`) AFTER the
-    /// census, and the aim centre uses the C# integer halves (`:76779-76780`:
-    /// 19 / 2 = 9, not 9.5) for the 19×19 falling star.
+    /// gated on `owner == Main.myPlayer` (`:76774`, `:78074`), and the aim
+    /// centre uses the C# integer halves (`:76779-76780`:
+    /// 19 / 2 = 9, not 9.5) for the 19×19 falling star. (The dust+gore burst
+    /// `:76765-76773` is the dust/gore lanes' and runs for every owner.)
     #[test]
     fn the_star_and_bee_kill_gate_on_the_local_owner_and_integer_half() {
-        // A foreign-owned Holy Arrow: the 69-draw census runs, no spawn.
+        // A foreign-owned Holy Arrow: no draw in the spawn lane, no spawn.
         let mut p = shot(HOLY_ARROW);
         p.owner = 3;
-        let mut r = ScriptRng::new(vec![0i32; 69]);
+        let mut r = ScriptRng::new(vec![]);
         assert!(holy_arrow_kill(&p, &mut r, 0).is_none(), "foreign owner");
-        assert_eq!(r.ranges, star_kill_census_ranges(10, 10));
-        // A foreign-owned 92: census only.
+        assert!(r.ranges.is_empty());
+        // A foreign-owned 92: no draw in the spawn lane, no spawn.
         let mut s = shot(FALLING_STAR);
         s.owner = 3;
         s.ai[0] = 1.0;
-        let mut r = ScriptRng::new(vec![0i32; 69]);
+        let mut r = ScriptRng::new(vec![]);
         assert!(falling_star_kill(&s, &mut r, 0).is_none(), "foreign owner");
-        assert_eq!(r.ranges, star_kill_census_ranges(19, 19));
+        assert!(r.ranges.is_empty());
         // A foreign-owned 469: no draw at all.
         let mut b = shot(BEE_ARROW);
         b.owner = 3;
@@ -1825,9 +1759,7 @@ mod tests {
         assert!(out.is_empty() && r.ranges.is_empty(), "foreign owner: no swarm");
         // The local 19×19 star aims from position + 9 (integer 19 / 2).
         s.owner = 0;
-        let mut rolls = vec![0i32; 69];
-        rolls.extend_from_slice(&[0, 600]);
-        let mut r = ScriptRng::new(rolls);
+        let mut r = ScriptRng::new(vec![0, 600]);
         let (x, y, vx, vy, _, _, _) = falling_star_kill(&s, &mut r, 0).expect("local star");
         assert_eq!((x, y), (1600.0, 200.0));
         let want = 22.0 / (9.0f32 * 9.0 + 609.0 * 609.0).sqrt();

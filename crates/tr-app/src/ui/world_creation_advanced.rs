@@ -666,7 +666,7 @@ pub fn draw_screen_with_tracker(
     }
     r.pop_clip();
 
-    // The description panel (`AddDescriptionPanel`, `:309-358`): the
+    // The description panel (`AddDescriptionPanel`, `:311-361`): the
     // highlight slice, the title at 0.82 (PaddingLeft/Right 20,
     // PaddingTop 6), the separator at Top 22, the wrapped body at 0.7
     // (Top 25 + PaddingTop 6). Both `UIText`s keep the default
@@ -731,7 +731,7 @@ pub fn draw_screen_with_tracker(
         desc[2],
         color::tint(DESC_SEPARATOR),
     );
-    // The wrapped body (`IsWrapped = true`, `:354`): `DrawSelf` centres the
+    // The wrapped body (`IsWrapped = true`, `:357`): `DrawSelf` centres the
     // whole laid-out block (its widest line, `ChatManager.GetStringSize`,
     // `:189-198`) and rides it `2 * 0.7` up (`UIText.cs:136-155`).
     let lines = wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0);
@@ -851,15 +851,15 @@ fn draw_icon_button_centred(
     }
 }
 
-/// One 60x60 seed-option button (`CreateButton`, `:262-290` +
+/// One 60x60 seed-option button (`CreateButton`, `:263-292` +
 /// `GroupOptionButton.DrawSelf`): the `PanelGrayscale` fill, the selected
-/// highlight rim inset 4 (`InnerHighlightRim = 4`, `:268`), the hovered
+/// highlight rim inset 4 (`InnerHighlightRim = 4`, `:269`), the hovered
 /// border, then the icon at `Left -1` (`ProvideUIElement`,
 /// `AWorldGenerationOption.cs:66-72`) tinted White when
 /// selected/hovered, `White * 0.5` otherwise (`UpdateIconOpacity`,
-/// `:292-307`). Option 8 (Everything) is a `UIImageFramed` over the 7x16
+/// `:294-309`). Option 8 (Everything) is a `UIImageFramed` over the 7x16
 /// glitch sheet — only the live frame cell draws, at the cell's own size
-/// (`WorldSeedOption_Everything.cs:69-98`).
+/// (`WorldSeedOption_Everything.cs:64-95`).
 #[allow(clippy::too_many_arguments)]
 fn draw_seed_button(
     r: &mut SpriteRenderer,
@@ -890,7 +890,7 @@ fn draw_seed_button(
         color::tint(fill),
     );
     if selected {
-        let rim = 4.0; // `InnerHighlightRim = 4` (`:268`)
+        let rim = 4.0; // `InnerHighlightRim = 4` (`:269`)
         uistate::draw_spliced_panel(
             r,
             lookups,
@@ -917,7 +917,7 @@ fn draw_seed_button(
         );
     }
     // The icon: texture-sized at `Left -1` (`:70`). `UpdateIconOpacity` only
-    // matches `GroupOptionButton<AWorldGenerationOption>` (`:292-306`); the
+    // matches `GroupOptionButton<AWorldGenerationOption>` (`:294-309`); the
     // secret cell is a plain `UIImage` whose colour is never touched, so it
     // stays White (`:182-187`).
     if let Some(sheet) = icon {
@@ -1031,7 +1031,7 @@ mod tests {
         assert_eq!(root_rect(Vec2::new(1600.0, 480.0))[3], 280.0);
     }
 
-    /// `GetJoinedSecretSeedString` (`UIWorldCreation.cs:786-815`): the
+    /// `GetJoinedSecretSeedString` (`UIWorldCreation.cs:790-819`): the
     /// `|` join wraps at the measure width, "-" for an empty list.
     #[test]
     fn the_joined_seed_string_wraps_and_defaults() {
@@ -1048,6 +1048,21 @@ mod tests {
             joined_secret_seed_string(&texts, 100.0, 10.0, 20.0, measure),
             "aaaa|bbbb\n"
         );
+    }
+
+    /// c23540/c23541 — `wrap_lines` keeps the `'\n'` hard breaks of the
+    /// joined secret-seed body (`CreateWrappedText` splits on `'\n'`,
+    /// `ChatManager.cs:153-174`) instead of re-flowing them with spaces.
+    #[test]
+    fn wrap_lines_keeps_explicit_newlines() {
+        let measure = |s: &str| s.chars().count() as f32 * 8.0;
+        assert_eq!(wrap_hard_lines("aaaa\nbbbb", measure, 100.0), ["aaaa", "bbbb"]);
+        let texts = vec!["aaaa".to_string(), "bbbb".to_string(), "cccc".to_string()];
+        let joined = joined_secret_seed_string(&texts, 100.0, 100.0, 20.0, measure);
+        assert_eq!(joined, "aaaa|bbbb\ncccc");
+        assert_eq!(wrap_hard_lines(&joined, measure, 100.0), ["aaaa|bbbb", "cccc"]);
+        // A blank hard line stays blank; wrapping still applies inside a line.
+        assert_eq!(wrap_hard_lines("a\n\nb c d", measure, 16.0), ["a", "", "b", "c", "d"]);
     }
 
     /// The secret button's show rule (`RefreshSecretSeedButton`, `:166`).
@@ -1136,7 +1151,7 @@ mod tests {
         }
     }
 
-    /// `Utils.Frame(7, 16, variation, frame)` (`Utils.cs:1344-1349`): the
+    /// `Utils.Frame(7, 16, variation, frame)` (`Utils.cs:1381-1386`): the
     /// integer cell size and the cell origin — a 420x960 sheet gives 60x60
     /// cells, variation 3 / frame 5 → (180, 300, 60, 60).
     #[test]

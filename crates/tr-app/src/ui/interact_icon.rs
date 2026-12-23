@@ -7,11 +7,11 @@
 //! `FindPaintOrCoating` pick at the (22,22)/(28,28) offsets, ×0.8 scale).
 //!
 //! Recorded deviations (ANALYSIS "Tile paint use paths (W4-g79)"):
-//! * `Main.HoveringOverAnNPC` / `Player.mouseInterface` (`:45039`) have no
+//! * `Main.HoveringOverAnNPC` / `Player.mouseInterface` (`:46203`) have no
 //!   ported fields — the suppression is applied by the caller (`draw_hud`'s
 //!   `icon_suppressed`, the NPC-hover bubble / minimap / hotbar stand-ins);
 //!   this module draws only when the caller lets it through.
-//! * `cursorItemIconID`/`Text`/`Push`/`Reversed` (`Player.cs:1852-1858`) ARE
+//! * `cursorItemIconID`/`Text`/`Push`/`Reversed` (`Player.cs:1834-1842`) ARE
 //!   threaded in: the ID override replaces the held/biome kind (`Main.cs:46221-46224`),
 //!   a negative id fails the `:46252 num > 0` gate, `Push` shifts the icon
 //!   (`:46254`), and `Reversed` mirrors ONLY the ammo-preview quad
@@ -20,7 +20,7 @@
 //!   The text arm (`:46267-46270`) stays in `draw_hud`; the rarity-colour
 //!   second draw (`:46271-46275`, `item.color`) rides the pass below.
 //! * The `_itemIconCacheTime` linger (`ItemIconCacheUpdate`/`Verification`,
-//!   `Main.cs:46515-46540`) IS ported (S1-W4-g81: the wiring/mining in-reach
+//!   `Main.cs:47754-47779`) IS ported (S1-W4-g81: the wiring/mining in-reach
 //!   latch writes the cache, `app/mod.rs::item_icon_cache_update`; the
 //!   verification decays it in `app/frame/draw.rs` after this pass) — the
 //!   batch-H keep-one compose feeds the `(kind, time)` pair in; the
@@ -51,11 +51,11 @@ use crate::player::Player;
 
 use super::slot;
 
-/// The pass's drawn kind (`Main.cs:45043-45060`): the held item's type,
+/// The pass's drawn kind (`Main.cs:46207-46224`): the held item's type,
 /// biome-converted while `UsingBiomeTorches` — the torch 8 through
-/// `BiomeTorchHoldStyle` (`:45050`), the campfire 966 through
-/// `BiomeCampfireHoldStyle` (`:45053`). The `cursorItemIconID != 0`
-/// override (`:45057-45060`) is applied by the caller (`draw`'s `icon_id`).
+/// `BiomeTorchHoldStyle` (`:46214`), the campfire 966 through
+/// `BiomeCampfireHoldStyle` (`:46217`). The `cursorItemIconID != 0`
+/// override (`:46221-46224`) is applied by the caller (`draw`'s `icon_id`).
 pub(crate) fn interact_icon_kind(
     held_kind: u16,
     player: &Player,
@@ -84,12 +84,11 @@ pub(crate) fn interact_icon_kind(
 }
 
 /// The `flag` gate (`Main.cs:46225`): `cursorItemIconEnabled && num != 0 &&
-/// Main.MouseDisplayItem.IsAir`. `MouseDisplayItem` falls back to
-/// `Main.mouseItem` while `FakeCursorItem` is air (`Main.cs:2955-2965`) —
-/// the fake cursor is unported, so the mouse item is the whole read.
-pub(crate) fn interact_icon_gate(enabled: bool, kind: u16, mouse_item: &ItemSlot) -> bool {
-    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
-    enabled && kind != 0 && mouse_air
+/// Main.MouseDisplayItem.IsAir`. `MouseDisplayItem` is `FakeCursorItem.Item`
+/// while non-air, else `Main.mouseItem` (`Main.cs:3167-3177`); the caller
+/// resolves its `IsAir` (the `draw_hud` `mouse_display_air`).
+pub(crate) fn interact_icon_gate(enabled: bool, kind: u16, mouse_display_air: bool) -> bool {
+    enabled && kind != 0 && mouse_display_air
 }
 
 /// `Main.cs:46221-46231` — the layer-40 selection shared by `draw_with_pulse`
@@ -109,14 +108,16 @@ pub(crate) fn layer40_selection(
     held_kind: u16,
     mouse_item: &ItemSlot,
     icon_cache: (u16, i32),
+    mouse_display_air: bool,
 ) -> Option<(u16, bool)> {
     if icon_id < 0 {
         return None;
     }
     let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
     let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
-    // `flag`: `icon_enabled && num != 0 && IsAir` — through the shared gate.
-    let flag = interact_icon_gate(icon_enabled, u16::from(num != 0), mouse_item);
+    // `flag`: `icon_enabled && num != 0 && MouseDisplayItem.IsAir` — through
+    // the shared gate.
+    let flag = interact_icon_gate(icon_enabled, u16::from(num != 0), mouse_display_air);
     // The linger `flag2` (`:46227`, `_itemIconCacheTime > 0 && mouseItem.type
     // < 1`): layer 33 already zeroed `mouseItem.type` when `stack <= 0`
     // (`:46579-46582`), so `type < 1` is `mouse_air` (`Item.IsAir`).
@@ -135,7 +136,7 @@ pub(crate) fn layer40_override_id(flag: bool, icon_id: i32, icon_cache: (u16, i3
     if flag { icon_id } else { i32::from(icon_cache.0) }
 }
 
-/// The main icon's centre (`Main.cs:45089-45092`): `(mouseX + num3, mouseY +
+/// The main icon's centre (`Main.cs:46254-46257`): `(mouseX + num3, mouseY +
 /// num3) + GetDrawHitbox(num).Size() * cursorScale * 0.5`, where `num3 =
 /// 10 + cursorItemIconPush`. The push is applied through
 /// [`icon_center_pushed`], so this helper only adds the constant 10.
@@ -166,10 +167,10 @@ pub(crate) fn icon_center_pushed(
     icon_center(pushed, icon_w, icon_h, cursor_scale)
 }
 
-/// The paint preview's top-left + size (`Main.cs:45095-45099`): the raw
+/// The paint preview's top-left + size (`Main.cs:46258-46264`): the raw
 /// `spriteBatch.Draw` at `(mouseX + 10, mouseY + 10) + ammoOffset` with
 /// `scale = cursorScale * ammoScale` (0.8, `TryGetAmmo`'s out-default
-/// `:45121`) and the DEFAULT origin — the position is the top-left, not a
+/// `:46286`) and the DEFAULT origin — the position is the top-left, not a
 /// centre (the main icon's `DrawItemIcon` centres; this arm does not).
 pub(crate) fn preview_rect(
     mouse: [f32; 2],
@@ -251,13 +252,14 @@ pub(crate) fn draw_with_pulse(
     mouse: [f32; 2],
     cursor_scale: f32,
     icon_cache: (u16, i32),
-    // `Player.cursorItemIconID/Push/Reversed` (`Player.cs:1852-1858`): the
+    // `Player.cursorItemIconID/Push/Reversed` (`Player.cs:1834-1842`): the
     // layer-40 ID override (`Main.cs:46221-46224`, `:46254`), and the preview
     // mirror (`:46248-46251`, `:46264`). `id == 0` = no override.
     icon_id: i32,
     icon_push: i32,
     icon_reversed: bool,
     pulse: super::UiPulse,
+    mouse_display_air: bool,
 ) {
     let Some(p) = player else {
         return;
@@ -274,6 +276,7 @@ pub(crate) fn draw_with_pulse(
         biome_kind,
         mouse_item,
         icon_cache,
+        mouse_display_air,
     ) else {
         return;
     };
@@ -428,6 +431,9 @@ pub(crate) fn draw(
         icon_push,
         icon_reversed,
         pulse,
+        // Dead compat wrapper: no FakeCursorItem in scope, so the raw
+        // mouse item decides `MouseDisplayItem.IsAir`.
+        mouse_item.kind == 0 || mouse_item.count == 0,
     );
 }
 
@@ -441,21 +447,16 @@ mod tests {
     }
 
     /// The gate (`Main.cs:46225`): all three conjuncts — the enable flag,
-    /// a non-zero kind, an air mouse item.
+    /// a non-zero kind, `MouseDisplayItem.IsAir`.
     #[test]
     fn w4_g79_the_icon_gate_needs_flag_kind_and_an_air_cursor() {
-        let air = EMPTY_SLOT;
-        let carried = ItemSlot { kind: 9, count: 3, ..EMPTY_SLOT };
-        assert!(interact_icon_gate(true, 1071, &air));
-        assert!(!interact_icon_gate(false, 1071, &air), "no flag");
-        assert!(!interact_icon_gate(true, 0, &air), "air held item");
-        assert!(!interact_icon_gate(true, 1071, &carried), "carrying");
-        // A zero-count stack is air too (`Item.IsAir`).
-        let empty_stack = ItemSlot { kind: 9, count: 0, ..EMPTY_SLOT };
-        assert!(interact_icon_gate(true, 1071, &empty_stack));
+        assert!(interact_icon_gate(true, 1071, true));
+        assert!(!interact_icon_gate(false, 1071, true), "no flag");
+        assert!(!interact_icon_gate(true, 0, true), "air held item");
+        assert!(!interact_icon_gate(true, 1071, false), "carrying");
     }
 
-    /// The biome conversion (`Main.cs:45045-45056`): the torch/campfire
+    /// The biome conversion (`Main.cs:46209-46220`): the torch/campfire
     /// kinds convert under `UsingBiomeTorches`, everything else passes.
     #[test]
     fn w4_g79_the_icon_kind_converts_only_the_torch_and_campfire() {
@@ -477,8 +478,8 @@ mod tests {
         assert_eq!(interact_icon_kind(966, &p, &w), 966);
     }
 
-    /// The main icon's centre (`Main.cs:45089-45092`): mouse + 10 + half
-    /// the scaled hitbox; the preview's top-left (`:45099`): mouse + 10 +
+    /// The main icon's centre (`Main.cs:46254-46257`): mouse + 10 + half
+    /// the scaled hitbox; the preview's top-left (`:46264`): mouse + 10 +
     /// the verbatim offset, ×0.8 scale, NO centring.
     #[test]
     fn w4_g79_the_icon_centres_and_the_preview_tops_left_at_08() {
@@ -498,7 +499,7 @@ mod tests {
 
     /// The end-to-end pick: the brush + a stocked Red Paint draws the
     /// preview record (`TryGetAmmo`'s arm through `paint_tool_preview`),
-    /// the scraper never does (`Main.cs:45124` lists only the four
+    /// the scraper never does (`Main.cs:46289` lists only the four
     /// brush/roller ids).
     #[test]
     fn w4_g79_the_preview_pick_rides_the_brush_and_roller_only() {

@@ -19,18 +19,18 @@ use crate::persist;
 /// IsFavorite, `Player.difficulty`, `statLifeMax`, `statManaMax`, loadStatus).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerEntry {
-    /// `PlayerFileData.Name` — mirrors `Player.name` once the Player is set
-    /// (`PlayerFileData.cs:17-27`).
+    /// `PlayerFileData.Name` (declared `IO/FileData.cs:13`) — mirrors
+    /// `Player.name` once the Player is set (`IO/PlayerFileData.cs:31-32`).
     pub name: String,
-    /// `Player.difficulty` (`Player.cs:1654`, 0-3; 0 fresh).
+    /// `Player.difficulty` (`Player.cs:1638`, 0-3; 0 fresh).
     pub difficulty: u8,
-    /// `Player.statLifeMax` (`Player.cs:1924`, 100 fresh).
+    /// `Player.statLifeMax` (`Player.cs:1908`, 100 fresh).
     pub life_max: i32,
-    /// `Player.statManaMax` (`Player.cs:56075`, 20 fresh).
+    /// `Player.statManaMax` (`Player.cs:1916`, 20 fresh in the ctor `:56802`).
     pub mana_max: i32,
-    /// `FileData.IsFavorite` (`FileData.cs:23`); the port reads the
+    /// `FileData.IsFavorite` (`IO/FileData.cs:23`); the port reads the
     /// `<stem>.trfav` sidecar (`player_file::favorite_marker_path`) — the
-    /// stand-in for `Main.LocalFavoriteData` (`FileData.cs:22-24`), written by
+    /// stand-in for `Main.LocalFavoriteData` (`IO/FileData.cs:35`), written by
     /// the star click like `FavoritesFile.SaveFavorite` (`IO/FavoritesFile.cs:27-36`).
     pub is_favorite: bool,
     /// `loadStatus == Ok` (`StatusID.cs:16`, `WorldFileData.cs:75`); a
@@ -38,7 +38,7 @@ pub struct PlayerEntry {
     pub playable: bool,
     /// `Player.loadStatus` (`StatusID.cs:25-31`, `Player.cs:55088-55094`):
     /// 0 = Ok, 1 = LaterVersion, 2 = UnknownError (an unreadable file its
-    /// `.bak` could not rescue, `:55097-55122`). A non-zero status draws the
+    /// `.bak` could not rescue, `:55830-55845`). A non-zero status draws the
     /// gray card with the `"(Status) "` name prefix
     /// (`UICharacterListItem.cs:324-330`, D3-4).
     pub load_status: i32,
@@ -49,35 +49,35 @@ pub struct PlayerEntry {
     /// stand-in and the fakes.
     pub path: Option<PathBuf>,
     /// `Item.favorited`'s per-inventory-slot bits from the `.plr`
-    /// (`Player.cs:54820-54824`, the read at `:55340-55362` ≥ 114) — the
+    /// (`Player.cs:56085-56087`, the read at release ≥ 114) — the
     /// App's `favorite_slots` hydrate from these on Play (BUG-03).
     pub inv_favorites: u64,
-    /// `Player.playTime`'s `TimeSpan.Ticks` (`Player.cs:55150-55152`, read at
+    /// `Player.playTime`'s `TimeSpan.Ticks` (`Player.cs:55876`, read at
     /// `player_file.rs:995`). The card formats `ticks / 10_000_000` seconds
-    /// (`UICharacterListItem.cs:376-379`, B3). `0` for the session/fake/damaged
+    /// (`UICharacterListItem.cs:382-384`, B3). `0` for the session/fake/damaged
     /// entries (no saved play time).
     pub play_time_ticks: i64,
-    /// `PlayerFileData.LastPlayed` (`PlayerFileData.cs:38`) —
+    /// `PlayerFileData.LastPlayed` (`IO/PlayerFileData.cs:38`) —
     /// `DateTime.FromBinary(Player.lastTimePlayerWasSaved)`, the same binary the
     /// `player_file` tail reads (`player_file.rs:221`). The
-    /// `UICharacterSelect.cs:149-151` `LastPlayed descending` sort key. `0` for
+    /// `UICharacterSelect.cs:150` `LastPlayed descending` sort key. `0` for
     /// disk-less/damaged entries (earliest, so they sort after real saves).
     pub last_played: i64,
     /// The appearance the character-select preview draws
-    /// (`UICharacter.cs:104-119`'s `Main.PlayerRenderer.DrawPlayer`, BUG-02).
+    /// (`UICharacter.cs:97-120`'s `Main.PlayerRenderer.DrawPlayer`, BUG-02).
     /// `PlayerFile`'s seven RGB triplets read at `player_file.rs:238-242`
-    /// (`Player.cs:55279-55285`'s order — hair, skin, eye, shirt, undershirt,
+    /// (`Player.cs:56003-56009`'s order — hair, skin, eye, shirt, undershirt,
     /// pants, shoe) plus the hair style and skin variant; the card preview
     /// resolves `TextureAssets.Players[skin_variant, part]` and
-    /// `TextureAssets.PlayerHair[hair]` per entry (`Player.cs:3405-3409`,
-    /// `UICharacterListItem.cs:66`), so the variant, hairstyle and colours all
+    /// `TextureAssets.PlayerHair[hair]` per entry (`Player.cs:3404-3409`,
+    /// `UICharacterListItem.cs:67`), so the variant, hairstyle and colours all
     /// reach the draw (K4-3).
     pub appearance: Appearance,
 }
 
 /// The player's appearance: the seven `.plr` colour triplets, the hair style
-/// and the skin variant (`Player.Deserialize`, `Player.cs:55158`/`:55213`/
-/// `:55279-55285`). Alpha stays 255 — the port stores RGB, the preview draws
+/// and the skin variant (`Player.Deserialize`, `Player.cs:55858`/`:55937`/
+/// `:56003-56009`). Alpha stays 255 — the port stores RGB, the preview draws
 /// opaque sprites (`Color` with no alpha in `PlayerRenderer`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Appearance {
@@ -85,18 +85,18 @@ pub struct Appearance {
     pub skin_variant: i32,
     /// hair / skin / eye / shirt / undershirt / pants / shoe, the C# order.
     pub colors: [[u8; 3]; 7],
-    /// `Player.armor[0..20]` item ids (`Player.cs:1488`): `0..3` head/body/legs,
+    /// `Player.armor[0..20]` item ids (`Player.cs:1472`): `0..3` head/body/legs,
     /// `3..10` accessories, `10..13` social vanity, `13..20` social accessories.
-    /// The card preview resolves `0..3` to armor sheets (`UICharacter.cs:104-119`,
-    /// `UICharacterListItem.cs:66-67`).
+    /// The card preview resolves `0..3` to armor sheets (`UICharacter.cs:97-120`,
+    /// `UICharacterListItem.cs:67`).
     pub armor: [i32; 20],
-    /// `Player.dye[0..10]` item ids (`Player.cs:1490`).
+    /// `Player.dye[0..10]` item ids (`Player.cs:1474`).
     pub dye: [i32; 10],
     /// `Player.miscEquips[5]` + `miscDyes[5]` interleaved
-    /// `(equip type, equip prefix, dye type, dye prefix)` (`Player.cs:1494`);
+    /// `(equip type, equip prefix, dye type, dye prefix)` (`Player.cs:1476-1478`);
     /// slot 0 is the pet (`PreparePetProjectiles`, `UICharacter.cs:55-66`).
     pub misc: [(i32, u8, i32, u8); 5],
-    /// `Player.hideMisc` (`Player.cs:1710`, BitsByte: bit 0 pet, bit 1 light pet;
+    /// `Player.hideMisc` (`Player.cs:1694`, BitsByte: bit 0 pet, bit 1 light pet;
     /// `player_file.rs:357`).
     pub hide_misc: u8,
     /// `Player.hairDye` (`player_file.rs:198`), 0 = none.
@@ -104,7 +104,7 @@ pub struct Appearance {
 }
 
 impl Default for Appearance {
-    /// `new Player()`'s field initializers (`Player.cs:2554-2566`): the
+    /// `new Player()`'s field initializers (`Player.cs:2538-2550`): the
     /// vanilla's hair `(215, 90, 55)`, skin `(255, 125, 90)`, eye
     /// `(105, 90, 75)`, shirt `(175, 165, 140)`, undershirt
     /// `(160, 180, 215)`, pants `(255, 230, 175)` and shoe `(160, 105, 60)`.
@@ -147,7 +147,7 @@ impl Appearance {
 
     /// `Player.armor[0..3]`'s head/body/legs item ids as the preview's
     /// [`crate::render::entities::ArmorKinds`] (`0` = empty), after
-    /// `PlayerFrame`'s social override (`Player.cs:35765-35767`):
+    /// `PlayerFrame`'s social override (`Player.cs:36103-36105`):
     /// `head = GetEffectiveArmor(10).headSlot >= 0 ? slot 10 : slot 0`, and
     /// likewise body 11/1 and legs 12/2 — the vanity column wins the visual
     /// layer per part, exactly like `render::player_layers::visible_armor_kinds`.
@@ -272,7 +272,7 @@ pub struct WorldEntry {
     /// world select, `:150`). Not persisted.
     pub newly_generated: bool,
     /// The `.trwld` on disk; `None` for the fake entries (nothing to erase,
-    /// `Main.EraseWorld` `Main.cs:4796-4813` needs a file).
+    /// `Main.EraseWorld` `Main.cs:5056-5078` needs a file).
     pub path: Option<PathBuf>,
 }
 
@@ -590,10 +590,10 @@ fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32, PrefixExtras) 
     (header, status, extras)
 }
 
-/// `Main.LoadPlayers` (`Main.cs:4001-4030`): the `*.plr` scan, each file
-/// through `Player.GetFileData` (`Main.cs:4010-4017`) → `Player.LoadPlayer`
+/// `Main.LoadPlayers` (`Main.cs:4214-4245`): the `*.plr` scan, each file
+/// through `Player.GetFileData` (`Main.cs:4225-4229`) → `Player.LoadPlayer`
 /// — a file that cannot be read still lists as the gray `UnknownError` card
-/// (`Player.cs:55097-55122`); only a failed `.bak` promotion / reload yields
+/// (`Player.cs:55830-55845`); only a failed `.bak` promotion / reload yields
 /// no card (`:55871-55884`). `dir == None` (or a missing dir) yields only
 /// the entries below. A same-named session stand-in yields to its saved
 /// file: the disk card is the one vanilla lists (and erases) after
@@ -619,7 +619,7 @@ pub fn list_players(
             load_status: 0,
             deletable: true,
             path: None,
-            // `new Player()`'s colour initializers (`Player.cs:2554-2566`).
+            // `new Player()`'s colour initializers (`Player.cs:2538-2550`).
             appearance: Appearance::default(),
             inv_favorites: 0,
             // No `.plr` behind a fake: `TimeSpan.Zero` and no saved timestamp.
@@ -675,7 +675,7 @@ pub fn list_players(
                         });
                         continue;
                     }
-                    // `LoadPlayer`'s catch (`Player.cs:55097-55122`): a file
+                    // `LoadPlayer`'s catch (`Player.cs:55830-55845`): a file
                     // that still fails after the `.bak` promotion builds a
                     // placeholder with `StatusID.UnknownError` and returns it,
                     // so `GetFileData` lists the damaged character as the gray,
@@ -933,7 +933,7 @@ fn move_to_recycle_bin(path: &Path) -> std::io::Result<()> {
 /// `GetWorldPathFromName` move is the cloud-save path's
 /// (`WorldFileData.cs:433`), and `RenameWorldCallBack` itself only rewrites
 /// the loaded file. `false` when the header cannot be read (the C#'s
-/// `WorldGen.loadFailed` arm re-lists without writing, `:6735-6743`).
+/// `WorldGen.loadFailed` arm re-lists without writing, `WorldGen.cs:6681-6689`).
 pub fn rename_world(path: &Path, new_name: &str) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
@@ -953,8 +953,8 @@ pub fn rename_world(path: &Path, new_name: &str) -> bool {
     // `RenameWorldCallBack` saves through `WorldFile.SaveWorld(resetTime:
     // false, useTemps: true)` (`WorldGen.cs:6692`), whose
     // `SaveWorldHeader` -> `SaveWorldFlags` writes
-    // `DateTime.UtcNow.ToBinary()` as `LastPlayed` (`WorldFile.cs:1251`,
-    // `:1268`) — never the loaded value. The `.trwld` writer persists
+    // `DateTime.UtcNow.ToBinary()` as `LastPlayed` (`WorldFile.cs:1267-1268`)
+    // — never the loaded value. The `.trwld` writer persists
     // `world.last_played` in the v23 prefix (`save.rs:979`) and the identity
     // block (`:1332`), so the parsed old stamp is replaced before the re-save.
     world.last_played = tr_core::clock::utc_now_binary();
@@ -1269,7 +1269,7 @@ mod tests {
 
     #[test]
     fn rename_world_refuses_an_invalid_header_and_a_missing_file() {
-        // The `WorldGen.loadFailed` arm (`WorldGen.cs:6735-6743`): no write,
+        // The `WorldGen.loadFailed` arm (`WorldGen.cs:6681-6689`): no write,
         // the caller re-lists. Garbage and a missing path both answer false.
         let dir = temp_dir("rename-world-bad");
         let path = dir.join("junk.trwld");
@@ -1292,7 +1292,7 @@ mod tests {
         assert_eq!(size_bucket(5000), 3, "custom width -> Unknown");
         assert_eq!(size_bucket(6401), 3, "neighbour is not Large");
         assert_eq!(size_bucket(9000), 3, "above 8400 is not Large");
-        // `FromInvalidWorld`'s 1x1 size (`WorldFileData.cs:357`).
+        // `FromInvalidWorld`'s 1x1 size (`WorldFileData.cs:360`).
         assert_eq!(size_bucket(1), 3);
     }
 
@@ -1303,14 +1303,14 @@ mod tests {
         // A garbage `.trwld` stays listed with `valid = false` and the stem
         // for a name (`WorldFileData.cs:360`).
         std::fs::write(dir.join("Beta.trwld"), b"not a world at all").unwrap();
-        // Non-`.trwld` files are not listed (`Main.cs:3968`'s "*.wld" filter).
+        // Non-`.trwld` files are not listed (`Main.cs:4179`'s "*.wld" filter).
         std::fs::write(dir.join("notes.txt"), b"ignore").unwrap();
         // The atomic-write temp suffix (`save.rs:39`) is not a world either.
         std::fs::write(dir.join("alpha.trwld.tmp"), b"partial").unwrap();
 
         let worlds = list_worlds(&dir, 0, None);
         let names: Vec<&str> = worlds.iter().map(|w| w.name.as_str()).collect();
-        assert_eq!(names, vec!["Alpha", "Beta"], "name-sorted per :3999");
+        assert_eq!(names, vec!["Alpha", "Beta"], "name-sorted per :4197-4212");
         let alpha = &worlds[0];
         assert!(alpha.valid);
         assert_eq!(alpha.load_status, 0, "StatusID.Ok");
@@ -1440,7 +1440,7 @@ mod tests {
     #[test]
     fn list_worlds_reads_the_v23_creation_and_last_played_dates() {
         // W5 worldselect: the v23 fixed prefix duplicates the `WorldFileData`
-        // dates (`WorldFile.cs:1250-1251`), so the card's "Created:" text and
+        // dates (`WorldFile.cs:1267-1268`), so the card's "Created:" text and
         // the `LastPlayed` sort key come from the header, not the filesystem.
         let dir = temp_dir("tr-savelist-dates");
         let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
@@ -1753,8 +1753,8 @@ mod tests {
         assert_eq!(mixed[0].name, "Player 1");
         assert_eq!(mixed[1], session);
         // An unreadable `.plr` lists as the gray `UnknownError` card: the
-        // `LoadPlayer` catch builds a placeholder (`Player.cs:55105-55122`)
-        // that `GetFileData` still returns (`:55867-55884`).
+        // `LoadPlayer` catch builds a placeholder (`Player.cs:55833-55845`)
+        // that `GetFileData` still returns (`:56595-56610`).
         let dir = temp_dir("tr-savelist-players");
         std::fs::write(dir.join("somebody.plr"), b"unreadable").unwrap();
         let damaged = list_players(Some(&dir), None, 0);
@@ -1858,7 +1858,7 @@ mod tests {
         let listed = list_players(Some(&dir), None, 0);
         assert_eq!(listed.len(), 2, "the readable file + the gray corrupt card");
         assert_eq!(listed[0].name, "Belsin");
-        // `junk.plr` is the `UnknownError` placeholder (`Player.cs:55105-55122`).
+        // `junk.plr` is the `UnknownError` placeholder (`Player.cs:55833-55845`).
         assert_eq!(listed[1].name, "junk");
         assert_eq!(listed[1].load_status, 2);
         assert!(!listed[1].playable);
@@ -2193,9 +2193,9 @@ mod tests {
         assert_eq!((a.hair, a.skin_variant), (0, 0), "a fresh player's 0/0");
     }
 
-    /// The preview's view of the seven triplets: the RGBA slots in
-    /// `UICharacter.cs:104-119`'s per-part colour order, alpha 255 (the
-    /// draw's sprites are opaque).
+    /// The preview's view of the seven triplets: the RGBA slots in the
+    /// serialized `Player` colour order (`Player.cs:2538-2550`), alpha 255
+    /// (the draw's sprites are opaque).
     #[test]
     fn the_preview_colors_map_the_seven_triplets() {
         let mut a = Appearance::default();

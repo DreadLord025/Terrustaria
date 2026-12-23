@@ -1444,6 +1444,16 @@ pub(crate) fn draw_tiles(
     // (`emit_liquid_drops_area`) and the other `_rand` consumers
     // (c20045-c20057).
     tile_draw_rand: &mut tr_core::UnifiedRandom,
+    // `Filters.Scene["Noir"].Opacity` (`Filter.Opacity` / `GameEffect.Opacity`,
+    // `GameEffect.cs:7`; read by the 725 monolith overlay, `TileDrawing.cs:
+    // 1297-1298`). Callers feed the live `FilterBoard::state_opacity(Noir)`
+    // (c20814); `0.0` when no filter board is in reach.
+    noir_opacity: f32,
+    // `Main.netMode` / `Main.myPlayer` (`PortalHelper.cs:383-391`): the 209
+    // glow-mask portal colour forks on `Main.netMode == 0` and otherwise uses
+    // `(0.5 + player*0.16 + portal*0.08) % 1`.
+    net_mode: u8,
+    my_player: i32,
 ) -> TileDrawStats {
     let t_total = Instant::now();
     // The tile visuals read the perspective player; the entity tail below
@@ -4697,10 +4707,10 @@ pub(crate) fn draw_tiles(
                         draw_tile_flames(r, lookups, world, tile, &dd, tx, ty, params, anim_time);
                 }
                 // J1-2 — the `Main.tileGlowMask` draw block
-                // (`TileDrawing.cs:1178-1340`): the 37-row mask table's
+                // (`TileDrawing.cs:1196-1360`): the 37-row mask table's
                 // self-lit overlay draws AFTER `DrawBasicTile` (whose tail is
                 // the flames hook, `:1723`) and BEFORE the second switch's
-                // `glowTexture` bind (`:1343`). The mask's pixels are NOT
+                // `glowTexture` bind (`:1361`). The mask's pixels are NOT
                 // light-tinted (the arms pass `color2` directly).
                 let glow_anchor = {
                     let num5 = if dd.no_width_adjust {
@@ -4719,7 +4729,7 @@ pub(crate) fn draw_tiles(
                     // (`cell_light` → `GetFinalLight`/`ShouldTileShine`), so the
                     // 633 arm's `final_color` already carries the shimmer-shine
                     // tint and `final_color_for` only lerps it from white
-                    // (`:1199-1200`). `LightParams::shimmer_alpha` stays
+                    // (`:1217-1218`). `LightParams::shimmer_alpha` stays
                     // `Main.liquidAlpha[13]` for the scanner's deep-water boost.
                     let final_color = crate::render::tile_glow_mask::final_color_for(
                         tile.kind,
@@ -4735,14 +4745,14 @@ pub(crate) fn draw_tiles(
                     // (the canonical probe: solid, not solid-top, flat, not
                     // half-brick, not actuated; a null cell counts solid).
                     let solid_above = crate::drawdata_cases_a::solid_tile(world, tx, ty - 1);
-                    let plan = crate::render::tile_glow_mask::glow_mask_plan(
+                    let plan = crate::render::tile_glow_mask::glow_mask_plan_with_noir(
                         &crate::render::tile_glow_mask::GlowMaskInput {
                             kind: tile.kind,
                             tile_x: tx,
                             tile_y: ty,
                             frame_x: eff_frame_x,
                             frame_y: eff_frame_y,
-                            // `TileDrawing.cs:1251` reads `tileCache.frameX`
+                            // `TileDrawing.cs:1269` reads `tileCache.frameX`
                             // (the RAW frame), not the overridden one — only
                             // the 209 portal pick consumes it.
                             raw_frame_x: tile.frame_x,
@@ -4755,10 +4765,16 @@ pub(crate) fn draw_tiles(
                             flip: dd.flip,
                             final_color,
                             disco: params.disco,
-                            time_for_visual_effects: params.time_for_visuals as f32,
+                            // `Main.timeForVisualEffects` is a double
+                            // (`Main.cs:1280`): keep the f64 tick.
+                            time_for_visual_effects: params.time_for_visuals,
                             global_time: params.global_time,
                             solid_above,
+                            net_mode,
+                            my_player,
                         },
+                        // `Filters.Scene["Noir"].Opacity` (`TileDrawing.cs:1297`).
+                        noir_opacity,
                     );
                     stats.quads += crate::render::tile_glow_mask::draw_glow_mask(
                         r,
@@ -4770,7 +4786,7 @@ pub(crate) fn draw_tiles(
                         tile.paint(),
                     );
                 }
-                // TILE-DRAW-2 glow bind (`TileDrawing.cs:1343-1403`): the
+                // TILE-DRAW-2 glow bind (`TileDrawing.cs:1361-1421`): the
                 // second switch's glow record draws AFTER `DrawBasicTile`
                 // (whose tail is the flames hook, `:1723`) and BEFORE the
                 // highlight (`:1404`). The platform arm reuses the C#

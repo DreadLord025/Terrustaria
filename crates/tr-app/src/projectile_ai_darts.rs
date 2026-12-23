@@ -82,6 +82,7 @@
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 
 use crate::npc::Npc;
 use crate::projectile::{
@@ -259,7 +260,7 @@ fn ichor_dart(p: &mut Projectile, rng: &mut dyn DropRng) {
             // the dust bodies are visual-only, the shared stream is kept in
             // C# order here.
             for _ in 0..5 {
-                crate::projectile_ai001_b::consume_new_dust_draws(rng);
+                crate::projectile_ai001_b::consume_new_dust_draws(&mut *rng);
             }
         }
     }
@@ -426,8 +427,16 @@ fn move_kill_on_tile(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx + off.x, p.pos.y + off.y, cw, ch);
         let hit_y = crate::player::collides_rect(world, p.pos.x + off.x, ny + off.y, cw, ch);
         if hit_x || hit_y {
+            // c18028 — `HandleMovement`'s default arm (`Projectile.cs:
+            // 19871-19872`) integrates the velocity BEFORE `Kill()`, and the
+            // trailing `UpdatePosition(wetVelocity)` (`:19878`/`:20466`)
+            // integrates it again (dry: the resolved velocity; wet: the
+            // `wetVelocity` displacement).
+            p.pos += p.vel;
             p.active = false;
             p.time_left = 0;
+            let dead_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += dead_disp;
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:20441`'s wet arm via
             // `wet_velocity`; dry byte-identical).
@@ -439,14 +448,63 @@ fn move_kill_on_tile(p: &mut Projectile, world: &World) {
     }
 }
 
+/// One `Dust.NewDust(..., 226, ...)` ring body of the aiStyle-77 sphere
+/// (`Projectile.cs:31208-31213`, `:31216-31221`, `:31225-31230`): the pool
+/// spawn consumes the NewDust internals in-stream, then the two `NextDouble`
+/// rolls place the dust on the ring and rewrite its velocity.
+#[allow(clippy::too_many_arguments)]
+fn sphere_ring_dust(
+    p: &Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    num610: f32,
+    num611: f32,
+    num612: f32,
+    scale: f32,
+    velocity_mult: f32,
+) {
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    let idx = dust.new_dust(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        p.pos,
+        p.w as i32,
+        p.h as i32,
+        226,
+        0.0,
+        0.0,
+        100,
+        Color::default(),
+        scale,
+    );
+    let d = dust.slot_mut(idx);
+    d.no_gravity = true;
+    d.velocity *= velocity_mult;
+    // `:31212`/`:31220`/`:31229` — the angle then the radius (`NextDouble`
+    // pair), the position around `Center`, then the velocity rewrite.
+    let angle = rng.next_float() * std::f32::consts::TAU;
+    let radius = num611 + num612 * rng.next_float() * num610;
+    d.position = Vec2::from_angle(angle) * radius + center;
+    d.velocity = d.velocity / 2.0 + safe_normalize(d.position - center);
+}
+
 /// `AI()`'s aiStyle-77 arm (`Projectile.cs:30671-30761`) — the
 /// Electrosphere sphere 443: the ai[1]-latched fade-out kill, the 120-tick
 /// pulse cycle (the 80·(0.75..1.0) box breathing), the 3-tick frame
-/// machine and the dust ring's draws. The tracked-sound volume decay
-/// (`:30673-30686`) has no sound engine — skipped (no draws). S1-P-i57: the
-/// integrate rides `wet_velocity` (the row's `tileCollide = false`, the
-/// `:17476` gate keeps it un-scaled).
-pub(crate) fn sphere_pulse(p: &mut Projectile, rng: &mut dyn DropRng, world: &World) {
+/// machine and the 1-3 body dust-226 ring (`:31203-31232`). The
+/// tracked-sound volume decay (`:30673-30686`) has no sound engine —
+/// skipped (no draws). S1-P-i57: the integrate rides `wet_velocity` (the
+/// row's `tileCollide = false`, the `:17476` gate keeps it un-scaled).
+pub(crate) fn sphere_pulse(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // `:30687-30711` — the fade: ai[1] == 1 (the 442's Kill pulled it in)
     // ramps alpha +51 to the 255 kill; otherwise the −50 fade-in.
     if p.ai[1] == 1.0 {
@@ -489,15 +547,19 @@ pub(crate) fn sphere_pulse(p: &mut Projectile, rng: &mut dyn DropRng, world: &Wo
     // `:30734-30760` — the dust ring's draws: one angle + one radius
     // (`NextDouble` pair, `:30742`), the `Next(2)` clone gate (a second
     // pair, `:30749`), the `Next(4)` gate (a third pair, `:30757`).
-    let _ = rng.next_float();
-    let _ = rng.next_float();
+    // `:31203-31232` — the dust ring (`for (num609 = 0; num609 < 1; ...)`):
+    // NewDust(226) scale 0.5 / velocity *= 2, then the Next(2) clone
+    // (scale 0.9 / *= 1.2) and the Next(4) clone (scale 0.7 / *= 1.2),
+    // each with its two NextDouble ring rolls in C# order.
+    let num610 = 55.0f32 * breathe;
+    let num611 = 11.0f32 * breathe;
+    let num612 = 0.5f32;
+    sphere_ring_dust(p, rng, world, dust, dust_ctx, num610, num611, num612, 0.5, 2.0);
     if rng.next_range(0, 2) == 0 {
-        let _ = rng.next_float();
-        let _ = rng.next_float();
+        sphere_ring_dust(p, rng, world, dust, dust_ctx, num610, num611, num612, 0.9, 1.2);
     }
     if rng.next_range(0, 4) == 0 {
-        let _ = rng.next_float();
-        let _ = rng.next_float();
+        sphere_ring_dust(p, rng, world, dust, dust_ctx, num610, num611, num612, 0.7, 1.2);
     }
     // The movement: tileCollide false — pure integration. S1-P-i57:
     // `wet_velocity` (the `:17476` free-move gate keeps it un-scaled).
@@ -505,23 +567,99 @@ pub(crate) fn sphere_pulse(p: &mut Projectile, rng: &mut dyn DropRng, world: &Wo
     p.pos += wet_disp;
 }
 
-/// `AI()`'s aiStyle-34 arm (`Projectile.cs:27136-27188`) — the fireworks
-/// rockets 167-170: the velocity-pointing rotation; the ai[1] == 1 launch
-/// counter (the wire's `ai1: 1f`, `Player.cs:49028`) counts and its dust
-/// gates draw nothing explicit; the plain wiring rockets (ai[1] == 0)
-/// take the else arm's single dust (no draws). ZERO `Main.rand` draws.
-pub(crate) fn firework_flight(p: &mut Projectile) {
+/// One `Dust.NewDust(new Vector2(position.X + 2f, position.Y + dy), 8, 8, 6,
+/// velocity.X, velocity.Y, 100, default, 1.2f)` body of the aiStyle-34 arm
+/// (`Projectile.cs:27481-27495`, `:27503`, `:27512`): the pool spawn spends
+/// the NewDust internals in-stream, then `noGravity`, `velocity *= 0.2` and
+/// the `RotatedBy(rotation, Center)` orbit.
+fn firework_trail_dust(
+    p: &Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    dy: f32,
+) {
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    let idx = dust.new_dust(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        Vec2::new(p.pos.x + 2.0, p.pos.y + dy),
+        8,
+        8,
+        6,
+        p.vel.x,
+        p.vel.y,
+        100,
+        Color::default(),
+        1.2,
+    );
+    let d = dust.slot_mut(idx);
+    d.no_gravity = true;
+    d.velocity *= 0.2;
+    d.position = (d.position - center).rotate(Vec2::from_angle(p.rot)) + center;
+}
+
+/// `AI()`'s aiStyle-34 arm (`Projectile.cs:27458-27517`) — the fireworks
+/// rockets 167-170: the velocity-pointing rotation and the ai[0] launch
+/// counter; every tick's type-6 `Dust.NewDust` bodies spawn on the pass's
+/// pool through its NewDust internals (8 at ai[0] == 1, 3 while ai[0] > 2,
+/// 1 for 415-418 past ai[0] > 4 and 1 in the else arm).
+pub(crate) fn firework_flight(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
     if p.ai[1] == 1.0 {
-        // `:27139-27169` — the launch counter (the dust at ai[0] == 1 and
-        // ai[0] > 2 draws nothing explicit).
+        // `:27461-27496` — the launch counter and its two dust blocks:
+        // eight type-6 puffs at ai[0] == 1, three trail puffs past ai[0] > 2
+        // (the `Main.player[owner].velocity * 0.1f` term is a player write
+        // outside this arm and is dropped).
         p.ai[0] += 1.0;
+        if p.ai[0] == 1.0 {
+            for _ in 0..8 {
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    6,
+                    0.0,
+                    0.0,
+                    100,
+                    Color::default(),
+                    1.8,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity *= 3.0;
+                d.fade_in = 0.5;
+                d.position += p.vel / 2.0;
+                d.velocity += p.vel / 4.0;
+            }
+        }
+        if p.ai[0] > 2.0 {
+            for dy in [20.0f32, 15.0, 10.0] {
+                firework_trail_dust(p, rng, world, dust, dust_ctx, dy);
+            }
+        }
     } else if matches!(p.kind, 415..=418) {
-        // `:27170-27180` — the fireworks-box variants (unrowed — kept for
-        // the arm's shape).
+        // `:27498-27509` — the fireworks-box variants: one trail puff past
+        // ai[0] > 4.
         p.ai[0] += 1.0;
+        if p.ai[0] > 4.0 {
+            firework_trail_dust(p, rng, world, dust, dust_ctx, 20.0);
+        }
+    } else {
+        // `:27510-27517` — the plain wiring rockets' single trail puff.
+        firework_trail_dust(p, rng, world, dust, dust_ctx, 20.0);
     }
-    // `:27181-27187` — the else arm's single dust: no draws.
     // The movement: the kill-on-tile stand-in runs at the dispatch.
 }
 
@@ -702,9 +840,10 @@ mod tests {
         assert!(rng.draws.is_empty(), "267/477 spend no AI draws");
     }
 
-    /// The Ichor split (`:57307-57350`): the penetrate flip, the counter,
-    /// the Next(5,30) threshold, the Next(2,4)+Next(4) count and the
-    /// per-shard direction pair — in that order.
+    /// The Ichor split (`:58271-58314`): the penetrate flip, the counter,
+    /// the Next(5,30) threshold, the Next(2,4)+Next(4) count, the
+    /// per-shard direction pair and the five `Dust.NewDust(2, 2, 170)`
+    /// draw blocks (`Dust.cs:177-197`) — in that order.
     #[test]
     fn s1_p_i16_the_ichor_split_draw_order_and_fan() {
         let w = world();
@@ -719,13 +858,19 @@ mod tests {
             }
             fn next_float(&mut self) -> f32 { 0.5 }
         }
-        // threshold 5, count base 2, no +1 (Next(4) = 1), then two
-        // direction pairs (0, 100) and (100, 0).
-        let mut seq = Seq(vec![5, 2, 1, 0, 100, 100, 0], 0);
+        // threshold 5, count base 2, no +1 (Next(4) = 1), shard 0 direction
+        // pair (0, 100) + 30 dust draws (`:58305-58311`), shard 1 pair
+        // (100, 0) + 30 dust draws.
+        let mut seq_vals = vec![5, 2, 1, 0, 100];
+        seq_vals.extend(std::iter::repeat(0).take(30));
+        seq_vals.extend([100, 0]);
+        seq_vals.extend(std::iter::repeat(0).take(30));
+        let mut seq = Seq(seq_vals, 0);
         step(&mut p, &w, &[], &mut seq, 0, &[]);
-        assert_eq!(p.ai[1], -1000.0, ":57323 — the split latch");
-        assert_eq!(p.penetrate, -1, ":57311 — the pre-split penetrate");
+        assert_eq!(p.ai[1], -1000.0, ":58287 — the split latch");
+        assert_eq!(p.penetrate, -1, ":58275 — the pre-split penetrate");
         assert_eq!(p.wants_dart_spawns.len(), 2, "Next(2,4) = 2, no bonus");
+        assert_eq!(seq.1, 67, "5 + 30 + 2 + 30 draws (c18021)");
         // The first shard: dir (0,100) → (0,1) + 2×(1,0) = (2,1),
         // normalized × 6.
         let s0 = p.wants_dart_spawns[0];
@@ -735,11 +880,11 @@ mod tests {
         let expect0 = Vec2::new(2.0, 1.0).normalize() * 6.0;
         assert!((s0.3 - expect0.x).abs() < 1e-4 && (s0.4 - expect0.y).abs() < 1e-4);
         // The second tick: ai[1] = -1000 < 0 → penetrate restores to 1
-        // (`:57313-57316`), the threshold draw still spends (the C#
+        // (`:58277-58280`), the threshold draw still spends (the C#
         // compares every tick).
         let mut seq2 = Seq(vec![5], 0);
         step(&mut p, &w, &[], &mut seq2, 0, &[]);
-        assert_eq!(p.penetrate, 1, ":57315 — the restore");
+        assert_eq!(p.penetrate, 1, ":58279 — the restore");
         assert_eq!(p.max_penetrate, 1);
         assert_eq!(seq2.1, 1, "the threshold draw stays on the stream");
     }
@@ -815,6 +960,26 @@ mod tests {
         assert!(p.active, "penetrate 4 > 0 — alive");
     }
 
+    /// c18026 — a flagged tick whose velocity stays equal to lastVelocity
+    /// (a blocked zero-velocity axis: the reflection of 0 is 0) skips the
+    /// `velocity != lastVelocity` block (`:18663-18680`) but still reaches
+    /// the sibling retarget gate (`:18681`, empty NPC list → no draw).
+    #[test]
+    fn s1_p_i16_the_crystal_dart_unchanged_velocity_does_not_spend() {
+        let mut w = World::new("t".into(), 64, 64);
+        let i = w.index(10, 10);
+        w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(477, 0.0, 0.0);
+        p.pos = Vec2::new(10.0 * TILE_PX, 10.0 * TILE_PX);
+        p.damage = 40;
+        let mut rng = Recorder::new(0);
+        step(&mut p, &w, &[], &mut rng, 0, &[]);
+        assert_eq!(p.penetrate, 5, ":18663 — unchanged velocity spends nothing");
+        assert_eq!(p.damage, 40, ":18679 — the ×0.85 decay is in the same block");
+        assert!(p.active);
+    }
+
     /// The sphere pulse (`:30671-30761`): the fade-in, the box breathing
     /// and the dust draws' order.
     #[test]
@@ -822,19 +987,40 @@ mod tests {
         let mut p = proj(443, 0.0, 0.0);
         p.alpha = 255;
         let w = world();
+        let mut dust = DustPool::new();
+        let ctx = SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1024.0, 1024.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
         let mut rng = Recorder::new(1); // the Next(2)/Next(4) gates miss
-        sphere_pulse(&mut p, &mut rng, &w);
+        sphere_pulse(&mut p, &mut rng, &w, &mut dust, &ctx);
         assert_eq!(p.alpha, 205, ":30705 — the −50 fade-in");
         assert_eq!(p.ai[0], 1.0, ":30714 — the counter");
-        // The dust draws: angle+radius, then the two gates (no clones).
+        // The dust draws: NewDust(226)'s six internals (the 79x79 box:
+        // Next(75) x2, the velocity pair, Next(3), the scale draw), then
+        // the angle+radius pair, then the two clone gates (no clones).
         assert_eq!(rng.floats, 2, "one angle + one radius");
-        assert_eq!(rng.draws, vec![(0, 2), (0, 4)], "the clone gates");
+        assert_eq!(
+            rng.draws,
+            vec![
+                (0, 75), (0, 75), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (0, 2), (0, 4)
+            ],
+            "NewDust(226) internals then the clone gates"
+        );
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active && d.dust_type == 226).count(),
+            1,
+            "the ring dust body spawned"
+        );
         // The pull-in latch: ai[1] == 1 ramps +51 to the 255 kill.
         let mut q = proj(443, 0.0, 0.0);
         q.ai[1] = 1.0;
         q.alpha = 204;
         let mut rng2 = Recorder::new(0);
-        sphere_pulse(&mut q, &mut rng2, &w);
+        sphere_pulse(&mut q, &mut rng2, &w, &mut dust, &ctx);
         assert!(!q.active, ":30694-30698 — the 255 kill");
         assert_eq!(q.alpha, 255);
         assert!(!q.friendly, ":30689 — the pull-in flips friendly");
@@ -899,5 +1085,26 @@ mod tests {
             assert!((c.rot - angle).abs() < 1e-6, "the rotation tail (`:57750`)");
             assert_eq!(c.penetrate, 1, "the stock penetrate 1 is unchanged");
         }
+    }
+
+    /// c18028 — the dart tile kill takes the `HandleMovement` default arm's
+    /// `position += velocity; Kill();` (`:19871-19872`) plus the trailing
+    /// `UpdatePosition` integrate (`:19878` / `:20466`): two dry adds.
+    #[test]
+    fn s1_p_i16_the_dart_tile_kill_steps_twice_before_death() {
+        let mut w = World::new("t".into(), 64, 64);
+        let i = w.index(12, 10);
+        w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(267, 6.0, 0.0);
+        p.pos = Vec2::new(11.0 * TILE_PX + 2.0, 10.0 * TILE_PX);
+        let start = p.pos;
+        move_kill_on_tile(&mut p, &w);
+        assert!(!p.active, ":19872 — the blocked move kills");
+        assert_eq!(
+            p.pos,
+            start + Vec2::new(12.0, 0.0),
+            ":19871 + :20466 — the velocity is added before AND after Kill"
+        );
     }
 }

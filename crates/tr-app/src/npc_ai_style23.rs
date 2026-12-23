@@ -24,22 +24,22 @@
 //!
 //! ## The machine
 //!
-//! * the per-type light (`:25239-25250`): 83 → (0.2, 0.05, 0.3),
+//! * the per-type light (`:25407-25418`): 83 → (0.2, 0.05, 0.3),
 //!   179 → (0.3, 0.15, 0.05), else (84) → (0.05, 0.2, 0.3), at the
 //!   INTEGER-half centre tile (`(float)(width / 2)`, int division).
-//! * the invalid-target retarget (`:25251-25254`): `target < 0 ||
+//! * the invalid-target retarget (`:25419-25422`): `target < 0 ||
 //!   target == 255 || player.dead` → `TargetClosest()`.
-//! * `ai[0] == 0` — the launch (`:25255-25272`): the 9f-normalised aim
+//! * `ai[0] == 0` — the launch (`:25423-25440`): the 9f-normalised aim
 //!   from the FLOAT-half own centre to the player's INTEGER-half-width
 //!   centre (`(float)(width / 2)` on the player, `* 0.5f` on the NPC —
 //!   verbatim), `rotation = atan2(vy, vx) + 0.785f`, `ai[0] = 1`,
 //!   `ai[1] = 0`, `netUpdate`.
-//! * `ai[0] == 1` — the drift (`:25273-25294`): `justHit` arms the spin
+//! * `ai[0] == 1` — the drift (`:25441-25462`): `justHit` arms the spin
 //!   (`ai[0] = 2`, `ai[1] = 0`) but the drift body STILL runs this tick
 //!   (the C# if/else chain already picked the branch); `velocity *=
 //!   0.99`, `ai[1]++`; at 100 → `netUpdate`, spin state, velocity
 //!   zeroed; else the rotation re-aims (`atan2 + 0.785f`).
-//! * else — the spin (`:25295-25311`): `justHit` re-zeroes the counter;
+//! * else — the spin (`:25463-25481`): `justHit` re-zeroes the counter;
 //!   `velocity *= 0.96`, `ai[1]++`, `rotation += (0.1f + ai[1]/120f *
 //!   0.4f) * direction`; at 120 → `netUpdate`, back to the launch
 //!   state (`ai[0] = 0`, `ai[1] = 0`).
@@ -85,7 +85,7 @@ pub struct WeaponDefaults {
     pub value: f32,
 }
 
-/// `NPC.cs:9879-9891` — `else if (this.type == 83)` (CursedHammer).
+/// `NPC.cs:9919-9931` — `else if (this.type == 83)` (CursedHammer).
 pub const CURSED_HAMMER: WeaponDefaults = WeaponDefaults {
     ty: 83,
     width: 40,
@@ -100,7 +100,7 @@ pub const CURSED_HAMMER: WeaponDefaults = WeaponDefaults {
     value: 1000.0,
 };
 
-/// `NPC.cs:9892-9904` — `else if (this.type == 84)` (EnchantedSword).
+/// `NPC.cs:9932-9944` — `else if (this.type == 84)` (EnchantedSword).
 pub const ENCHANTED_SWORD: WeaponDefaults = WeaponDefaults {
     ty: 84,
     width: 40,
@@ -115,7 +115,7 @@ pub const ENCHANTED_SWORD: WeaponDefaults = WeaponDefaults {
     value: 1000.0,
 };
 
-/// `NPC.cs:11266-11278` — `else if (this.type == 179)` (CrimsonAxe).
+/// `NPC.cs:11306-11318` — `else if (this.type == 179)` (CrimsonAxe).
 pub const CRIMSON_AXE: WeaponDefaults = WeaponDefaults {
     ty: 179,
     width: 40,
@@ -144,9 +144,9 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 
 /// The aiStyle-23 arm (`NPC.cs:25403-25482`), one fixed step, for one
 /// of the THREE weapon types. Returns the tick's `Lighting.AddLight`
-/// payload `(tileX, tileY, [r, g, b])` (`:25239-25250`) for the
+/// payload `(tileX, tileY, [r, g, b])` (`:25407-25418`) for the
 /// wiring caller's light feed. `noGravity`/`noTileCollide` are
-/// constant-true (`:25237-25238`) — the caller integrates raw.
+/// constant-true (`:25405-25406`) — the caller integrates raw.
 /// RNG-free by construction.
 pub fn ai_style23(
     ty: i32,
@@ -156,9 +156,9 @@ pub fn ai_style23(
     ticker: u64,
 ) -> (i32, i32, [f32; 3]) {
     let (w, h) = npc.size();
-    // `:25237-25238` — both flags true every tick (the caller's
+    // `:25405-25406` — both flags true every tick (the caller's
     // movement split; no per-tick branch to carry).
-    // `:25239-25250` — the per-type light at the INTEGER-half centre.
+    // `:25407-25418` — the per-type light at the INTEGER-half centre.
     let light_tile = (
         ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32,
         ((npc.y + (h as i32 / 2) as f32) / 16.0) as i32,
@@ -170,12 +170,12 @@ pub fn ai_style23(
     } else {
         [0.05, 0.2, 0.3]
     };
-    // `:25251-25254` — the invalid-target retarget.
+    // `:25419-25422` — the invalid-target retarget.
     if npc.target < 0 || npc.target == 255 || target_of(npc, players).dead {
         target_closest(npc, world, players, true, 23, ticker);
     }
     if npc.ai[0] == 0.0 {
-        // `:25255-25272` — the launch: the 9f aim. The NPC centre uses
+        // `:25423-25440` — the launch: the 9f aim. The NPC centre uses
         // FLOAT halves (`* 0.5f`), the player's centre-X the INTEGER
         // half-width (`(float)(width / 2)`) — verbatim asymmetry.
         let num321 = 9.0f32;
@@ -183,19 +183,20 @@ pub fn ai_style23(
         let p = target_of(npc, players);
         let mut num322 = p.x + (p.width / 2) as f32 - cx;
         let mut num323 = p.y + (p.height / 2) as f32 - cy;
-        let num324 = (num322 * num322 + num323 * num323).sqrt();
+        let num324 = ((num322 * num322 + num323 * num323) as f64).sqrt() as f32;
         let scale = num321 / num324;
         num322 *= scale;
         num323 *= scale;
         npc.vx = num322;
         npc.vy = num323;
-        // `:25268` — the +0.785f sprite offset (NOT π/4 exactly).
-        npc.rotation = npc.vy.atan2(npc.vx) + 0.785;
+        // `:25436` — the +0.785f sprite offset (NOT π/4 exactly), with
+        // the C# `(float)Math.Atan2(double, double)` widened in f64.
+        npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 + 0.785;
         npc.ai[0] = 1.0;
         npc.ai[1] = 0.0;
         npc.net_update = true;
     } else if npc.ai[0] == 1.0 {
-        // `:25273-25294` — the drift. The justHit arm writes the spin
+        // `:25441-25462` — the drift. The justHit arm writes the spin
         // state but the drift body still runs THIS tick (the C# chain
         // already picked the branch).
         if npc.just_hit {
@@ -212,10 +213,10 @@ pub fn ai_style23(
             npc.vx = 0.0;
             npc.vy = 0.0;
         } else {
-            npc.rotation = npc.vy.atan2(npc.vx) + 0.785;
+            npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 + 0.785;
         }
     } else {
-        // `:25295-25311` — the spin.
+        // `:25463-25481` — the spin.
         if npc.just_hit {
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
@@ -223,7 +224,7 @@ pub fn ai_style23(
         npc.vx *= 0.96;
         npc.vy *= 0.96;
         npc.ai[1] += 1.0;
-        // `:25304` — the accelerating spin, signed by direction.
+        // `:25472-25474` — the accelerating spin, signed by direction.
         npc.rotation += (0.1 + npc.ai[1] / 120.0 * 0.4) * npc.facing as f32;
         if npc.ai[1] >= 120.0 {
             npc.net_update = true;
@@ -274,8 +275,8 @@ mod tests {
         n
     }
 
-    /// The `SetDefaults` rows (`NPC.cs:9879-9891` / `:9892-9904` /
-    /// `:11266-11278`) — all three stat-identical.
+    /// The `SetDefaults` rows (`NPC.cs:9919-9931` / `:9932-9944` /
+    /// `:11306-11318`) — all three stat-identical.
     #[test]
     fn the_defaults_rows_match_the_census() {
         for (row, ty) in [(CURSED_HAMMER, 83), (ENCHANTED_SWORD, 84), (CRIMSON_AXE, 179)] {
@@ -290,7 +291,7 @@ mod tests {
         }
     }
 
-    /// `:25255-25272` — the launch: the 9f-normalised aim (the NPC's
+    /// `:25423-25440` — the launch: the 9f-normalised aim (the NPC's
     /// FLOAT-half centre vs the player's INTEGER-half centre), the
     /// +0.785 rotation, the state latch + netUpdate.
     #[test]
@@ -300,20 +301,20 @@ mod tests {
         let p = cand(1300.0, 1000.0);
         // Own centre (1020, 1020); player centre (1310, 1021).
         let (mut dx, mut dy) = (1310.0f32 - 1020.0, 1021.0f32 - 1020.0);
-        let k = 9.0 / (dx * dx + dy * dy).sqrt();
+        let k = 9.0f32 / ((dx * dx + dy * dy) as f64).sqrt() as f32;
         dx *= k;
         dy *= k;
         let light = ai_style23(84, &mut n, &w, &[p], 0);
         assert_eq!(n.vx, dx);
         assert_eq!(n.vy, dy);
-        assert_eq!(n.rotation, dy.atan2(dx) + 0.785);
+        assert_eq!(n.rotation, (dy as f64).atan2(dx as f64) as f32 + 0.785);
         assert_eq!((n.ai[0], n.ai[1]), (1.0, 0.0));
         assert!(n.net_update);
-        // `:25249` — the else-branch light at the int-half centre tile.
+        // `:25417` — the else-branch light at the int-half centre tile.
         assert_eq!(light, (1020 / 16, 1020 / 16, [0.05, 0.2, 0.3]));
     }
 
-    /// `:25239-25246` — the 83/179 light colours.
+    /// `:25407-25414` — the 83/179 light colours.
     #[test]
     fn the_per_type_lights_match_the_census() {
         let w = air();
@@ -325,7 +326,7 @@ mod tests {
         assert_eq!(l179.2, [0.3, 0.15, 0.05]);
     }
 
-    /// `:25280-25293` — the drift: ×0.99 both axes, the counter climb,
+    /// `:25448-25461` — the drift: ×0.99 both axes, the counter climb,
     /// the rotation re-aim each tick below 100.
     #[test]
     fn the_drift_damps_and_reaims() {
@@ -339,11 +340,11 @@ mod tests {
         assert_eq!(n.vx, 9.0f32 * 0.99);
         assert_eq!(n.vy, 0.0);
         assert_eq!(n.ai[1], 41.0);
-        assert_eq!(n.rotation, n.vy.atan2(n.vx) + 0.785);
+        assert_eq!(n.rotation, (n.vy as f64).atan2(n.vx as f64) as f32 + 0.785);
         assert!(!n.net_update);
     }
 
-    /// `:25282-25289` — the 100-tick drift expiry: the spin state, the
+    /// `:25450-25457` — the 100-tick drift expiry: the spin state, the
     /// zeroed velocity, netUpdate — and NO rotation re-aim that tick.
     #[test]
     fn the_drift_expires_at_one_hundred() {
@@ -361,7 +362,7 @@ mod tests {
         assert_eq!(n.rotation, 0.5, "the expiry tick skips the re-aim");
     }
 
-    /// `:25295-25311` — the spin: ×0.96, the accelerating rotation
+    /// `:25463-25481` — the spin: ×0.96, the accelerating rotation
     /// `(0.1 + ai[1]/120*0.4) * direction`, the 120-tick relaunch.
     #[test]
     fn the_spin_accelerates_and_relaunches_at_one_twenty() {
@@ -385,7 +386,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:25275-25279` — justHit in the drift arms the spin state, but
+    /// `:25443-25447` — justHit in the drift arms the spin state, but
     /// the drift body (×0.99, the counter climb from the RESET 0)
     /// still runs on the same tick.
     #[test]
@@ -402,7 +403,7 @@ mod tests {
         assert_eq!(n.vx, 4.0f32 * 0.99, "the drift damp still ran");
     }
 
-    /// `:25251-25254` — a dead target re-picks through TargetClosest
+    /// `:25419-25422` — a dead target re-picks through TargetClosest
     /// (the fresh 255 sentinel picks slot 0).
     #[test]
     fn the_invalid_target_retargets() {

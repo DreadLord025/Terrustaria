@@ -161,13 +161,16 @@ pub struct CrystalDropState {
 ///
 /// Order (the C# verbatim):
 /// 1. `GetInvasionStatus` → `(current_wave, required, current_kills)`.
-/// 2. While `_lastWave < currentWave`: `_lastWave++`, then subtract the
-///    PREVIOUS wave's `_toDrop` from `_alreadyDropped` if positive
-///    (`:821-824`), then the per-tier wave table re-sets `_toDrop`
-///    (`:825-899`). The switch reads `currentWave` (the wave BEFORE the
-///    increment) and has no default arm — an unlisted wave keeps the old
-///    `_toDrop`.
-/// 3. `num = currentKillCount / requiredKillCount` (f32 divide).
+///    `current_wave`/`required_kills`/`current_kills` are the POST-
+///    `GetInvasionStatus` values (the sentinel waves are already rewritten:
+///    tier 1 wave 6 → wave 5 / kills 1; tier 2/3 wave 8 → wave 7 / kills 1).
+/// 2. If `_lastWave < currentWave`: `_lastWave++` (a single `if`, not a
+///    loop — one wave advance per call), then subtract the PREVIOUS wave's
+///    `_toDrop` from `_alreadyDropped` if positive (`:822-826`), then the
+///    per-tier wave table re-sets `_toDrop` (`:827-901`). The switch reads
+///    `currentWave` (the wave BEFORE the increment) and has no default arm
+///    — an unlisted wave keeps the old `_toDrop`.
+/// 3. `num = currentKillCount / requiredKillCount` (f32 divide, `:907`).
 /// 4. `_alreadyDropped < _toDrop * num` → `_alreadyDropped++`, true.
 ///
 /// The expert-multiplayer balance rescale (`:903-906`) is ported in
@@ -201,7 +204,9 @@ pub fn should_drop_crystals(
 /// when `_lastWave` did not advance), so repeated calls compound — kept
 /// verbatim. `net_mode` is `Main.netMode` (`0` = singleplayer, non-zero =
 /// multiplayer), `expert_mode` is `Main.expertMode`, `balance` is
-/// `NPC.GetBalance()` (`NPC.cs:18524-18528`).
+/// `NPC.GetBalance()` (`NPC.cs:18524-18528`). Like [`should_drop_crystals`],
+/// `current_wave`/`required_kills`/`current_kills` are the post-
+/// `GetInvasionStatus` values.
 #[allow(clippy::too_many_arguments)]
 pub fn should_drop_crystals_mp(
     state: &mut CrystalDropState,
@@ -216,9 +221,9 @@ pub fn should_drop_crystals_mp(
     if state.last_wave < current_wave {
         state.last_wave += 1; // `:820`
         if state.already_dropped > 0 {
-            state.already_dropped -= state.to_drop; // `:823` — the OLD budget
+            state.already_dropped -= state.to_drop; // `:825` — the OLD budget
         }
-        // `:825-899`: the three tier switches, no default arm.
+        // `:827-901`: the three tier switches, no default arm.
         state.to_drop = match difficulty {
             1 => match current_wave {
                 1 | 2 => 20,
@@ -260,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_victory_medals_are_3_15_60() {
-        // `WinInvasionInternal` (`:328-340`).
+        // `WinInvasionInternal` (`:329-341`).
         assert_eq!(victory_medals(1), Some(3));
         assert_eq!(victory_medals(2), Some(15));
         assert_eq!(victory_medals(3), Some(60));
@@ -270,7 +275,7 @@ mod tests {
 
     #[test]
     fn the_victory_latches_every_tier_at_or_below() {
-        // `:316-327`: `>= 1` / `>= 2` / `>= 3`, not `==`.
+        // `:317-328`: `>= 1` / `>= 2` / `>= 3`, not `==`.
         assert_eq!(victory_downed_flags(1), (true, false, false));
         assert_eq!(victory_downed_flags(2), (true, true, false));
         assert_eq!(victory_downed_flags(3), (true, true, true));
@@ -279,7 +284,7 @@ mod tests {
 
     #[test]
     fn the_wave_complete_medal_table() {
-        // `CheckProgress` (`:405-449`) — the NEW wave's rows.
+        // `CheckProgress` (`:406-450`) — the NEW wave's rows.
         // Tier 1: waves 5 and 4 pay 1; nothing else.
         assert_eq!(wave_complete_medals(1, 4), Some(1));
         assert_eq!(wave_complete_medals(1, 5), Some(1));
@@ -307,7 +312,7 @@ mod tests {
 
     #[test]
     fn the_victory_scene_flips_crystal_and_portals() {
-        // `StartVictoryScene` (`:481-505`): won latches, the first 548
+        // `StartVictoryScene` (`:482-506`): won latches, the first 548
         // gets (2,2), every 549 gets (0,1).
         static PORTALS: &[usize] = &[3, 7];
         let plan = victory_scene(Some(5), PORTALS);
@@ -318,7 +323,7 @@ mod tests {
 
     #[test]
     fn no_crystal_means_no_portal_flips_but_won_still_latches() {
-        // `:483` sets WonThisRun BEFORE the `:489-492` early return.
+        // `:484` sets WonThisRun BEFORE the `:489-493` early return.
         static PORTALS: &[usize] = &[3, 7];
         let plan = victory_scene(None, PORTALS);
         assert!(plan.won);
@@ -394,7 +399,7 @@ mod tests {
 
     #[test]
     fn the_wave_advance_subtracts_the_old_budget_then_sets_the_new() {
-        // `:818-844`: lastWave++ first, subtract the OLD toDrop while
+        // `:820-846`: lastWave++ first, subtract the OLD toDrop while
         // alreadyDropped > 0, then the tier-1 table (wave 2 → 20).
         let mut s = CrystalDropState {
             last_wave: 1,
@@ -409,7 +414,7 @@ mod tests {
         // Mid-wave-2: 40/80 → pace 10.
         assert!(should_drop_crystals(&mut s, 1, 2, 80, 40));
         assert_eq!(s.already_dropped, 1);
-        // Wave 3's budget is 30 (`:836`); the overshoot carries negative.
+        // Wave 3's budget is 30 (`:838`); the overshoot carries negative.
         s.already_dropped = 25;
         assert!(!should_drop_crystals(&mut s, 1, 3, 100, 0));
         assert_eq!(s.to_drop, 30);
@@ -418,8 +423,8 @@ mod tests {
 
     #[test]
     fn the_tier_tables_match_the_switches() {
-        // `:825-899`: tier 1 = 20/20/30/30/40, tier 2 = 20×5 then 30/30,
-        // tier 3 = 20×4 then 30/30/30. The `:818` guard is an `if`, not a
+        // `:827-901`: tier 1 = 20/20/30/30/40, tier 2 = 20×5 then 30/30,
+        // tier 3 = 20×4 then 30/30/30. The `:820` guard is an `if`, not a
         // loop — lastWave advances ONE per call — so walk the waves in
         // order (0 kills → no drop, alreadyDropped stays 0).
         let t1 = [20, 20, 30, 30, 40];
@@ -438,21 +443,34 @@ mod tests {
 
     #[test]
     fn an_unlisted_wave_keeps_the_old_budget() {
-        // The switches have no default arm (`:827-898`): tier 1 wave 6
-        // keeps wave 5's 40.
+        // The switches have no default arm (`:827-901`): tier 1 wave 7 (a
+        // genuinely unlisted wave; the sentinel 6 is rewritten to 5 by
+        // `GetInvasionStatus` before this call) keeps wave 5's 40.
         let mut s = CrystalDropState {
             last_wave: 5,
             to_drop: 40,
             already_dropped: 0,
         };
-        should_drop_crystals(&mut s, 1, 6, 1, 0);
+        should_drop_crystals(&mut s, 1, 7, 1, 0);
         assert_eq!(s.to_drop, 40);
         assert_eq!(s.last_wave, 6);
+        // The normalized tier-1 sentinel pair (`GetInvasionStatus`: wave 6 →
+        // wave 5, kills 1, `DD2Event.cs:1000-1007`): `5 < 5` is false, so
+        // lastWave stays 5 and the old budget is not subtracted (`:820-826`).
+        let mut s = CrystalDropState {
+            last_wave: 5,
+            to_drop: 40,
+            already_dropped: 40,
+        };
+        assert!(!should_drop_crystals(&mut s, 1, 5, 1, 1));
+        assert_eq!(s.last_wave, 5);
+        assert_eq!(s.to_drop, 40);
+        assert_eq!(s.already_dropped, 40);
     }
 
     #[test]
     fn the_zero_required_divide_matches_the_c_float_semantics() {
-        // `:905-906`: required 0 → num = 0/0 = NaN (or x/0 = +inf); the
+        // `:907-908`: required 0 → num = 0/0 = NaN (or x/0 = +inf); the
         // `<` compare is false for NaN and true for +inf with a positive
         // budget. Rust's f32 matches IEEE here — pin both.
         let mut s = CrystalDropState::default();

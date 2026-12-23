@@ -34,7 +34,7 @@
 //!   the chamber, the 3×2 framed sword 187/186 (`PlaceTile` → `Place3x2`,
 //!   styles 17/15) and the `ActionGrass` 3/73 `PlaceTile` arms (the
 //!   breakable item drop = the follow-up)
-//! - `MahoganyTreeBiome.Place` (`:11-92`, S1-K-2 wave A): the faithful
+//! - `MahoganyTreeBiome.Place` (`:11-93`, S1-K-2 wave A): the faithful
 //!   port — the floor/ceiling finds, the mud-dominance scanner gate, the
 //!   sine-swayed trunk, the `ShapeBranch`/`ShapeRoot` walks, the blotched
 //!   leaf canopies and the style-10 jungle chest; the pass block is
@@ -52,7 +52,7 @@
 //!   shrinking blotched 162
 //!   (`BreakableIce`) circles stepping down, the liquid-pocket clear;
 //!   the pass block is `WorldGen.cs:21110-21143` (the `ThinIcePatchCount`
-//!   config roll, the 1000-failure give-up). The snow-dominance gate is
+//!   config roll, the 1001-failure give-up). The snow-dominance gate is
 //!   dead in the port's compact terrain (the snow band is one 147 row +
 //!   the 161 ice shell — ANALYSIS), so the pass places nothing on a
 //!   generated world until the faithful `Generate Ice Biome` pass lands.
@@ -4389,15 +4389,18 @@ pub(crate) fn pass_sword_shrines_protected(
 }
 
 /// `DungeonUtils.IntersectsAnyPotentialDungeonBounds`
-/// (`EnchantedSwordBiome.cs:85-88`): the `GenVars.dungeonGenVars` bounds the
-/// dual-dungeon `SecretSeed` exposes. The port's `settle_liquids::dungeon_context`
-/// stores the one right-side quad (`DungeonUtils.cs:2067-2087`); a
-/// `dualDungeons` world adds the mirrored left quad, so test both. The stored
-/// quads come from `CreatePotentialDungeonBounds` (`DungeonCrawler.cs:109`)
-/// with the default `percentOnTop`: `(GenVars.worldSurfaceHigh + 10.0) /
-/// maxTilesY` when `SpecialSeedFeatures.DungeonEntranceIsUnderground` (drunk
-/// or noSurface, `SpecialSeedFeatures.cs:65-75`), else
-/// `(Main.worldSurface + 10.0) / maxTilesY` (`DungeonUtils.cs:2115-2118`).
+/// (`DungeonUtils.cs:2162-2175`, called from `EnchantedSwordBiome.cs:85-88`):
+/// walks the `GenVars.dungeonGenVars` entries the dual-dungeon `SecretSeed`
+/// exposes (`WorldGen.cs:11483-11486`); a classic world has ONE entry
+/// (`WorldGen.cs:11370-11371`), whose port stand-in (`settle_liquids::dungeon_context`)
+/// is the right-side quad, so a classic world checks that quad only unless
+/// `MicroSeedFlags::DUAL_DUNGEONS` is set (which adds the mirrored left quad).
+/// The quads come from `CreatePotentialDungeonBounds` (`DungeonCrawler.cs:109`;
+/// edges/middle `DungeonUtils.cs:2123-2126`) with the default `percentOnTop`:
+/// `(GenVars.worldSurfaceHigh + 10.0) / maxTilesY` when
+/// `SpecialSeedFeatures.DungeonEntranceIsUnderground` (drunk or noSurface,
+/// `SpecialSeedFeatures.cs:65-75`), else `(Main.worldSurface + 10.0) /
+/// maxTilesY` (`DungeonUtils.cs:2115-2118`).
 pub(crate) fn intersects_any_potential_dungeon_bounds(
     world: &World,
     rects: &[(i32, i32, i32, i32)],
@@ -4406,7 +4409,11 @@ pub(crate) fn intersects_any_potential_dungeon_bounds(
         || world
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
-    for left_dungeon in [false, true] {
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    let quads: &[bool] = if dual_dungeons { &[false, true] } else { &[false] };
+    for &left_dungeon in quads {
         let (_inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
             world.width,
             world.height,
@@ -5084,7 +5091,7 @@ fn shape_root(
     }
 }
 
-/// `MahoganyTreeBiome.Place` (`MahoganyTreeBiome.cs:11-92`): the living
+/// `MahoganyTreeBiome.Place` (`MahoganyTreeBiome.cs:11-93`): the living
 /// mahogany tree of the underground jungle — the 6-wide solid floor find
 /// (`Down(200)` + `IsSolid.AreaAnd(6, 1)`, `:13`), the ceiling find
 /// (`Up(120)` + `AreaOr(6, 1)`, `:17`) with the 30..65-tile headroom gates,
@@ -6052,7 +6059,7 @@ fn reset_to_type_world(world: &mut World, x: i32, y: i32, kind: u16) {
 /// not the coordinates one — OR `tileTable` (the default arm `:51902-51906`,
 /// `:51371-51378`), then the 2×2 at `(x-1, y-1)` with `frameX = k*18`,
 /// `frameY = l*18`. The detonator 411 site (`MiningExplosivesBiome.cs:80`)
-/// and the boulder 138 site (`DeadMansChestBiome.cs:612`) share it.
+/// and the boulder 138 site (`DeadMansChestBiome.cs:613`) share it.
 fn place_2x2_floor_tile(world: &mut World, x: i32, y: i32, kind: u16) {
     // `WorldGen.cs:59951`: the plain in-world gate (`i >= 0 && j >= 0 && i <
     // maxTilesX && j < maxTilesY`).
@@ -6276,7 +6283,7 @@ pub(crate) fn place_mining_explosives(
     place_explosives_tile(world, result.0, result.1);
     place_2x2_floor_tile(world, result2.0, result2.1, 411);
     wire_line(world, result, result2);
-    // `:81`: `AddProtectedStructure(area, 5)` — the box inflated by 5.
+    // `MiningExplosivesBiome.cs:82`: `AddProtectedStructure(area, 5)` — the box inflated by 5.
     protected.push((area.0 - 5, area.1 - 5, area.2 + 10, area.3 + 10));
     true
 }
@@ -6304,8 +6311,9 @@ fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
 /// beachDistance, 200, beachDistance)` draws (x first — `WorldGen.cs:
 /// 27386-27389`; the remix band swaps to `worldSurface`/`rockLayer`).
 ///
-/// The sub-vanilla guard: the C#'s `Next(380, maxTilesX - 380)` throws on a
-/// world ≤ 760 wide (the beach band collapses) — the port's 512-wide test
+/// The sub-vanilla guard: the C#'s `Next(380, maxTilesX - 380)`
+/// (`WorldGen.cs:27386-27389`) throws on a world < 760 wide (at 760 the empty
+/// `Next(380, 380)` still spends one Sample) — the port's 512-wide test
 /// worlds skip the block (the same idiom `pass_mahogany_trees` carries), so
 /// `SEED42_512` is unchanged. The `DualDungeons` +
 /// `InAnyPotentialDungeonBounds` veto (`WorldGen.cs:21263-21268`) skips the
@@ -6324,7 +6332,9 @@ pub(crate) fn pass_mining_explosives(
     // `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`).
     let x_lo = 380;
     let x_hi = world.width - 380;
-    if x_hi <= x_lo {
+    // C# `Next(min, max)` throws only on `min > max` (`UnifiedRandom.cs:121-131`);
+    // at width 760 `Next(380, 380)` returns 380 and still spends one Sample.
+    if x_hi < x_lo {
         return 0;
     }
     // `:21255-21261`: the classic band is rockLayer..maxY-200; remix swaps
@@ -6366,7 +6376,7 @@ pub(crate) fn pass_mining_explosives(
 // max+1)` (`Utils.cs:1241-1244`) over the same `genRand` stream the block
 // draws from (`GenBase.cs:9`).
 
-/// `DeadMansChestBiome.IsAGoodSpot` (`:450-482`): the 50-fluff bounds gate,
+/// `DeadMansChestBiome.IsAGoodSpot` (`:450-483`): the 50-fluff bounds gate,
 /// the ocean-depths veto, the gold chest (tile 21, style 1) anchor, the
 /// clearable floor two rows down, the 20-tile wire exclusion and the
 /// >=40-cell `countTiles(jungle: false, lavaOk: true)` pocket.
@@ -6950,7 +6960,7 @@ fn possible_chests_to_trapify(
 /// decremented BEFORE the `<= 0` break (2999 picks max), `Place` at the
 /// chest anchor, the counter advances even on a failed Place (`:21104` —
 /// the C# ignores the return), the picked index is removed. The
-/// `num *= 3.0` trap-world multiplier (`:20918-20921`) scales only the
+/// `num *= 3.0` trap-world multiplier (`WorldGen.cs:21085-21088`) scales only the
 /// progress denominator — no count change.
 ///
 /// The pin path: `generate()` (no chest-stock hook) leaves `world.chests`
@@ -7144,8 +7154,8 @@ mod tests {
         );
     }
 
-    /// `:17008`+`:17011` / `:17065`+`:17068`: the classic y draw is
-    /// unconditional; a remix world spends a SECOND draw over its band.
+    /// `WorldGen.cs:17173-17177`: the classic y draw is unconditional; a
+    /// remix world spends a SECOND draw over its band.
     #[test]
     fn the_cave_y_draws_the_classic_band_before_the_remix_redraw() {
         let mut classic = Rng(7);
@@ -7181,8 +7191,9 @@ mod tests {
         // `HoneyPatchBiome.Place` (`HoneyPatchBiome.cs:9-58`): the pocket's
         // cells carry the honey liquid (kind 2) and the honey-block tile
         // 229, and the 16×16 rect joins the protected list.
-        // A 600-tall world: the underworld band (`height - 200 - 30` =
-        // 370) must sit below the patch at y = 100 (`Main.cs:60`'s gate).
+        // A 600-tall world: the underworld band (`Main.UnderworldLayer - 30`
+        // = height - 230 = 370, `Main.cs:3000` + `HoneyPatchBiome.cs:54`)
+        // must sit below the patch at y = 100.
         let mut w = World::new("hp".into(), 400, 600);
         for x in 0..400 {
             for y in 0..600 {
@@ -7286,9 +7297,10 @@ mod tests {
             !super::place_honey_patch(&mut w, 100, 60, &mut protected, &mut rng),
             "the 8-disc's 20-solid gate refuses the air core"
         );
-        // `:60-66`: the underworld band (`Main.UnderworldLayer - 30` =
-        // `height - 230`). In a 600-tall world that is y 370, so a full disc
-        // seeded at 372 passes every earlier gate and dies on the band.
+        // `HoneyPatchBiome.cs:50-57` (gate `:54`): the underworld band
+        // (`Main.UnderworldLayer - 30` = `height - 230`, `Main.cs:3000`). In
+        // a 600-tall world that is y 370, so a full disc seeded at 372 passes
+        // every earlier gate and dies on the band.
         let mut w2 = World::new("hp3".into(), 200, 600);
         for x in 0..200 {
             for y in 0..600 {
@@ -7424,7 +7436,7 @@ mod tests {
 
     #[test]
     fn the_mahogany_tree_grows_trunk_branches_leaves_and_roots() {
-        // `MahoganyTreeBiome.Place` (`MahoganyTreeBiome.cs:11-92`): a
+        // `MahoganyTreeBiome.Place` (`MahoganyTreeBiome.cs:11-93`): a
         // 45-tile mud cavern (the 30..65 headroom gates) grows the 383
         // trunk/branches/roots, the 384 leaf canopies and the wall-78
         // hollow interior; the style-10 chest sits on the floor.
@@ -7444,8 +7456,8 @@ mod tests {
             "the hollow interior carries the living-wood wall"
         );
         // `AddBuriedChest(..., style: 10)` -> `PlaceChestDirect`'s two-column
-        // grid: the top-left cell is `36 * 10 = 360` (`WorldGen.cs:57863`),
-        // not the old 18-per-style 180.
+        // grid (`WorldGen.cs:58436-58469`): the top-left cell is
+        // `36 * 10 = 360` (`:58451`), not the old 18-per-style 180.
         assert!(
             w.tiles.iter().any(|t| t.active() && t.kind == 21 && t.frame_x == 360),
             "the style-10 jungle chest"
@@ -7627,7 +7639,7 @@ mod tests {
 
     #[test]
     fn the_mining_trap_vetoes_the_solid_origin_and_the_spider_wall() {
-        // `MiningExplosivesBiome.cs:12-19`: a solid origin refuses; the
+        // `MiningExplosivesBiome.cs:13-20`: a solid origin refuses; the
         // spider wall 216 / lizhahrd wall 187 veto even on air.
         let mut w = trap_world(900, 800, 450, 500);
         let mut protected = Vec::new();
@@ -7682,7 +7694,7 @@ mod tests {
                     .any(|x| (0..w.height).any(|y| w.wires.get(x, y, crate::wiring::WireColor::Red))),
                 "the WireLine ran (seed {seed})"
             );
-            // `:81`: the protected box is the 30x20 area inflated by 5.
+            // `MiningExplosivesBiome.cs:82`: the protected box is the 30x20 area inflated by 5.
             assert_eq!(protected.len(), 1);
             assert_eq!((protected[0].2, protected[0].3), (40, 30));
             let has141 = w.tiles.iter().any(|t| t.active() && t.kind == 141);
@@ -7883,9 +7895,9 @@ mod tests {
 
     #[test]
     fn the_mining_pass_skips_the_sub_vanilla_width() {
-        // `WorldGen.cs:27113`: `Next(380, maxTilesX - 380)` throws on a
-        // world <= 760 wide — the port's guard skips the block (the
-        // SEED42_512 pin stays unchanged).
+        // `WorldGen.cs:27386-27389`: `Next(380, maxTilesX - 380)` throws on a
+        // world < 760 wide (at 760, `Next(380, 380)` still spends one Sample) —
+        // the port's guard skips the block (the SEED42_512 pin stays unchanged).
         let mut w = trap_world(512, 512, 256, 300);
         let placed = pass_mining_explosives(
             &mut w,
@@ -8041,9 +8053,10 @@ mod tests {
     #[test]
     fn the_thin_ice_pass_is_deterministic_and_gives_up_on_dry_worlds() {
         // The pass replays bit-exact for a seed; on a world where every
-        // gate rejects (the stone cavern), the 1000-failure streak burns
-        // the wanted patches (`WorldGen.cs:21116-21141`) and the pass
-        // terminates with zero placed — no 162 anywhere.
+        // gate rejects (the stone cavern), the 1001-failure streak
+        // (`num8 > 1000`, give-up at `WorldGen.cs:21135-21140`; block
+        // `:21116-21141`) burns the wanted patches and the pass terminates
+        // with zero placed — no 162 anywhere.
         let run = || {
             let mut w = snow_pocket_world();
             pass_thin_ice(&mut w, 100.0, 3, &mut Rng::from_seed(31));
@@ -8067,9 +8080,9 @@ mod tests {
     /// solid ceiling immediately — `yPush 0` — and the dart side-finds
     /// land on the walls 15-16 cells out), a solid floor row `y=504` for
     /// the explosive spots, and the style-1 gold chest 2×2 at `(450, 500)`
-    /// with its record. The default wall 0 bails `count_tiles` at the
-    /// anchor (`has_real_wall` — the baseline adaptation), so the pocket
-    /// gate reads 3500 ≥ 40.
+    /// with its record. `dead_mans_good_spot` passes `strict_wall = true`, so
+    /// only a non-zero wall bails `count_tiles` at 3500 (`WorldGen.cs:9539-9543`);
+    /// the default wall 0 flood-fills the open pocket cells (well over the 40 gate).
     fn dead_mans_world() -> World {
         let mut w = World::new("dmc".into(), 900, 800);
         for t in w.tiles.iter_mut() {
@@ -8088,7 +8101,7 @@ mod tests {
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
         // The style-1 gold chest on the two-column `36 * style` grid
-        // (`PlaceChestDirect`, `WorldGen.cs:57863`): left 36, right 54.
+        // (`PlaceChestDirect`, `WorldGen.cs:58451`): left 36, right 54.
         for (dx, dy, fx, fy) in [(0, 0, 36, 0), (1, 0, 54, 0), (0, 1, 36, 18), (1, 1, 54, 18)] {
             let i = w.index(450 + dx, 500 + dy);
             w.tiles[i].kind = 21;
@@ -8113,7 +8126,7 @@ mod tests {
 
     #[test]
     fn the_dead_mans_good_spot_gates_draw_nothing() {
-        // `IsAGoodSpot` (`:450-482`): the wrong chest style, a wire in the
+        // `IsAGoodSpot` (`:450-483`): the wrong chest style, a wire in the
         // 20-box and the ocean band each veto — and no gate draws.
         let mut w = dead_mans_world();
         assert!(dead_mans_good_spot(&w, 450, 500));
@@ -8154,7 +8167,7 @@ mod tests {
                 continue;
             }
             placed_any = true;
-            // The 2×2 retype: frameX 144/162, frameY 0/18 (`:486-497`).
+            // The 2×2 retype: frameX 144/162, frameY 0/18 (`:487-498`).
             for (dx, dy, fx, fy) in [(0, 0, 144, 0), (1, 0, 162, 0), (0, 1, 144, 18), (1, 1, 162, 18)] {
                 let t = w.tile(450 + dx, 500 + dy).unwrap();
                 assert_eq!((t.kind, t.frame_x, t.frame_y), (467, fx, fy), "seed {seed}");
@@ -8186,7 +8199,7 @@ mod tests {
 
     #[test]
     fn the_dead_mans_sweater_shift_is_the_deepclone_loop() {
-        // `TurnGoldChestIntoDeadMansChest` (`:507-518`): the occupied
+        // `TurnGoldChestIntoDeadMansChest` (`:485-520`): the occupied
         // slots copy DOWN one (the stale sources survive), slot 1 becomes
         // the sweater. Find a seed whose `Next(3)` is 0.
         let seed = (1..=60u32)
@@ -8249,7 +8262,7 @@ mod tests {
 
     #[test]
     fn the_dead_mans_boulder_wrapper_needs_an_empty_origin() {
-        // `PlaceTile(138)` is not forced (`:612`): `Collision.EmptyTile`
+        // `PlaceTile(138)` is not forced (`:613`): `Collision.EmptyTile`
         // vetoes an active origin BEFORE the Place2x2 body gates.
         let mut w = dead_mans_world();
         place_boulder_2x2(&mut w, 450, 495); // solid stone origin
@@ -8308,12 +8321,21 @@ mod tests {
     fn the_dual_dungeon_veto_tests_both_potential_quads() {
         // `EnchantedSwordBiome.cs:85-88`: with `dualDungeons` the shrine is
         // rejected when either CanPlace rectangle intersects ANY potential
-        // dungeon bounds. A classic world has the right-side quad
-        // (`0.55..0.95` of the width); the dual left quad covers
-        // `0.05..0.45` (`DungeonUtils.cs:2079-2082`).
+        // dungeon bounds (`DungeonUtils.IntersectsAnyPotentialDungeonBounds`,
+        // `DungeonUtils.cs:2162-2175`, walks the created `GenVars.dungeonGenVars`).
+        // A classic world has ONE dungeon (`WorldGen.cs:11370-11371`, random
+        // side), so the port's classic stand-in is the single right-side quad
+        // (`0.55..0.95` of the width); the dual `SecretSeed`
+        // (`WorldGen.cs:11483-11486`) adds the left quad (`0.05..0.45`,
+        // `DungeonUtils.cs:2125-2126`).
         let mut w = World::new("dd".into(), 4200, 1200);
         w.world_surface = 300.0;
-        // x=500 sits only in the left quad, x=3000 only in the right one.
+        // Classic: x=3000 is in the one right-side quad, x=500 is not.
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
+        assert!(!intersects_any_potential_dungeon_bounds(&w, &[(500, 400, 40, 40)]));
+        // Dual dungeons: both quads exist. x=500 sits only in the left quad,
+        // x=3000 only in the right one.
+        w.micro_seeds |= MicroSeedFlags::DUAL_DUNGEONS;
         assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
         assert!(intersects_any_potential_dungeon_bounds(&w, &[(500, 400, 40, 40)]));
         assert!(!intersects_any_potential_dungeon_bounds(&w, &[(50, 400, 40, 40)]));
@@ -8350,7 +8372,7 @@ mod tests {
     fn the_seed_house_constructor_draws_and_converts() {
         // `HouseUtils.CreateBuilder` (`HouseUtils.cs:27-37`) runs the builder
         // constructor after `AreRoomsValid`; `PotentiallyConvertToSeedHouse`
-        // (`HouseBuilder.cs:126-227`): the classic arm spends exactly one
+        // (`HouseBuilder.cs:126-375`): the classic arm spends exactly one
         // `NextFloat` (`NextDouble` cast) and keeps the family materials,
         // the errorWorld arm spends 7 style `Next` + `Next(20)` and rewrites
         // `TileType`/`WallType` from the `:137-220` table.
@@ -8457,7 +8479,7 @@ mod tests {
         assert_eq!((tile, wall), (exp_tile, exp_wall));
 
         // Ice + worldIsFrozen: the `Next(3) == 0` gate and the 145/146 list
-        // (`HouseBuilder.cs:250-254, 359-371`), then the `Next(list.Count)`
+        // (`HouseBuilder.cs:250-254, 360-371`), then the `Next(list.Count)`
         // pick (`:261`).
         let mut ice = World::new("mb".into(), 600, 600);
         ice.micro_seeds |= MicroSeedFlags::WORLD_IS_FROZEN;

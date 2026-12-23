@@ -104,6 +104,14 @@ pub(crate) struct LayerFrame<'a> {
     /// `UnifiedRandom` stand-in, shared by the foliage leaf/light gates and
     /// the drip gate (c20045-c20057).
     pub tile_draw_rand: &'a mut tr_core::UnifiedRandom,
+    /// `Filters.Scene["Noir"].Opacity` (`Filter.Opacity`, `TileDrawing.cs:1297`):
+    /// the 725 monolith overlay gate (c20814).
+    pub noir_opacity: f32,
+    /// `Main.netMode` (0 SP / 1 client / 2 host) — the 209 glow portal
+    /// colour's `PortalHelper.GetPortalColor` fork (`PortalHelper.cs:383`).
+    pub net_mode: u8,
+    /// `Main.myPlayer` — the local player slot for the 209 MP hue.
+    pub my_player: i32,
     /// The frame's world camera (the view centre) + zoom + backbuffer size.
     pub camera: Vec2,
     pub zoom: f32,
@@ -175,6 +183,49 @@ fn advance_layer_render_count(count: i32) -> i32 {
 /// so the world maps to `world - position` = `world - screenPosition + osr`.
 fn layer_projection_size(layer_size: (u32, u32)) -> [f32; 2] {
     [layer_size.0 as f32, layer_size.1 as f32]
+}
+
+/// a13-090/a13-091/a13-093 (`Main.cs:64989-65019`): the `DoDraw` composite /
+/// direct-screen sequence, driven once per `render_layer_targets` frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayerPass {
+    BackWater,
+    Background,
+    MoonMoon,
+    Wall,
+    WofBackGore,
+    BehindNonSolid,
+    Tile2,
+    Extras,
+    Tile,
+    WorldOverlay,
+    EntityTail,
+    ParkWires,
+}
+
+/// Drive the layer composite/direct-screen sequence in the C#
+/// `DoDraw_WallsTilesNPCs` order (`Main.cs:64989-65019`: MoonMoon, Wall,
+/// WoF+BackGore, behind-non-solid NPCs, Tile2, extras, Tile, entity tail;
+/// `:63901`/`:63918` put the background halves under the world). The witness
+/// test drives this same function with a sink, so the order it asserts is
+/// the order `render_layer_targets` executes.
+fn drive_layer_passes(mut f: impl FnMut(LayerPass)) {
+    for pass in [
+        LayerPass::BackWater,
+        LayerPass::Background,
+        LayerPass::MoonMoon,
+        LayerPass::Wall,
+        LayerPass::WofBackGore,
+        LayerPass::BehindNonSolid,
+        LayerPass::Tile2,
+        LayerPass::Extras,
+        LayerPass::Tile,
+        LayerPass::WorldOverlay,
+        LayerPass::EntityTail,
+        LayerPass::ParkWires,
+    ] {
+        f(pass);
+    }
 }
 
 /// `Main.RenderToTargets` (`Main.cs:58886-58936`) EXECUTED with the App's
@@ -271,66 +322,70 @@ pub(crate) fn render_layer_targets(
         frame.camera.x - frame.screen.x * 0.5 / frame.zoom,
         frame.camera.y - frame.screen.y * 0.5 / frame.zoom,
     ];
-    // `Main.cs:63901` / `:63918-63919` — the background halves under the world.
-    composite_one(gpu, renderer, family, compositor, SceneLayer::BackWater, frame, screen_position, camera_center, dst, now_secs);
-    composite_one(gpu, renderer, family, compositor, SceneLayer::Background, frame, screen_position, camera_center, dst, now_secs);
-    // a13-090 — `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles:
-    // true)` (`Main.cs:64989`) draws BEFORE `DoDraw_WallsAndBlacks`
-    // (`:64990`) and `DoDraw_Tiles_NonSolid` (`:64998`), so walls and tiles
-    // occlude the Moon Lord core/hands/head. The split `draw_tiles` filters
-    // no longer emit the pass (`render/tiles.rs` keeps it for the fused
-    // `All` walk only); this dedicated direct-screen batch owns it.
-    draw_direct_moon_moon(gpu, renderer, frame, dst, now_secs, &mut stats);
-    // `DoDraw_WallsAndBlacks` (`Main.cs:64990`).
-    composite_one(gpu, renderer, family, compositor, SceneLayer::Wall, frame, screen_position, camera_center, dst, now_secs);
-    // a13-091 — `DrawWoF()` (`Main.cs:64992`) then `DrawBackGore()`
-    // (`:64993`): once per frame between the walls composite and the
-    // behind-non-solid NPC snapshot (`:64997`). The split `draw_tiles`
-    // callbacks never emit them (the `tile_filter == TileFilter::All` gate
-    // lives in `render/tiles.rs`), so this direct-screen batch owns them.
-    draw_direct_wof_back_gore(gpu, renderer, frame, dst, now_secs, &mut stats);
-    // a13-layer-01-2 - `DrawCachedNPCs(DrawCacheNPCsBehindNonSolidTiles,
-    // behindTiles: true)` (`Main.cs:64997`), which the C# paints BEFORE the
-    // non-solid tile composite (`DoDraw_Tiles_NonSolid`, `:64998`) so those
-    // NPCs sit UNDER the non-solid tiles. It moved out of the `ScreenExtras`
-    // block below (which used to run it after this composite).
-    draw_direct_screen(
-        gpu,
-        renderer,
-        frame,
-        TileFilter::ScreenBehindNonSolid,
-        dst,
-        now_secs,
-        &mut stats,
-    );
-    // `DoDraw_Tiles_NonSolid` (`Main.cs:64998`).
-    composite_one(gpu, renderer, family, compositor, SceneLayer::Tile2, frame, screen_position, camera_center, dst, now_secs);
-    // The extras block between the tile2 and tile composites (`Main.cs:65092`
-    // → `:64999` → `:65011`): `PostDrawTiles(false)`'s foliage/vines (drawn
-    // inside `DoDraw_Tiles_NonSolid`, `TileDrawing.cs:414-432`) → 
-    // `DoDraw_Waterfalls` (`:64999`) → `DoDraw_DrawNPCsBehindTiles`
-    // (`:65011`).
-    draw_direct_screen(gpu, renderer, frame, TileFilter::ScreenExtras, dst, now_secs, &mut stats);
-    // `DoDraw_Tiles_Solid` (`Main.cs:65013`).
-    composite_one(gpu, renderer, family, compositor, SceneLayer::Tile, frame, screen_position, camera_center, dst, now_secs);
-    // The frame's parked world range — the over-tile world passes the draw
-    // region pushed (the tile-crack overlay `Main.DrawTileCracks`, the hit
-    // wobble, ...) — renders over the tile composite, under the entity tail.
-    // a13-093: the wire overlay (`Main.DrawWires`, `Main.cs:64016`) is split
-    // out of that range and parked for [`composite_water`], which paints it
-    // AFTER the waterTarget composite (`:64013`) like the C#.
-    let (pre_water_world, wires) = split_wire_overlay(parked_world, renderer, frame.atlas);
-    renderer.restore_world(pre_water_world);
-    renderer.render_world_only(
-        gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
-    );
-    // The entity tail: NPCs over tiles (`:65019`), players (`:62256`),
-    // items (`:62278`), the edit cursor.
-    draw_direct_screen(gpu, renderer, frame, TileFilter::Screen, dst, now_secs, &mut stats);
-    // Park the deferred wire overlay for [`composite_water`]: the world
-    // range survives the caller's `render_fx_only` (which parks the world
-    // range) and draws over the water target there.
-    renderer.restore_world(wires);
+    // `Main.cs:63901` / `:63918-63919` — the background halves under the
+    // world; a13-090 — MoonMoon (`Main.cs:64989`) before `DoDraw_WallsAndBlacks`
+    // (`:64990`) and `DoDraw_Tiles_NonSolid` (`:64998`); a13-091 — WoF/BackGore
+    // (`:64992-64993`) between the walls and the behind-non-solid NPC snapshot
+    // (`:64997`); the extras block (`:64999`/`:65011`) between tile2 and tile;
+    // the entity tail (`:65019`); a13-093 — the parked world range split into
+    // the over-tile passes and the wire overlay deferred to `composite_water`
+    // (`:64013` -> `:64016`).
+    let mut parked_world = Some(parked_world);
+    let mut parked_wires = None;
+    drive_layer_passes(|pass| match pass {
+        // `Main.cs:63901` / `:63918-63919` — the background halves under the world.
+        LayerPass::BackWater => composite_one(gpu, renderer, family, compositor, SceneLayer::BackWater, frame, screen_position, camera_center, dst, now_secs),
+        LayerPass::Background => composite_one(gpu, renderer, family, compositor, SceneLayer::Background, frame, screen_position, camera_center, dst, now_secs),
+        // a13-090 — `DrawCachedNPCs(DrawCacheNPCsMoonMoon, behindTiles: true)`
+        // (`Main.cs:64989`) before `DoDraw_WallsAndBlacks` (`:64990`).
+        LayerPass::MoonMoon => draw_direct_moon_moon(gpu, renderer, frame, dst, now_secs, &mut stats),
+        // `DoDraw_WallsAndBlacks` (`Main.cs:64990`).
+        LayerPass::Wall => composite_one(gpu, renderer, family, compositor, SceneLayer::Wall, frame, screen_position, camera_center, dst, now_secs),
+        // a13-091 — `DrawWoF()` (`Main.cs:64992`) then `DrawBackGore()`
+        // (`:64993`), before the behind-non-solid NPC snapshot (`:64997`).
+        LayerPass::WofBackGore => draw_direct_wof_back_gore(gpu, renderer, frame, dst, now_secs, &mut stats),
+        // a13-layer-01-2 — `DrawCachedNPCs(DrawCacheNPCsBehindNonSolidTiles,
+        // behindTiles: true)` (`Main.cs:64997`) before `Tile2` (`:64998`).
+        LayerPass::BehindNonSolid => draw_direct_screen(
+            gpu,
+            renderer,
+            frame,
+            TileFilter::ScreenBehindNonSolid,
+            dst,
+            now_secs,
+            &mut stats,
+        ),
+        // `DoDraw_Tiles_NonSolid` (`Main.cs:64998`).
+        LayerPass::Tile2 => composite_one(gpu, renderer, family, compositor, SceneLayer::Tile2, frame, screen_position, camera_center, dst, now_secs),
+        // The extras block (`Main.cs:65092` -> `:64999` -> `:65011`):
+        // `PostDrawTiles(false)`'s foliage/vines, `DoDraw_Waterfalls`,
+        // `DoDraw_DrawNPCsBehindTiles`.
+        LayerPass::Extras => draw_direct_screen(gpu, renderer, frame, TileFilter::ScreenExtras, dst, now_secs, &mut stats),
+        // `DoDraw_Tiles_Solid` (`Main.cs:65013`).
+        LayerPass::Tile => composite_one(gpu, renderer, family, compositor, SceneLayer::Tile, frame, screen_position, camera_center, dst, now_secs),
+        // a13-093 — over-tile world passes, then split out the wire overlay
+        // (`Main.DrawWires`, `Main.cs:64016`) deferred to `composite_water`.
+        LayerPass::WorldOverlay => {
+            if let Some(world) = parked_world.take() {
+                let (pre_water_world, wires) =
+                    split_wire_overlay(world, renderer, frame.atlas);
+                renderer.restore_world(pre_water_world);
+                renderer.render_world_only(
+                    gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
+                );
+                parked_wires = Some(wires);
+            }
+        }
+        // The entity tail (`:65019` NPCs over tiles, `:62256` players,
+        // `:62278` items, edit cursor).
+        LayerPass::EntityTail => draw_direct_screen(gpu, renderer, frame, TileFilter::Screen, dst, now_secs, &mut stats),
+        // Park the deferred wire overlay for `composite_water`.
+        LayerPass::ParkWires => {
+            if let Some(wires) = parked_wires.take() {
+                renderer.restore_world(wires);
+            }
+        }
+    });
     // GATE RNG fix: drop the shared mode so a later fused call (gate toggled
     // off) re-seeds from its own pin; the stream itself stays parked in
     // `scratch.leaf_rng` and continues next frame like C# `TileDrawing._rand`.
@@ -746,6 +801,9 @@ fn draw_tile_pass(
         // The live path's perspective player is `frame.player`.
         None,
         frame.tile_draw_rand,
+        frame.noir_opacity,
+        frame.net_mode,
+        frame.my_player,
     )
 }
 
@@ -1023,30 +1081,31 @@ mod tests {
     /// `composite_water` after the water target (`:64013` -> `:64016`).
     #[test]
     fn the_layer_blocks_interleave_at_the_csharp_sites() {
+        // c2022: drive the real pass sequencer with a sink instead of
+        // grepping this source text for call sites. `render_layer_targets`
+        // executes `drive_layer_passes`, so this is the actual DoDraw order
+        // (`Main.cs:64989-65019`).
+        let mut seen = Vec::new();
+        drive_layer_passes(|pass| seen.push(pass));
+        assert_eq!(
+            seen,
+            vec![
+                LayerPass::BackWater,
+                LayerPass::Background,
+                LayerPass::MoonMoon,
+                LayerPass::Wall,
+                LayerPass::WofBackGore,
+                LayerPass::BehindNonSolid,
+                LayerPass::Tile2,
+                LayerPass::Extras,
+                LayerPass::Tile,
+                LayerPass::WorldOverlay,
+                LayerPass::EntityTail,
+                LayerPass::ParkWires,
+            ],
+            "layer blocks must interleave at the C# DoDraw sites"
+        );
         let src = include_str!("layer_targets.rs");
-        let body = &src[src.find("pub(crate) fn render_layer_targets").unwrap()
-            ..src.find("pub(crate) fn composite_water").unwrap()];
-        let order = [
-            "SceneLayer::BackWater",
-            "SceneLayer::Background",
-            "draw_direct_moon_moon(",
-            "SceneLayer::Wall",
-            "draw_direct_wof_back_gore(",
-            "TileFilter::ScreenBehindNonSolid",
-            "SceneLayer::Tile2",
-            "TileFilter::ScreenExtras",
-            "SceneLayer::Tile",
-            "split_wire_overlay(",
-            "TileFilter::Screen",
-            "renderer.restore_world(wires)",
-        ];
-        let mut at = 0;
-        for marker in order {
-            let found = body[at..]
-                .find(marker)
-                .unwrap_or_else(|| panic!("missing {marker}"));
-            at += found + marker.len();
-        }
         let water = &src[src.find("pub(crate) fn composite_water").unwrap()
             ..src.find("fn composite_one").unwrap()];
         let draw = water.find("draw_target_with(").unwrap();
@@ -1060,6 +1119,50 @@ mod tests {
         let pass = &src[src.find("fn draw_tile_pass").unwrap()
             ..src.find("fn scaled_view_size").unwrap_or(src.len())];
         assert!(pass.contains("Some(frame.scene_state)"));
+    }
+
+    /// c2018: `accumulate` folds all 16 [`TileDrawStats`] fields (including
+    /// `lit_tiles`, `light_ms`, `draw_ms`, `world_reused`), so the layer-target
+    /// path reports the same debug stats as the fused `draw_tiles` walk.
+    #[test]
+    fn accumulate_folds_every_tile_draw_stats_field() {
+        let src = TileDrawStats {
+            visible: 1,
+            walls: 2,
+            walls_culled: 3,
+            dark_cells: 4,
+            dark_rects: 5,
+            chunks_skipped: 6,
+            lit_tiles: 7,
+            quads: 8,
+            foliage: 9,
+            liquids: 10,
+            waterfalls: 11,
+            items: 12,
+            light_ms: 13.5,
+            draw_ms: 14.5,
+            instances: 15,
+            world_reused: true,
+        };
+        let mut dst = TileDrawStats::default();
+        accumulate(&mut dst, &src);
+        accumulate(&mut dst, &src);
+        assert_eq!(dst.visible, 2);
+        assert_eq!(dst.walls, 4);
+        assert_eq!(dst.walls_culled, 6);
+        assert_eq!(dst.dark_cells, 8);
+        assert_eq!(dst.dark_rects, 10);
+        assert_eq!(dst.chunks_skipped, 12);
+        assert_eq!(dst.lit_tiles, 14);
+        assert_eq!(dst.quads, 16);
+        assert_eq!(dst.foliage, 18);
+        assert_eq!(dst.liquids, 20);
+        assert_eq!(dst.waterfalls, 22);
+        assert_eq!(dst.items, 24);
+        assert_eq!(dst.light_ms, 27.0);
+        assert_eq!(dst.draw_ms, 29.0);
+        assert_eq!(dst.instances, 30);
+        assert!(dst.world_reused);
     }
 
     /// c0178 — `Camera.ScaledSize` (`Camera.cs:14`) subtracts twice the

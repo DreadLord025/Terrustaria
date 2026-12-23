@@ -1,50 +1,60 @@
-//! `Main.SwapRandom`'s named per-stage RNG streams (`Main.cs:3204-3215`).
+//! `Main.SwapRandom`'s named per-stage RNG streams (`Main.cs:3416-3427`).
 //!
-//! The C# keeps one dictionary on `Main` (`Main.cs:1294-1295`), fills it lazily
+//! The C# keeps one dictionary on `Main` (`Main.cs:1394`), fills it lazily
 //! with `new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())` per key
 //! (`:3424`, `_sessionRngSeed = (int)DateTime.Now.Ticks` at `:1396`) and swaps
 //! the entry into `Main.rand` for the duration of a
-//! `using (Main.SwapRandom("Key"))` block (`:17732-17809`).
+//! `using (Main.SwapRandom("Key"))` block (`:18012` outer, `:18029-18086` inner
+//! stage wrappers, `:18167` SpawnNPC, `WorldGen.cs:72297` UpdateLiquid).
 //!
 //! **DELIBERATE DEVIATION — the seeding (a13-rng-01-1).** Vanilla keys every
 //! stage stream off the process clock XORed with `string.GetHashCode`, i.e. a
-//! different, non-reproducible seed per process and per key. The port instead
-//! seeds each stream with the WORLD seed, so a world replays byte-identically
-//! from one run to the next (the same contract that makes `world_hash` and the
-//! `generation_is_reproducible_for_a_seed` tests meaningful). This is recorded,
-//! not accidental: copying `DateTime.Now.Ticks` would make the fixed-step
-//! simulation non-deterministic and is explicitly out of scope (ANALYSIS
-//! "RNG order contract"; the golden stream tests below pin the world-seed
-//! behaviour). The stream SPLIT (one independent `UnifiedRandom` per key,
-//! `stream()`/`global()`) is vanilla's; only the initial seed value differs.
+//! different, non-reproducible seed per process and per key, and seeds the bare
+//! `Main.rand` separately from `DateTime.Now.Ticks` (`Main.cs:6746`). The port
+//! instead seeds each stream with the WORLD seed, so a world replays
+//! byte-identically from one run to the next (the same contract that makes
+//! `world_hash` and the `generation_is_reproducible_for_a_seed` tests
+//! meaningful). This is recorded, not accidental: copying `DateTime.Now.Ticks`
+//! would make the fixed-step simulation non-deterministic and is explicitly out
+//! of scope (ANALYSIS "RNG order contract"; the golden stream tests below pin
+//! the world-seed behaviour). The stream SPLIT (one independent `UnifiedRandom`
+//! per key, `stream()`/`global()`) is vanilla's, but the port drops BOTH seed
+//! halves: all 17 keys and `global()` start from the same raw world seed and
+//! emit the IDENTICAL sequence prefix, diverging only by the draws each stage
+//! has consumed (C# gives each key `_sessionRngSeed ^ key.GetHashCode()` and
+//! seeds `Main.rand` separately, so vanilla's streams are mutually uncorrelated).
 //!
 //! **The dictionary's lifetime (corrected from the S1-A-2 note):** `Main._rngs`
-//! is created once per process in `Main.Initialize()` (`Main.cs:6465`, the
-//! same method that seeds the bare `Main.rand` at `:6463`) and no world-load
+//! is created once per process in `Main.Initialize()` (`Main.cs:6748`, the
+//! same method that seeds the bare `Main.rand` at `:6746`) and no world-load
 //! hook clears it — the stage streams persist across worlds within a session.
-//! The port rebuilds `NamedRngs` per world load (`App::swap_world`) instead: a
-//! recorded deviation (ANALYSIS "RNG order contract"), deterministic and
-//! identical for the single-world sessions the port models.
+//! The port matches this: `App::swap_world` carries the live `NamedRngs`
+//! registry (the bare-`Main.rand` `global` stand-in included) across the
+//! rebuild (a13-rng-01-2; `std::mem::replace` out before the fresh `App::new`,
+//! restored after), so a swapped world is indistinguishable from a booted one
+//! for RNG state, like the C#.
 //!
 //! The port needs no swap: `Main.rand` is only ever read through the stream of
 //! the stage that is running, so the stage asks the registry for its key and
 //! passes the `&mut UnifiedRandom` down. The streams diverge only by how many
-//! draws each stage has consumed, exactly like vanilla.
-//! [`NamedRngs::global`] stands in for the bare `Main.rand` draws that run
-//! outside every swap.
+//! draws each stage has consumed (or, under a13-rng-01-1, share the same
+//! prefix until a stage's draws diverge). [`NamedRngs::global`] stands in for
+//! the bare `Main.rand` draws that run outside every swap.
 
 use std::collections::BTreeMap;
 
 use tr_core::UnifiedRandom;
 
-/// The `Main.SwapRandom` keys of the 1.4.5.8 source: the 13 nested stage
-/// wrappers of `DoUpdateInWorld_Inner` (`Main.cs:17749-17809`) plus the outer
-/// `DoUpdateInWorld` wrapper (`:17732`), the `SpawnNPC` wrapper in
-/// `NPC.NewNPC`, `UpdateLiquid` and `UpdateWorldGen`.
+/// The `Main.SwapRandom` keys of the 1.4.6.2 source: the 14 nested stage
+/// wrappers of `DoUpdateInWorld_Inner` (`Main.cs:18029-18086`, including
+/// `UpdateWorldGen` at `:18082` and `UpdateServerOrClient` at `:18086`) plus
+/// the three wrappers outside it: the outer `DoUpdateInWorld` wrapper
+/// (`:18012`), the `SpawnNPC` wrapper in `Main.UpdateWorld_SpawnNPCs`
+/// (`:18167`) and `UpdateLiquid` (`WorldGen.cs:72297`).
 ///
-/// The research note counted 13 (`docs/research/35-rng-utils.md`) — that is the
-/// `DoUpdateInWorld_Inner` block alone; the four wrappers outside it bring the
-/// total to 17.
+/// The research note counted 13 (`docs/research/35-rng-utils.md`) — that is an
+/// undercount of the inner block, which has 14; with the three wrappers
+/// outside it the total is 17.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RngKey {
     DoUpdateInWorld,
@@ -90,7 +100,7 @@ impl RngKey {
         }
     }
 
-    /// Every key the decompiled source uses, in source order.
+    /// Every key the decompiled source uses, in alphabetical order.
     pub(crate) const ALL: [RngKey; 17] = [
         RngKey::DoUpdateInWorld,
         RngKey::SpawnNpc,
@@ -112,34 +122,36 @@ impl RngKey {
     ];
 }
 
-/// W5 arch-dead — the seven `Main.SwapRandom` keys whose owning stage is not
-/// ported yet (the audit's "7 dead RNG keys"). They stay in [`RngKey::ALL`]
-/// because the C# dictionary really has them; no production caller asks for
-/// them until their stage lands:
+/// W5 arch-dead — the six `Main.SwapRandom` keys whose owning stage is not
+/// ported yet (the audit's "7 dead RNG keys" minus `UpdateDust`, which the
+/// dust pass now consumes). They stay in [`RngKey::ALL`] because the C#
+/// dictionary really has them; no production caller asks for them until their
+/// stage lands:
 /// * `DoUpdateInWorld` — the outer whole-tick wrapper (the port has no swap);
 /// * `SpawnNpcs` — the batched spawner pass (runs on the growth/sim streams
 ///   today);
-/// * `UpdateDust` — the dust tick currently rides `spark_rng`/`global`
-///   (`app/frame/world.rs`), a recorded deviation;
 /// * `UpdateFloatingText`, `UpdateLeashedEntities`,
 ///   `UpdateParticleSystemsWorld` — the systems are not ported;
 /// * `UpdateServerOrClient` — the net-mode wrapper around the NPC/projectile
 ///   passes (the port runs those directly).
 ///
+/// `UpdateDust` is NOT in this set: `app/frame/world.rs::dust_phase` streams
+/// `RngKey::UpdateDust` from the registry, matching the C#
+/// `SwapRandom("UpdateDust")` block (`Main.cs:18063-18066`).
+///
 /// Wiring any of these changes a live stream's draw order, which the
 /// determinism invariant forbids without a byte-equality proof — so this
 /// constant is the documented resolution: reserved, not deleted.
-pub(crate) const RESERVED_UNPORTED_STAGES: [RngKey; 7] = [
+pub(crate) const RESERVED_UNPORTED_STAGES: [RngKey; 6] = [
     RngKey::DoUpdateInWorld,
     RngKey::SpawnNpcs,
-    RngKey::UpdateDust,
     RngKey::UpdateFloatingText,
     RngKey::UpdateLeashedEntities,
     RngKey::UpdateParticleSystemsWorld,
     RngKey::UpdateServerOrClient,
 ];
 
-/// `Main._rngs` (`Main.cs:1294-1295`): one `UnifiedRandom` per `SwapRandom`
+/// `Main._rngs` (`Main.cs:1394`): one `UnifiedRandom` per `SwapRandom`
 /// key, created on first use and seeded from the world's seed.
 ///
 /// `BTreeMap` rather than the C# `Dictionary` only so iterating the created
@@ -154,7 +166,7 @@ pub(crate) struct NamedRngs {
 
 impl NamedRngs {
     /// An empty registry for a world. Streams are created lazily like the C#
-    /// (`Main.cs:3210-3212`).
+    /// (`Main.cs:3422-3424`).
     pub(crate) fn new(world_seed: i32) -> Self {
         Self {
             world_seed,
@@ -164,10 +176,11 @@ impl NamedRngs {
     }
 
     /// The port's explicit form of a world-load stream restart, unit-tested
-    /// for a future in-place load (production rebuilds `NamedRngs` via
-    /// `App::swap_world`). Deviation note: the C# does NOT do this per world —
-    /// `Main._rngs` is created once per process (`Main.cs:6465`,
-    /// `Initialize()`) and persists across worlds; see the module comment.
+    /// for a future in-place load. Production does not rebuild `NamedRngs`:
+    /// `App::swap_world` carries the live registry across the rebuild
+    /// (a13-rng-01-2; `mod.rs`), matching the C# — `Main._rngs` is created
+    /// once per process (`Main.cs:6748`, `Initialize()`) and persists across
+    /// worlds; see the module comment.
     #[allow(dead_code)]
     pub(crate) fn reset(&mut self, world_seed: i32) {
         self.world_seed = world_seed;
@@ -230,9 +243,11 @@ mod tests {
     use super::{NamedRngs, RngKey, RESERVED_UNPORTED_STAGES};
     use tr_core::UnifiedRandom;
 
-    /// The literals `Main.SwapRandom` is called with, transcribed from
-    /// `decompiled/Terraria/Main.cs:17732-17809` and the three wrappers outside
-    /// that block (`NPC.NewNPC`, `UpdateLiquid`, `UpdateWorldGen`).
+    /// The literals `Main.SwapRandom` is called with (alphabetical, matching
+    /// `RngKey::ALL`), transcribed from `decompiled/Terraria/Main.cs:18012-18167`
+    /// (outer `DoUpdateInWorld` at `:18012`, 14 inner wrappers at `:18029-18086`,
+    /// `SpawnNPC` at `:18167` in `Main.UpdateWorld_SpawnNPCs`) and
+    /// `decompiled/Terraria/WorldGen.cs:72297` (`UpdateLiquid`).
     const CSHARP_KEYS: [&str; 17] = [
         "DoUpdateInWorld",
         "SpawnNPC",
@@ -272,15 +287,16 @@ mod tests {
         assert_eq!(sorted.len(), names.len(), "duplicate SwapRandom key");
     }
 
-    /// W5 arch-dead — the audit's seven dead keys are the documented reserved
-    /// set (unported stages), all real names, no duplicates.
+    /// W5 arch-dead — the audit's dead keys minus `UpdateDust` (now consumed
+    /// by `dust_phase`) are the documented reserved set (unported stages), all
+    /// real names, no duplicates.
     #[test]
     fn the_unported_stage_keys_are_reserved_and_documented() {
-        assert_eq!(RESERVED_UNPORTED_STAGES.len(), 7);
+        assert_eq!(RESERVED_UNPORTED_STAGES.len(), 6);
         let mut names: Vec<&str> = RESERVED_UNPORTED_STAGES.iter().map(|k| k.name()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 7, "reserved key duplicate");
+        assert_eq!(names.len(), 6, "reserved key duplicate");
         for key in RESERVED_UNPORTED_STAGES {
             assert!(
                 RngKey::ALL.contains(&key),

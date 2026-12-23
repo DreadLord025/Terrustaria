@@ -51,7 +51,7 @@ use crate::npc_ai::WalkerParams;
 use crate::npc_ai_frost_mob_b::{
     elf_archer_ai_retarget, ArcherTick, FrostArcherShot, FrostArcherTarget, FrostMobBState,
 };
-use crate::npc_target::{session_candidate, target_closest};
+use crate::npc_target::{session_candidate_for, target_closest};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World, TILE_PX};
 
@@ -772,7 +772,7 @@ fn retarget_state(
     npc.x = s.x;
     npc.y = s.y;
     npc.facing = s.direction;
-    let cand = session_candidate(player);
+    let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], true, ai_style, 0);
     s.direction = npc.facing;
 }
@@ -1060,7 +1060,7 @@ fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type:
     npc.collide_y = false;
     npc.despawn_timer = Npc::ACTIVE_TIME;
     // `:82081` — TargetClosest() after the re-roll.
-    let cand = session_candidate(player);
+    let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], true, 3, 0);
 }
 
@@ -1161,7 +1161,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
             npc_ref.x = st.x;
             npc_ref.y = st.y;
             npc_ref.facing = st.direction;
-            let cand = session_candidate(player);
+            let cand = session_candidate_for(player, npc_ref.kind);
             target_closest(npc_ref, world, &[cand], true, 3, 0);
             st.direction = npc_ref.facing;
         });

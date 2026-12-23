@@ -6,7 +6,7 @@
 //!
 //! * **aiStyle 14** (`AI()`'s `else if (this.aiStyle == 14)`,
 //!   `Projectile.cs:25063-25566`): the thrown-light flight. The generic
-//!   default tail (`:25387-25405`) is the 5-tick gravity delay
+//!   default tail (`:25389-25404`) is the 5-tick gravity delay
 //!   (`ai[0]++`, clamp 5, `velocity.Y += 0.2f`, the `×0.97` ground friction
 //!   with the ±0.01 snap) + `rotation += velocity.X * 0.1f`; the ±16 Y clamp
 //!   closes the branch (`:25562-25565`). The per-type heads:
@@ -139,13 +139,13 @@ pub(crate) fn effective_ai_style(p: &Projectile) -> u8 {
     }
 }
 
-/// The aiStyle-14 flight tail (`Projectile.cs:25387-25405` + the ±16 clamp
+/// The aiStyle-14 flight tail (`Projectile.cs:25389-25404` + the ±16 clamp
 /// `:25562-25565`): the 5-tick gravity delay, the ground friction with the
 /// ±0.01 snap, the `rotation += velocity.X * 0.1f`. The per-type heads run
 /// before it ([`glowstick_head`]); the bounce + integrate are
 /// [`light_movement`]'s (the C# runs them in `HandleMovement`, after the AI).
 fn glowstick_flight(p: &mut Projectile) {
-    // `:25387-25405` — the generic default arm (none of 50/53/473/515/870/
+    // `:25389-25404` — the generic default arm (none of 50/53/473/515/870/
     // 1089 matches the 261/277/378/483/538 per-type tails above it).
     p.ai[0] += 1.0;
     if p.ai[0] > 5.0 {
@@ -173,7 +173,7 @@ fn glowstick_flight(p: &mut Projectile) {
 /// The fairy's flip (`:25065-25068`) is observed on the tick AFTER the bounce
 /// set `ai[1] = 1` (HandleMovement runs after AI()). On the flip tick the C#
 /// sets `aiStyle = 170` but stays INSIDE the already-entered aiStyle-14 arm —
-/// the 14 tail still runs (`:25387-25405`); the 170 hover arm
+/// the 14 tail still runs (`:25389-25404`); the 170 hover arm
 /// (`:37256-37259`) is a separate `else if` first reached NEXT tick. The port
 /// models the persistent style in `local_ai[2]` (a spare slot — the C# 870
 /// never reads localAI[2]; the row keeps aiStyle 14 for the dispatch).
@@ -599,7 +599,7 @@ fn light_movement_pre(
                 p.active = false;
                 p.time_left = 0;
             }
-            // `:17948` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer &&
+            // `:17964` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer &&
             // CanCutTiles() && (friendly || hostile) && damage > 0`: the draw
             // is the FIRST operand of the `&&`, so C#'s left-to-right
             // evaluation CONSUMES it on every blocked move regardless of the
@@ -1511,7 +1511,7 @@ mod tests {
         let mut rng = Recorder { draws: vec![] };
         light_movement(&mut p, &w, &mut rng);
         assert!(!p.active, "the toy-breaker kill (`:17924`)");
-        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:71767-71799`)");
         assert_eq!(
             rng.draws,
             vec![(0, 3)],

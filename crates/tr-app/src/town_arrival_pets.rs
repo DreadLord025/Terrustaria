@@ -32,7 +32,7 @@
 //!   `value[random.Next(value.Count)]`; the variant profile's
 //!   `GetNameForVariant` `Profiles.cs:219-222`).
 //!   Census correction (f43b re-read): `WorldGen.genRand` is an ALIAS for
-//!   `Main.rand` (`WorldGen.cs:4445` `public static UnifiedRandom genRand =>
+//!   `Main.rand` (`WorldGen.cs:4349` `public static UnifiedRandom genRand =>
 //!   Main.rand;`), not a separate generator — at the arrival site the active
 //!   swap is `UpdateTime` (`Main.cs:65153` inside the `UpdateTime` wrapper),
 //!   at the exchange site `UpdatePlayers` (research/138 §10.2's precedent).
@@ -306,7 +306,7 @@ pub(crate) fn has_town_profile(npc_type: i32) -> bool {
 /// CURRENT variation, the town slimes on their fixed colour, the Princess on
 /// the plain category. The draw itself is
 /// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:419`) — the
-/// SAME active `Main.rand` as the variation roll (`WorldGen.cs:4445`), not a
+/// SAME active `Main.rand` as the variation roll (`WorldGen.cs:4349`), not a
 /// separate stream. Unknown types name `""`
 /// (`NPC.cs:7323`).
 pub(crate) fn name_category_for(npc_type: i32, variation: i32) -> Option<String> {
@@ -607,7 +607,7 @@ pub(crate) fn resident_count_by_id(npcs: &[Npc], npc_type: i32) -> i32 {
 /// category; unknown types name `""` (`:7323`). The draw itself is
 /// `Language.RandomFromCategory(category, WorldGen.genRand)` —
 /// `WorldGen.genRand` is an alias for the ACTIVE `Main.rand`
-/// (`WorldGen.cs:4445`), so the caller passes its stage stream.
+/// (`WorldGen.cs:4349`), so the caller passes its stage stream.
 pub(crate) fn town_name_category(npc_type: i32) -> Option<&'static str> {
     Some(match npc_type {
         17 => "MerchantNames",
@@ -673,7 +673,7 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
 /// `rng` is the ACTIVE stage stream at the spawn site — the C#
 /// `UpdateTime_SpawnTownNPCs` → `SpawnTownNPC` → `NewNPC` chain runs under
 /// the `UpdateTime` swap (`Main.cs:65153`/`:17795`), and `WorldGen.genRand`
-/// aliases that same `Main.rand` (`WorldGen.cs:4445`), so BOTH the
+/// aliases that same `Main.rand` (`WorldGen.cs:4349`), so BOTH the
 /// variation roll and the name draws ride ONE stream here (the f43 census
 /// note's "different stream" reading corrected — same generator, same
 /// swap).
@@ -740,7 +740,7 @@ pub(crate) fn spawn_town_tail_unique_data(
 /// `roll_rng` is the use-context `Main.rand` — `RngKey::UpdatePlayers`
 /// (research/138 §10.2's precedent); the name draw rides the SAME stream
 /// (`WorldGen.genRand` aliases the active `Main.rand`,
-/// `WorldGen.cs:4445`).
+/// `WorldGen.cs:4349`).
 pub(crate) fn exchange_resident_pet(
     npcs: &mut [Npc],
     npc_type: i32,

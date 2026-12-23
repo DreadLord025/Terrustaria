@@ -1122,11 +1122,19 @@ mod tests {
     #[test]
     fn w4_d1_the_silver_bullet_dies_on_tile_contact() {
         let mut w = world();
-        // A solid cell directly ahead of the 4x4 box at (160, 160).
+        // A solid cell at tile (10, 10) (px [160, 176)^2): the 4x4 box at
+        // x = 156 spans [156, 160) — wholly OUTSIDE the cell — and the +2
+        // destination probe [158, 162) enters it, so the test exercises tile
+        // entry from outside (not a bullet spawned already inside the wall).
         let i = w.index(10, 10);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = proj(SILVER_BULLET, 2.0, 0.0);
+        p.pos = Vec2::new(10.0 * TILE_PX - 4.0, 10.0 * TILE_PX);
+        assert!(
+            !crate::player::collides_rect(&w, p.pos.x, p.pos.y, p.w, p.h),
+            "the spawn box is outside the solid cell"
+        );
         let mut rng = Script { rolls: Vec::new(), draws: Vec::new() };
         super::step(&mut p, &w, &[], &[0; 256], &mut rng);
         assert!(!p.active, "the blocked-move kill");

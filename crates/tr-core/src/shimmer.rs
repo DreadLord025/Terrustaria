@@ -23,8 +23,9 @@ pub fn tile_is_shimmer(tile: &Tile) -> bool {
 /// the shimmer transform target for an item kind, in the C#'s resolution order:
 /// the set, then the createTile==139 placeStyle arm, then the 3461 moon-phase
 /// arm. `create_tile`/`place_style` are the item's own fields and `moon_phase`
-/// is `Main.GetMoonPhase()`'s 0-7 (`MoonPhase` enum: 0 = the empty/new moon,
-/// ascending to `Full` at 4 and back down; see `Main.cs`'s moon-phase table).
+/// is `Main.GetMoonPhase()`'s 0-7 (`MoonPhase` enum: Full 0,
+/// ThreeQuartersAtLeft 1, HalfAtLeft 2, QuarterAtLeft 3, Empty 4,
+/// QuarterAtRight 5, HalfAtRight 6, ThreeQuartersAtRight 7).
 pub fn transform_to_item(
     item_type: u16,
     create_tile: i16,
@@ -61,7 +62,6 @@ pub fn transform_to_item(
 /// ThreeQuartersAtRight 7 — `Main.GetMoonPhase()` is `(MoonPhase)moonPhase`,
 /// `Main.cs:3199-3202`). W4-e19 round 3 census (the `cab982244` fold, the
 /// f47 seal research/151 §1.5): the old port read an inverted
-/// `Main.cs:3199-3202`). W4-e19 round 3 census: the old port read an inverted
 /// 0=empty/4=full convention (the sky FLOORS table's own stand-in) — the
 /// switch arms now carry the enum's real indices; the `_` default (Empty 4)
 /// is 5406.
@@ -78,7 +78,7 @@ pub fn lunar_brick_for_moon_phase(moon_phase: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.ShimmerTransformToNPC` (`NPCID.cs:10470`) — the NPC's shimmer
+/// `NPCID.Sets.ShimmerTransformToNPC` (`NPCID.cs:4849`) — the NPC's shimmer
 /// transform target, -1 when unset.
 pub fn transform_to_npc(npc_type: u16) -> i32 {
     super::shimmer_tables::SHIMMER_TRANSFORM_TO_NPC
@@ -88,7 +88,7 @@ pub fn transform_to_npc(npc_type: u16) -> i32 {
         .unwrap_or(-1)
 }
 
-/// `NPCID.Sets.ShimmerTransformToItem` (`NPCID.cs:10468`) — the NPC's shimmer
+/// `NPCID.Sets.ShimmerTransformToItem` (`NPCID.cs:4845`) — the NPC's shimmer
 /// ITEM drop target, -1 when unset (`NPC.GetShimmered`'s third arm).
 pub fn npc_transform_to_item(npc_type: u16) -> i32 {
     super::shimmer_tables::SHIMMER_NPC_TRANSFORM_TO_ITEM
@@ -98,13 +98,13 @@ pub fn npc_transform_to_item(npc_type: u16) -> i32 {
         .unwrap_or(-1)
 }
 
-/// `NPCID.Sets.ShimmerTownTransform` (`NPCID.cs:10469`) — the town-variant
+/// `NPCID.Sets.ShimmerTownTransform` (`NPCID.cs:4847`) — the town-variant
 /// swap membership (`NPC.GetShimmered`'s fourth arm).
 pub fn is_shimmer_town_transform(npc_type: u16) -> bool {
     super::shimmer_tables::SHIMMER_TOWN_TRANSFORM.contains(&npc_type)
 }
 
-/// `NPC.UpdateNPC_BuffApplyVFX`'s shimmer tail (`NPC.cs:91514-91544`): the
+/// `NPC.UpdateNPC_BuffApplyVFX`'s shimmer tail (`NPC.cs:92774-92804`): the
 /// transparency ramp, verbatim order. While `shimmering` (buff 353 active):
 /// +0.01 per tick, the `> 0.9` DOUBLE-compare crossing flag (the caller fires
 /// `GetShimmered` — the C# gates it `netMode != 1`, the port is host-side),
@@ -121,32 +121,32 @@ pub fn npc_shimmer_transparency_tick(
     let mut t = transparency;
     let mut crossed = false;
     if shimmering {
-        t += 0.01; // :91516
-        // :91517 — `(double)this.shimmerTransparency > 0.9`: the f32 sum
+        t += 0.01; // :92776
+        // :92777 — `(double)this.shimmerTransparency > 0.9`: the f32 sum
         // widened to f64 BEFORE the compare (the 0.9 literal is a double).
         if f64::from(t) > 0.9 {
             crossed = true;
         }
         if t > 1.0 {
-            t = 1.0; // :91521-91524
+            t = 1.0; // :92781-92784
         }
     } else if t > 0.0 {
         if just_hit {
-            t -= 0.1; // :91528-91531
+            t -= 0.1; // :92788-92791
         }
         if buff_immune_353 {
-            t -= 0.015; // :91532-91535
+            t -= 0.015; // :92792-92795
         } else {
-            t -= 0.001; // :91536-91539
+            t -= 0.001; // :92796-92799
         }
         if t < 0.0 {
-            t = 0.0; // :91540-91543
+            t = 0.0; // :92800-92803
         }
     }
     (t, crossed)
 }
 
-/// What `NPC.GetShimmered` (`NPC.cs:91548-91592`) does, in the C# else-if
+/// What `NPC.GetShimmered` (`NPC.cs:92808-92852`) does, in the C# else-if
 /// order. The caller executes: the statue poof and the item-drop arms also
 /// set `NPC.noSpawnCycle = true` and deactivate; the transform arm rides
 /// `NPC.Transform` + `WorldItem.ShimmerEffect`; the town arm zeroes the ai,
@@ -155,36 +155,36 @@ pub fn npc_shimmer_transparency_tick(
 pub enum NpcShimmerOutcome {
     /// No arm matches (the C# falls through silently).
     Nothing,
-    /// `SpawnedFromStatue` (`:91550-91560`): ShimmerEffect + noSpawnCycle +
+    /// `SpawnedFromStatue` (`:92810-92820`): ShimmerEffect + noSpawnCycle +
     /// active = false (the server also zeroes life / sends 23).
     StatuePoof,
-    /// `ShimmerTransformToNPC[type] >= 0` (`:91561-91565`).
+    /// `ShimmerTransformToNPC[type] >= 0` (`:92821-92825`).
     TransformNpc { new_type: u16 },
-    /// `ShimmerTransformToItem[type] >= 0` (`:91566-91577`):
+    /// `ShimmerTransformToItem[type] >= 0` (`:92826-92837`):
     /// SpawnShimmeredItem(stack 0 → 1) + ShimmerEffect + noSpawnCycle +
     /// active = false.
     DropItem { item_type: u16 },
-    /// `ShimmerTownTransform[type]` (`:91578-91591`): ai[0]=25, ai[1..3]=0,
+    /// `ShimmerTownTransform[type]` (`:92838-92851`): ai[0]=25, ai[1..3]=0,
     /// netUpdate, transparency 0.89, FindBuffIndex(353) → DelBuff.
     TownVariant,
 }
 
-/// `NPC.GetShimmered` (`NPC.cs:91548-91592`) as a decision function — the
+/// `NPC.GetShimmered` (`NPC.cs:92808-92852`) as a decision function — the
 /// branch order IS the resolution order.
 pub fn resolve_npc_shimmer(npc_type: u16, spawned_from_statue: bool) -> NpcShimmerOutcome {
     if spawned_from_statue {
-        return NpcShimmerOutcome::StatuePoof; // :91550
+        return NpcShimmerOutcome::StatuePoof; // :92810
     }
     let to_npc = transform_to_npc(npc_type);
     if to_npc >= 0 {
-        return NpcShimmerOutcome::TransformNpc { new_type: to_npc as u16 }; // :91561
+        return NpcShimmerOutcome::TransformNpc { new_type: to_npc as u16 }; // :92821
     }
     let to_item = npc_transform_to_item(npc_type);
     if to_item >= 0 {
-        return NpcShimmerOutcome::DropItem { item_type: to_item as u16 }; // :91566
+        return NpcShimmerOutcome::DropItem { item_type: to_item as u16 }; // :92826
     }
     if is_shimmer_town_transform(npc_type) {
-        return NpcShimmerOutcome::TownVariant; // :91578
+        return NpcShimmerOutcome::TownVariant; // :92838
     }
     NpcShimmerOutcome::Nothing
 }
@@ -208,7 +208,7 @@ pub fn appears_friendly_to_hunter_potion(
     result
 }
 
-/// `NPC.CurrentlyShimmerTransparent` (`NPC.cs:90995-91006`): transparency
+/// `NPC.CurrentlyShimmerTransparent` (`NPC.cs:92253-92264`): transparency
 /// > 0 AND (no detectCreature → true; detectCreature → the friendly
 /// predicate). `detect_creature` is `Main.SceneMetrics.PerspectivePlayer.
 /// detectCreature` (`CanApplyHunterPotionEffects`, `:92277-92280`).
@@ -232,9 +232,9 @@ pub fn currently_shimmer_transparent(
     false
 }
 
-/// `NPC.UpdateNPC_UpdateGravity`'s wet tail (`NPC.cs:90937-90954`): when
+/// `NPC.UpdateNPC_UpdateGravity`'s wet tail (`NPC.cs:92194-92211`): when
 /// `base.wet`, the gravity/cap pair is OVERRIDDEN (after the depth scaling
-/// at `:90926-90936`) — shimmer 0.15/5.5 first, honey 0.1/4, else 0.2/7.
+/// at `:92182-92193`) — shimmer 0.15/5.5 first, honey 0.1/4, else 0.2/7.
 /// Returns `Some((gravity, max_fall))` while wet, `None` dry (the caller
 /// keeps the depth-scaled pair).
 pub fn npc_wet_gravity(wet: bool, shimmer_wet: bool, honey_wet: bool) -> Option<(f32, f32)> {
@@ -242,11 +242,11 @@ pub fn npc_wet_gravity(wet: bool, shimmer_wet: bool, honey_wet: bool) -> Option<
         return None;
     }
     if shimmer_wet {
-        Some((0.15, 5.5)) // :90939-90943
+        Some((0.15, 5.5)) // :92196-92200
     } else if honey_wet {
-        Some((0.1, 4.0)) // :90944-90948
+        Some((0.1, 4.0)) // :92201-92205
     } else {
-        Some((0.2, 7.0)) // :90949-90953
+        Some((0.2, 7.0)) // :92206-92210
     }
 }
 
@@ -289,14 +289,16 @@ pub fn is_transform_locked(item_type: u16, downed_moonlord: bool) -> bool {
 /// LEFT/RIGHT columns first (`num3`/`num6` at `startX ± i`), then the TOP/BOTTOM
 /// rows (`num4`/`num5` at `startY ± j`) — and each candidate is the entity's
 /// top-left at the cell minus the entity's box (`Vector2(-width/2, -height)`,
-/// `:9`). `spot_free` is the ported `IsSpotShimmerFree` (`:67-82`).
+/// `:9`). `spot_free` is the ported `IsSpotShimmerFree` (`:67-82`); the C#
+/// `allowSolidTop` flag reaches only that predicate, so the caller binds it
+/// in its `spot_free` closure (the four calls at `:15`/`:20`/... pass the
+/// function parameter straight through).
 ///
 /// Returns the landing position in pixels (the C#'s `Vector2?`), or `None`.
 pub fn find_spot_without_shimmer(
     start_x: i32,
     start_y: i32,
     expand: i32,
-    allow_solid_top: bool,
     width: f32,
     height: f32,
     spot_free: &dyn Fn(f32, f32) -> bool,
@@ -343,9 +345,8 @@ pub fn find_spot_without_shimmer(
             }
         }
     }
-    // `allow_solid_top` reaches only `IsSpotShimmerFree` (`ShimmerHelper.cs:73`);
-    // it is threaded through so the caller's collision answers match the C#.
-    let _ = allow_solid_top;
+    // `allow_solid_top` is no longer a parameter: the caller's `spot_free`
+    // closure captures the flag (C# threads it into `IsSpotShimmerFree` only).
     None
 }
 
@@ -357,7 +358,7 @@ mod tests {
     #[test]
     fn the_tables_match_the_extraction_fingerprint() {
         // The entry counts recorded when the tables were extracted
-        // (2026-11-08, from ItemID.cs:353 / NPCID.cs:10470).
+        // (2026-11-08, from ItemID.cs:353 / NPCID.cs:4849).
         assert_eq!(shimmer_tables::SHIMMER_TRANSFORM_TO_ITEM.len(), 316);
         assert_eq!(shimmer_tables::SHIMMER_TRANSFORM_TO_NPC.len(), 114);
         assert_eq!(shimmer_tables::SHIMMER_COUNTS_AS_ITEM.len(), 6);
@@ -413,7 +414,7 @@ mod tests {
         }
         // The NPC set's load-bearing rows: the 17 ->676 slime/critter rows
         // and the 82 ->677 critter rows (the mechanical recount of
-        // `NPCID.cs:10470` — the doc-sweep item-4 census).
+        // `NPCID.cs:4849` — the doc-sweep item-4 census).
         let n676 = shimmer_tables::SHIMMER_TRANSFORM_TO_NPC
             .iter()
             .filter(|&&(_, b)| b == 676)
@@ -422,7 +423,7 @@ mod tests {
             .iter()
             .filter(|&&(_, b)| b == 677)
             .count();
-        assert_eq!(n676, 17, "the ->676 rows (NPCID.cs:10470)");
+        assert_eq!(n676, 17, "the ->676 rows (NPCID.cs:4849)");
         assert_eq!(n677, 82, "the ->677 rows");
         assert_eq!(transform_to_npc(591), 449);
         assert_eq!(transform_to_npc(436), 452);
@@ -462,8 +463,6 @@ mod tests {
         // the arm is 3461-only. W4-e19 round 3 (the f47 seal research/151
         // §1.5 fold): the old inverted-convention pins (4=Full, 0=default)
         // are corrected to the enum's indices.
-        // the arm is 3461-only. W4-e19 round 3: the old inverted-convention
-        // pins (4=Full, 0=default) are corrected to the enum's indices.
         assert_eq!(transform_to_item(3461, -1, 0, 0), 5408); // Full
         assert_eq!(transform_to_item(3461, -1, 0, 2), 5403); // HalfAtLeft
         assert_eq!(transform_to_item(3461, -1, 0, 6), 5405); // HalfAtRight
@@ -474,7 +473,7 @@ mod tests {
 
     #[test]
     fn transform_to_npc_reads_the_set() {
-        // `NPCID.cs:10470`: the zombies/slimes/critters to 676, the town NPCs
+        // `NPCID.cs:4849`: the zombies/slimes/critters to 676, the town NPCs
         // to 677, the eye to a Servant, the unset default -1.
         assert_eq!(transform_to_npc(3), 21); // the Eye of Cthulhu
         assert_eq!(transform_to_npc(1), 676);
@@ -536,7 +535,7 @@ mod tests {
         // carries the entity's top-left offset.
         let tested = std::cell::RefCell::new(Vec::new());
         let accept = (4.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0);
-        let spot = find_spot_without_shimmer(5, 10, 4, true, 20.0, 40.0, &|px, py| {
+        let spot = find_spot_without_shimmer(5, 10, 4, 20.0, 40.0, &|px, py| {
             tested.borrow_mut().push((px, py));
             (px, py) == accept
         });
@@ -552,12 +551,12 @@ mod tests {
         assert_eq!(&tested.borrow()[..5], &expected[..]);
         assert_eq!(spot, Some(accept));
         // All-refused → None.
-        assert!(find_spot_without_shimmer(5, 10, 2, true, 20.0, 40.0, &|_, _| false).is_none());
+        assert!(find_spot_without_shimmer(5, 10, 2, 20.0, 40.0, &|_, _| false).is_none());
     }
 
     #[test]
     fn the_npc_set_fingerprints_match_the_extraction() {
-        // NPCID.cs:10468 — 15 pairs; :10469 — 29 ids.
+        // NPCID.cs:4845 — 15 pairs; :4847 — 29 ids.
         assert_eq!(shimmer_tables::SHIMMER_NPC_TRANSFORM_TO_ITEM.len(), 15);
         assert_eq!(shimmer_tables::SHIMMER_TOWN_TRANSFORM.len(), 29);
         // The gem critters → their gems, the moths → amber, 448 → the RoD.
@@ -575,13 +574,13 @@ mod tests {
 
     #[test]
     fn the_transparency_ramp_rises_and_crosses_at_the_double_compare() {
-        // +0.01 per shimmering tick (:91516).
+        // +0.01 per shimmering tick (:92776).
         let (t, c) = npc_shimmer_transparency_tick(true, 0.0, false, false);
         assert_eq!(t, 0.01);
         assert!(!c);
         // The f32 accumulation quirk: f32(0.89) + f32(0.01) rounds to
         // EXACTLY f32(0.9) = 0.89999997615814… which widened to f64 is
-        // still BELOW the 0.9 double literal (:91517) — no crossing yet.
+        // still BELOW the 0.9 double literal (:92777) — no crossing yet.
         let (t, c) = npc_shimmer_transparency_tick(true, 0.89, false, false);
         assert_eq!(t, 0.9f32);
         assert!(!c, "f32 0.9 as f64 is below the double 0.9 literal");
@@ -589,14 +588,14 @@ mod tests {
         let (t, c) = npc_shimmer_transparency_tick(true, t, false, false);
         assert!(c);
         assert!(f64::from(t) > 0.9);
-        // The clamp at 1.0 (:91521-91524).
+        // The clamp at 1.0 (:92781-92784).
         let (t, _) = npc_shimmer_transparency_tick(true, 1.0, false, false);
         assert_eq!(t, 1.0);
     }
 
     #[test]
     fn the_transparency_decay_is_just_hit_then_the_immune_split() {
-        // justHit −0.1 FIRST, then the −0.015 / −0.001 split (:91528-91539).
+        // justHit −0.1 FIRST, then the −0.015 / −0.001 split (:92788-92799).
         let (t, c) = npc_shimmer_transparency_tick(false, 1.0, true, false);
         assert!((t - (1.0 - 0.1 - 0.001)).abs() < 1e-6);
         assert!(!c);
@@ -611,19 +610,19 @@ mod tests {
 
     #[test]
     fn the_npc_resolution_order_is_statue_npc_item_town() {
-        // The statue wins over every set (:91550).
+        // The statue wins over every set (:92810).
         assert_eq!(resolve_npc_shimmer(1, true), NpcShimmerOutcome::StatuePoof);
-        // The NPC set (:91561): the blue slime → 676, the eye → 21.
+        // The NPC set (:92821): the blue slime → 676, the eye → 21.
         assert_eq!(
             resolve_npc_shimmer(1, false),
             NpcShimmerOutcome::TransformNpc { new_type: 676 }
         );
-        // The ITEM set (:91566): the diamond critter 651 → 182.
+        // The ITEM set (:92826): the diamond critter 651 → 182.
         assert_eq!(
             resolve_npc_shimmer(651, false),
             NpcShimmerOutcome::DropItem { item_type: 182 }
         );
-        // The town set (:91578): the Guide 22.
+        // The town set (:92838): the Guide 22.
         assert_eq!(resolve_npc_shimmer(22, false), NpcShimmerOutcome::TownVariant);
         // Unset everywhere → nothing (the C# falls through).
         assert_eq!(resolve_npc_shimmer(9999, false), NpcShimmerOutcome::Nothing);
@@ -649,11 +648,11 @@ mod tests {
 
     #[test]
     fn the_wet_gravity_tail_overrides_in_shimmer_honey_water_order() {
-        // NPC.cs:90937-90954 — dry keeps the caller's pair.
+        // NPC.cs:92194-92211 — dry keeps the caller's pair.
         assert_eq!(npc_wet_gravity(false, true, true), None);
         assert_eq!(npc_wet_gravity(true, true, true), Some((0.15, 5.5)));
         assert_eq!(npc_wet_gravity(true, false, true), Some((0.1, 4.0)));
-        // Lava has no own arm — the water else covers it (:90949-90953).
+        // Lava has no own arm — the water else covers it (:92206-92210).
         assert_eq!(npc_wet_gravity(true, false, false), Some((0.2, 7.0)));
     }
 }

@@ -18,16 +18,16 @@
 //! ## The machine
 //!
 //! The Solar Goop's sibling with a drift tail. The landing latch
-//! (`:39993-39999`): `velocity.Y == 0 && ai[0] >= 0` arms the dissolve
+//! (`:40430-40436`): `velocity.Y == 0 && ai[0] >= 0` arms the dissolve
 //! (`ai[0] = -1`, `ai[1] = 0`, `netUpdate`) and RETURNS. The dissolve
-//! (`:40000-40011`): velocity zeroed, `oldPosition` snap, `ai[1]++`;
+//! (`:40437-40447`): velocity zeroed, `oldPosition` snap, `ai[1]++`;
 //! at 5 the `HitEffect(0, 9999.0)` + `active = false` pair, RETURN.
-//! The tilt (`:40012` / 1.4.6.2 `:40449`): rotation =
+//! The tilt (`:40449`): rotation =
 //! `velocity.ToRotation() - (float)Math.PI / 2f`, where XNA
 //! `ToRotation()` is `(float)Math.Atan2((double)Y, (double)X)` — an f64
 //! atan2 narrowed to f32, not the f32 `atan2`.
 //!
-//! The 522-only body (`:40013-40065`): the first tick
+//! The 522-only body (`:40450-40505`): the first tick
 //! (`localAI[0] == 0`) latches, RESTORES the launch velocity from
 //! `ai[2]`/`ai[3]` (the cultist's aim slots) and spawns the 13-dust
 //! type-261 burst (alpha 90, scale 2.5, `noGravity`, `fadeIn = 1`,
@@ -35,7 +35,7 @@
 //! `Next(10 - (int)Math.Min(7f, velocity.Length())) < 1` gates a
 //! type-261 dust (×0.2, `fadeIn = 0.4`), `Next(6) == 0` picks the ×5
 //! `noLight` variant over the `DirectionFrom` redirect. The drift
-//! tail (`:40050-40065`, `ai[0] >= 0` only): `ai[0]++`; past 60 the
+//! tail (`:40490-40505`, `ai[0] >= 0` only): `ai[0]++`; past 60 the
 //! velocity spins by `ai[1]` radians EVERY tick (`RotatedBy`); past
 //! 120 it decays ×0.98; below 0.2 length it snaps to zero (which
 //! re-arms the landing latch next tick).
@@ -46,19 +46,19 @@
 //! passing gate adding the `NewDust` internals then one `Next(6)`.
 //! The first tick's 13-burst adds 13 `NewDust` internals BEFORE the
 //! trail. The dissolve's `HitEffect(0, 9999.0)` runs the type-522 arm
-//! (`NPC.cs:83024-83038`): ONE `RotatedByRandom(π)` pair (two
-//! `NextDouble`, `Utils.cs:1697-1700`) then 24 ring dusts — each
+//! (`NPC.cs:84082-84097`): ONE `RotatedByRandom(π)` pair (two
+//! `NextDouble`, `Utils.cs:1777-1780`) then 24 ring dusts — each
 //! `NewDust(Center, 0, 0, 66, …, Color.Transparent)` internals, then
 //! the velocity `(0,-3)-spin.RotatedBy(2π·i/24) × (1.05, 1) ×
 //! (0.8 + NextFloat()×0.4) × 2`, `Color.SkyBlue`, `noGravity`,
 //! `scale += 0.5 + NextFloat()` — TWO `NextFloat` per dust, in that
 //! order. `HitEffect`'s other gates draw nothing for 522 (no town
 //! NPC, no daybreak, no matching type arm; the generic else-chain
-//! has no 522 row). Both sounds are null (`:15788-15789`).
+//! has no 522 row). Both sounds are null (`:15828-15829`).
 //!
 //! ## FindFrame
 //!
-//! `NPC.FindFrame` (`NPC.cs:66684`) has NO case 522 — the frame never
+//! `NPC.FindFrame` (`NPC.cs:67548`) has NO case 522 — the frame never
 //! advances (`Main.npcFrameCount[522] = 1`). Nothing to port.
 #![allow(dead_code)] // the defaults const/frame-count are read only by the tests
 
@@ -76,7 +76,7 @@ pub struct AncientLightDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// Both `HitSound` and `DeathSound` are null (`:15788-15789`).
+    /// Both `HitSound` and `DeathSound` are null (`:15828-15829`).
     pub hit_sound: Option<(i32, i32)>,
     pub death_sound: Option<(i32, i32)>,
     pub knock_back_resist: f32,
@@ -105,7 +105,7 @@ pub const ANCIENT_LIGHT: AncientLightDefaults = AncientLightDefaults {
 pub const ANCIENT_LIGHT_FRAME_COUNT: u32 = 1;
 
 /// `Color.SkyBlue` (XNA) — `(135, 206, 235, 255)`, the HitEffect
-/// ring's colour (`NPC.cs:83034`).
+/// ring's colour (`NPC.cs:84092`).
 const SKY_BLUE: Color = Color { r: 135, g: 206, b: 235, a: 255 };
 
 /// The per-tick environment (the `Style99Env` shape).
@@ -119,7 +119,7 @@ pub struct Style100Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style100Outcome {
-    /// The dissolve expiry (`:40007-40008`): the `HitEffect(0, 9999.0)`
+    /// The dissolve expiry (`:40444-40445`): the `HitEffect(0, 9999.0)`
     /// already ran INSIDE the step (the 24-dust ring) on the tick that
     /// crossed `ai[1] >= 5`, and a re-entry does not run it again; the
     /// caller owes only the `active = false` deactivation.
@@ -138,7 +138,7 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`): TWO
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
 /// `NextDouble` draws, `+first×max − second×max` (the bow_launch.rs
 /// port's order).
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
@@ -148,16 +148,16 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
     Vec2::new(x, y)
 }
 
-/// The `HitEffect(0, 9999.0)` type-522 arm (`NPC.cs:83024-83038`),
+/// The `HitEffect(0, 9999.0)` type-522 arm (`NPC.cs:84082-84097`),
 /// verbatim: the one `RotatedByRandom(π)` spin of `(0, -3)`, then the
 /// 24-dust type-66 ring at the centre — velocity
 /// `spin.RotatedBy(2π·i/24) × (1.05, 1) × (0.8 + NextFloat()×0.4) × 2`,
 /// SkyBlue, `noGravity`, `scale += 0.5 + NextFloat()`.
 pub fn light_hit_effect(npc: &Npc, env: &mut Style100Env<'_>) {
-    // `:83026` — the spin pair (two NextDouble).
+    // `:84084` — the spin pair (two NextDouble).
     let spin = rotated_by_random(Vec2::new(0.0, -3.0), std::f32::consts::PI as f64, env.rng);
     let (cx, cy) = npc.center();
-    // `:83029-83037` — the 24-iteration ring.
+    // `:84087-84096` — the 24-iteration ring.
     for i in 0..24 {
         let idx = env.dust.new_dust(
             env.rng,
@@ -176,7 +176,7 @@ pub fn light_hit_effect(npc: &Npc, env: &mut Style100Env<'_>) {
         {
             let d = env.dust.slot_mut(idx);
             d.position = Vec2::new(cx, cy);
-            // `:83033` — the C# computes the angle in FLOAT
+            // `:84091` — the C# computes the angle in FLOAT
             // (`(float)Math.PI * 2f * num127 / num126`) then widens.
             let angle = (std::f32::consts::PI * 2.0 * i as f32 / 24.0) as f64;
             let (rx, ry) = rotated_by(spin.x, spin.y, angle, 0.0, 0.0);
@@ -192,7 +192,7 @@ pub fn light_hit_effect(npc: &Npc, env: &mut Style100Env<'_>) {
     }
 }
 
-/// One fixed step of the aiStyle-100 arm (`NPC.cs:39991-40066`), in
+/// One fixed step of the aiStyle-100 arm (`NPC.cs:40428-40506`), in
 /// C# order. `npc_type` is the vanilla id (522) until the roster kind
 /// lands. The caller owns the raw movement integration after `AI()`
 /// (the row's `noGravity`/`noTileCollide` are both true) and drains
@@ -203,15 +203,15 @@ pub fn style100_step(
     env: &mut Style100Env<'_>,
 ) -> Style100Outcome {
     let mut out = Style100Outcome::default();
-    // `:39993-39999` — the landing latch (ai[0] >= 0, NOT == 0).
+    // `:40430-40436` — the landing latch (ai[0] >= 0, NOT == 0).
     if npc.vy == 0.0 && npc.ai[0] >= 0.0 {
         npc.ai[0] = -1.0;
         npc.ai[1] = 0.0;
         npc.net_update = true;
         return out;
     }
-    // `:40000-40011` — the 5-tick dissolve. The C# deactivates in the
-    // same statement as the tick-5 `HitEffect` (`:40007-40008`), so the
+    // `:40437-40447` — the 5-tick dissolve. The C# deactivates in the
+    // same statement as the tick-5 `HitEffect` (`:40444-40445`), so the
     // ring runs exactly once; the port's caller owns the deactivation,
     // so a re-entry (a late drain) is guarded against repeating it.
     if npc.ai[0] == -1.0 {
@@ -233,17 +233,17 @@ pub fn style100_step(
         }
         return out;
     }
-    // `:40012` (1.4.6.2 `:40449`) — the velocity-aligned tilt:
+    // `:40449` — the velocity-aligned tilt:
     // `rotation = velocity.ToRotation() - (float)Math.PI / 2f`, and XNA's
     // `Vector2.ToRotation()` is `(float)Math.Atan2((double)Y, (double)X)`
     // — f64 atan2 narrowed to f32, then the f32 `π/2` subtract.
     npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - std::f32::consts::FRAC_PI_2;
-    // `:40013-40016` — only the 522 body.
+    // `:40450-40453` — only the 522 body.
     if npc_type != 522 {
         return out;
     }
     let (w, h) = npc.size();
-    // `:40017-40030` — the first-tick launch restore + 13-dust burst.
+    // `:40454-40468` — the first-tick launch restore + 13-dust burst.
     if npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = 1.0;
         npc.vx = npc.ai[2];
@@ -272,7 +272,7 @@ pub fn style100_step(
             }
         }
     }
-    // `:40031-40049` — the every-tick 2-iteration trail. The gate's
+    // `:40469-40489` — the every-tick 2-iteration trail. The gate's
     // bound reads the LIVE velocity (post-restore on the first tick).
     for _ in 0..2 {
         let bound = 10 - 7.0f32.min(sqrt_f32(npc.vx, npc.vy)) as i32;
@@ -297,11 +297,11 @@ pub fn style100_step(
                 d.velocity *= 0.2;
                 d.fade_in = 0.4;
                 if env.rng.next_max(6) == 0 {
-                    // `:40041-40042` — the fast variant.
+                    // `:40478-40482` — the fast variant.
                     d.velocity *= 5.0;
                     d.no_light = true;
                 } else {
-                    // `:40046` — DirectionFrom(dust.position) * Length().
+                    // `:40486` — DirectionFrom(dust.position) * Length().
                     let len = sqrt_f32(d.velocity.x, d.velocity.y);
                     let (cx, cy) = npc.center();
                     let (nx, ny) = normalize_xna(cx - d.position.x, cy - d.position.y);
@@ -310,7 +310,7 @@ pub fn style100_step(
             }
         }
     }
-    // `:40050-40065` — the drift tail (ai[0] >= 0 only).
+    // `:40490-40505` — the drift tail (ai[0] >= 0 only).
     if npc.ai[0] >= 0.0 {
         npc.ai[0] += 1.0;
         if npc.ai[0] > 60.0 {
@@ -393,14 +393,15 @@ mod tests {
         assert_eq!(shell.defense(), d.defense, "defense");
         assert_eq!(kind.no_gravity(), d.no_gravity, "noGravity");
         assert_eq!(kind.no_tile_collide(), d.no_tile_collide, "noTileCollide");
-        // `NPC.cs:15833` — knockBackResist 0. `Npc::knock_back_resist`
-        // still lacks an AncientLight arm (npc.rs's catch-all 1.0), so the
-        // accessor cannot be tied here; pin the C# value of the copy and
-        // flag the cross-file gap (BLOCKED-CROSSFILE: npc.rs).
+        // `NPC.cs:15833` — knockBackResist 0. The live accessor's arm
+        // (`npc.rs:12526`, inside `knock_back_resist` at `npc.rs:11801`)
+        // already returns 0.0 for `NpcKind::AncientLight` (pinned by the
+        // roster census test), so tie both the copy and the live accessor.
         assert_eq!(d.knock_back_resist, 0.0, "knockBackResist");
+        assert_eq!(shell.knock_back_resist(), 0.0, "knockBackResist (live)");
     }
 
-    /// `:39993-39999` — the latch fires on ai[0] >= 0 (a POSITIVE
+    /// `:40430-40436` — the latch fires on ai[0] >= 0 (a POSITIVE
     /// drift counter also latches, unlike the 99's == 0).
     #[test]
     fn w4_d33_s100_the_latch_accepts_positive_counters() {
@@ -440,7 +441,7 @@ mod tests {
         assert_eq!(n.rotation.to_bits(), want.to_bits());
     }
 
-    /// `:40000-40011` — the dissolve snaps to oldPosition and dies at
+    /// `:40437-40447` — the dissolve snaps to oldPosition and dies at
     /// 5; under the menu ctx the ring refuses before drawing, but the
     /// spin pair is EXPLICIT — two NextDouble always fire.
     #[test]
@@ -470,7 +471,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the ring's explicit draws");
     }
 
-    /// `:40017-40021` — the first body tick restores the launch
+    /// `:40454-40458` — the first body tick restores the launch
     /// velocity from ai[2]/ai[3] BEFORE the trail gates read it.
     #[test]
     fn w4_d33_s100_the_first_tick_restores_the_launch_velocity() {
@@ -496,7 +497,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the trail reads the restored velocity");
     }
 
-    /// `:40050-40065` — the drift tail: the counter bumps, the spin
+    /// `:40490-40505` — the drift tail: the counter bumps, the spin
     /// starts past 60, the decay past 120, the 0.2 snap re-arms the
     /// latch.
     #[test]
@@ -510,7 +511,7 @@ mod tests {
         n.ai[1] = std::f32::consts::FRAC_PI_2;
         n.local_ai[0] = 1.0; // burst done
         // vy must be NON-zero: vy == 0 with ai[0] >= 0 is the landing
-        // latch (`:39993`), which would fire before the drift tail.
+        // latch (`:40430`), which would fire before the drift tail.
         n.vx = 0.0;
         n.vy = 4.0;
         let mut env = Style100Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };

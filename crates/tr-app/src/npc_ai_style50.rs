@@ -1,50 +1,50 @@
 //! The aiStyle-50 family — the spore pair (`NPC.AI()`'s
-//! `else if (this.aiStyle == 50)` arm, `NPC.cs:31651-31716`). S1-D-3,
+//! `else if (this.aiStyle == 50)` arm, `NPC.cs:31923-31988`). S1-D-3,
 //! aiStyle-50 round, CODE-ONLY MODE (no compiler invoked; the witness
 //! tests below are written, not run).
 //!
 //! The family has TWO vanilla members: the FungiSpore 261
-//! (`NPCID.FungiSpore`, `ID/NPCID.cs:11199`, `SetDefaults` row
-//! `NPC.cs:12364-12378`) and the Spore 265 (`NPCID.Spore`,
-//! `ID/NPCID.cs:11207`, row `NPC.cs:12423-12437`). Both are 1-HP
+//! (`NPCID.FungiSpore`, `ID/NPCID.cs:11593`, `SetDefaults` row
+//! `NPC.cs:12404-12418`) and the Spore 265 (`NPCID.Spore`,
+//! `ID/NPCID.cs:11601`, row `NPC.cs:12463-12477`). Both are 1-HP
 //! contact hazards: noGravity + noTileCollide, knockBackResist 0,
 //! npcSlots 0, NPCHit1/NPCDeath1. (The *projectile* aiStyle 50 — the
 //! spore cloud's sibling in `Projectile.cs` — is a different system and
 //! is NOT touched here.)
 //!
 //! The machine: a slow guided fall. `EncourageDespawn(5)` runs FIRST
-//! (`:31653`). The FungiSpore alone flips `noTileCollide = false` and
+//! (`:31925`). The FungiSpore alone flips `noTileCollide = false` and
 //! dies on any tile contact — `life = 0`, `HitEffect(0, 100.0)`,
-//! `checkDead()`, `return` (`:31654-31664`): the velocity/target tail is
+//! `checkDead()`, `return` (`:31926-31935`): the velocity/target tail is
 //! SKIPPED on the death tick. The Spore keeps `noTileCollide = true`
-//! (`:31667`). Then: `vy += 0.02` (`:31669`), `TargetClosest()`
-//! (`:31670`), the rising-but-player-below damp `vy *= 0.95`
-//! (`:31671-31674`, strict `player.Y > npc.Y + 100`), the `vy > 1` clamp
-//! (`:31675-31678`), the X steering with the expert double-damp/double-
-//! accel (`:31679-31710`, strict edge comparisons, no equality case),
-//! the `|vx| > 5` overspeed damp `*= 0.97` (`:31711-31714`) and
-//! `rotation = vx * 0.2` (`:31715`).
+//! (`:31939`). Then: `vy += 0.02` (`:31941`), `TargetClosest()`
+//! (`:31942`), the rising-but-player-below damp `vy *= 0.95`
+//! (`:31943-31946`, strict `player.Y > npc.Y + 100`), the `vy > 1` clamp
+//! (`:31947-31950`), the X steering with the expert double-damp/double-
+//! accel (`:31951-31982`, strict edge comparisons, no equality case),
+//! the `|vx| > 5` overspeed damp `*= 0.97` (`:31983-31986`) and
+//! `rotation = vx * 0.2` (`:31987`).
 //!
 //! ## RNG order (by construction)
 //!
-//! The AI arm draws NO `Main.rand` — `NPC.cs:31651-31716` contains no
+//! The AI arm draws NO `Main.rand` — `NPC.cs:31923-31988` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`/`TryTrackingTarget`/
-//! `SetTargetTrackingValues` (`NPC.cs:77652-77781`, the `npc_target.rs`
-//! port) nor `EncourageDespawn` (`NPC.cs:7249-7256`). So [`ai_style50`]
+//! `SetTargetTrackingValues` (`NPC.cs:78605-78737`, the `npc_target.rs`
+//! port) nor `EncourageDespawn` (`NPC.cs:7283-7290`). So [`ai_style50`]
 //! takes NO RNG parameter — the absence of the parameter IS the pin (the
 //! vacuous witness test that compared a seeded `UnifiedRandom` with its own
 //! clone was removed by the a04-s109-4 drain).
 //!
 //! The draws that DO exist around the arm, in C# update order:
-//! 1. `UpdateNPC_CastLights` (`NPC.cs:90320`, BEFORE `AI()` at
-//!    `:90423`): the 254..=261 light arm (`:92384-92396`) draws ONE
-//!    `Main.rand.Next(28, 42)` (`:92386`) per tick — for the FungiSpore
-//!    ONLY. The Spore 265 is outside the range and lights NOTHING.
-//!    Ported as [`fungi_spore_light`], which takes the RNG and draws
-//!    exactly that one `Next(28, 42)`.
+//! 1. `UpdateNPC_CastLights` (`NPC.cs:93610`, called at `:91585`, BEFORE
+//!    `AI()` at `:91657`): the 254..=261 light arm (`:93655-93671`)
+//!    draws ONE `Main.rand.Next(28, 42)` (`:93657`) per tick — for the
+//!    FungiSpore ONLY. The Spore 265 is outside the range and lights
+//!    NOTHING. Ported as [`fungi_spore_light`], which takes the RNG and
+//!    draws exactly that one `Next(28, 42)`.
 //! 2. `HitEffect` on death/hit: the Spore's 15-dust loop draws
-//!    `Main.rand.Next(3)` per dust (`NPC.cs:87226-87236`); the
-//!    FungiSpore's dust loops (`:89055-89070`) draw only inside
+//!    `Main.rand.Next(3)` per dust (`NPC.cs:88365-88375`); the
+//!    FungiSpore's dust loops (`:90249-90278`) draw only inside
 //!    `Dust.NewDust` itself. The dust system is unported (S1-E-2/S1-E-3,
 //!    other branches), so BOTH arms are skipped wholesale — the
 //!    `npc_lights.rs` precedent: skipping an arm whole leaves the
@@ -67,21 +67,21 @@
 //! arm to claim. This module is the pure port + the minimal seams:
 //! * `Npc` has no `no_tile_collide` field — the arm's per-tick write is
 //!   RETURNED in [`Style50Outcome`] for the wiring caller to feed its
-//!   movement step (`NPC.cs:90490-90498`: false → `UpdateCollision`,
+//!   movement step (`NPC.cs:91729-91742`: false → `UpdateCollision`,
 //!   true → raw `position += velocity`).
 //! * The FungiSpore's contact death sets `hp = 0` here (the C# `life =
-//!   0`, `:31659`) and returns `died_on_contact`; the caller then runs
-//!   the `HitEffect(0, 100.0)` + `checkDead()` pair (`:31660-31661`).
-//!   `checkDead` (`NPC.cs:78040-78149`) has no 261/265-specific branch;
+//!   0`, `:31931`) and returns `died_on_contact`; the caller then runs
+//!   the `HitEffect(0, 100.0)` + `checkDead()` pair (`:31932-31933`).
+//!   `checkDead` (`NPC.cs:78996-79248`) has no 261/265-specific branch;
 //!   the port's death resolution is the `world_sim/npcs.rs` retain.
-//! * `FindFrame` (`NPC.cs:66684-77370`) has NO case 261/265 — the
+//! * `FindFrame` (`NPC.cs:67548-78324`) has NO case 261/265 — the
 //!   switch falls through and the post-switch tail is aiStyle-39 only
-//!   (`:77292`), so the frame NEVER advances: both kinds are
+//!   (`:78245`), so the frame NEVER advances: both kinds are
 //!   single-frame (`Main.npcFrameCount[261] = [265] = 1`, the 260-269
-//!   row `2, 1, 8, 4, 4, 1, 8, 1, 4, 15` at `Main.cs:67110` of the
-//!   `:67082` array). No frame helper is needed; the consts pin it.
+//!   row `2, 1, 8, 4, 4, 1, 8, 1, 4, 15` at `Main.cs:2075` of the
+//!   `:2047` array). No frame helper is needed; the consts pin it.
 //! * `EncourageDespawn` also sets `despawnEncouraged = true`
-//!   (`NPC.cs:7255`); the port's `Npc::encourage_despawn`
+//!   (`NPC.cs:7289`); the port's `Npc::encourage_despawn`
 //!   (`npc.rs:1643`) carries the timeLeft half only — the flag has no
 //!   field, the established port seam.
 //!
@@ -96,7 +96,7 @@ use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
-/// The spore `SetDefaults` rows (`NPC.cs:12364-12378` / `:12423-12437`),
+/// The spore `SetDefaults` rows (`NPC.cs:12404-12418` / `:12463-12477`),
 /// verbatim. The two rows differ ONLY in the box (12×12 vs 18×18) and
 /// the damage (80 vs 70); every other field is identical.
 pub struct SporeDefaults {
@@ -106,9 +106,9 @@ pub struct SporeDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`ID/SoundID.cs:1257`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`ID/SoundID.cs:162`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`ID/SoundID.cs:1315`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`ID/SoundID.cs:278`).
     pub death_sound: (i32, i32),
     pub no_gravity: bool,
     pub no_tile_collide: bool,
@@ -116,7 +116,7 @@ pub struct SporeDefaults {
     pub npc_slots: f32,
 }
 
-/// `NPC.cs:12364-12378` — `else if (this.type == 261)`, the FungiSpore.
+/// `NPC.cs:12404-12418` — `else if (this.type == 261)`, the FungiSpore.
 pub const FUNGI_SPORE: SporeDefaults = SporeDefaults {
     width: 12,
     height: 12,
@@ -132,7 +132,7 @@ pub const FUNGI_SPORE: SporeDefaults = SporeDefaults {
     npc_slots: 0.0,
 };
 
-/// `NPC.cs:12423-12437` — `else if (this.type == 265)`, the Spore.
+/// `NPC.cs:12463-12477` — `else if (this.type == 265)`, the Spore.
 pub const SPORE: SporeDefaults = SporeDefaults {
     width: 18,
     height: 18,
@@ -148,37 +148,37 @@ pub const SPORE: SporeDefaults = SporeDefaults {
     npc_slots: 0.0,
 };
 
-/// `Main.npcFrameCount[261]` = 1 (`Main.cs:67110`, the 260-269 row of
-/// the `:67082` array). `FindFrame` has no case 261 — the single frame
+/// `Main.npcFrameCount[261]` = 1 (`Main.cs:2075`, the 260-269 row of
+/// the `:2047` array). `FindFrame` has no case 261 — the single frame
 /// never advances.
 pub const FUNGI_SPORE_FRAME_COUNT: u32 = 1;
 
-/// `Main.npcFrameCount[265]` = 1 (`Main.cs:67110`, same row). No
+/// `Main.npcFrameCount[265]` = 1 (`Main.cs:2075`, same row). No
 /// `FindFrame` case 265 either.
 pub const SPORE_FRAME_COUNT: u32 = 1;
 
 /// The arm's per-tick side effects beyond the NPC state — the wiring
 /// seams (module docs).
 pub struct Style50Outcome {
-    /// The C# `this.noTileCollide` write (`:31656` false for 261,
-    /// `:31667` true for 265). `Npc` has no such field; the caller's
-    /// movement step reads this (`NPC.cs:90490-90498`).
+    /// The C# `this.noTileCollide` write (`:31928` false for 261,
+    /// `:31939` true for 265). `Npc` has no such field; the caller's
+    /// movement step reads this (`NPC.cs:91729-91742`).
     pub no_tile_collide: bool,
-    /// The FungiSpore's contact death (`:31657-31662`): `hp` is already
+    /// The FungiSpore's contact death (`:31929-31934`): `hp` is already
     /// 0; the caller owes the `HitEffect(0, 100.0)` + `checkDead()`
     /// pair. The velocity/target tail did NOT run this tick.
     pub died_on_contact: bool,
 }
 
-/// One fixed step of the aiStyle-50 arm (`NPC.cs:31651-31716`), in C#
+/// One fixed step of the aiStyle-50 arm (`NPC.cs:31923-31988`), in C#
 /// order. NO RNG parameter — the arm draws nothing (module docs).
 ///
 /// `npc_type` is the vanilla id (261/265) until the roster kinds land;
 /// `expert` is `Main.expertMode` (the port is single-difficulty normal,
 /// `world.rs:727`, so the wiring caller passes false today — the flag
 /// is a parameter so the expert maths stay pinned); `players`/`ticker`
-/// feed `TargetClosest()` (`:31670`, faceTarget true) through the
-/// shared `npc_target.rs` port (`NPC.cs:77652-77781`). `players` is
+/// feed `TargetClosest()` (`:31942`, faceTarget true) through the
+/// shared `npc_target.rs` port (`NPC.cs:78605-78737`). `players` is
 /// slot-indexed and may be shorter than 255 (or empty in a test tick):
 /// the target read below falls back to `npc_target::NO_TARGET`, the C#
 /// inactive `Main.player[255]` shape.
@@ -190,66 +190,66 @@ pub fn ai_style50(
     expert: bool,
     ticker: u64,
 ) -> Style50Outcome {
-    // `:31653` — EncourageDespawn(5) FIRST, before any branch.
+    // `:31925` — EncourageDespawn(5) FIRST, before any branch.
     npc.encourage_despawn(5);
     let no_tile_collide;
-    // `:31654-31668` — the type split.
+    // `:31926-31940` — the type split.
     if npc_type == 261 {
-        // `:31656` — the FungiSpore opts INTO tile collision.
+        // `:31928` — the FungiSpore opts INTO tile collision.
         no_tile_collide = false;
-        // `:31657-31663` — any contact kills it and RETURNS: no
+        // `:31929-31935` — any contact kills it and RETURNS: no
         // velocity/target/rotation writes this tick.
         if npc.collide_x || npc.collide_y {
-            npc.hp = 0; // `:31659` — this.life = 0.
-            // `:31660-31661` — HitEffect(0, 100.0) + checkDead(): the
+            npc.hp = 0; // `:31931` — this.life = 0.
+            // `:31932-31933` — HitEffect(0, 100.0) + checkDead(): the
             // caller's seam (dust plan below; checkDead has no
-            // 261/265 branch, NPC.cs:78040-78149).
+            // 261/265 branch, NPC.cs:78996-79248).
             return Style50Outcome {
                 no_tile_collide,
                 died_on_contact: true,
             };
         }
     } else {
-        // `:31667` — the Spore flies through tiles.
+        // `:31939` — the Spore flies through tiles.
         no_tile_collide = true;
     }
-    // `:31669` — the float gravity.
+    // `:31941` — the float gravity.
     npc.vy += 0.02;
-    // `:31670` — TargetClosest() (faceTarget defaults true).
+    // `:31942` — TargetClosest() (faceTarget defaults true).
     target_closest(npc, world, players, true, 50, ticker);
     // `:78685-78689` — the C# `Main.player` is a fixed 256-slot array, so
     // the `Main.player[this.target]` read cannot miss; the port's slice is
     // slot-indexed and may be empty/shorter, so fall back to the C# inactive
     // dummy slot (the `npc_target.rs` convention) instead of indexing.
     let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
-    // `:31671-31674` — rising while the player is >100px BELOW: damp.
+    // `:31943-31946` — rising while the player is >100px BELOW: damp.
     // Strict `>`; the position read is the post-TargetClosest target.
     if npc.vy < 0.0 && p.y > npc.y + 100.0 {
         npc.vy *= 0.95;
     }
-    // `:31675-31678` — the fall-speed clamp (AFTER the damp).
+    // `:31947-31950` — the fall-speed clamp (AFTER the damp).
     if npc.vy > 1.0 {
         npc.vy = 1.0;
     }
     let (w, _) = npc.size();
-    // `:31679-31694` — the player is strictly right of our right edge.
+    // `:31951-31966` — the player is strictly right of our right edge.
     if npc.x + w < p.x {
-        // `:31681-31684` — moving away: damp once ...
+        // `:31953-31956` — moving away: damp once ...
         if npc.vx < 0.0 {
             npc.vx *= 0.98;
         }
-        // `:31685-31688` — ... and AGAIN in expert (two separate
+        // `:31957-31960` — ... and AGAIN in expert (two separate
         // multiplies, not one 0.9604).
         if expert && npc.vx < 0.0 {
             npc.vx *= 0.98;
         }
-        // `:31689-31693` — accelerate, doubled in expert.
+        // `:31961-31965` — accelerate, doubled in expert.
         npc.vx += 0.1;
         if expert {
             npc.vx += 0.1;
         }
     }
-    // `:31695-31710` — the mirror: strictly left of the player's right
+    // `:31967-31982` — the mirror: strictly left of the player's right
     // edge. No equality case — overlapping/touching boxes steer not.
     else if npc.x > p.x + p.width as f32 {
         if npc.vx > 0.0 {
@@ -263,17 +263,17 @@ pub fn ai_style50(
             npc.vx -= 0.1;
         }
     }
-    // `:31711-31714` — the overspeed damp (strict |vx| > 5).
+    // `:31983-31986` — the overspeed damp (strict |vx| > 5).
     if npc.vx > 5.0 || npc.vx < -5.0 {
         npc.vx *= 0.97;
     }
-    // `:31715` — the tilt rides the final velocity.
+    // `:31987` — the tilt rides the final velocity.
     npc.rotation = npc.vx * 0.2;
-    // `:90473-90476` — the shared post-AI X dead-band (double f64
+    // `:91712-91715` — the shared post-AI X dead-band (double f64
     // compare) that `NPC.UpdateNPC` applies to every style after `AI()`:
     // a sub-0.005 vx snaps to an exact stop. `rotation` above still
-    // rides the pre-snap velocity, exactly as the C# sets it at `:31715`
-    // inside `AI()` and snaps at `:90473` after the arm.
+    // rides the pre-snap velocity, exactly as the C# sets it at `:31987`
+    // inside `AI()` and snaps at `:91712` after the arm.
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
@@ -284,14 +284,14 @@ pub fn ai_style50(
 }
 
 /// The FungiSpore's per-tick light — `UpdateNPC_CastLights`'s
-/// 254..=261 arm (`NPC.cs:92384-92396`), called BEFORE `AI()` in
-/// `UpdateNPC` (`:90320` vs `:90423`). The Spore 265 is OUTSIDE the
+/// 254..=261 arm (`NPC.cs:93655-93671`), called BEFORE `AI()` in
+/// `UpdateNPC` (`:91585` vs `:91657`). The Spore 265 is OUTSIDE the
 /// range: it contributes no light anywhere.
 ///
-/// Draws exactly ONE `Main.rand.Next(28, 42)` (`:92386`) — the only
+/// Draws exactly ONE `Main.rand.Next(28, 42)` (`:93657`) — the only
 /// RNG touch in the family's per-tick path. Returns
 /// `(tileX, tileY, [r, g, b])` for the caller's `EntityLights` feed;
-/// the anchor is `(int)Center.X / 16` (`:92395`) — the float-half
+/// the anchor is `(int)Center.X / 16` (`:93670`) — the float-half
 /// centre truncated per axis, the `CenterTruncated` form of
 /// `entity_lights.rs`.
 pub fn fungi_spore_light(
@@ -301,13 +301,13 @@ pub fn fungi_spore_light(
     mouse_text_color: u8,
     rng: &mut UnifiedRandom,
 ) -> (i32, i32, [f32; 3]) {
-    // `:92386` — num9 = (float)Next(28, 42) * 0.005f
+    // `:93657` — num9 = (float)Next(28, 42) * 0.005f
     //          + (float)(270 - Main.mouseTextColor) / 500f.
     let num9 =
         rng.next_range(28, 42) as f32 * 0.005 + (270 - mouse_text_color as i32) as f32 / 500.0;
-    // `:92387-92390` — num10 = 0.1, num11 = 0.3 + num9/2,
+    // `:93659-93662` — num10 = 0.1, num11 = 0.3 + num9/2,
     // num12 = 0.6 + num9, num13 = 0.35 (the 0.65 override is type 634
-    // only, `:92391-92394` — not a spore).
+    // only, `:93663-93666` — not a spore).
     let r = 0.1 * 0.35;
     let g = (0.3 + num9 / 2.0) * 0.35;
     let b = (0.6 + num9) * 0.35;
@@ -325,24 +325,24 @@ pub fn fungi_spore_light(
 /// `Dust.NewDust` internal draw are skipped wholesale, the
 /// `npc_lights.rs` precedent — the stream stays untouched).
 ///
-/// The generic `HitEffect` prologue (`NPC.cs:81656-81858`) is inert for
+/// The generic `HitEffect` prologue (`NPC.cs:82647-82875`) is inert for
 /// the spores: the `!active` gate is the caller's, the party-hat block
-/// needs `townNPC` (`:81660`), daybreak needs the unported buff
-/// (`:81730`), and the 686/690/594/661 type checks (`:81752`/`:81782`/
-/// `:81789`/`:81813`) are all false.
+/// needs `townNPC` (`:82656`), daybreak needs the unported buff
+/// (`:82726`), and the 686/690/594/661 type checks (`:82751`/`:82785`/
+/// `:82792`/`:82821`) are all false.
 pub enum SporeHitDust {
-    /// No dust: the Spore's `life >= 0` early return (`NPC.cs:87222-
-    /// 87225` — note `>=`, so even a just-zeroed life draws nothing).
+    /// No dust: the Spore's `life >= 0` early return (`NPC.cs:88361-`
+    /// `88364` — note `>=`, so even a just-zeroed life draws nothing).
     None,
-    /// The FungiSpore arm (`NPC.cs:89053-89070`, the 254-261 group):
+    /// The FungiSpore arm (`NPC.cs:90247-90279`, the 254-261 group):
     /// `count` dusts of type 165, alpha 50, scale 1.5, velocity ×2,
     /// noGravity. Hit (`life > 0`): `count` rides the
-    /// `dmg / lifeMax * 50.0` loop bound (`:89057`) and RETURNS
-    /// (`:89063`); death: a flat 20 (`:89065`). NO gore either way —
-    /// the `type != 261` gate (`:89071`) excludes the FungiSpore from
+    /// `dmg / lifeMax * 50.0` loop bound (`:90251`) and RETURNS
+    /// (`:90258`); death: a flat 20 (`:90260`). NO gore either way —
+    /// the `type != 261` gate (`:90267`) excludes the FungiSpore from
     /// the 375/376/377 trio.
     FungiSpore { count: u32 },
-    /// The Spore death arm (`NPC.cs:87226-87236`): 15 dusts, each
+    /// The Spore death arm (`NPC.cs:88365-88375`): 15 dusts, each
     /// `Main.rand.Next(3) != 0` → type 166 else 167, speedX =
     /// hitDirection, speedY = -1. The per-dust selector is the wiring
     /// wave's draw (skipped here with the whole arm).
@@ -354,14 +354,14 @@ pub enum SporeHitDust {
 /// passes 0 after `life = 0`; a strike may pass a negative life).
 pub fn spore_hit_dust_plan(npc_type: i32, life: i32, dmg: f64, life_max: i32) -> SporeHitDust {
     if npc_type == 265 {
-        // `:87222-87225` — the >= gate.
+        // `:88361-88364` — the >= gate.
         if life >= 0 {
             return SporeHitDust::None;
         }
-        // `:87226` — the flat 15-iteration loop.
+        // `:88365` — the flat 15-iteration loop.
         return SporeHitDust::Spore { count: 15 };
     }
-    // `:89055-89064` — the hit half: the double-precision loop bound,
+    // `:90249-90259` — the hit half: the double-precision loop bound,
     // counted exactly as the C# `for` runs it.
     if life > 0 {
         let bound = dmg / life_max as f64 * 50.0;
@@ -371,7 +371,7 @@ pub fn spore_hit_dust_plan(npc_type: i32, life: i32, dmg: f64, life_max: i32) ->
         }
         return SporeHitDust::FungiSpore { count };
     }
-    // `:89065-89070` — the death half: 20 dusts, no gore for 261.
+    // `:90260-90278` — the death half: 20 dusts, no gore for 261.
     SporeHitDust::FungiSpore { count: 20 }
 }
 
@@ -412,7 +412,7 @@ mod tests {
         World::new("t".into(), 64, 64)
     }
 
-    /// `NPC.cs:12364-12378` / `:12423-12437` — both SetDefaults rows,
+    /// `NPC.cs:12404-12418` / `:12463-12477` — both SetDefaults rows,
     /// field by field; the only differences are the box and damage.
     #[test]
     fn the_defaults_rows_match_the_csharp() {
@@ -437,13 +437,13 @@ mod tests {
         assert!(s.no_gravity && s.no_tile_collide);
         assert_eq!(s.knock_back_resist, 0.0);
         assert_eq!(s.npc_slots, 0.0);
-        // Main.cs:67110 — the 260-269 row `2,1,8,4,4,1,8,1,4,15`.
+        // Main.cs:2075 — the 260-269 row `2,1,8,4,4,1,8,1,4,15`.
         assert_eq!(FUNGI_SPORE_FRAME_COUNT, 1);
         assert_eq!(SPORE_FRAME_COUNT, 1);
     }
 
-    /// `NPC.cs:31653` — EncourageDespawn(5) runs FIRST and only lowers
-    /// the window (`NPC.cs:7249-7256` via `npc.rs:1643`).
+    /// `NPC.cs:31925` — EncourageDespawn(5) runs FIRST and only lowers
+    /// the window (`NPC.cs:7283-7290` via `npc.rs:1643`).
     #[test]
     fn the_despawn_window_is_encouraged_to_five_first() {
         let w = air();
@@ -455,7 +455,7 @@ mod tests {
         n.despawn_timer = 3;
         let _ = ai_style50(&mut n, &w, &[cand(1000.0, 1000.0)], 265, false, 0);
         assert_eq!(n.despawn_timer, 3);
-        // Even the death tick encourages first (:31653 precedes :31657).
+        // Even the death tick encourages first (:31925 precedes :31929).
         let mut m = spore(261, 1000.0, 1000.0);
         m.despawn_timer = 120;
         m.collide_x = true;
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(m.despawn_timer, 5);
     }
 
-    /// `NPC.cs:31654-31663` — the FungiSpore's contact death: hp = 0,
+    /// `NPC.cs:31926-31935` — the FungiSpore's contact death: hp = 0,
     /// the outcome flags, and the EARLY RETURN — no gravity, no
     /// TargetClosest, no rotation this tick. collideY alone suffices.
     #[test]
@@ -478,16 +478,16 @@ mod tests {
             n.vy = -0.5;
             let out = ai_style50(&mut n, &w, &[cand(1200.0, 1200.0)], 261, false, 7);
             assert!(out.died_on_contact, "collide ({cx},{cy})");
-            assert!(!out.no_tile_collide, ":31656 wrote false first");
-            assert_eq!(n.hp, 0, ":31659");
-            assert_eq!(n.vy, -0.5, "the +0.02 (:31669) never ran");
+            assert!(!out.no_tile_collide, ":31928 wrote false first");
+            assert_eq!(n.hp, 0, ":31931");
+            assert_eq!(n.vy, -0.5, "the +0.02 (:31941) never ran");
             assert_eq!(n.vx, 2.0, "no steering on the death tick");
-            assert_eq!(n.rotation, 0.0, ":31715 never ran");
+            assert_eq!(n.rotation, 0.0, ":31987 never ran");
             assert_eq!(n.target_set_frame, 0, "TargetClosest never ran");
         }
     }
 
-    /// `NPC.cs:31656`/`:31667` — the flag split: 261 returns false
+    /// `NPC.cs:31928`/`:31939` — the flag split: 261 returns false
     /// (opts into UpdateCollision), 265 returns true even with the
     /// collide flags set (it never dies on contact).
     #[test]
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(s.hp, 1, "the Spore ignores the collide flags");
     }
 
-    /// `NPC.cs:31669-31678` — the gravity/damp/clamp ORDER: +0.02 runs
+    /// `NPC.cs:31941-31950` — the gravity/damp/clamp ORDER: +0.02 runs
     /// before the damp test (a -0.02 rise becomes 0 and is NOT damp-
     /// eligible), the damp is ×0.95, the clamp to 1 runs after.
     #[test]
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(k.vy, 1.0);
     }
 
-    /// `NPC.cs:31671` — the damp's strict `>`: a player exactly 100px
+    /// `NPC.cs:31943` — the damp's strict `>`: a player exactly 100px
     /// below does NOT damp; 100.5 does. A rising spore with the player
     /// above never damps.
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         assert!((k.vy - (-0.98)).abs() < 1e-6);
     }
 
-    /// `NPC.cs:31679-31693` — steering right: the away-damp ×0.98 then
+    /// `NPC.cs:31951-31966` — steering right: the away-damp ×0.98 then
     /// +0.1; expert doubles BOTH (two separate ×0.98 multiplies, two
     /// separate +0.1 adds). A spore already moving right only accelers.
     #[test]
@@ -577,7 +577,7 @@ mod tests {
         assert!((t.vx - 2.1).abs() < 1e-6);
     }
 
-    /// `NPC.cs:31695-31710` — the left mirror: ×0.98 (×2 expert) then
+    /// `NPC.cs:31967-31982` — the left mirror: ×0.98 (×2 expert) then
     /// −0.1 (−0.2 expert), keyed on the player's RIGHT edge.
     #[test]
     fn the_left_steering_mirrors_the_right() {
@@ -593,7 +593,7 @@ mod tests {
         assert!((e.vx - (2.0 * 0.98 * 0.98 - 0.1 - 0.1)).abs() < 1e-6);
     }
 
-    /// `NPC.cs:31679`/`:31695` — the strict edge comparisons: touching
+    /// `NPC.cs:31951`/`:31967` — the strict edge comparisons: touching
     /// (right edge == player.x) or overlapping boxes steer NOTHING.
     #[test]
     fn the_steering_bounds_are_strict_with_no_equality_case() {
@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(k.vx, 2.0, "x == player.x + width: neither branch");
     }
 
-    /// `NPC.cs:31711-31715` — the overspeed damp is strict (|vx| == 5
+    /// `NPC.cs:31983-31987` — the overspeed damp is strict (|vx| == 5
     /// untouched, > 5 ×0.97) and runs AFTER the steering; the rotation
     /// rides the FINAL velocity.
     #[test]
@@ -640,7 +640,7 @@ mod tests {
         assert!((k.vx - (5.15 * 0.97)).abs() < 1e-6);
     }
 
-    /// `NPC.cs:31670` — TargetClosest runs EVERY tick (unlike the
+    /// `NPC.cs:31942` — TargetClosest runs EVERY tick (unlike the
     /// BlazingWheel's one-shot): the ticker stamp advances and the
     /// facing follows the pick.
     #[test]
@@ -676,7 +676,7 @@ mod tests {
         assert!((n.vy - 0.02).abs() < 1e-6, "+0.02, no damp (vy >= 0)");
     }
 
-    /// `NPC.cs:92384-92396` — the FungiSpore light: ONE Next(28, 42)
+    /// `NPC.cs:93655-93671` — the FungiSpore light: ONE Next(28, 42)
     /// draw, the mouseTextColor pulse term, the 0.35 scale, the
     /// truncated centre tile. The RNG state after the call equals a
     /// clone that drew exactly that one range.
@@ -695,7 +695,7 @@ mod tests {
         assert!((rgb[2] - (0.6 + num9) * 0.35).abs() < 1e-6);
     }
 
-    /// `NPC.cs:87222-87236` / `:89053-89070` — the dust plans: the
+    /// `NPC.cs:88361-88375` / `:90247-90279` — the dust plans: the
     /// Spore's `>=` gate (life 0 draws NOTHING), its flat 15 on death;
     /// the FungiSpore's dmg-scaled hit count and flat-20 death, no gore.
     #[test]

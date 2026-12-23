@@ -294,7 +294,7 @@ mod npc_ai_style86;
 // the 473-476 kinds + the axis arm wait on the roster wave (the
 // style86 precedent; see the module doc).
 mod npc_ai_style87;
-// W4-d32 style 88: UNWIRED Mothron machine (NPC.cs:37827-38351) -
+// W4-d32 style 88: UNWIRED Mothron machine (NPC.cs:38238-38768) -
 // the 477 kind + the axis arm wait on the roster wave (the style86
 // precedent; see the module doc).
 mod npc_ai_style88;
@@ -627,9 +627,10 @@ mod lightning_generator;
 // projectile/data.rs; the dispatch arms are wired in projectile.rs::update.
 // Code-only mode — witness tests written not run.
 mod projectile_ai_91_100;
-// S1-W4-g81 residuals - the Wire Kite's aiStyle-125 placement machine
-// (`Projectile.cs:35697-35833` + Kill's 651 arm `:72051-72067`).
-mod projectile_ai_kite;
+// S1-W4-g81 residuals - the Wire Kite's live aiStyle-125 placement machine
+// is `projectile_ai_wire_kite` (`Projectile.cs:36291-36427` + Kill's 651
+// arm `:72051-72067`); the dead `mod projectile_ai_kite;` was retired by
+// audit 4 p02756 (its file stays only for the anchors.txt row-1634 marker).
 // W4-c39 exec (research/114 §1c): the duplicate `projectile_ai166` module
 // RETIRED — d17's in-file `ai_dove`/`dove_movement`/`dove_bounce` in
 // projectile.rs is canonical (the pool's module convention). c39's live

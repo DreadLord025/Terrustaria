@@ -360,6 +360,21 @@ pub fn apply_bg(hovered_ever: &mut bool, hovered: bool) -> [u8; 4] {
     uistate::faded_panel_bg(uistate::TEXT_PANEL_BG, *hovered_ever)
 }
 
+/// The row indices overlapping the clipped list viewport at `scroll`:
+/// `first = floor(scroll / ROW_PITCH)`, `last` = the last row whose top
+/// (`45 * k`) lies before the viewport's content bottom `scroll + height` —
+/// `UIList` draws every child under the scissor clip (`:434-436`), so a
+/// partially visible bottom row at a fractional scroll is still drawn
+/// (c23151/c23152; the old fixed `floor((height + LIST_PADDING) / ROW_PITCH)`
+/// count skipped it).
+fn visible_rows(scroll: f32, height: f32) -> (usize, usize) {
+    let first = (scroll / ROW_PITCH).floor().max(0.0) as usize;
+    let last = ((scroll + height + LIST_PADDING) / ROW_PITCH)
+        .floor()
+        .max(0.0) as usize;
+    (first, last)
+}
+
 /// `UIWorldCreationAdvancedSecretSeedsList.Draw` (`:431-436`, minus the
 /// gamepad points and the particle systems) with the Apply panel's persisted
 /// `FadedMouseOut` latch (`_backButton.BackgroundColor`, `:376-377`,
@@ -396,12 +411,15 @@ pub fn draw_screen_with_faded(
     let list = list_rect(&inner, attached);
 
     r.push_clip(list);
-    let first = (scroll / ROW_PITCH).floor().max(0.0) as usize;
-    let count = ((list[3] + LIST_PADDING) / ROW_PITCH).floor().max(1.0) as usize;
+    // Cull by actual row/viewport overlap (`UIList` draws every child under
+    // the scissor rect, `:434-436`): the bottom row starting before the clip
+    // edge (`scroll + list[3]`) is partially visible even when `scroll` is
+    // not row-aligned (c23151/c23152).
+    let (first, last) = visible_rows(scroll, list[3]);
     let mut hovered_desc: Option<&SeedRow> = None;
-    for slot in 0..=count {
-        let Some(row) = rows.get(first + slot) else { break };
-        let rect = row_rect(&list, first + slot);
+    for idx in first..=last {
+        let Some(row) = rows.get(idx) else { break };
+        let rect = row_rect(&list, idx);
         let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
         let hovered = in_rect(mouse, shifted);
         if hovered {
@@ -812,6 +830,20 @@ mod tests {
         toggle_row(&mut draft, &rows[0]);
         assert!(draft.has_entered_special_seed());
         assert_eq!(draft.secret_texts, ["pumpkinseason"]);
+    }
+
+    /// c23151/c23152: the cull window keeps the bottom row that overlaps the
+    /// 218 px list clip rect at a non-row-aligned scroll.
+    #[test]
+    fn the_visible_row_window_keeps_the_partial_bottom_row() {
+        // Aligned at 0: rows 0..=4 (row 4 spans 180..220 within 0..218).
+        assert_eq!(visible_rows(0.0, 218.0), (0, 4));
+        // scroll 40: window [40, 258]; row 5 spans 225..265 → visible.
+        assert_eq!(visible_rows(40.0, 218.0), (0, 5));
+        // scroll 44: row 5 spans 225..265 vs [44, 262] → visible.
+        assert_eq!(visible_rows(44.0, 218.0), (0, 5));
+        // scroll 270 (6 rows bottom): the window walks to rows 6..=10.
+        assert_eq!(visible_rows(270.0, 218.0), (6, 10));
     }
 
     /// c2587 (`a02-091`): the Apply panel's `FadedMouseOut` restores

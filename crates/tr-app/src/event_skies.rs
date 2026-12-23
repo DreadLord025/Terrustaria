@@ -56,6 +56,20 @@ pub(crate) struct EventSkies {
     party_rng: UnifiedRandom,
     /// `PartySky.MultipleSkyWorkaroundFix` (`:69`): the dayRate-0 skip latch.
     party_workaround: bool,
+    // --- `SkyManager.ProcessCloudAlpha` (`SkyManager.cs:101-108`) ---
+    /// The nine fading skies whose `GetCloudAlpha` overrides the base 1:
+    /// 0..=3 the lunar-pillar skies ("Stardust"/"Nebula"/"Vortex"/"Solar",
+    /// `SceneState.cs:105-108`), 4..=7 the monolith pillar skies
+    /// ("MonolithVortex"/"MonolithNebula"/"MonolithStardust"/"MonolithSolar",
+    /// `:111-114`), 8 the for-player `MonolithMoonLord`
+    /// (`MoonLordSky(forPlayer: true)`, `:115`).
+    cloud_active: [bool; 9],
+    /// `_fadeOpacity` of each (`SolarSky.cs:40-48`, `MoonLordSky.cs:28-41`).
+    cloud_fade: [f32; 9],
+    /// The non-for-player `MoonLordSky` ("MoonLord", `SceneState.cs:109`):
+    /// `Activate` pins `_fadeOpacity = 1` and `Deactivate` zeroes it
+    /// (`MoonLordSky.cs:77-97`), so its cloud factor is a hard 0 while active.
+    boss_moon_lord_active: bool,
 }
 
 impl Default for EventSkies {
@@ -76,6 +90,9 @@ impl EventSkies {
             balloons_drawing: 0,
             party_rng: UnifiedRandom::new((world_seed ^ 0x5E6F_7A8B) as i32),
             party_workaround: false,
+            cloud_active: [false; 9],
+            cloud_fade: [0.0; 9],
+            boss_moon_lord_active: false,
         }
     }
 
@@ -228,6 +245,86 @@ impl EventSkies {
         game_menu: bool,
     ) -> bool {
         !game_menu && screen_y <= world_surface_px && self.party_opacity > 0.0
+    }
+
+    /// `SceneState.cs:105-115`'s `ManageSpecialBiomeVisuals` edges for the
+    /// cloud-alpha skies: activate when the in-zone flag differs from the
+    /// sky's `IsActive()` (active, or its fade still above 0.001). `Activate`
+    /// resets the fade to 0.002 (`MoonLordSky.cs:80-83`, `SolarSky.cs:125`);
+    /// the boss `MoonLord` instance pins it at 1 instead (`:84-87`).
+    pub(crate) fn manage_cloud_skies(&mut self, metrics: &tr_core::scene::SceneMetrics) {
+        let tower_close = metrics.close_enough_to_solar_tower()
+            || metrics.close_enough_to_vortex_tower()
+            || metrics.close_enough_to_nebula_tower()
+            || metrics.close_enough_to_stardust_tower();
+        let monolith = |n: i32| !tower_close && metrics.active_monolith_type == n;
+        let zones = [
+            metrics.close_enough_to_stardust_tower(),
+            metrics.close_enough_to_nebula_tower(),
+            metrics.close_enough_to_vortex_tower(),
+            metrics.close_enough_to_solar_tower(),
+            monolith(0), // MonolithVortex
+            monolith(1), // MonolithNebula
+            monolith(2), // MonolithStardust
+            monolith(3), // MonolithSolar
+            monolith(4), // MonolithMoonLord (`MoonLordSky(forPlayer: true)`)
+        ];
+        for (i, &in_zone) in zones.iter().enumerate() {
+            let is_active = self.cloud_active[i] || self.cloud_fade[i] > 0.001;
+            if in_zone != is_active {
+                if in_zone {
+                    self.cloud_active[i] = true;
+                    self.cloud_fade[i] = 0.002;
+                } else {
+                    self.cloud_active[i] = false;
+                }
+            }
+        }
+        // `SceneState.cs:109`: `ClosestNPCPosition[398] != Vector2.Zero`.
+        self.boss_moon_lord_active = metrics
+            .closest_npc_position
+            .get(398)
+            .is_some_and(|p| *p != [0.0, 0.0]);
+    }
+
+    /// `SkyManager.Update` (`SkyManager.cs:24-46`)'s per-iteration walk over
+    /// the cloud-alpha fades: `_fadeOpacity` moves +-0.01 toward the active
+    /// state, only while the sky is in `_activeSkies` (active, or fade still
+    /// above 0.001) (`SolarSky.cs:40-48`, `MoonLordSky.cs:28-41`).
+    pub(crate) fn update_cloud_skies(&mut self) {
+        for i in 0..self.cloud_fade.len() {
+            if self.cloud_active[i] || self.cloud_fade[i] > 0.001 {
+                if self.cloud_active[i] {
+                    self.cloud_fade[i] = (self.cloud_fade[i] + 0.01).min(1.0);
+                } else {
+                    self.cloud_fade[i] = (self.cloud_fade[i] - 0.01).max(0.0);
+                }
+            }
+        }
+    }
+
+    /// `SkyManager.ProcessCloudAlpha` (`SkyManager.cs:101-108`): the product
+    /// of every active sky's `GetCloudAlpha()`, clamped to `[0,1]`. Every
+    /// other ported sky keeps the base 1 (`CustomSky.cs:21-24`); the pillar
+    /// skies return `(1 - fade) * 0.3 + 0.7` (`SolarSky.cs:119-121`), the
+    /// for-player `MoonLordSky` `1 - fade` (`MoonLordSky.cs:72-75`), and the
+    /// boss `MoonLordSky` is 0 while active (`_fadeOpacity = 1`, `:84-87`).
+    pub(crate) fn process_cloud_alpha(&self) -> f32 {
+        let mut num = 1.0f32;
+        for i in 0..self.cloud_fade.len() {
+            if self.cloud_active[i] || self.cloud_fade[i] > 0.001 {
+                let fade = self.cloud_fade[i];
+                if i < 8 {
+                    num *= (1.0 - fade) * 0.3 + 0.7;
+                } else {
+                    num *= 1.0 - fade;
+                }
+            }
+        }
+        if self.boss_moon_lord_active {
+            num *= 0.0;
+        }
+        num.clamp(0.0, 1.0)
     }
 
     /// `PartySky.Draw`'s menu clear (`PartySky.cs:173-181`): on a front

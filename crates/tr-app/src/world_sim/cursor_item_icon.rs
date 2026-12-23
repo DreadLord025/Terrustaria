@@ -16,28 +16,28 @@
 //!
 //! Batch 1 (WIRED at `update_editing`'s tile-hover head): the altar hover
 //! icons — `TileInteractionsMouseOver`'s tile-26
-//! (`Player.cs:34524-34536`) and tile-237 (`:34309-34314`) arms, 4 cursor
+//! (`Player.cs:34851-34863`) and tile-237 (`:34634-34639`) arms, 4 cursor
 //! write sites.
 //!
 //! Batch 2 (WIRED at `update_editing`'s ItemCheck head): the `ItemCheck`
-//! head's held-item icon arms (`Player.cs:42615-42650`) — the fishing
+//! head's held-item icon arms (`Player.cs:43020-43055`) — the fishing
 //! pole's bait icon (push 6) and the Clentaminator/Terraformer's solution
 //! icon (push 10), 9 cursor write sites + the `Fishing_GetBait` scan
-//! (`:42254-42280`) they read.
+//! (`:42657-42683`) they read.
 //!
 //! Batch 3 (§5 arms 1-10, WIRED at the tile-hover head): the bed 79
-//! (`:33593-33610`, the bottom-side test + the snap-96 Sleeping Icon), the
+//! (`:33913-33931`, the bottom-side test + the snap-96 Sleeping Icon), the
 //! pylon 597 (`:33611-33658`), the constant arms 621/464/699
-//! (`:33659-33676`), the candles 33 (`:33677-33682`), the container TEXT
+//! (`:33659-33676`), the candles 33 (`:33998-34004`), the container TEXT
 //! arms 21/467 (`:33683-33690` → `TileInteractionsMouseOver_Containers`
-//! `:34755-34813`) and the fake-chest icon arms 441/468
-//! (`:33691-33732`, `WorldGen.GetChestIcon`). The styled drop tables
+//! `:35084-35142`) and the fake-chest icon arms 441/468
+//! (`:34013-34054`, `WorldGen.GetChestIcon`). The styled drop tables
 //! (`GetItemDrop_Beds/Candles/Chests`, `GetChestIcon` + the
 //! `Chest.Initialize` overrides) are ported here — `registry::tile_drop`
 //! is the style-0 slice only (research/244 §4.3).
 
-/// `Player.TileInteractionsMouseOver`'s altar arms (`Player.cs:34524-34536`
-/// tile 26, `:34309-34314` tile 237): the hover cursor icon for the
+/// `Player.TileInteractionsMouseOver`'s altar arms (`Player.cs:34851-34863`
+/// tile 26, `:34634-34639` tile 237): the hover cursor icon for the
 /// demon/crimson altar and the Lihzahrd altar. Returns the
 /// `cursorItemIconID` the arm writes; `None` = the kind has no altar arm.
 ///
@@ -55,14 +55,14 @@
 ///
 /// Wiring (research/244 phase 1, WIRED): `update_editing`'s tile-hover head
 /// (`editing.rs`, the `TileInteractionsCheck` → `TileInteractionsMouseOver`
-/// seam, `Player.cs:32039`) sets `noThrow = 2` + `cursorItemIconEnabled =
+/// seam, `Player.cs:32334`) sets `noThrow = 2` + `cursorItemIconEnabled =
 /// true` BEFORE the ID write (both arms, `:34526-34527`/`:34311-34312`),
 /// and the layer-40 ID override draws it. The g86 outline pass is the
 /// SELECTION feedback; this icon is the distinct hover overlay (ANALYSIS
 /// "The altar-26 SUMMON-USE chain — census").
 pub(crate) fn altar_hover_icon(kind: u16, frame_x: i16) -> Option<u16> {
     match kind {
-        // `Player.cs:34524-34536` — the demon/crimson altar.
+        // `Player.cs:34851-34863` — the demon/crimson altar.
         26 => {
             let mut num41 = frame_x as i32 / 18;
             let mut num42 = 0;
@@ -72,13 +72,13 @@ pub(crate) fn altar_hover_icon(kind: u16, frame_x: i16) -> Option<u16> {
             }
             Some(if num42 == 0 { 6135 } else { 6136 })
         }
-        // `Player.cs:34309-34314` — the Lihzahrd altar.
+        // `Player.cs:34634-34639` — the Lihzahrd altar.
         237 => Some(1293),
         _ => None,
     }
 }
 
-/// `Player.Fishing_GetBait` (`Player.cs:42254-42280`): the bait scan the
+/// `Player.Fishing_GetBait` (`Player.cs:42657-42683`): the bait scan the
 /// `ItemCheck` head's pole icon reads — the ammo slots 54-57 FIRST
 /// (`inventory[54..58]`, the port's `equip.ammo`), then the grid 0-49
 /// (`inventory[0..50]`, NOT the coin rows — the C# loop is `j < 50`).
@@ -116,7 +116,7 @@ pub(crate) const BAIT_ICON_PUSH: i32 = 6;
 /// See [`BAIT_ICON_PUSH`] — the solution arm's push (`Player.cs:42633`).
 pub(crate) const SOLUTION_ICON_PUSH: i32 = 10;
 
-/// `Player.ItemCheck`'s head icon arms (`Player.cs:42615-42650`), the
+/// `Player.ItemCheck`'s head icon arms (`Player.cs:43020-43055`), the
 /// local-player block (`Main.myPlayer == whoAmI`, `:42608`). Both arms
 /// gate on `!cursorItemIconEnabled` — an earlier hover arm (the tile pass
 /// runs first in `Player.Update`) wins; the held-item icon only fills an
@@ -320,8 +320,8 @@ pub(crate) fn item_drop_chests(style: i32, second_type: bool) -> u16 {
     tr_core::edit::item_drop_chests(style, second_type)
 }
 
-/// `WorldGen.GetChestIcon` (`WorldGen.cs:57989-58004`) + the
-/// `Chest.Initialize` overrides (`Chest.cs:229-257`): the hover icon for
+/// `WorldGen.GetChestIcon` (`WorldGen.cs:58578-58593`) + the
+/// `Chest.Initialize` overrides (`Chest.cs:225-253`): the hover icon for
 /// a chest style. The bounds are the icon-array lengths (52 / 38,
 /// `Chest.cs:3675-3676`), NOT the drop table's style space; out-of-range
 /// returns 0 (the C# `result` init). The overrides: base 2→327, 4→329,
@@ -332,7 +332,7 @@ pub(crate) fn chest_icon(style: i32, containers2: bool) -> u16 {
             return 0;
         }
         if style == 13 {
-            return 4714; // `Chest.cs:251`
+            return 4714; // `Chest.cs:247`
         }
         item_drop_chests(style, true)
     } else {
@@ -340,9 +340,9 @@ pub(crate) fn chest_icon(style: i32, containers2: bool) -> u16 {
             return 0;
         }
         match style {
-            2 | 36 | 38 | 40 => 327, // `Chest.cs:236/:243-245`
-            4 => 329,                // `:237`
-            23..=27 => (1533 + style - 23) as u16, // `:238-242`
+            2 | 36 | 38 | 40 => 327, // `Chest.cs:232/:239-241`
+            4 => 329,                // `:233`
+            23..=27 => (1533 + style - 23) as u16, // `:234-238`
             _ => item_drop_chests(style, false),
         }
     }
@@ -373,7 +373,7 @@ pub(crate) fn within_snapping_range(p: &crate::player::Player, x: i32, y: i32, d
 }
 
 /// The tile-hover arms 1-6 + 9-10 (§5 rows 1-6/9-10,
-/// `Player.cs:33593-33682`/`:33691-33732`): the constant/style decode
+/// `Player.cs:33913-34004`/`:34013-34054`): the constant/style decode
 /// arms that write `noThrow = 2` + `enabled = true` + an ID. Returns
 /// `(id, arm_writes)` — `id == 0` means the arm fired `noThrow = 2` but
 /// left enabled/ID untouched (the fake chests' icon-0 refusal,
@@ -381,7 +381,7 @@ pub(crate) fn within_snapping_range(p: &crate::player::Player, x: i32, y: i32, d
 /// (the bed's out-of-snap top side, `:33597`'s gate fails). `None` = the
 /// kind has no arm here (the caller falls through).
 ///
-/// * 79 bed (`:33593-33610`): the bottom side draws
+/// * 79 bed (`:33913-33931`): the bottom side draws
 ///   `GetItemDrop_Beds(frameY/36)`; the top side draws the Sleeping Icon
 ///   5013 ONLY within the 96-px snap range.
 /// * 597 pylon (`:33932-33979`): `GetPylonItemTypeFromTileStyle(frameX/54)`
@@ -390,8 +390,8 @@ pub(crate) fn within_snapping_range(p: &crate::player::Player, x: i32, y: i32, d
 ///   kept for the citation; the port uses `PylonType::item_id_from_tile_style`
 ///   (`tr-core/pylons.rs`, raw `frameX/54`: style 0/11+/256+ → 4876).
 /// * 621 → 3750, 464 → 3814, 699 → 5482 (the constant arms).
-/// * 33 candles (`:33677-33682`): `GetItemDrop_Candles(frameY/22)`.
-/// * 441/468 fake chests (`:33691-33732`): `GetChestIcon(frameX/36,
+/// * 33 candles (`:33998-34004`): `GetItemDrop_Candles(frameY/22)`.
+/// * 441/468 fake chests (`:34013-34054`): `GetChestIcon(frameX/36,
 ///   kind == 468)`; icon 0 → enabled/ID stay (noThrow still 2). The C#'s
 ///   `num/num2` origin decode is dead for the icon (the style is the
 ///   hovered cell's own `frameX/36`).
@@ -440,7 +440,7 @@ pub(crate) fn hover_icon_simple(
     }
 }
 
-/// `Player.TileInteractionsMouseOver_Containers` (`Player.cs:34755-34813`)
+/// `Player.TileInteractionsMouseOver_Containers` (`Player.cs:35084-35142`)
 /// — the chest hover TEXT arm (tiles 21/467). Returns the writes the
 /// caller applies: `(id, text, enabled, found)`. `id` is the
 /// `-1` sentinel unless the style-name collapse finds an icon; `text` is
@@ -880,7 +880,7 @@ mod tests {
         crate::item::ItemSlot { kind, name: "", count, prefix: 0 }
     }
 
-    /// W4-g86 batch 2 — `Fishing_GetBait` (`Player.cs:42254-42280`): the
+    /// W4-g86 batch 2 — `Fishing_GetBait` (`Player.cs:42657-42683`): the
     /// ammo row wins over the grid, the first live bait slot wins inside
     /// a row, an empty stack is skipped, and no bait returns (0, 0).
     /// WRITTEN NOT RUN (code-only lane).
@@ -1021,7 +1021,7 @@ mod tests {
     }
 
     /// `GetItemDrop_Chests` (`WorldGen.cs:41554-41839`) + `GetChestIcon`
-    /// (`:57989-58004`) + the `Chest.Initialize` overrides
+    /// (`:58578-58593`) + the `Chest.Initialize` overrides
     /// (`Chest.cs:236-251`): the base/second families, the bounds (52/38)
     /// and the override rows.
     #[test]
@@ -1063,7 +1063,7 @@ mod tests {
         assert!(bed_bottom_side(126));
     }
 
-    /// The bed hover arm (`Player.cs:33593-33610`): the bottom side draws
+    /// The bed hover arm (`Player.cs:33913-33931`): the bottom side draws
     /// the style's bed item; the top side draws the Sleeping Icon 5013
     /// ONLY within the 96-px snap; out of snap writes NOTHING.
     #[test]
@@ -1110,7 +1110,7 @@ mod tests {
     }
 
     /// The constant + candle arms (`Player.cs:33659-33682`) + the
-    /// fake-chest icon arms (`:33691-33732`).
+    /// fake-chest icon arms (`:34013-34054`).
     #[test]
     fn w4_g86_the_constant_candle_and_fake_chest_arms() {
         let app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -1130,7 +1130,7 @@ mod tests {
         assert_eq!(hover_icon_simple(1, 0, 0, &p, 0, 0), None);
     }
 
-    /// `TileInteractionsMouseOver_Containers` (`Player.cs:34755-34813`):
+    /// `TileInteractionsMouseOver_Containers` (`Player.cs:35084-35142`):
     /// the no-chest default text, the named-chest text, the style-name
     /// collapse → the icon (the 3988→306 remap), the -1 sentinel. The
     /// lang lock + English init pin the style-name strings (the

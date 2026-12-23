@@ -1149,7 +1149,7 @@ mod tests {
             .expect("the generic sprite emit");
         assert!(
             call < emit,
-            "the chain draws AHEAD of the generic sprite emit (:30136)"
+            "the chain draws AHEAD of the generic sprite emit (:30890)"
         );
     }
 

@@ -2042,6 +2042,10 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
     fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
         let mut drops = Vec::new();
         let opened = edit::open_door(&mut self.app.world, x, y, direction, &mut drops, None, self.app.rngs.stream(crate::app::RngKey::UpdateNpcs));
+        // Audit 4 p02188 c25769 — `WorldGen.OpenDoor` runs its cleanup
+        // `KillTile`s (and their drop rolls) BEFORE `PlaySound(8)`
+        // (`WorldGen.cs:38130-38143`): spawn the drops before the door cue.
+        spawn_town_door_drops(self.app, &drops);
         if opened {
             self.app.audio.play_door_sound(
                 true,
@@ -2051,7 +2055,6 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
             );
             self.app.world_key = None;
         }
-        spawn_town_door_drops(self.app, &drops);
         opened
     }
 

@@ -34,8 +34,9 @@
 //!   only what the chain did AFTER its C# `AddLight`. Every first-ladder
 //!   light precedes the generic fadeIn ramp/burn-out (`Dust.cs:2158-2206`)
 //!   and, for `noGravity` dust with `fadeIn == 0`, the final `:2412-2419`
-//!   tail (`scale -= 0.04f`, the caller's `particles.rs:505-511` `else if`),
-//!   so [`pre_ramp_scale`] inverts both steps once and each arm adds its own
+//!   tail (`scale -= 0.04f`, `particles.rs` `update_dust`, `Dust.cs:2412-2419`),
+//!   so [`pre_ramp_scale`] (the bare-record fallback) inverts both steps once
+//!   and each arm adds its own
 //!   order: 206/174 read it directly (the chain's decrement matches the C#
 //!   arm's), 230 recovers the PRE-increment value (the C# light reads it
 //!   before `:658`), 309 recovers the PRE-shrink (`/ 0.97`, the light
@@ -48,12 +49,12 @@
 //!   reads [`Dust::custom_float`]; `None` takes the `else` (`:946`). The
 //!   follower halves (325/86-92/263/264/182/261/230's `position += owner
 //!   delta`) are position mutations, not lights — S1-E-3.
-//! * **The second chain's lights (`Dust.cs:1128-2389`, 52 sites)** — the
-//!   147/156-family glow sticks, the moon-lord/boss dusts, the 213/260
-//!   fadeIn ramp's neighbours — interleave their `AddLight` with
-//!   velocity/scale mutations, `Main.rand` draws and `customData` reads;
-//!   they land with S1-E-3's chain port. (213/260's own light at `:800` is
-//!   in the FIRST ladder and IS ported — the minecart wheel sparks glow.)
+//! * **The second chain's lights (`Dust.cs:1128-2389`, the other 52 sites)**
+//!   live in `dust_lights_b.rs` (`feed_dust_chain_lights`, 42 + 52 = the
+//!   family's 94 sites), fed immediately after this feed in
+//!   `app/frame/draw.rs` in the same slot order; they are NOT dropped. (213/
+//!   260's own light at `:800` is in the FIRST ladder and is ported here — the
+//!   minecart wheel sparks glow.)
 //!
 //! The feed runs in the frame pass (`app/frame/draw.rs`) beside the item and
 //! NPC feeds, after the step, in `Main.dust` slot order — the same order
@@ -92,13 +93,19 @@ fn cap(v: f32, m: f32) -> f32 {
 /// * `fadeIn == 0` (or >= 100): 304 skips the burn-out, the sparks lose 0.2,
 ///   the rest 0.01. Afterwards the `Dust.cs:2412-2419` final `else if`
 ///   (`dust.type != 304 && dust.noGravity`, `dust.fadeIn == 0f`) takes a
-///   further `scale -= 0.04f` (`particles.rs:505-511`), so every non-304
+///   further `scale -= 0.04f` (`particles.rs` `update_dust`, `Dust.cs:2412-2419`),
+///   so every non-304
 ///   `noGravity` dust with `fadeIn == 0` recovers another +0.04 here.
 ///
 /// 235's `+0.007` plus the player-distance damping is not invertible from the
-/// record and 235 has no arm in this module. A ramp tick that crosses `fadeIn`
-/// (PRE in (0,100), POST 0) is indistinguishable from a spawn-time 0 — the
-/// same one-tick limit the 261 arm documents.
+/// record and 235 has no arm in this module. This function is only the
+/// BARE-RECORD fallback (no stamped scratch): a ramp tick that crosses `fadeIn`
+/// (PRE in (0,100), POST 0) is indistinguishable from a spawn-time 0 here.
+/// The live path reads [`Dust::arm_light_scale`], stamped by
+/// `dust_physics::type_chain` before the fadeIn branch (`Dust.cs:2158`), so the
+/// crossing tick (PRE in (0,100) → POST 0) is exact: the stamp is the arm's
+/// AddLight-time scale itself (neither the ramp increment nor the
+/// burn-out/noGravity tail is in it).
 fn pre_ramp_scale(d: &Dust) -> f32 {
     if d.fade_in > 0.0 && d.fade_in < 100.0 {
         match d.dust_type {
@@ -266,7 +273,10 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
     // ramp/burn-out (`Dust.cs:2158-2206`), so the pool record is already
     // offset by it: recover the PRE-tail scale once and let each arm add
     // only its own C# order (see [`pre_ramp_scale`]).
-    let pre = pre_ramp_scale(d);
+    // The live path carries the exact AddLight-time scale stamped by
+    // `dust_physics::type_chain` (`Dust::arm_light_scale`); only a bare
+    // record (no stamped scratch) falls back to inverting the POST record.
+    let pre = d.arm_light_scale.unwrap_or_else(|| pre_ramp_scale(d));
     let rgb: [f32; 3] = match d.dust_type {
         // `:491-498` — ShimmerSpark: `color/255 * scale` per channel, the
         // `AddLight(Vector2, r, g, b)` overload (`Lighting.cs:144-147`).
@@ -274,7 +284,9 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
         // `scale *= 0.97f`, now the chain's): recover it from the
         // PRE-tail scale.
         309 => {
-            let shrink = pre / 0.97;
+            // Stamped: the entry scale IS the pre-shrink light scale; bare
+            // record: undo `*= 0.97` on the PRE-tail scale.
+            let shrink = d.arm_light_scale.unwrap_or(pre / 0.97);
             [
                 d.color.r as f32 / 255.0 * shrink,
                 d.color.g as f32 / 255.0 * shrink,
@@ -376,7 +388,9 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
         // incremented scale, so recover the PRE-increment value from the
         // PRE-tail scale (`pre - 0.02`).
         230 => {
-            let num10 = (pre - 0.02) * 0.6;
+            // Stamped: the entry scale IS the pre-increment light scale;
+            // bare record: undo the chain's `+= 0.02` on the PRE-tail scale.
+            let num10 = d.arm_light_scale.unwrap_or(pre - 0.02) * 0.6;
             [num10 * (num10 * 0.5), num10 * (num10 * 0.9), num10 * num10]
         }
         // `:675-689` — type 172: `scale*0.5` cap 1, (0, 0.25, 1).
@@ -414,13 +428,17 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             if d.no_light || d.no_light_emittance {
                 return None;
             }
-            let pre = if d.fade_in > 0.0 && d.fade_in < 100.0 {
-                d.scale - 0.03 + 0.0025
-            } else if d.fade_in == 0.0 && d.no_gravity {
-                d.scale + 0.01 + 0.04
-            } else {
-                d.scale + 0.0025 + 0.01
-            };
+            // Stamped: the entry scale IS the pre-drift light scale (the
+            // stamp is taken before the drift and before the fadeIn branch).
+            let pre = d.arm_light_scale.unwrap_or_else(|| {
+                if d.fade_in > 0.0 && d.fade_in < 100.0 {
+                    d.scale - 0.03 + 0.0025
+                } else if d.fade_in == 0.0 && d.no_gravity {
+                    d.scale + 0.01 + 0.04
+                } else {
+                    d.scale + 0.0025 + 0.01
+                }
+            });
             let num17 = cap(pre * 0.3, 1.0);
             [0.4 * num17, 0.6 * num17, 0.7 * num17]
         }
@@ -596,6 +614,9 @@ mod tests {
             dust_type: ty,
             scale,
             position: pos,
+            // A bare test record stands for a dust that ran the update body
+            // this tick (the feed keys on `lit`, not `active`).
+            lit: true,
             ..Default::default()
         }
     }
@@ -633,9 +654,10 @@ mod tests {
     }
 
     #[test]
-    fn the_cursed_torch_dust_always_takes_the_no_custom_data_branch() {
-        // `:934-948` — 75: cap 1, torch id 8 = [1.0, 1.6, 0.5]. The
-        // `customData is float` branch is dropped with the field.
+    fn the_cursed_torch_dust_takes_both_custom_data_branches() {
+        // `:934-948` — 75: cap 1, torch id 8 = [1.0, 1.6, 0.5]. Without a
+        // float `customData` the `else` (`:946`) uses `num30`; with one the
+        // `customData is float` branch (`:940-943`) uses `num30 * cd`.
         let got = dust_light(&dust(75, 1.0, Vec2::ZERO), &params()).unwrap().2;
         assert_eq!(got, [1.0, 1.6, 0.5]);
         // Record 0.5 (post-burn-out from 0.51): the PRE-tail scale is 0.51,
@@ -643,6 +665,12 @@ mod tests {
         let n = (0.5f32 + 0.01) * 1.4;
         let got = dust_light(&dust(75, 0.5, Vec2::ZERO), &params()).unwrap().2;
         assert_eq!(got, [n, 1.6 * n, 0.5 * n]);
+        // Float customData 0.5: the amount is `num30 * 0.5`.
+        let mut d = dust(75, 0.5, Vec2::ZERO);
+        d.custom_float = Some(0.5);
+        let scaled = n * 0.5;
+        let got = dust_light(&d, &params()).unwrap().2;
+        assert_eq!(got, [scaled, 1.6 * scaled, 0.5 * scaled]);
     }
 
     #[test]
@@ -916,7 +944,7 @@ mod tests {
     fn the_no_gravity_fade_in_zero_tail_lowers_every_arm() {
         // `Dust.cs:2412-2419`: after the fadeIn burn-out (`:2196-2206`), a
         // non-304 `noGravity` dust with `fadeIn == 0` takes `scale -= 0.04f`
-        // (`particles.rs:505-511`). Every first-ladder light precedes it, so
+        // (`particles.rs` `update_dust`, `Dust.cs:2412-2419`). Every first-ladder light precedes it, so
         // [`pre_ramp_scale`] must add the 0.04 back (a18-007 / c0614).
         let p = params();
 
@@ -949,17 +977,26 @@ mod tests {
             dust_light(&d, &p).unwrap().2,
             [n * n, n * (n * 0.2), n * (n * 0.1)]
         );
-        // 206 (`:813-824`): arm −0.1, burn-out −0.01, tail −0.04: record 0.84
-        // recovers the 0.9 pre-decrement scale → num22 = 0.9*0.4.
-        let mut d = dust(206, 0.84, Vec2::ZERO);
+        // 206 (`:813-824`): a noGravity dust with fadeIn 0 spawned at scale 1.0
+        // takes the arm's −0.1 (`:815`), the burn-out −0.01 (`:2204`) and the
+        // tail −0.04 (`:2417`), so the POST record is 1.0-0.1-0.01-0.04 = 0.85
+        // and the light reads the 0.9 scale (num22 = 0.9*0.4). Pin the C#
+        // literal 0.9 (not derived from the record): adding the offsets back
+        // lands 1 ULP above 0.9f32, so compare with a tight tolerance.
+        let mut d = dust(206, 0.85, Vec2::ZERO);
         d.no_gravity = true;
         d.fade_in = 0.0;
-        let pre = 0.84f32 + 0.01 + 0.04;
-        let n = pre * 0.4;
-        assert_eq!(
-            dust_light(&d, &p).unwrap().2,
-            [n * (n * 0.1), n * (n * 0.6), n * n]
-        );
+        let n = 0.9f32 * 0.4;
+        let want = [n * (n * 0.1), n * (n * 0.6), n * n];
+        let got = dust_light(&d, &p).unwrap().2;
+        for i in 0..3 {
+            assert!(
+                (got[i] - want[i]).abs() < 1e-6,
+                "channel {i}: {} vs C# {}",
+                got[i],
+                want[i]
+            );
+        }
         // 213 (`:780-801`): arm −0.2, tail −0.04: record 0.76 recovers 1.0 →
         // num20 = 1.0 / 2.5 * 0.2.
         let mut d = dust(213, 0.76, Vec2::ZERO);
@@ -990,8 +1027,10 @@ mod tests {
     #[test]
     fn an_unported_type_is_dark() {
         // 268 (the flying sand) has no AddLight arm in the ported range;
-        // 153 (the web puff) likewise. The second chain's types (e.g. 227)
-        // wait for S1-E-3.
+        // 153 (the web puff) likewise. The second chain's types (e.g. 159)
+        // are fed by `dust_lights_b.rs::feed_dust_chain_lights`, not here;
+        // 227 is a ChildSafety DangerousDust id (`Dust.cs:453-474`), not a
+        // light type.
         let p = params();
         for ty in [268, 153, 227, 0, 16] {
             assert!(dust_light(&dust(ty, 1.0, Vec2::ZERO), &p).is_none());
@@ -1006,6 +1045,7 @@ mod tests {
         *pool.slot_mut(5) = dust(213, 2.5, Vec2::new(64.0, 64.0));
         let mut dead = dust(6, 1.0, Vec2::ZERO);
         dead.active = false;
+        dead.lit = false;
         *pool.slot_mut(3) = dead;
         let mut lights = EntityLights::default();
         feed_dust_lights(&pool, &params(), &mut lights);
@@ -1019,6 +1059,26 @@ mod tests {
         feed_dust_lights(&pool, &params(), &mut again);
         again.end_frame();
         assert_eq!(again.key(), lights.key());
+    }
+
+    #[test]
+    fn the_feed_lights_a_dust_that_was_killed_in_this_tick() {
+        // C# `Dust.cs:2420-2423` sets `active = false` after the AddLight
+        // arms (`:491-1120`) and there is no `continue`: a dust the update
+        // body deactivated still lights on its final tick. `update_dust`
+        // marks that with `lit` (cleared on slots that never ran the body).
+        let mut pool = DustPool::new();
+        let mut dying = dust(6, 1.0, Vec2::new(32.0, 32.0));
+        dying.active = false; // killed at the tail this tick
+        dying.lit = true; // ...but the body ran
+        *pool.slot_mut(1) = dying;
+        let mut lights = EntityLights::default();
+        feed_dust_lights(&pool, &params(), &mut lights);
+        lights.end_frame();
+        let vis = lights.visible();
+        assert_eq!(vis.len(), 1, "the dying dust still emits its final light");
+        assert_eq!((vis[0].x, vis[0].y), (2, 2));
+        assert_eq!(vis[0].rgb, [0.6, 0.6 * 0.65, 0.6 * 0.4]);
     }
 
     #[test]
@@ -1066,6 +1126,59 @@ mod tests {
                 .visible()
                 .iter()
                 .any(|l| l.rgb == [0.6, 0.6 * 0.65, 0.6 * 0.4])
+        );
+    }
+
+    #[test]
+    fn a_fade_in_crossing_tick_reads_the_stamped_pre_ramp_scale() {
+        // `Dust.cs:2158-2194` branches on the PRE-update `fadeIn`: type 182
+        // with PRE fadeIn 0.5, scale 0.5, noGravity takes the ramp (+0.03 ->
+        // 0.53 > 0.5, fadeIn = 0), skips the burn-out branch, then the
+        // `:2412-2419` noGravity tail takes -0.04 -> post 0.49. The `:706`
+        // light read the PRE-ramp 0.5. The POST record (fadeIn 0, noGravity)
+        // looks like a spawn-time 0, which made the old inversion read
+        // 0.49+0.01+0.04 = 0.54; the stamped `arm_light_scale` keeps 0.5.
+        let mut d = dust(182, 0.5, Vec2::ZERO);
+        d.fade_in = 0.5;
+        d.no_gravity = true;
+        let mut rng = UnifiedRandom::new(7);
+        let w = tr_core::World::new(String::from("dust_lights"), 16, 16);
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| false;
+        let light = |_: i32, _: i32| Color::WHITE;
+        let mut spawns: Vec<tr_core::dust_physics::DustChildSpawn> = Vec::new();
+        let mut sand = 0;
+        let mut snow = 0;
+        let mut env = tr_core::dust_physics::DustPhysicsEnv {
+            world: &w,
+            show_sandstorm_visuals: false,
+            player_vx: 0.0,
+            player_vy: 0.0,
+            player_wet: false,
+            player_centers: &[],
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &light,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
+        assert!(!tr_core::dust_physics::type_chain(&mut d, &mut rng, &mut env));
+        // The caller's `:2412-2419` tail (`particles.rs::update_dust_impl`).
+        d.velocity *= 0.92;
+        if d.fade_in == 0.0 {
+            d.scale -= 0.04;
+        }
+        assert!((d.scale - 0.49).abs() < 1e-6, "post record: ramp then tail");
+        assert_eq!(d.fade_in, 0.0, "fadeIn reset on the crossing tick");
+        let num16 = 0.5f32 * 0.25;
+        assert_eq!(
+            dust_light(&d, &params()).unwrap().2,
+            [
+                num16 * num16,
+                num16 * (num16 * 0.2),
+                num16 * (num16 * 0.1)
+            ]
         );
     }
 }

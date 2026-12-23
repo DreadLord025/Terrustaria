@@ -2973,7 +2973,23 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
         if !mouse_down {
             app.ingame_options.controls.release_drag();
         }
-        // `FadedMouseOver` (`UIManageControls.cs:924-929`): the Back plate's
+        // `UIKeybindingSliderItem.cs:94-105` + `UIScrollbar.cs:109-112`: while
+        // the left button is held the locked slider bar / scrollbar re-derives
+        // its value EVERY frame (`DrawSelf`), not only on `CursorMoved`; a held
+        // pointer dragged into a bar latches `rightLock` there (`:102-105`).
+        if mouse_down {
+            app.ingame_options.controls.drag(screen, app.hud_pointer(), true);
+        }
+        // `UIKeybindingSliderItem.cs:106-109`: a hovered slider row runs its
+        // `_SlideGamepadAction` every frame while the profile allows editing
+        // (the port's `step_deadzone_slider`/`step_radial_hold`/
+        // `step_inventory_move`). No gamepad axis source exists yet, so the
+        // left-stick X is `0.0` (no deflection → the step writes nothing).
+        let pointer = app.hud_pointer();
+        app.ingame_options
+            .controls
+            .slide_gamepad_hovered(screen, pointer, 0.0);
+        // `FadedMouseOver` (`UIManageControls.cs:936-941`): the Back plate's
         // hover-enter tick.
         let back_hover = crate::ui::in_rect(app.hud_pointer(), l.back);
         let back_tick = app.ingame_options.controls.back_hover_tick(back_hover);
@@ -3112,8 +3128,12 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
             screen,
             mouse,
         ) == Some(crate::ui::manage_controls::ControlsAction::Back);
+        // `CopyGameplaySettingsFrom`/`CopyMapSettingsFrom` reset rows
+        // (`UIManageControls.cs:505-534`, sp9/sp11) edit the C# live profile
+        // directly; push those rows into `settings.keybinds`/`map_binds`.
+        app.sync_controls_binds();
         // `SnapButtonClick`/`RadialButtonClick`'s sound 12
-        // (`UIManageControls.cs:744`/`:780`).
+        // (`UIManageControls.cs:755`/`:791`).
         if app.ingame_options.controls.take_click_cue() {
             app.audio.play_menu("Menu_Tick");
         }

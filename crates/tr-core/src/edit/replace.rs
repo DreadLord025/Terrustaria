@@ -166,7 +166,7 @@ pub fn is_tile_replaceable(world: &World, x: i32, y: i32) -> bool {
                         || (fx == 88 && (66..=110).contains(&fy))
                         || fy >= 198;
                 }
-                // `:62362-62369` тАФ the palm's two refusal columns.
+                // `:62965-62972` тАФ the palm's two refusal columns.
                 if above.kind == 323 {
                     return !(above.frame_x == 66 || above.frame_x == 220);
                 }
@@ -222,7 +222,8 @@ fn do_actual_replacement_area(
     h: i32,
     frame_offset_x: i32,
     frame_offset_y: i32,
-) {
+    rng: &mut UnifiedRandom,
+) -> Vec<(i32, i32, TileKill)> {
     for i in 0..w {
         for j in 0..h {
             if let Some(t) = world.tile_mut(x + i, y + j) {
@@ -235,18 +236,26 @@ fn do_actual_replacement_area(
         }
     }
     ensure_frame_important(world, target);
+    let mut tail = Vec::with_capacity((w * h) as usize);
     for k in 0..w {
         for l in 0..h {
-            // `SquareTileFrame(x, y)` per cell (`:63291`) тАФ the tile-only
-            // helper (the C# area tail calls no `SquareWallFrame`).
-            framing::reframe_tiles_area(world, x + k, y + l, 1, true);
+            // `SquareTileFrame(topLeftX + k, topLeftY + l)` per cell
+            // (`:63291`): the full 3x3 `TileFrame` walk (the
+            // `TileFrameImportant` Check* dispatch + the generic framing +
+            // the `CheckTorch` kills), not the cosmetic-only helper.
+            tail.push((
+                x + k,
+                y + l,
+                crate::edit::square_tile_frame_record(world, x + k, y + l, rng),
+            ));
         }
     }
+    tail
 }
 
 /// `WorldGen.GetRainbowPaintIDForPosition(x, y, wiggly)`
 /// (`WorldGen.cs:24732-24744`): the rainbow micro-seed's sand paint.
-fn rainbow_paint_id(x: i32, y: i32, wiggly: bool) -> u8 {
+pub(super) fn rainbow_paint_id(x: i32, y: i32, wiggly: bool) -> u8 {
     let mut num = x;
     let mut num2 = y;
     if wiggly {
@@ -280,16 +289,17 @@ fn do_actual_replacement_single(
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rainbow_sand: bool,
     tenth_anniversary_plain: bool,
-) {
-    // `:62609` — `EliminateNaturalExtras` runs in `replace_tile_commit`
+    rng: &mut UnifiedRandom,
+) -> (i32, i32, TileKill) {
+    // `:63219` — `EliminateNaturalExtras` runs in `replace_tile_commit`
     // ahead of this call (the records collect into the plan there).
     let Some(old) = world.tile(ox, oy).copied() else {
-        return;
+        return (ax, ay, TileKill::default());
     };
     let old_kind = old.kind;
     if let Some(t) = world.tile_mut(ox, oy) {
         t.kind = target;
-        // `:62612-62619` — the style rows.
+        // `:63222-63229` — the style rows.
         if td::SET_PLATFORMS.has(target) || target == 380 {
             t.frame_y = (style * 18) as i16;
         }
@@ -298,7 +308,7 @@ fn do_actual_replacement_single(
         }
     }
     clear_block_paint_and_coating(world, ox, oy);
-    // `:62621-62630` — the flatten gate (`CanPoundTile(topLeftX, topLeftY)`).
+    // `:63231-63240` — the flatten gate (`CanPoundTile(topLeftX, topLeftY)`).
     let mut flag = !can_pound_tile(world, ax, ay, false, chest_holds_items);
     if td::SET_PLATFORMS.has(old_kind) && td::SET_PLATFORMS.has(target) {
         flag = false;
@@ -309,7 +319,7 @@ fn do_actual_replacement_single(
             t.flags &= !crate::tile::FLAG_HALF_BRICK;
         }
     }
-    // `:62631-62641` — the sand paints. `RainbowSandAndBlackSandWalls` =
+    // `:63241-63251` — the sand paints. `RainbowSandAndBlackSandWalls` =
     // `Main.onlyShimmerOceanWorlds` (`SpecialSeedFeatures.cs:93`, the
     // drunk+tenth !remix !zenith !bees combo — `Main.cs:2674-2684`) and
     // `tenthAnniversaryWorld && !remix && !notTheBees && !dontStarve` ride
@@ -329,19 +339,22 @@ fn do_actual_replacement_single(
         }
     }
     touch(world, ox, oy);
-    // `:62642-62645` — the truncates-walls membership change re-frames the
+    // `:63252-63255` — the truncates-walls membership change re-frames the
     // WALL square only (`SquareWallFrame(topLeftX, topLeftY)`, `:63254`; the
     // port's `reframe_walls_area` — no tile pass).
     if td::SET_TRUNCATES_WALLS.has(target) != td::SET_TRUNCATES_WALLS.has(old_kind) {
         framing::reframe_walls_area(world, ax, ay, 1, true);
     }
-    // `:62646` — `SquareTileFrame(topLeftX, topLeftY)` — tile-only
-    // (`reframe_tiles_area`), anchored on the moved top-left.
-    framing::reframe_tiles_area(world, ax, ay, 1, true);
+    // `:63256` — `SquareTileFrame(topLeftX, topLeftY)`: the full 3x3
+    // `TileFrame` walk anchored on the moved top-left (the
+    // `TileFrameImportant` Check* dispatch, the generic framing and the
+    // `CheckTorch` kills), returned to the caller.
+    let tail = crate::edit::square_tile_frame_record(world, ax, ay, rng);
+    (ax, ay, tail)
 }
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
-/// (`WorldGen.cs:62558-62580`) тАФ the world-state half, split into the
+/// (`WorldGen.cs:63167-63189`) — the world-state half, split into the
 /// gate/anchor phase ([`replace_tile_prepare`]) and the write phase
 /// ([`replace_tile_commit`]) so the caller can run the C# tails (dust тЖТ
 /// sound тЖТ drops тЖТ fossil тЖТ rigged-switch) between them in the source
@@ -361,10 +374,10 @@ pub fn replace_tile_prepare(
 ) -> Option<ReplaceOutcome> {
     let old = world.tile(x, y).copied()?;
     if !would_tile_replacement_work(world, target, x, y) {
-        return None; // `:62561-62564`
+        return None; // `:63170-63173`
     }
     if !is_tile_replaceable(world, x, y) {
-        return None; // `:62565-62568`
+        return None; // `:63174-63177`
     }
     let (mut ax, mut ay) = (x, y);
     move_replace_tile_anchor(&mut ax, &mut ay, target, &old);
@@ -379,14 +392,16 @@ pub fn replace_tile_prepare(
     })
 }
 
-/// The write phase тАФ `ReplaceTile_DoActualReplacement`
-/// (`WorldGen.cs:62582-62605`) over a prepared plan. The rigged-chest
-/// `HitSwitch` + `SendData(59)` (`:62586-62590`) is app-side: the caller
+/// The write phase — `ReplaceTile_DoActualReplacement`
+/// (`WorldGen.cs:63191-63215`) over a prepared plan. The rigged-chest
+/// `HitSwitch` + `SendData(59)` (`:63195-63198`) is app-side: the caller
 /// probes `IsChestRigged(plan.x, plan.y)` BEFORE this call (the frame
 /// check reads the OLD tiles). The `EliminateNaturalExtras` kills'
-/// object drops collect into `plan.drops` тАФ the C# `KillTile` there drops
+/// object drops collect into `plan.drops` — the C# `KillTile` there drops
 /// on the host (`KillTile_DropItems` under `netMode != 1`, `:64489-64492`),
-/// and `net_apply`'s host arm resolves the records.
+/// and `net_apply`'s host arm resolves the records. The `SquareTileFrame`
+/// tail's Check*/torch kills (`:63256`/`:63291`) also ride `plan.kills`
+/// (complete `TileKill` records) for the caller to resolve.
 pub fn replace_tile_commit(
     world: &mut World,
     plan: &mut ReplaceOutcome,
@@ -399,14 +414,17 @@ pub fn replace_tile_commit(
 ) {
     let (ax, ay) = (plan.x, plan.y);
     if td::SET_BASIC_CHEST.has(target) {
-        do_actual_replacement_area(world, target, style, ax, ay, 2, 2, 0, 0);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 2, 2, 0, 0, rng);
+        plan.kills.extend(tail);
     } else if td::SET_BASIC_DRESSER.has(target) {
-        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, 0);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, 0, rng);
+        plan.kills.extend(tail);
     } else if td::SET_CAMPFIRES.has(target) {
         let offset_y = if plan.old.frame_y >= 36 { 36 } else { 0 };
-        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y, rng);
+        plan.kills.extend(tail);
     } else {
-        // The extras clear runs FIRST inside `_Single` (`:62609`). The C#
+        // The extras clear runs FIRST inside `_Single` (`:63219`). The C#
         // `KillTile(x, y-1)` / `KillTile(x, y+1)` are FULL kills: with
         // `netMode != 1` they run `KillTile_DropItems` (`:64489-64492`), so
         // the object-drop records collect into `plan.drops` for the app's
@@ -417,7 +435,7 @@ pub fn replace_tile_commit(
             plan.drops.extend(kill.object_drops.iter().copied());
         }
         plan.kills.extend(kills);
-        do_actual_replacement_single(
+        let tail = do_actual_replacement_single(
             world,
             target,
             style,
@@ -428,7 +446,9 @@ pub fn replace_tile_commit(
             chest_holds_items,
             rainbow_sand,
             tenth_anniversary_plain,
+            rng,
         );
+        plan.kills.push(tail);
     }
 }
 
@@ -440,7 +460,9 @@ pub fn replace_tile_commit(
 /// (`:63220-63221`), so the extras cannot be folded into the commit. The
 /// single arm performs `do_actual_replacement_single` without the extras
 /// clear; the chest/dresser/campfire area arms never kill extras (the C#
-/// `_Area` branch, `:63274-63294`) and are unchanged.
+/// `_Area` branch, `:63274-63294`) and are unchanged. The `SquareTileFrame`
+/// tail's Check*/torch kills ride `plan.kills` (complete `TileKill`
+/// records) so the caller resolves their drops.
 pub fn replace_tile_commit_write(
     world: &mut World,
     plan: &mut ReplaceOutcome,
@@ -449,17 +471,21 @@ pub fn replace_tile_commit_write(
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rainbow_sand: bool,
     tenth_anniversary_plain: bool,
+    rng: &mut UnifiedRandom,
 ) {
     let (ax, ay) = (plan.x, plan.y);
     if td::SET_BASIC_CHEST.has(target) {
-        do_actual_replacement_area(world, target, style, ax, ay, 2, 2, 0, 0);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 2, 2, 0, 0, rng);
+        plan.kills.extend(tail);
     } else if td::SET_BASIC_DRESSER.has(target) {
-        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, 0);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, 0, rng);
+        plan.kills.extend(tail);
     } else if td::SET_CAMPFIRES.has(target) {
         let offset_y = if plan.old.frame_y >= 36 { 36 } else { 0 };
-        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y);
+        let tail = do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y, rng);
+        plan.kills.extend(tail);
     } else {
-        do_actual_replacement_single(
+        let tail = do_actual_replacement_single(
             world,
             target,
             style,
@@ -470,7 +496,9 @@ pub fn replace_tile_commit_write(
             chest_holds_items,
             rainbow_sand,
             tenth_anniversary_plain,
+            rng,
         );
+        plan.kills.push(tail);
     }
 }
 
@@ -512,9 +540,13 @@ pub struct Replaced {
     /// `ReplaceTile_EliminateNaturalExtras`' `KillTile` results (the
     /// above/below vine-adjacent cells) тАФ the app resolves their drops.
     pub extras_kills: Vec<(i32, i32, TileKill)>,
+    /// `SquareTileFrame` tail's Check*/torch kills (`WorldGen.cs:63256`),
+    /// in visited-cell order: complete `TileKill` records the app resolves
+    /// like the extras above.
+    pub tail_kills: Vec<(i32, i32, TileKill)>,
 }
 
-/// `WorldGen.MoveReplaceTileAnchor` (`WorldGen.cs:62686-62703`): the
+/// `WorldGen.MoveReplaceTileAnchor` (`WorldGen.cs:63296-63313`): the
 /// chest/dresser/campfire anchor walk-back from the clicked cell.
 pub fn move_replace_anchor(world: &World, x: i32, y: i32) -> (i32, i32) {
     let (mut x, mut y) = (x, y);
@@ -526,12 +558,12 @@ pub fn move_replace_anchor(world: &World, x: i32, y: i32) -> (i32, i32) {
     (x, y)
 }
 
-/// `WorldGen.ReplaceTile` (`WorldGen.cs:62558-62580`) minus the
+/// `WorldGen.ReplaceTile` (`WorldGen.cs:63167-63189`) minus the
 /// kill-effects: the two validity gates, the anchor move, then the
 /// replacement write. The caller runs the dust (`KillTile_GetTileDustAmount`
 /// + `KillTile_MakeTileDust`), the sounds (`KillTile_PlaySounds`), the drops
 /// (`KillTile_DropItems(includeLargeObjectDrops: true)`) and the fossil
-/// shatter BETWEEN the gates and the write тАФ the C# order (`:62570-62578`);
+/// shatter BETWEEN the gates and the write — the C# order (`:63179-63187`);
 /// the port splits the write out so the app can keep that order with its
 /// item/dust pools. `chest_holds` feeds `CanPoundTile`'s refusal.
 pub fn replace_tile_write(
@@ -551,35 +583,37 @@ pub fn replace_tile_write(
         return None;
     }
     let (ax, ay) = move_replace_anchor(world, x, y);
-    if td::SET_BASIC_CHEST.has(target) {
-        // `:62586-62590` тАФ the rigged-chest trip is app-side (the wiring
+    let tail_kills = if td::SET_BASIC_CHEST.has(target) {
+        // `:63195-63198` — the rigged-chest trip is app-side (the wiring
         // pool lives there); the caller checks `is_rigged` BEFORE this
         // write (the C# trips on the OLD tile).
-        replace_area(world, target, style, ax, ay, 2, 2, 0, 0, rng);
+        replace_area(world, target, style, ax, ay, 2, 2, 0, 0, rng)
     } else if td::SET_BASIC_DRESSER.has(target) {
-        replace_area(world, target, style, ax, ay, 3, 2, 0, 0, rng);
+        replace_area(world, target, style, ax, ay, 3, 2, 0, 0, rng)
     } else if td::SET_CAMPFIRES.has(target) {
         let off_y = if old.frame_y >= 36 { 36 } else { 0 };
-        replace_area(world, target, style, ax, ay, 3, 2, 0, off_y, rng);
+        replace_area(world, target, style, ax, ay, 3, 2, 0, off_y, rng)
     } else {
         // `ReplaceTile_EliminateNaturalExtras` runs at the HEAD of the
-        // single arm (`WorldGen.cs:62609`), BEFORE the kind write тАФ the
+        // single arm (`WorldGen.cs:63219`), BEFORE the kind write — the
         // kills' cascades see the OLD cell still standing. The chest/
         // dresser/campfire area writes never call it.
         let extras_kills = eliminate_natural_extras_kills(world, ax, ay, rng);
-        replace_single(world, target, style, x, y, ax, ay, chest_holds);
+        let tail = replace_single(world, target, style, x, y, ax, ay, chest_holds, rng);
         return Some(Replaced {
             anchor_x: ax,
             anchor_y: ay,
             old,
             extras_kills,
+            tail_kills: vec![tail],
         });
-    }
+    };
     Some(Replaced {
         anchor_x: ax,
         anchor_y: ay,
         old,
         extras_kills: Vec::new(),
+        tail_kills,
     })
 }
 
@@ -628,7 +662,7 @@ pub fn eliminate_natural_extra(
 }
 
 /// `WorldGen.ReplaceTile_EliminateNaturalExtras`
-/// (`WorldGen.cs:62649-62662`): the vine-adjacent cells above/below die
+/// (`WorldGen.cs:63259-63272`): the vine-adjacent cells above/below die
 /// when the replacement lands (the `ReplaceTileBreakUp`/`BreakDown` sets +
 /// the stalactite/stalagmite 165 frame rows). The kills are plain
 /// `KillTile(x, y┬▒1)` тАФ the full cascade + sounds + drops, app-resolved
@@ -662,12 +696,12 @@ fn replace_area(
     h: i32,
     off_x: i32,
     off_y: i32,
-    _rng: &mut UnifiedRandom,
-) {
+    rng: &mut UnifiedRandom,
+) -> Vec<(i32, i32, TileKill)> {
     // One implementation of `WorldGen.ReplaceTile_DoActualReplacement_Area`
-    // (`WorldGen.cs:63274-63294`): the tail is the tile-only `SquareTileFrame`
-    // walk, never `SquareWallFrame` (`:63291`).
-    do_actual_replacement_area(world, target, style, ax, ay, w, h, off_x, off_y);
+    // (`WorldGen.cs:63274-63294`): the tail is the full `SquareTileFrame`
+    // walk over the cells (`:63291`), never `SquareWallFrame`.
+    do_actual_replacement_area(world, target, style, ax, ay, w, h, off_x, off_y, rng)
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Single`
@@ -683,7 +717,8 @@ fn replace_single(
     ax: i32,
     ay: i32,
     chest_holds: impl Fn(i32, i32) -> bool + Copy,
-) {
+    rng: &mut UnifiedRandom,
+) -> (i32, i32, TileKill) {
     // One implementation of `WorldGen.ReplaceTile_DoActualReplacement_Single`
     // (`WorldGen.cs:63217-63257`); `ReplaceTile_EliminateNaturalExtras`
     // (`:63219`) already ran in the caller (before the write) in both API
@@ -710,7 +745,8 @@ fn replace_single(
         chest_holds,
         rainbow_sand,
         tenth_anniversary_plain,
-    );
+        rng,
+    )
 }
 
 #[cfg(test)]
@@ -733,7 +769,7 @@ mod tests {
     }
 
     /// A stoneтЖТdirt swap lands: the kind writes, the paint clears, the
-    /// anchor stays (`WorldGen.cs:62607-62646`).
+    /// anchor stays (`WorldGen.cs:63217-63256`).
     #[test]
     fn w4_g80_the_single_replacement_writes_the_kind_and_clears_paint() {
         let mut w = world();
@@ -753,7 +789,7 @@ mod tests {
         assert_eq!(t.paint(), 0, "the paint cleared");
     }
 
-    /// The grass family never replaces (`WorldGen.cs:62712-62715`); the
+    /// The grass family never replaces (`WorldGen.cs:63322-63325`); the
     /// same-kind solid pair does.
     #[test]
     fn w4_g80_the_grass_target_refuses_and_the_solid_pair_works() {
@@ -764,7 +800,7 @@ mod tests {
         assert!(!would_tile_replacement_work(&w, 14, 10, 19), "a table");
     }
 
-    /// The chest anchor walk-back (`WorldGen.cs:62688-62692`): the clicked
+    /// The chest anchor walk-back (`WorldGen.cs:63298-63302`): the clicked
     /// bottom-right cell of a 2├Ч2 chest moves to the top-left.
     #[test]
     fn w4_g80_the_chest_anchor_walks_back() {
@@ -780,7 +816,7 @@ mod tests {
         assert_eq!(move_replace_anchor(&w, 11, 19), (10, 18));
     }
 
-    /// The locked chest refuses the swap (`WorldGen.cs:62736`'s
+    /// The locked chest refuses the swap (`WorldGen.cs:63348`'s
     /// `Chest.IsLocked` term тАФ the gold chest frameX 72..106).
     #[test]
     fn w4_g80_the_locked_chest_refuses() {
@@ -801,7 +837,7 @@ mod tests {
     }
 
     /// The cactus above forbids the replacement; the tree-trunk window
-    /// allows it (`WorldGen.cs:62344-62361`).
+    /// allows it (`WorldGen.cs:62947-62964`).
     #[test]
     fn w4_g80_the_above_cell_gates() {
         let mut w = world();
@@ -821,14 +857,14 @@ mod tests {
     }
 
     /// The top row skips the above-cell checks and passes
-    /// (`WorldGen.cs:62331`/`:62374` тАФ the guard falls through to true).
+    /// (`WorldGen.cs:62931`/`:62978` тАФ the guard falls through to true).
     #[test]
     fn w4_g80_the_top_row_replacement_is_replaceable() {
         let w = world();
         assert!(is_tile_replaceable(&w, 10, 0), "y < 1 falls through");
     }
 
-    /// The platform-pair keeps its slope (`WorldGen.cs:62622-62625`); a
+    /// The platform-pair keeps its slope (`WorldGen.cs:63232-63235`); a
     /// solidтЖТplatform swap flattens (CanPoundTile refuses the mechanism
     /// kinds only тАФ a plain platform pounds).
     #[test]
@@ -902,7 +938,20 @@ mod tests {
         w.set_wall_paint(9, 18, 9);
         // Target 54 (`TruncatesWalls`, `TileID.cs:365`) flips the wall-frame
         // gate against the old 88.
-        do_actual_replacement_single(&mut w, 54, 0, 12, 19, 10, 18, |_, _| false, false, false);
+        let mut rng = UnifiedRandom::new(0);
+        do_actual_replacement_single(
+            &mut w,
+            54,
+            0,
+            12,
+            19,
+            10,
+            18,
+            |_, _| false,
+            false,
+            false,
+            &mut rng,
+        );
         // The clicked cell took the new kind; the anchor cell is untouched.
         let o = *w.tile(12, 19).unwrap();
         assert_eq!(o.kind, 54, "the clicked tileSafely cell is the mutated one");
@@ -923,5 +972,41 @@ mod tests {
             "SquareTileFrame(anchor) re-framed the ring cell"
         );
         assert_eq!(w.wall_paint(9, 18), 0, "SquareWallFrame(anchor) cleared it");
+    }
+
+    /// c27853 — the `SquareTileFrame` tail (`WorldGen.cs:63256`) is the full
+    /// 3x3 `TileFrame` walk, not the cosmetic-only reframe: a support-less
+    /// torch in the ring is killed by `CheckTorch` (`:87772`) and its kill
+    /// record rides `tail_kills` so the torch drops its item.
+    #[test]
+    fn c27853_the_tail_square_tile_frame_reports_the_torch_kill() {
+        let mut w = world();
+        // Unsupported torch at (9, 18): no wall, no solid neighbour.
+        let ti = w.index(9, 18);
+        w.tiles[ti] = Tile {
+            kind: 4,
+            ..Default::default()
+        };
+        w.tiles[ti].flags |= FLAG_ACTIVE;
+        let i = w.index(10, 19);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = UnifiedRandom::new(0);
+        let r = replace_tile_write(&mut w, 10, 19, 0, 0, |_, _| false, &mut rng).unwrap();
+        assert!(
+            !w.tile(9, 18).is_some_and(|t| t.active()),
+            "the unsupported torch was removed by the tail walk"
+        );
+        assert!(
+            r.tail_kills.iter().any(|(_, _, kill)| kill
+                .cell_kills
+                .iter()
+                .any(|c| c.x == 9 && c.y == 18 && c.kind == 4)),
+            "the CheckTorch kill rides tail_kills: {:?}",
+            r.tail_kills
+        );
     }
 }

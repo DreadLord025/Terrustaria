@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave B: sites 11-20 in
-//! source order (`:24267`, `:24583`, `:25440`, `:28308`, `:40295`-`:40301`,
-//! `:42325`, `:46113`, `:50155`).
+//! source order (`:24476`, `:24807`, `:25701`, `:28654`, `:40970`-`:40976`,
+//! `:43044`, `:46113`, `:51036`).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent): each site fn takes the slot's
@@ -14,26 +14,26 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 11 | `:24267` | `AI()` type 27 lava bounce |
-//! | 12 | `:24583` | `AI()` type 22 (Aqua Scepter) lava bounce |
-//! | 13 | `:25440` | `AI()` type 1092 `ai[0]==2` drill gore |
-//! | 14 | `:28308` | `AI()` aiStyle 49 tombstone landing |
-//! | 15-17 | `:40295`/`:40298`/`:40301` | `AI_197_HandleTileCollision` 1025 burst |
-//! | 18 | `:42325` | `AI_189_Volcano` `ai[0]==1` gore loop |
+//! | 11 | `:24476` | `AI()` type 27 lava bounce |
+//! | 12 | `:24807` | `AI()` type 22 (Aqua Scepter) lava bounce |
+//! | 13 | `:25701` | `AI()` type 1092 `ai[0]==2` drill gore |
+//! | 14 | `:28654` | `AI()` aiStyle 49 tombstone landing |
+//! | 15-17 | `:40970`/`:40973`/`:40976` | `AI_197_HandleTileCollision` 1025 burst |
+//! | 18 | `:43044` | `AI_189_Volcano` `ai[0]==1` gore loop |
 //! | 19 | `:46113` | `AI_178_FireExplosion` 2-gore loop |
-//! | 20 | `:50155` | `AI_067_FreakingPirates` jump gore (1-in-4) |
+//! | 20 | `:51036` | `AI_067_FreakingPirates` jump gore (1-in-4) |
 //!
 //! ## RNG notes specific to this wave
 //!
-//! * `NextVector2Square` (`Utils.cs:1251-1254`) draws TWO `NextDouble`
-//!   (NOT `NextFloat`); `RotatedByRandom` (`Utils.cs:1697-1700`) draws TWO
+//! * `NextVector2Square` (`Utils.cs:1278-1281`) draws TWO `NextDouble`
+//!   (NOT `NextFloat`); `RotatedByRandom` (`Utils.cs:1777-1780`) draws TWO
 //!   `NextDouble` (`NextDouble*max - NextDouble*max`). The witnesses replay
 //!   `next_double`, not `next_float`, for those.
-//! * The lava-bounce gores (11/12) ride the ALREADY-LANDED census arms
-//!   (`projectile.rs::ai_aqua_scepter` `:7491`, the type-27 twin): those
-//!   censuses consume only the gate + type roll. The wiring wave REPLACES
-//!   the census line with these pool fns (which add the two kicks + the
-//!   post-writes) — the d55 census→pool upgrade.
+//! * The lava-bounce gores (11/12) are wired in the landed AI arms
+//!   (`projectile.rs::ai_aqua_scepter` and the type-27 twin) as
+//!   `match gore { Some(g) => lava_bounce_gore, None => <draw census> }`;
+//!   the `None` arm keeps the old gate + type roll as a draw-only pin. The
+//!   same optional-pool shape is the wiring pattern for the remaining sites.
 //! * The 1025 burst (15-17) and the volcano (18) / fire-explosion (19)
 //!   dust loops precede the gores on the stream; their draws are the dust
 //!   lane's. The volcano's `num7 = Next(3, 7)` (`:43030`) is shared by the
@@ -47,7 +47,7 @@
 //!   else-branch's `:51041-51055` pair is wave C.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
+#![allow(dead_code)] // unwired site fns: drill 1092, aiStyle-132 crystals, volcano, pirate jump
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_a::tombstone_landing_gore;
@@ -68,14 +68,14 @@ fn top(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y)
 }
 
-/// `Utils.NextVector2Square` (`Utils.cs:1251-1254`) — TWO `NextDouble`.
+/// `Utils.NextVector2Square` (`Utils.cs:1278-1281`) — TWO `NextDouble`.
 fn next_vector2_square(rng: &mut dyn DropRng, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
     let y = (max - min) * rng.next_double() as f32 + min;
     Vec2::new(x, y)
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre (0,0): cos/sin are
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`), centre (0,0): cos/sin are
 /// FLOAT casts of the double radians, the products float.
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let c = radians.cos() as f32;
@@ -83,7 +83,7 @@ fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1697-1700`) — TWO `NextDouble`:
+/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`) — TWO `NextDouble`:
 /// `RotatedBy(NextDouble*max - NextDouble*max)`.
 fn rotated_by_random(rng: &mut dyn DropRng, v: Vec2, max: f64) -> Vec2 {
     let a = rng.next_double() * max;
@@ -91,13 +91,13 @@ fn rotated_by_random(rng: &mut dyn DropRng, v: Vec2, max: f64) -> Vec2 {
     rotated_by(v, a - b)
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE `NextFloat`.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE `NextFloat`.
 fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — unit + radius.
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — unit + radius.
 fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     let r = rng.next_float();
@@ -109,6 +109,18 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
 /// velocity, `frame.Y` and the scale = six `Next` draws. The bodies stay the
 /// dust lane's; this keeps the draws on the stream (the
 /// `projectile.rs::dust_new_dust_draws` twin).
+///
+/// DEVIATION (documented, docs/ANALYSIS.md "The Projectile gore sites"):
+/// this is the SIX-DRAW IDEALISATION only. `Dust.NewDust` (`Dust.cs:76-159`)
+/// first runs its prologue: the gameMenu/gamePaused/generating/netMode/
+/// type guards (`:78-101`), the padded-screen rectangle cull (`:102-108`)
+/// and the first-inactive-slot scan whose pool-load gates roll
+/// `Next(4)`/`Next(3)`/`Next(2)`/`Next(4)`/`Next(5)` above 90/80/70/60/50%
+/// of `maxDustToDraw` (`:110-159`) — each can return 6000 before any of the
+/// six draws, or spend one extra gate roll. Exact parity needs
+/// `tr_core::particles::DustPool::new_dust` (which mirrors the prologue)
+/// plus the live pool and `SpawnCtx`; `pirate_jump_gore` does not carry them
+/// yet. Assumes an on-screen spawn with the pool below 50% full.
 fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -120,8 +132,8 @@ fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
-/// Sites 11/12 — the lava-bounce gore (`Projectile.cs:24265-24271` type 27,
-/// `:24581-24587` type 22): the `Next(3)` gate, `Next(61, 64)` type at the
+/// Sites 11/12 — the lava-bounce gore (`Projectile.cs:24474-24481` type 27,
+/// `:24805-24812` type 22): the `Next(3)` gate, `Next(61, 64)` type at the
 /// position with default velocity, then `position.X -= 6`, `velocity *=
 /// 0.4`, `velocity.Y--`. The caller gates on the centre-cell lava probe +
 /// the bounce (the LCG velocity reversal is the AI arm's, not a draw here).
@@ -141,8 +153,8 @@ pub fn lava_bounce_gore(
     }
 }
 
-/// Site 13 — the type-1092 `ai[0]==2` drill gore (`Projectile.cs:25438-
-/// 25444`): the `Next(5)` gate, `NewGoreDirect` at `TopLeft +
+/// Site 13 — the type-1092 `ai[0]==2` drill gore (`Projectile.cs:25699-
+/// 25705`): the `Next(5)` gate, `NewGoreDirect` at `TopLeft +
 /// NextVector2Square(0,1) * Size`, velocity `(vx*1.5, -NextFloat*16)`,
 /// `SelectRandom(1007, 1008, 1008)`; post `timeLeft = 60`, `alpha = 50`,
 /// `velocity.X += vx`.
@@ -164,7 +176,7 @@ pub fn drill_unit_gore(
     }
 }
 
-/// Site 14 — the aiStyle-49 tombstone landing (`Projectile.cs:28306-28313`):
+/// Site 14 — the aiStyle-49 tombstone landing (`Projectile.cs:28652-28662`):
 /// identical to the wave-A 162/281 row (scale 1.5). Delegates to keep one
 /// implementation (the house keep-one rule).
 pub fn ai49_tombstone_landing(
@@ -177,10 +189,10 @@ pub fn ai49_tombstone_landing(
 }
 
 /// Sites 15-17 — `AI_197_HandleTileCollision`'s type-1025 burst
-/// (`Projectile.cs:40273-40304`): 3 iterations from `Top - UnitY*62`, the
+/// (`Projectile.cs:40948-40979`): 3 iterations from `Top - UnitY*62`, the
 /// per-iteration base type 1143/1137/1128 and X offset -20/0/+20. Each
 /// iteration spawns the two `num3 + Next(3)` gores (sites 15/16) and the
-/// 1146 crystal (site 17). The 30-dust loop before (`:40258-40272`) is the
+/// 1146 crystal (site 17). The 30-dust loop before (`:40933-40947`) is the
 /// dust lane's. `NewGorePerfect` overwrites position/velocity after the
 /// kicks (the pool's own `new_gore_perfect`).
 pub fn tile_collision_burst(
@@ -191,21 +203,21 @@ pub fn tile_collision_burst(
 ) {
     let vector2 = top(p) - Vec2::new(0.0, 62.0);
     for j in 0..3 {
-        // `:40279-40294` — the base type + the X offset per iteration.
+        // `:40952-40969` — the base type + the X offset per iteration.
         let (num3, offset) = match j {
             0 => (1143, Vec2::new(-20.0, 6.0)),
             1 => (1137, Vec2::ZERO),
             _ => (1128, Vec2::new(20.0, 6.0)),
         };
         let vector5 = vector2 + offset;
-        // `:40295-40297` — site 15: Circular(2,2) velocity, num3+Next(3).
+        // `:40970-40972` — site 15: Circular(2,2) velocity, num3+Next(3).
         let vel = next_vector2_circular(rng, 2.0, 2.0);
         let ty = num3 + rng.next_max(3);
         let idx = gore.new_gore_perfect(&mut crate::projectile::DynGoreRng(rng), world, vector5, vel, ty, 1.0);
         let g = gore.slot_mut(idx);
         g.velocity.y -= rng.next_float();
         g.velocity *= 2.0;
-        // `:40298-40300` — site 16: the (-4+Next(5), -4+Next(5)) jitter.
+        // `:40973-40975` — site 16: the (-4+Next(5), -4+Next(5)) jitter.
         let jitter = Vec2::new(-4.0 + rng.next_max(5) as f32, -4.0 + rng.next_max(5) as f32);
         let vel = next_vector2_circular(rng, 2.0, 2.0);
         let ty = num3 + rng.next_max(3);
@@ -213,7 +225,7 @@ pub fn tile_collision_burst(
         let g = gore.slot_mut(idx);
         g.velocity.y -= rng.next_float();
         g.velocity *= 2.0;
-        // `:40301-40303` — site 17: the 1146 crystal, +10 on the Y jitter.
+        // `:40976-40978` — site 17: the 1146 crystal, +10 on the Y jitter.
         let jitter = Vec2::new(-4.0 + rng.next_max(5) as f32, -4.0 + rng.next_max(5) as f32 + 10.0);
         let vel = next_vector2_circular(rng, 2.0, 2.0);
         let idx = gore.new_gore_perfect(&mut crate::projectile::DynGoreRng(rng), world, vector5 + jitter, vel, 1146, 1.0);
@@ -224,7 +236,7 @@ pub fn tile_collision_burst(
 }
 
 /// Site 15b (the gap fill) — the aiStyle-132 crystal-destruction burst
-/// (`Projectile.cs:36326-36342`, between the 1025 burst and the volcano in
+/// (`Projectile.cs:36935-36953`, between the 1025 burst and the volcano in
 /// source order): the caller gates on `localAI[1] == 0 && localAI[0] ==
 /// 105`; 20 gores, per gore the radius `NextFloat*10` (ONE float) and then
 /// the angle `i/20 * -PI + NextFloat*0.1 - 0.05` (ONE float) — C# evaluates
@@ -240,7 +252,7 @@ pub fn crystal_destruction_gores(
 ) {
     let c = center(p);
     for i in 0..20 {
-        // `:36330` — the radius draw then the angle draw (C# evaluates the
+        // `:36940` — the radius draw then the angle draw (C# evaluates the
         // `new Vector2(NextFloat()*10f, 0f)` receiver before the `RotatedBy`
         // argument, so the RADIUS float is drawn first).
         let radius = rng.next_float() * 10.0;
@@ -249,7 +261,7 @@ pub fn crystal_destruction_gores(
         let ty = [1027, 1028, 1029, 1030][rng.next_max(4) as usize];
         let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, c + vector * 3.0, vector, ty, 1.0);
         let g = gore.slot_mut(idx);
-        // `:36332-36341` — the flip chain, in order.
+        // `:36942-36952` — the flip chain, in order.
         if g.velocity.y > 0.0 {
             g.velocity *= -0.5;
         }
@@ -289,7 +301,7 @@ pub fn volcano_gores(
         let ty = 61 + rng.next_max(3);
         let idx = gore.new_gore_perfect(&mut crate::projectile::DynGoreRng(rng), world, pos, vel, ty, 1.0);
         let g = gore.slot_mut(idx);
-        // `:42326` — RotatedBy(num3 = 0): cos 0 = 1, sin 0 = 0, identity.
+        // `:43045` — RotatedBy(num3 = 0): cos 0 = 1, sin 0 = 0, identity.
         g.velocity = rotated_by(g.velocity, 0.0);
         if flag {
             g.velocity *= 1.7;
@@ -382,7 +394,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:24265-24271` — the lava bounce: Next(3) gate, the
+    /// `Projectile.cs:24474-24481` — the lava bounce: Next(3) gate, the
     /// Next(61,64) type + kicks, then the three post-writes (no draws).
     #[test]
     fn w4_g16_the_lava_bounce_gore_gates_on_three() {
@@ -408,7 +420,7 @@ mod tests {
         assert_eq!(g.velocity, kicked * 0.4 - Vec2::new(0.0, 1.0));
     }
 
-    /// `Projectile.cs:25438-25444` — the drill gore: Next(5) gate, TWO
+    /// `Projectile.cs:25699-25705` — the drill gore: Next(5) gate, TWO
     /// NextDouble (the square), one NextFloat (the Y velocity), Next(3)
     /// (the type), the kicks; the 1007/1008 SpecialAI==3 arm then draws
     /// FOUR more inside the pool (`Gore.cs:1391-1402`: two NextFloat +
@@ -447,7 +459,7 @@ mod tests {
         assert_eq!(g.position, expect_pos);
     }
 
-    /// `Projectile.cs:40295-40303` — the 1025 burst: 9 gores (3 per
+    /// `Projectile.cs:40970-40978` — the 1025 burst: 9 gores (3 per
     /// iteration), the per-gore draw rows in order. The twin replays the
     /// whole 3-iteration stream.
     #[test]
@@ -495,7 +507,7 @@ mod tests {
         assert_eq!(gore.slot(8).gore_type, 1146);
     }
 
-    /// `Projectile.cs:36326-36342` — the crystal burst (the gap fill):
+    /// `Projectile.cs:36935-36953` — the crystal burst (the gap fill):
     /// 20 gores, per gore the radius float then the angle float + Next(4) +
     /// kicks; the flip chain draws nothing.
     #[test]

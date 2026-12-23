@@ -1224,22 +1224,11 @@ impl App {
             // (`UpdateTime_StartNight` `:67051` / `UpdateTime_StartDay`
             // `:67206`).
             let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
-            let (blood_moon, eclipse, boss_events) =
-                advance_time_with_events(self, s * rate, any_over_120);
-            // The `UpdateTime_StartNight` natural-roll lines land before the
-            // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
-            crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
+            let _ = advance_time_with_events(self, s * rate, any_over_120);
+            // The boundary chats (night-boss/blood-moon/eclipse rows) now ride
+            // inside `advance_time_with_events`, before the boundary
+            // `SendData(7)` (`Main.cs:67123-67203`, `:67271-67281`).
             crate::world_sim::clock::spawn_pending_night_bosses(self);
-            if blood_moon {
-                crate::chat::broadcast_death_text(
-                    &mut self.chat,
-                    &crate::lang::text("LegacyMisc.8"),
-                    crate::chat::COLOR_WORLD,
-                );
-            }
-            if eclipse {
-                crate::world_sim::clock::broadcast_eclipse_start(self);
-            }
         }
         // F-07: `Main.UpdateTime`'s Moon-Lord countdown (`:66825-66832`, the
         // boss spawn + shake) and tax pump (`:66833-66841`) run ABOVE the
@@ -1609,6 +1598,10 @@ impl App {
                 self.event_skies_accumulator -= STEP;
                 for _ in 0..day_rate.max(1) {
                     self.event_skies.update_party(day_rate, wind, &ctx);
+                    // `SkyManager.Update` also ramps the cloud-alpha skies'
+                    // `_fadeOpacity` +-0.01 per iteration (`SolarSky.cs:40-48`,
+                    // `MoonLordSky.cs:28-41`).
+                    self.event_skies.update_cloud_skies();
                     // c1866/c1867/c1869: `SkyManager.Update` walks only
                     // `_activeSkies` (`SkyManager.cs:33-44`) — an unactivated
                     // SandstormSky never ticks, so its opacity stays 0 until
@@ -1696,6 +1689,10 @@ impl App {
         } else {
             self.event_skies.ramp_party_opacity(town_present);
         }
+        // `SceneState.cs:105-115`: `ManageSpecialBiomeVisuals` activates /
+        // deactivates the pillar, monolith and `MoonLord` skies (their cloud
+        // alpha product is `SkyManager.ProcessCloudAlpha`).
+        self.event_skies.manage_cloud_skies(&self.scene_metrics);
     }
 
     /// `Main.UpdateWorld_FloatingText` (`Main.cs:18073` -> body `:18352-18361`):

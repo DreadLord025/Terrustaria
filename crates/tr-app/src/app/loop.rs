@@ -10,7 +10,7 @@ use glam::Vec2;
 use tr_core::TILE_PX;
 use tr_render::{Gpu, SpriteRenderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -504,7 +504,7 @@ fn scaled_front_pointer(src: Vec2, ui_scale: f32) -> Vec2 {
 /// from [`crate::ui::pointer::PointerState::release_at_live`] already carries
 /// that old-element point test (`live_rect` of the pressed id, falling back to
 /// the press-time capture).
-fn front_release_should_click(event: Option<PointerEvent>) -> bool {
+pub(crate) fn front_release_should_click(event: Option<PointerEvent>) -> bool {
     event == Some(PointerEvent::Click)
 }
 
@@ -806,7 +806,7 @@ impl ApplicationHandler for App {
         }
         self.zoom = self.settings.zoom.clamp(1.0, 2.0);
         if let Some(z) = crate::env::zoom_pin() {
-            // Main.cs:16801-16815 — vanilla GameZoomTarget clamps to 1.0..2.0;
+            // Main.cs:17083-17087 (draw clamp :63694-63704) — vanilla GameZoomTarget clamps to 1.0..2.0;
             // TR_ZOOM must not widen it (S1-B-5).
             self.zoom = z.clamp(1.0, 2.0);
             self.zoom_pinned = true;
@@ -901,6 +901,23 @@ impl ApplicationHandler for App {
             // button-up for a key held across the switch, so those bits would
             // stay latched — clear them here instead.
             WindowEvent::Focused(focused) => self.focus_changed(focused),
+            // `Main.GetInputText`'s `imeCompositionActive` (`Main.cs:20369`,
+            // `:20388`, assigned from `Platform.Get<IImeService>()
+            // .CompositionString` at `:20393`): winit's IME feed. A non-empty
+            // preedit is an active composition (suppresses the physical
+            // Backspace edge/repeat); an empty preedit, a commit or a disable
+            // clears it.
+            WindowEvent::Ime(ime) => {
+                self.ime_composition = match &ime {
+                    Ime::Preedit(text, _) => !text.is_empty(),
+                    Ime::Commit(_) | Ime::Enabled | Ime::Disabled => false,
+                };
+                // winit IME for the chat editor (`Main.DrawPlayerChat`'s
+                // `IImeService.CompositionString` + the committed text,
+                // `Main.cs:42063-42067`): `Preedit` is the live composition
+                // string, `Commit` inserts into `Main.chatText`.
+                self.chat_ime_event(ime);
+            }
             WindowEvent::RedrawRequested => {
                 // Re-anchor before the frame: the whole immediate-mode UI root
                 // (`ui::state_root::root_rect([0, 0, screen])`) and every
@@ -923,6 +940,10 @@ impl ApplicationHandler for App {
                 // (c2099/c2100).
                 self.text_field_tick();
                 self.frame();
+                // `SetIMEPanelAnchor` (`Main.cs:42061-42062`): the chat draw
+                // records the caret anchor; push it (and the IME-allowed
+                // state) to the window after the frame.
+                self.sync_chat_ime();
                 // `IssueReportsIndicator.Draw` checks the HELD `Main.mouseLeft`
                 // inside the hover every drawn frame (`:60-70`); the press-edge
                 // handler only catches a press already over the button
@@ -1082,7 +1103,7 @@ impl ApplicationHandler for App {
                                 // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
                                 // over the crafting bar's `actualContents`
                                 // (c2047/c2049/c2051).
-                                let current = crate::ui::crafting::search_text();
+                                let current = crate::ui::crafting::search_actual_contents();
                                 if let Some(edited) = search_bar_input(
                                     &self.physical_keys,
                                     &current,
@@ -1892,6 +1913,15 @@ impl ApplicationHandler for App {
                     self.achievements_scrollbar_drag();
                     self.achievements_hover_tick();
                 }
+                // `UIDebugCommandsList`'s hover edges: the Back panel
+                // `FadedMouseOver` (`UIDebugCommandsList.cs:127-131`), the
+                // scrollbar handle (`UIScrollbar.cs:116-121`) and the two
+                // search-bar `UIImageButton`s (`UIImageButton.cs:58-62`,
+                // `UIWrappedSearchBar.cs:149,167-170`) each tick sound 12 once
+                // per hover-enter edge.
+                if self.debug_commands_open {
+                    self.debug_commands_hover_tick();
+                }
                 // Bug 17: the front-end hover edge — `FadedMouseOver`'s
                 // menu tick (`UICharacterSelect.cs:124`, `UIWorldSelect.cs:126`)
                 // fires once when the pointer enters an element. W4-g22
@@ -2164,7 +2194,7 @@ impl App {
     /// `settings.map_binds` + `App.map_binds`, so push the Manage Controls
     /// gameplay AND map rows back after every accepted bind (W4-d86 wiring
     /// tail + the a11 map-group half).
-    fn sync_controls_binds(&mut self) {
+    pub(crate) fn sync_controls_binds(&mut self) {
         let changed = self
             .ingame_options
             .controls
@@ -2507,6 +2537,12 @@ impl App {
                     }
                     _ => {}
                 }
+            } else if self.pointer.clicks_disabled() {
+                // `UserInterface.Update` gates both `HandleClick` calls —
+                // press AND release — behind the 200 ms lockout
+                // (`UserInterface.cs:207-208`, `:218-222`), so the release
+                // feed is skipped while disabled.
+                self.pointer_event = None;
             } else {
                 // `lastDown.ContainsPoint(this.MousePosition)`
                 // (`UserInterface.cs:246-255`) against the pressed element's
@@ -3288,6 +3324,66 @@ impl App {
         false
     }
 
+    /// winit IME delivery for the chat editor (`Main.DrawPlayerChat`'s
+    /// `Platform.Get<IImeService>().CompositionString`, `Main.cs:42063-42067`):
+    /// `Preedit` mirrors the live composition string the draw appends in
+    /// `imeCompositionStringColor` after the parsed `chatText`; `Commit`
+    /// inserts the committed text into `Main.chatText` (the C# platform
+    /// text-input path) and clears the preedit; `Disabled` drops it.
+    fn chat_ime_event(&mut self, ime: Ime) {
+        match ime {
+            Ime::Preedit(text, _) => {
+                self.chat.ime_composition = text;
+            }
+            Ime::Commit(text) => {
+                self.chat.ime_composition.clear();
+                if self.chat.open && !text.is_empty() {
+                    self.chat.text.push_str(&text);
+                    self.chat.text_dirty = true;
+                }
+            }
+            Ime::Enabled => {}
+            Ime::Disabled => {
+                self.chat.ime_composition.clear();
+            }
+        }
+    }
+
+    /// Pushes the live chat IME state to the window: `set_ime_allowed(true)`
+    /// while the input is open (so winit delivers `Ime::Preedit`/`Commit`),
+    /// the `SetIMEPanelAnchor` position (`Main.cs:42061-42062`:
+    /// `(88 + x, screenHeight - 36)`, logical × HUD `UIScale`) through
+    /// `set_ime_cursor_area`, and the release when the input closes.
+    fn sync_chat_ime(&mut self) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        if self.chat.open {
+            if !self.chat.ime_allowed {
+                self.chat.ime_allowed = true;
+                window.set_ime_allowed(true);
+            }
+            if let Some((x, y)) = self.chat.ime_anchor {
+                let s = self.hud_ui_scale();
+                window.set_ime_cursor_area(
+                    Position::Physical(PhysicalPosition::new(
+                        (x * s).round() as i32,
+                        (y * s).round() as i32,
+                    )),
+                    Size::Physical(PhysicalSize::new(1, 20)),
+                );
+            }
+        } else {
+            if !self.chat.ime_composition.is_empty() {
+                self.chat.ime_composition.clear();
+            }
+            if self.chat.ime_allowed {
+                self.chat.ime_allowed = false;
+                window.set_ime_allowed(false);
+            }
+        }
+    }
+
     /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18546-18548`): the
     /// chat opens only when Alt is NOT held (`!LeftAlt && !RightAlt` — Alt+Enter
     /// is the fullscreen chord, L3-7), and not in a menu, a front screen, the
@@ -3515,6 +3611,10 @@ impl App {
             String::new()
         };
         let back_held = self.physical_keys.contains(&KeyCode::Backspace);
+        // `Main.imeCompositionActive` (`Main.cs:20369`/`:20388`, assigned from
+        // `CompositionString` at `:20393`): the App's winit `WindowEvent::Ime`
+        // snapshot, fed to the session's Backspace gate (c22699/c22700).
+        let ime = self.ime_composition;
         let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() else {
             return false;
         };
@@ -3523,6 +3623,7 @@ impl App {
         // per-frame tick owns it — otherwise every typed char resets the
         // repeat timer (`Main.cs:20369-20387`, `c2092`-`c2095`).
         let saved_repeat = session.state.repeat.clone();
+        session.state.ime_composition = ime;
         let (_, copy) = session
             .state
             .get_input_text(&keys, &clipboard, allow_multi_line);
@@ -3554,12 +3655,14 @@ impl App {
             return;
         }
         let allow_multi_line = self.sign_editing();
+        let ime = self.ime_composition;
         let keys = crate::ui::keyboard::InputKeys {
             backspace: held,
             backspace_old: old,
             ..Default::default()
         };
         if let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() {
+            session.state.ime_composition = ime;
             session
                 .state
                 .get_input_text(&keys, "", allow_multi_line);
@@ -3601,7 +3704,7 @@ impl App {
             if code == KeyCode::Backspace {
                 return;
             }
-            let current = crate::ui::crafting::search_text();
+            let current = crate::ui::crafting::search_actual_contents();
             if let Some(edited) =
                 search_bar_input(&self.physical_keys, &current, code, text, true)
             {
@@ -3805,7 +3908,7 @@ impl App {
             self.journey.search =
                 crate::ui::search_bar::trim_last_character(&self.journey.search);
         } else if crafting {
-            let s = crate::ui::crafting::search_text();
+            let s = crate::ui::crafting::search_actual_contents();
             let trimmed = crate::ui::search_bar::trim_last_character(&s);
             crate::ui::crafting::set_search_text(&trimmed);
         } else if bestiary {
@@ -3871,22 +3974,34 @@ impl App {
     /// W4-g21 batch 2: sites 19/20/21/23 (`:18696/:18712/:18740/:18778`) —
     /// every toggle plays `SoundEngine.PlaySound(12)` (the int façade draws
     /// NO gameplay RNG, `SoundEngine.cs:102-108`).
-    /// L3-12 — the front-end hover-enter edge: exactly ONE `Menu_Tick` on a
-    /// sounding element (`FadedMouseOver`/`UIImageButton.MouseOver`); the card
-    /// bodies are colour-only (`front_hit_sounds`) and stay silent. The old
-    /// loop played a raw voice plus the single-voice pool on every hit.
+    /// L3-12 — the front-end hover-enter edge: like the C#, a sounding element
+    /// plays `Menu_Tick` per hover-enter edge — one for a normal button
+    /// (`FadedMouseOver`/`UIImageButton.MouseOver`), two for a CharCreation
+    /// hair button (the inherited `UIImageButton.MouseOver` plus
+    /// `UIHairStyleButton.DrawSelf`'s latch) and two for the disclaimer; the
+    /// card bodies are colour-only (`front_hit_sounds`) and stay silent. The
+    /// old loop played a raw voice plus the single-voice pool on every hit.
     pub(crate) fn front_hover_tick(&mut self, hit: Option<u32>) {
         if hit != self.front_hover_hit {
-            if hit.is_some_and(|h| self.front_hit_sounds(h)) {
-                self.audio.play_menu("Menu_Tick");
-                // c23484: the disclaimer's `OnMouseOver` handler plays 12
-                // unconditionally (`AWorkshopPublishInfoState.cs:263-268`) and
-                // the same GroupOptionButton's DrawSelf latch adds the hover
-                // 12 again on the first drawn frame (`GroupOptionButton.cs:
-                // 212-218`, `_hovered` set after the handler at `:259-263`):
-                // entering HIT_DISCLAIMER plays TWO ticks; every other HIT_*
-                // id keeps its single tick.
-                if hit == Some(crate::ui::workshop_publish_info::HIT_DISCLAIMER) {
+            if let Some(h) = hit.filter(|&h| self.front_hit_sounds(h)) {
+                // c22138: CharCreation hover ids carry the +1000 base; the
+                // hair grid's 20..232 range ticks twice on enter
+                // (`UIHairStyleButton.cs:43-49` + `UIImageButton.cs:58-62`).
+                let ticks = if (1000..2000).contains(&h) {
+                    crate::ui::char_creation::hover_tick_count(h - 1000)
+                } else if h == crate::ui::workshop_publish_info::HIT_DISCLAIMER {
+                    // c23484: the disclaimer's `OnMouseOver` handler plays 12
+                    // unconditionally (`AWorkshopPublishInfoState.cs:263-268`) and
+                    // the same GroupOptionButton's DrawSelf latch adds the hover
+                    // 12 again on the first drawn frame (`GroupOptionButton.cs:
+                    // 212-218`, `_hovered` set after the handler at `:259-263`):
+                    // entering HIT_DISCLAIMER plays TWO ticks; every other HIT_*
+                    // id keeps its single tick.
+                    2
+                } else {
+                    1
+                };
+                for _ in 0..ticks {
                     self.audio.play_menu("Menu_Tick");
                 }
             }
@@ -4751,6 +4866,7 @@ mod tests {
                     back: None,
                     tail: crate::app::flow::KeyboardTail::SignEdit,
                     rename_index: None,
+                    text_tint: [1.0; 4],
                 },
             ))),
             vec![],
@@ -5866,6 +5982,7 @@ mod tests {
                     back: None,
                     tail: crate::app::flow::KeyboardTail::Name,
                     rename_index: None,
+                    text_tint: [1.0; 4],
                 },
             ))),
             vec![],

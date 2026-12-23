@@ -1890,7 +1890,7 @@ mod tests {
         assert_eq!(h2, 1.0);
     }
 
-    /// `UpdateScrollbar` (`:284-300`): the attach/detach flips the list
+    /// `UpdateScrollbar` (`:287-304`): the attach/detach flips the list
     /// width between -25 px and full; the disclaimer/faded colours match
     /// the source pairs (0.8 here, not the manage-controls 0.7).
     #[test]
@@ -2051,7 +2051,7 @@ mod tests {
         assert_eq!(click_at(&l, 4, 100.0, Vec2::new(600.0, 600.0)), None);
         // The attached bar narrows `_uiListRect` and the list by 25 px; the
         // HAlign 0.5 re-centring leaves x at 517 in BOTH states
-        // (`UIElement.cs:319`: detached 512+(576-566)/2, attached
+        // (`UIElement.cs:325-326`: detached 512+(576-566)/2, attached
         // 512+(551-541)/2).
         let tall = form_layout(Vec2::new(1600.0, 900.0), 15);
         let items = effective_items(&tall, true);

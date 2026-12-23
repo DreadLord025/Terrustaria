@@ -1,15 +1,15 @@
-//! J1-2 — `Main.tileGlowMask`'s draw block (`TileDrawing.cs:1178-1340`).
+//! J1-2 — `Main.tileGlowMask`'s draw block (`TileDrawing.cs:1196-1360`).
 //!
 //! `DrawSingleTile` runs this AFTER `DrawBasicTile` (and therefore after the
 //! cell sprite + `DrawSingleTile_Flames`) and BEFORE the second switch's
-//! `glowTexture` bind (`:1343`). For every type with a mask record it swaps
+//! `glowTexture` bind (`:1361`). For every type with a mask record it swaps
 //! `drawTexture` to `TextureAssets.GlowMask[mask]` (`Glow_{mask}`, the
 //! `IndexInRange` test keeps the painted tile sheet for the -2 sentinel), then
 //! draws the mask with the type's colour arm and the same slope / half-brick
 //! draw ladder the basic tile uses.
 //!
-//! The record table lives in `tr_core::glowmask` (37 rows, `Main.cs:10024-
-//! 10068`); this module is the pure planner + the sprite push. The plan is
+//! The record table lives in `tr_core::glowmask` (37 rows, `Main.cs:10310-
+//! 10354`); this module is the pure planner + the sprite push. The plan is
 //! pure (no renderer / atlas) so the census and the per-arm maths are unit
 //! testable; [`draw_glow_mask`] binds it to the atlas.
 //!
@@ -17,11 +17,9 @@
 //! * `Main.timeForVisualEffects` / `Main.GlobalTimeWrappedHourly` ride the
 //!   `LightParams` the caller already owns.
 //! * The 725 Noir arm tests `Filters.Scene["Noir"].Opacity`; the overlay maths
-//!   is ported ([`glow_mask_plan_with_noir`] takes the opacity), but the tile
-//!   pass has no scene-filter input yet, so [`glow_mask_plan`] feeds `0.0` and
-//!   the monolith never activates in the port (recorded `scene::noir_intensity`).
-//!   Threading the real opacity through the `GlowMaskInput` builder in
-//!   `render/tiles.rs` waits on the Noir filter reader (cross-file).
+//!   is ported and [`glow_mask_plan_with_noir`] receives the live
+//!   `FilterBoard::state_opacity(FilterId::Noir)` threaded from the frame path
+//!   through the tile pass (`render/tiles.rs`).
 //! * The 633 arm's `tileDrawInfo.finalColor` rides the caller's
 //!   `final_light` output (the single `GetFinalLight` pass), never a second
 //!   `final_light` application.
@@ -52,12 +50,12 @@ pub(crate) struct GlowMaskQuad {
     pub color: [u8; 4],
     pub offset: [f32; 2],
     /// `tileSpriteEffect` — only the slope ladders / `HasSlopeFrames` pass it
-    /// (`TileDrawing.cs:1303`/`:1336`); the plain/half arms pass `None`.
+    /// (`TileDrawing.cs:1321`/`:1354`); the plain/half arms pass `None`.
     pub flip: bool,
 }
 
 /// The planner output. `129` is the only multi-quad arm (four hsl ring copies
-/// + the normal draw, `TileDrawing.cs:1269-1275`); with the 8-column slope
+/// + the normal draw, `TileDrawing.cs:1288-1292`); with the 8-column slope
 /// ladder + strip that caps at 13, rounded up to 16.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlowMaskPlan {
@@ -72,7 +70,7 @@ impl GlowMaskPlan {
 }
 
 /// The per-cell inputs of the glow-mask block. `final_color` is
-/// `tileDrawInfo.finalColor` (`:1019`), only read by the 633 arm.
+/// `tileDrawInfo.finalColor` (`:1028`), only read by the 633 arm.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GlowMaskInput {
     pub kind: u16,
@@ -83,7 +81,7 @@ pub(crate) struct GlowMaskInput {
     pub frame_x: i16,
     pub frame_y: i16,
     /// `tileCache.frameX` — the RAW frame. Only the 209 portal pick reads it
-    /// (`TileDrawing.cs:1251` uses `tileDrawInfo.tileCache.frameX`, not the
+    /// (`TileDrawing.cs:1269` uses `tileDrawInfo.tileCache.frameX`, not the
     /// overridden `tileFrameX`).
     pub raw_frame_x: i16,
     pub width: u16,
@@ -93,21 +91,26 @@ pub(crate) struct GlowMaskInput {
     pub slope: u8,
     pub half_brick: bool,
     /// `tileSpriteEffect` (`TileDrawInfo`/`GetTileDrawData`, default
-    /// `SpriteEffects.None`, `TileDrawing.cs:4535`). Only the slope ladders /
-    /// `HasSlopeFrames` arms pass it (`:1303`/`:1336`); the plain/half arms
+    /// `SpriteEffects.None`, `TileDrawing.cs:884`). Only the slope ladders /
+    /// `HasSlopeFrames` arms pass it (`:1321`/`:1354`); the plain/half arms
     /// pass none.
     pub flip: bool,
     pub final_color: [u8; 4],
     pub disco: [u8; 3],
-    /// `Main.timeForVisualEffects`.
-    pub time_for_visual_effects: f32,
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`, double).
+    pub time_for_visual_effects: f64,
     /// `Main.GlobalTimeWrappedHourly`.
     pub global_time: f32,
     /// `WorldGen.SolidTile(tileX, tileY - 1)` — the 717 `LavaLightA` input.
     pub solid_above: bool,
+    /// `Main.netMode` (0 SP / 1 client / 2 host) — the 209 portal colour's
+    /// `PortalHelper.GetPortalColor` fork (`PortalHelper.cs:383`).
+    pub net_mode: u8,
+    /// `Main.myPlayer` (local player slot) — the 209 MP hue input.
+    pub my_player: i32,
 }
 
-/// `Main.tileGlowMask[type]` — the record gate (`TileDrawing.cs:1178`).
+/// `Main.tileGlowMask[type]` — the record gate (`TileDrawing.cs:1196`).
 pub(crate) fn glow_mask_id(kind: u16) -> i16 {
     tr_core::glowmask::tile_glow_mask(kind)
 }
@@ -119,27 +122,23 @@ fn color_byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0) as u8
 }
 
-/// `Color.Lerp(Color.White, c, amount)` — `Vector4.Lerp` then the
-/// `Color(Vector4)` clamp/truncate.
+/// `Color.Lerp(Color.White, c, amount)` — XNA/FNA lerps each raw byte
+/// channel (`(byte)(a + (b - a) * amount)`), `TileDrawing.cs:1218`.
 #[inline]
 fn lerp_from_white(c: [u8; 4], amount: f32) -> [u8; 4] {
-    let f = |x: u8| {
-        let v1 = 1.0f32;
-        let v2 = x as f32 / 255.0;
-        color_byte(v1 + (v2 - v1) * amount)
-    };
+    let f = |x: u8| (255.0f32 + (x as f32 - 255.0) * amount) as u8;
     [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
 }
 
 /// `LiquidRenderer.GetShimmerGlitterColor(top: true, x, y)`
-/// (`LiquidRenderer.cs:759-773`): the hsl swirl at half opacity, alpha 0.
-fn shimmer_glitter_color(x: i32, y: i32, time: f32) -> [u8; 4] {
-    // `LiquidRenderer.cs:761`: `worldPositionY / 6f` and the `worldPositionX +`
+/// (`LiquidRenderer.cs:767-772`): the hsl swirl at half opacity, alpha 0.
+fn shimmer_glitter_color(x: i32, y: i32, time: f64) -> [u8; 4] {
+    // `LiquidRenderer.cs:769`: `worldPositionY / 6f` and the `worldPositionX +`
     // sum are f32; only the `+ time / 30.0` / `6.0` chain widens to f64, and
     // the result narrows back to f32 for the final `% 1f` — reproduce that
     // narrowing order (not one all-f64 expression).
     let pos = x as f32 + y as f32 / 6.0;
-    let combined = (pos as f64 + time as f64 / 30.0) / 6.0;
+    let combined = (pos as f64 + time / 30.0) / 6.0;
     let hue = (combined as f32) % 1.0;
     let c = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
     // `GetShimmerGlitterOpacity(top: true)` = 0.5f, and the C# sets A = 0
@@ -152,21 +151,28 @@ fn shimmer_glitter_color(x: i32, y: i32, time: f32) -> [u8; 4] {
     ]
 }
 
-/// `PortalHelper.GetPortalColor(Main.myPlayer, portal)` at `Main.netMode == 0`
-/// (`PortalHelper.cs:378-392`): the two hsl hues, alpha 66.
-fn portal_color(portal: i32) -> [u8; 4] {
-    if portal != 0 {
-        crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)
+/// `PortalHelper.GetPortalColor(Main.myPlayer, portal)`
+/// (`PortalHelper.cs:380-394`): at `Main.netMode == 0` the two fixed hsl
+/// hues; otherwise the per-player hue `(0.5 + player*0.16 + portal*0.08) % 1`
+/// at lightness 0.5; alpha 66 either way.
+fn portal_color(portal: i32, net_mode: u8, my_player: i32) -> [u8; 4] {
+    if net_mode == 0 {
+        if portal != 0 {
+            crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)
+        } else {
+            crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66)
+        }
     } else {
-        crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66)
+        let hue = (0.5f32 + my_player as f32 * 0.16 + portal as f32 * 0.08) % 1.0;
+        crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 66)
     }
 }
 
 // ---------------------------------------------------------------------------
-// TileDrawing.LavaLightA (`TileDrawing.cs:784-862`) — the 717 colour.
+// TileDrawing.LavaLightA (`TileDrawing.cs:790-870`) — the 717 colour.
 // ---------------------------------------------------------------------------
 
-/// `TileDrawing.noise` (`TileDrawing.cs:796-801`): 256 doubles from
+/// `TileDrawing.noise` (`TileDrawing.cs:802-807`): 256 doubles from
 /// `new Random(0).NextDouble() * 2 - 1`, cast to float. `UnifiedRandom::new(0)`
 /// is the .NET Framework `System.Random` legacy stream, so the table is
 /// reproduced exactly at first use.
@@ -178,13 +184,13 @@ fn tile_noise() -> &'static [f32; 256] {
     })
 }
 
-/// `TileDrawing.SmoothStep` (`:784-787`): `x*x*(3-2x)`.
+/// `TileDrawing.SmoothStep` (`:790-793`): `x*x*(3-2x)`.
 #[inline]
 fn smooth_step(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-/// `TileDrawing.Hash` (`:819-827`).
+/// `TileDrawing.Hash` (`:825-833`).
 #[inline]
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -195,7 +201,7 @@ fn hash(mut x: u32) -> u32 {
     x
 }
 
-/// `TileDrawing.Hash2` (`:829-837`).
+/// `TileDrawing.Hash2` (`:835-843`).
 #[inline]
 fn hash2(mut x: u32) -> u32 {
     x ^= x >> 15;
@@ -206,7 +212,7 @@ fn hash2(mut x: u32) -> u32 {
     x
 }
 
-/// `TileDrawing.LinearNoise` (`:804-817`).
+/// `TileDrawing.LinearNoise` (`:810-823`).
 fn linear_noise(x: f32) -> f32 {
     let mut num = x as i32;
     if x < 0.0 {
@@ -220,7 +226,7 @@ fn linear_noise(x: f32) -> f32 {
     num4 * (1.0 - num3) + num5 * num3
 }
 
-/// `TileDrawing.DistToWanderingCircle` (`:839-849`).
+/// `TileDrawing.DistToWanderingCircle` (`:845-855`).
 fn dist_to_wandering_circle(
     px: i32,
     py: i32,
@@ -272,7 +278,7 @@ fn remap(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32
     to_min + (to_max - to_min) * t
 }
 
-/// `TileDrawing.LavaLightA` (`:851-862`): the wandering-circle glow of 717.
+/// `TileDrawing.LavaLightA` (`:857-870`): the wandering-circle glow of 717.
 fn lava_light_a(tile_x: i32, tile_y: i32, time: f32, solid_above: bool) -> f32 {
     let val = dist_to_wandering_circle(tile_x, tile_y, 7, 2.0, 0.025, 2221713035, time);
     let val2 = dist_to_wandering_circle(tile_x + 3, tile_y, 7, 2.0, 0.025, 657044585, time);
@@ -298,13 +304,14 @@ fn lava_light_a(tile_x: i32, tile_y: i32, time: f32, solid_above: bool) -> f32 {
 // ---------------------------------------------------------------------------
 
 /// `Main.tileGlowMask[type] != -1`'s colour switch + draw ladder
-/// (`TileDrawing.cs:1178-1340`). Returns zero quads when the type has no
+/// (`TileDrawing.cs:1196-1360`). Returns zero quads when the type has no
 /// record and on the 129 `frameX < 324` sentinel arm; the 725 arm draws its
-/// Noir overlay only through [`glow_mask_plan_with_noir`] (opacity `0.0` here).
+/// Noir overlay only through [`glow_mask_plan_with_noir`].
 pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
-    // The production call has no scene-filter opacity yet (`render/tiles.rs`);
-    // the C# reads `Filters.Scene["Noir"].Opacity`, so the reachable value
-    // without a Noir filter reader is `0f` (overlay suppressed).
+    // Convenience wrapper for a caller without a scene-filter reader; the
+    // production tile pass (`render/tiles.rs`) calls
+    // [`glow_mask_plan_with_noir`] with the live
+    // `FilterBoard::state_opacity(FilterId::Noir)`.
     glow_mask_plan_with_noir(input, 0.0)
 }
 
@@ -322,31 +329,31 @@ pub(crate) fn glow_mask_plan_with_noir(
     if record == -1 {
         return plan;
     }
-    // `IndexInRange(num8)` (`:1181`): a -1/-2 sentinel keeps the tile sheet.
+    // `IndexInRange(num8)` (`:1199`): a -1/-2 sentinel keeps the tile sheet.
     let mut sheet = if record >= 0 {
         GlowMaskSheet::Glow(record)
     } else {
         GlowMaskSheet::Tile
     };
     let mut color = [255u8, 255u8, 255u8, 255u8];
-    // `flag3` (`:1287`/`:1262`): suppress the normal draw.
+    // `flag3` (`:1205`/`:1305`): suppress the normal draw.
     let mut skip_normal = false;
-    // `rectangle` (`:1007`) is built BEFORE the colour switch, so it snapshots
-    // `addFrY` — the 429/445 arm's `addFrY = 18` (`:1256`) must not reach the
-    // half-brick arm (`:1299`). Every other ladder arm reads the live value.
+    // `rectangle` (`:1016`) is built BEFORE the colour switch, so it snapshots
+    // `addFrY` — the 429/445 arm's `addFrY = 18` (`:1274`) must not reach the
+    // half-brick arm (`:1315`). Every other ladder arm reads the live value.
     let rect_add_fr_y = input.add_fr_y;
     let mut add_fr_y = input.add_fr_y;
 
     match input.kind {
-        // `:1190-1192` — the dead 718 arm (no table row) is kept for census
-        // parity; `TileDrawing.cs:1190`.
+        // `:1208-1210` — the dead 718 arm (no table row) is kept for census
+        // parity; `TileDrawing.cs:1208`.
         718 => color = [0, 0, 0, 0],
-        // `:1193-1197` — the wandering-circle lava light.
+        // `:1211-1216` — the wandering-circle lava light.
         717 => {
             let n = lava_light_a(
                 input.tile_x,
                 input.tile_y,
-                input.time_for_visual_effects,
+                input.time_for_visual_effects as f32,
                 input.solid_above,
             );
             color = [
@@ -356,49 +363,59 @@ pub(crate) fn glow_mask_plan_with_noir(
                 color_byte(n / 2.0),
             ];
         }
-        // `:1199-1201` — `Color.Lerp(White, finalColor, 0.75)`.
+        // `:1217-1219` — `Color.Lerp(White, finalColor, 0.75)`.
         633 => color = lerp_from_white(input.final_color, 0.75),
-        // `:1202-1206` — the shimmer glitter (top = true).
+        // `:1220-1224` — the shimmer glitter (top = true).
         659 | 667 | 708 => {
             color = shimmer_glitter_color(input.tile_x, input.tile_y, input.time_for_visual_effects)
         }
-        // `:1207-1209` — the conduit cosine pulse.
+        // `:1225-1227` — the conduit cosine pulse. The C#
+        // `double num10 = Main.timeForVisualEffects * 0.08` (`:1203`) keeps
+        // the multiply, the `/ 6.283` gate and `Math.Cos` in f64; only the
+        // final `(float)` narrows before `new Color(Vector4)` (c20815).
         350 => {
-            let num9 = input.time_for_visual_effects * 0.08;
-            // `(int)(num9 / 6.283) % 3 == 1` — the C# literal, not TAU.
-            let cos = if (num9 / 6.283) as i32 % 3 == 1 {
-                num9.cos()
+            let num10 = input.time_for_visual_effects * 0.08;
+            // `(int)(num10 / 6.283) % 3 == 1` — the C# literal, not TAU.
+            let cos = if (num10 / 6.283) as i32 % 3 == 1 {
+                num10.cos()
             } else {
+                // `Math.Cos(0.0)` = 1.0 (the C# `: num10 : 0.0` arm).
                 1.0
             };
-            let v = -cos * 0.2 + 0.2;
+            let v = (-cos * 0.2 + 0.2) as f32;
             let b = color_byte(v);
             color = [b, b, b, b];
         }
-        // `:1210-1234` — the moss glows.
+        // `:1228-1252` — the moss glows.
         381 | 517 | 687 => color = crate::drawdata_cases_a::LAVA_MOSS_GLOW,
         534 | 535 | 689 => color = crate::drawdata_cases_a::KRYPTON_MOSS_GLOW,
         536 | 537 | 690 => color = crate::drawdata_cases_a::XENON_MOSS_GLOW,
         539 | 540 | 688 => color = crate::drawdata_cases_a::ARGON_MOSS_GLOW,
         625 | 626 | 691 => color = crate::drawdata_cases_a::VIOLET_MOSS_GLOW,
-        // `:1235-1239` — the rainbow moss: raw disco.
+        // `:1253-1257` — the rainbow moss: raw disco.
         627 | 628 | 692 => color = [input.disco[0], input.disco[1], input.disco[2], 255],
-        // `:1240-1242`.
+        // `:1258-1260`.
         699 => color = [255, 255, 255, 255],
-        // `:1243-1246` — meteor.
+        // `:1261-1264` — meteor.
         370 | 390 => color = crate::drawdata_cases_a::METEOR_GLOW,
-        // `:1247-1249` — the dead 391 arm (no table row).
+        // `:1265-1267` — the dead 391 arm (no table row).
         391 => color = [250, 250, 250, 200],
-        // `:1250-1252` — the cannon portal colour (`tileCache.frameX >= 288`
-        // selects portal 1 — the RAW frame, `:1251`).
-        209 => color = portal_color(if input.raw_frame_x >= 288 { 1 } else { 0 }),
-        // `:1253-1257` — the painted-sheet swap +18 rows. The C# ASSIGNS
+        // `:1268-1270` — the cannon portal colour (`tileCache.frameX >= 288`
+        // selects portal 1 — the RAW frame, `:1269`).
+        209 => {
+            color = portal_color(
+                if input.raw_frame_x >= 288 { 1 } else { 0 },
+                input.net_mode,
+                input.my_player,
+            )
+        }
+        // `:1271-1275` — the painted-sheet swap +18 rows. The C# ASSIGNS
         // `tileDrawInfo.addFrY = 18` (not a relative add).
         429 | 445 => {
             sheet = GlowMaskSheet::Tile;
             add_fr_y = 18;
         }
-        // `:1258-1276` — the crystal sentinel: below 324 the block keeps its
+        // `:1276-1294` — the crystal sentinel: below 324 the block keeps its
         // own tile and no glow draws; at/above it the four hsl ring copies
         // around the cell plus the plain 100-alpha draw.
         129 => {
@@ -446,8 +463,8 @@ pub(crate) fn glow_mask_plan_with_noir(
         // (`TileBatch.cs:638-651`) puts the top-left at
         // `Destination + (corner - Origin/SourceSize) * DestSize`, i.e.
         // `vector + (16, 24) - (64, 24) = vector + (-48, 0)`.
-        // The tile pass carries no scene-filter opacity, so the caller feeds
-        // `0.0` and nothing draws (module header `:19-26`).
+        // The live `Filters.Scene["Noir"].Opacity` (`FilterBoard::
+        // state_opacity(FilterId::Noir)`) is threaded through the tile pass.
         725 => {
             if noir_opacity > 0.0 && input.frame_x % 36 == 0 && input.frame_y == 54 {
                 // `Images/Glow_371` is 128x48 (`TextureAssets.GlowMask[371]`);
@@ -475,7 +492,7 @@ pub(crate) fn glow_mask_plan_with_noir(
         return plan;
     }
 
-    // The draw ladder (`:1291-1340`).
+    // The draw ladder (`:1309-1359`).
     let mut push = |src: [i32; 4], offset: [f32; 2], flip: bool| {
         plan.quads[plan.count as usize] = GlowMaskQuad {
             sheet,
@@ -487,7 +504,7 @@ pub(crate) fn glow_mask_plan_with_noir(
         plan.count += 1;
     };
     if input.slope == 0 && !input.half_brick {
-        // `:1293-1296` — the full normal rect.
+        // `:1311-1314` — the full normal rect.
         push(
             [
                 input.frame_x as i32 + input.add_fr_x as i32,
@@ -499,8 +516,8 @@ pub(crate) fn glow_mask_plan_with_noir(
             false,
         );
     } else if input.half_brick {
-        // `:1297-1300` — `rectangle`: the half-brick height trim. This is the
-        // pre-switch snapshot (`:1007`), unlike the arms below.
+        // `:1315-1318` — `rectangle`: the half-brick height trim. This is the
+        // pre-switch snapshot (`:1016`), unlike the arms below.
         push(
             [
                 input.frame_x as i32 + input.add_fr_x as i32,
@@ -512,7 +529,7 @@ pub(crate) fn glow_mask_plan_with_noir(
             false,
         );
     } else if SET_HAS_SLOPE_FRAMES.has(input.kind) {
-        // `:1301-1304` — the pre-sloped 16x16 frame.
+        // `:1319-1322` — the pre-sloped 16x16 frame.
         push(
             [
                 input.frame_x as i32 + input.add_fr_x as i32,
@@ -524,7 +541,7 @@ pub(crate) fn glow_mask_plan_with_noir(
             input.flip,
         );
     } else {
-        // `:1305-1340` — the eight-column slope ladder + the 2 px strip.
+        // `:1323-1359` — the eight-column slope ladder + the 2 px strip.
         let slope = input.slope;
         for i in 0..8i32 {
             let f = i as f32 * 2.0;
@@ -628,11 +645,11 @@ pub(crate) fn draw_glow_mask(
     pushed
 }
 
-/// The `GetFinalLight` colour the 633 arm reads (`TileDrawing.cs:1019`). Only
+/// The `GetFinalLight` colour the 633 arm reads (`TileDrawing.cs:1028`). Only
 /// 633 consumes it; every other arm keeps the white default.
 ///
 /// `TileDrawing.cs:1028` computes `tileDrawInfo.finalColor = GetFinalLight(...)`
-/// exactly once and the 633 arm (`:1199-1200`) only does
+/// exactly once and the 633 arm (`:1217-1218`) only does
 /// `Color.Lerp(Color.White, tileDrawInfo.finalColor, 0.75f)`. The caller
 /// (`render/tiles.rs`) already hands in `cell_light`'s `final` bytes, which IS
 /// that single `GetFinalLight` result; running `final_light` again here would
@@ -655,7 +672,7 @@ pub(crate) fn final_color_for(
     if kind != 633 {
         return [255, 255, 255, 255];
     }
-    // `tileDrawInfo.finalColor` (`:1019`), already through `GetFinalLight`.
+    // `tileDrawInfo.finalColor` (`:1028`), already through `GetFinalLight`.
     light
 }
 
@@ -691,10 +708,12 @@ mod tests {
             time_for_visual_effects: 12.5,
             global_time: 3.25,
             solid_above: true,
+            net_mode: 0,
+            my_player: 0,
         }
     }
 
-    /// The table is the 37-row census (`Main.cs:10024-10068`) and the planner
+    /// The table is the 37-row census (`Main.cs:10310-10354`) and the planner
     /// resolves every row: each non-sentinel kind yields at least one quad at
     /// an unlit cell, the two skip arms (129 below 324, 725's Noir `flag3`
     /// with no active filter) yield none.
@@ -749,8 +768,8 @@ mod tests {
         );
     }
 
-    /// c2227 — `TileDrawing.cs:1019`/`:1028` runs `GetFinalLight` once; the
-    /// 633 arm (`:1199-1200`) only lerps the single
+    /// c2227 — `TileDrawing.cs:1028` runs `GetFinalLight` once; the
+    /// 633 arm (`:1217-1218`) only lerps the single
     /// `tileDrawInfo.finalColor`. `final_color_for` must pass the caller's
     /// final bytes through verbatim - re-running `final_light` would ghost an
     /// actuated (inactive) cell twice (`act(act(c))` = 0.16c vs C# 0.4c).
@@ -776,7 +795,7 @@ mod tests {
     }
 
     /// 129 opens at `frameX >= 324`: four ring copies + the plain 100-alpha
-    /// quad (`TileDrawing.cs:1269-1275`).
+    /// quad (`TileDrawing.cs:1288-1292`).
     #[test]
     fn the_crystal_ring_opens_at_324() {
         assert_eq!(glow_mask_plan(&input(129, 323, 0)).count, 0);
@@ -821,7 +840,7 @@ mod tests {
             assert_eq!(p.quads()[0].src[1], 18);
         }
         // 209 picks the portal-1 hue at RAW frameX >= 288, alpha 66 — the raw
-        // `tileCache.frameX`, not the overridden draw frame (`:1251`).
+        // `tileCache.frameX`, not the overridden draw frame (`:1269`).
         let p0 = glow_mask_plan(&input(209, 0, 0));
         let p1 = glow_mask_plan(&input(209, 288, 0));
         assert_eq!(p0.quads()[0].color[3], 66);
@@ -840,6 +859,41 @@ mod tests {
             crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66),
             "the portal pick reads the raw frame"
         );
+        // `Main.netMode != 0` (`PortalHelper.cs:387-391`): the per-player hue
+        // `(0.5 + player*0.16 + portal*0.08) % 1` at lightness 0.5, A 66.
+        let mut mp0 = input(209, 0, 0);
+        mp0.net_mode = 1;
+        mp0.my_player = 3;
+        assert_eq!(
+            glow_mask_plan(&mp0).quads()[0].color,
+            crate::ui::color::hsl_to_rgb(
+                ((0.5f32 + 3.0 * 0.16) % 1.0) as f64,
+                1.0,
+                0.5,
+                66
+            )
+        );
+        let mut mp1 = input(209, 288, 0);
+        mp1.net_mode = 2;
+        mp1.my_player = 1;
+        assert_eq!(
+            glow_mask_plan(&mp1).quads()[0].color,
+            crate::ui::color::hsl_to_rgb(
+                ((0.5f32 + 1.0 * 0.16 + 0.08) % 1.0) as f64,
+                1.0,
+                0.5,
+                66
+            )
+        );
+    }
+
+    /// `Color.Lerp(Color.White, c, 0.75)` (`TileDrawing.cs:1218`) lerps the
+    /// raw byte channels: normalized-f32 evaluation drifts one lower at
+    /// c in {3, 7, ..., 63}.
+    #[test]
+    fn the_633_lerp_is_byte_domain() {
+        assert_eq!(lerp_from_white([3, 7, 11, 63], 0.75), [66, 69, 72, 111]);
+        assert_eq!(lerp_from_white([128, 255, 0, 100], 0.75), [159, 255, 63, 138]);
     }
 
     /// The glomp mask's source rect follows the C# ladder: full rect, the

@@ -1,23 +1,23 @@
 //! The paint-tool USE family of the editing loop (W4-g79): the Paintbrush /
 //! Paint Roller / Paint Scraper and their Spectre variants
 //! (`Player.PlaceThing_Paintbrush` / `PlaceThing_PaintRoller` /
-//! `PlaceThing_PaintScraper`, `Player.cs:41808-41925`), the shared
-//! `TryPainting` / `ApplyCoating` / `ApplyPaint` chain (`:41946-42024`) and the
-//! scraper's long-moss harvest (`:41822-41868`), answered ahead of the
+//! `PlaceThing_PaintScraper`, `Player.cs:42208-42325`), the shared
+//! `TryPainting` / `ApplyCoating` / `ApplyPaint` chain (`:42346-42424`) and the
+//! scraper's long-moss harvest (`:42222-42268`), answered ahead of the
 //! generic place route; `use_paint_tool` is imported by `editing`, so the
 //! `update_editing` caller seam is unchanged.
 //!
 //! The tools consume a PAINT/COATING item from the inventory (the
-//! `FindPaintOrCoating` pick, `Player.cs:41927-41944`), never the tool itself.
+//! `FindPaintOrCoating` pick, `Player.cs:42327-42344`), never the tool itself.
 //! The world writes are the core's `edit::paint_tile` / `paint_wall` /
 //! `paint_coat_tile` / `paint_coat_wall` (`WorldGen.cs:44548-44690`); the dust
 //! (`paintEffect` / `paintCoatEffect`, `:44502-44546`) and the 63/64
 //! broadcasts ride the app-side wrappers here (the broadcast through the
 //! port's `request_edit` kinds 4..7, the `apply_edit` stand-in for
-//! `MessageBuffer.cs:2909-2948`). The cursor item-icon
+//! `MessageBuffer.cs:2991-3030`). The cursor item-icon
 //! (`Player.cursorItemIconEnabled`) is set by the gates and cleared at the
-//! `update_editing` head (`Main.MouseOversClear`, `Main.cs:46503-46513`); its
-//! draw site is the separate `DrawInterface_40` port (W4-g79 phase 5).
+//! `update_editing` head (`Main.MouseOversClear`, `Main.cs:47742-47752`, call
+//! `:17310`); its draw site is the separate `DrawInterface_40` port (W4-g79 phase 5).
 
 use glam::Vec2;
 use tr_core::particles::Color;
@@ -27,13 +27,13 @@ use crate::app::App;
 use crate::item::ItemSlot;
 use crate::registry;
 
-use super::super::items::spawn_item_drop_px;
+use super::super::items::spawn_item_drop_centre;
 use super::{
     ONE_TICK_SECS, break_tile, held_use_time_ticks, mining_tile_range, start_use_timers,
     ticks_of, tile_in_reach_rect,
 };
 
-/// `ItemID.Sets.IsPaintScraper` (`ItemID.cs:496`): `{1100, 1545}` — the Paint
+/// `ItemID.Sets.IsPaintScraper` (`ID/ItemID.cs:258`): `{1100, 1545}` - the Paint
 /// Scraper and the Spectre Paint Scraper.
 fn is_paint_scraper(kind: u16) -> bool {
     matches!(kind, 1100 | 1545)
@@ -59,8 +59,8 @@ fn paint_tool(kind: u16) -> Option<PaintTool> {
 }
 
 /// `Player.IsInTileInteractionRange(tx, ty, TileReachCheckSettings.Simple,
-/// item.tileBoost + blockRange)` (`Player.cs:32025-32029`) for the paint tools
-/// (`:41810`/`:41893`/`:41911`): the mining reach rect plus the held item's
+/// item.tileBoost + blockRange)` (`Player.cs:32320-32324`) for the paint tools
+/// (`:42210`/`:42293`/`:42311`): the mining reach rect plus the held item's
 /// `tileBoost` and the builder `blockRange` (the Builder buff 107 / Toolbelt
 /// 407, W4-g79 phase 4a).
 fn paint_in_reach(app: &App, tx: i32, ty: i32, held: ItemSlot) -> bool {
@@ -72,7 +72,7 @@ fn paint_in_reach(app: &App, tx: i32, ty: i32, held: ItemSlot) -> bool {
     })
 }
 
-/// `Player.ApplyItemTime(sItem, multiplier)` (`Player.cs:4421-4430`): `val =
+/// `Player.ApplyItemTime(sItem, multiplier)` (`Player.cs:4409-4418`): `val =
 /// (int)(useTime * multiplier)`, floored at 1 when `useTime > 0`. The paint
 /// chain re-arms the ACTION cadence with the tileSpeed (brush / scraper-tile)
 /// or wallSpeed (roller / scraper-wall) multiplier. Returns the seconds.
@@ -86,18 +86,19 @@ fn apply_item_time_secs(app: &App, held: ItemSlot, multiplier: f32) -> f32 {
 }
 
 /// The paint/coating item the tool applies — `Player.FindPaintOrCoating`
-/// (`Player.cs:41927-41944`)'s pick, resolved to its inventory slot so the
+/// (`Player.cs:42327-42344`)'s pick, resolved to its inventory slot so the
 /// consume can write it back. The ammo slots 54..57 win, else the first over
 /// the flat 0..58 carry range (grid, coins, ammo). `None` = nothing stocked.
 fn find_paint_slot(app: &App) -> Option<PaintSlot> {
-    // `:41929-41935` — the ammo row first.
+    // `:42329-42335` — the ammo row first.
     for (i, s) in app.equip.ammo.iter().enumerate() {
         if s.count > 0 && crate::item::paint_or_coating(s.kind) {
             return Some(PaintSlot::Ammo(i));
         }
     }
-    // `:41936-41942` — the flat 0..58 pass: grid 0..49, coins 50..53, ammo
-    // 54..57 again.
+    // `:42336-42342` — the flat 0..58 pass: grid 0..49, coins 50..53; its
+    // ammo 54..57 are already covered by the first pass, so no second ammo
+    // scan is needed (c25010).
     for (i, s) in app.inventory.iter().enumerate() {
         if s.count > 0 && crate::item::paint_or_coating(s.kind) {
             return Some(PaintSlot::Grid(i));
@@ -106,11 +107,6 @@ fn find_paint_slot(app: &App) -> Option<PaintSlot> {
     for (i, s) in app.equip.coins.iter().enumerate() {
         if s.count > 0 && crate::item::paint_or_coating(s.kind) {
             return Some(PaintSlot::Coin(i));
-        }
-    }
-    for (i, s) in app.equip.ammo.iter().enumerate() {
-        if s.count > 0 && crate::item::paint_or_coating(s.kind) {
-            return Some(PaintSlot::Ammo(i));
         }
     }
     None
@@ -134,8 +130,8 @@ impl PaintSlot {
         }
     }
 
-    /// `targetItem.stack--; if (stack <= 0) SetDefaults(0)` (`Player.cs:41969-
-    /// 41973` etc.): one paint/coating consumed, the slot emptied to air.
+    /// `targetItem.stack--; if (stack <= 0) SetDefaults(0)` (`Player.cs:42369-
+    /// 42373` etc.): one paint/coating consumed, the slot emptied to air.
     fn consume_one(self, app: &mut App) {
         let slot = match self {
             PaintSlot::Grid(i) => &mut app.inventory[i],
@@ -149,16 +145,16 @@ impl PaintSlot {
     }
 }
 
-/// `WorldGen.paintColor`'s dust carrier (`WorldGen.cs:43921-44033`): the byte
+/// `WorldGen.paintColor`'s dust carrier (`WorldGen.cs:44359-44472`): the byte
 /// table's colour at the C# `Color`'s alpha — white 255 by default, the
-/// negative-paint 30 arm alone writes `A = 150` (`:44031`). Shared with
+/// negative-paint 30 arm alone writes `A = 150` (`:44469`). Shared with
 /// `auto_paint`'s `paintEffect` so both editing paint effects keep that arm.
 pub(super) fn paint_dust_color(color: u8) -> Color {
     let [r, g, b] = tr_core::tile_light::paint_color_bytes(color);
     Color::new(r, g, b, if color == 30 { 150 } else { 255 })
 }
 
-/// `WorldGen.coatingColor` (`WorldGen.cs:44036-44044`): 1 Glow =
+/// `WorldGen.coatingColor` (`WorldGen.cs:44474-44482`): 1 Glow =
 /// (235, 170, 255, 255), 2 Echo = (180, 245, 255, 255), anything else
 /// `Color.Transparent`.
 fn coating_color(coating: u8) -> Color {
@@ -169,7 +165,7 @@ fn coating_color(coating: u8) -> Color {
     }
 }
 
-/// `WorldGen.coatingColors(tile, block)` (`WorldGen.cs:44046-44062`): the
+/// `WorldGen.coatingColors(tile, block)` (`WorldGen.cs:44484-44500`): the
 /// Glow colour first when the bit rides, then the Echo colour — the list the
 /// id-0 `paintCoatEffect` picks its per-dust colour from. Captured BEFORE the
 /// coat write clears the bits (the C# reads it at the function head).
@@ -195,12 +191,12 @@ fn coating_colors(app: &App, tx: i32, ty: i32, block: bool) -> Vec<Color> {
     colors
 }
 
-/// One `paintEffect` / `paintCoatEffect` dust (`WorldGen.cs:44072-44083` /
-/// `:44090-44106`): `Dust.NewDust((x*16, y*16), 16, 16, 143, 0, 0, 50,
+/// One `paintEffect` / `paintCoatEffect` dust (`WorldGen.cs:44510-44522` /
+/// `:44528-44545`): `Dust.NewDust((x*16, y*16), 16, 16, 143, 0, 0, 50,
 /// newColor)` then the `genRand.Next(2)` arm — noGravity + ×1.2 scale, else
 /// ×0.5. The pool's own rolls ride the `UpdatePlayers` stream (the paint
-/// runs in `Player.ItemCheck` under the `Main.cs:17754` swap), and so does
-/// the arm: `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. the
+/// runs in `Player.ItemCheck` under the `Main.cs:18034` swap), and so does
+/// the arm: `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4349`), i.e. the
 /// same `UpdatePlayers` stream. It is exactly ONE draw per dust — no seeded
 /// `FastRandom` stand-in (C5-3: the old stand-in spent a stream word to seed
 /// a 48-bit LCG, which changed the branch value). `new_color` is this
@@ -222,7 +218,7 @@ fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
         new_color,
         1.0,
     );
-    // `WorldGen.cs:44075` / `:44098`: `WorldGen.genRand.Next(2)` against the
+    // `WorldGen.cs:44513` / `:44536`: `WorldGen.genRand.Next(2)` against the
     // `UpdatePlayers` stream (the `genRand == Main.rand` indirection). It is
     // drawn UNCONDITIONALLY: C#'s `Dust.NewDust` may return the 6000 sentinel,
     // but `Main.dust[6000]` is a valid slot, so the word is always spent. The
@@ -244,9 +240,9 @@ fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
     }
 }
 
-/// `WorldGen.paintEffect(x, y, color, oldColor)` (`WorldGen.cs:44064-44085`):
+/// `WorldGen.paintEffect(x, y, color, oldColor)` (`WorldGen.cs:44502-44523`):
 /// ten dust 143 in the NEW paint's colour — the id-0 scrape falls back to the
-/// OLD colour (`color2 = oldColor`, `:44067-44070`).
+/// OLD colour (`color2 = oldColor`, `:44505-44508`).
 fn paint_effect(app: &mut App, tx: i32, ty: i32, color: u8, old_color: u8) {
     let color2 = if color == 0 { old_color } else { color };
     let new_color = paint_dust_color(color2);
@@ -256,9 +252,9 @@ fn paint_effect(app: &mut App, tx: i32, ty: i32, color: u8, old_color: u8) {
 }
 
 /// `WorldGen.paintCoatEffect(x, y, paintCoatId, oldColors)`
-/// (`WorldGen.cs:44087-44108`): ten dust 143 in the coating's colour; the
+/// (`WorldGen.cs:44525-44546`): ten dust 143 in the coating's colour; the
 /// id-0 clear picks each dust's colour from the PRE-write coating list via
-/// `Main.rand.Next(oldColors.Count)` (`:44093-44096`) — the stage stream, not
+/// `Main.rand.Next(oldColors.Count)` (`:44531-44534`) — the stage stream, not
 /// the genRand stand-in.
 fn paint_coat_effect(app: &mut App, tx: i32, ty: i32, coat_id: u8, old_colors: &[Color]) {
     let color = coating_color(coat_id);
@@ -275,10 +271,10 @@ fn paint_coat_effect(app: &mut App, tx: i32, ty: i32, coat_id: u8, old_colors: &
     }
 }
 
-/// `WorldGen.paintTile(x, y, color, broadCast: true)` (`WorldGen.cs:44110-
-/// 44132`): the C# order is dust FIRST (`paintEffect` `:44122-44125`), then
-/// the colour write (`:44126`), then the broadcast (`SendData(63)`
-/// `:44127-44130`) — the refusals (null/inactive/same colour) run before any
+/// `WorldGen.paintTile(x, y, color, broadCast: true)` (`WorldGen.cs:44548-
+/// 44570`): the C# order is dust FIRST (`paintEffect` `:44560-44563`), then
+/// the colour write (`:44564`), then the broadcast (`SendData(63)`
+/// `:44565-44568`) — the refusals (null/inactive/same colour) run before any
 /// of the three. The old colour is read pre-write for the id-0 dust
 /// fallback. The broadcast is the port's `request_edit` kind 4 (tile paint)
 /// — `apply_edit` replays it.
@@ -300,9 +296,9 @@ fn paint_tile_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
     true
 }
 
-/// `WorldGen.paintWall(x, y, color, broadCast: true)` (`WorldGen.cs:44230-
-/// 44252`): the wall colour write; here the broadcast (`SendData(64)`,
-/// `:44243-44246`) precedes the dust (`:44247-44250`) — the C#'s wall order
+/// `WorldGen.paintWall(x, y, color, broadCast: true)` (`WorldGen.cs:44668-
+/// 44690`): the wall colour write; here the broadcast (`SendData(64)`,
+/// `:44681-44684`) precedes the dust (`:44685-44688`) — the C#'s wall order
 /// differs from the tile's. Kind 5 = wall paint.
 fn paint_wall_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
     let old = app.world.wall_paint(tx, ty);
@@ -315,10 +311,10 @@ fn paint_wall_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
     true
 }
 
-/// `WorldGen.paintCoatTile(x, y, id, broadcast: true)` (`WorldGen.cs:44134-
-/// 44180`): the old coating colours are captured BEFORE the write (the C#
-/// reads `coatingColors` at the head, `:44141`); the broadcast (`63` with
-/// `number7 = 1f`, `:44171-44174`) precedes the dust (`:44175-44178`). Kind 6
+/// `WorldGen.paintCoatTile(x, y, id, broadcast: true)` (`WorldGen.cs:44572-
+/// 44618`): the old coating colours are captured BEFORE the write (the C#
+/// reads `coatingColors` at the head, `:44579`); the broadcast (`63` with
+/// `number7 = 1f`, `:44609-44612`) precedes the dust (`:44613-44616`). Kind 6
 /// = tile coating (the `apply_edit` arm reads the id out of `tile`).
 fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bool {
     let old_colors = coating_colors(app, tx, ty, true);
@@ -337,8 +333,8 @@ fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bo
     true
 }
 
-/// `WorldGen.paintCoatWall(x, y, id, broadcast: true)` (`WorldGen.cs:44182-
-/// 44228`): the wall twin — head colours, write, `64`+1f broadcast, dust.
+/// `WorldGen.paintCoatWall(x, y, id, broadcast: true)` (`WorldGen.cs:44620-
+/// 44666`): the wall twin — head colours, write, `64`+1f broadcast, dust.
 /// Kind 7 = wall coating.
 fn paint_coat_wall_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bool {
     let old_colors = coating_colors(app, tx, ty, false);
@@ -351,9 +347,9 @@ fn paint_coat_wall_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bo
     true
 }
 
-/// `Player.ApplyPaint` (`Player.cs:41994-42024`): the same-colour refusal
+/// `Player.ApplyPaint` (`Player.cs:42394-42424`): the same-colour refusal
 /// BEFORE the write (`tile.color() != paint` / `wallColor() != paint`,
-/// `:41999`/`:42012` — the core `paint_tile`/`paint_wall` refuse it again),
+/// `:42399`/`:42412` — the core `paint_tile`/`paint_wall` refuse it again),
 /// then the consume + the speed-scaled `ApplyItemTime` (wallSpeed on walls,
 /// tileSpeed on tiles). The `applyItemAnimation: false` callers are the
 /// unported auto-paint-on-build tails.
@@ -383,7 +379,7 @@ fn apply_paint(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, pai
     true
 }
 
-/// `Player.ApplyCoating` (`Player.cs:41962-41992`): the coating write (the
+/// `Player.ApplyCoating` (`Player.cs:42362-42392`): the coating write (the
 /// core's bit arms own the same-state refusals), the consume and the
 /// speed-scaled cadence.
 fn apply_coating(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, coat: u8) -> bool {
@@ -404,7 +400,7 @@ fn apply_coating(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, c
     true
 }
 
-/// `Player.TryPainting` (`Player.cs:41946-41960`): the `FindPaintOrCoating`
+/// `Player.TryPainting` (`Player.cs:42346-42360`): the `FindPaintOrCoating`
 /// pick, then the coating arm FIRST (`paintCoating != 0`) and the paint arm
 /// (`paint != 0`) — a single item never carries both (`Item.SetDefaults`),
 /// but the C# checks both and the port keeps the order. Returns whether
@@ -428,7 +424,7 @@ fn try_painting(app: &mut App, tx: i32, ty: i32, wall: bool) -> bool {
 }
 
 /// `Player.PlaceThing_PaintScraper_TryScraping`'s cell gate
-/// (`Player.cs:41873`): the cell must carry SOMETHING to strip — a
+/// (`Player.cs:42273`): the cell must carry SOMETHING to strip — a
 /// painted/coated wall OR a painted/coated active tile (the C#'s bit-or
 /// composition). The icon arms on the gate alone, before the action tick.
 fn scraper_cell_scrapable(app: &App, tx: i32, ty: i32) -> bool {
@@ -444,7 +440,7 @@ fn scraper_cell_scrapable(app: &App, tx: i32, ty: i32) -> bool {
     wall_scrapable || tile_scrapable
 }
 
-/// `Player.PlaceThing_PaintScraper_TryScraping` (`Player.cs:41870-41889`):
+/// `Player.PlaceThing_PaintScraper_TryScraping` (`Player.cs:42270-42289`):
 /// the scrape order is the C#'s short-circuit chain: tile paint 0, tile
 /// coating 0 (tileSpeed), else wall paint 0, wall coating 0 (wallSpeed) —
 /// ONE `ApplyItemTime` per action tick, no paint consumed (the scraper
@@ -455,12 +451,12 @@ fn scraper_try_scraping(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool
     }
     let tile_mult = app.player.as_ref().map_or(1.0, |p| p.tile_speed_multiplier());
     let wall_mult = app.player.as_ref().map_or(1.0, |p| p.wall_speed_multiplier());
-    // `:41880-41883` — the tile arms first (short-circuit `||`).
+    // `:42280-42283` — the tile arms first (short-circuit `||`).
     if paint_tile_broadcast(app, tx, ty, 0) || paint_coat_tile_broadcast(app, tx, ty, 0) {
         app.item_time = apply_item_time_secs(app, held, tile_mult);
         return true;
     }
-    // `:41884-41887` — then the wall arms.
+    // `:42284-42287` — then the wall arms.
     if paint_wall_broadcast(app, tx, ty, 0) || paint_coat_wall_broadcast(app, tx, ty, 0) {
         app.item_time = apply_item_time_secs(app, held, wall_mult);
         return true;
@@ -469,7 +465,7 @@ fn scraper_try_scraping(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool
 }
 
 /// `Player.PlaceThing_PaintScraper_LongMoss`'s cell gate + icon
-/// (`Player.cs:41824-41828`): the LongMoss 184 cell arms the icon BEFORE the
+/// (`Player.cs:42224-42228`): the LongMoss 184 cell arms the icon BEFORE the
 /// `ItemTimeIsZero` gate — the harvest itself waits for the action tick.
 fn scraper_long_moss_icon(app: &mut App, tx: i32, ty: i32) -> bool {
     let moss = app.world.tile(tx, ty).is_some_and(|t| t.kind == 184);
@@ -481,13 +477,15 @@ fn scraper_long_moss_icon(app: &mut App, tx: i32, ty: i32) -> bool {
     moss
 }
 
-/// `Player.PlaceThing_PaintScraper_LongMoss` (`Player.cs:41822-41868`): the
+/// `Player.PlaceThing_PaintScraper_LongMoss` (`Player.cs:42222-42268`): the
 /// LongMoss 184 harvest. The `frameX / 22` style is read BEFORE the kill; the
 /// drop is the `4349 + style` base with the five switch overrides
-/// (`:4348-4365`), rolled at `Main.rand.Next(9) == 0` on the `UpdatePlayers`
+/// (`:42247-42265`), rolled at `Main.rand.Next(9) == 0` on the `UpdatePlayers`
 /// stream and spawned at `new Point(x, y).ToWorldCoordinates()` = the cell
-/// CENTRE `(x*16+8, y*16+8)`. The `SendData(17, …, 0, x, y)` client kill
-/// (`:41841-41844`) is the port's `request_edit` kind 0 inside `break_tile`.
+/// CENTRE `(x*16+8, y*16+8)` with `ReserveForLocalPlayer` (the
+/// `enemyGrabDelayTime = DefaultGrabDelay` arm, `Item.cs:41949-41952`).
+/// The `SendData(17, …, 0, x, y)` client kill
+/// (`:42241-42244`) is the port's `request_edit` kind 0 inside `break_tile`.
 /// The kill itself is the shared `break_tile` route (the pick-break
 /// precedent). The cell gate + icon ran in the caller.
 fn scraper_long_moss(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool {
@@ -499,14 +497,14 @@ fn scraper_long_moss(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool {
     }
     let frame_x = i32::from(t.frame_x);
     break_tile(app, tx, ty);
-    // `:41836-41839` — a refused kill (the `CanKillTile` gate) leaves the
+    // `:42235-42239` — a refused kill (the `CanKillTile` gate) leaves the
     // moss standing: no cadence, no drop roll.
     if app.world.tile(tx, ty).is_some_and(|t| t.active()) {
         return false;
     }
-    // `:41840` — the plain `ApplyItemTime(item)` (no multiplier).
+    // `:42240` — the plain `ApplyItemTime(item)` (no multiplier).
     app.item_time = held_use_time_ticks(held).max(0) as f32 * ONE_TICK_SECS;
-    // `:41845-41866` — the 1-in-9 drop roll.
+    // `:42245-42266` — the 1-in-9 drop roll.
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
     if rng.next_max(9) == 0 {
         let style = frame_x / 22;
@@ -518,24 +516,41 @@ fn scraper_long_moss(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool {
             10 => 5128,
             _ => 4349 + style,
         };
+        // c25013 — `RequestNewItem` writes `worldItem.Center = centre`
+        // (`Item.cs:41928`), so the 16×16 box sits at `centre - SIZE/2`; the
+        // centre seam carries the two scatter draws in C# order.
+        let centre = Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0);
+        let drop_pos = centre - Vec2::splat(crate::item::SIZE * 0.5);
+        let before_len = app.items.len();
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        spawn_item_drop_px(
-            &mut app.items,
-            rng,
-            kind as u16,
-            1,
-            Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
-        );
+        spawn_item_drop_centre(&mut app.items, rng, kind as u16, 1, centre);
+        let slot = if app.items.len() > before_len {
+            Some(before_len)
+        } else {
+            app.items
+                .iter()
+                .rposition(|d| d.kind == kind as u16 && d.pos == drop_pos)
+        };
+        if let Some(i) = slot {
+            if let Some(drop) = app.items.get_mut(i) {
+                // c25012 — `Item.cs:41949-41952`: `ReserveForLocalPlayer` arms
+                // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` (100) in
+                // every mode. (The MP `ReserveFor` hold/`22 ItemOwner` has no
+                // server seam in the world_sim edit path.)
+                drop.apply_enemy_grab_delay();
+            }
+        }
     }
     true
 }
 
 /// The paint-tool USE family — `Player.PlaceThing`'s brush → roller →
-/// scraper order (`Player.cs:44027`), the three `PlaceThing_Paint*`
+/// scraper order (`Player.cs:39976-39978`), the three `PlaceThing_Paint*`
 /// gates (`:42208-42325`). `starting`/`inside_swing` are the caller's
 /// `ItemCheck` start/action windows; the arm owns its swing start (the
 /// brush/roller/scraper are `autoReuse` 15-anim/10-time tools,
-/// `Item.cs:13373-13392`/`:13555-13564`) and its `ApplyItemTime` cadence.
+/// `Item.cs:11278-11285`/`:11286-11293`/`:11402-11409`) and its
+/// `ApplyItemTime` cadence.
 /// Returns whether the held item IS a paint tool (the caller's place route
 /// must not compete — the tools place no tile/wall).
 pub(super) fn use_paint_tool(
@@ -553,7 +568,7 @@ pub(super) fn use_paint_tool(
         return true;
     }
     // `Player.PlaceThing` runs every tick from `ItemCheck_OwnerOnlyCode`
-    // (`Player.cs:44027`): the `PlaceThing_Paint*` gates set
+    // (`Player.cs:39976-39978`): the `PlaceThing_Paint*` gates set
     // `cursorItemIconEnabled = true` right after their reach + cell gates
     // and BEFORE the `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`
     // action gate (`:42277`/`:42228`/`:42301`/`:42319`). The icon therefore
@@ -598,7 +613,8 @@ pub(super) fn use_paint_tool(
         }
     }
     // `Player.PlaceThing` runs under `controlUseItem` = the LEFT mouse button
-    // (`Player.cs:41920`/`:41902`/`:41878`/`:41978`; `TriggersSet.cs:837-842`).
+    // (`GameInput/TriggersSet.cs:837-843`; copied in `Player.cs:17171`; the
+    // paint gates read it at `:42320`/`:42302`/`:42278`/`:42229`).
     // The port maps `controlUseItem` to `mine_down` (the same mapping the
     // mining/weapon route uses), NOT the right-button `place_down` this arm
     // used to require; `mouseInterface` zeroes it. Only the swing/action
@@ -705,8 +721,9 @@ mod tests {
 
     /// The brush paints the active tile, burns ONE paint from the ammo slot
     /// first (`FindPaintOrCoating`'s 54..57 preference) and re-arms the
-    /// tileSpeed cadence — 10 ticks unspeeded (`Player.cs:41909-41925` →
-    /// `TryPainting` → `ApplyPaint`, `Item.cs:13377` useTime 10).
+    /// tileSpeed cadence — 10 ticks unspeeded (`Player.cs:42309-42325` →
+    /// `TryPainting` `:42346-42360` → `ApplyPaint` `:42394-42424`,
+    /// `Item.cs:11282` useTime 10).
     #[test]
     fn w4_g79_the_brush_paints_the_tile_and_consumes_the_ammo_paint() {
         let mut app = paint_app(1071);
@@ -731,7 +748,7 @@ mod tests {
     }
 
     /// The same-colour refusal keeps the paint AND the cadence
-    /// (`ApplyPaint`'s `tile.color() != paint` gate, `Player.cs:42012`).
+    /// (`ApplyPaint`'s `tile.color() != paint` gate, `Player.cs:42412`).
     #[test]
     fn w4_g79_the_brush_refuses_the_same_colour_without_consuming() {
         let mut app = paint_app(1071);
@@ -743,7 +760,7 @@ mod tests {
     }
 
     /// The roller needs a wall (`PlaceThing_PaintRoller`'s `wall > 0` gate,
-    /// `Player.cs:41899`) and paints the WALL colour, not the tile's.
+    /// `Player.cs:42299`) and paints the WALL colour, not the tile's.
     #[test]
     fn w4_g79_the_roller_paints_the_wall_behind_the_tile() {
         let mut app = paint_app(1072);
@@ -765,7 +782,7 @@ mod tests {
     }
 
     /// The Glow coating rides the coating arm (`TryPainting`'s
-    /// `paintCoating != 0` first, `Player.cs:41951-41954`): the fullbright
+    /// `paintCoating != 0` first, `Player.cs:42351-42354`): the fullbright
     /// bit lands, the coating consumed, the tile paint untouched.
     #[test]
     fn w4_g79_the_brush_applies_the_glow_coating() {
@@ -787,7 +804,7 @@ mod tests {
     }
 
     /// The scraper strips the tile paint FIRST (the `||` chain,
-    /// `Player.cs:41880-41887`), consumes nothing and re-arms tileSpeed; a
+    /// `Player.cs:42280-42287`), consumes nothing and re-arms tileSpeed; a
     /// second action tick takes the wall paint behind it at wallSpeed.
     #[test]
     fn w4_g79_the_scraper_strips_tile_then_wall_without_consuming() {
@@ -809,7 +826,7 @@ mod tests {
     }
 
     /// The scraper's coating clear: the id-0 arm needs a bit set
-    /// (`WorldGen.cs:44147-44150`), the dust picks from the PRE-write
+    /// (`WorldGen.cs:44584-44588`), the dust picks from the PRE-write
     /// coating colours, and the bare cell refuses the whole scrape. The
     /// scrape's own break-dust is filtered out by the 143 type.
     #[test]
@@ -841,8 +858,9 @@ mod tests {
     }
 
     /// The paint tools ride the LEFT use button (`controlUseItem`,
-    /// `Player.cs:41920`/`:41902`/`:41878`/`:41978`): a held right button
-    /// (the placement route) never paints; the left button does.
+    /// `GameInput/TriggersSet.cs:837-843`; gates at `Player.cs:42320`/
+    /// `:42302`): a held right button (the placement route) never paints;
+    /// the left button does.
     #[test]
     fn c5_1_paint_tools_use_the_left_button_not_the_placement_button() {
         let mut app = paint_app(1071);
@@ -866,7 +884,7 @@ mod tests {
     }
 
     /// C5-2: Paintbrush/Roller/Scraper are `autoReuse: true`
-    /// (`Item.cs:13373-13392`; `itemdata.rs:1261`), so holding the use button
+    /// (`Item.cs:11278-11293`; `itemdata.rs` ids 1071/1072), so holding the use button
     /// must keep the swing alive and paint a fresh cell each cadence. The old
     /// right-button gate left a held button with at most two actions (press +
     /// one mid-swing). Driving the real `update_editing` loop with a held
@@ -894,12 +912,12 @@ mod tests {
         }
         let used = before - app.equip.ammo[0].count;
         assert!(
-            used >= 4,
-            "a held autoReuse paintbrush keeps painting (used {used}, expected >= 4)"
+            used >= 6,
+            "a held autoReuse paintbrush keeps painting (used {used}, expected >= 6: useTime 10 over 60 ticks)"
         );
     }
 
-    /// The LongMoss harvest (`Player.cs:41822-41868`): the 184 cell breaks,
+    /// The LongMoss harvest (`Player.cs:42222-42268`): the 184 cell breaks,
     /// the plain `ApplyItemTime` (10 ticks) re-arms, and the 1-in-9 roll
     /// drops the `4349 + frameX/22` item at the cell centre. The seed scan
     /// finds a firing seed; the style-6 override (4377) is pinned directly.
@@ -925,6 +943,15 @@ mod tests {
             assert_eq!(ticks_of(app.item_time), 10, "the plain cadence");
             if let Some(drop) = app.items.first() {
                 assert_eq!(drop.kind, 4377, "the style-6 override");
+                assert_eq!(
+                    drop.center(),
+                    Vec2::new(10.0 * TILE_PX + 8.0, 19.0 * TILE_PX + 8.0),
+                    "the drop box is centred on the cell centre (c25013)"
+                );
+                assert_eq!(
+                    drop.enemy_grab_delay_time, 100,
+                    "ReserveForLocalPlayer arms enemyGrabDelayTime = DefaultGrabDelay (c25012)"
+                );
                 saw_drop = true;
                 break;
             }
@@ -932,7 +959,7 @@ mod tests {
         assert!(saw_drop, "some seed fires the Next(9)==0 drop");
     }
 
-    /// The reach gate answers before the icon/swing (`Player.cs:41911`):
+    /// The reach gate answers before the icon/swing (`Player.cs:42311`):
     /// the Spectre brush's tileBoost 3 + the Toolbelt blockRange widen the
     /// rect, the plain brush refuses the same cell.
     #[test]

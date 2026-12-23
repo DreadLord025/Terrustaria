@@ -756,7 +756,7 @@ pub fn step_up(
         return;
     }
     let num6 = pos[1] + height - num5;
-    if num6 <= 16.1 {
+    if (num6 as f64) <= 16.1 {
         *gfx_off_y += pos[1] + height - num5;
         pos[1] = num5 - height;
         *step_speed = if num6 < 9.0 { 1.0 } else { 2.0 };
@@ -766,7 +766,7 @@ pub fn step_up(
 /// `Collision.TileCollisionInStepsOf16` (`Collision.cs:2462-2493`): how far a
 /// body of this size travels along the unit direction `dir` before tiles stop
 /// it, probed in 16 px steps; `amount` when the whole distance is clear. The
-/// slope probes use `Width − 1` (`:2460`), the tile probe the full width.
+/// slope probes use `Width − 1` (`:2466`), the tile probe the full width.
 pub fn tile_collision_in_steps_of_16(
     world: &World,
     position: [f32; 2],
@@ -776,13 +776,13 @@ pub fn tile_collision_in_steps_of_16(
     height: f32,
 ) -> f32 {
     let step = 16.0f32;
-    // `vector` (`:2459`).
+    // `vector` (`:2465`).
     let shifted = [position[0] + 1.0, position[1]];
     let slope_width = width - 1.0;
     let mut travelled = 0.0f32; // `num2`
     while travelled < amount {
         let offset = [dir[0] * travelled, dir[1] * travelled];
-        // `position` / `vector3` (`:2463-2464`).
+        // `position` / `vector3` (`:2470-2471`).
         let pos = [position[0] + offset[0], position[1] + offset[1]];
         let probe = [shifted[0] + offset[0], shifted[1] + offset[1]];
         let remain = (amount - travelled).min(step); // `num3`
@@ -791,18 +791,18 @@ pub fn tile_collision_in_steps_of_16(
         if sc.pos != probe || sc.vel != vel {
             let dx = sc.pos[0] - probe[0];
             let dy = sc.pos[1] - probe[1];
-            return travelled - dx.hypot(dy);
+            return travelled - (dx * dx + dy * dy).sqrt();
         }
         let probe2 = [probe[0] + vel[0], probe[1] + vel[1]];
         let sc2 = slope_collision(world, probe2, vel, slope_width, height, false);
         if sc2.pos != probe2 || sc2.vel != vel {
             let dx = sc2.pos[0] - probe2[0];
             let dy = sc2.pos[1] - probe2[1];
-            return travelled + remain - dx.hypot(dy);
+            return travelled + remain - (dx * dx + dy * dy).sqrt();
         }
         let tc = tile_collision(world, pos, vel, width, height, false, false);
         if tc.vel != vel {
-            return travelled + tc.vel[0].hypot(tc.vel[1]); // `vector5.Length()`
+            return travelled + (tc.vel[0] * tc.vel[0] + tc.vel[1] * tc.vel[1]).sqrt(); // `vector5.Length()`
         }
         travelled += step;
     }
@@ -810,9 +810,10 @@ pub fn tile_collision_in_steps_of_16(
 }
 
 /// `WorldGen.SolidOrSlopedTile(tile, includePlatforms = false)`
-/// (`WorldGen.cs:70745-70770`): an active solid tile that is not solid-top
+/// (`WorldGen.cs:70745-70779`): an active solid tile that is not solid-top
 /// (or, with `includePlatforms`, a solid-top platform), and not actuated.
-/// The no-space teleport scan's floor probes read it (`TeleportHelpers.cs:32-33`).
+/// The no-space teleport scan's floor probes read it
+/// (`GameContent/TeleportHelpers.cs:32-33`, and `:65` for `includePlatforms`).
 pub fn solid_or_sloped_tile(t: &Tile, include_platforms: bool) -> bool {
     if !t.active() || !td::TILE_SOLID.has(t.kind) {
         return false;
@@ -834,7 +835,7 @@ pub fn solid_or_sloped_tile(t: &Tile, include_platforms: bool) -> bool {
 /// (`Projectile.cs:17601`) chains it after `TileCollision` with
 /// `TileID.Sets.Falling` and `evenActuated: true` (an actuated falling tile
 /// still stops a falling coin). No slope handling (the source has none);
-/// the half-brick shift is the source's (`:2856-2860`).
+/// the half-brick shift is the source's (`:2866-2873`).
 pub fn any_collision_with_specific_tiles(
     world: &World,
     pos: [f32; 2],
@@ -846,7 +847,7 @@ pub fn any_collision_with_specific_tiles(
 ) -> [f32; 2] {
     let mut result = vel;
     let vector2 = [pos[0] + vel[0], pos[1] + vel[1]];
-    // `:2819-2842` — the −1/+2 box window, the `maxTilesY - 40` bottom.
+    // `:2832-2855` — the −1/+2 box window, the `maxTilesY - 40` bottom.
     let x0 = ((pos[0] / TILE_PX) as i32 - 1).max(0);
     let x1 = (((pos[0] + width) / TILE_PX) as i32 + 2).min(world.width);
     let y0 = ((pos[1] / TILE_PX) as i32 - 1).max(0);
@@ -858,7 +859,7 @@ pub fn any_collision_with_specific_tiles(
     for i in x0..x1 {
         for j in y0..y1 {
             let Some(t) = world.tile(i, j) else { continue };
-            // `:2849` — the null/active/actuated/kind refusal.
+            // `:2861-2862` — the null/active/actuated/kind refusal.
             if !t.active()
                 || (!even_actuated && t.flags & tr_core::tile::FLAG_INACTIVE != 0)
                 || !tiles_we_can_collide_with(t.kind)
@@ -872,7 +873,7 @@ pub fn any_collision_with_specific_tiles(
                 ry += 8.0;
                 rh -= 8.0;
             }
-            // `:2861-2864` — the destination box must overlap the tile.
+            // `:2874` — the destination box must overlap the tile.
             if !(vector2[0] + width > rx)
                 || !(vector2[0] < rx + TILE_PX)
                 || !(vector2[1] + height > ry)
@@ -882,14 +883,14 @@ pub fn any_collision_with_specific_tiles(
             }
             let solid_top = td::TILE_SOLID_TOP.has(t.kind);
             if pos[1] + height <= ry {
-                // `:2865-2873` — the top hit.
+                // `:2878-2886` — the top hit.
                 num7 = i;
                 num8 = j;
                 if num7 != num5 {
                     result[1] = ry - (pos[1] + height);
                 }
             } else if pos[0] + width <= rx && !solid_top {
-                // `:2874-2886` — the left flank.
+                // `:2887-2899` — the left flank.
                 num5 = i;
                 num6 = j;
                 if num6 != num8 {
@@ -899,7 +900,7 @@ pub fn any_collision_with_specific_tiles(
                     result[1] = vel[1];
                 }
             } else if pos[0] >= rx + TILE_PX && !solid_top {
-                // `:2887-2899` — the right flank.
+                // `:2900-2912` — the right flank.
                 num5 = i;
                 num6 = j;
                 if num6 != num8 {
@@ -909,7 +910,7 @@ pub fn any_collision_with_specific_tiles(
                     result[1] = vel[1];
                 }
             } else if pos[1] >= ry + rh && !solid_top {
-                // `:2900-2909` — the underside (the +0.01 nudges).
+                // `:2913-2922` — the underside (the +0.01 nudges).
                 num7 = i;
                 num8 = j;
                 result[1] = ry + rh - pos[1] + 0.01;
@@ -925,7 +926,7 @@ pub fn any_collision_with_specific_tiles(
 /// `Collision.IsClearSpotTest` (`Collision.cs:2547-2600`) with
 /// `checkCardinals = true`, `checkSlopes = false`, `gravDir = 1`: the four
 /// cardinal 16-px sweeps must all pass unimpeded. `Player.CanFitInSpaceWithSize`
-/// (`Player.cs:6108-6111`) probes the grown mount box this way (the
+/// (`Player.cs:6093-6096`) probes the grown mount box this way (the
 /// `fallThrough`/`fall2` pair true).
 pub fn is_clear_spot_test(
     world: &World,
@@ -936,7 +937,7 @@ pub fn is_clear_spot_test(
     fall_through: bool,
     fall2: bool,
 ) -> bool {
-    // `:2538-2557`: +X, -X, +Y, -Y — each sweep starts one magnitude AWAY
+    // `:2549-2571`: +X, -X, +Y, -Y — each sweep starts one magnitude AWAY
     // from the probe position and moves back through it.
     for vector in [
         [test_magnitude, 0.0],
@@ -956,8 +957,8 @@ pub fn is_clear_spot_test(
 /// `Collision.TryChangingSizeFromBottomCenter` (`Collision.cs:2495-2545`):
 /// resize the hitbox to `target` keeping the bottom-center fixed. Returns the
 /// new top-left, or `None` when a growth has no room (`FailedNoSpace`). A
-/// shrink probes nothing and always fits (`:2505-2510` — the branch the cart
-/// dismount takes).
+/// shrink probes nothing and always fits (`:2516-2520`/`:2539-2543` — the
+/// branch the cart dismount takes).
 pub fn try_changing_size_from_bottom_center(
     world: &World,
     top_left: [f32; 2],
@@ -968,7 +969,7 @@ pub fn try_changing_size_from_bottom_center(
     let mut y = top_left[1];
     let mut w = size[0];
     let mut h = size[1];
-    // The vertical change (`num`, `:2489`).
+    // The vertical change (`num`, `:2498`).
     let dv = (target[1] - h) as i32;
     if dv > 0 {
         let down_room =
@@ -978,7 +979,7 @@ pub fn try_changing_size_from_bottom_center(
         if up_room + down_room < dv {
             return None;
         }
-        // The split (`:2499-2503`) — the second `num4` add is the source's
+        // The split (`:2507-2512`) — the second `num4` add is the source's
         // own arithmetic (a no-op at these bounds) and is kept verbatim.
         let mut up = dv.min(up_room); // `num4`
         let mut down = 0i32; // `num5`
@@ -990,7 +991,7 @@ pub fn try_changing_size_from_bottom_center(
         y -= dv as f32; // `Offset(0, -num)`
         h = target[1];
     }
-    // The horizontal change (`num6`, `:2512`).
+    // The horizontal change (`num6`, `:2521`).
     let dw = (target[0] - w) as i32;
     if dw > 0 {
         let right_room =
@@ -1000,7 +1001,7 @@ pub fn try_changing_size_from_bottom_center(
         if left_room + right_room < dw {
             return None;
         }
-        // The split (`:2530-2536`).
+        // The split (`:2530-2537`).
         let mut num10 = (dw / 2).min(left_room).min(right_room);
         let mut num9 = num10;
         num10 += (dw - num10 - num9).min(left_room - num10);
@@ -1016,8 +1017,8 @@ pub fn try_changing_size_from_bottom_center(
 
 /// `Collision.StepDown` with `gravDir = 1`: drops the body when the floor falls away
 /// while walking, again recording the drop in `gfx_off_y`. `water_walk` is the C#'s
-/// `waterWalk` (`Collision.cs:3564`) — Water Walking Boots snap the drop onto the
-/// liquid surface arm (`:3591-3598`).
+/// `waterWalk` (`Collision.cs:3577`) — Water Walking Boots snap the drop onto the
+/// liquid surface arm (`:3605-3613`).
 #[allow(clippy::too_many_arguments)]
 pub fn step_down(
     world: &World,
@@ -1042,12 +1043,12 @@ pub fn step_down(
     let num6 = world.height as f32 - 42.0;
     for i in num..=num2 {
         for j in num3..=num3 + 1 {
-            // `:3579` — `WorldGen.InWorld(i, j, 1)`.
+            // `:3593` — `WorldGen.InWorld(i, j, 1)`.
             if !in_world_fluff(world, i, j, 1) {
                 continue;
             }
             let t = world.tile(i, j);
-            // `:3591-3598` — the water-walking arm: a liquid top row with a dry row
+            // `:3605-3613` — the water-walking arm: a liquid top row with a dry row
             // above it is a candidate surface. `Rectangle.Intersects` is strict here
             // (unlike the inclusive `FloatIntersect` below), and the body box is the
             // `(int)`-truncated position.
@@ -1079,7 +1080,7 @@ pub fn step_down(
                     num9 += 8.0;
                 }
                 let ry = j as f32 * TILE_PX - 17.0;
-                // `:3606` — `Utils.FloatIntersect(...)`; inclusive, so a body
+                // `:3621` — `Utils.FloatIntersect(...)`; inclusive, so a body
                 // flush against the tile edge still counts.
                 if float_intersect(
                     i as f32 * TILE_PX,
@@ -1184,13 +1185,13 @@ pub fn get_tile_rotation(world: &World, position: [f32; 2]) -> f32 {
     0.0
 }
 
-/// `Collision.DrownCollision` (`Collision.cs:1383-1432`): the head box's
+/// `Collision.DrownCollision` (`Collision.cs:1385-1435`): the head box's
 /// water test — the 10x12 probe at the head (`vector`), the liquid's surface
-/// offset (`(256 - liquid) / 32 * 2`, `:1421-1423`) and the solid-floor
-/// exclusion on the gravity-side row (`num4`, `:1409`/`:1416`).
+/// offset (`(256 - liquid) / 32 * 2`, `:1423-1426`) and the solid-floor
+/// exclusion on the gravity-side row (`num4`, `:1411`/`:1418`).
 ///
 /// `grav_dir` is the C#'s parameter: the vanilla player passes its own
-/// `gravDir = 1f` (`Player.cs:1956`, `CheckDrowning` `:23193`), so `1` keeps
+/// `gravDir = 1f` (`Player.cs:1940`, `CheckDrowning` `:23362`), so `1` keeps
 /// the probe at the body TOP (`position.Y - 2`, the head); the `-1` default
 /// lowers it by `Height/2 - 6` (the flipped-gravity arm). The NPCs' calls
 /// also pass `1f`. `include_slopes` is the C#'s `includeSlopes` — the
@@ -1206,7 +1207,7 @@ pub fn drown_collision(
 ) -> bool {
     let num = 10.min(width);
     let num2 = 12.min(height);
-    // `:1385-1400`: the probe's top-left — the centre column, the head row.
+    // `:1387-1402`: the probe's top-left — the centre column, the head row.
     let vx = pos_x + (width / 2) as f32 - (num / 2) as f32;
     let mut vy = pos_y - 2.0;
     if grav_dir == -1.0 {
@@ -1218,7 +1219,7 @@ pub fn drown_collision(
     let value4 = ((pos_y + height as f32) / 16.0) as i32 + 2;
     let num3 = value.clamp(0, world.width - 1);
     let value2 = value2.clamp(0, world.width - 1);
-    // `Main.maxTilesY - 40` (`:1407-1408`) — the underworld boundary row.
+    // `Main.maxTilesY - 40` (`:1407-1410`) — the underworld boundary row.
     // The C#'s `Utils.Clamp` checks max before min (`Utils.cs:223-234`), so a
     // negative upper (world under 40 rows) wins for rows above it; the port
     // clamps the bound at zero instead.
@@ -1240,7 +1241,7 @@ pub fn drown_collision(
             {
                 continue;
             }
-            // `:1416`: the solid floor at the gravity-side row — the water
+            // `:1418`: the solid floor at the gravity-side row — the water
             // under a solid block does not drown.
             if j == num4
                 && t.active()
@@ -1267,15 +1268,15 @@ pub fn drown_collision(
     false
 }
 
-/// `Collision.IsWorldPointSolid` (`Collision.cs:1434-1491`) — the single-point
-/// solid probe the aiStyle-92 cloud wall-bounce reads (`Projectile.cs:32708`,
+/// `Collision.IsWorldPointSolid` (`Collision.cs:1437-1494`) — the single-point
+/// solid probe the aiStyle-92 cloud wall-bounce reads (`Projectile.cs:33246`,
 /// `treatPlatformsAsNonSolid: true`). The tile gate is the `Main.tileSolid`
 /// read (the port's [`solid_kind`]);
 /// the platform arm refuses `TileID.Sets.Platforms` + the planter box 380.
 /// The point then tests against the tile's `blockType()` shape: full block,
 /// half brick (the bottom 8 px) or one of the four slope triangles.
 ///
-/// Verbatim quirk: the slope arm's bounds guard (`:1470`) ANDs
+/// Verbatim quirk: the slope arm's bounds guard (`:1473`) ANDs
 /// `pos.X < left` with `pos.X > right` — always false, so it never returns
 /// early; the `% 16` triangle tests run for every point in the cell (the
 /// C#'s float remainder, negative coordinates included). The guard FOLDS
@@ -1283,18 +1284,18 @@ pub fn drown_collision(
 /// research/26g-clouds-keep-one.md; d10's module-private twin kept the
 /// literal dead `if`, this shared copy keeps the behaviour). The tile
 /// solidity read is [`solid_kind`] — the LIVE `Main.tileSolid` state
-/// (`WorldGen.cs:19447` leaves leaf 192 solid, matching the generated table).
+/// (`WorldGen.cs:19609` leaves leaf 192 solid, matching the generated table).
 pub fn is_world_point_solid(
     world: &World,
     x: f32,
     y: f32,
     treat_platforms_as_non_solid: bool,
 ) -> bool {
-    // `Utils.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)X >> 4` — the
+    // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)X >> 4` — the
     // arithmetic shift floors negatives (unlike `/ 16`).
     let px = (x as i32) >> 4;
     let py = (y as i32) >> 4;
-    // `WorldGen.InWorld(point.X, point.Y, 1)` (`WorldGen.cs:9688-9695`).
+    // `WorldGen.InWorld(point.X, point.Y, 1)` (`WorldGen.cs:9640-9647`).
     if px < 1 || px >= world.width - 1 || py < 1 || py >= world.height - 1 {
         return false;
     }
@@ -1311,11 +1312,11 @@ pub fn is_world_point_solid(
     let bx = (px * 16) as f32;
     let by = (py * 16) as f32;
     match block_type(t) {
-        // `:1453-1458` — the full block: the closed 16×16 cell.
+        // `:1456-1461` — the full block: the closed 16×16 cell.
         0 => x >= bx && x <= bx + 16.0 && y >= by && y <= by + 16.0,
-        // `:1459-1464` — the half brick: the bottom 8 px only.
+        // `:1462-1467` — the half brick: the bottom 8 px only.
         1 => x >= bx && x <= bx + 16.0 && y >= by + 8.0 && y <= by + 16.0,
-        // `:1465-1488` — the four slopes (`blockType` 2-5 = slope 1-4).
+        // `:1468-1492` — the four slopes (`blockType` 2-5 = slope 1-4).
         n @ 2..=5 => {
             let num2 = x % 16.0;
             let num3 = y % 16.0;
@@ -1331,7 +1332,7 @@ pub fn is_world_point_solid(
     }
 }
 
-/// `Utils.FloatIntersect` (`Utils.cs:982-989`): the two boxes overlap. The
+/// `Utils.FloatIntersect` (`Utils.cs:998-1005`): the two boxes overlap. The
 /// C#'s comparisons are strict, so a touching edge still counts as an
 /// overlap.
 fn float_intersect(
@@ -1377,7 +1378,7 @@ pub struct SwitchOutcome {
 ///
 /// The scan is the C#'s: the ±1-margin box around the entity, the four
 /// switch kinds, the type-442 projectile-pad branch (the four frame rects,
-/// `objType == 4` only, `:3279-3320`) and the "the entity moved onto it"
+/// `objType == 4` only, `:3279-3322`) and the "the entity moved onto it"
 /// test (`:3323`): the entity's box must reach the tile's `y + 12` line and
 /// its old box must not have been over it.
 ///
@@ -1530,9 +1531,9 @@ pub fn switch_tiles(
     }
 }
 
-/// `Collision.GetWaterLine` (`Collision.cs:1498-1544`): the water surface's
+/// `Collision.GetWaterLine` (`Collision.cs:1501-1547`): the water surface's
 /// height in the column `x`, or `None` when the column holds no water. The
-/// scan looks at the four rows around `y` (`:1521-1543`) and the height is
+/// scan looks at the four rows around `y` (`:1524-1546`) and the height is
 /// the liquid amount's shortfall from the row's bottom
 /// (`waterLineHeight -= liquid / 16`, the C#'s integer division).
 pub fn get_water_line(world: &World, x: i32, y: i32) -> Option<f32> {
@@ -1563,7 +1564,7 @@ pub fn get_water_line(world: &World, x: i32, y: i32) -> Option<f32> {
     None
 }
 
-/// `Collision.GetWaterLineIterate` (`Collision.cs:1551-1570`): the water
+/// `Collision.GetWaterLineIterate` (`Collision.cs:1554-1573`): the water
 /// line of the column's surface — the walk up to the first dry row and the
 /// shortfall of the row below it.
 pub fn get_water_line_iterate(world: &World, x: i32, y: i32) -> Option<f32> {
@@ -1583,16 +1584,16 @@ pub fn get_water_line_iterate(world: &World, x: i32, y: i32) -> Option<f32> {
     None
 }
 
-/// `Collision.StickyTiles` (`Collision.cs:3362-3435`): the sticky-surface probe
+/// `Collision.StickyTiles` (`Collision.cs:3375-3448`): the sticky-surface probe
 /// under the player's feet. Returns the cobweb (51) or honey-block (229) cell
 /// the hitbox overlaps, plus whether the C#'s inline type-30 web puff fires
-/// (`:3401`/`:3425`) — the caller owns `Main.dust`, so it queues that puff.
+/// (`:3414`/`:3438`) — the caller owns `Main.dust`, so it queues that puff.
 /// `None` is "no sticky tile" (the C#'s `(-1,-1)`).
 ///
 /// Two arms, exactly as the source splits them:
-/// * type **51** (cobweb) — any slope, the `num5 = 0` margin at `:3396`;
-/// * type **229** (honey block) — `slope() == 0` only (`:3410`), the `num6 = 1`
-///   margin and the half-brick's 8 px shrunken box (`:3414-3422`).
+/// * type **51** (cobweb) — any slope, the `num5 = 0` margin at `:3409`;
+/// * type **229** (honey block) — `slope() == 0` only (`:3423`), the `num6 = 1`
+///   margin and the half-brick's 8 px shrunken box (`:3427-3435`).
 ///
 /// The `Next(30)` puff roll is drawn here, in the source's own order — before
 /// `Player.StickyMovement`'s `Next(20,100)` break roll (`Player.cs:22946`).
@@ -1607,12 +1608,12 @@ pub fn sticky_tiles(
     vel_y: f32,
     rng: &mut dyn tr_core::loot::DropRng,
 ) -> Option<(i32, i32, bool)> {
-    // `:3365-3368`: the ±1 margin scan window.
+    // `:3378-3381`: the ±1 margin scan window.
     let mut num = (pos_x / 16.0) as i32 - 1;
     let mut num2 = ((pos_x + width) / 16.0) as i32 + 2;
     let mut num3 = (pos_y / 16.0) as i32 - 1;
     let mut num4 = ((pos_y + height) / 16.0) as i32 + 2;
-    // `:3369-3384`: the clamp — the bottom is `maxTilesY - 40`.
+    // `:3382-3397`: the clamp — the bottom is `maxTilesY - 40`.
     if num < 0 {
         num = 0;
     }
@@ -1628,30 +1629,30 @@ pub fn sticky_tiles(
     for i in num..num2 {
         for j in num3..num4 {
             let Some(t) = world.tile(i, j) else { continue };
-            // `:3390`: null/inactive/actuated tiles are skipped.
+            // `:3403`: null/inactive/actuated tiles are skipped.
             if !t.active() || t.flags & tr_core::tile::FLAG_INACTIVE != 0 {
                 continue;
             }
             let tx = (i * 16) as f32;
             let ty = (j * 16) as f32;
             if t.kind == 51 {
-                // `:3396-3406`: the cobweb's zero margin, full 16.01 height.
+                // `:3409-3419`: the cobweb's zero margin, full 16.01 height.
                 let num5 = 0.0f32;
                 if pos_x + width > tx - num5
                     && pos_x < tx + 16.0 + num5
                     && pos_y + height > ty
                     && (pos_y as f64) < (ty as f64) + 16.01
                 {
-                    // `:3401`: the type-30 web puff, drawn before the return.
+                    // `:3414`: the type-30 web puff, drawn before the return.
                     let puff = (vel_x.abs() + vel_y.abs()) > 0.7 && rng.next_range(0, 30) == 0;
                     return Some((i, j, puff));
                 }
             } else {
-                // `:3410`: only the flat honey block counts.
+                // `:3423`: only the flat honey block counts.
                 if t.kind != 229 || t.slope() != 0 {
                     continue;
                 }
-                // `:3414-3423`: the one-pixel margin, the half-brick's 8 px shrink.
+                // `:3427-3435`: the one-pixel margin, the half-brick's 8 px shrink.
                 let num6 = 1.0f32;
                 let mut ty2 = ty;
                 let mut num7 = 16.01f32;
@@ -1664,7 +1665,7 @@ pub fn sticky_tiles(
                     && pos_y + height > ty2
                     && pos_y < ty2 + num7
                 {
-                    // `:3425`: the same `if` in the honey arm tests `type == 51`
+                    // `:3438`: the same `if` in the honey arm tests `type == 51`
                     // — always false here, and C# `&&` short-circuits, so no
                     // `Next(30)` is drawn. Keep the dead test's semantics.
                     return Some((i, j, false));
@@ -1672,7 +1673,7 @@ pub fn sticky_tiles(
             }
         }
     }
-    // `:3434`: `new Vector2(-1f, -1f)`.
+    // `:3447`: `new Vector2(-1f, -1f)`.
     None
 }
 

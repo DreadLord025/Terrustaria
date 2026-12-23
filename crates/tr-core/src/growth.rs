@@ -663,7 +663,7 @@ fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u1
 /// (the old whole-`extras` copy leaked the source's wall paint and wall
 /// coatings and never copied the Glow bit — B13). `dst`/`src` are world
 /// indices.
-fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
+pub(crate) fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
     let paint = world.tiles[src].paint();
     let glow = world.tiles[src].fullbright_block();
     let echo = world.extras_at(src) & 0x20 != 0;
@@ -4832,7 +4832,7 @@ pub(super) mod tests {
         );
     }
 
-    /// C2-16 (`WorldGen.cs:71552`): the overground loop is gated on
+    /// C2-16 (`WorldGen.cs:72320`): the overground loop is gated on
     /// `Main.isThereAWorldSurface` (`worldSurface > 50`). With no surface the
     /// tick only runs the underground loop.
     #[test]

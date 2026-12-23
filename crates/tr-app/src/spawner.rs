@@ -411,8 +411,10 @@ impl Default for SpawnFlags {
 ///   (`NPC.cs:6061`) → 442, else pick 0→297, 1→298, default→74
 ///   (`:2461-2478` — the Next(4) draws BEFORE the gold roll);
 /// * the ANYTIME bird gate `(Next(2) == 0) & flag10` (`:2542-2563`): ONE
-///   Next(2), day OR night, no weather/time gate; on hit the SAME
-///   Next(4) pick + gold RollLuck(400) → 442/297/298/74 (`:2544-2562`,
+///   Next(2), day OR night, no time gate — but RAIN GATES IT: a surface
+///   spawn in rain enters the rain-critter ladder (`:2388`) and `break`s
+///   at `:2414`, so the band draws nothing while `g.raining`; on hit the
+///   SAME Next(4) pick + gold RollLuck(400) → 442/297/298/74 (`:2544-2562`,
 ///   [`bird_spawn_anytime_pick`]) — the case-block's last bird band,
 ///   reached only when the owl/day/stinkbug/butterfly gates above miss;
 /// * the jungle surface gate `surfaceSpawn && ZoneJungle &&
@@ -556,13 +558,22 @@ pub fn bird_spawn_jungle_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Op
 
 /// The ANYTIME bird gate's pick (`NPC.cs:2542-2563`): the case-block's
 /// FOURTH bird band, after the owl/day/stinkbug/butterfly gates. Unlike
-/// [`bird_spawn_day_pick`] it has NO day/time/weather gate — day OR
-/// night, rain or clear. `Some(ty)` = 74/297/298/442, `None` = the
-/// Next(2) gate missed (the C# falls through to the `flag11` depth
+/// [`bird_spawn_day_pick`] it has NO day/time gate — day OR night — but
+/// RAIN GATES IT: for a surface spawn the C# rain branch (`:2388`,
+/// `raining && spawnTileY <= Main.UnderworldLayer`) runs the rain-critter
+/// ladder and `break`s at `:2414`, so the anytime band is unreachable and
+/// draws nothing when `g.raining`. `Some(ty)` = 74/297/298/442, `None` =
+/// the Next(2) gate missed (the C# falls through to the `flag11` depth
 /// ladder, `:2564+`). Draw order: Next(2) gate, Next(4) pick, THEN the
 /// gold RollLuck(400) — the pick draws even when the gold promotion
 /// wins (`num39 = Main.rand.Next(4)` precedes the roll, `:2544`).
 pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<i32> {
+    // `:2388`/`:2414` — a surface spawn in rain (`spawnTileY <=
+    // Main.UnderworldLayer`) enters the rain-critter ladder and `break`s out
+    // of the case before `:2542`, so rain draws nothing here.
+    if g.raining {
+        return None;
+    }
     // `:2542` — `(Main.rand.Next(2) == 0) & flag10`: the `Next(2)` draws
     // unconditionally (no `&&` short-circuit ahead of it). The C# `&`
     // evaluates both OPERANDS, but the BODY (the `Next(4)` pick + gold
@@ -740,6 +751,11 @@ pub struct SpawnContext<'a> {
     pub player_center: (f32, f32),
     /// Player top-left in pixels (`player.position`), used by `GetSpawnArea`.
     pub player_pos: (f32, f32),
+    /// `GetSpawnArea`'s extra player inputs (`NPC.cs:938-967`): the
+    /// selected-item / `player.scope` range extension and the
+    /// `dualDungeonsSeed` underground safe-area halving (Audit 4
+    /// c21346-c21348). `Default` = the base no-scope overworld rects.
+    pub area_inputs: SpawnAreaInputs,
     /// `player.nearbyActiveNPCs`: active enemy NPCs near the player (npcSlots).
     pub nearby_active_npcs: f32,
     /// `player.townNPCs`: town NPCs near the player.
@@ -859,12 +875,157 @@ pub struct SpawnRate {
     pub spawn_friendly: bool,
 }
 
-/// `NPC.GetSpawnArea` (NPC.cs:931-967): the tile rect candidates are drawn
-/// from and the rect that must stay free of spawns. The scope/biome-gun
-/// extension of the range (selected-item 1254/1299, `player.scope`) is not
-/// ported — the app has no scopes yet.
+/// `GetSpawnArea`'s extra player inputs (`NPC.cs:938-967`) — the
+/// selected-item / `player.scope` range extension (items 1254 Sniper Rifle and
+/// 1299 Binoculars, `num3` = 1.25 / 1.5 / 2.0) and the `Main.dualDungeonsSeed`
+/// underground safe-area halving (`!ZoneOverworldHeight && !ZoneSkyHeight`).
+/// `Default` is the classic no-scope overworld state (the base rects).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpawnAreaInputs {
+    /// `player.inventory[player.selectedItem].type` (`player.held_item_kind`).
+    pub selected_item: u16,
+    /// `player.scope`.
+    pub scope: bool,
+    /// `Main.dualDungeonsSeed` (`SeedFlags::DUAL_DUNGEONS`).
+    pub dual_dungeons_seed: bool,
+    /// `player.ZoneOverworldHeight`.
+    pub zone_overworld_height: bool,
+    /// `player.ZoneSkyHeight`.
+    pub zone_sky_height: bool,
+}
+
+/// `NPC.GetSpawnArea` (`NPC.cs:932-968`): the tile rect candidates are drawn
+/// from and the rect that must stay free of spawns, including the
+/// selected-item 1254/1299 / `player.scope` enlargement (`:938-961`) and the
+/// `dualDungeonsSeed` underground half-safe override (`:964-967`).
+/// `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:966-969`) is the INTEGER
+/// `center - size/2` with size `(w, h)`; the spawn/safe sizes (`num*2`,
+/// `safeRange*2`) are even, so the base form `px ± range` is that formula.
+pub fn spawn_area_rects_for(
+    world: &World,
+    player_pos: (f32, f32),
+    area: SpawnAreaInputs,
+) -> (SpawnArea, SpawnArea) {
+    let mut num = (S_WIDTH / 16 * 7) / 10; // (int)(0.7 * (sWidth/16))
+    let mut num2 = (S_HEIGHT / 16 * 7) / 10;
+    let mut safe_range_x = (S_WIDTH / 16 * 52) / 100;
+    let mut safe_range_y = (S_HEIGHT / 16 * 52) / 100;
+    // `NPC.cs:938-961`: held item 1254/1299 or `player.scope` widens both
+    // rects by `(int)((sWidth/16) * 0.5 / (double)num3)` per axis.
+    if area.selected_item == 1254 || area.selected_item == 1299 || area.scope {
+        // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
+        // 2.0 (scope alone).
+        let num3: f64 = if area.selected_item == 1254 && area.scope {
+            1.25
+        } else if area.selected_item == 1254 || area.selected_item == 1299 {
+            1.5
+        } else {
+            2.0
+        };
+        let add_x = ((S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
+        let add_y = ((S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
+        num += add_x;
+        num2 += add_y;
+        safe_range_x += add_x;
+        safe_range_y += add_y;
+    }
+    let px = (player_pos.0 / TILE_PX).floor() as i32;
+    let py = (player_pos.1 / TILE_PX).floor() as i32;
+    // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
+    // `[0, Main.maxTilesX]` / `[0, Main.maxTilesY]`, not `width - 1`.
+    let clamp_x = |x: i32| x.clamp(0, world.width);
+    let clamp_y = |y: i32| y.clamp(0, world.height);
+    let spawn = SpawnArea {
+        left: clamp_x(px - num),
+        right: clamp_x(px + num),
+        top: clamp_y(py - num2),
+        bottom: clamp_y(py + num2),
+    };
+    // `NPC.cs:964-967`: `Main.dualDungeonsSeed && !ZoneOverworldHeight &&
+    // !ZoneSkyHeight` rebuilds the safe rect at size `(safeRangeX, safeRangeY)`
+    // -> `left = px - safeRangeX / 2` (integer division) with width
+    // `safeRangeX`, likewise the y axis.
+    let safe = if area.dual_dungeons_seed && !area.zone_overworld_height && !area.zone_sky_height {
+        let left = px - safe_range_x / 2;
+        let top = py - safe_range_y / 2;
+        SpawnArea {
+            left: clamp_x(left),
+            right: clamp_x(left + safe_range_x),
+            top: clamp_y(top),
+            bottom: clamp_y(top + safe_range_y),
+        }
+    } else {
+        SpawnArea {
+            left: clamp_x(px - safe_range_x),
+            right: clamp_x(px + safe_range_x),
+            top: clamp_y(py - safe_range_y),
+            bottom: clamp_y(py + safe_range_y),
+        }
+    };
+    (spawn, safe)
+}
+
+/// `NPC.GetSpawnArea` (NPC.cs:932-968) over the full context.
 pub fn get_spawn_area(ctx: &SpawnContext) -> (SpawnArea, SpawnArea) {
-    spawn_area_rects(ctx.world, ctx.player_pos)
+    spawn_area_rects_for(ctx.world, ctx.player_pos, ctx.area_inputs)
+}
+
+#[cfg(test)]
+mod spawn_area_inputs_tests {
+    use super::*;
+
+    #[test]
+    fn get_spawn_area_widens_for_scope_and_halves_for_dual_dungeons() {
+        let w = World::new("t".into(), 400, 700);
+        let pos = (200.0 * TILE_PX, 300.0 * TILE_PX);
+        // Base: num = 84, num2 = 52, safeRange = 62 x 39.
+        let (spawn, safe) = spawn_area_rects_for(&w, pos, SpawnAreaInputs::default());
+        assert_eq!((spawn.left, spawn.right, spawn.top, spawn.bottom), (116, 284, 248, 352));
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (138, 262, 261, 339));
+        // Sniper (1254) alone: num3 = 1.5 -> +20 / +25.
+        let sniper = SpawnAreaInputs { selected_item: 1254, ..Default::default() };
+        let (spawn, safe) = spawn_area_rects_for(&w, pos, sniper);
+        assert_eq!((spawn.left, spawn.right), (96, 304));
+        assert_eq!((spawn.top, spawn.bottom), (223, 377));
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (118, 282, 236, 364));
+        // Sniper + scope: num3 = 1.25 -> +24 / +30.
+        let both = SpawnAreaInputs { selected_item: 1254, scope: true, ..Default::default() };
+        let (spawn, safe) = spawn_area_rects_for(&w, pos, both);
+        assert_eq!((spawn.left, spawn.right), (92, 308));
+        assert_eq!((safe.top, safe.bottom), (231, 369));
+        // Binoculars (1299): num3 = 1.5 like the sniper alone.
+        let binoc = SpawnAreaInputs { selected_item: 1299, ..Default::default() };
+        let (b_spawn, b_safe) = spawn_area_rects_for(&w, pos, binoc);
+        assert_eq!(
+            (b_spawn.left, b_spawn.right, b_spawn.top, b_spawn.bottom),
+            (96, 304, 223, 377)
+        );
+        assert_eq!(
+            (b_safe.left, b_safe.right, b_safe.top, b_safe.bottom),
+            (118, 282, 236, 364)
+        );
+        // Scope alone: num3 = 2.0 -> +15 / +18.
+        let scoped = SpawnAreaInputs { scope: true, ..Default::default() };
+        let (spawn, safe) = spawn_area_rects_for(&w, pos, scoped);
+        assert_eq!((spawn.left, spawn.right, spawn.top, spawn.bottom), (101, 299, 230, 370));
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (123, 277, 243, 357));
+        // Dual dungeons underground (neither overworld nor sky): half safe
+        // rect (62 x 39 -> left 169..231, top 281..320 with the int /2).
+        let dual = SpawnAreaInputs {
+            dual_dungeons_seed: true,
+            ..Default::default()
+        };
+        let (_, safe) = spawn_area_rects_for(&w, pos, dual);
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (169, 231, 281, 320));
+        // Overworld or sky height keeps the full safe rect.
+        for flag in [
+            SpawnAreaInputs { dual_dungeons_seed: true, zone_overworld_height: true, ..Default::default() },
+            SpawnAreaInputs { dual_dungeons_seed: true, zone_sky_height: true, ..Default::default() },
+        ] {
+            let (_, safe) = spawn_area_rects_for(&w, pos, flag);
+            assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (138, 262, 261, 339));
+        }
+    }
 }
 
 /// `NPC.safeRangeX/Y` (`NPC.cs:6179-6181`, rewritten inside `GetSpawnArea`
@@ -4498,7 +4659,7 @@ fn spawn_npc_at_raw(
             // wave kinds and the first 7 Frost Moon kinds (338-344) are
             // ported, so the ladder's vanilla `NPC.type` maps to the kind
             // and spawns at the found tile — `SpawnNPC(spawnTileX * 16 + 8,
-            // spawnTileY * 16, type)` (`NPC.cs:3224-3548`'s moon arms) →
+            // spawnTileY * 16, type)` (`NPC.cs:3234-3558`'s moon arms) →
             // `NewNPC`'s `Bottom = (X, Y)` (`:81749`): the feet on the found
             // tile's top edge, X centred 8 px into the tile, facing 0 — the
             // `NewNPC` `direction` ctor default (`NPC.cs:8390-8394`; the
@@ -8104,6 +8265,7 @@ pub(crate) fn test_invasion_pick(
         moon_npc_counts: &[],
         downed_boss1: false,
         sandstorm_happening: false,
+        area_inputs: SpawnAreaInputs::default(),
         chum_rects: &[],
         spike_ball_rects: &[],
     };
@@ -8426,6 +8588,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            area_inputs: SpawnAreaInputs::default(),
             chum_rects: &[],
             spike_ball_rects: &[],
         }
@@ -9271,7 +9434,7 @@ mod tests {
 
     #[test]
     fn w4_c3_the_giant_skull_needs_hard_dungeon_and_a_slab_wall() {
-        // `NPC.cs:2683-2687`: hardDungeon && (num40 1/2) && Next(30) == 0.
+        // `NPC.cs:2693-2697`: hardDungeon && (num40 1/2) && Next(30) == 0.
         // Without hard_dungeon the 289 never comes out; with it, a sweep
         // finds it. The wall is the slab 94 (num40 = 1).
         let w = dungeon_world();
@@ -9302,7 +9465,7 @@ mod tests {
 
     #[test]
     fn w4_c3_the_cursed_skull_needs_the_default_wall() {
-        // `NPC.cs:2735-2739`: num40 == 0 && Next(7) == 0. The default wall
+        // `NPC.cs:2745-2749`: num40 == 0 && Next(7) == 0. The default wall
         // (no slab/tile) keeps num40 = 0 unless the 1/7 re-roll hits.
         let mut w = dungeon_world();
         for y in 300..340 {
@@ -9370,7 +9533,7 @@ mod tests {
             assert_eq!(a.map(|n| (n.kind, n.x.to_bits(), n.ai[3])), b.map(|n| (n.kind, n.x.to_bits(), n.ai[3])), "seed {seed}");
         }
         // Pre-Skeletron: the Guardian arm spawns the 68 Dungeon Guardian
-        // (`NPC.cs:2643-2652`, c1156 F4). The arm is unconditional and
+        // (`NPC.cs:2653-2662`, c1156 F4). The arm is unconditional and
         // terminal, so every seed yields it.
         let mut c = dungeon_ctx(&w, false);
         c.flags.downed_boss3 = false;
@@ -9380,6 +9543,66 @@ mod tests {
                 n.map(|n| n.kind),
                 Some(NpcKind::DungeonGuardian),
                 "the Guardian arm (seed {seed})"
+            );
+        }
+    }
+
+    /// `NPC.cs:2653-2662`: `flag12 = !downedBoss3` is cleared by
+    /// `SpecialSeedFeatures.NoDungeonGuardian` (`Main.onlyShimmerOceanWorlds`:
+    /// drunk && tenthAnniversary && !remix && !zenith && !notTheBees) — a
+    /// shimmer-ocean world skips the pre-Skeletron Dungeon Guardian.
+    #[test]
+    fn the_dungeon_guardian_arm_skips_a_shimmer_ocean_world() {
+        let mut w = dungeon_world();
+        w.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
+        w.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        let mut c = dungeon_ctx(&w, false);
+        c.flags.downed_boss3 = false;
+        for seed in 1..200u64 {
+            let n = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 340 * 16, false, false, false);
+            assert_ne!(
+                n.map(|n| n.kind),
+                Some(NpcKind::DungeonGuardian),
+                "the NoDungeonGuardian seed skips the Guardian (seed {seed})"
+            );
+        }
+        // Control: without the seed pair the same ctx is the Guardian arm.
+        let w_plain = dungeon_world();
+        let mut c_plain = dungeon_ctx(&w_plain, false);
+        c_plain.flags.downed_boss3 = false;
+        let n = spawn_npc_at(&c_plain, &mut UnifiedRandom::new(1), 210, 340 * 16, false, false, false);
+        assert_eq!(n.map(|n| n.kind), Some(NpcKind::DungeonGuardian));
+    }
+
+    /// `NPC.cs:2663`: the bound Mechanic gate carries `!waterTile` between
+    /// `Next(5) == 0` and the `!AnyNPCs(123)` / depth terms — water two tiles
+    /// above the spawn row (`NPC.cs:1058`) closes the arm.
+    #[test]
+    fn the_bound_mechanic_arm_skips_a_water_tile() {
+        let w = dungeon_world();
+        let mut dry_hits = 0;
+        for seed in 1..=200u64 {
+            let mut c = dungeon_ctx(&w, false);
+            c.bound_mech_ok = true;
+            let n = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 330 * 16, false, false, false);
+            if n.is_some_and(|n| n.kind == NpcKind::BoundMechanic) {
+                dry_hits += 1;
+            }
+        }
+        assert!(dry_hits > 0, "the dry dungeon tile rolls the bound Mechanic");
+        // The same world with water on rows 329 and 328 (waterTile: liquid on
+        // both, water at spawnTileY - 1): the arm never spawns.
+        let mut ww = dungeon_world();
+        ww.tile_mut(210, 329).unwrap().liquid = 255;
+        ww.tile_mut(210, 328).unwrap().liquid = 255;
+        for seed in 1..=200u64 {
+            let mut c = dungeon_ctx(&ww, false);
+            c.bound_mech_ok = true;
+            let n = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 330 * 16, false, false, false);
+            assert_ne!(
+                n.map(|n| n.kind),
+                Some(NpcKind::BoundMechanic),
+                "water two tiles above closes the bound Mechanic (seed {seed})"
             );
         }
     }
@@ -11040,6 +11263,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            area_inputs: SpawnAreaInputs::default(),
             chum_rects: &[],
             spike_ball_rects: &[],
         }
@@ -11526,6 +11750,7 @@ mod tests {
                     moon_boss_cap_count: 0.0,
                     downed_boss1: false,
                     sandstorm_happening: false,
+                    area_inputs: SpawnAreaInputs::default(),
                     chum_rects: &[],
                     spike_ball_rects: &[],
                 };
@@ -11953,6 +12178,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            area_inputs: SpawnAreaInputs::default(),
             chum_rects: &[],
             spike_ball_rects: &[],
         }
@@ -12773,7 +12999,7 @@ mod tests {
             let mut ref_rng = UnifiedRandom::new(seed as i32);
             // The `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`: the
             // marble/granite scan `:1076-1141`, the spider band `:1148-1176`)
-            // draws before `GetZombieSettings` (`:1284`).
+            // draws before `GetZombieSettings` (`:5608`).
             replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7); // GetZombieSettings
             // `:1426-1451` — the C# kinds in draw order: 26 Peon, 111
@@ -12836,7 +13062,7 @@ mod tests {
                 .expect("the type-4 ground arm spawns");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
             // The `SetSpawnFlagsForChosenTile` head draws (`NPC.cs:335`)
-            // precede `GetZombieSettings` (`:1284`).
+            // precede `GetZombieSettings` (`:5608`).
             replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7);
             let num6 = ref_rng.next_max(7);
@@ -12869,7 +13095,7 @@ mod tests {
                 .expect("the type-4 ground arm spawns");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
             // The `SetSpawnFlagsForChosenTile` head draws (`NPC.cs:335`)
-            // precede `GetZombieSettings` (`:1284`).
+            // precede `GetZombieSettings` (`:5608`).
             replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7);
             let num6 = ref_rng.next_max(7);
@@ -12941,9 +13167,9 @@ mod tests {
     // --- S1-F-13 Phase 1: the wave-20 boss cap (`Spawner`'s ctor) ---
 
     /// DW-1.4: the slots table, transcribed from each kind's `SetDefaults`
-    /// (`NPC.cs:8510`'s common reset is 1; the writes are `:12978` (315),
-    /// `:13115` (325), `:13142` (327), `:13158` (328), `:13355` (344),
-    /// `:13369` (345), `:13386` (346)).
+    /// (`NPC.cs:8550`'s common reset is 1; 315 writes nothing and keeps it —
+    /// `:13018-13030`; the writes are `:13167` (325), `:13196` (327),
+    /// `:13212` (328), `:13407` (344), `:13423` (345), `:13438` (346)).
     #[test]
     fn the_boss_cap_slots_table_matches_the_c_sharp() {
         for (id, slots) in [
@@ -12976,7 +13202,7 @@ mod tests {
         assert!(!moon_boss_cap_reached(0.0));
         assert_eq!(moon_boss_cap_count(&[]), 0.0);
         // The frost bosses weigh their `SetDefaults` npcSlots rows
-        // (`NPC.cs:13369`/`:13386` — 5/4); a dead one weighs nothing.
+        // (`NPC.cs:13423`/`:13438` — 5/4); a dead one weighs nothing.
         let mut queen = Npc::new(NpcKind::IceQueen, 0.0, 100.0, 1, 0.0);
         let mut santa = Npc::new(NpcKind::SantaNK1, 32.0, 100.0, 1, 0.0);
         let mut dead_queen = Npc::new(NpcKind::IceQueen, 64.0, 100.0, 1, 0.0);
@@ -13036,12 +13262,12 @@ mod tests {
     /// sequence on the spawner stream. `S1-F-13c` slices A+B port all of
     /// 341/344/345/346, so every pick SPAWNS at the found tile.
     ///
-    /// The reference replay (`NPC.cs:2804-2830`): `GetZombieSettings`' style
-    /// `Next(7)` (`:1284`), then the arm head EXACTLY as the C# runs it — the
-    /// 341 `Next(30) == 0 && CountNPCS(341) < 4` arm (`:2807-2811`) hits only
+    /// The reference replay (`NPC.cs:2814-2840`): `GetZombieSettings`' style
+    /// `Next(7)` (`:5608`), then the arm head EXACTLY as the C# runs it — the
+    /// 341 `Next(30) == 0 && CountNPCS(341) < 4` arm (`:2817-2821`) hits only
     /// 1/30 of the time and RETURNS on the hit (no `num44` draw); otherwise
-    /// the wave-20 branch draws `num44 = Next(3)` (`:2814`) and picks
-    /// 345/346/344 per num44 (`:2820-2826`). The picks and both stream tails
+    /// the wave-20 branch draws `num44 = Next(3)` (`:2824`) and picks
+    /// 345/346/344 per num44 (`:2827-2838`). The picks and both stream tails
     /// (the ladder's and `spawn_npc_at`'s, which is the style draw + the arm)
     /// must match the replay seed for seed.
     #[test]
@@ -13057,16 +13283,16 @@ mod tests {
             let spawn = spawn_npc_at(&c, &mut rng, tile_x, tile_y, false, false, false);
             // The ladder's pick on its own stream: after the
             // `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`) and the style
-            // draw `GetZombieSettings` puts ahead of every arm (`:1284`).
+            // draw `GetZombieSettings` puts ahead of every arm (`:5608`).
             let mut pick_rng = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 25, &mut pick_rng);
             let _style = pick_rng.next_max(7);
             let picked = frost_moon_ladder(&c, &mut pick_rng);
             let mut r#ref = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
-            let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
+            let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:5608`)
             let expect_ty = if r#ref.next_max(30) == 0 {
-                // The 341 head hit (`:2807-2811`): the C# spawns and returns —
+                // The 341 head hit (`:2817-2821`): the C# spawns and returns —
                 // the trio's `Next(3)` is never drawn, so the replay stops
                 // here. `CountNPCS(341) < 4` is open (the ctx's roster is
                 // empty).
@@ -13078,7 +13304,7 @@ mod tests {
                 );
                 341u16
             } else {
-                let num44 = r#ref.next_max(3); // the boss-trio pick (`:2814`)
+                let num44 = r#ref.next_max(3); // the boss-trio pick (`:2824`)
                 let trio = match num44 {
                     0 => 345u16,
                     1 => 346,
@@ -13135,8 +13361,8 @@ mod tests {
     }
 
     /// DW-2.1's cap half: the wave-20 trio sits behind `!reachedInvasionBossCap`
-    /// (`NPC.cs:2815`) — a reached cap draws `num44 = Next(3)` anyway (the draw
-    /// precedes the gate, `:2813-2815`) and spawns nothing. The 341 head arm
+    /// (`NPC.cs:2825`) — a reached cap draws `num44 = Next(3)` anyway (the draw
+    /// precedes the gate, `:2824-2825`) and spawns nothing. The 341 head arm
     /// is NOT gated: its pick still spawns the ported Present Mimic
     /// (`S1-F-13c` slice A).
     #[test]
@@ -13153,11 +13379,11 @@ mod tests {
             let picked = frost_moon_ladder(&c, &mut pick_rng);
             let mut r#ref = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
-            let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
-            let _head = r#ref.next_max(30); // the 341 head arm (`:2807`) — still drawn
+            let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:5608`)
+            let _head = r#ref.next_max(30); // the 341 head arm (`:2817`) — still drawn
             if _head == 0 {
                 // The head arm's hit still spawns 341 behind the cap — only
-                // the boss trio is gated (`:2815`).
+                // the boss trio is gated (`:2825`).
                 assert_eq!(picked, Some(341), "seed {seed}: the head arm is not gated");
                 assert_eq!(
                     spawn.map(|n| n.kind),
@@ -13165,7 +13391,7 @@ mod tests {
                     "seed {seed}: the ungated head spawns the ported Present Mimic"
                 );
             } else {
-                let _num44 = r#ref.next_max(3); // `:2814` — drawn BEFORE the cap gate
+                let _num44 = r#ref.next_max(3); // `:2824` — drawn BEFORE the cap gate
                 assert_eq!(
                     picked, None,
                     "seed {seed}: the reached cap suppresses the trio (and keeps its draw)"
@@ -13187,7 +13413,7 @@ mod tests {
     }
 
     /// DW-2.2: the per-wave ladder fires in the C# branch order — wave 19
-    /// (`NPC.cs:2832-2840`) is the chain `Next(10)==0 && CountNPCS(345)<4` →
+    /// (`NPC.cs:2844-2859`) is the chain `Next(10)==0 && CountNPCS(345)<4` →
     /// 345, `<5` → 346, `<7` → 344, else 343 — and each arm's roll is only
     /// drawn while no earlier arm fired (the `else if` short-circuit).
     #[test]
@@ -13198,28 +13424,28 @@ mod tests {
         // consumed); an arm that misses draws its Next(10) and advances.
         for seed in 1..=200u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            let _style = rng.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
+            let _style = rng.next_max(7); // `GetZombieSettings` (`NPC.cs:5608`)
             let mut r#ref = UnifiedRandom::new(seed as i32);
             let _s = r#ref.next_max(7); // the style draw (outside the ladder)
-            // The 341 head arm (`:2807-2811`) is INSIDE the ladder and returns
+            // The 341 head arm (`:2817-2821`) is INSIDE the ladder and returns
             // on its hit — the replay mirrors it.
             let head = r#ref.next_max(30);
             let expect = if head == 0 {
                 Some(341u16)
             } else {
-                let n1 = r#ref.next_max(10); // arm 1: 345 (`:2832-2835`)
+                let n1 = r#ref.next_max(10); // arm 1: 345 (`:2844-2848`)
                 if n1 == 0 {
                     Some(345)
                 } else {
-                    let n2 = r#ref.next_max(10); // arm 2: 346 (`:2836-2839`)
+                    let n2 = r#ref.next_max(10); // arm 2: 346 (`:2848-2852`)
                     if n2 == 0 {
                         Some(346)
                     } else {
-                        let n3 = r#ref.next_max(10); // arm 3: 344 (`:2840-2843`)
+                        let n3 = r#ref.next_max(10); // arm 3: 344 (`:2852-2856`)
                         if n3 == 0 {
                             Some(344)
                         } else {
-                            Some(343) // the `else` (`:2844-2846`)
+                            Some(343) // the `else` (`:2856-2859`)
                         }
                     }
                 }
@@ -13237,7 +13463,7 @@ mod tests {
     }
 
     /// DW-2.2's cap half: a closed `CountNPCS` gate suppresses its arm's pick
-    /// while its roll is still drawn (the C#'s `&&` — `NPC.cs:2832-2835`), so
+    /// while its roll is still drawn (the C#'s `&&` — `NPC.cs:2844-2848`), so
     /// the chain advances to the next arm. This test drives `moon_arm_count`
     /// directly with synthetic counts — the closed-gate mode — independent
     /// of which kinds are ported.
@@ -13278,7 +13504,7 @@ mod tests {
                 let mut rng = UnifiedRandom::new(seed as i32);
                 // The `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`) and
                 // `GetZombieSettings`' style draw sit ahead of every arm
-                // (`:1284`) — `spawn_npc_at` consumes them too, so the
+                // (`:5608`) — `spawn_npc_at` consumes them too, so the
                 // ladder replay must draw them first to stay stream-aligned.
                 replay_chosen_tile_head(&c, 210, 25, &mut rng);
                 let _style = rng.next_max(7);
@@ -13332,12 +13558,12 @@ mod tests {
         let c = ctx(&w, 25.0 * 16.0, false);
         let mut rng = UnifiedRandom::new(7);
         let _ = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
-        // The ladder draws its own head arm internally (`NPC.cs:2807`) — the
+        // The ladder draws its own head arm internally (`NPC.cs:2817`) — the
         // replay is the `SetSpawnFlagsForChosenTile` head (`:335`) + the
         // style draw, then the ladder on the same stream.
         let mut pick_rng = UnifiedRandom::new(7);
         replay_chosen_tile_head(&c, 210, 25, &mut pick_rng);
-        pick_rng.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
+        pick_rng.next_max(7); // `GetZombieSettings` (`NPC.cs:5608`)
         let _ = frost_moon_ladder(&c, &mut pick_rng);
         let mut pumpkin_only = UnifiedRandom::new(7);
         replay_chosen_tile_head(&c, 210, 25, &mut pumpkin_only);
@@ -13398,7 +13624,7 @@ mod tests {
     /// `NewNPC` `:81749`): the feet on the found tile's top edge, X centred
     /// 8 px into the tile, facing 0 (`NewNPC`'s `direction` ctor default,
     /// `NPC.cs:8390-8394`), full hp.
-    /// Wave 2 (`:3529-3533`) is the 326 arm (1/3) falling through to the
+    /// Wave 2 (`:3544-3553`) is the 326 arm (1/3) falling through to the
     /// scarecrow band `Next(305, 315)` — Splinterling and all ten
     /// Scarecrows, the ported kinds the plan names.
     #[test]
@@ -13412,7 +13638,7 @@ mod tests {
         for seed in 1..=200u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             let spawn = spawn_npc_at(&c, &mut rng, tile_x, tile_y, false, false, false);
-            // The replay (`:1284` the style, `:3529-3533` wave 2's chain):
+            // The replay (`:5608` the style, `:3544-3553` wave 2's case):
             // Next(3) == 0 picks 326, else the scarecrow Next(10).
             let mut r#ref = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, tile_x, tile_y / 16, &mut r#ref);
@@ -13469,7 +13695,7 @@ mod tests {
     /// DW-2.4: the boss cap's live counts feed the trio gate — the feed is
     /// `moon_boss_cap_count` over the LIVE 315/325/327 kinds (the dead weigh
     /// nothing, `NPC.cs:274-283`), and at wave 20 the pumpkin trio sits
-    /// wholly inside `!reachedInvasionBossCap` (`:3227-3229`): a reached cap
+    /// wholly inside `!reachedInvasionBossCap` (`:3237-3239`): a reached cap
     /// draws nothing and spawns nothing, an open one spawns the ported boss
     /// kinds at the found tile.
     #[test]
@@ -13508,9 +13734,10 @@ mod tests {
             let spawn = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
             let mut r#ref = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
-            let _style = r#ref.next_max(7); // `GetZombieSettings` (`:1284`)
-            // The wave-20 trio (`:3227-3243`): Next(2) == 0 → 327; else
-            // Next(3) != 0 → 325; else the ungated 315 arm (no roll).
+            let _style = r#ref.next_max(7); // `GetZombieSettings` (`:5608`)
+            // The wave-20 trio (`NPC.cs:3237-3253`): Next(2) == 0 → 327; else
+            // Next(3) != 0 → 325; else the 315 arm (`CountNPCS(315) < 3`, no
+            // roll — open here, the ctx roster is empty).
             let expect_ty = if r#ref.next_max(2) == 0 {
                 327u16
             } else if r#ref.next_max(3) != 0 {
@@ -13572,39 +13799,102 @@ mod tests {
                 "seed {seed}: the reached cap draws nothing beyond the style"
             );
         }
-        // The plan's edge case: the 325 arm's own `CountNPCS(325) < 2` cap
-        // (`:3235`) — two live MourningWoods close the arm while its roll is
-        // still drawn (`moon_arm_count`'s explicit count, the C# `&&`
-        // order), and the chain advances to the next arm.
-        let hit_seed = (1..=100u64)
-            .find(|&s| UnifiedRandom::new(s as i32).next_max(2) == 0)
-            .unwrap();
-        let mut open_rng = UnifiedRandom::new(hit_seed as i32);
-        let mut open_pick = None;
-        assert!(moon_arm_count(&mut open_pick, &mut open_rng, 3, Some(2), 325, 0));
-        assert_eq!(open_pick, Some(325), "the open count lets the arm fire");
-        let mut closed_rng = UnifiedRandom::new(hit_seed as i32);
-        let mut closed_pick = None;
-        assert!(!moon_arm_count(
-            &mut closed_pick, &mut closed_rng, 3, Some(2), 325, 2
-        ));
+        // The 315 arm's own `CountNPCS(315) < 3` cap (`NPC.cs:3249`): the arm
+        // draws no roll, so a seed reaching it with three live Headless
+        // Horsemen spawns nothing; two live ones still spawn 315.
+        c.moon_boss_cap_count = 0.0; // reopen the boss cap: isolate the per-arm caps
+        let arm_seed = (1..=500u64)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s as i32);
+                replay_chosen_tile_head(&c, 210, 25, &mut r);
+                let _ = r.next_max(7); // `GetZombieSettings` (`:5608`)
+                r.next_max(2) != 0 && r.next_max(3) == 0
+            })
+            .expect("a seed reaching the 315 arm");
+        let three_315 = [315u16, 315, 315];
+        let mut closed315_c = c;
+        closed315_c.moon_npc_counts = &three_315;
+        let mut closed315_rng = UnifiedRandom::new(arm_seed as i32);
+        assert!(
+            spawn_npc_at(&closed315_c, &mut closed315_rng, 210, 25 * 16, false, false, false)
+                .is_none(),
+            "three live Headless Horsemen close the 315 arm"
+        );
+        let mut arm_ref = UnifiedRandom::new(arm_seed as i32);
+        replay_chosen_tile_head(&closed315_c, 210, 25, &mut arm_ref);
+        let _style = arm_ref.next_max(7);
+        let _n2 = arm_ref.next_max(2);
+        let _n3 = arm_ref.next_max(3); // the 325 roll is still drawn (`:3245`)
         assert_eq!(
-            closed_pick, None,
-            "two live MourningWoods close the 325 arm"
+            closed315_rng.peek(), arm_ref.peek(),
+            "both trio rolls were still drawn behind the closed 315 cap"
+        );
+        let two_315 = [315u16, 315];
+        let mut open315_c = c;
+        open315_c.moon_npc_counts = &two_315;
+        let mut open315_rng = UnifiedRandom::new(arm_seed as i32);
+        let open315_spawn =
+            spawn_npc_at(&open315_c, &mut open315_rng, 210, 25 * 16, false, false, false)
+                .expect("two live 315 keep the arm open");
+        assert_eq!(
+            open315_spawn.kind,
+            NpcKind::moon_wave_kind(315).expect("315 is a ported wave kind"),
+            "the open count lets the 315 arm fire"
         );
         assert_eq!(
-            closed_rng.peek(), open_rng.peek(),
-            "the roll was still drawn (the C# &&)"
+            open315_rng.peek(), closed315_rng.peek(),
+            "the 315 arm draws no roll: same stream with the cap open or closed"
+        );
+        // The 325 arm's own `CountNPCS(325) < 2` cap (`NPC.cs:3245`): the arm
+        // fires on `Next(3) != 0`, so drive the production ladder at wave 20:
+        // a seed whose Next(2) misses and whose Next(3) is non-zero reaches
+        // it. Open roster → 325; two live MourningWoods close the arm while
+        // its roll is still drawn (the C# `&&` order) and the chain falls
+        // through to 315.
+        let hit_seed = (1..=500u64)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s as i32);
+                replay_chosen_tile_head(&c, 210, 25, &mut r);
+                let _ = r.next_max(7); // `GetZombieSettings` (`:5608`)
+                r.next_max(2) != 0 && r.next_max(3) != 0
+            })
+            .expect("a seed reaching the open 325 arm");
+        let mut open325_c = c;
+        open325_c.moon_npc_counts = &[];
+        let mut open325_rng = UnifiedRandom::new(hit_seed as i32);
+        let open325_spawn =
+            spawn_npc_at(&open325_c, &mut open325_rng, 210, 25 * 16, false, false, false)
+                .expect("the open 325 cap spawns the arm");
+        assert_eq!(
+            open325_spawn.kind,
+            NpcKind::moon_wave_kind(325).expect("325 is a ported wave kind"),
+            "the open count lets the Next(3) != 0 325 arm fire"
+        );
+        let two_325 = [325u16, 325];
+        let mut closed325_c = c;
+        closed325_c.moon_npc_counts = &two_325;
+        let mut closed325_rng = UnifiedRandom::new(hit_seed as i32);
+        let closed325_spawn =
+            spawn_npc_at(&closed325_c, &mut closed325_rng, 210, 25 * 16, false, false, false)
+                .expect("the closed 325 arm falls through to 315");
+        assert_eq!(
+            closed325_spawn.kind,
+            NpcKind::moon_wave_kind(315).expect("315 is a ported wave kind"),
+            "two live MourningWoods close the 325 arm and the chain lands on 315"
+        );
+        assert_eq!(
+            closed325_rng.peek(), open325_rng.peek(),
+            "both Next(2) and Next(3) were still drawn behind the closed cap (the C# &&)"
         );
     }
 
     #[test]
     fn day_cycle_zombie_spawn_gate() {
-        // `NPC.cs:4199` is the surface day/night fork: while `Main.dayTime`
+        // `NPC.cs:4209` is the surface day/night fork: while `Main.dayTime`
         // runs the day ladder and the night ladder (`:4520-4810`, the zombie
         // fallthrough) is unreachable, so no zombie may appear by day. At
-        // night the same column does produce one, and the gate itself
-        // multiplies the rate x0.6 and the cap x1.3 (`:540-544`).
+        // night the same column does produce one, and the night gate itself
+        // multiplies the rate x0.6 and the cap x1.3 (`:536-537`).
         let w = ground_tall();
         let night = ctx(&w, 295.0 * 16.0, false);
         let day = ctx(&w, 295.0 * 16.0, true);
@@ -13734,7 +14024,7 @@ mod tests {
 
     #[test]
     fn f32_pinky_promotion_is_the_luck_double_roll() {
-        // `NPC.cs:5242` through `Luck.RollLuck(180)` (`Luck.cs:5-16`): at
+        // `NPC.cs:5257` through `Luck.RollLuck(180)` (`Luck.cs:5-16`): at
         // luck 1.0 the gate always hits and the range SHRINKS to
         // Next(Next(90, 180)) — three draws (NextFloat, Next(90,180),
         // Next(inner)); at luck 0 it is the single plain Next(180)
@@ -13935,9 +14225,9 @@ mod tests {
             assert_eq!(rng.peek(), r#ref.peek(), "seed {seed}: head + lead + chain");
             let chain_kind = NpcKind::moon_wave_kind(chain_ty).expect("a ported wave kind");
             if lead == 0 {
-                assert_eq!(primary.kind, lead_kind, "seed {seed}: 327 leads and spawns");
-                assert_eq!(extras.len(), 1, "seed {seed}: the chain's NPC also spawns");
-                assert_eq!(extras[0].kind, chain_kind, "seed {seed}: chain kind");
+                assert_eq!(extras.len(), 1, "seed {seed}: the lead 327 also spawns");
+                assert_eq!(extras[0].kind, lead_kind, "seed {seed}: 327 leads");
+                assert_eq!(primary.kind, chain_kind, "seed {seed}: chain kind");
             } else {
                 assert!(extras.is_empty(), "seed {seed}: no lead 327 on a miss");
                 assert_eq!(primary.kind, chain_kind, "seed {seed}: chain only");
@@ -13989,9 +14279,10 @@ mod tests {
         assert!(saw_none > 0, "the all-miss no-spawn outcome must occur");
     }
 
-    /// The frost wave-12 fallback (`NPC.cs:3019-3021`): the final `else`
-    /// spawns `Main.rand.Next(338, 341)` — the DRAW ITSELF is the type
-    /// (338/339/340 the Gingerbread family), one extra slot consumed.
+    /// The frost wave-12 fallback (`NPC.cs:3029-3032`, case 12 at
+    /// `:3012-3033`): the final `else` spawns `Main.rand.Next(338, 341)` —
+    /// the DRAW ITSELF is the type (338/339/340 the Gingerbread family),
+    /// one extra slot consumed.
     #[test]
     fn the_frost_wave_12_fallback_draw_is_the_gingerbread_type() {
         let w = moon_world(12, true);
@@ -14005,15 +14296,15 @@ mod tests {
             let expect = if head == 0 {
                 Some(341u16)
             } else if r#ref.next_max(10) == 0 {
-                Some(345) // `:3003`
+                Some(345) // `:3013`
             } else if r#ref.next_max(10) == 0 {
-                Some(344) // `:3007`
+                Some(344) // `:3017`
             } else if r#ref.next_max(8) == 0 {
-                Some(343) // `:3011`
+                Some(343) // `:3021`
             } else if r#ref.next_max(3) == 0 {
-                Some(342) // `:3015`
+                Some(342) // `:3025`
             } else {
-                Some(338 + r#ref.next_max(3) as u16) // `:3021`
+                Some(338 + r#ref.next_max(3) as u16) // `:3031`
             };
             assert_eq!(picked, expect, "seed {seed}: the wave-12 chain");
             assert_eq!(rng.peek(), r#ref.peek(), "seed {seed}: the draw order");
@@ -14028,11 +14319,11 @@ mod tests {
         );
     }
 
-    /// The bound-goblin luck roll (`NPC.cs:2084`): at luck 0 the arm's roll
+    /// The bound-goblin luck roll (`NPC.cs:2094`): at luck 0 the arm's roll
     /// is the plain Next(20); at luck 1.0 it is the three-draw shrunk shape.
     #[test]
     fn f32_bound_goblin_roll_rides_luck() {
-        // `NPC.cs:2084`: downedGoblins && RollLuck(20) == 0 — at luck 0 the
+        // `NPC.cs:2094-2097`: downedGoblins && RollLuck(20) == 0 — at luck 0 the
         // arm's roll is the plain Next(20) (byte-identical to the pre-luck
         // port); at luck 1.0 it is the three-draw shrunk shape. Pin both
         // on the same post-ladder stream state: find a seed where the
@@ -14040,7 +14331,7 @@ mod tests {
         let mut w = ground();
         w.rock_layer = 40.0;
         // c1154 B4 moved the bound-goblin draw behind `downedGoblins`
-        // (`NPC.cs:2084`): the roll only exists once the invasion is down.
+        // (`NPC.cs:2094`): the roll only exists once the invasion is down.
         w.downed_goblins = true;
         let mut lucky = ctx(&w, 100.0 * 16.0, true);
         lucky.bound_goblin_ok = true;
@@ -14078,11 +14369,11 @@ mod tests {
         assert_eq!(c, d, "luck 1 == the shrunk three-draw shape");
     }
 
-    /// The blood-moon bad-luck roll (`NPC.cs:4618/4623`): negative luck
+    /// The blood-moon bad-luck roll (`NPC.cs:4630/4635`): negative luck
     /// replaces Next(300) with Next(Next(150, 300)).
     #[test]
     fn f32_blood_moon_bad_luck_roll_shrinks_at_negative_luck() {
-        // `NPC.cs:4618/4623`: RollOnlyBadLuck(300) — negative luck replaces
+        // `NPC.cs:4630/4635`: RollOnlyBadLuck(300) — negative luck replaces
         // Next(300) with Next(Next(150, 300)); at luck 0 the stream is the
         // plain Next(300) (byte-identical to the pre-luck port).
         let mut a = UnifiedRandom::new(5);
@@ -14095,7 +14386,7 @@ mod tests {
         let mut c = UnifiedRandom::new(5);
         let bad = tr_core::loot::roll_only_bad_luck(&mut c, -1.0, 300);
         let mut d = UnifiedRandom::new(5);
-        // `Luck.RollOnlyBadLuck` (Luck.cs:30-37) draws the gate FIRST:
+        // `Luck.RollOnlyBadLuck` (GameContent/Luck.cs:31-38) draws the gate FIRST:
         // `if (luck < 0f && Main.rand.NextFloat() < 0f - luck)`.
         let _gate = d.next_float();
         let inner = d.next_range(150, 300);
@@ -14104,9 +14395,7 @@ mod tests {
         assert_eq!(c, d);
     }
 
-// balance-close (union shared delimiter)
-
-// ---- W4-c40: the sandstorm desert override (written, NOT run) ----
+    // ---- W4-c40: the sandstorm desert override (written, NOT run) ----
 
     /// A desert world: a 400x700 world with a deep sand mass (kind 53)
     /// from row 300 down — the sandstone check's 8-row × 9-column scan
@@ -14183,7 +14472,7 @@ mod tests {
         assert!(!spawning_sandstone_check(&g, 200, 300));
     }
 
-    /// `NPC.cs:3951-3965`: the pre-hardmode ladder replays the two-Next(2)
+    /// `NPC.cs:3959-3975`: the pre-hardmode ladder replays the two-Next(2)
     /// chain — 546 on the first hit, 61 on the second, 69 on the double
     /// miss — and the stream position matches the C# reference per seed.
     #[test]
@@ -14206,7 +14495,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:3966-4018`: the hardmode chain — the 541 uniqueness gate,
+    /// `NPC.cs:3976-4028`: the hardmode chain — the 541 uniqueness gate,
     /// the 510 noWorms+cap gate (+10 tiles), the sandshark conversion
     /// swaps, the four mummy Next(3) rows, and the 546/580/581 tail. The
     /// reference replay mirrors every conditional draw.
@@ -14257,21 +14546,39 @@ mod tests {
             .unwrap();
         let mut rng = UnifiedRandom::new(hit as i32);
         let got = sandstorm_desert_pick(&c, &mut rng, 53, false, 200, 300 * 16);
-        assert_ne!(got.map(|(t, _)| t), Some(541), "the uniqueness gate holds");
-        assert_ne!(got.map(|(t, _)| t), Some(510), "the 4-cap holds");
         let mut r#ref = UnifiedRandom::new(hit as i32);
-        let _ = r#ref.next_max(20); // drawn, suppressed
-        // The splicer gate: !noWorms && Next(3) — drawn; the cap closed.
-        let n3 = r#ref.next_max(3);
-        if n3 != 0 {
-            // The sandshark Next(2) follows only on the splicer miss.
-            let _ = r#ref.next_max(2);
-        }
-        // (The tail draws depend on the branch; the pick is never 541/510.)
-        assert!(got.is_some(), "the chain still picks from the tail");
+        let _ = r#ref.next_max(20); // drawn, suppressed (541 alive)
+        // `NPC.cs:3980`: !noWorms && Next(3) draws, but CountNPCS(510)<4 is
+        // false (four 510s alive), so the arm is skipped even on Next(3)==0.
+        let _ = r#ref.next_max(3);
+        // `NPC.cs:3984`: the NEXT else-if draws Next(2) UNCONDITIONALLY when
+        // hardMode && !noWorms — whether Next(3) hit or not.
+        let expect = if r#ref.next_max(2) == 0 {
+            542u16 // the sandshark swap on plain sand 53 (`:3986-3999`)
+        } else if r#ref.next_max(3) == 0 {
+            78u16 // tile 53's mummy row (`:4001`)
+        } else if r#ref.next_max(2) == 0 {
+            546u16 // `:4017`
+        } else if r#ref.next_max(2) == 0 {
+            580u16 // `:4021`
+        } else {
+            581u16 // `:4027`
+        };
+        assert_ne!(expect, 541, "the uniqueness gate holds");
+        assert_ne!(expect, 510, "the 4-cap holds");
+        assert_eq!(
+            got,
+            Some((expect, 300 * 16)),
+            "the chain advances past the closed 541/510 gates"
+        );
+        assert_eq!(
+            rng.peek(),
+            r#ref.peek(),
+            "the closed gates keep the C# draw order (Next(3) then Next(2))"
+        );
     }
 
-    /// `NPC.cs:3974-3990`: the sandshark conversion swaps — a corrupt
+    /// `NPC.cs:3984-4000`: the sandshark conversion swaps — a corrupt
     /// sand tile (112 is ebonsand; the Conversion.Sand set carries it)
     /// takes 543, crimson (234) 544, hallow (116) 545. The mummy rows
     /// then never fire on those tiles (the shark arm precedes them).
@@ -14342,9 +14649,9 @@ mod tests {
     }
 
     /// W4-d127 chain item 4 — the bird spawn-gates census: the FOUR
-    /// gates' conditions + draw order vs the C# (`NPC.cs:2437-2470`,
-    /// `:2532-2553`, `:3803-3829`), swept over seeds with a stream
-    /// mirror. WRITTEN NOT RUN.
+    /// gates' conditions + draw order vs the C# (`NPC.cs:2447-2458` owl,
+    /// `:2459-2480` day, `:2542-2563` anytime, `:3813-3840` jungle), swept
+    /// over seeds with a stream mirror. WRITTEN NOT RUN.
     #[test]
     fn the_bird_spawn_gates_match_the_census() {
         let night_clear = BirdSpawnGates {
@@ -14461,26 +14768,26 @@ mod tests {
         }
     }
 
-    /// W4-d127 FINAL — the ANYTIME bird band (`NPC.cs:2532-2553`), the
-    /// case-block's fourth bird gate: NO day/time/weather gate, the
-    /// Next(2) draws unconditionally, flag10 gates the spawn not the
-    /// draw; on hit Next(4) pick THEN gold RollLuck(400). The stream
-    /// mirror replays the C# order over seeds; day AND night both fire
-    /// (the band's defining difference from the day gate). WRITTEN NOT
-    /// RUN.
+    /// W4-d127 FINAL — the ANYTIME bird band (`NPC.cs:2542-2563`), the
+    /// case-block's fourth bird gate: NO day/time gate, the Next(2) draws
+    /// unconditionally, flag10 gates the spawn not the draw; on hit Next(4)
+    /// pick THEN gold RollLuck(400). RAIN GATES IT: the rain-critter ladder
+    /// (`:2388`) breaks at `:2414` before this band. The stream mirror
+    /// replays the C# order over seeds; day AND night both fire (the band's
+    /// defining difference from the day gate). WRITTEN NOT RUN.
     #[test]
     fn the_anytime_bird_band_fires_day_and_night() {
         let night = BirdSpawnGates {
             surface: true, day_time: false, time: 0.0, raining: false,
             zone_jungle: false, zone_evil: false, luck: 0.0,
         };
-        // Rain does NOT gate this band (unlike the owl gate) — the C#
-        // condition is just `(Next(2) == 0) & flag10`.
+        // Rain DOES gate this band: a surface spawn in rain enters the
+        // rain-critter ladder (`NPC.cs:2388`) and `break`s at `:2414`
+        // before `(Next(2) == 0) & flag10` (`:2542`) is reached.
         let rainy_night = BirdSpawnGates { raining: true, ..night };
         let day = BirdSpawnGates { day_time: true, time: 30000.0, ..night };
         let mut night_hits = 0;
         let mut day_hits = 0;
-        let mut rainy_hits = 0;
         let mut picks = std::collections::BTreeSet::new();
         // 20000 seeds: the band is 1/2 per seed, the gold promotion
         // 1/2 * 1/400 (~25 expected) — the four-kind assertion is safe.
@@ -14488,7 +14795,6 @@ mod tests {
             for (g, counter) in [
                 (&night, &mut night_hits),
                 (&day, &mut day_hits),
-                (&rainy_night, &mut rainy_hits),
             ] {
                 let mut rng = UnifiedRandom::new(seed as i32);
                 let mut mirror = UnifiedRandom::new(seed as i32);
@@ -14514,7 +14820,18 @@ mod tests {
             }
         }
         assert!(night_hits > 0 && day_hits > 0, "the band fires day AND night");
-        assert!(rainy_hits > 0, "rain does not gate the anytime band");
+        // Rain: the band is unreachable for a surface spawn (`:2414` break),
+        // so it refuses WITHOUT drawing Next(2).
+        for seed in 0..200u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let before = rng.peek();
+            assert_eq!(
+                bird_spawn_anytime_pick(&rainy_night, &mut rng),
+                None,
+                "seed {seed}: rain gates the anytime band"
+            );
+            assert_eq!(rng.peek(), before, "seed {seed}: rain consumes no draw");
+        }
         assert_eq!(
             picks.into_iter().collect::<Vec<_>>(),
             vec![74, 297, 298, 442],
@@ -14528,7 +14845,7 @@ mod tests {
             let mut mirror = UnifiedRandom::new(seed as i32);
             let gate = mirror.next_max(2);
             let got = bird_spawn_anytime_pick(&underground, &mut rng);
-            // c1159 F15 (`NPC.cs:2532-2534`): a non-surface hit refuses
+            // c1159 F15 (`NPC.cs:2542-2544`): a non-surface hit refuses
             // AFTER the Next(2) but BEFORE the Next(4) pick and gold roll —
             // one draw, not three.
             assert_eq!(got, None, "non-surface spawns nothing");
@@ -14537,7 +14854,7 @@ mod tests {
     }
 
     /// W4-d127 chain item 4 — the luck-roll draw census
-    /// (`Luck.cs:5-16`/`:40-51`): zero luck = ONE Next(range); positive
+    /// (`GameContent/Luck.cs:5-16`/`:40-51`): zero luck = ONE Next(range); positive
     /// luck hit = NextFloat + the doubled-range draw; negative luck hit
     /// = NextFloat + the halved-range draw. The nested RollLuck draws
     /// Next(inner) THEN Next(outer) — order pinned. WRITTEN NOT RUN.

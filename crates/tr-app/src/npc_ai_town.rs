@@ -2174,7 +2174,9 @@ fn shimmer_teleport_to_landing_spot(
     let (w, h) = npc.size();
     let top_x = (npc.x + w / 2.0) as i32 / 16;
     let top_y = npc.y as i32 / 16;
-    let home = npc.home;
+    // `NPC.cs:56237` reads `homeTileX/Y`; the last home tiles survive on a
+    // homeless NPC in `home_anchor` (c21856).
+    let home = npc.home.or(npc.home_anchor);
     // `flag = homeless && (homeTileX == -1 || homeTileY == -1)` — the
     // port folds the pair into `home: Option` (a homeless NPC keeps no
     // home), so `homeless` alone is the flag.
@@ -2187,7 +2189,7 @@ fn shimmer_teleport_to_landing_spot(
     let mut i = 1;
     while i < 30 {
         if let Some(p) = tr_core::shimmer::find_spot_without_shimmer(
-            top_x, top_y, i, flag0, w, h, &|px, py| spot_free(px, py, flag0),
+            top_x, top_y, i, w, h, &|px, py| spot_free(px, py, flag0),
         ) {
             result = Some(p);
             break;
@@ -2200,7 +2202,7 @@ fn shimmer_teleport_to_landing_spot(
             let mut j = 1;
             while j < 30 {
                 if let Some(p) = tr_core::shimmer::find_spot_without_shimmer(
-                    hx, hy, j, flag0, w, h, &|px, py| spot_free(px, py, flag0),
+                    hx, hy, j, w, h, &|px, py| spot_free(px, py, flag0),
                 ) {
                     result = Some(p);
                     break;
@@ -2216,7 +2218,7 @@ fn shimmer_teleport_to_landing_spot(
         let mut k = start;
         while k < 60 {
             if let Some(p) = tr_core::shimmer::find_spot_without_shimmer(
-                top_x, top_y, k, true, w, h, &|px, py| spot_free(px, py, true),
+                top_x, top_y, k, w, h, &|px, py| spot_free(px, py, true),
             ) {
                 result = Some(p);
                 break;
@@ -2230,7 +2232,7 @@ fn shimmer_teleport_to_landing_spot(
             let mut l = 30;
             while l < 60 {
                 if let Some(p) = tr_core::shimmer::find_spot_without_shimmer(
-                    hx, hy, l, true, w, h, &|px, py| spot_free(px, py, true),
+                    hx, hy, l, w, h, &|px, py| spot_free(px, py, true),
                 ) {
                     result = Some(p);
                     break;
@@ -2572,7 +2574,7 @@ pub fn town_shimmer_step(
         return false;
     }
     let players = [TownPlayer {
-        candidate: crate::npc_target::session_candidate(player),
+        candidate: crate::npc_target::session_candidate_for(player, npc.kind),
         luck: player.luck(),
         // `Player.talkNPC` lives on the App — the solo seam reads nobody
         // talking (the b3 phase-1 fold).

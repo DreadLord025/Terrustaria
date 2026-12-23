@@ -296,12 +296,12 @@ pub(crate) fn pass_underground_jungle_trees(world: &mut World, world_surface: f6
 /// table, the duplicate-branch re-roll, the neighbour-driven base
 /// orientation and the `Next(8)` canopy fork (`:31559`) are verbatim. The
 /// tile writes mutate the stored fields (the wall/liquid behind the cave tree
-/// survive, as in vanilla). Deliberate deviation: the closing
-/// `RangeFrame(i - 2, y - num2 - 1, i + 2, y + 1)` (`:31597`) — a full
-/// rectangle `TileFrame` + `Framing.WallFrame` walk (`:81909-81922`), which
-/// reaches `TileFrameImportant`'s case 5 → `CheckTree` (`:87470-87472`, tile
-/// 5 is frame-important, `Main.cs:7922`) — is not ported; the stored frames
-/// stand as written until the runtime framer runs.
+/// survive, as in vanilla). The closing
+/// `RangeFrame(i - 2, y - num2 - 1, i + 2, y + 1)` (`:31597`) is ported as
+/// [`crate::framing::reframe_rect`] — the full rectangle `TileFrame` +
+/// `Framing.WallFrame` walk (`:81909-81922`), which reaches
+/// `TileFrameImportant`'s case 5 → `CheckTree` (`:87470-87472`, tile 5 is
+/// frame-important, `Main.cs:7922`).
 fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_height_addon: i32) {
     // The anchor gate (`:31154`): tile 60, nactive, no half-brick/slope, and
     // at least one horizontal neighbour also 60.
@@ -446,6 +446,16 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
         if canopy { 22 } else { 0 },
         198 + num4 * 22,
     );
+    // Tile 5 is frame-important (`Main.cs:7922`): make sure the flag table
+    // carries it so the closing RangeFrame keeps the frames just written.
+    if world.frame_important.len() <= 5 {
+        world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+    }
+    world.frame_important[5] = true;
+    // `RangeFrame(i - 2, y - num2 - 1, i + 2, y + 1)` (`:31597`, `:81909-81922`)
+    // walks `[startX - 1 ..= endX + 1] x [startY - 1 ..= endY + 1]` calling
+    // `TileFrame` + `Framing.WallFrame` (resetFrame false).
+    crate::framing::reframe_rect(world, i - 3, y - height - 2, i + 3, y + 2, false);
 }
 
 /// The tree-tile write (`Main.tile[x, y].active(true); .type = 5;
@@ -594,7 +604,7 @@ fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, world_surface:
             for _ in 0..num4 {
                 crate::worldgen::ocean::grow_cat_tail_gen(world, px, py, rng);
             }
-            crate::edit::square_tile_frame_gen_legacy(world, px, py);
+            crate::edit::square_tile_frame_gen(world, px, py, &mut rng.0);
             return;
         }
     }
@@ -613,10 +623,10 @@ fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, world_surface:
 /// otherwise `Next(16)`, `Next(60)` and `Next(230)` always draw (the `&
 /// flag2` conjunctions and left-operand `&&`s still evaluate their left
 /// sides), then `Next(15)`, then the taken arm's tail draws. The rare
-/// `Next(16)==0 && j > worldSurface && !flag` arm places jungle thorns 69
-/// with its stored frames (`SquareTileFrame` `:59591` is the runtime
-/// framer's job); the bloom frames 144/162 need `j > rockLayer` (`flag2`),
-/// which the temple brick never gets.
+/// `Next(16)==0 && j > worldSurface && !flag` arm places jungle thorns 69 and
+/// calls `SquareTileFrame(i, j)` (`:60193`) on the pass stream; the bloom
+/// frames 144/162 need `j > rockLayer` (`flag2`), which the temple brick never
+/// gets.
 fn place_tile_jungle_plant(
     world: &mut World,
     i: i32,
@@ -651,6 +661,8 @@ fn place_tile_jungle_plant(
         let t = &mut world.tiles[idx];
         t.kind = TILE_JUNGLE_THORNS;
         t.flags |= FLAG_ACTIVE;
+        // `SquareTileFrame(i, j)` (`:60193`) — the pass-stream 3×3 TileFrame.
+        crate::edit::square_tile_frame_gen(world, i, j, &mut rng.0);
     } else if rng.range(0, 60) == 0 && flag2 {
         let t = &mut world.tiles[idx];
         t.kind = TILE_JUNGLE_PLANTS;
@@ -722,19 +734,23 @@ fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_count: i32) 
     false
 }
 
-/// `JunglePlantsPart2` "Jungle Plants" (`WorldGen.cs:20165-20192`):
-/// `maxTilesX · 100` attempts — the x in `[40, maxTilesX/2 − 40)` (the
-/// dungeon-side offset `:20173-20176` never fires: the port's dungeon is
-/// fixed Right, the Phase-3 Decision #10), the y walk down from
-/// `Next(maxTilesY − 300)` to the first active tile; on jungle grass the
-/// detritus 233 places with `Next(8)` styling, retrying `Next(12)` at
+/// `JunglePlantsPart2` "Jungle Plants" (`WorldGen.cs:20327-20354`):
+/// `maxTilesX · 100` attempts — the x in `[40, maxTilesX/2 − 40)`, shifted by
+/// `+ maxTilesX / 2` when the dungeon is on the left (`dungeonSide <= Left`,
+/// `:20334-20338`; the port's `world.dungeon_x <= world.width / 2`), the y walk
+/// down from `Next(maxTilesY − 300)` to the first active tile; on jungle grass
+/// the detritus 233 places with `Next(8)` styling, retrying `Next(12)` at
 /// styleY 1 when the first attempt left no 233 (the C# reads `.type != 233`
 /// regardless of active — a pre-existing 233 at the anchor suppresses the
 /// retry, quirk ported). Runs on `pass_rng("Jungle Plants")`.
 pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
     for _ in 0..(world.width * 100) {
-        // The dungeon sits right (`Decision #10`) — no `+ maxTilesX / 2`.
-        let x = rng.range(40, world.width / 2 - 40);
+        // `:20334-20338` — one `Next(40, maxTilesX / 2 - 40)` draw, then the
+        // `+ maxTilesX / 2` shift when the dungeon side is Left.
+        let mut x = rng.range(40, world.width / 2 - 40);
+        if world.dungeon_x <= world.width / 2 {
+            x += world.width / 2;
+        }
         let mut j = rng.range(0, world.height - 300);
         while !active_at(world, x, j) && j < world.height - 300 {
             j += 1;
@@ -745,13 +761,29 @@ pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
         if t.active() && t.kind == TILE_JUNGLE_GRASS {
             let j = j - 1;
             let style_x = rng.range(0, 8);
-            place_jungle_plant_detritus(world, x, j, TILE_PLANT_DETRITUS, style_x, 0);
+            place_jungle_plant_detritus_rng(
+                world,
+                x,
+                j,
+                TILE_PLANT_DETRITUS,
+                style_x,
+                0,
+                &mut rng.0,
+            );
             let placed = world
                 .tile(x, j)
                 .is_some_and(|t| t.kind == TILE_PLANT_DETRITUS);
             if !placed {
                 let style_x = rng.range(0, 12);
-                place_jungle_plant_detritus(world, x, j, TILE_PLANT_DETRITUS, style_x, 1);
+                place_jungle_plant_detritus_rng(
+                    world,
+                    x,
+                    j,
+                    TILE_PLANT_DETRITUS,
+                    style_x,
+                    1,
+                    &mut rng.0,
+                );
             }
         }
     }
@@ -767,6 +799,10 @@ pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
 /// the +36 row (styleY > 0) — and `CopyPaintAndCoating` from the soil cell
 /// under the centre column (`:47824-47833` / `:47856-47863`,
 /// `:47898-47905` / `:47933-47942`).
+/// Test-only entry: the legacy seed-fresh `genRand` stand-in. The production
+/// pass threads its own pass stream through
+/// [`place_jungle_plant_detritus_rng`].
+#[cfg(test)]
 fn place_jungle_plant_detritus(
     world: &mut World,
     x: i32,
@@ -774,6 +810,19 @@ fn place_jungle_plant_detritus(
     kind: u16,
     style_x: i32,
     style_y: i32,
+) {
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    place_jungle_plant_detritus_rng(world, x, y, kind, style_x, style_y, &mut rng);
+}
+
+fn place_jungle_plant_detritus_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style_x: i32,
+    style_y: i32,
+    rng: &mut crate::UnifiedRandom,
 ) {
     /// The styleY>0 overlay/ground scan (`:47801-47823`): 2 columns.
     fn scan_2x2(world: &World, x: i32, y: i32) -> bool {
@@ -829,18 +878,17 @@ fn place_jungle_plant_detritus(
     }
 
     /// `Tile.CopyPaintAndCoating(Main.tile[x, y + 1])` (`:47856-47863` /
-    /// `:47933-47942`): every box cell inherits the soil's paint + coating.
+    /// `:47933-47942`): every box cell inherits the soil's block paint,
+    /// invisibleBlock and fullbrightBlock bits only — the destination's wall
+    /// paint/coatings stay untouched (Tile.cs:867-872, B13 helper).
     fn copy_soil_paint(world: &mut World, x: i32, y: i32, cells: &[(i32, i32)]) {
-        let paint = match world.tile(x, y) {
-            Some(t) => t.paint(),
-            None => return,
-        };
+        if world.tile(x, y).is_none() {
+            return;
+        }
         let src = world.index(x, y);
-        let extras = world.extras_at(src);
         for &(cx, cy) in cells {
             let dst = world.index(cx, cy);
-            world.tiles[dst].set_paint(paint);
-            world.set_extras_at(dst, extras);
+            crate::growth::copy_paint_and_coating(world, dst, src);
         }
     }
 
@@ -858,7 +906,7 @@ fn place_jungle_plant_detritus(
         for cx in (x - 1)..(x + 1) {
             for cy in (y - 1)..(y + 1) {
                 if world.tile(cx, cy).is_some_and(|t| t.active()) {
-                    let _ = crate::edit::kill_tile_legacy(world, cx, cy, true);
+                    let _ = crate::edit::kill_tile(world, cx, cy, true, rng);
                 }
             }
         }
@@ -886,7 +934,7 @@ fn place_jungle_plant_detritus(
         for cx in (x - 1)..(x + 2) {
             for cy in (y - 1)..(y + 1) {
                 if world.tile(cx, cy).is_some_and(|t| t.active()) {
-                    let _ = crate::edit::kill_tile_legacy(world, cx, cy, true);
+                    let _ = crate::edit::kill_tile(world, cx, cy, true, rng);
                 }
             }
         }
@@ -1125,7 +1173,7 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 if hive_box_clear(world, i, k) {
                     let radius = rng.range(3, 10);
                     if count_near_kind(world, i, k, radius, 1, 444) == 0 {
-                        write_hive_box(world, i, k);
+                        write_hive_box(world, i, k, rng);
                         continue;
                     }
                 }
@@ -1138,7 +1186,7 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 && hive_box_clear(world, i, k)
                 && count_near_kind(world, i, k, 20, 1, 444) == 0
             {
-                write_hive_box(world, i, k);
+                write_hive_box(world, i, k, rng);
                 continue;
             }
             // `:20519-20527` — the 226 density cap, then the run length.
@@ -1258,18 +1306,17 @@ fn write_vine(world: &mut World, x: i32, y: i32, kind: u16) {
     t.flags &= !FLAG_HALF_BRICK;
 }
 
-/// `Tile.CopyPaintAndCoating(Main.tile[i, j - 1])` (`:20215`): the surface
-/// vine inherits the paint/coating of the cell above it.
+/// `Tile.CopyPaintAndCoating(Main.tile[i, j - 1])` (`:20215`, Tile.cs:867-872):
+/// the surface vine inherits only the block colour, invisibleBlock (0x20) and
+/// fullbrightBlock (FLAG_FULLBRIGHT) of the cell above — the destination's wall
+/// paint/coatings stay untouched.
 fn copy_paint_from_above(world: &mut World, x: i32, y: i32) {
-    let paint = match world.tile(x, y - 1) {
-        Some(t) => t.paint(),
-        None => return,
-    };
+    if world.tile(x, y - 1).is_none() || world.tile(x, y).is_none() {
+        return;
+    }
     let src = world.index(x, y - 1);
-    let extras = world.extras_at(src);
     let dst = world.index(x, y);
-    world.tiles[dst].set_paint(paint);
-    world.set_extras_at(dst, extras);
+    crate::growth::copy_paint_and_coating(world, dst, src);
 }
 
 /// The 2×2 hive-cell scan shared by both 444 arms (`:20264-20281`,
@@ -1291,10 +1338,21 @@ fn hive_box_clear(world: &World, i: i32, k: i32) -> bool {
     true
 }
 
-/// The 444 hive write (`:20288-20304`, `:20337-20353`): the four cells become
-/// active 444 with the 2×2 frames `(l - i)`, `(m - k - 1)` (the preceding
-/// `KillTile` sweep is redundant — the box is fully overwritten).
-fn write_hive_box(world: &mut World, i: i32, k: i32) {
+/// The 444 hive write (`:20450-20466`, `:20499-20515`): the `KillTile` sweep
+/// over the four box cells runs first (active cut-plant cells admitted by the
+/// clear check are killed through the full `KillTile` tail — clear, paint/
+/// coating/slope reset and the 3×3 `SquareTileFrame` on the pass `genRand`;
+/// worldgen forces `noItem`), then the cells become active 444 with the 2×2
+/// frames `(l - i)`, `(m - k - 1)`.
+fn write_hive_box(world: &mut World, i: i32, k: i32, rng: &mut Rng) {
+    // `KillTile(n, num3)` / `KillTile(num8, num9)` (`:20450-20456`,
+    // `:20499-20505`): the C# loops call it for every box cell unconditionally
+    // (an inactive cell returns early inside `KillTile`).
+    for l in i..i + 2 {
+        for m in k + 1..k + 3 {
+            let _ = crate::edit::kill_tile(world, l, m, true, &mut rng.0);
+        }
+    }
     for l in i..i + 2 {
         for m in k + 1..k + 3 {
             let Some(t) = world.tile_mut(l, m) else {
@@ -1308,7 +1366,7 @@ fn write_hive_box(world: &mut World, i: i32, k: i32) {
     }
 }
 
-/// `WorldGen.CountNearBlocksTypes` (`WorldGen.cs:69560-69598`) for one kind:
+/// `WorldGen.CountNearBlocksTypes` (`WorldGen.cs:70320-70358`) for one kind:
 /// the active cells of `kind` in the clamped ±`radius` box, capped.
 fn count_near_kind(world: &World, i: i32, j: i32, radius: i32, cap: i32, kind: u16) -> i32 {
     let x0 = (i - radius).clamp(0, world.width - 1);
@@ -1330,7 +1388,7 @@ fn count_near_kind(world: &World, i: i32, j: i32, radius: i32, cap: i32, kind: u
     count
 }
 
-/// `WorldGen.TooManyJungleVinesNearby` (`:73189-73212`): more than six active
+/// `WorldGen.TooManyJungleVinesNearby` (`:74009-74032`): more than six active
 /// 62 vines in the clamped ±9/±5 box.
 fn too_many_jungle_vines_nearby(world: &World, i: i32, j: i32) -> bool {
     let x0 = utils_clamp(i - 9, 10, world.width - 1 - 10);
@@ -1354,11 +1412,11 @@ fn too_many_jungle_vines_nearby(world: &World, i: i32, j: i32) -> bool {
     false
 }
 
-/// `ExposedGemsInIceBiome` (`WorldGen.cs:20697-20735`): `maxTilesX · 0.25`
+/// `ExposedGemsInIceBiome` (`WorldGen.cs:20859-20890`): `maxTilesX · 0.25`
 /// attempts — the y between `(worldSurface + rockLayer) / 2` and
-/// `GenVars.lavaLine` (the remix arm `worldSurface..height-300`, `:20704`),
+/// `GenVars.lavaLine` (the remix arm `worldSurface..height-300`, `:20866`),
 /// the x in the REAL per-row snow band `snowMinX[num]..snowMaxX[num]`
-/// (`:20705`), the anchor tile from the snow/ice family (147/161/162/224);
+/// (`:20867`), the anchor tile from the snow/ice family (147/161/162/224);
 /// the gem patch (tile 178, the styles 0-5 weighted `Next(12)`: <3 → 0,
 /// <6 → 1, <8 → 2, <10 → 3, ≥11 → 5, else 4) fills the `Next(1,4)`-half-sized
 /// rectangle of the free cells.
@@ -1371,11 +1429,11 @@ pub(crate) fn pass_exposed_gems(
     snow_max_x: &[i32],
     rng: &mut Rng,
 ) {
-    // `for (int i = 0; (double)i < (double)maxTilesX * 0.25; i++)` (`:20702`)
+    // `for (int i = 0; (double)i < (double)maxTilesX * 0.25; i++)` (`:20864`)
     // → ceil(0.25·W) iterations, not a truncating cast.
     let attempts = (world.width as f64 * 0.25).ceil() as i32;
     for _ in 0..attempts {
-        // `:20704` — the y band; remix swaps for `worldSurface..height-300`.
+        // `:20866` — the y band; remix swaps for `worldSurface..height-300`.
         let y = if remix {
             let lo = world.world_surface as i32;
             rng.range(lo, (world.height - 300).max(lo))
@@ -1383,7 +1441,7 @@ pub(crate) fn pass_exposed_gems(
             let y_lo = ((world.world_surface + rock_layer) as i32) / 2;
             rng.range(y_lo, lava_line.max(y_lo))
         };
-        // `:20705` — the per-row snow band (`GenVars.snowMinX/MaxX[num]`),
+        // `:20867` — the per-row snow band (`GenVars.snowMinX/MaxX[num]`),
         // not the port's old eastern-third stand-in.
         let (snow_lo, snow_hi) =
             if (y as usize) < snow_min_x.len() && (y as usize) < snow_max_x.len() {
@@ -1403,7 +1461,7 @@ pub(crate) fn pass_exposed_gems(
         let right = rng.range(1, 4);
         let up = rng.range(1, 4);
         let down = rng.range(1, 4);
-        // The style weights (`:20718-20724`).
+        // The style weights (`:20874-20876`).
         let roll = rng.range(0, 12);
         let style = if roll < 3 {
             0
@@ -1423,11 +1481,30 @@ pub(crate) fn pass_exposed_gems(
                 if px < 40 || py < 40 || px >= world.width - 40 || py >= world.height - 40 {
                     continue;
                 }
-                // `PlaceTile(j, k, 178, …)` (`:59691-59701`): the
+                // `PlaceTile(j, k, 178, …)` (`:60288-60299`): the
                 // `CheckAndAdjustMultiDirectionalTile` anchor gate runs first
                 // (no RNG); only a gated cell draws the `Next(3)` frame row,
                 // and the arm then runs `SquareTileFrame` (`:60297`) — the
                 // 3×3 re-frame walk's own draws.
+                if world.tile(px, py).is_some_and(|t| !t.active()) {
+                    // `PlaceTile` top (`:60070-60073`): an inactive target gets
+                    // `Tile.Clear(Tile | TilePaint | Slope)` — type/frames
+                    // reset, block paint/coating and slope/half-brick cleared
+                    // (wall, liquid, wiring and inActive stay untouched).
+                    let idx = world.index(px, py);
+                    {
+                        let t = &mut world.tiles[idx];
+                        t.kind = 0;
+                        t.flags &= !FLAG_ACTIVE;
+                        t.frame_x = 0;
+                        t.frame_y = 0;
+                        t.set_paint(0);
+                        t.flags &= !FLAG_FULLBRIGHT;
+                        t.set_slope(0);
+                        t.flags &= !FLAG_HALF_BRICK;
+                    }
+                    world.set_invisible_block(px, py, false);
+                }
                 if world.tile(px, py).is_some_and(|t| !t.active())
                     && gem_anchor_dir(world, px, py).is_some()
                 {
@@ -1445,7 +1522,7 @@ pub(crate) fn pass_exposed_gems(
     }
 }
 
-/// `WorldGen.ValidAnchorForMultiDirectionalTile` (`WorldGen.cs:60297-60312`)
+/// `WorldGen.ValidAnchorForMultiDirectionalTile` (`WorldGen.cs:60894-60909`)
 /// for direction `dir` (0 above, 1 below, 2 left, 3 right): a non-boulder,
 /// non-door neighbour that is solid against the gem's face.
 fn valid_gem_anchor(world: &World, x: i32, y: i32, dir: u8) -> Option<u16> {
@@ -1463,7 +1540,7 @@ fn valid_gem_anchor(world: &World, x: i32, y: i32, dir: u8) -> Option<u16> {
     ok.then_some(t.kind)
 }
 
-/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`:60314-60366`): one of the
+/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`:60911-60963`): one of the
 /// four face neighbours must be a solid, non-solid-top anchor. Returns the
 /// C# `newFrameDirection` (0 below, 1 above, 2 left, 3 right) so the gem's
 /// `TileFrame` re-frame can pick its band.
@@ -2455,16 +2532,16 @@ mod tests {
     /// sides are pinned: Right scans the left half, Left the right half.
     #[test]
     fn test_DW_5_2_jungle_plants_part2_ledger() {
-        // The Left-dungeon shift (`WorldGen.cs:20334-20338`) is pending the
-        // production port; production still runs the fixed-Right shortcut, so
-        // the ledger pins that stream here.
-        for (side_left, base) in [(false, 0i32)] {
+        // Both dungeon sides are pinned: `world.dungeon_x <= world.width / 2`
+        // is the Left dungeon (C# `dungeonSide <= Left`, `:20334-20338`).
+        for (side_left, base) in [(false, 0i32), (true, 100i32)] {
             // A 200×420 world with a grass strip across base+44..=base+51 at
             // y=100 (the walk cap is 420 − 300 = 120, so the strip must sit
             // above it): the walk-down from an air start lands on it; anchors
-            // x ∈ [45, 50] pass the 3×2 ground check, x = 51 only the 2×2
-            // retry, x = 44 nothing (column 43 is bare).
+            // x ∈ [base+45, base+50] pass the 3×2 ground check, x = base+51
+            // only the 2×2 retry, x = base+44 nothing (column 43 is bare).
             let mut w = World::new("t".into(), 200, 420);
+            w.dungeon_x = if side_left { 0 } else { 200 };
             grass_row(&mut w, 44 + base, 51 + base, 100);
             let mut rng = Rng(0xBEEF);
             pass_jungle_plants_part2(&mut w, &mut rng);

@@ -336,7 +336,7 @@ pub struct Wiring {
     /// The wiring RNG: the port's deterministic stand-in for the C# `Main.rand`
     /// (a `UnifiedRandom`, `Utilities/UnifiedRandom.cs`) — the one stream every
     /// wiring draw shares (the faulty-lamp roll `Wiring.cs:811`, the statue
-    /// `Utils.SelectRandom` fills `:2167`/`:2229`/`:2251`/`:2354`, the cannon
+    /// `Utils.SelectRandom` fills `:2242`/`:2251`/`:2254`/`:2429`, the cannon
     /// and firework variants `:1393`/`:1472`/`:1543`). Vanilla seeds `Main.rand`
     /// from the clock (`Main.cs:6461-6463`), so it is not reproducible; the
     /// port seeds the same generator from the world ([`Self::seed_rand`]).
@@ -673,21 +673,21 @@ const TO_PROCESS_COUNT: i32 = 4;
 /// `CheckMech`'s queue cap (`Wiring.cs:466`).
 const MAX_MECHS: usize = 999;
 
-/// `TileID.Sets.NotReallySolid` (`TileID.cs:592`) — the "solid" kinds that
+/// `TileID.Sets.NotReallySolid` (`TileID.cs:359`) - the "solid" kinds that
 /// never gain the inactive state (doors 10 included).
 const NOT_REALLY_SOLID: [u16; 3] = [387, 388, 10];
 /// `DeActive`'s forced flag=false set (`Wiring.cs:3287-3295`): the vines and
 /// the other half-solid kinds that never actuate even though the C# counts
 /// them solid.
 const DEACTIVE_SOLID_EXCEPTIONS: [u16; 7] = [314, 379, 386, 387, 388, 389, 476];
-/// `TileID.Sets.PreventsActuationUnder` (`TileID.cs:569`): the tile kinds
+/// `TileID.Sets.PreventsActuationUnder` (`TileID.cs:313`): the tile kinds
 /// that must not sit on an actuated block — the chests, the dolls, the
 /// sensor family (an actuated support would pop them through
 /// `SquareTileFrame`).
 const PREVENTS_ACTUATION_UNDER: [u16; 11] = [21, 467, 26, 77, 88, 470, 475, 237, 597, 441, 468];
 /// The empty `cap_ids` list: the app caps on the request's own `npc_id`.
 const NO_CAPS: &[i16] = &[];
-/// Style 28's `Utils.SelectRandom` list (`Wiring.cs:2354`): the cap is 74, the
+/// Style 28's `Utils.SelectRandom` list (`Wiring.cs:2429`): the cap is 74, the
 /// spawn is the roll. The app rolls it only after `NPC.MechSpawn(74)` passes.
 const STATUE_28_CHOICES: &[i16] = &[74, 297, 298];
 /// The teleporting statues' rosters (`Wiring.cs:2424` — style 40, `:2452` — style 41):
@@ -803,7 +803,7 @@ impl Wiring {
 
     /// `Main.rand.Next(n)` (`Utilities/UnifiedRandom.cs:134-141`) — the one
     /// stream every wiring draw shares: the faulty-lamp share (`Wiring.cs:811`),
-    /// `Utils.SelectRandom`'s fills (`:2167`/`:2229`/`:2251`/`:2354`), the cannon
+    /// `Utils.SelectRandom`'s fills (`:2242`/`:2251`/`:2254`/`:2429`), the cannon
     /// and firework variants (`:1393`/`:1472`/`:1543`) and, through this public
     /// method, the app-side statue teleport pick (`:2436`/`:2464`).
     pub fn rand_next(&mut self, n: i32) -> i32 {
@@ -1218,10 +1218,10 @@ impl Wiring {
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:339`
             self.trip_wire(world, num, num2, 2, 2);
         } else if kind == 210 {
-            // The land mine explodes through the switch too (`:289-292`).
+            // The land mine explodes through the switch too (`:288-291`).
             self.explode_mine(world, i, j);
         } else if kind == 443 {
-            // The geyser erupts through the switch too (`:293-296`).
+            // The geyser erupts through the switch too (`:292-295`).
             self.geyser_trap(world, i, j);
         } else {
             // The lever (132) / detonator (411) else-arm (`Wiring.cs:343-
@@ -1581,10 +1581,10 @@ impl Wiring {
                 });
             }
             // `Wiring.cs:1812-1893`: the floor spiky ball - `CheckMech(300)`
-            // plus the ±1 px spread rolls X-then-Y (`:1849-1850`); the app
+            // plus the ±1 px spread rolls X-then-Y (`:1888-1889`); the app
             // layer runs the proximity cap. F1: the C#'s cap loop counts
-            // `type == num95` with `num95` still 0 (`:1815-1822`; it is only
-            // assigned 185 inside the `if (num98 > 0)` block, `:1825`), so
+            // `type == num95` with `num95` still 0 (`:1819-1821`; it is only
+            // assigned 185 inside the `if (num99 > 0)` block, `:1864`), so
             // the request carries `count_kind = 0` — `ProjectileID.None`,
             // a kind no pool slot can hold, and the cap is a no-op by
             // construction.
@@ -1608,9 +1608,9 @@ impl Wiring {
                     vx: sx,
                     vy: sy,
                     damage: 40,
-                    // F1: `num95` is 0 when the cap loop runs (`:1817`).
+                    // F1: `num95` is 0 when the cap loop runs (`:1821`).
                     count_kind: 0,
-                    // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1819`) —
+                    // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1823`) —
                     // the 18 is verbatim, distinct from the spawn point.
                     cap_x: (i * 16 + 8) as f32,
                     cap_y: (j * 18 + 8) as f32,
@@ -1647,7 +1647,7 @@ impl Wiring {
             // (−10), super dart (−9) and flame (−8), the same projectiles at
             // the fixed `(i*16+8, j*16+7)` + `(10*dx, +2)` offset,
             // `frameX != 0 → +1 X`. The `+2` is a POSITION offset
-            // (`vector3.Y += 2f`, `:1903`/`:1919`/`:1935`); `speedY` stays 0
+            // (`vector3.Y += 2f`, `:1942`/`:1958`/`:1974`); `speedY` stays 0
             // (the C# never assigns it on these arms — only `speedX`).
             -10 | -9 | -8 if self.check_mech(i, j, 200) => {
                 let dx: i32 = if frame_x != 0 { 1 } else { -1 };
@@ -1881,7 +1881,7 @@ impl Wiring {
             }
         }
         if !spawned {
-            // `:2279-2470`: the second table, reached only when the first arm did not
+            // `:2354-2545`: the second table, reached only when the first arm did not
             // spawn. Each NPC arm repeats `CheckMech(30)` and the spawn request; the item
             // arms use 600, the teleport statues 300.
             match style {
@@ -1903,7 +1903,7 @@ impl Wiring {
             }
             // `:2376-2388`: `int type3 = 46; if (BirthdayParty.PartyIsUp)
             // type3 = 540;` — the pick happens BEFORE `CheckMech`/`MechSpawn`
-            // (`:2308`), so the party bunny's cap rides the request id (the
+            // (`:2383`), so the party bunny's cap rides the request id (the
             // bunny group {46, 540, 303, 337}, `NPC.cs:7443-7449`). The party
             // state is read LIVE here: the case-455 centre flips `party_manual`
             // inline in the same wire flood (`Wiring.cs:2106-2108`), so this
@@ -2087,11 +2087,11 @@ impl Wiring {
         choices[index as usize]
     }
 
-    /// The ceiling spiky-ball `−7` arm's deferred spread rolls
+    /// The ceiling spiky-ball `−7` arm's two spread draws
     /// (`Wiring.cs:2030-2031`): `speedX = Next(-20,21) * 0.05`, then
-    /// `speedY = 4 + Next(0,21) * 0.05`. The app calls this only after the
-    /// 1000-slot proximity cap (`:1945-1954`) passes, so a blocked cap
-    /// consumes no `Main.rand` draw — the C# order is cap first, roll second.
+    /// `speedY = 4 + Next(0,21) * 0.05`. The engine now runs the proximity cap
+    /// and these draws inline at hit order (`trap_emit`, the −7 arm); this
+    /// helper stays as the two-draw oracle for the device tests.
     pub fn roll_ceiling_spiky_ball(&mut self) -> (f32, f32) {
         let sx = (self.rand_next(41) - 20) as f32 * 0.05;
         let sy = 4.0 + self.rand_next(21) as f32 * 0.05;
@@ -2627,7 +2627,7 @@ impl Wiring {
     }
 
     /// `Wiring.GeyserTrap` (`Wiring.cs:3167-3201`, the callers: `HitSwitch`
-    /// `:293-296` and `HitWireSingle`'s case 443 `:2057-2059`): `CheckMech(200)`
+    /// `:292-295` and `HitWireSingle`'s case 443 `:2057-2059`): `CheckMech(200)`
     /// and the 654 jet (20 dmg, 2 knockback) up or down by the frame column;
     /// a net client returns at `:3169-3172`.
     fn geyser_trap(&mut self, world: &mut World, i: i32, j: i32) {
@@ -2773,7 +2773,7 @@ impl Wiring {
         self.block_player_teleportation
     }
 
-    /// `Wiring.XferWater` (`Wiring.cs:475-520`): every in-pump tile pushes
+    /// `Wiring.XferWater` (`Wiring.cs:475-523`): every in-pump tile pushes
     /// its liquid into the type-matched out-pump tiles (an empty out tile
     /// adopts the in type), capped at 255; the in tile's liquid is RE-READ
     /// after each out transfer (`:506`) so the remainder flows into the next
@@ -2786,7 +2786,7 @@ impl Wiring {
         for &(inx, iny) in &self.in_pumps {
             // `:481-485`: the C# reads the in tile's liquid directly — no
             // `active()` gate. The 142/143 arm registers all four body
-            // corners (`:2053-2089`), so a liquid-bearing corner that is not
+            // corners (`:2117-2198`), so a liquid-bearing corner that is not
             // active still pushes its liquid (the port used to skip
             // inactive cells here).
             if world.tile(inx, iny).is_none_or(|t| t.liquid == 0) {
@@ -3243,7 +3243,7 @@ impl Wiring {
             // The boulder statue (531): `CheckMech(900)` + the projectile-99
             // request (`Wiring.cs:2068-2087`).
             531 => self.boulder_statue(i, j, tile_frame_x, tile_frame_y),
-            // The trap family (tile 137, `Wiring.cs:1763-1993`): the frame
+            // The trap family (tile 137, `Wiring.cs:1764-2056`): the frame
             // variants are the six traps — dart/superdart/flame/spear/
             // boulder/spiky, plus the wall-mounted negatives.
             137 => self.trap_emit(i, j, tile_frame_x, tile_frame_y),
@@ -3848,7 +3848,7 @@ impl Wiring {
             // The party centre (455 → `BirthdayParty.ToggleManualParty`,
             // `BirthdayParty.cs:145-163`, inline at `Wiring.cs:2106-2108`): the
             // manual flag flips INLINE in the flood so a later `HitWireSingle`
-            // cell in the same trip (the style-9 bunny statue at `:2304-2307`)
+            // cell in the same trip (the style-9 bunny statue at `:2378-2383`)
             // reads the toggled `PartyIsUp` at hit time. The app still owns the
             // `WorldEvents` book and credits the achievement edge from the count.
             455 => {
@@ -5831,13 +5831,35 @@ mod tests {
     }
 
     #[test]
+    fn c29515_the_burnt_out_gate_queues_the_smoke_poof() {
+        // `Wiring.cs:824-826`: `flag7 && already-done` → `Utils.PoofOfSmoke`
+        // at `(lampX, i) * 16 - (10, 10)` + `SendData(106)`; the engine queues
+        // the position and the app drains the gore/dust and the broadcast.
+        let mut w = world();
+        put_device(&mut w, 10, 20, 420, 0, 18); // OR gate
+        put_device(&mut w, 10, 19, 419, 0, 0);
+        put_device(&mut w, 10, 18, 419, 18, 0);
+        put_device(&mut w, 10, 17, 419, 36, 0); // faulty lamp (stack top)
+        let mut wiring = Wiring::new();
+        wiring.seed_rand(1); // first Next(2) == 0 → `0 < 1` → flag7 true
+        wiring.gates_done.insert((10, 20), true); // already processed this pass
+        wiring.check_logic_gate(&mut w, 10, 17);
+        assert_eq!(
+            wiring.take_logic_poofs(),
+            vec![(10.0 * 16.0 - 10.0, 20.0 * 16.0 - 10.0)],
+            "the burnt-out gate poofs at the gate cell * 16 - (10, 10)"
+        );
+        assert!(wiring.take_logic_poofs().is_empty(), "drained once");
+    }
+
+    #[test]
     fn the_wire_rolls_come_from_the_unified_random_stream() {
         // Every wiring draw is `Main.rand.Next(...)`, and `Main.rand` is a
         // `UnifiedRandom` (`Utilities/UnifiedRandom.cs`): the faulty-lamp share
         // (`Wiring.cs:811`), `Utils.SelectRandom`'s fills
-        // (`:2167`/`:2229`/`:2251`/`:2354`), the cannon/firework variants
+        // (`:2242`/`:2251`/`:2254`/`:2429`), the cannon/firework variants
         // (`:1393`/`:1472`/`:1543`) and the trap spreads
-        // (`:1849-1850`/`:1956-1957`). The port must draw from that generator,
+        // (`:1888-1889`/`:2030-2031`). The port must draw from that generator,
         // not its old xorshift stand-in: a `Wiring` seeded with `seed` must roll
         // exactly what a `UnifiedRandom` seeded with the same `seed` rolls.
         let seed = 0x1234_5678u64;
@@ -5845,12 +5867,12 @@ mod tests {
         w.seed_rand(seed);
         let mut oracle = UnifiedRandom::new(seed as i32);
         // `Main.rand.Next(n)`: the faulty-lamp share (`:811`), the
-        // `SelectRandom` fill (`:2167`) and the cannon speed (`:1393`).
+        // `SelectRandom` fill (`:2242`) and the cannon speed (`:1393`).
         assert_eq!(w.rand_next(100), oracle.next_max(100));
         assert_eq!(w.rand_next(6), oracle.next_max(6));
         assert_eq!(w.rand_next(450), oracle.next_max(450));
         // `Main.rand.Next(lo, hi)`: the cannon speeds (`:1394-1396`) and the
-        // trap spreads (`:1849-1850`/`:1956-1957`).
+        // trap spreads (`:1888-1889`/`:2030-2031`).
         assert_eq!(w.rand_next_range(85, 105), oracle.next_range(85, 105));
         assert_eq!(w.rand_next_range(-35, 11), oracle.next_range(-35, 11));
         // The floor/ceiling spread is drawn as `Next(-20, 21)`; the port writes
@@ -6349,7 +6371,7 @@ mod teleport_tests {
 
 #[cfg(test)]
 mod statue_tests {
-    //! The statue device (`Wiring.cs:2125-2478`) plus the mushroom (349) and boulder
+    //! The statue device (`Wiring.cs:2199-2554`) plus the mushroom (349) and boulder
     //! (531) statues.
 
     use super::*;
@@ -6383,7 +6405,7 @@ mod statue_tests {
     /// one tile left on the same red line and the wire bit on the statue's own tile —
     /// in vanilla the statue sits on the wire and the flood reaches it through the
     /// neighbour walk. The body's anchor decodes to `(x, y)`, so the spawn anchor is
-    /// `(x * 16 + 16, (y + 3) * 16)` (`Wiring.cs:2146-2147`).
+    /// `(x * 16 + 16, (y + 3) * 16)` (`Wiring.cs:2221-2222`).
     pub(super) fn world_with_statue_xy(style_col: i32, style_row: i32, x: i32, y: i32) -> World {
         let mut w = World::new("t".into(), 64, 64);
         let i = w.index(x, y);
@@ -6410,7 +6432,7 @@ mod statue_tests {
     #[test]
     fn the_slime_statue_emits_a_blue_slime_request() {
         // The Blue Slime statue = style 4 (the second table's `case 4` →
-        // `NPC.NewNPC(..., 1)` at `(num140, num141 - 12)`, `Wiring.cs:2283-2288`);
+        // `NPC.NewNPC(..., 1)` at `(num142, num143 - 12)`, `Wiring.cs:2358-2363`);
         // the col/row decode: style 4 = col 4, row 0.
         let mut w = world_with_statue(4, 0);
         let mut wiring = Wiring::new();
@@ -6438,8 +6460,8 @@ mod statue_tests {
     #[test]
     fn the_eye_statue_emits_a_demon_eye_request() {
         // The Demon Eye statue = style 35 (the FIRST table's `case 35` →
-        // `num143 = 2`, spawned at the verbatim `(num140, num141)` with no offset,
-        // `Wiring.cs:2270`) — the regression test for the old `sy - 12` anchor.
+        // `num145 = 2`, spawned at the verbatim `(num142, num143)` with no offset,
+        // `Wiring.cs:2238-2240`) — the regression test for the old `sy - 12` anchor.
         let mut w = world_with_statue(35, 0);
         let mut wiring = Wiring::new();
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
@@ -6460,7 +6482,7 @@ mod statue_tests {
     #[test]
     fn w4_e21_the_bunny_statue_picks_540_while_the_party_is_up() {
         // The Bunny statue = style 9 (the second table's `case 9`,
-        // `Wiring.cs:2301-2313`): `int type3 = 46; if (BirthdayParty.PartyIsUp)
+        // `Wiring.cs:2376-2388`): `int type3 = 46; if (BirthdayParty.PartyIsUp)
         // type3 = 540;` — the pick happens BEFORE `CheckMech(30)`/`MechSpawn`,
         // so the request id (and therefore the bunny-group cap) follows the
         // party state at the `HitWireSingle` site. The app mirrors
@@ -6521,8 +6543,8 @@ mod statue_tests {
 
     #[test]
     fn the_heart_statue_emits_a_heart_drop_request() {
-        // The Heart statue = style 37 (the item half's `case 37` →
-        // `Item.NewItem(..., 58)` at `num141 - 16`, `Wiring.cs:2382-2387`), with the
+        // The Heart statue = style 37 (the second table's `case 37` →
+        // `Item.NewItem(..., 58)` at `num143 - 16`, `Wiring.cs:2457-2462`), with the
         // C#'s three cap ids (58/1734/1867 — the drop stays 58).
         let mut w = world_with_statue(37, 0);
         let mut wiring = Wiring::new();
@@ -6543,8 +6565,8 @@ mod statue_tests {
 
     #[test]
     fn the_star_statue_emits_a_star_drop_request() {
-        // The Star statue = style 2 (the item half's `case 2` →
-        // `Item.NewItem(..., 184)`, `Wiring.cs:2401-2406`).
+        // The Star statue = style 2 (the second table's `case 2` →
+        // `Item.NewItem(..., 184)`, `Wiring.cs:2476-2481`).
         let mut w = world_with_statue(2, 0);
         let mut wiring = Wiring::new();
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
@@ -6563,8 +6585,8 @@ mod statue_tests {
 
     #[test]
     fn the_unported_statue_styles_emit_nothing() {
-        // The styles neither table has an arm for (`Wiring.cs:2152-2265` +
-        // `:2281-2469` cover 5, 13, 30, 35, 51-82, 2, 4, 7-10, 16, 18, 23, 27, 28,
+        // The styles neither table has an arm for (`Wiring.cs:2227-2340` +
+        // `:2354-2545` cover 5, 13, 30, 35, 51-82, 2, 4, 7-10, 16, 18, 23, 27, 28,
         // 34, 37, 40, 41, 42, 50, 17) — a signal on any of these is absorbed without
         // a spawn, exactly as the C# switch falls through.
         for style in [0, 1, 3, 6, 12, 33, 36, 49, 83, 110] {
@@ -6580,9 +6602,9 @@ mod statue_tests {
 
     #[test]
     fn dw_1_1_the_first_table_emits_the_verbatim_ids_at_num141() {
-        // `Wiring.cs:2154-2165`/`:2169-2264`: the fixed-id styles spawn at the verbatim
-        // `(num140, num141)` — no offset — and `CheckMech(30)` gates the re-trip. The
-        // row-band entries (`frameY / 54 % 3`, `:2138`) prove the style decode wraps
+        // `Wiring.cs:2227-2340`: the fixed-id styles spawn at the verbatim
+        // `(num142, num143)` — no offset — and `CheckMech(30)` gates the re-trip. The
+        // row-band entries (`frameY / 54 % 3`, `:2212-2214`) prove the style decode wraps
         // past 55: col 5 row 1 = style 60, col 13 row 1 = style 68.
         for (col, row, npc_id) in [
             (5, 0, 73),
@@ -6626,7 +6648,7 @@ mod statue_tests {
                 }],
                 "style col {col} row {row}"
             );
-            // `CheckMech(num137, num136, 30)` (`:2266`) — the re-trip inside the window
+            // `CheckMech(num139, num138, 30)` (`:2341`) — the re-trip inside the window
             // emits nothing.
             wiring.trip_wire(&mut w, 9, 20, 1, 1);
             assert!(
@@ -6667,7 +6689,7 @@ mod statue_tests {
             "the trigger consumed exactly one roll"
         );
         // The roll precedes the gate: a cooldown-blocked style STILL rolls
-        // (`Wiring.cs:2166-2168` runs before `:2266`).
+        // (`Wiring.cs:2241-2243` runs before `:2341`).
         let mut once = Wiring::new();
         once.seed_rand(seed);
         let mut w1 = world_with_statue(51, 0);
@@ -6744,7 +6766,7 @@ mod statue_tests {
 
     #[test]
     fn dw_1_1_style_63_carries_the_165_veto() {
-        // `Wiring.cs:2202-2205`: the WallCreeper statue (164) also caps the
+        // `Wiring.cs:2277-2280`: the WallCreeper statue (164) also caps the
         // Meteor/165 population (`flag6 &= NPC.MechSpawn(165)`) — the veto is app-side,
         // so it travels with the request as a second cap id.
         let mut w = world_with_statue(63, 0);
@@ -6765,10 +6787,11 @@ mod statue_tests {
 
     #[test]
     fn dw_1_1_styles_64_and_71_block_when_the_body_is_solid() {
-        // `Wiring.cs:2266-2278`: the unicorn (64) and the pigron (71) carry `flag7` —
-        // `SolidTiles(num137 - 2, num137 + 3, num136, num136 + 2)` blocks the spawn
-        // (the C# poofs instead, `:2274-2276`, which has no port target) while the
-        // cooldown is consumed either way.
+        // `Wiring.cs:2281-2284`/`:2303-2306`: the unicorn (64) and the pigron (71) carry
+        // `flag7`; the gate at `:2343` (`SolidTiles(num139 - 2, num139 + 3, num138,
+        // num138 + 2)`) blocks the spawn and the C# poofs instead (`:2347-2352`:
+        // `PoofOfSmoke` + `SendData(106)`, carried as `BlockedPoof`) while the cooldown
+        // is consumed either way.
         let mut clear = world_with_statue(64, 0);
         let mut wiring = Wiring::new();
         wiring.trip_wire(&mut clear, 9, 20, 1, 1);
@@ -6788,9 +6811,15 @@ mod statue_tests {
         put_solid(&mut blocked, 8, 21); // inside x∈[8,13], y∈[20,22]
         let mut wiring2 = Wiring::new();
         wiring2.trip_wire(&mut blocked, 9, 20, 1, 1);
-        assert!(
-            wiring2.take_statue_spawns().is_empty(),
-            "the body gate blocks the unicorn"
+        assert_eq!(
+            wiring2.take_statue_spawns(),
+            vec![StatueSpawn::BlockedPoof {
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
+                npc_id: 86,
+                cap_ids: &[],
+            }],
+            "the body gate poofs the unicorn instead of spawning it"
         );
         wiring2.trip_wire(&mut blocked, 9, 20, 1, 1);
         assert!(
@@ -6802,15 +6831,25 @@ mod statue_tests {
         put_solid(&mut pigron, 13, 22);
         let mut wiring3 = Wiring::new();
         wiring3.trip_wire(&mut pigron, 9, 20, 1, 1);
+        let pigron_spawns = wiring3.take_statue_spawns();
+        assert_eq!(pigron_spawns.len(), 1, "style 71: the corner tile blocks into a poof");
         assert!(
-            wiring3.take_statue_spawns().is_empty(),
-            "style 71: the corner tile blocks"
+            matches!(
+                pigron_spawns[0],
+                StatueSpawn::BlockedPoof {
+                    cap_x: ANCHOR_X,
+                    cap_y: ANCHOR_Y,
+                    npc_id: 170 | 180 | 171,
+                    cap_ids: &[],
+                }
+            ),
+            "style 71: the corner tile poofs the rolled pigron"
         );
     }
 
     #[test]
     fn the_blocked_flag7_spawn_still_consumes_its_roll() {
-        // `Wiring.cs:2228-2231`: the pigron's pick rolls in the switch, the gate runs
+        // `Wiring.cs:2303-2306`: the pigron's pick rolls in the switch, the gate runs
         // afterwards — a body-blocked spawn still burns its one roll (and a
         // non-rolling style consumes none).
         let seed = 0xAB_C1;
@@ -6819,7 +6858,12 @@ mod statue_tests {
         let mut w = world_with_statue(71, 0);
         put_solid(&mut w, 8, 21);
         blocked.trip_wire(&mut w, 9, 20, 1, 1);
-        assert!(blocked.take_statue_spawns().is_empty());
+        let blocked_spawns = blocked.take_statue_spawns();
+        assert_eq!(blocked_spawns.len(), 1, "the blocked pigron poofs");
+        assert!(
+            matches!(blocked_spawns[0], StatueSpawn::BlockedPoof { .. }),
+            "the blocked flag7 spawn is a poof request"
+        );
         let mut once = Wiring::new();
         once.seed_rand(seed);
         let mut w2 = world_with_statue(71, 0);
@@ -6840,7 +6884,7 @@ mod statue_tests {
 
     #[test]
     fn dw_1_1_the_select_random_styles_roll_from_their_verbatim_lists() {
-        // Every first-table `SelectRandom` style (`Wiring.cs:2166-2263`) emits an id from
+        // Every first-table `SelectRandom` style (`Wiring.cs:2241-2339`) emits an id from
         // its exact C# array — style 56's four 359s are the weight — at the verbatim
         // anchor, and the same seed replays the same pick.
         let seed = 0x5E1EC7;
@@ -6893,9 +6937,9 @@ mod statue_tests {
 
     #[test]
     fn the_cooldown_blocked_first_table_style_emits_nothing() {
-        // The first table's gate failure (`CheckMech(30)` false at `:2266`) leaves the
-        // C# `num142` at −1 — the second switch would then run, but no style lives in
-        // both tables, so a cooldown-blocked style 35 emits nothing.
+        // The first table's gate failure (`CheckMech(30)` false at `:2341`) leaves the
+        // C# `num144` at −1 — the second switch (`:2354`) would then run, but no style
+        // lives in both tables, so a cooldown-blocked style 35 emits nothing.
         let mut w = world_with_statue(35, 0);
         let mut wiring = Wiring::new();
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
@@ -6906,9 +6950,9 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_the_second_table_emits_every_npc_style_at_its_verbatim_anchor() {
-        // `Wiring.cs:2283-2356`/`:2376-2400`: the second table's fixed-id NPC styles
-        // with their per-arm pixel offsets (the bat −4/−6, the mimic −9/0, the zombie
-        // at the plain anchor, the rest −12).
+        // `Wiring.cs:2358-2431`/`:2395-2407`/`:2463-2476`: the second table's fixed-id
+        // NPC styles with their per-arm pixel offsets (the bat −4/−6, the mimic −9/0,
+        // the zombie at the plain anchor, the rest −12).
         for (style, npc_id, offset) in [
             (4, 1, (0, -12)),
             (7, 49, (-4, -6)),
@@ -6942,57 +6986,73 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_the_bird_statue_rolls_its_kind_after_the_cap() {
-        // `Wiring.cs:2351-2355`: style 28 caps on 74 while the spawn is the
-        // SelectRandom roll — and the roll sits INSIDE the gate, AFTER
-        // `NPC.MechSpawn(74)`. The engine therefore defers it (`NpcSelect`):
-        // the flood consumes no draw, the app rolls once after the cap passes
-        // and a blocked cap consumes none.
+        // `Wiring.cs:2426-2431`: style 28 caps on 74 while the spawn is the
+        // SelectRandom roll — the roll sits INSIDE the flood, AFTER
+        // `CheckMech(30)` and `NPC.MechSpawn(74)` pass (one `Main.rand.Next(3)`
+        // at the statue's hit position). The engine checks the cap against the
+        // app-stamped NPC snapshot (`set_npc_mech_snapshot`) and draws at the
+        // same point in walk order; a blocked cap consumes no draw.
         let seed = 0xB1_1D_28;
         let mut wiring = Wiring::new();
         wiring.seed_rand(seed);
         let mut w = world_with_statue(28, 0);
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
         let spawns = wiring.take_statue_spawns();
+        let mut manual = Wiring::new();
+        manual.seed_rand(seed);
+        let rolled = manual.select_random(&[74, 297, 298]);
         assert_eq!(
             spawns,
-            vec![StatueSpawn::NpcSelect {
+            vec![StatueSpawn::Npc {
                 x: ANCHOR_X,
                 y: ANCHOR_Y - 12,
-                choices: &[74, 297, 298],
+                npc_id: rolled,
                 cap_ids: &[74],
-                // `NPC.MechSpawn` measures from `(num140, num141)` before the
-                // `-12` spawn offset (`Wiring.cs:2352`).
+                // `NPC.MechSpawn` measures from `(num142, num143)` before the
+                // `-12` spawn offset (`Wiring.cs:2427`).
                 cap_x: ANCHOR_X,
                 cap_y: ANCHOR_Y,
             }]
         );
-        // The flood consumed no roll: the app runs `MechSpawn(74)` first.
-        let mut pristine = Wiring::new();
-        pristine.seed_rand(seed);
         assert_eq!(
-            wiring.rand, pristine.rand,
-            "the trip defers the SelectRandom draw past the cap"
+            wiring.rand, manual.rand,
+            "the roll is the flood's own SelectRandom draw"
         );
-        // The cap-passed branch rolls exactly once, X-list order verbatim.
-        let npc_id = wiring.select_random(&[74, 297, 298]);
-        let mut manual = Wiring::new();
-        manual.seed_rand(seed);
-        assert_eq!(npc_id, manual.select_random(&[74, 297, 298]));
         // A re-trip inside the `CheckMech(30)` window requests nothing and
-        // therefore draws nothing (`:2352`).
+        // therefore draws nothing (`:2427`).
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
         assert!(wiring.take_statue_spawns().is_empty());
         assert_eq!(
             wiring.rand, manual.rand,
-            "the blocked arm consumed no roll"
+            "the cooldown-blocked arm consumed no roll"
+        );
+        // The cap runs before the draw: ten live birds in the stamped snapshot
+        // block the spawn AND consume no roll (`NPC.MechSpawn(74)`, `:2427`).
+        let mut capped = Wiring::new();
+        capped.seed_rand(seed);
+        let mut pristine = Wiring::new();
+        pristine.seed_rand(seed);
+        let birds: Vec<(f32, f32, u16)> = (0..10)
+            .map(|k| (400.0 + k as f32 * 4.0, 400.0, 74u16))
+            .collect();
+        capped.set_npc_mech_snapshot(birds);
+        let mut w_cap = world_with_statue(28, 0);
+        capped.trip_wire(&mut w_cap, 9, 20, 1, 1);
+        assert!(
+            capped.take_statue_spawns().is_empty(),
+            "the cap blocks the bird spawn"
+        );
+        assert_eq!(
+            capped.rand, pristine.rand,
+            "the blocked cap draws no SelectRandom"
         );
     }
 
     #[test]
     fn dw_1_2_the_item_styles_keep_their_cap_ids_and_anchors() {
-        // `Wiring.cs:2382-2412`: the three item statues — the heart and the star at
-        // `num141 - 16` with their seasonal cap ids (F6: the caps are all-caps, the
-        // drop stays 58/184), the bomb at `num141 - 20` — all behind `CheckMech(600)`.
+        // `Wiring.cs:2457-2486`: the three item statues — the heart and the star at
+        // `num143 - 16` with their seasonal cap ids (F6: the caps are all-caps, the
+        // drop stays 58/184), the bomb at `num143 - 20` — all behind `CheckMech(600)`.
         for (style, item_id, offset) in [(37, 58, -16), (2, 184, -16), (17, 166, -20)] {
             let mut w = world_with_statue(style, 0);
             let mut wiring = Wiring::new();
@@ -7032,7 +7092,7 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_style_34_rewrites_the_2x3_mushroom_body() {
-        // `Wiring.cs:2357-2375`: the body becomes tile 349 with
+        // `Wiring.cs:2432-2450`: the body becomes tile 349 with
         // `frameX = col * 18 + 216`, `frameY = row * 18` — written whether or not the
         // body tiles are active (the C# has no guard), and nothing spawns.
         let mut w = world_with_statue(34, 0);
@@ -7078,7 +7138,7 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_the_teleport_statues_emit_their_rosters() {
-        // `Wiring.cs:2413-2468`: `CheckMech(300)` and the roster travel with the request
+        // `Wiring.cs:2488-2543`: `CheckMech(300)` and the roster travel with the request
         // — the collection (≤50, index order) and the single roll are app-side.
         for (style, roster) in [(40, TELEPORT_ROSTER_A), (41, TELEPORT_ROSTER_B)] {
             let mut w = world_with_statue(style, 0);
@@ -7103,9 +7163,10 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_the_hornet_and_shark_statues_gate_on_their_body_tiles() {
-        // `Wiring.cs:2320-2332` (style 16, the 3×2 rect: the inclusive
-        // `SolidTiles(x-1, x+1, y, y+1)`) and `:2388-2400` (style 50, the wide
-        // rect): a solid tile inside the rect blocks the spawn.
+        // `Wiring.cs:2395-2407` (style 16, the 3×2 rect: the inclusive
+        // `SolidTiles(x-1, x+1, y, y+1)`) and `:2463-2475` (style 50, the wide
+        // rect): a solid tile inside the rect blocks the spawn and the C#
+        // poofs instead (`:2403-2405`/`:2471-2473`, carried as `BlockedPoof`).
         for style in [16, 50] {
             let mut clear = world_with_statue(style, 0);
             let mut wiring = Wiring::new();
@@ -7119,16 +7180,25 @@ mod statue_tests {
             put_solid(&mut blocked, 9, 21); // inside both rects
             let mut wiring2 = Wiring::new();
             wiring2.trip_wire(&mut blocked, 9, 20, 1, 1);
+            let spawns = wiring2.take_statue_spawns();
+            assert_eq!(spawns.len(), 1, "style {style}: the blocked spawn poofs");
             assert!(
-                wiring2.take_statue_spawns().is_empty(),
-                "style {style}: the body gate blocks"
+                matches!(
+                    spawns[0],
+                    StatueSpawn::BlockedPoof {
+                        cap_x: ANCHOR_X,
+                        cap_y: ANCHOR_Y,
+                        ..
+                    }
+                ),
+                "style {style}: BlockedPoof at the body anchor"
             );
         }
     }
 
     #[test]
     fn dw_1_3_the_mushroom_statue_flips_frame_x_by_216() {
-        // `Wiring.cs:2480-2508`: the anchor decodes from `frameY / 18 % 3` and
+        // `Wiring.cs:2555-2583`: the anchor decodes from `frameY / 18 % 3` and
         // `frameX / 18` (folded to 0/1); the off state (frameX = col * 18 + 216)
         // flips to the on state (−216) and back, over the whole 2×3 body.
         let mut w = World::new("t".into(), 64, 64);
@@ -7155,7 +7225,7 @@ mod statue_tests {
                     (col * 18) as i16,
                     "col {col} row {row} flipped on"
                 );
-                // `Wiring.SkipWire` over the 2×3 (`:2488-2493`).
+                // `Wiring.SkipWire` over the 2×3 (`:2565-2570`).
                 assert!(
                     wiring.skip.contains(&(10 + col, 20 + row)),
                     "SkipWire covered ({}, {})",
@@ -7180,7 +7250,7 @@ mod statue_tests {
 
     #[test]
     fn dw_1_3_the_boulder_statue_requests_the_99_projectile() {
-        // `Wiring.cs:1994-2013`: the anchor decodes from the 2×2 frame (`frameX / 36`,
+        // `Wiring.cs:2068-2087`: the anchor decodes from the 2×2 frame (`frameX / 36`,
         // `frameY / 54`), `CheckMech(900)` then the request at
         // `((num89 + 1) * 16, num90 * 16 + 28)` — projectile 99, damage 70,
         // knockback 10, velocity (0, 0) are the app's spawn constants.
@@ -7216,7 +7286,7 @@ mod statue_tests {
 
     #[test]
     fn the_statue_body_lands_in_the_skip_set_and_fires_once() {
-        // `Wiring.cs:2140-2145`: the 2×3 body is SkipWire'd, so a wire that reaches two
+        // `Wiring.cs:2215-2220`: the 2×3 body is SkipWire'd, so a wire that reaches two
         // of its cells fires the device once. The skip set is only observable on a
         // direct `HitWireSingle` — the flood clears it when the pass ends.
         let mut w = world_with_statue(35, 0);
@@ -7250,9 +7320,15 @@ mod statue_tests {
         let mut left = world_with_statue_xy(64, 0, 1, 20);
         let mut wiring = Wiring::new();
         wiring.hit_wire_single(&mut left, 1, 20);
-        assert!(
-            wiring.take_statue_spawns().is_empty(),
-            "the left edge counts as solid"
+        assert_eq!(
+            wiring.take_statue_spawns(),
+            vec![StatueSpawn::BlockedPoof {
+                cap_x: 1 * 16 + 16,
+                cap_y: (20 + 3) * 16,
+                npc_id: 86,
+                cap_ids: &[],
+            }],
+            "the left edge counts as solid (the blocked spawn poofs)"
         );
         let mut near_floor = world_with_statue_xy(64, 0, 10, 21);
         let mut wiring2 = Wiring::new();
@@ -7265,9 +7341,14 @@ mod statue_tests {
         let mut at_floor = world_with_statue_xy(64, 0, 10, 22);
         let mut wiring3 = Wiring::new();
         wiring3.trip_wire(&mut at_floor, 9, 22, 1, 1);
+        let floor_spawns = wiring3.take_statue_spawns();
+        assert_eq!(floor_spawns.len(), 1, "endY 24 hits the maxTilesY - 40 bound");
         assert!(
-            wiring3.take_statue_spawns().is_empty(),
-            "endY 24 hits the maxTilesY - 40 bound"
+            matches!(
+                floor_spawns[0],
+                StatueSpawn::BlockedPoof { cap_y, .. } if cap_y == (22 + 3) * 16
+            ),
+            "the out-of-range rect poofs the spawn"
         );
     }
 
@@ -7292,7 +7373,7 @@ mod statue_tests {
 #[cfg(test)]
 mod actuation_tests {
     //! The `DeActive`/`ReActive` actuation (`Wiring.cs:3278-3316`) and the
-    //! `CanKillTile` anchor slice (`WorldGen.cs:70237+`).
+    //! `CanKillTile` anchor slice (`WorldGen.cs:62816-62929`).
 
     use super::*;
     use crate::tile::{FLAG_ACTUATOR, FLAG_ACTIVE, FLAG_INACTIVE, Tile};
@@ -7349,7 +7430,7 @@ mod actuation_tests {
 
     #[test]
     fn the_not_really_solid_and_exception_kinds_refuse() {
-        // `NotReallySolid` {387, 388, 10} (`TileID.cs:592`) and the
+        // `NotReallySolid` {387, 388, 10} (`TileID.cs:359`) and the
         // `DeActive` exception set {314, 379, 386-389, 476} (`:3287-3295`).
         for kind in [10, 387, 314, 386, 476] {
             let mut w = world();
@@ -7363,18 +7444,19 @@ mod actuation_tests {
     }
 
     #[test]
-    fn the_plantera_bulb_is_guarded_below_the_surface() {
-        // `:3198`: the 226 bulb below `Main.worldSurface` before the plant
-        // boss never actuates.
+    fn the_lihzahrd_brick_226_is_guarded_below_the_surface() {
+        // `:3280`: tile 226 (`TileID.LihzahrdBrick`, `TileID.cs:889` — NOT the
+        // Plantera bulb, which is 238, `TileID.cs:913`) below `Main.worldSurface`
+        // before `NPC.downedPlantBoss` never actuates.
         let mut w = world();
         w.world_surface = 30.0;
         put_actuated(&mut w, 10, 40, 226);
         trip(&mut w, 10, 40);
         assert!(
             w.tile(10, 40).unwrap().flags & FLAG_INACTIVE == 0,
-            "the guarded bulb refuses"
+            "the guarded tile 226 refuses"
         );
-        // Above the surface the bulb actuates like anything else.
+        // Above the surface tile 226 actuates like anything else.
         let mut w = world();
         w.world_surface = 30.0;
         put_actuated(&mut w, 10, 20, 226);
@@ -7384,7 +7466,7 @@ mod actuation_tests {
 
     #[test]
     fn the_tile_under_a_chest_never_actuates() {
-        // `PreventsActuationUnder` {21, ...} (`TileID.cs:569`): the chest
+        // `PreventsActuationUnder` {21, ...} (`TileID.cs:313`): the chest
         // above holds the block.
         let mut w = world();
         put_actuated(&mut w, 10, 21, 1);
@@ -7398,7 +7480,7 @@ mod actuation_tests {
 
     #[test]
     fn the_tree_trunk_anchor_refuses_can_kill_tile() {
-        // `IsATreeTrunk` above (`:62247`): the tile under a trunk
+        // `IsATreeTrunk` above (`:62850`): the tile under a trunk
         // cannot kill, so it cannot actuate.
         let mut w = world();
         put_actuated(&mut w, 10, 21, 1);
@@ -7507,7 +7589,7 @@ mod actuation_tests {
 
 #[cfg(test)]
 mod trap_tests {
-    //! The case-137 trap emission (`Wiring.cs:1763-1993`).
+    //! The case-137 trap emission (`Wiring.cs:1764-2056`).
 
     use super::*;
     use crate::tile::{FLAG_ACTIVE, Tile};
@@ -7543,7 +7625,7 @@ mod trap_tests {
     fn the_dart_trap_fires_the_verbatim_shot() {
         // Variant 0 (frameY 0 = the dart trap), frameX 18 → the +1 X
         // direction: projectile 98, damage 20, speed 12, the +10 px spawn
-        // offset (`Wiring.cs:1772-1801`).
+        // offset (`Wiring.cs:1772-1811`).
         let mut w = world();
         put_trap(&mut w, 10, 20, 18, 0);
         let mut wiring = Wiring::new();
@@ -7571,8 +7653,8 @@ mod trap_tests {
 
     #[test]
     fn the_trap_variants_map_verbatim() {
-        // The floor table (`Wiring.cs:1772-1801` / `:1855-1886`) and the wall
-        // negatives (`:1890-1936`), with the C# names (`ProjectileID.cs`):
+        // The floor table (`Wiring.cs:1772-1811` / `:1894-1926`) and the wall
+        // negatives (`:1929-1976`), with the C# names (`ProjectileID.cs`):
         // 1 → 184 PoisonDartTrap/40/12, 2 → 187 FlamethrowerTrap/40/5,
         // 5 → 980 VenomDartTrap/30/12 (`:922`/`:928`/`:2514`), 4 → 186
         // SpearTrap/60/8, −10/−9/−8 → 98/184/187 at the fixed +10/±2 px
@@ -7595,7 +7677,7 @@ mod trap_tests {
             }
         }
         // The spear trap (variant 4, frameY 72): 186/60 with the ±18 px
-        // offset and the speed-8 slot decode (`:1855-1886`).
+        // offset and the speed-8 slot decode (`:1894-1926`).
         let mut w = world();
         put_trap(&mut w, 10, 20, 36, 72);
         let mut wiring = Wiring::new();
@@ -7613,8 +7695,9 @@ mod trap_tests {
         }
         // The wall-mounted negatives: frameX 18 → +1 X, the anchor at
         // `(i*16+8+10, j*16+7+2)`; the `+2` is a POSITION offset
-        // (`vector3.Y += 2f`, `:1903`), so `vy = 0` — the C# never assigns
-        // `speedY` on these arms (only `speedX = 12*num110`, `:1898`).
+        // (`vector3.Y += 2f`, `:1942`/`:1958`/`:1974`), so `vy = 0` — the C#
+        // never assigns `speedY` on these arms (only `speedX = 12*num110`,
+        // `:1937`/`:1953`/`:1969`).
         for (frame_y, kind, damage, speed) in
             [(-180, 98, 20, 12.0), (-162, 184, 40, 12.0), (-144, 187, 40, 5.0)]
         {
@@ -7673,8 +7756,8 @@ mod trap_tests {
     fn the_spear_variant_requests_the_capped_spawn() {
         // Variant 3 (frameY 54): a `Spear` request with the ±1 px spread
         // roll and the +14 px offset; the frameX 0/18 slot fires downward
-        // (`Wiring.cs:1808-1853` — the cap scan runs app-side). F1: the C#'s
-        // cap loop counts `type == num95` with `num95` still 0 (`:1817`), so
+        // (`Wiring.cs:1812-1893` - the cap scan runs app-side). F1: the C#'s
+        // cap loop counts `type == num95` with `num95` still 0 (`:1821`), so
         // the request carries `count_kind = 0` — `ProjectileID.None`
         // (`ProjectileID.cs:554`), a kind no pool slot can hold, so the
         // app-side cap is a no-op by construction.
@@ -7690,7 +7773,7 @@ mod trap_tests {
                 assert_eq!(count_kind, 0, "F1: the floor caps on type 0");
                 assert_eq!(x, 10.0 * 16.0 + 8.0);
                 assert_eq!(y, 20.0 * 16.0 + 8.0 + 14.0);
-                // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1819`) — the
+                // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1823`) — the
                 // 18 is verbatim, distinct from the spawn point's 16.
                 assert_eq!(cap_x, 10.0 * 16.0 + 8.0);
                 assert_eq!(cap_y, 20.0 * 18.0 + 8.0);
@@ -7704,7 +7787,7 @@ mod trap_tests {
     }
 
     /// Replays the ceiling arm's two spread draws on a fresh instance seeded
-    /// the same way (`Wiring.cs:1955-1956`): the `speedX` roll comes first
+    /// the same way (`Wiring.cs:2030-2031`): the `speedX` roll comes first
     /// (`Next(-20, 21)` → span 41), then `speedY` (`Next(0, 21)` → span 21).
     fn ceiling_rolls(seed: u64) -> (f32, f32) {
         let mut wiring = Wiring::new();
@@ -7808,7 +7891,7 @@ mod trap_tests {
     #[test]
     fn the_ceiling_spear_trap_fires_straight_down() {
         // Variant −6 (frameY −108): 186 SpearTrap at the (i*16+8, j*16+16+10)
-        // anchor, speed (0, 8) (`Wiring.cs:1965-1975`) — the shared tail
+        // anchor, speed (0, 8) (`Wiring.cs:2039-2049`) - the shared tail
         // spawns it once (no F2 double on this arm).
         let mut w = world();
         put_trap(&mut w, 10, 20, 0, -108);
@@ -7829,7 +7912,7 @@ mod trap_tests {
 
     #[test]
     fn the_floor_spiky_ball_spread_bounds_follow_the_direction() {
-        // The per-direction spread bounds (`Wiring.cs:1849-1850`): the
+        // The per-direction spread bounds (`Wiring.cs:1888-1889`): the
         // component along the direction of travel runs at `4*dir` px/tick
         // with its roll narrowed against the direction (`Next(-20, 1)` for a
         // negative component, `Next(0, 21)` for a positive one), while the
@@ -8033,7 +8116,7 @@ mod device_tests {
 
     #[test]
     fn dw_3_1_the_cannon_fires_the_verbatim_ammo_request() {
-        // `Wiring.cs:1237-1343` + `WorldGen.ShootFromCannon :50586-50697`: the
+        // `Wiring.cs:1237-1343` + `WorldGen.ShootFromCannon :51112-51227`: the
         // hit cell's frame selects the angle band (`frameY / 54`) and the ammo
         // style (`frameX / 72`); style 0 is the cannon — projectile 162,
         // 300 dmg, 8 knockback, the 0..8 velocity table normalized to 14.
@@ -8079,7 +8162,7 @@ mod device_tests {
     fn dw_3_1_the_bunny_cannon_emits_the_bunny_projectile() {
         // `Wiring.cs:1291-1301`: style 1 (`frameX = 72`) is the bunny — 350 dmg,
         // 8 knockback, `CheckMech(3600)`, `bunnyCannonCoolDown = 480`; the ammo
-        // map (`WorldGen.cs:50600-50602`) gives projectile 281 with the port's
+        // map (`WorldGen.cs:51118-51121`) gives projectile 281 with the port's
         // owner-0 `ai1 = owner + 1 = 1`. The firing column needs
         // `frameX % 72 == 18`, so style 1's hit cell is `frameX = 90`.
         let (mut wiring, mut w) = rig(209, 72 + 18, 54);
@@ -8114,6 +8197,13 @@ mod device_tests {
         assert_eq!(wiring.current_user, 255, "an owner past 255 folds to 255");
         wiring.set_current_user(42);
         assert_eq!(wiring.current_user, 42, "a valid owner is kept");
+        // Single-player (`netMode == 0`) forces `Main.myPlayer` (slot 0) for
+        // every plr, including an in-range one (`Wiring.cs:83-86`).
+        wiring.set_net_mode(0);
+        wiring.set_current_user(42);
+        assert_eq!(wiring.current_user, 0, "SP set_current_user forces myPlayer (0)");
+        wiring.set_current_user(-1);
+        assert_eq!(wiring.current_user, 0, "SP out-of-range also folds to myPlayer (0)");
         // `UpdateMech` calls `SetCurrentUser()` (`Wiring.cs:159`).
         wiring.set_net_mode(0); // single-player: `plr = Main.myPlayer` (slot 0)
         wiring.update(&mut w);
@@ -8381,7 +8471,7 @@ mod device_tests {
 
     #[test]
     fn dw_3_3_the_mine_fires_through_the_wire_and_the_switch() {
-        // `Wiring.cs:3157-3165` (the callers `:288-292`/`:2114-2116`): the
+        // `Wiring.cs:3157-3165` (the callers `:288-291`/`:2114-2116`): the
         // 164 explosion — 250 dmg, 10 knockback — and the killed tile.
         let (mut wiring, mut w) = rig(210, 0, 0);
         let shots = trip(&mut wiring, &mut w);
@@ -8390,7 +8480,7 @@ mod device_tests {
         assert_eq!(shots[0].damage, 250);
         assert_eq!(shots[0].knock_back, 10.0);
         assert!(!w.tile(10, 20).unwrap().active(), "the mine is killed");
-        // The switch path fires the same body (`Wiring.cs:288-292`).
+        // The switch path fires the same body (`Wiring.cs:288-291`).
         let mut direct = world_with_device(10, 20, 210, 0, 0);
         let mut wiring2 = Wiring::new();
         wiring2.hit_switch(&mut direct, 10, 20);
@@ -8402,7 +8492,7 @@ mod device_tests {
 
     #[test]
     fn dw_3_3_the_geyser_fires_by_the_frame_column() {
-        // `Wiring.cs:3167-3201` (the callers `:293-296`/`:2057-2059`):
+        // `Wiring.cs:3167-3201` (the callers `:292-295`/`:2057-2059`):
         // `CheckMech(200)` and the 654 jet — 20 dmg, 2 knockback — up for the
         // frame columns below 2, down for the rest.
         for (frame_x, expected_y, expected_vy) in [(0, 20 * 16, -8.0), (72, 21 * 16, 8.0)] {
@@ -9101,7 +9191,7 @@ mod s1_l6_tests {
     #[test]
     fn the_party_centre_flips_party_state_inline_for_the_statue_arm() {
         // c29520 — `Wiring.cs:2106-2108` flips the party flag inline in the
-        // flood, so the style-9 bunny statue (`:2304-2307`) reads the live
+        // flood, so the style-9 bunny statue (`:2378-2383`) reads the live
         // `PartyIsUp` at its own hit; the core mirror flips without an
         // app-side re-sync before the next trip.
         let mut w = wired_device(10, 20, 455, 0, 0);
@@ -10613,5 +10703,38 @@ mod c29477_net_mode_guard_tests {
         wiring.update(&mut w);
         assert_eq!(w.tile_frame_x(20, 20), 36);
         assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 2)]);
+    }
+
+    #[test]
+    fn c29513_net_client_skips_poke_mine_and_geyser() {
+        // `Wiring.cs:382` (PokeLogicGate), `:3159` (ExplodeMine),
+        // `:3169-3172` (GeyserTrap): a net client returns before the body.
+        let mut w = world();
+        let mut wiring = Wiring::new();
+        wiring.set_net_mode(1);
+        wiring.poke_logic_gate(&mut w, 10, 10);
+        assert!(wiring.lamps_to_check.is_empty(), "client PokeLogicGate is a no-op");
+        put(&mut w, 10, 10, 210, 0, 0);
+        wiring.explode_mine(&mut w, 10, 10);
+        assert!(
+            w.tile(10, 10).is_some_and(|t| t.active() && t.kind == 210),
+            "client ExplodeMine is a no-op"
+        );
+        assert!(wiring.take_device_shots().is_empty());
+        put(&mut w, 12, 10, 443, 0, 0);
+        wiring.geyser_trap(&mut w, 12, 10);
+        assert!(wiring.take_device_shots().is_empty(), "client GeyserTrap is a no-op");
+        assert!(wiring.mechs.is_empty());
+        // The host arms still fire.
+        let mut host = Wiring::new();
+        host.set_net_mode(2);
+        host.explode_mine(&mut w, 10, 10);
+        assert_eq!(host.take_device_shots().len(), 1, "host ExplodeMine fires 164");
+        host.geyser_trap(&mut w, 12, 10);
+        assert_eq!(host.take_device_shots().len(), 1, "host GeyserTrap fires 654");
+        assert!(
+            host.mechs.iter().any(|m| m.x == 12 && m.y == 10),
+            "host GeyserTrap arms CheckMech(200)"
+        );
     }
 }

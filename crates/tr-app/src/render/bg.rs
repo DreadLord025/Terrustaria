@@ -2834,6 +2834,10 @@ pub(crate) fn draw_front_trees(
     // the others (incl Snow, `:61984-62065`) leave the stratum to the flush
     // (`Main.cs:61302`).
     closes_with_one: bool,
+    // `screenPosition.Y < worldSurface*16 + 16`: gates the row IMAGE draws
+    // only; the `DrawToDepth` boundaries above run regardless (`Main.cs:62986`
+    // vs `:63046`).
+    rows_visible: bool,
 ) {
     if alpha <= 0.0 {
         return;
@@ -2875,7 +2879,7 @@ pub(crate) fn draw_front_trees(
                 *p.lantern_last = l.depth;
             }
         }
-        if let Some(t) = l.tex {
+        if rows_visible && let Some(t) = l.tex {
             let tex = background_frame(&t, l.frame_step, counter);
             draw_tiled(
                 r,

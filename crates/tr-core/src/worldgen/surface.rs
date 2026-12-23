@@ -24,8 +24,9 @@ use crate::world::World;
 ///   static [`TILE_SOLID`] table's state (`Main.cs:8202-8206`).
 /// - The trailing `Main.tileSolid[190] = false` / `[192] = false` /
 ///   `[137] = true` writes (`:16706-16708`) ride the live `World` slots
-///   `tile_solid_190`/`tile_solid_192` (cleared here, restored at the Piles
-///   tail `:19608-19609`); 137 is already solid in the static table.
+///   `tile_solid_190`/`tile_solid_192`/`tile_solid_137` (190/192 cleared here
+///   and restored at the Piles tail `:19608-19609`; 137 restored here after
+///   the JungleShrines tail cleared it at `:16223`).
 /// - `KillTile` (`:64418-64480`, `:64514-64548`) runs its generation tail
 ///   (the goodWorld 57 cascade, the 481-483 cracked-brick cascade, the clear
 ///   with the coating and `frameNumber(0)` resets, the 58/230/147-224-ice
@@ -836,9 +837,10 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
     }
     // `:16699-16705` — the `addTeleporters` + `skyblock` generator arm.
     teleporters(world, rng);
-    // `:16706-16709` — the trailing tileSolid writes: 137 is solid in the
-    // static table; 190/192 clear through the live slots until Piles restores
-    // them (`:19608-19609`).
+    // `:16706-16709` — the trailing tileSolid writes: 137 is restored here
+    // (the JungleShrines tail cleared it at `:16223`); 190/192 clear through
+    // the live slots until Piles restores them (`:19608-19609`).
+    world.tile_solid_137 = true;
     world.tile_solid_190 = false;
     world.tile_solid_192 = false;
 }

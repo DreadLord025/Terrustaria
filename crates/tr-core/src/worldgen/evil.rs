@@ -37,14 +37,14 @@ use crate::tiledata::{
     SET_CAN_BE_CLEARED_DURING_GENERATION, SET_CRACKED_BRICKS, SET_GRASS, SET_PLATFORMS, TILE_SOLID,
     TILE_SOLID_TOP,
 };
-use crate::seeds::SeedFlags;
+use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::world::World;
 
 // --- tiles (TileID.cs) -------------------------------------------------------
 
 /// `TileID.CorruptGrass` = 23.
 const TILE_CORRUPT_GRASS: u16 = 23;
-/// `TileID.Ebonstone` = 25 (`GenVars.ebonStone`, `WorldGen.cs:8346`).
+/// `TileID.Ebonstone` = 25 (`GenVars.ebonStone`, `WorldGen.cs:8293`).
 const TILE_EBONSTONE: u16 = 25;
 /// `TileID.Ebonsand` = 112.
 const TILE_EBONSAND: u16 = 112;
@@ -75,9 +75,9 @@ const TILE_DEMON_ALTAR: u16 = 26;
 
 // --- walls (WallID.cs) -------------------------------------------------------
 
-/// `WallID.EbonstoneUnsafe` = 3 (`GenVars.ebonStoneWall`, `WorldGen.cs:8345`).
+/// `WallID.EbonstoneUnsafe` = 3 (`GenVars.ebonStoneWall`, `WorldGen.cs:8292`).
 const WALL_EBONSTONE: u16 = 3;
-/// `WallID.CrimstoneUnsafe` = 83 (`GenVars.crimStoneWall`, `WorldGen.cs:8344`).
+/// `WallID.CrimstoneUnsafe` = 83 (`GenVars.crimStoneWall`, `WorldGen.cs:8290`).
 const WALL_CRIMSTONE: u16 = 83;
 /// `WallID.HardenedSand` = 216 — the desert wall the shell converts.
 const WALL_HARDENED_SAND: u16 = 216;
@@ -104,11 +104,11 @@ const EVIL_MID_FIXER: i32 = 50;
 /// ocean margins and the `SpreadGrass` generation-time beach exclusion.
 const BEACH_DISTANCE: i32 = 380;
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the dungeon-brick tiles
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the dungeon-brick tiles
 /// `CanEvilReplace` protects (`TileID.Sets.CrackedBricks` = 481-483 rides the
-/// generated tiledata, `TileID.cs:498`).
+/// generated tiledata, `TileID.cs:183`).
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the dungeon walls
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the dungeon walls
 /// `CanEvilReplace` protects.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 

@@ -1,6 +1,7 @@
 //! The damage math pipeline — `Main.DamageVar` / `Main.CalculateDamageNPCsTake`
-//! (`Main.cs:66118`, `:66147`), `NPC.checkArmorPenetration` (`NPC.cs:81148`)
-//! and the `StrikeNPC_Inner` defense/crit line (`NPC.cs:81226`).
+//! (`Main.cs:67959-67986`, `:67988-67996`), `NPC.checkArmorPenetration`
+//! (`NPC.cs:82127-82151`) and the `StrikeNPC_Inner` defense/crit line
+//! (`NPC.cs:82222`).
 //!
 //! Pure math over a [`DropRng`] stream; the callers own the combat entities.
 
@@ -9,7 +10,7 @@ use crate::loot::DropRng;
 /// C# `Math.Round` — banker's rounding (midpoints to even). Rust's `f64::
 /// round` is half-away-from-zero, which differs on exactly `.5` remainders —
 /// `DamageVar`'s final `(int)Math.Round(num)` must match. Shared: the regen
-/// engine's final life add rounds the same way (`Player.cs:19262`).
+/// engine's final life add rounds the same way (`Player.cs:19368`).
 pub fn round_bankers(x: f64) -> i64 {
     let floor = x.floor();
     let diff = x - floor;
@@ -24,10 +25,32 @@ pub fn round_bankers(x: f64) -> i64 {
     }
 }
 
-/// `Main.DamageVar(dmg, luck)` (`Main.cs:66118-66134`): ±15 % variance with
-/// the luck reroll (positive luck rerolls and keeps the higher, negative the
-/// lower), rounded banker's.
+/// `Main.DamageVar(dmg, luck)` (`Main.cs:67959-67986`): `DebugOptions.NoDamageVar`
+/// returns `(int)dmg` before any RNG draw (`:67961-67964`); otherwise ±15 %
+/// variance with the luck reroll (positive luck rerolls and keeps the higher,
+/// negative the lower), rounded banker's.
+///
+/// `NoDamageVar` is the C# process-wide static (`Testing/DebugOptions.cs:58`,
+/// toggled by `/nodamagevar`, `ToolkitDebugCommands.cs:701-707`); mirrored as
+/// an atomic here so the pure math can honour the early return.
+static NO_DAMAGE_VAR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Mirror `DebugOptions.NoDamageVar` (toggled by the app's `/nodamagevar` arm).
+pub fn set_no_damage_var(on: bool) {
+    NO_DAMAGE_VAR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `ToolkitDebugCommands.NoDamageVarCommand` (`ToolkitDebugCommands.cs:701-707`):
+/// flips `DebugOptions.NoDamageVar` and returns the NEW value.
+pub fn toggle_no_damage_var() -> bool {
+    !NO_DAMAGE_VAR.fetch_xor(true, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn damage_var(rng: &mut dyn DropRng, dmg: f32, luck: f32) -> i32 {
+    if NO_DAMAGE_VAR.load(std::sync::atomic::Ordering::Relaxed) {
+        return dmg as i32;
+    }
     let mut num = dmg * (1.0 + rng.next_range(-15, 16) as f32 * 0.01);
     if luck > 0.0 {
         if rng.next_float() < luck {
@@ -45,14 +68,14 @@ pub fn damage_var(rng: &mut dyn DropRng, dmg: f32, luck: f32) -> i32 {
     round_bankers(num as f64) as i32
 }
 
-/// `Main.CalculateDamageNPCsTake` (`Main.cs:66147-66154`): `Damage −
+/// `Main.CalculateDamageNPCsTake` (`Main.cs:67988-67996`): `Damage −
 /// Defense * 0.5`, floored at 1.
 pub fn calculate_damage_npcs_take(damage: i32, defense: i32) -> f64 {
     let num = damage as f64 - defense as f64 * 0.5;
     if num < 1.0 { 1.0 } else { num }
 }
 
-/// `NPC.checkArmorPenetration` (`NPC.cs:81148-81169`): the debuff bonuses
+/// `NPC.checkArmorPenetration` (`NPC.cs:82127-82151`): the debuff bonuses
 /// (ichor +15, broken armor +20, Betsy's curse +40) join the weapon's flat
 /// penetration plus `defense * armorPenetrationPercent`; the result caps at
 /// `defense / 2`.
@@ -83,7 +106,7 @@ pub fn check_armor_penetration(
     armor_penetration / 2
 }
 
-/// The `StrikeNPC_Inner` damage line (`NPC.cs:81226-81229`):
+/// The `StrikeNPC_Inner` damage line (`NPC.cs:82222`):
 /// `max(1, CalculateDamageNPCsTake(Damage, defense) * (crit ? 2 : 1))`.
 pub fn strike_npc_damage(damage: i32, defense: i32, crit: bool) -> i32 {
     let num = calculate_damage_npcs_take(damage, defense) * if crit { 2.0 } else { 1.0 };
@@ -91,18 +114,18 @@ pub fn strike_npc_damage(damage: i32, defense: i32, crit: bool) -> i32 {
     num as i32
 }
 
-/// `NPC.StrikeNPC_Inner`'s knockback section (`NPC.cs:81387-81475`): the
-/// `onFire2` x1.1 (`:81390-81393`), the soft caps 8/10/12/14/16
-/// (`:81394-81413`), the crit x1.4 (`:81414-81417`), then the damage gate
-/// `num4 = damage * 10 > lifeMax` (expert `* 15`, `:81418-81422`).
+/// `NPC.StrikeNPC_Inner`'s knockback section (`NPC.cs:82371-82467`): the
+/// `onFire2` x1.1 (`:82374-82377`), the soft caps 8/10/12/14/16
+/// (`:82378-82405`), the crit x1.4 (`:82406-82409`), then the damage gate
+/// `num4 = damage * 10 > lifeMax` (expert `* 15`, `:82410-82414`).
 ///
-/// STRONG hit (`num4 > lifeMax`, `:81423-81462`): the X push-away
-/// (`:81425-81448`) AND the Y pop (`:81453-81461`, `-num3 * 0.75`, `* 0.5`
+/// STRONG hit (`num4 > lifeMax`, `:82415-82454`): the X push-away
+/// (`:82417-82440`) AND the Y pop (`:82445-82453`, `-num3 * 0.75`, `* 0.5`
 /// for no-gravity flyers) — the Y pop lives INSIDE the gate, not outside it.
-/// The type-185 x1.5 (`:81449-81452`, the Snow Flinx — W4-d36 E4 batch 4)
+/// The type-185 x1.5 (`:82441-82444`, the Snow Flinx — W4-d36 E4 batch 4)
 /// scales num3 AFTER the X push, BEFORE the Y pop: only the pop grows.
 ///
-/// WEAK hit (else, `:81463-81474`): the velocity is SET outright —
+/// WEAK hit (else, `:82455-82466`): the velocity is SET outright —
 /// `Y = -num3 * 0.75 * knockBackResist` (no-gravity `* 0.5 * knockBackResist`)
 /// and `X = num3 * hitDirection * knockBackResist` (the resist multiplies a
 /// second time, verbatim). Returns the new velocity.
@@ -125,7 +148,7 @@ pub fn knock_back_npc(
     let (mut vx, mut vy) = velocity;
     if knock_back > 0.0 && knock_back_resist > 0.0 {
         let mut num3 = knock_back * knock_back_resist;
-        // `NPC.cs:81390-81393` — the Cursed Inferno debuff lifts the impulse
+        // `NPC.cs:82374-82377` — the Cursed Inferno debuff lifts the impulse
         // by 10 % BEFORE the soft caps.
         if on_fire2 {
             num3 *= 1.1;
@@ -150,7 +173,7 @@ pub fn knock_back_npc(
         }
         let num4 = damage * if expert { 15 } else { 10 };
         if num4 > life_max {
-            // The X push-away (`NPC.cs:81425-81448`); the shape resists an
+            // The X push-away (`NPC.cs:82417-82440`); the shape resists an
             // existing drift away.
             if hit_direction < 0 && vx > -num3 {
                 if vx > 0.0 {
@@ -169,13 +192,13 @@ pub fn knock_back_npc(
                     vx = num3;
                 }
             }
-            // The type-185 ×1.5 (`NPC.cs:81449-81452`, W4-d36 E4 batch 4):
+            // The type-185 ×1.5 (`NPC.cs:82441-82444`, W4-d36 E4 batch 4):
             // the Snow Flinx's light body pops 1.5× higher — AFTER the X
             // push (which read the un-scaled num3), BEFORE the Y pop.
             if npc_type == 185 {
                 num3 *= 1.5;
             }
-            // The Y pop (`NPC.cs:81453-81461`) — INSIDE the strong-hit gate:
+            // The Y pop (`NPC.cs:82445-82453`) — INSIDE the strong-hit gate:
             // upward unless the target is a no-gravity flyer (pushed at 0.5).
             let pop = if no_gravity { num3 * -0.5 } else { num3 * -0.75 };
             if vy > pop {
@@ -185,7 +208,7 @@ pub fn knock_back_npc(
                 }
             }
         } else {
-            // The weak-hit branch (`NPC.cs:81463-81474`): the velocity is set
+            // The weak-hit branch (`NPC.cs:82455-82466`): the velocity is set
             // outright, the resist multiplying a second time (verbatim).
             vy = if !no_gravity {
                 (0.0 - num3) * 0.75 * knock_back_resist
@@ -198,13 +221,13 @@ pub fn knock_back_npc(
     (vx, vy)
 }
 
-/// `Player.Hurt`'s immunity window in ticks (`Player.cs:38385`): PVP 8;
+/// `Player.Hurt`'s immunity window in ticks (`Player.cs:38741-38753`): PVP 8;
 /// otherwise `num2 != 1.0` -> long-invincibility 80 : 40, exactly-1.0 ->
-/// 40 : 20. `num2` is the C# double (`:38378-38381` floor) — the test is
+/// 40 : 20. `num2` is the C# double (`:38733-38736` floor at 1.0) — the test is
 /// against `1.0`, not the int.
 ///
 /// NOTE: the live `Hurt` path is integral by this point — the endurance step
-/// (`:38304`) and the solar/beetle steps are the only mid-chain `(int)` casts,
+/// (`:38657`) and the solar/beetle steps are the only mid-chain `(int)` casts,
 /// so a fractional input is not reachable in gameplay. The `f64` parameter
 /// (and the `1.5` unit-test case) mirror the C# source expression exactly,
 /// not a reachable state.
@@ -221,22 +244,23 @@ pub fn iframes_for(damage: f64, pvp: bool, long_invince: bool) -> i32 {
 }
 
 /// The crit roll (`Player.cs` `Main.rand.Next(1, 101) <= crit`, base crit 4
-/// per class at `Player.cs:2430`): `crit` is the percentage chance.
+/// per class at `Player.cs:2414-2418`): `crit` is the percentage chance.
 pub fn crit_roll(rng: &mut dyn DropRng, crit: i32) -> bool {
     rng.next_range(1, 101) <= crit
 }
 
-/// `Projectile.Damage_PVE_Inner`'s per-hit crit block (`Projectile.cs:12883-
-/// 12917`), run on the `UpdateProjectiles` stream at HIT time (NOT at spawn).
+/// `Projectile.Damage_PVE_Inner`'s per-hit crit block (`Projectile.cs:12840-
+/// 12875`), run on the `UpdateProjectiles` stream at HIT time (NOT at spawn).
 /// Each set class flag rolls an independent `Next(1, 101) <= classCrit +
 /// bonusCritChance`; a hit on ANY flag crits. The melee/ranged/magic arms
 /// fire in that order, each consuming its draw only when its flag is set
-/// (`:12890`/`:12894`/`:12898`). `TryConsumingTimerCrit` (`:12902`) is
-/// applied by the caller after this roll (the live player reference —
-/// `Player::try_consuming_timer_crit`); the monk-set / sentry-backpack arms
-/// (`:12903-12916`) stay unported accessories (no port state) and consume
-/// nothing. The type-1130 force-false and the
-/// tag's forced crit are applied by the caller around this block.
+/// (`:12847`/`:12851`/`:12855`). `TryConsumingTimerCrit` (`:12859`) and the
+/// monk-set arm (`:12860-12874`, [`projectile_monk_set_crit`]) are applied
+/// by the caller right after this roll (all inside the same `ownedBySomeone`
+/// block); the Golem sentry-backpack arm (`:12889-12892`,
+/// [`projectile_sentry_backpack_crit`]) follows the tag math. The type-1130
+/// force-false (`:12893-12896`) and the tag's forced crit are applied by the
+/// caller around this block.
 pub fn projectile_hit_crit(
     rng: &mut dyn DropRng,
     melee: bool,
@@ -259,6 +283,44 @@ pub fn projectile_hit_crit(
         crit = true;
     }
     crit
+}
+
+/// `Projectile.Damage_PVE_Inner`'s monk-set crit arm (`Projectile.cs:12860-
+/// 12874`): the Lightning Aura sentries (types 688-690) roll `Next(4) == 0`
+/// under Monk T3, else `Next(6) == 0` under Monk T2 — a draw only when the
+/// worn set opens its branch (T3 wins over T2, like C#).
+pub fn projectile_monk_set_crit(
+    rng: &mut dyn DropRng,
+    kind: u16,
+    set_monk_t2: bool,
+    set_monk_t3: bool,
+) -> bool {
+    if !(688..=690).contains(&kind) {
+        return false;
+    }
+    if set_monk_t3 {
+        rng.next_range(0, 4) == 0
+    } else if set_monk_t2 {
+        rng.next_range(0, 6) == 0
+    } else {
+        false
+    }
+}
+
+/// `Projectile.Damage_PVE_Inner`'s Golem sentry-backpack arm
+/// (`Projectile.cs:12889-12892`): an owned sentry or SentryShot hit with
+/// `accGolemSentryBackpack` rolls `Next(10) == 0` (one draw only when the
+/// whole gate holds).
+pub fn projectile_sentry_backpack_crit(
+    rng: &mut dyn DropRng,
+    owned_by_someone: bool,
+    sentry_or_sentry_shot: bool,
+    acc_golem_sentry_backpack: bool,
+) -> bool {
+    owned_by_someone
+        && sentry_or_sentry_shot
+        && acc_golem_sentry_backpack
+        && rng.next_range(0, 10) == 0
 }
 
 #[cfg(test)]

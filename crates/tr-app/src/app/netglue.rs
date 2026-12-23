@@ -128,7 +128,7 @@ fn server_host_name() -> String {
 /// The OS host name half of `Dns.GetHostName()` (`NetMessage.cs:1731-1734`).
 #[cfg(windows)]
 fn os_host_name() -> Option<String> {
-    /// `BOOL GetComputerNameExW(COMPUTER_NAME_FORMAT, LPWSTR, LPDWORD);`.
+    // `BOOL GetComputerNameExW(COMPUTER_NAME_FORMAT, LPWSTR, LPDWORD);`.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         unsafe fn GetComputerNameExW(
@@ -150,7 +150,7 @@ fn os_host_name() -> Option<String> {
 /// The Unix twin of the Windows `os_host_name`.
 #[cfg(unix)]
 fn os_host_name() -> Option<String> {
-    /// `int gethostname(char *name, size_t len);`.
+    // `int gethostname(char *name, size_t len);`.
     unsafe extern "C" {
         unsafe fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
     }
@@ -11116,11 +11116,11 @@ impl App {
                         if let Some(p) = self.player.as_mut() {
                             p.chest = ci.chest as i32;
                         }
-                    } else {
-                        self.remote_players
-                            .entry(ci.player_id as u32)
-                            .or_default()
-                            .chest = Some(ci.chest);
+                    } else if let Some(p) = self.remote_players.get_mut(&(ci.player_id as u32)) {
+                        // C# writes into the fixed `Main.player[256]` slot
+                        // (`MessageBuffer.cs:3315`); an unknown id invents no
+                        // peer, so only an existing snapshot is updated.
+                        p.chest = Some(ci.chest);
                     }
                 }
             }
@@ -12062,8 +12062,8 @@ impl App {
                         .spectating = sp.target;
                 }
             }
-            // `case 153`'s client half (`MessageBuffer.cs:4408-4417`):
-            // `GetHurtByDebuff(damage)` (`NPC.cs:91864-91888`) — the DoT
+            // `case 153`'s client half (`MessageBuffer.cs:4514-4523`):
+            // `GetHurtByDebuff(damage)` (`NPC.cs:93126-93150`) — the DoT
             // drain bypasses StrikeNPC (no i-frames, no knockback). The
             // damage lands on the carrier (`realLife`, the port's
             // `carrier_index`); the immortal gate skips the subtraction; a
@@ -12790,7 +12790,7 @@ impl App {
         w.day_time = info.day_time;
         w.blood_moon = info.blood_moon;
         w.eclipse = info.eclipse;
-        w.moon_phase = info.moon_phase;
+        w.moon_phase = i32::from(info.moon_phase);
         w.moon_type = info.moon_type;
         w.spawn_x = info.spawn_tile_x as i32;
         w.spawn_y = info.spawn_tile_y as i32;
@@ -12799,12 +12799,12 @@ impl App {
         w.rock_layer = info.rock_layer as f64;
         w.sundial_cooldown = info.sundial_cooldown;
         w.moondial_cooldown = info.moondial_cooldown;
-        w.hell_back_style = info.hell_back_style;
+        w.hell_back_style = i32::from(info.hell_back_style);
         // `MessageBuffer.cs:535-555`: the in-world re-push carries the same
         // ice/jungle back styles, the tree/cave rolls and the cloud count as
         // the install (a14-g21-7).
-        w.ice_back_style = info.ice_back_style;
-        w.jungle_back_style = info.jungle_back_style;
+        w.ice_back_style = i32::from(info.ice_back_style);
+        w.jungle_back_style = i32::from(info.jungle_back_style);
         w.tree_x = info.tree_x;
         w.tree_style = [
             info.tree_style[0] as i32,
@@ -12872,6 +12872,9 @@ impl App {
             w.micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
         );
+        // Mirror the re-derived season pair into the `Item.NewItem` funnel's
+        // `Main.halloween`/`Main.xMas`/`Main.tenthAnniversaryWorld` statics.
+        crate::world_sim::items::install_season_flags(w);
         // `MessageBuffer.cs:550`: `Main.cloudBGActive = bitsByte8[4] ? 1 : 0`
         // (the `f[1]` group). The install path reuses this whole re-push, so
         // one write covers both entry points.
@@ -13282,7 +13285,7 @@ impl App {
         world.game_mode = info.game_mode as i32;
         world.time = info.time as f64;
         world.day_time = info.day_time;
-        world.moon_phase = info.moon_phase;
+        world.moon_phase = i32::from(info.moon_phase);
         world.moon_type = info.moon_type;
         // W4-g71/g72 net seam: the host's rolled bg styles land here
         // (`MessageBuffer.cs:493-505` — the 13 header bytes apply through
@@ -13291,9 +13294,9 @@ impl App {
         for (slot, style) in BG_SLOTS.iter().zip(info.backgrounds) {
             world.set_surface_bg_style(*slot, style as i32);
         }
-        world.ice_back_style = info.ice_back_style;
-        world.jungle_back_style = info.jungle_back_style;
-        world.hell_back_style = info.hell_back_style;
+        world.ice_back_style = i32::from(info.ice_back_style);
+        world.jungle_back_style = i32::from(info.jungle_back_style);
+        world.hell_back_style = i32::from(info.hell_back_style);
         world.tree_x = info.tree_x;
         world.tree_style = [
             info.tree_style[0] as i32,
@@ -13490,6 +13493,9 @@ impl App {
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
         );
+        // Mirror the re-derived season pair into the `Item.NewItem` funnel's
+        // `Main.halloween`/`Main.xMas`/`Main.tenthAnniversaryWorld` statics.
+        crate::world_sim::items::install_season_flags(&self.world);
         // The `WorldFile.cs:771` world-id roll above is the SP/host tail; the
         // net client reads the host's grid verbatim from the `136` join push
         // (`MessageBuffer.cs:870`), so it wins over the roll.
@@ -13791,7 +13797,7 @@ impl App {
             day_time: w.day_time,
             blood_moon: w.blood_moon,
             eclipse: w.eclipse,
-            moon_phase: w.moon_phase,
+            moon_phase: w.moon_phase as u8,
             max_tiles_x: w.width as i16,
             max_tiles_y: w.height as i16,
             spawn_tile_x: w.spawn_x as i16,
@@ -13814,9 +13820,9 @@ impl App {
             backgrounds,
             // `NetMessage.cs:259-278` — the ice/jungle/hell back styles, the
             // tree rolls and the cave rolls (cave x[3] is never sent).
-            ice_back_style: w.ice_back_style,
-            jungle_back_style: w.jungle_back_style,
-            hell_back_style: w.hell_back_style,
+            ice_back_style: w.ice_back_style as u8,
+            jungle_back_style: w.jungle_back_style as u8,
+            hell_back_style: w.hell_back_style as u8,
             wind_speed_target: self.wind.speed_target,
             // `NetMessage.cs:269`: `Main.numClouds` is the LIVE cloud field
             // (`cloud_field.num_clouds`, rolled/capped every tick), not the
@@ -14048,6 +14054,45 @@ impl App {
         } else {
             self.net_npc_last_info.insert(uid, info);
         }
+    }
+
+    /// `NetMessage.SendData(23, -1, -1, null, slot)` at an event site whose
+    /// host `NewNPC` just pushed a fresh NPC into `npcs` (the big-mimic summon,
+    /// `NPC.cs:78554`, c4688/c4689): registers the slot identity the cadence
+    /// expects (`next_npc_uid`, `net_npc_gen`, `net_npc_uid_slot`, the
+    /// first-sighting `spawnNeedsSyncing` flag) and broadcasts the priority
+    /// spawn `23` NOW, so a relay that follows in the same event (the `51`
+    /// kind-4 smoke) finds the slot on the clients. No-op when not Host.
+    pub(crate) fn send_npc_spawn_broadcast(&mut self, slot: usize) {
+        if self.net_mode() != 2 {
+            return;
+        }
+        let Some(npc) = self.npcs.get_mut(slot) else {
+            return;
+        };
+        if npc.uid == 0 {
+            npc.uid = self.next_npc_uid;
+            self.next_npc_uid += 1;
+        }
+        let uid = npc.uid;
+        let generation = match self.net_npc_gen.get(&(slot as u32)) {
+            Some((u, g)) if *u == uid => *g,
+            Some((_, g)) => next_npc_generation(*g),
+            None => 1,
+        };
+        self.net_npc_gen.insert(slot as u32, (uid, generation));
+        self.net_npc_uid_slot.insert(uid, slot as u32);
+        // The cadence's first-sighting `spawnNeedsSyncing` (`NPC.cs:80785`):
+        // the priority body carries the spawn bit and clears the counters.
+        self.net_npc_states
+            .entry(uid)
+            .or_default()
+            .spawn_needs_syncing = true;
+        let role = std::mem::replace(&mut self.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            self.send_npc_state_broadcast(server, slot);
+        }
+        self.net = role;
     }
 
     /// W4-g52 — the `27` relay context for one pool slot: flag3
@@ -27766,9 +27811,11 @@ mod message_family_tests {
     /// host summons the crystal on a valid stand and starts the invasion.
     #[test]
     fn w4_g50_the_113_crystal_summon_starts_the_invasion() {
-        // The crystal stand at x=30 needs a world wider than the flow fixture.
+        // The crystal stand at x=100 needs a world wider than the flow fixture
+        // and >= 60 arena tiles on EACH side (`WouldFailSpawningHere`,
+        // `DD2Event.cs:604-613`), so the stand is not warned.
         let (mut host_app, mut client_app) = big_world_pair();
-        // An eternia crystal stand (466) at (30, 4) with a wide arena floor.
+        // An eternia crystal stand (466) at (100, 4) with a wide arena floor.
         for app in [&mut host_app, &mut client_app] {
             for x in 0..app.world.width {
                 let i = app.world.index(x, 6);
@@ -27778,16 +27825,24 @@ mod message_family_tests {
                 };
                 app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
-            let i = app.world.index(30, 4);
+            let i = app.world.index(100, 4);
             app.world.tiles[i] = tr_core::Tile {
                 kind: 466,
                 ..Default::default()
             };
             app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
+        let (left, right) = tr_core::stray::check_arena_score(
+            &host_app.world,
+            (100.0 * 16.0 + 8.0, 4.0 * 16.0 + 8.0),
+        );
+        assert!(
+            100 - left.0 >= 60 && right.0 - 100 >= 60,
+            "the stand is a valid arena (>= 60 tiles each side, DD2Event.cs:604-613)"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::CrystalInvasionStart(net::CrystalInvasionStart {
-                x: 30,
+                x: 100,
                 y: 4,
             }));
         }
@@ -36084,7 +36139,8 @@ mod f316_fix_tests {
             7,
             "Main.player[Main.myPlayer].chest = num165 (MessageBuffer.cs:3315)"
         );
-        // A peer slot not yet in the map is still written (or_default).
+        // An unknown peer slot is not materialised: C# writes the fixed
+        // `Main.player[256]` slot and invents no player (MessageBuffer.cs:3315).
         client_frame(
             &mut client_app,
             S2c::PlayerChestIndex(net::PlayerChestIndex {
@@ -36092,10 +36148,9 @@ mod f316_fix_tests {
                 chest: 3,
             }),
         );
-        assert_eq!(
-            client_app.remote_players.get(&9).and_then(|p| p.chest),
-            Some(3),
-            "an unknown peer slot is created and written"
+        assert!(
+            client_app.remote_players.get(&9).is_none(),
+            "an unknown peer id does not create a remote_players entry"
         );
         // The -3..8000 gate rejects both ends.
         client_frame(
@@ -36113,9 +36168,9 @@ mod f316_fix_tests {
             }),
         );
         assert_eq!(client_app.player.as_ref().unwrap().chest, 7);
-        assert_eq!(
-            client_app.remote_players.get(&9).and_then(|p| p.chest),
-            Some(3)
+        assert!(
+            client_app.remote_players.get(&9).is_none(),
+            "the gate rejects an unknown peer id too"
         );
         // -3 is inside the gate (`num165 >= -3`).
         client_frame(

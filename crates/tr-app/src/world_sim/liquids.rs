@@ -6,6 +6,37 @@ use glam::Vec2;
 
 use crate::app::App;
 
+/// The App-side [`tr_core::liquid::LiquidSink`] (audit c25290): resolves each
+/// liquid-pass `KillTile` record INLINE at the cell that produced it, ON the
+/// `UpdateLiquid` stream (`WorldGen.cs:72297` wraps `Liquid.UpdateLiquid` in
+/// `Main.SwapRandom("UpdateLiquid")`), so the drop rolls interleave with the
+/// pass's own `Next(30)` draw (`Liquid.cs:899`). The walker runs against a
+/// detached world + stream + `LiquidSystem`; [`Self::kill`] swaps them back
+/// into `app` for the resolve (nested `Liquid.AddWater` wakes hit the live
+/// active list) and out again.
+struct LiquidInlineSink<'a> {
+    app: &'a mut App,
+}
+
+impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
+    fn kill(
+        &mut self,
+        liquids: &mut tr_core::liquid::LiquidSystem,
+        world: &mut tr_core::World,
+        rng: &mut tr_core::UnifiedRandom,
+        kill: tr_core::edit::TileKill,
+    ) {
+        std::mem::swap(liquids, &mut self.app.liquids);
+        std::mem::swap(world, &mut self.app.world);
+        let key = crate::app::RngKey::UpdateLiquid;
+        std::mem::swap(rng, self.app.rngs.stream(key));
+        crate::world_sim::editing::resolve_liquid_edit_kills(self.app, vec![kill]);
+        std::mem::swap(rng, self.app.rngs.stream(key));
+        std::mem::swap(world, &mut self.app.world);
+        std::mem::swap(liquids, &mut self.app.liquids);
+    }
+}
+
 /// Fixed 60 Hz liquid stepping; the `WorldGen.UpdateWorld` driver
 /// (`WorldGen.cs:72294-72302`) runs `Liquid.UpdateLiquid` every second tick
 /// via `Liquid.skipCount` — the counter rides `LiquidSystem` itself (the C#
@@ -21,45 +52,70 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
         0
     };
     app.liquids.set_net_context(net_mode, active_players);
-    let liquids = &mut app.liquids;
-    let world = &mut app.world;
-    let audio = &mut app.audio;
-    // The retirement-tail kills drain inside the tick (the `liquids` borrow)
-    // and resolve after it (the `app` borrow) - the two cannot overlap.
-    // W4-g83 contract 2: the liquid tick's ACTIVE genRand stream - the C#
-    // `UpdateLiquid` swap (`WorldGen.cs:72297`); the merge-tile KillTile's
-    // framing dispatch (the seaweed tip re-rolls) draws it, and the drained
-    // kills below resolve on the SAME `RngKey::UpdateLiquid` stream (the
-    // stream the C# `KillTile` drops draw under the swap).
-    let rng = app.rngs.stream(crate::app::RngKey::UpdateLiquid);
-    let mut pending_kills = Vec::new();
-    app.liquid_step.tick(dt, |_| {
+    // The stepper is swapped out so the tick closure can borrow `app` whole:
+    // [`LiquidInlineSink`] resolves each edit kill through `&mut App` at the
+    // producing cell (c25290). The live stepper (with its accumulator) goes
+    // back right after the tick.
+    let mut liquid_step = std::mem::replace(
+        &mut app.liquid_step,
+        super::step::FixedStepper::new(1.0 / 60.0, 8),
+    );
+    liquid_step.tick(dt, |_| {
         // `WorldGen.cs:72294-72301` - `skipCount++; if (skipCount > 1)
         // { using (Main.SwapRandom("UpdateLiquid")) UpdateLiquid();
-        // skipCount = 0; }`, verbatim on the engine driver.
-        if liquids.update_world_tick(world, rng) {
-            // `Liquid.cs:1345-1347`: the live merge plays its
+        // skipCount = 0; }`, verbatim on the engine driver. The world, the
+        // `UpdateLiquid` stream (the C# `Main.SwapRandom("UpdateLiquid")`
+        // swap, `WorldGen.cs:72297`) and the liquid system are detached for
+        // the pass so the inline sink can swap them back into `app` per kill.
+        let mut world = std::mem::replace(
+            &mut app.world,
+            tr_core::World::new(String::new(), 1, 1),
+        );
+        let key = crate::app::RngKey::UpdateLiquid;
+        let mut stream =
+            std::mem::replace(app.rngs.stream(key), tr_core::UnifiedRandom::new(0));
+        let mut liquids = std::mem::replace(
+            &mut app.liquids,
+            tr_core::liquid::LiquidSystem::new(&tr_core::World::new(String::new(), 1, 1)),
+        );
+        let ran = {
+            let mut sink = LiquidInlineSink { app: &mut *app };
+            let mut sink_opt: Option<&mut dyn tr_core::liquid::LiquidSink> = Some(&mut sink);
+            liquids.update_world_tick_sink(&mut world, &mut stream, &mut sink_opt)
+        };
+        if ran {
+            // `Liquid.cs:1366-1369`: the live merge plays its
             // `PlayLiquidChangeSound` inline — the port's engine is pure,
             // so it queues the events and the tick plays them here
             // (S1-E-25). The C#'s `!Main.gameMenu` half of the gate is the
             // caller's own: the settlement pass never runs in the menu.
             for (kind, x, y) in liquids.drain_merge_events() {
-                audio.play_liquid_change(kind, x, y, rng);
+                app.audio.play_liquid_change(kind, x, y, &mut stream);
             }
-            // `Liquid.cs:1580-1598` / `WorldGen.cs:80435-80448`: the
-            // retirement-tail herb/lily-pad/liquid-death kills spawn their
-            // drops inline under the UpdateLiquid swap — the port queues
-            // the records and resolves them after the tick (W4-g47).
-            pending_kills.extend(liquids.drain_edit_kills());
+        }
+        app.liquids = liquids;
+        app.world = world;
+        *app.rngs.stream(key) = stream;
+        // The retirement-tail herb/lily-pad/liquid-death kills
+        // (`Liquid.cs:1591-1609`; `CheckAlch`/`CheckLilyPad`) and the
+        // `AddWater`/`LiquidCheck`/`CreateLiquidMergeTile` kills
+        // (`Liquid.cs:1204-1210`, `:1287-1289`, `:1372-1376`) resolve their
+        // drops INLINE at the producing cell through [`LiquidInlineSink`],
+        // on the `UpdateLiquid` swap. Any record queued by nested `add_water`
+        // wakes during an inline resolve sits on the queue; resolve it here
+        // on the same stream after the pass (fallback).
+        let leftover = app.liquids.drain_edit_kills();
+        if !leftover.is_empty() {
+            crate::world_sim::editing::resolve_liquid_edit_kills(app, leftover);
         }
     });
+    app.liquid_step = liquid_step;
     app.liquid_step.cap_backlog();
-    crate::world_sim::editing::resolve_liquid_edit_kills(app, pending_kills);
 }
 
 /// Fixed 60 Hz `WaterfallManager.UpdateFrame` only — the animation counters.
-/// E6-12: `FindWaterfalls` runs at the C# draw site (`Main.cs:61841`, after
-/// `DoDraw_UpdateCameraPosition`), not on this update-phase accumulator.
+/// E6-12: `FindWaterfalls` runs at the C# draw site (`Main.cs:63543-63545`,
+/// after `DoDraw_UpdateCameraPosition`), not on this update-phase accumulator.
 pub(crate) fn update_waterfalls(app: &mut App, dt: f32) {
     let waterfall = &mut app.waterfall;
     app.waterfall_step

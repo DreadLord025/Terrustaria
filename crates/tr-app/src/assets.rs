@@ -3191,6 +3191,21 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_43",
         "Extra_44",
         "Extra_45",
+        // `TextureAssets.Extra[212]`/`Extra[213]` and `TextureAssets.BackPack`
+        // (`Images/BackPack_1..9`, `AssetInitializer.cs:719-721`): the
+        // `DrawPlayer_08_Backpacks` full-set and secret backpacks
+        // (`PlayerDrawLayers.cs:444-566`).
+        "Extra_212",
+        "Extra_213",
+        "BackPack_1",
+        "BackPack_2",
+        "BackPack_3",
+        "BackPack_4",
+        "BackPack_5",
+        "BackPack_6",
+        "BackPack_7",
+        "BackPack_8",
+        "BackPack_9",
 ];
 
 
@@ -6261,13 +6276,19 @@ impl Lookups {
     /// `num160 = TextureAssets.Projectile[proj.type].Height() / projFrames[proj.type]`
     /// and `y10 = num160 * proj.frame` (`Main.cs:30888-30890`; the matching
     /// `Frame(1, projFrames[proj.type], 0, proj.frame)` form at `:32788`): the
-    /// sheet sliced into `frames` equal rows. `None` when the kind's sheet is
-    /// not packed (the shuriken fallback covers it).
+    /// sheet sliced into `frames` equal rows, raw integer division and raw
+    /// `frame` (no 1-px floor, no frame-index clamp — a sheet shorter than its
+    /// frame count yields a 0-px-tall row, exactly like the C#). `None` when
+    /// the kind's sheet is not packed (the shuriken fallback covers it).
     pub fn proj_frame(&self, kind: u16, frame: u32) -> Option<([f32; 4], f32, f32)> {
         let rect = self.proj_sheets.get(&kind)?;
-        let frames = crate::projectile::proj_frames(kind).max(1);
-        let h = (rect.height / frames).max(1);
-        let frame = frame.min(frames - 1);
+        // `proj_frames` defaults to 1 (`Main.cs:8725-8728`), so it is never 0.
+        let frames = crate::projectile::proj_frames(kind);
+        let h = rect.height / frames;
+        if h == 0 {
+            // C# draws a 0-px-tall source rect (nothing); the port answers None.
+            return None;
+        }
         Some((
             uv_rect(rect, self.atlas_size, 0, (frame * h) as i32, rect.width, h),
             rect.width as f32,
@@ -6431,21 +6452,6 @@ impl Lookups {
         Some(uv_rect(rect, self.atlas_size, sx, sy, w, h))
     }
 
-    /// UV of a `LiquidSlope_*` mask: 18 px stride, `slope` in 1..=4.
-    pub fn liquid_slope_uv(&self, index: usize, slope: u8, sy: i32, h: u32) -> Option<[f32; 4]> {
-        let rect = self.liquid_slopes.get(index)?.as_ref()?;
-        if slope == 0 {
-            return None;
-        }
-        let sx = 18 * (slope.clamp(1, 4) as i32 - 1);
-        // a19-assets-uv-3 — the `Liquid_*` sheets are 16 rows tall; crop the
-        // mask to the sheet bottom exactly like the non-slope branch
-        // (`render/liquids.rs:1246`), so rows 4..19 do not read the atlas
-        // neighbour.
-        let h = h.min(16u32.saturating_sub(sy.max(0) as u32)).max(1);
-        Some(uv_rect(rect, self.atlas_size, sx, sy, 16, h))
-    }
-
     /// UV of one source rectangle inside a health-bar sheet (`Hb1`/`Hb2`,
     /// `Images/HealthBar1|2`), the `DrawHealthBar` slices (`Main.cs:22328-22418`).
     pub fn health_bar_uv(
@@ -6509,14 +6515,22 @@ impl Lookups {
         ))
     }
 
-    /// UV of one `UI_BossBar` row (516x58, six vertical frames).
+    /// UV of one `UI_BossBar` row: `Frame(1, 6, 0, row)` (`verticalFrames = 6`,
+    /// `BigProgressBarHelper.cs:31-32`), so the row pitch is the sheet height / 6
+    /// (`Utils.Frame`, `Utils.cs:1383-1385`), not a hard-coded 58 px.
     pub fn boss_bar_uv(&self, row: u32, sx: u32, sy: u32, w: u32, h: u32) -> Option<[f32; 4]> {
         let rect = self.ui_boss_bar.as_ref()?;
+        if row >= 6 {
+            return None;
+        }
+        let row_h = rect.height / 6;
+        let fy = row.checked_mul(row_h)?.checked_add(sy)?;
+        let fy = i32::try_from(fy).ok()?;
         Some(uv_rect(
             rect,
             self.atlas_size,
             sx as i32,
-            (row * 58 + sy) as i32,
+            fy,
             w,
             h,
         ))
@@ -6622,7 +6636,7 @@ impl Lookups {
         if frame == 0 {
             return wt.frames[row as usize * WALL_COLS + col as usize];
         }
-        // `WallDrawing.cs:120`: `sourceRectangle.Y = wallFrameY() +
+        // `WallDrawing.cs:121`: `sourceRectangle.Y = tile.wallFrameY() +
         // Main.wallFrame[wall] * 180`. Animated sheets stack the 5-row 180 px
         // cell block; anything past the sheet returns None. The offset is
         // computed in i32 (an i16 `frame * 180` would overflow at |frame| >= 182
@@ -6900,7 +6914,7 @@ mod tests {
     /// list, so a swapped `revert` arm (`3 => self.hallow = 0`) would pass
     /// unnoticed. Revert one slot at a time and assert exactly the matching
     /// style byte drops to slot-0 while every other byte is untouched (the
-    /// `WorldGen.setBG` slot order 1..8, `WorldGen.cs:7187-7501`).
+    /// `WorldGen.setBG` slot order 1..8, `WorldGen.cs:7163-7556`).
     #[test]
     fn w4_g71_bg_budget_guard_revert_maps_slot_to_its_style_byte() {
         let mut w = tr_core::world::World::new("t".into(), 64, 64);
@@ -7058,7 +7072,7 @@ mod tests {
 
     /// W4-f12 SEAL item 1 — the buff-icon enumeration is the atlas pack's
     /// source (`enumerate_buff_icon_ids` → `Lookups.buff_icons`, the
-    /// `draw_buffs`/`DrawBuffIcon` reader, `Main.cs:43310-43315`): sorted,
+    /// `draw_buffs`/`DrawBuffIcon` reader, `Main.cs:44452-44460`): sorted,
     /// non-`Buff_`/non-numeric ignored — the `test_DW_4_1` shape
     /// for the `Buff_` prefix (`AssetInitializer.cs:723-726` loads one
     /// `Images/Buff_<id>` per id; no frame metadata exists).
@@ -7086,9 +7100,9 @@ mod tests {
     }
 
     /// W4-f12 SEAL item 1 — the LANDED 400: the content junction carries
-    /// exactly the ids 1..=400 (`BuffID.cs:173-989`, `Count` :997 = 401),
-    /// and the atlas pack resolves every one. All 400 sheets are STATIC
-    /// single-frame (`DrawBuffIcon` :43315 draws the full sheet — the
+    /// exactly the ids 1..=400 (`BuffID.cs:971-973`, `RedLightning = 400`,
+    /// `Count` = 401), and the atlas pack resolves every one. All 400 sheets
+    /// are STATIC single-frame (`DrawBuffIcon` :44460 draws the full sheet — the
     /// closeout animation census retired the icon-cycle premise); the
     /// 270-id UpdateBuffs set-diff is EMPTY (`tools/w4_f12_closeout_sweep.py`,
     /// re-run at seal time). Written not run (code-only).
@@ -7109,8 +7123,9 @@ mod tests {
     fn test_DW_4_3_fallback_lookups_survive_without_item_sheets() {
         // An atlas carrying only the fallback sheets: `item_icons` must hold
         // exactly the Item_ sheets it has, a file-less id must miss (so the
-        // `item.rs:176-191` chain proceeds), and the coin/shuriken/tile
-        // fallback lookups the chain ends at must still resolve.
+        // `Item::draw` icon fallback chain, `item.rs:2718-2760`, proceeds), and
+        // the coin/shuriken/tile fallback lookups the chain ends at must still
+        // resolve.
         let images = vec![
             raw_image("Item_2", 16, 16),
             raw_image("Item_71", 16, 16),
@@ -7544,67 +7559,86 @@ mod tests {
         let mut packed = 0;
         let mut multi_frame = 0usize;
         for &kind in &kinds {
-            if let Some((_, w, h)) = lookups.proj_frame(kind, 0) {
-                packed += 1;
-                let frames = crate::projectile::proj_frames(kind).max(1);
-                let rect = lookups.proj_sheets.get(&kind).expect("the sheet packs");
-                let h_px = (rect.height / frames).max(1);
-                let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-                assert_eq!(
-                    h,
-                    h_px as f32,
-                    "kind {kind}: {frames} frames slice the sheet's {} px",
-                    rect.height
-                );
-                assert_eq!(w, rect.width as f32);
-                if frames > 1 {
-                    multi_frame += 1;
-                }
-                // A placeholder sheet can be smaller than its declared frame
-                // count (the local pack carries 2x2 stubs for some ids; the C#
-                // `TextureAssets.Projectile[type].Height() / projFrames[type]`
-                // truncates to 0 there). Only a sheet with at least one pixel
-                // row per frame can be sliced row by row.
-                if rect.height < frames {
-                    continue;
-                }
-                // `Main.DrawProj` slices frame k at `num160 * proj.frame`
-                // (`Main.cs:30888-30890`): assert the vertical UV offset of
-                // every row, its width and that it stays inside the sheet —
-                // not just the returned height.
-                for k in 0..frames {
-                    let (uv, fw, fh) = lookups
-                        .proj_frame(kind, k)
-                        .unwrap_or_else(|| panic!("kind {kind}: frame {k} must resolve"));
-                    assert_eq!(fw, rect.width as f32, "kind {kind} frame {k} width");
-                    assert_eq!(fh, h_px as f32, "kind {kind} frame {k} height");
-                    let y0 = rect.y + k * h_px;
+            let Some(sheet) = lookups.proj_sheets.get(&kind) else {
+                continue;
+            };
+            let rect = *sheet;
+            packed += 1;
+            let frames = crate::projectile::proj_frames(kind);
+            // C# `Main.cs:30888-30890`: `num160 = Height() / projFrames[type]`
+            // is plain integer division — 0 for a sheet shorter than its frame
+            // count (the local pack carries 2x2 stubs) — and `y10 = num160 *
+            // proj.frame` is never clamped to the last row.
+            let h_px = rect.height / frames;
+            let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+            if h_px == 0 {
+                // C# draws a zero-height source rect: nothing visible for any
+                // frame. The port answers `None` for every frame of the strip.
+                for k in 0..=frames {
                     assert!(
-                        (uv[1] * ah - y0 as f32).abs() <= 0.01,
-                        "kind {kind} frame {k}: uv[1] at {} px must be the \
-                         `num160 * proj.frame` row offset ({y0} px, Main.cs:30889)",
-                        uv[1] * ah
-                    );
-                    assert!(
-                        (uv[0] * aw - rect.x as f32).abs() <= 0.01
-                            && (uv[2] * aw - (rect.x + rect.width) as f32).abs() <= 0.01,
-                        "kind {kind} frame {k}: horizontal uv spans the sheet"
-                    );
-                    assert!(
-                        (uv[3] * ah - (y0 + h_px) as f32).abs() <= 0.01,
-                        "kind {kind} frame {k}: uv[3] at {} px must end one \
-                         frame row past uv[1]",
-                        uv[3] * ah
-                    );
-                    assert!(
-                        uv[3] * ah <= (rect.y + rect.height) as f32 + 0.01,
-                        "kind {kind} frame {k}: uv[3] at {} px leaves the sheet \
-                         bottom {} px",
-                        uv[3] * ah,
-                        rect.y + rect.height
+                        lookups.proj_frame(kind, k).is_none(),
+                        "kind {kind} frame {k}: {}-px sheet under {frames} frames \
+                         has a 0-px C# frame (nothing drawn)",
+                        rect.height
                     );
                 }
+                continue;
             }
+            if frames > 1 {
+                multi_frame += 1;
+            }
+            // `Main.DrawProjDirect` (called from `Main.DrawProj` at
+            // `Main.cs:28581`) slices frame k at `num160 * proj.frame`
+            // (`Main.cs:30888-30890`): assert the vertical UV offset of
+            // every row, its width and that it stays inside the sheet —
+            // not just the returned height.
+            for k in 0..frames {
+                let (uv, fw, fh) = lookups
+                    .proj_frame(kind, k)
+                    .unwrap_or_else(|| panic!("kind {kind}: frame {k} must resolve"));
+                assert_eq!(fw, rect.width as f32, "kind {kind} frame {k} width");
+                assert_eq!(fh, h_px as f32, "kind {kind} frame {k} height");
+                let y0 = rect.y + k * h_px;
+                assert!(
+                    (uv[1] * ah - y0 as f32).abs() <= 0.01,
+                    "kind {kind} frame {k}: uv[1] at {} px must be the \
+                     `num160 * proj.frame` row offset ({y0} px, Main.cs:30889)",
+                    uv[1] * ah
+                );
+                assert!(
+                    (uv[0] * aw - rect.x as f32).abs() <= 0.01
+                        && (uv[2] * aw - (rect.x + rect.width) as f32).abs() <= 0.01,
+                    "kind {kind} frame {k}: horizontal uv spans the sheet"
+                );
+                assert!(
+                    (uv[3] * ah - (y0 + h_px) as f32).abs() <= 0.01,
+                    "kind {kind} frame {k}: uv[3] at {} px must end one \
+                     frame row past uv[1]",
+                    uv[3] * ah
+                );
+                assert!(
+                    uv[3] * ah <= (rect.y + rect.height) as f32 + 0.01,
+                    "kind {kind} frame {k}: uv[3] at {} px leaves the sheet \
+                     bottom {} px",
+                    uv[3] * ah,
+                    rect.y + rect.height
+                );
+            }
+            // A frame index past the table is NOT clamped to the last row:
+            // C# computes `y10 = num160 * proj.frame` raw (`Main.cs:30889`), so
+            // frame `frames` starts one frame height past the last row (`uv_rect`
+            // saturates only the source height at the sheet bottom).
+            let (uv, _, fh) = lookups
+                .proj_frame(kind, frames)
+                .unwrap_or_else(|| panic!("kind {kind}: frame {frames} must resolve"));
+            assert_eq!(fh, h_px as f32, "kind {kind}: frame {frames} height");
+            let y_oob = rect.y + frames * h_px;
+            assert!(
+                (uv[1] * ah - y_oob as f32).abs() <= 0.01,
+                "kind {kind}: frame {frames} must start at raw num160*frame = \
+                 {y_oob} px, not the clamped last row ({})",
+                rect.y + (frames - 1) * h_px
+            );
         }
         assert!(
             multi_frame > 0,
@@ -7879,9 +7913,12 @@ mod tests {
 
     /// The shop happiness icon (`TextureAssets.NPCHappiness`,
     /// `Main.cs:42886`) packs as a horizontal 4-frame strip —
-    /// `value5.Frame(4, 1, band)` quarters the width. a19-assets-tests-2-6:
-    /// the old `width % 4 == 0` accepted an 8-column sheet; slice all four
-    /// bands with the draw arm's own formula instead.
+    /// `value5.Frame(4, 1, band)` (`Main.cs:42889`) quarters the width with
+    /// INTEGER division (`Utils.cs:1381-1386`: `tex.Width / horizontalFrames`).
+    /// a19-assets-tests-2-6: the old `width % 4 == 0` accepted an 8-column
+    /// sheet; call the production band helper
+    /// (`ui/shop_happiness.rs::npc_happiness_uv`) for all four bands and
+    /// compare its uv with the C# `Frame(4, 1, band)` rects.
     #[test]
     fn the_npc_happiness_sheet_packs_as_a_four_frame_strip() {
         require_retail_content!();
@@ -7890,21 +7927,29 @@ mod tests {
             .ui_npc_happiness
             .expect("UI/NPCHappiness must pack for the shop chrome");
         assert!(sheet.width > 0 && sheet.height > 0);
-        let fw = sheet.width as f32 / 4.0;
-        let fh = sheet.height as f32;
+        let fw = sheet.width / 4;
+        assert!(fw > 0, "a 4-column strip needs at least 4 px of width");
         let (aw, ah) = (atlas.width as f32, atlas.height as f32);
-        // `ui/shop_happiness.rs:121-131` builds the band uv exactly like this.
-        for band in 0..4u32 {
-            let uv = [
-                (sheet.x as f32 + fw * band as f32) / aw,
+        for band in 0..4usize {
+            let uv =
+                crate::ui::shop_happiness::npc_happiness_uv(&sheet, lookups.atlas_size, band);
+            // `Utils.Frame(4, 1, band)` (`Utils.cs:1383-1385`): integer
+            // `width / 4` columns anchored at the sheet's atlas rect, full height.
+            let x0 = sheet.x + band as u32 * fw;
+            let want = [
+                x0 as f32 / aw,
                 sheet.y as f32 / ah,
-                (sheet.x as f32 + fw * (band + 1) as f32) / aw,
-                (sheet.y as f32 + fh) / ah,
+                (x0 + fw) as f32 / aw,
+                (sheet.y + sheet.height) as f32 / ah,
             ];
-            assert!(
-                (uv[2] - uv[0] - fw / aw).abs() < 1e-6,
-                "band {band} is exactly a quarter of the sheet"
-            );
+            for i in 0..4 {
+                assert!(
+                    (uv[i] - want[i]).abs() < 1e-6,
+                    "band {band}: uv[{i}] = {} must be the C# Frame(4, 1, {band}) component {}",
+                    uv[i],
+                    want[i]
+                );
+            }
             assert!(uv[2] <= 1.0 && uv[3] <= 1.0, "band {band} stays in the atlas");
         }
     }
@@ -7913,52 +7958,76 @@ mod tests {
     fn the_two_inventory_button_sheets_pack_as_two_frame_strips() {
         // §14: both button sheets must reach the atlas (the emote bubbles
         // button was invisible because `Images/UI/Emotes` was never packed)
-        // and both are horizontal 2-frame strips — `DrawBestiaryIcon` and
+        // and both are 2-frame strips — `DrawBestiaryIcon` and
         // `DrawEmoteBubblesButton` slice them with
-        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:43599`, `:43543`).
+        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:43599`, `:43543`) and
+        // crop the source rect by 2 px (`rectangle2.Width/Height -= 2`).
         require_retail_content!();
-        let (atlas, lookups) = content_lookups();
+        let (_atlas, lookups) = content_lookups();
         let bestiary = lookups
             .ui_bestiary_button
             .expect("UI/Bestiary must pack for the bestiary button");
         let emote = lookups
             .ui_emote_button
             .expect("UI/Emotes must pack for the emote button");
-        // Both are horizontal 2-frame strips: `value.Frame(2, 1, …)`
-        // (`Main.cs:43599`, `:43543`) halves the width, so the bundled
-        // sheets are two equal columns (the retail 64-wide art; each frame
-        // then loses the 2 px inset, `rectangle2.Width -= 2`).
+        // Do not pin the retail 64x30/64x32 sizes: the draw only reads
+        // `Frame(2, 1, …)`, so a texture pack with another sheet size is
+        // still correct. C# has no `width > height` requirement — a square
+        // 64x64 sheet is two 32x64 columns and is valid.
+        let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+        let button_rect = [500.0f32, 300.0, 30.0, 30.0];
         for (name, sheet) in [("UI/Bestiary", bestiary), ("UI/Emotes", emote)] {
             assert!(sheet.width > 0 && sheet.height > 0, "{name} has a size");
-            // Do not pin the retail 64x30/64x32 sizes: the draw only reads
-            // `Frame(2, 1, …)`, so a texture pack with another sheet size is
-            // still correct (the old exact-size check failed it).
+            // `Frame(2, 1, flag)` (`Utils.cs:1383-1385`) halves the width with
+            // integer division; `rectangle2.Width/Height -= 2` then needs room
+            // for a positive frame.
+            let fw = sheet.width / 2;
             assert!(
-                sheet.height > 0 && sheet.width > sheet.height,
-                "{name} ({}x{}) is a horizontal strip",
+                fw > 2 && sheet.height > 2,
+                "{name} ({}x{}): two {fw}-px frames fit the 2 px inset",
                 sheet.width,
                 sheet.height
             );
-            // a19-assets-tests-2-6 — slice the actual two frames (the old
-            // `width % 2 == 0` also passed a single-frame even-width sheet).
-            let fw = sheet.width / 2;
-            let (aw, ah) = (atlas.width as f32, atlas.height as f32);
-            let f0 = uv_of_size(&atlas, &sheet, name, 0, 0, fw, sheet.height);
-            let f1 = uv_of_size(&atlas, &sheet, name, fw as i16, 0, fw, sheet.height);
+            // Drive the production helper for both frames (`hover = flag`) and
+            // pin its uv against the C# `Frame(2, 1, frameX)` rect cropped by
+            // 2 px on the right/bottom (`Main.cs:43543-43545`, `:43599-43601`).
+            for (hover, frame_x) in [(false, 0u32), (true, 1u32)] {
+                let uv = crate::ui::bestiary::two_frame_button_uv(
+                    &sheet,
+                    lookups.atlas_size,
+                    hover,
+                );
+                let x0 = sheet.x + frame_x * fw;
+                let want = [
+                    x0 as f32 / aw,
+                    sheet.y as f32 / ah,
+                    (x0 + fw - 2) as f32 / aw,
+                    (sheet.y + sheet.height - 2) as f32 / ah,
+                ];
+                for i in 0..4 {
+                    assert!(
+                        (uv[i] - want[i]).abs() < 1e-6,
+                        "{name} hover={hover}: uv[{i}] = {} must be the C# \
+                         Frame(2, 1, {frame_x}) - 2 px component {}",
+                        uv[i],
+                        want[i]
+                    );
+                }
+            }
+            // The destination is the cropped frame (`fw - 2` x `height - 2`)
+            // centred in the button rect — not scaled down (`two_frame_dst`).
+            let dst = crate::ui::bestiary::two_frame_dst(&sheet, button_rect);
+            let (want_w, want_h) = (fw as f32 - 2.0, sheet.height as f32 - 2.0);
+            assert!((dst[2] - want_w).abs() < 1e-3, "{name}: cropped width");
+            assert!((dst[3] - want_h).abs() < 1e-3, "{name}: cropped height");
             assert!(
-                (f0[2] - f0[0] - fw as f32 / aw).abs() < 1e-6,
-                "{name}: frame 0 is half the sheet width"
+                ((dst[0] + dst[2] * 0.5) - (button_rect[0] + button_rect[2] * 0.5)).abs() < 1e-3,
+                "{name}: centred horizontally in the button rect"
             );
             assert!(
-                (f1[0] - f0[2]).abs() < 1e-6,
-                "{name}: frame 1 abuts frame 0"
+                ((dst[1] + dst[3] * 0.5) - (button_rect[1] + button_rect[3] * 0.5)).abs() < 1e-3,
+                "{name}: centred vertically in the button rect"
             );
-            assert!(
-                (f0[3] - f0[1] - sheet.height as f32 / ah).abs() < 1e-6,
-                "{name}: a frame is the full sheet height"
-            );
-            // `rectangle2.Width/Height -= 2` must leave a positive frame.
-            assert!(fw > 2 && sheet.height > 2, "{name}: the 2 px inset fits");
         }
     }
 
@@ -7966,17 +8035,18 @@ mod tests {
     fn item_icon_uvs_are_normalized_and_atlas_fits() {
         require_retail_content!();
         let (atlas, lookups) = content_lookups();
-        // The skyline packer's doubled-page retry (`Atlas::build_ref`'s
-        // `max_width * 2`) produces a 16384-wide page; 16384 is the
-        // `max_texture_dimension_2d` the production atlas already uses (the
-        // pre-armor world atlas packs 16384x9419 on this content). The full
-        // armor family pushes the static set past 8192, so the bound that
-        // matters is the 16384 page limit, not the pre-doubling width.
+        // `Atlas::build_ref` sizes the page through `effective_max_width`
+        // (`tr-render/src/atlas.rs:31-42`): the caller's 8192 floor is raised
+        // to the device's `max_texture_dimension_2d` / `TR_ATLAS_MAX_WIDTH`,
+        // capped at 16384 (`atlas.rs:21-26`). The strict-GPU bound is the PAGE
+        // layer (`page_width`/`page_height`), not the virtual page grid
+        // (`width`/`height` = cols*page_width, rows*page_height; `atlas.rs:221-238`)
+        // — the same check the gore test below makes.
         assert!(
-            atlas.width <= 16384 && atlas.height <= 16384,
-            "atlas {}x{} must fit the 16384 page bound",
-            atlas.width,
-            atlas.height
+            atlas.page_width <= 16384 && atlas.page_height <= 16384,
+            "page {}x{} must fit the 16384 page bound",
+            atlas.page_width,
+            atlas.page_height
         );
         // a19-assets-tests-2-7 — the five sample icons must all resolve (the old
         // loop silently `continue`d, so a pack missing every one of them asserted
@@ -8111,11 +8181,14 @@ mod tests {
         assert!(sheet.width > 0 && sheet.height > 0, "the logo has a size");
     }
 
-    /// P2-K3 — the manage-controls retail sheets: the keybind-row strip
-    /// (`Utils.cs:2602-2605`) and the `Settings_Toggle` switch
-    /// (`UIKeybindingToggleListItem.cs:23`). Both draw arms silently no-op on a
-    /// `None` sheet, so a missing pack entry is invisible in code review and
-    /// blanks the rows at runtime (the M4-NPC-3v class).
+    /// P2-K3 — the manage-controls retail sheets: the settings-panel strip
+    /// (`Utils.DrawSettingsPanel` / `DrawSettings2Panel` → `DrawPanel`, with
+    /// `TextureAssets.SettingsPanel` drawn at `Utils.cs:2764-2779` and loaded
+    /// as `Images/UI/Settings_Panel` at `AssetInitializer.cs:677`) and the
+    /// `Settings_Toggle` switch (`UIKeybindingToggleListItem.cs:23`). Both draw
+    /// arms silently no-op on a `None` sheet, so a missing pack entry is
+    /// invisible in code review and blanks the rows at runtime (the M4-NPC-3v
+    /// class).
     #[test]
     fn p2_k3_the_settings_sheets_pack_and_resolve() {
         for name in ["UI/Settings_Panel", "UI/Settings_Toggle"] {
@@ -8360,13 +8433,6 @@ mod tests {
                 .expect("world image decode");
         images.extend(static_sheets);
 
-        // The production gore enumeration is the packer's own source; keep the
-        // independent set/count assertions (910/911 excluded by the fn).
-        let gore_ids = enumerate_gore_sheet_ids(&images_dir);
-        assert!(gore_ids.len() > 1000, "the ~1400-sheet gore set");
-        assert!(!gore_ids.contains(&910) && !gore_ids.contains(&911));
-        assert!(gore_ids.windows(2).all(|w| w[0] < w[1]), "sorted ascending");
-
         let atlas = tr_render::Atlas::build(images, 8192);
         assert!(
             atlas.page_width <= 16384 && atlas.page_height <= 16384,
@@ -8374,13 +8440,44 @@ mod tests {
             atlas.page_width,
             atlas.page_height
         );
-        // Every gore sheet that decoded must be addressable (the E-4b draw
-        // pass reads `Lookups.gore_sheets` keyed by the parsed id).
-        for id in [1u16, 2, 100, 500, 1000, 1400] {
+        // Independent oracle: scan `Images/Gore_<n>.xnb` directly instead of
+        // re-calling the loader's own `enumerate_gore_sheet_ids` (that helper
+        // filters 910/911 itself, so asserting its output only restated it).
+        // C# loads `Gore_0..1406` (`AssetInitializer.cs:438-441`); on the retail
+        // pack 910/911 exist and ride `STATIC_SHEET_NAMES`, every other file
+        // rides the enumeration, so the packed atlas must cover the whole set.
+        let gore_files: BTreeSet<u16> = std::fs::read_dir(&images_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter_map(|n| {
+                n.strip_prefix("Gore_")?
+                    .strip_suffix(".xnb")?
+                    .parse::<u16>()
+                    .ok()
+            })
+            .collect();
+        assert!(
+            gore_files.len() > 1400,
+            "the retail gore file set (~1404 sheets), got {}",
+            gore_files.len()
+        );
+        let gore_packed: BTreeSet<u16> = atlas
+            .sheets
+            .keys()
+            .filter_map(|n| n.strip_prefix("Gore_")?.parse::<u16>().ok())
+            .collect();
+        assert_eq!(
+            gore_packed, gore_files,
+            "the packed gore sheets equal the Images/Gore_<n>.xnb file set"
+        );
+        // Gore_910/Gore_911 are inside the C# range and resolve through the
+        // atlas via `STATIC_SHEET_NAMES`, not through the filter.
+        for id in [910u16, 911] {
             if images_dir.join(format!("Gore_{id}.xnb")).exists() {
                 assert!(
                     atlas.sheet(&format!("Gore_{id}")).is_some(),
-                    "Gore_{id} must pack"
+                    "Gore_{id} must resolve from the atlas"
                 );
             }
         }
@@ -8392,8 +8489,8 @@ mod tests {
     /// pins [`build_ui_font`]'s uv maths: each glyph's uv box is its page origin
     /// plus the glyph's page-pixel rect scaled by the 8192 px layer, shrunk by
     /// half a texel at both ends (the inset the shader deliberately skips for
-    /// `FONT_LAYER` instances, `sprite.wgsl:131-134`), and every page keeps its
-    /// own 1-based layer (`PageRect.layer`, `font_atlas.rs:31-35`).
+    /// `FONT_LAYER` instances, `sprite.wgsl:148-153`), and every page keeps its
+    /// own 1-based layer (`PageRect.layer`, `font_atlas.rs:50-58`).
     #[test]
     fn a19_fonts_tex_21_build_ui_font_insets_the_glyph_box_by_a_half_texel() {
         // Two 4096x4096 pages cannot share one 8192 layer: the guard block

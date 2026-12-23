@@ -431,7 +431,7 @@ const FAKE_TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235
 /// `Main.ThickMouse`/`mouseTextColor` pulse is the front-end `UiPulse::default()`
 /// stand-in (this driver is handed no live pulse — same as the sibling
 /// front-end tooltips).
-fn draw_fake_item_tooltip(
+pub(crate) fn draw_fake_item_tooltip(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     mouse: Vec2,

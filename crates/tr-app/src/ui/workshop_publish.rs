@@ -322,7 +322,7 @@ pub(crate) struct PublishRow {
     /// (`:79-80`), sized by `kit::publish_button_size`.
     pub publish: [f32; 4],
     /// The name position — packs `(icon right + 8, inner.Y + 3)`
-    /// (`:193`), worlds `(icon right + 6, inner.Y + 3)` (`:113`).
+    /// (`:193`), worlds `(icon right + 6, inner.Y + 3)` (`:116`).
     pub name_pos: [f32; 2],
     /// The first info plate (author / difficulty) — `num2` wide at the
     /// button's height, bottom-aligned (`:194-198` / `:114-118`).
@@ -407,13 +407,13 @@ pub(crate) fn publish_row_colors(hover: bool, can_publish: bool) -> ([u8; 4], [u
     } else if hover {
         // `:109-110` — border (150,150,150), bg Lerp(hover, (120,120,120), .5).
         (
-            kit::lerp_bytes([73, 94, 171, 255], [120, 120, 120, 255], 0.5),
+            color::lerp([73, 94, 171, 255], [120, 120, 120, 255], 0.5),
             [150, 150, 150, 255],
         )
     } else {
         // `:120-121` — border (127,127,127)*0.7, bg Lerp(rest, (80,80,80), .5)*0.7.
         (
-            color::mul(kit::lerp_bytes([63, 82, 151, 255], [80, 80, 80, 255], 0.5), 0.7),
+            color::mul(color::lerp([63, 82, 151, 255], [80, 80, 80, 255], 0.5), 0.7),
             color::mul([127, 127, 127, 255], 0.7),
         )
     }
@@ -815,7 +815,7 @@ pub(crate) fn draw_publish_worlds(
         if let Some(sheet) = sheet {
             crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
         }
-        // The name (`:113`): White (the rows are all valid — the Gray arm
+        // The name (`:115-116`): White (the rows are all valid — the Gray arm
         // is unreachable after PopulateEntries' RemoveAll), cropped at
         // 494 px (`GetWorldName(allowCropping: true)`, `WorldFileData.cs:
         // 109-121`) — the port's names are short, the crop is a no-op.

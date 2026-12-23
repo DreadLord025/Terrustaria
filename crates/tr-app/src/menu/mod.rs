@@ -508,6 +508,49 @@ fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
     (starts, end_time)
 }
 
+/// `CreditsRollSky.AmountOfTimeNeededForFullPlay` (`CreditsRollSky.cs:28`):
+/// `CreditRollComposer.FillSegments(..., inGame: true)`'s `_endTime`
+/// (`CreditsRollComposer.cs:61-165`, `:163`), the value
+/// `CreditsRollEvent.TryStartingCreditsRoll` stamps into the remaining time
+/// (`CreditsRollEvent.cs:16-20`). Unlike the menu timeline there is no
+/// `num6` tail (`inGame`), the pre-roll `num5` is `num3 * 3 = 630` (`:74-82`)
+/// and the text rows come from the active language's
+/// `CreditsRollCategory_*` tables (`PlaySegment_TextRoll`, `:328-340`).
+pub(crate) fn credits_end_time_in_game() -> i32 {
+    const GAP: i32 = 210; // `num3` (`:67`)
+    // `totalTime` of the 14 in-game scene segments, in `FillSegments` order
+    // (`:85-151`); same scene times as the menu timeline.
+    const SCENE_TIME: [i32; 14] = [
+        597, 1207, 1032, 487, 957, 787, 380, 967, 622, 777, 792, 541, 907, 1147,
+    ];
+    const PRINCESS_TIME: i32 = 785; // `PlaySegment_PrincessAndEveryoneThanksPlayer` (`:159`)
+    // en-US row counts, the fallback when the language tables are not loaded
+    // (unit tests outside `lang::init`).
+    const EN_ROWS: [i32; 18] = [2, 2, 4, 10, 12, 2, 5, 4, 7, 3, 2, 2, 3, 78, 2, 13, 3, 1];
+    let mut rows = [0i32; 18];
+    let mut any = false;
+    for (i, key) in pages::CREDITS_CATEGORY_KEYS.iter().enumerate() {
+        rows[i] = crate::lang::dialog_count(&format!("{key}.")) as i32;
+        any |= rows[i] > 0;
+    }
+    if !any {
+        rows = EN_ROWS;
+    }
+    // `FillSegments` inGame: `num4 = num5 = num3 * 3 = 630`, `num6 = 0` (`:74-82`).
+    let mut num = 630i32;
+    for (i, &n) in rows.iter().enumerate() {
+        num += n * 55 - 55; // `PlaySegment_TextRoll`: `rows * 55 - 55` (`:339`)
+        num += match i {
+            0..=13 => 2 * GAP + SCENE_TIME[i],
+            14 => GAP,                        // Localization -> SpecialThanks (`:153-155`)
+            15 => 2 * GAP,                    // SpecialThanks -> Dedication (`:156`)
+            16 => 2 * GAP + PRINCESS_TIME,    // Dedication -> EndingNotes (`:157-161`)
+            _ => 0,                           // EndingNotes: `num += num6` (`num6 = 0`, `:162`)
+        };
+    }
+    num + 10 // `_endTime = num + 10` (`:163`)
+}
+
 pub struct Menu {
     pub page: Page,
     /// The menu was opened **in-world** by the options window's Keybinds row

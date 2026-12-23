@@ -4192,7 +4192,7 @@ mod tests {
     #[test]
     fn registry_maps_items_to_tiles_walls_and_coins() {
         // `Terraria.ID.ItemID` ids: Dirt Block 2, Stone Wall 26, Shuriken 42.
-        assert_eq!(registry::place_wall(30), Some(16)); // WallID.Dirt = 16 (WallID.cs:137)
+        assert_eq!(registry::place_wall(30), Some(16)); // WallID.Dirt = 16 (WallID.cs:101)
         assert_eq!(registry::name(30), "Dirt Wall");
         assert_eq!(registry::name(3), "Stone Block");
         assert_eq!(registry::by_wall(16), Some(30)); // the placed (safe) wall
@@ -4245,7 +4245,7 @@ mod tests {
     // W4-f47 — the fall-through physics witnesses (WRITTEN NOT RUN)
     // -----------------------------------------------------------------
 
-    /// `WorldItem.cs:379-396` — the gravity ladder: shimmerWet first
+    /// `WorldItem.cs:388-405` — the gravity ladder: shimmerWet first
     /// (0.065/4/0.375), honeyWet (0.05/3/0.25), wet (0.08/5/0.5), air
     /// (0.1/7/0.5).
     #[test]
@@ -4255,23 +4255,23 @@ mod tests {
         assert_eq!(item_gravity_ladder(true, false, false), (0.08, 5.0, 0.5));
         assert_eq!(item_gravity_ladder(false, false, false), (0.1, 7.0, 0.5));
         // The carried wet-family flags are read BEFORE the current probe
-        // (`WorldItem.cs:380-385`), so a set `shimmerWet` wins even when the
+        // (`WorldItem.cs:389-405`), so a set `shimmerWet` wins even when the
         // drop reads dry this tick — the e19 carried-flag witness pins the
         // same 0.065/4 arm.
         assert_eq!(item_gravity_ladder(false, true, true), (0.065, 4.0, 0.375));
     }
 
-    /// `ItemID.cs:1320` — the NoGravity set membership.
+    /// `ItemID.cs:1106` — the NoGravity set membership.
     #[test]
     fn w4_f47_the_no_gravity_set() {
-        for k in [520, 521, 575, 549, 548, 547, 3453, 3456, 3459, 3580, 3581, 4143] {
+        for k in [520, 521, 575, 549, 548, 547, 3453, 3454, 3455, 3456, 3457, 3458, 3459, 3580, 3581, 4143] {
             assert!(item_no_gravity(k), "kind {k}");
         }
         assert!(!item_no_gravity(2)); // Dirt Block falls
         assert!(!item_no_gravity(11)); // Iron Ore falls
     }
 
-    /// `WorldItem.cs:774-786` — a NoGravity drop damps both axes ×0.95 with
+    /// `WorldItem.cs:783-797` — a NoGravity drop damps both axes ×0.95 with
     /// the 0.1 snap instead of falling.
     #[test]
     fn w4_f47_a_no_gravity_drop_damps_instead_of_falling() {
@@ -4289,7 +4289,7 @@ mod tests {
         assert_eq!(d2.vel.y, 0.0);
     }
 
-    /// `Collision.cs:2332-2335` — the aetherium platform (tile 19,
+    /// `Collision.cs:2339-2342` — the aetherium platform (tile 19,
     /// frameY/18 == 50) is non-solid for the item pass but solid for the
     /// general collision.
     #[test]
@@ -4320,7 +4320,7 @@ mod tests {
         assert!((item_tc2.vel[1] - 0.0).abs() < 1e-5, "a normal platform still blocks: {}", item_tc2.vel[1]);
     }
 
-    /// `WorldItem.cs:789-848` - two overlapping shimmered drops repel: the
+    /// `WorldItem.cs:800-860` - two overlapping shimmered drops repel: the
     /// left one pushes left, the right one pushes right, and the brake arms.
     /// (Re-pinned at the batch-K merge onto the e19 slice form per 379 - the
     /// items pass parks the returned flag in `repulsion_brake`.)
@@ -4349,11 +4349,11 @@ mod tests {
     }
 
     /// Keep-one 144 (the e19 round-3 fold, `939e45dc8`'s witness pair):
-    /// `Collision.cs:2394`/`:2444` - the blocked-Y flush residual is the
+    /// `Collision.cs:2401`/`:2451` - the blocked-Y flush residual is the
     /// velocity in BOTH arms (the port's `tile_collision_opts` keeps it
     /// verbatim; no dry snap-and-zero stand-in ever existed on this lane).
     /// A dry drop one px above the floor lands flush in ONE tick with the
-    /// residual as velocity (`ApplyMovement:1082`); at flush rest the
+    /// residual as velocity (`ApplyMovement:1094`); at flush rest the
     /// residual is 0, so the resting drop reads vel 0 (no bounce, no drift).
     #[test]
     fn w4_f47k1_the_dry_flush_landing_carries_the_residual_then_rests() {
@@ -4369,7 +4369,7 @@ mod tests {
         assert_eq!(land.vel.y, 0.0, "the rest residual is zero");
     }
 
-    /// The wet twin (`:1056-1059` → `ApplyMovement:1078`): the blocked-Y
+    /// The wet twin (`:1064-1071` → `ApplyMovement:1090`): the blocked-Y
     /// residual copies FULL into wetVelocity, so the wet drop lands flush
     /// the same tick (the e19 round-3 witness folded, re-derived on this
     /// lane's probe: the inset box finds the shimmer row mid-fall).
@@ -4394,7 +4394,7 @@ mod tests {
     // (WRITTEN NOT RUN, code-only)
     // -----------------------------------------------------------------
 
-    /// `Collision.cs:1576-1587` — the item's WetCollision probe box is the
+    /// `Collision.cs:1579-1590` — the item's WetCollision probe box is the
     /// CENTRE-INSET 10x8 at (pos+3, pos+4), NOT the full 16x16 box (keep-one
     /// 144: the e19 round-3 box fix; the probe grows with the C# box): a
     /// liquid cell that only the full box's edge overlaps leaves the drop
@@ -4421,7 +4421,7 @@ mod tests {
         assert_eq!(d2.wet_probe(&w), (true, false, true));
     }
 
-    /// `Collision.cs:1610-1612` — the liquid-surface drop: a quarter-full
+    /// `Collision.cs:1613-1616` — the liquid-surface drop: a quarter-full
     /// cell (liquid 64) drops its surface by (256-64)/32*2 = 12 px, so the
     /// probe box must reach BELOW y+12 to count. The old cell-grid
     /// stand-in ignored the drop.
@@ -4449,7 +4449,7 @@ mod tests {
         assert!(d4.lava_probe(&w), "box y 157..173 overlaps the 172 surface");
     }
 
-    /// `Collision.cs:1610-1612` — the surface drops by (256-liquid)/32*2.
+    /// `Collision.cs:1613-1616` — the surface drops by (256-liquid)/32*2.
     /// A half-full shimmer cell (liquid 128) has its surface 8 px down; a
     /// drop whose centre-shrunk box sits in the top 8 px is NOT wet. The
     /// old naive full-box overlap reported wet there. (Keep-one 144: the
@@ -4481,10 +4481,10 @@ mod tests {
         assert!(d.box_is_wet(&w), "the full cell wets the box");
     }
 
-    /// `WorldItem.cs:879-956` — the entry latch: a dry drop whose inset
+    /// `WorldItem.cs:891-970` — the entry latch: a dry drop whose inset
     /// probe finds shimmer arms wetCount 20 + the ENTRY splash (the sticky
-    /// shimmer flag gates the arm); the `:1042-1045` decrement runs the
-    /// same tick (20 → 19). The flags are STICKY (`:875-878` only sets).
+    /// shimmer flag gates the arm); the `:1054-1057` decrement runs the
+    /// same tick (20 → 19). The flags are STICKY (`:882-890` only sets).
     #[test]
     fn w4_f47ds_the_entry_splash_latches_with_the_sticky_flags() {
         let mut w = World::new("entry".into(), 40, 80);
@@ -4510,8 +4510,8 @@ mod tests {
         assert!(d.splash_due.is_none(), "the entry fires once");
     }
 
-    /// `WorldItem.cs:959-1041` — the exit latch snapshots the STICKY flags
-    /// BEFORE the `:1036-1041` dry clear: the drained splash still sees
+    /// `WorldItem.cs:971-1053` — the exit latch snapshots the STICKY flags
+    /// BEFORE the `:1048-1053` dry clear: the drained splash still sees
     /// shimmer even though the drop's flags read false afterwards.
     #[test]
     fn w4_f47ds_the_exit_splash_snapshots_the_pre_clear_flags() {
@@ -4526,10 +4526,10 @@ mod tests {
         assert_eq!(d.wet_count, 19);
     }
 
-    /// `WorldItem.cs:890-913` — the shimmer entry arm's draw census: 10
+    /// `WorldItem.cs:898-925` — the shimmer entry arm's draw census: 10
     /// dust-308 spawns (6 draws each: pos pair, vel pair, frame Next(3),
     /// scale Next(-20,21)) + 10 Next(6) colours + the style-4 cue's
-    /// Next(-20,1) pitch = 71 draws on the caller's stream; the per-dust
+    /// Next(-20,1) pitch (`LegacySoundPlayer.cs:881-885`) = 71 draws on the caller's stream; the per-dust
     /// modifiers (vy −4 after the 308 tweak's +1, vx ×2.5 after its ×0.5,
     /// scale SET 0.8, noGravity) and the four-colour switch land verbatim.
     #[test]
@@ -4566,7 +4566,7 @@ mod tests {
             twin.next_range(-20, 21);
             colours.push(twin.next_max(6));
         }
-        twin.next_range(-20, 1); // the style-4 pitch (`:881-885`)
+        twin.next_range(-20, 1); // the style-4 pitch (`LegacySoundPlayer.cs:884`)
         assert_eq!(rng, twin, "71 draws exactly, in C# order");
         // The dust modifiers: slot 0's scale SET 0.8 (not the roll), the
         // colour from the first pick, noGravity, alpha untouched (0).
@@ -4591,7 +4591,7 @@ mod tests {
         assert!((304.0..=323.0).contains(&d0.position.y), "y: {}", d0.position.y);
     }
 
-    /// `WorldItem.cs:944-953` — the lava gate WINS over shimmer/honey (the
+    /// `WorldItem.cs:954-966` — the lava gate WINS over shimmer/honey (the
     /// `!flag2` else): 5 dust-35, scale 1.3, alpha 100, vy −1.5 after the
     /// type-35 tweak's −0.5 pin, the style-1 cue (one Next(-10,11)).
     #[test]
@@ -4633,13 +4633,13 @@ mod tests {
             twin.next_max(3);
             twin.next_range(-20, 21);
         }
-        twin.next_range(-10, 11); // the style-1 pitch (`:888`)
+        twin.next_range(-10, 11); // the style-1 pitch (`LegacySoundPlayer.cs:888`)
         assert_eq!(rng, twin, "5x6 + 1 = 31 draws (no colour picks)");
         let d0 = pool.slot_mut(0);
         assert_eq!(d0.dust_type, 35);
         assert_eq!(d0.scale, 1.3);
         assert_eq!(d0.alpha, 100);
-        // vy: the roll, then the type-35 pin −0.5 (`Dust.cs:247`), then
+        // vy: the roll, then the type-35 pin −0.5 (`Dust.cs:251-254`), then
         // the arm's −1.5 — the pin is overwritten by the arm's += only in
         // part: −0.5 + −1.5 = −2.0.
         assert_eq!(d0.velocity.y, -2.0);
@@ -4652,7 +4652,7 @@ mod tests {
 
     /// ARBITER 144 fold — the e19 `w4_e19_the_water_exit_anchor_drops_the_
     /// minus_8` witness re-driven through the keeper method: the water EXIT
-    /// anchor drops the −8 (`WorldItem.cs:1011` vs `:932`); at the 16 box
+    /// anchor drops the −8 (`WorldItem.cs:1023` vs `:944`); at the 16 box
     /// the exit anchor is `pos.Y + 8` vs the entry's `pos.Y + 0`
     /// (`height/2 − 8` cancels). Same seed → same rolls; the only delta is
     /// the anchor's 8 px. WRITTEN NOT RUN (code-only lane).
@@ -4689,11 +4689,11 @@ mod tests {
 
     /// ARBITER FINAL v2 fold тАФ the e19 seal witness
     /// `w4_e19_the_entry_splash_gate_reads_the_local_lava_probe` re-driven
-    /// through the keeper latch: the `:886` entry gate reads the LOCAL
+    /// through the keeper latch: the `:898` entry gate reads the LOCAL
     /// `flag2` (this tick's `LavaCollision`), NOT the sticky `base.lavaWet`.
     /// A drop whose sticky lava flag is FALSE at the tick head still queues
     /// the LAVA family when the local probe hits lava this tick: the latch
-    /// reads `lava_now`, and the `:866-869` arm sets the sticky flag the
+    /// reads `lava_now`, and the `:878-881` arm sets the sticky flag the
     /// same tick. The e19 seal landed the identical verbatim read тАФ this
     /// twin completes the keeper's witness superset (v2 §fold 4).
     /// WRITTEN NOT RUN (code-only lane).
@@ -4714,16 +4714,16 @@ mod tests {
         let mut d = ItemDrop::new(2, 1, 0, 30.0 * TILE_PX, 184.0, 0.0, 0.0, 0.0);
         assert!(!d.lava_wet, "the sticky flag starts false");
         d.update(&w, 1.0 / 60.0);
-        assert!(d.wet && d.lava_wet, "the :866-869 arm set the sticky flag");
+        assert!(d.wet && d.lava_wet, "the :878-881 arm set the sticky flag");
         let s = d.splash_due.expect("the entry splash armed");
-        assert!(!s.exit && s.lava, "the gate read the LOCAL probe (:886)");
+        assert!(!s.exit && s.lava, "the gate read the LOCAL probe (:898)");
         assert_eq!(d.wet_count, 19, "20 armed, decremented same tick");
     }
 }
 
 /// S1-P-i47 — the ground-item pickup/stacking witnesses (`Player.GrabItems`
-/// `Player.cs:35237-35308`, `GetItem` `:39330-39399`, `ItemSpace`
-/// `:39153-39197`, `WorldItem.TryCombiningIntoNearbyItems`
+/// `Player.cs:35237-35308`, `GetItem` `Player.cs:39719-39789`, `ItemSpace`
+/// `Player.cs:39542-39586`, `WorldItem.TryCombiningIntoNearbyItems`
 /// `WorldItem.cs:157-186`). Written, not run (the code-only swarm).
 #[cfg(test)]
 mod s1_p_i47_tests {
@@ -4739,7 +4739,7 @@ mod s1_p_i47_tests {
         [EMPTY_SLOT; INV]
     }
 
-    /// `GetItemGrabRange` (`Player.cs:35130-35166`): the base 42 plus each
+    /// `GetItemGrabRange` (`Player.cs:35467-35503`): the base 42 plus each
     /// margin — the accessory flags, the unconditional 4143/3822/nebula
     /// rows, the Journey far-range +240.
     #[test]
@@ -4761,7 +4761,7 @@ mod s1_p_i47_tests {
         assert_eq!(get_item_grab_range(3, treasure), 42 + 150);
         let journey = GrabFlags { journey_far_range: true, ..f };
         assert_eq!(get_item_grab_range(3, journey), 42 + 240);
-        // The margins stack (`:35133-35164`'s independent ifs).
+        // The margins stack (`:35470-35502`'s independent ifs).
         let all = GrabFlags {
             gold_ring: true,
             treasure_magnet: true,
@@ -4771,7 +4771,7 @@ mod s1_p_i47_tests {
         assert_eq!(get_item_grab_range(73, all), 42 + 350 + 150 + 240);
     }
 
-    /// `PullItem_Common` (`Player.cs:34983-35029`): ±0.45 per tick under the
+    /// `PullItem_Common` (`Player.cs:35315-35361`): ±0.45 per tick under the
     /// ±4 cap (X carries the player's vx, Y does not), plus the 0.75 brake
     /// while the velocity points away.
     #[test]
@@ -4788,7 +4788,7 @@ mod s1_p_i47_tests {
         assert!((vel.x - (-1.0 + 0.45 + 0.3375)).abs() < 1e-6);
         assert!((vel.y - (-1.0 + 0.45 + 0.3375)).abs() < 1e-6);
         // At the cap: no further acceleration (X's cap carries the player
-        // velocity term `:34987`, Y's does not `:35009`).
+        // velocity term `:35319`, Y's does not `:35341`).
         let mut vel = Vec2::new(4.0, 4.0);
         pull_item_common(Vec2::ZERO, &mut vel, Vec2::new(30.0, 30.0), 0.0, 0.75);
         assert_eq!(vel, Vec2::new(4.0, 4.0));
@@ -4798,7 +4798,7 @@ mod s1_p_i47_tests {
         assert_eq!(vel.y, 4.0, "Y's cap carries no player term");
     }
 
-    /// `PullItem_Pickup` (`Player.cs:35031-35041`): the blended
+    /// `PullItem_Pickup` (`Player.cs:35363-35374`): the blended
     /// `(v*(acc-1) + speed*dir)/acc` — the magnet arms' (12, 5) pair.
     #[test]
     fn the_magnet_pull_blends_with_weight_one_over_acc() {
@@ -4809,7 +4809,7 @@ mod s1_p_i47_tests {
         assert!((vel.y - (-1.0 * 4.0 + 9.6) / 5.0).abs() < 1e-5);
     }
 
-    /// `ItemSpace` (`Player.cs:39153-39197`): the grid/ammo/vault scans and
+    /// `ItemSpace` (`Player.cs:39542-39586`): the grid/ammo/vault scans and
     /// the favorited one-per-inventory guard.
     #[test]
     fn item_space_scans_grid_ammo_and_vault() {
@@ -4822,29 +4822,29 @@ mod s1_p_i47_tests {
         let s = item_space(&full, &[EMPTY_SLOT; 4], 3, 0, no_fav, None, no_fav);
         assert!(!s.can_take);
         // …but a partial same-kind AMMO stack answers the ungated scan
-        // (`:39185-39191`).
+        // (`:39574-39580`).
         let mut ammo = [EMPTY_SLOT; 4];
         ammo[2] = slot(3, 10);
         let s = item_space(&full, &ammo, 3, 0, no_fav, None, no_fav);
         assert!(s.can_take);
         // An empty ammo slot takes an arrow (`CanFillEmptyAmmoSlot`,
-        // `Item.cs:1378-1385` — the wooden arrow 40 is not on the refusal
-        // list), but not the gel 23 (`:1380`'s explicit id).
+        // `Item.cs:1373-1380` — the wooden arrow 40 is not on the refusal
+        // list), but not the gel 23 (`:1375`'s explicit id).
         let s = item_space(&full, &[EMPTY_SLOT; 4], 40, 0, no_fav, None, no_fav);
         assert!(s.can_take, "the arrow claims an empty ammo row");
         let s = item_space(&full, &[EMPTY_SLOT; 4], 23, 0, no_fav, None, no_fav);
         assert!(!s.can_take, "the gel never claims an empty ammo row");
-        // The vault answers with the to-vault flag (`:39192-39195`).
+        // The vault answers with the to-vault flag (`:39581-39584`).
         let vault: crate::bank::BankStore = [EMPTY_SLOT; 40];
         let s = item_space(&full, &[EMPTY_SLOT; 4], 3, 0, no_fav, Some(&vault), no_fav);
         assert!(s.can_take && s.to_void_vault);
-        // `IsAPickup` always fits (`:39155-39158`), even with everything full.
+        // `IsAPickup` always fits (`:39544-39547`), even with everything full.
         let full_vault: crate::bank::BankStore = std::array::from_fn(|_| slot(2, 9999));
         let s = item_space(&full, &[slot(2, 9999); 4], 58, 0, no_fav, Some(&full_vault), no_fav);
         assert!(s.can_take && !s.to_void_vault);
         // The favorited one-per-inventory guard (`CanItemSlotAcceptPickup`
-        // `:39226-39229`): the large gem 1522 is an override-true kind
-        // (`ItemID.cs:1389`) with a stackable maxStack — a PARTIAL
+        // `:39615-39618`): the large gem 1522 is an override-true kind
+        // (`ItemID.cs:1221-1279`) with a stackable maxStack — a PARTIAL
         // favorited stack refuses the merge, the same stack unfavorited
         // accepts it.
         let mut inv = full;
@@ -4855,7 +4855,7 @@ mod s1_p_i47_tests {
         let s = item_space(&inv, &[slot(2, 9999); 4], 1522, 0, no_fav, None, no_fav);
         assert!(s.can_take, "unfavorited it merges");
         // A consumable favorite still merges (`OnlyNeedOneInInventory`
-        // false for the dirt 2, `Item.cs:1183-1191`).
+        // false for the dirt 2, `Item.cs:1171-1187`).
         let mut inv2 = full;
         inv2[0] = slot(2, 10);
         let s = item_space(&inv2, &[EMPTY_SLOT; 4], 2, 0, fav0, None, no_fav);
@@ -4863,8 +4863,8 @@ mod s1_p_i47_tests {
     }
 
     /// W4-g56 — `ItemSpaceForCofveve`'s accept probe reads the vault slot's
-    /// OWN favorited flag (`Player.cs:39212` → `CanItemSlotAcceptPickup`
-    /// `:39226-39229`): a PARTIAL favorited one-per-inventory vault stack
+    /// OWN favorited flag (`Player.cs:39601` → `CanItemSlotAcceptPickup`
+    /// `:39615-39618`): a PARTIAL favorited one-per-inventory vault stack
     /// refuses the merge (the large gem 1522 is an override-true kind),
     /// the same stack unfavorited accepts it. An EMPTY vault slot always
     /// accepts regardless of the flag.
@@ -4879,7 +4879,7 @@ mod s1_p_i47_tests {
         assert!(!s.can_take, "the favorited vault gem refuses the merge");
         let s = item_space(&full, &[slot(2, 9999); 4], 1522, 0, no_fav, Some(&vault), no_fav);
         assert!(s.can_take && s.to_void_vault, "unfavorited it merges");
-        // An empty vault slot accepts even with the flag set (`:39222-39225`).
+        // An empty vault slot accepts even with the flag set (`:39611-39613`).
         let mut vault2: crate::bank::BankStore = std::array::from_fn(|_| slot(2, 9999));
         vault2[5] = EMPTY_SLOT;
         let fav5 = |i: usize| i == 5;
@@ -4887,25 +4887,25 @@ mod s1_p_i47_tests {
         assert!(s.can_take && s.to_void_vault, "the empty slot takes it");
     }
 
-    /// `Item.FitsAmmoSlot`/`CanFillEmptyAmmoSlot` (`Item.cs:1369-1385`):
+    /// `Item.FitsAmmoSlot`/`CanFillEmptyAmmoSlot` (`Item.cs:1364-1380`):
     /// the notAmmo set and the empty-slot refusal list.
     #[test]
     fn the_ammo_predicates_match_the_csharp_sets() {
         assert!(fits_ammo_slot(40), "the wooden arrow");
         assert!(!fits_ammo_slot(9), "the wood is no ammo");
-        assert!(fits_ammo_slot(353), "the ale's carve-out (:1373)");
+        assert!(fits_ammo_slot(353), "the ale's carve-out (:1368)");
         assert!(!fits_ammo_slot(27), "the acorn is notAmmo");
         assert!(!fits_ammo_slot(71), "the coins are notAmmo");
         assert!(!fits_ammo_slot(169), "the sand is notAmmo");
         assert!(can_fill_empty_ammo_slot(40));
-        assert!(!can_fill_empty_ammo_slot(23), "the gel refusal (:1380)");
+        assert!(!can_fill_empty_ammo_slot(23), "the gel refusal (:1375)");
         assert!(!can_fill_empty_ammo_slot(75), "the fallen star refusal");
         assert!(!can_fill_empty_ammo_slot(353), "the ale refusal");
         assert!(!can_fill_empty_ammo_slot(27), "notAmmo refuses");
     }
 
-    /// `Item.CanPassivelyStackInWorld` (`Item.cs:49573-49593` + the
-    /// `ItemID.cs:1447-1471` overrides).
+    /// `Item.CanPassivelyStackInWorld` (`Item.cs:41765-41785` + the
+    /// `ItemID.cs:1283-1307` overrides).
     #[test]
     fn the_passive_stack_predicate_matches_the_overrides() {
         assert!(can_passively_stack_in_world(9), "the wood stacks");
@@ -4929,8 +4929,8 @@ mod s1_p_i47_tests {
     #[test]
     fn the_deposit_walk_follows_the_getitem_order() {
         // The arrow lands in a PARTIAL ammo stack first (`FillAmmo`
-        // `:39264-39304`); the overflow 16 then rides FillAmmo's OWN empty
-        // pass (`CanFillEmptyAmmoSlot`, `:39305-39326`) into ammo[0] — the
+        // `:39653-39693`); the overflow 16 then rides FillAmmo's OWN empty
+        // pass (`CanFillEmptyAmmoSlot`, `:39694-39716`) into ammo[0] — the
         // grid never sees it.
         let mut inv = empty_inv();
         let mut ammo = [EMPTY_SLOT; 4];
@@ -4946,7 +4946,7 @@ mod s1_p_i47_tests {
         assert_eq!(fills, vec![9, 16], "one notify per accepted slot");
         // With NO empty ammo row left, the overflow falls to the grid —
         // the arrow's useStyle is 0 (`Item.cs` case 40), so the hotbar arm
-        // skips it and the REVERSE grid scan takes it (`:39387-39394`).
+        // skips it and the REVERSE grid scan takes it (`:39776-39782`).
         let mut inv = empty_inv();
         let mut ammo = [slot(2, 9999), slot(40, 9990), slot(2, 9999), slot(2, 9999)];
         let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |_, _, _| {});
@@ -4956,7 +4956,7 @@ mod s1_p_i47_tests {
         assert_eq!(inv[INV - 1].kind, 40);
         assert_eq!(inv[INV - 1].count, 16);
         // An empty ammo slot takes a whole arrow stack when no partial
-        // exists (`CanFillEmptyAmmoSlot`, `:39305-39326`).
+        // exists (`CanFillEmptyAmmoSlot`, `:39694-39716`).
         let mut inv = empty_inv();
         let mut ammo = [EMPTY_SLOT; 4];
         let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 7, |_| false, &mut |_, _, _| {});
@@ -4984,8 +4984,8 @@ mod s1_p_i47_tests {
         assert_eq!(inv[30].count, 105);
         assert_eq!(inv[0], EMPTY_SLOT);
         // A favorited CONSUMABLE stack still merges — the guard only fires
-        // for `OnlyNeedOneInInventory` kinds (`:39226-39229`; the Work
-        // Bench 36 is consumable, `Item.cs:1183`).
+        // for `OnlyNeedOneInInventory` kinds (`:39615-39618`; the Work
+        // Bench 36 is consumable, `Item.cs:1171`).
         let mut inv = empty_inv();
         inv[49] = slot(36, 1);
         let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 36, 0, 1, |i| i == 49, &mut |_, _, _| {});
@@ -5256,10 +5256,10 @@ mod s1_p_i47_tests {
         assert!((d.vel.y - 19.0).abs() < 1e-6, "no cap on the float kinds");
     }
 
-    /// `WorldItem.UpdateItem`'s grabbed arm (`:425-435` → `ApplyMovement`
-    /// `:1074-1084`): the tick after a pull applies the velocity RAW (no
+    /// `WorldItem.Update`'s grabbed arm (`:434-444` → `ApplyMovement`
+    /// `:1086-1096`): the tick after a pull applies the velocity RAW (no
     /// gravity, no friction, no collision) and clears the flag; the grab
-    /// delay decrements every tick (`:441-444`).
+    /// delay decrements every tick (`:450-453`).
     #[test]
     fn the_grabbed_tick_applies_the_velocity_raw() {
         let mut w = World::new("grab".into(), 32, 32);
@@ -5289,7 +5289,7 @@ mod s1_p_i47_tests {
 
     /// `Rectangle.Intersects` (XNA): the touching edges do NOT intersect;
     /// the grab rectangle expands by the range on every side
-    /// (`Player.cs:34926`).
+    /// (`Player.cs:35258`).
     #[test]
     fn the_grab_rectangle_is_the_expanded_hitbox() {
         // The player at (100, 100) 20x42, range 42: the rect spans
@@ -5313,7 +5313,7 @@ mod s1_p_i47_tests {
         }
     }
 
-    /// `Player.DoCoins` (`Player.cs:39246-39262`): 100 copper → 1 silver,
+    /// `Player.DoCoins` (`Player.cs:39635-39651`): 100 copper → 1 silver,
     /// the source slot converts in place when no merge target exists.
     #[test]
     fn s1_p_i50_do_coins_converts_100_copper_to_one_silver() {
@@ -5328,7 +5328,7 @@ mod s1_p_i47_tests {
         assert_eq!(equip.coins[0].prefix, 0, "ResetStats clears the prefix");
     }
 
-    /// The merge arm (`:39253-39261`): the converted coin joins the first
+    /// The merge arm (`:39642-39650`): the converted coin joins the first
     /// other same-type slot below 54 with room, the source airs out.
     #[test]
     fn s1_p_i50_do_coins_merges_into_the_first_roomy_slot_and_airs_the_source() {
@@ -5342,7 +5342,7 @@ mod s1_p_i47_tests {
         assert_eq!(equip.coins[0], EMPTY_SLOT, "TurnToAir on the source");
     }
 
-    /// The chain (`:39259`'s recursive `DoCoins(j)`): 100 copper → silver
+    /// The chain (`:39648`'s recursive `DoCoins(j)`): 100 copper → silver
     /// merges into a 99-silver → 100 silver → 1 gold.
     #[test]
     fn s1_p_i50_do_coins_chains_through_the_recursive_merge() {
@@ -5357,7 +5357,7 @@ mod s1_p_i47_tests {
         assert_eq!(equip.coins[0], EMPTY_SLOT);
     }
 
-    /// The guard (`:39248`): only exactly 100 of 71/72/73 converts —
+    /// The guard (`:39637`): only exactly 100 of 71/72/73 converts —
     /// platinum (74) never does, 99/101 never do, non-coins never do.
     #[test]
     fn s1_p_i50_do_coins_guard_is_exact_100_of_71_72_73() {
@@ -5434,11 +5434,11 @@ mod s1_p_i47_tests {
         assert_eq!(get_item_grab_range(75, gold), 42, "fallen star is not a coin");
     }
 
-    /// The Gold Ring's pull (`GrabItems`, `Player.cs:34961-34963` →
-    /// `PullItem_Pickup(12f, 5)`, `:35031-35041`): a coin 200 px out — far
+    /// The Gold Ring's pull (`GrabItems`, `Player.cs:35293-35296` →
+    /// `PullItem_Pickup(12f, 5)`, `:35363-35374`): a coin 200 px out — far
     /// beyond the base 42 — is pulled with the 4:1 blend
     /// `(v*4 + pull)/5`, `pull = d * (12/dist)`; the grabbed tick applies
-    /// the velocity raw (`WorldItem.cs:425-435`). The end-to-end wiring
+    /// the velocity raw (`WorldItem.cs:434-444`). The end-to-end wiring
     /// witness lives in `world_sim/items.rs`
     /// (`s1_p_i50_the_gold_ring_collects_a_far_coin_in_the_world`).
     #[test]
@@ -5467,10 +5467,10 @@ mod s1_p_i47_tests {
     // the pulls ride pull_item_pickup; the end-to-end arms live in
     // world_sim/items.rs's pickup_tests) ----
 
-    /// `Player.GetItemGrabRange` (`Player.cs:35130-35166`): the 42 base
-    /// (`:57121`), +250 `Item.lifeGrabRange` (`Item.cs:49964`) for the heart
-    /// trio under `lifeMagnet` (`:35145-35148`), +300 `Item.manaGrabRange`
-    /// (`:49963`) for the star trio under `manaMagnet` (`:35137-35140`).
+    /// `Player.GetItemGrabRange` (`Player.cs:35467-35503`): the 42 base
+    /// (`Player.cs:2524`), +250 `Item.lifeGrabRange` (`Item.cs:44`) for the heart
+    /// trio under `lifeMagnet` (`:35482-35485`), +300 `Item.manaGrabRange`
+    /// (`Item.cs:42`) for the star trio under `manaMagnet` (`:35474-35477`).
     /// The candy variants ride the SAME rows — the C# tests the type lists,
     /// not the base ids.
     #[test]
@@ -5496,18 +5496,18 @@ mod s1_p_i47_tests {
         for k in HEART_KINDS {
             assert_eq!(get_item_grab_range(k, mana), 42, "manaMagnet ignores hearts");
         }
-        // A generic kind never earns either bonus (`:35137`/`:35145`'s
+        // A generic kind never earns either bonus (`:35474`/`:35482`'s
         // type gates).
         let both = GrabFlags { life_magnet: true, mana_magnet: true, ..plain };
         assert_eq!(get_item_grab_range(12, both), 42);
     }
 
-    /// `Player.PullItem_Pickup` (`Player.cs:35031-35041`): a resting drop
+    /// `Player.PullItem_Pickup` (`Player.cs:35363-35374`): a resting drop
     /// 100 px to the RIGHT of the player, heart + lifeMagnet (speed 15,
     /// acc 5): the pull vector is (-15, 0), the blend `(0*4 + (-15))/5` =
     /// -3 — the first magnet tick moves the heart 3 px. The star +
     /// manaMagnet arm (12/5) blends to -2.4. The grabbed tick
-    /// (`WorldItem.cs:425-435`) applies the velocity raw.
+    /// (`WorldItem.cs:434-444`) applies the velocity raw.
     #[test]
     fn s1_p_i52_the_magnet_pull_blends_at_the_csharp_speed_and_acc() {
         let w = ground();
@@ -5552,8 +5552,8 @@ mod s1_p_i47_tests {
         }
         w
     }
-    /// G1 — `WorldItem.CanShimmerAtPosition` (`WorldItem.cs:756-770`) gates the
-    /// ramp on `Item.CanShimmer` (`Item.cs:49448-49464`): the tile probe alone
+    /// G1 — `WorldItem.CanShimmerAtPosition` (`WorldItem.cs:767-781`) gates the
+    /// ramp on `Item.CanShimmer` (`Item.cs:41639-41656`): the tile probe alone
     /// must not ramp a non-shimmerable drop (dirt — no transform, no decraft
     /// recipe, not a coin, no makeNPC), while shimmerable kinds still ramp.
     #[test]
@@ -5668,8 +5668,8 @@ mod s1_p_i47_tests {
     }
     #[test]
     fn w4_e19_the_shimmered_drop_rises_over_the_two_row_centre_scan() {
-        // `WorldItem.cs:500-524` — a shimmered drop NOT shimmerWet rises when
-        // either of the two centre rows is shimmer (`:502-520`). The probe is
+        // `WorldItem.cs:502-524` — a shimmered drop NOT shimmerWet rises when
+        // either of the two centre rows is shimmer (`:506-519`). The probe is
         // at (int)(Center.X/16), (int)(Center.Y/16) and +1 — NOT the ramp's
         // above-top-left tile.
         // Centre in row 18 (the pool's top row): pos.y = 18*16 → centre
@@ -5744,7 +5744,7 @@ mod s1_p_i47_tests {
         assert!(d.box_is_wet(&w), "the full cell wets the box");
     }
 
-    /// W4-e19 — the shimmered-item repulsion scan (`WorldItem.cs:790-847`).
+    /// W4-e19 — the shimmered-item repulsion scan (`WorldItem.cs:800-860`).
     /// Two shimmered drops 8 px apart (within the 16 span): the left one is
     /// pushed left, the right one right, by `0.1 * span/distance` capped at
     /// 10 — here distance 8, span 16/8 = 2 → each nudge 0.2.
@@ -5759,7 +5759,7 @@ mod s1_p_i47_tests {
         assert!(flag, "the neighbour was touched");
         // distance 8 → num2 = 16/8 = 2 (≤ 10); the left drop: vx -= 0.1*2.
         assert!((items[0].vel.x - -0.2).abs() < 1e-5, "self pushed left: {}", items[0].vel.x);
-        // The neighbour (right): vx += 0.1*2 (`:820-823`, bound < 3).
+        // The neighbour (right): vx += 0.1*2 (`:832-835`, bound < 3).
         assert!((items[1].vel.x - 0.2).abs() < 1e-5, "neighbour pushed right: {}", items[1].vel.x);
         // Running from slot 1 mirrors the pushes (self right, neighbour left).
         let flag1 = ItemDrop::repel_shimmered(&mut items, 1);
@@ -5796,8 +5796,8 @@ mod s1_p_i47_tests {
         assert_eq!(items[0].vel.x, 0.0, "out of Y span: the self is not pushed");
         assert_eq!(items[1].vel.x, 0.0, "out of Y span: the neighbour is not pushed");
     }
-    /// The `span / distance` cap at 10 (`:810-813`): coincident centres give
-    /// +inf → 10, and the equal-X tie-break (`:836-846`) pushes the lower slot
+    /// The `span / distance` cap at 10 (`:822-825`): coincident centres give
+    /// +inf → 10, and the equal-X tie-break (`:848-858`) pushes the lower slot
     /// left / the higher right, both bounded at `±3 * 10`.
     #[test]
     fn w4_e19_the_repulsion_caps_the_span_at_10_and_breaks_ties_by_slot() {
@@ -5834,7 +5834,7 @@ mod s1_p_i47_tests {
         assert!((plain.vel.x - 0.95).abs() < 1e-5);
     }
     /// W4-e19 — the `ItemNoGravity` float (`WorldItem.cs:785-797`): a Soul of
-    /// Light (520, `ItemID.cs:1320`) damps BOTH axes ×0.95 with the 0.1 snap
+    /// Light (520, `ItemID.cs:1106`) damps BOTH axes ×0.95 with the 0.1 snap
     /// and takes NO gravity add — it never falls.
     #[test]
     fn w4_e19_the_no_gravity_kinds_float() {
@@ -5868,7 +5868,7 @@ mod s1_p_i47_tests {
         assert!((soul.vel.y - 1.8).abs() < 1e-5, "the else arm: {}", soul.vel.y);
         assert!((soul.vel.x - 1.9).abs() < 1e-5);
     }
-    /// W4-e19 — the `wetVelocity` blend (`WorldItem.cs:388-405`/`:1064-1078`):
+    /// W4-e19 — the `wetVelocity` blend (`WorldItem.cs:388-405`/`:1062-1096`):
     /// a wet drop's collision pass runs at FULL velocity but `ApplyMovement`
     /// integrates the free axes at the liquid fraction — shimmer-wet 0.375
     /// (`:393`), the air default 0.5 (`:388`, the water arm's stand-in until

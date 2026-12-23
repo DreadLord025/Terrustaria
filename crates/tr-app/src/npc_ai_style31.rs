@@ -129,19 +129,9 @@ impl Style31Env<'static> {
 /// selection (`npc_target.rs`) — the single session player as slot 0,
 /// the stock aggro/no-aggro/tank values (the S1-D-3p convention).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: player.width as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    // Audit 4 c12732 — the per-kind `npcTypeNoAggro` flag and the tank-pet
+    // box ride `session_candidate_for` (`NPC.cs:78642`/`:78654`).
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, 31, 0);
@@ -152,7 +142,7 @@ fn clear_target(npc: &mut Npc) {
     npc.target = 255;
 }
 
-/// The aim `num438` (`NPC.cs:27210-27218`). The C# calls
+/// The aim `num438` (`NPC.cs:27210-27220`). The C# calls
 /// `Math.Atan2(x: A, y: B)` with NAMED arguments — the value bound to
 /// `y` (the NPC's bottom − 59 minus the player's centre Y) is the
 /// atan2 numerator; the halves are INTEGER divisions (`width / 2`,
@@ -162,7 +152,7 @@ fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     let a = npc.x + (w as i32 / 2) as f32 - player.x - (player.width as i32 / 2) as f32;
     let b = npc.y + h - 59.0 - player.y - (player.height as i32 / 2) as f32;
     let mut num438 = (b as f64).atan2(a as f64) as f32 + 1.57;
-    // `:27023-27030` — the ±6.283 wrap (the C#'s truncated 2π).
+    // `:27213-27220` — the ±6.283 wrap (the C#'s truncated 2π).
     if num438 < 0.0 {
         num438 += 6.283;
     } else if (num438 as f64) > 6.283 {
@@ -171,7 +161,7 @@ fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     num438
 }
 
-/// One axis of the C#'s approach (`:27152-27183`, `:27440-27471` — the
+/// One axis of the C#'s approach (`:27344-27375`, `:27634-27665` — the
 /// two blocks are identical): step `accel` toward the normalized
 /// target, with the unconditional double-add on a sign reversal.
 fn approach_axis(v: &mut f32, target: f32, accel: f32) {
@@ -188,8 +178,8 @@ fn approach_axis(v: &mut f32, target: f32, accel: f32) {
     }
 }
 
-/// The ±0.1 dead-band clamp (`:27286-27293`, `:27377-27384`,
-/// `:27595-27602` — the C# compares in double).
+/// The ±0.1 dead-band clamp (`:27480-27487`, `:27571-27578`,
+/// `:27792-27799` — the C# compares in double).
 fn clamp_dead_band(v: &mut f32) {
     if (*v as f64) > -0.1 && (*v as f64) < 0.1 {
         *v = 0.0;
@@ -237,26 +227,26 @@ fn ai_body(
     gore: &mut tr_core::gore::GorePool,
 ) {
     let (w, h) = npc.size();
-    // `:27017-27020` — the invalid-target retarget.
+    // `:27205-27208` — the invalid-target retarget.
     if npc.target < 0 || npc.target == 255 || player.dead {
         target_closest(npc, world, player);
     }
-    // `:27021` — `dead3` (the port's single player is slot 0; the
+    // `:27209` — `dead3` (the port's single player is slot 0; the
     // `!active` half of the retarget gate is constant-false here).
     let dead3 = player.dead;
     // `Main.IsItDay()` (`Main.cs:64539-64546`): a Remix world always
     // reports night (`remixWorld` returns false before `dayTime`) — the
     // style-30 sibling's fold (`npc_ai_style30.rs:291`).
     let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
-    // `:27022-27030` — the aim.
+    // `:27210-27220` — the aim.
     let num438 = aim_rotation(npc, player);
-    // `:27031-27035` — the turn rate (the Mech Queen's phase-3 hover
+    // `:27221-27225` — the turn rate (the Mech Queen's phase-3 hover
     // quarters it).
     let mut num439 = 0.15f32;
     if env.mech_queen.is_some() && npc.ai[0] == 3.0 && npc.ai[1] == 0.0 {
         num439 *= 0.25;
     }
-    // `:27036-27057` — the shortest-path turn (the 3.1415 half-turn).
+    // `:27226-27247` — the shortest-path turn (the 3.1415 half-turn).
     if npc.rotation < num438 {
         if ((num438 - npc.rotation) as f64) > 3.1415 {
             npc.rotation -= num439;
@@ -270,30 +260,30 @@ fn ai_body(
             npc.rotation -= num439;
         }
     }
-    // `:27058-27061` — the first snap band.
+    // `:27248-27251` — the first snap band.
     if npc.rotation > num438 - num439 && npc.rotation < num438 + num439 {
         npc.rotation = num438;
     }
-    // `:27062-27069` — the rotation wrap.
+    // `:27252-27259` — the rotation wrap.
     if npc.rotation < 0.0 {
         npc.rotation += 6.283;
     } else if (npc.rotation as f64) > 6.283 {
         npc.rotation -= 6.283;
     }
-    // `:27070-27073` — the second snap band (after the wrap).
+    // `:27260-27263` — the second snap band (after the wrap).
     if npc.rotation > num438 - num439 && npc.rotation < num438 + num439 {
         npc.rotation = num438;
     }
-    // `:27074-27079` — the dust gate: the draw runs EVERY tick, before
+    // `:27264-27269` — the dust gate: the draw runs EVERY tick, before
     // the day gate. W4-e2 (site 27076): the passed gate spawns the
     // type-5 drip on the live pool — the shared twins' emitter.
     let dust_gate = rng.next_max(5) == 0;
     crate::npc_dust::twin_drip(
         dust_gate, npc.x, npc.y, w as i32, h, npc.vx, rng, dust, dust_ctx, world,
     );
-    // `:27080-27089` — the twin-alive despawn discouragement: when it is
+    // `:27270-27279` — the twin-alive despawn discouragement: when it is
     // not day, alive, with the timer under 10, every other active 125/126's
-    // `timeLeft - 1` raises ours (`DiscourageDespawn`, `:7258-7265`).
+    // `timeLeft - 1` raises ours (`DiscourageDespawn`, `:7292-7299`).
     // The port's -1 sentinel keeps the gate/raise on active timers
     // only (the module note). netMode != 1 is constant-true, and the
     // gate is `!Main.IsItDay()` (`:27270`).
@@ -305,9 +295,9 @@ fn ai_body(
             }
         }
     }
-    // `:27090-27098` — the Mech Queen orbit anchor `vector42`:
+    // `:27280-27290` — the Mech Queen orbit anchor `vector42`:
     // `Utils.RotatedBy(queen.vx * 0.025, queenCenter + (150, -250) *
-    // 0.75, queenCenter)` (`Utils.cs:1675-1684` — float cos/sin of the
+    // 0.75, queenCenter)` (`Utils.cs:1744-1753` — float cos/sin of the
     // double radians, result = center + rotated offset).
     let mut vector42 = (0.0f32, 0.0f32);
     if let Some(q) = env.mech_queen {
@@ -322,7 +312,7 @@ fn ai_body(
     // `reflectsProjectiles = false`; the spin arm re-arms it under the
     // Mech Queen (`:27522-27525`). A stale `true` never survives a tick.
     npc.reflects_projectiles = false;
-    // `:27100-27105` — the day/dead flee: rise 0.04/tick, arm the
+    // `:27292-27297` — the day/dead flee: rise 0.04/tick, arm the
     // 10-tick despawn, leave the machine (the integration still runs).
     // The gate is `Main.IsItDay() | dead3` (`:27292`).
     if is_day || dead3 {
@@ -332,38 +322,38 @@ fn ai_body(
     }
     if npc.ai[0] == 0.0 {
         if npc.ai[1] == 0.0 {
-            // `:27110` — the hover re-picks its target every tick.
+            // `:27302` — the hover re-picks its target every tick.
             target_closest(npc, world, player);
-            // `:27111-27117` — the hover speed/accel (getGood x1.15).
+            // `:27303-27309` — the hover speed/accel (getGood x1.15).
             let mut num442 = 12.0f32;
             let mut num443 = 0.4f32;
             if env.get_good {
                 num442 *= 1.15;
                 num443 *= 1.15;
             }
-            // `:27118-27122` — the side: the NPC's integer half-width
+            // `:27310-27314` — the side: the NPC's integer half-width
             // vs the player's FULL width edge.
             let mut num444 = 1;
             if npc.x + ((w as i32 / 2) as f32) < player.x + player.width {
                 num444 = -1;
             }
-            // `:27123-27125` — the ±400 side-offset hover point.
+            // `:27315-27317` — the ±400 side-offset hover point.
             let (mut cx, mut cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
             let (pcx, pcy) = player.center();
             let mut num445 = pcx + (num444 * 400) as f32 - cx;
             let mut num446 = pcy - cy;
-            // `:27126-27133` — the Mech Queen replaces the hover point
+            // `:27318-27325` — the Mech Queen replaces the hover point
             // with the orbit anchor at speed 14.
             if env.mech_queen.is_some() {
                 num442 = 14.0;
                 num445 = vector42.0 - cx;
                 num446 = vector42.1 - cy;
             }
-            // `:27134` — the distance (`num448` at `:27135` is a dead
+            // `:27326` — the distance (`num448` at `:27327` is a dead
             // store, dropped).
             let mut num447 = (num445 * num445 + num446 * num446).sqrt();
             if env.mech_queen.is_some() {
-                // `:27136-27146` — the queen's capped 4:1 blend.
+                // `:27328-27338` — the queen's capped 4:1 blend.
                 if num447 > num442 {
                     num447 = num442 / num447;
                     num445 *= num447;
@@ -372,14 +362,14 @@ fn ai_body(
                 npc.vx = (npc.vx * 4.0 + num445) / 5.0;
                 npc.vy = (npc.vy * 4.0 + num446) / 5.0;
             } else {
-                // `:27147-27184` — the classic normalize + approach.
+                // `:27339-27376` — the classic normalize + approach.
                 num447 = num442 / num447;
                 num445 *= num447;
                 num446 *= num447;
                 approach_axis(&mut npc.vx, num445, num443);
                 approach_axis(&mut npc.vy, num446, num443);
             }
-            // `:27185-27198` — the 600-tick hover (1200 under the
+            // `:27377-27390` — the 600-tick hover (1200 under the
             // queen) flips into the dash.
             let num449 = if env.mech_queen.is_some() { 1200 } else { 600 };
             npc.ai[2] += 1.0;
@@ -390,7 +380,7 @@ fn ai_body(
                 clear_target(npc);
                 npc.net_update = true;
             } else {
-                // `:27199-27212` — the shot timer (the expert's <80%
+                // `:27392-27404` — the shot timer (the expert's <80%
                 // hp +0.6, getGood's +0.4).
                 if !player.dead {
                     npc.ai[3] += 1.0;
@@ -401,7 +391,7 @@ fn ai_body(
                         npc.ai[3] += 0.4;
                     }
                 }
-                // `:27213-27237` — the cursed flame (96) at 60.
+                // `:27405-27430` — the cursed flame (96) at 60.
                 if npc.ai[3] >= 60.0 {
                     npc.ai[3] = 0.0;
                     cx = npc.x + w * 0.5;
@@ -409,17 +399,17 @@ fn ai_body(
                     num445 = pcx - cx;
                     num446 = pcy - cy;
                     // netMode != 1 is constant-true (single-player).
-                    // `:27221-27227` — speed 12 (expert 14), the
+                    // `:27413-27419` — speed 12 (expert 14), the
                     // `GetAttackDamage_ForProjectiles(25, 22)` endpoint.
                     let num450 = if env.expert { 14.0 } else { 12.0 };
                     let dmg = if env.expert { 22 } else { 25 };
                     num447 = num450 / (num445 * num445 + num446 * num446).sqrt();
                     num445 *= num447;
                     num446 *= num447;
-                    // `:27231-27232` — the jitter: X draw FIRST.
+                    // `:27424-27425` — the jitter: X draw FIRST.
                     num445 += rng.next_range(-40, 41) as f32 * 0.05;
                     num446 += rng.next_range(-40, 41) as f32 * 0.05;
-                    // `:27233-27235` — the spawn at center + vel * 4.
+                    // `:27426-27428` — the spawn at center + vel * 4.
                     npc.wants_hostile_shot.push((
                         crate::projectile::CURSED_FLAME,
                         cx + num445 * 4.0,
@@ -431,7 +421,7 @@ fn ai_body(
                 }
             }
         } else if npc.ai[1] == 1.0 {
-            // `:27240-27278` — the dash: snap the aim, the 13 speed
+            // `:27433-27472` — the dash: snap the aim, the 13 speed
             // with the expert hp ladder and the getGood x1.2, then the
             // direct velocity set.
             npc.rotation = num438;
@@ -465,7 +455,7 @@ fn ai_body(
             npc.vy = num455 * num456;
             npc.ai[1] = 2.0;
         } else if npc.ai[1] == 2.0 {
-            // `:27279-27315` — the dash decay: 8 ticks of travel, then
+            // `:27473-27509` — the dash decay: 8 ticks of travel, then
             // the 0.9 damp with the ±0.1 dead-band; before that the
             // rotation rides the velocity.
             npc.ai[2] += 1.0;
@@ -477,7 +467,7 @@ fn ai_body(
             } else {
                 npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - 1.57;
             }
-            // `:27299-27314` — the 42-tick cycle: ten dashes, then
+            // `:27493-27508` — the 42-tick cycle: ten dashes, then
             // back to the hover.
             if npc.ai[2] >= 42.0 {
                 npc.ai[3] += 1.0;
@@ -492,7 +482,7 @@ fn ai_body(
                 }
             }
         }
-        // `:27316-27323` — the 40% hp hand-off into the spin.
+        // `:27510-27517` — the 40% hp hand-off into the spin.
         if (npc.hp as f64) < (npc.max_hp as f64) * 0.4 {
             npc.ai[0] = 1.0;
             npc.ai[1] = 0.0;
@@ -507,7 +497,7 @@ fn ai_body(
         if env.mech_queen.is_some() {
             npc.reflects_projectiles = true;
         }
-        // `:27332-27347` — the spin ramp: +0.005 up to 0.5 (phase 1),
+        // `:27526-27541` — the spin ramp: +0.005 up to 0.5 (phase 1),
         // -0.005 down to 0 (phase 2).
         if npc.ai[0] == 1.0 {
             npc.ai[2] += 0.005;
@@ -520,10 +510,10 @@ fn ai_body(
                 npc.ai[2] = 0.0;
             }
         }
-        // `:27348-27349`.
+        // `:27542-27543`.
         npc.rotation += npc.ai[2];
         npc.ai[1] += 1.0;
-        // `:27350-27373` — the 100-tick phase hand-off.
+        // `:27544-27567` — the 100-tick phase hand-off.
         if npc.ai[1] >= 100.0 {
             npc.ai[0] += 1.0;
             npc.ai[1] = 0.0;
@@ -566,13 +556,13 @@ fn ai_body(
                 });
             }
         }
-        // `:27374` — the per-tick spin dust: 2 draws, also on the
+        // `:27568` — the per-tick spin dust: 2 draws, also on the
         // transition tick, AFTER the burst. W4-e2 (site 27374): the
         // type-5 dust spawns on the live pool.
         crate::npc_dust::twin_spin_tick(
             npc.x, npc.y, w as i32, h as i32, rng, dust, dust_ctx, world,
         );
-        // `:27375-27384` — the 0.98 damp with the ±0.1 dead-band.
+        // `:27569-27578` — the 0.98 damp with the ±0.1 dead-band.
         npc.vx *= 0.98;
         npc.vy *= 0.98;
         clamp_dead_band(&mut npc.vx);
@@ -590,7 +580,7 @@ fn ai_body(
     npc.damage_override = Some((def_damage as f64 * 1.5) as i32);
     npc.defense_override = Some(10 + 18);
     if npc.ai[1] == 0.0 {
-        // `:27392-27401` — the approach: speed 4, accel 0.1, the ±180
+        // `:27586-27595` — the approach: speed 4, accel 0.1, the ±180
         // side offset (the same full-width side test).
         let mut num459 = 4.0f32;
         let mut num460 = 0.1f32;
@@ -604,7 +594,7 @@ fn ai_body(
         let mut num463 = pcy - cy;
         let mut num464 = (num462 * num462 + num463 * num463).sqrt();
         if env.mech_queen.is_none() {
-            // `:27405-27431` — the expert's distance ladder.
+            // `:27597-27625` — the expert's distance ladder.
             if env.expert {
                 if num464 > 300.0 {
                     num459 += 0.5;
@@ -625,19 +615,19 @@ fn ai_body(
                     num459 += 0.6;
                 }
             }
-            // `:27432-27436` — getGood x1.15 on both.
+            // `:27626-27630` — getGood x1.15 on both.
             if env.get_good {
                 num459 *= 1.15;
                 num460 *= 1.15;
             }
-            // `:27437-27471` — the normalize + approach.
+            // `:27631-27665` — the normalize + approach.
             num464 = num459 / num464;
             num462 *= num464;
             num463 *= num464;
             approach_axis(&mut npc.vx, num462, num460);
             approach_axis(&mut npc.vy, num463, num460);
         }
-        // `:27473-27486` — the 400-tick approach (1200 under the queen)
+        // `:27667-27680` — the 400-tick approach (1200 under the queen)
         // flips into the dash. No `else`: the flamethrower below runs
         // on the flip tick too.
         let num465 = if env.mech_queen.is_some() { 1200 } else { 400 };
@@ -689,7 +679,7 @@ fn ai_body(
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.1 {
                 npc.local_ai[1] += 2.0;
             }
-            // `:27708-27733` — the eye fire (101) past 8.
+            // `:27708-27735` — the eye fire (101) past 8.
             if npc.local_ai[1] > 8.0 {
                 npc.local_ai[1] = 0.0;
                 let num466 = 6.0f32;
@@ -699,7 +689,7 @@ fn ai_body(
                 cy = npc.y + h * 0.5;
                 num462 = pcx - cx;
                 num463 = pcy - cy;
-                num464 = num466 / (num462 * num462 + num463 * num463).sqrt();
+                num464 = num466 / ((num462 * num462 + num463 * num463) as f64).sqrt() as f32;
                 num462 *= num464;
                 // `:27721-27722` — the jitter: Y draw FIRST (reversed
                 // vs the phase-0 shot), x0.01.
@@ -715,7 +705,7 @@ fn ai_body(
                 if env.mech_queen.is_some() {
                     // `:27727-27733` — the queen fires along the
                     // rotation: `(rotation + PI/2).ToRotationVector2()`
-                    // (`Utils.cs:1665-1668`) x 6 + velocity * 0.5, the
+                    // (`Utils.cs:1733-1736`) x 6 + velocity * 0.5, the
                     // spawn at center - vel * 3.
                     let a = npc.rotation + std::f32::consts::PI / 2.0;
                     let qx = (a as f64).cos() as f32 * num466 + npc.vx * 0.5;
@@ -746,7 +736,7 @@ fn ai_body(
             let num459 = 14.0f32;
             num462 = vector42.0 - cx;
             num463 = vector42.1 - cy;
-            num464 = (num462 * num462 + num463 * num463).sqrt();
+            num464 = ((num462 * num462 + num463 * num463) as f64).sqrt() as f32;
             if num464 > num459 {
                 num464 = num459 / num464;
                 num462 *= num464;
@@ -773,7 +763,7 @@ fn ai_body(
         let (pcx, pcy) = player.center();
         let num471 = pcx - cx;
         let num472 = pcy - cy;
-        let num473 = num470 / (num471 * num471 + num472 * num472).sqrt();
+        let num473 = num470 / ((num471 * num471 + num472 * num472) as f64).sqrt() as f32;
         npc.vx = num471 * num473;
         npc.vy = num472 * num473;
         npc.ai[1] = 2.0;
@@ -859,7 +849,7 @@ mod tests {
         let _ = rng.next_range(-20, 21);
     }
 
-    /// The per-tick ambient drip (`:27074-27079`): one `Next(5)` gate,
+    /// The per-tick ambient drip (`:27264-27269`): one `Next(5)` gate,
     /// then (on a hit) one type-5 box dust at `(w, (int)(h*0.5))`.
     fn witness_drip(rng: &mut UnifiedRandom, w: i32, h: f32) {
         if rng.next_max(5) == 0 {
@@ -867,7 +857,7 @@ mod tests {
         }
     }
 
-    /// The per-tick spin dust (`:27374`): the two `Next(-30, 31)` argument
+    /// The per-tick spin dust (`:27568`): the two `Next(-30, 31)` argument
     /// draws, then the NewDust internals — 8 draws per spin tick.
     fn witness_spin_tick(rng: &mut UnifiedRandom, width: i32, height: i32) {
         let _ = rng.next_range(-30, 31);
@@ -888,8 +878,8 @@ mod tests {
         }
     }
 
-    /// The SetDefaults identity (`NPC.cs:10539-10555`) and the aim's
-    /// named-argument atan2 (`:27022`): the bottom-59 anchor, the
+    /// The SetDefaults identity (`NPC.cs:10579-10595`) and the aim's
+    /// named-argument atan2 (`:27212`): the bottom-59 anchor, the
     /// integer halves, the +1.57 offset.
     #[test]
     fn s1_d_3_a31_the_identity_and_the_bottom_anchored_aim() {
@@ -911,7 +901,7 @@ mod tests {
         assert_eq!(aim_rotation(&n, &p), expect);
     }
 
-    /// The turn (`:27036-27073`): a rotation far from the aim steps
+    /// The turn (`:27226-27263`): a rotation far from the aim steps
     /// exactly 0.15 along the shortest path; inside the snap band it
     /// lands ON the aim.
     #[test]
@@ -942,7 +932,7 @@ mod tests {
         assert_eq!(n.rotation, aim, "the snap band lands on the aim");
     }
 
-    /// RNG witness: the dust gate (`:27074`) draws exactly one
+    /// RNG witness: the dust gate (`:27264`) draws exactly one
     /// `Next(5)` on a plain hover tick — the stream advances by that
     /// one draw and no other.
     #[test]
@@ -957,7 +947,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "exactly one draw, in order");
     }
 
-    /// The day gate (`:27100-27105`): vy -0.04, the 10-tick despawn
+    /// The day gate (`:27292-27297`): vy -0.04, the 10-tick despawn
     /// encouragement, no phase advance — and the integration tail
     /// still moves the body (the C# `return` leaves AI() only).
     #[test]
@@ -979,7 +969,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek());
     }
 
-    /// The hover approach (`:27147-27184`): the ±400 side offset, the
+    /// The hover approach (`:27339-27376`): the ±400 side offset, the
     /// 12-speed normalize, the 0.4 accel with the sign-reversal
     /// double-add.
     #[test]
@@ -1007,7 +997,7 @@ mod tests {
         assert!((n.vx - (-0.5 + 0.8)).abs() < 1e-4, "double-add: {}", n.vx);
     }
 
-    /// The 600-tick flip (`:27190-27198`): ai[1]=1, the counters reset,
+    /// The 600-tick flip (`:27382-27390`): ai[1]=1, the counters reset,
     /// ClearTarget (255), netUpdate.
     #[test]
     fn s1_d_3_a31_the_six_hundred_tick_hover_flips_into_the_dash() {
@@ -1025,7 +1015,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// RNG witness + shot shape (`:27213-27235`): at ai[3] 59 the tick
+    /// RNG witness + shot shape (`:27405-27430`): at ai[3] 59 the tick
     /// draws the gate then the X-then-Y jitter; the cursed flame (96)
     /// leaves at speed 12 + jitter, damage 25, from center + vel * 4.
     #[test]
@@ -1055,7 +1045,7 @@ mod tests {
         assert_eq!((sx, sy), (cx + evx * 4.0, cy + evy * 4.0));
     }
 
-    /// The dash (`:27240-27278`): the aim snap, the direct 13-speed
+    /// The dash (`:27433-27472`): the aim snap, the direct 13-speed
     /// set, ai[1]=2. The expert ladder at <50% hp adds the full 2.8.
     #[test]
     fn s1_d_3_a31_the_dash_sets_the_thirteen_speed() {
@@ -1069,7 +1059,7 @@ mod tests {
         assert!((speed - 13.0).abs() < 1e-3, "speed {speed}");
         assert_eq!(n.ai[1], 2.0);
         // The expert ladder: hp under every band sums 0.5+0.5+0.55+
-        // 0.6+0.65 = 2.8 (:27246-27265).
+        // 0.6+0.65 = 2.8 (:27437-27458).
         let mut e = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
         e.ai = [0.0, 1.0, 0.0, 0.0];
         e.hp = e.max_hp * 4 / 10; // 40% — under every band
@@ -1079,7 +1069,7 @@ mod tests {
         assert!((speed - 15.8).abs() < 1e-3, "expert speed {speed}");
     }
 
-    /// The dash decay (`:27279-27314`): the 0.9 damp only from the 8th
+    /// The dash decay (`:27473-27509`): the 0.9 damp only from the 8th
     /// tick, the velocity rotation before it, the 42-tick cycle's
     /// ten-dash wrap.
     #[test]
@@ -1107,7 +1097,7 @@ mod tests {
         assert_eq!(n.target, 255, "ClearTarget on the cycle");
     }
 
-    /// The 40% hand-off (`:27316-27323`): the phase resets to the spin
+    /// The 40% hand-off (`:27510-27517`): the phase resets to the spin
     /// with every counter zeroed and netUpdate armed.
     #[test]
     fn s1_d_3_a31_the_forty_percent_handoff_resets_into_the_spin() {
@@ -1122,7 +1112,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// RNG witness, the spin (`:27348-27384`): a plain spin tick draws
+    /// RNG witness, the spin (`:27542-27578`): a plain spin tick draws
     /// the gate + the 2 dust draws; the 100-tick transition into
     /// ai[0]==2 adds the 24-gore-draw + 20-dust burst (184 stream draws
     /// with the Dust.NewDust internals) BEFORE the per-tick pair; the
@@ -1202,7 +1192,7 @@ mod tests {
         assert_eq!(e.defense_override, Some(28), "defense is not scaled");
     }
 
-    /// RNG witness + laser shape (`:27708-27733`): the eye fire (101)
+    /// RNG witness + laser shape (`:27708-27735`): the eye fire (101)
     /// at speed 6 with the Y-FIRST jitter, half the body velocity, the
     /// spawn at center - vel; damage 30.
     #[test]
@@ -1225,7 +1215,7 @@ mod tests {
         let (kind, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(kind, crate::projectile::EYE_FIRE);
         assert_eq!(dmg, 30, "GetAttackDamage_ForProjectiles(30, 27) classic");
-        // The approach ran FIRST (:27440-27471): from rest, one 0.1
+        // The approach ran FIRST (:27634-27665): from rest, one 0.1
         // step on each axis toward the ±180-offset point — the body
         // velocity the laser reads is (0.1, -0.1).
         assert_eq!((n.vx, n.vy), (0.1, -0.1));
@@ -1289,7 +1279,7 @@ mod tests {
         assert_eq!(n.target, 255);
     }
 
-    /// The twin discouragement (`:27080-27089`): at night with an
+    /// The twin discouragement (`:27270-27279`): at night with an
     /// active timer under 10, the sibling's timeLeft - 1 raises ours;
     /// day / no-timer / healthy-timer ticks leave it alone.
     #[test]
@@ -1313,7 +1303,8 @@ mod tests {
         assert_eq!(n.despawn_timer, 50);
     }
 
-    /// `reflectsProjectiles = false` (`:27291` = 1.4.6.2 `:27522-27525`):
+    /// `reflectsProjectiles = false` (`:27291`; the queen's spin re-arm
+    /// `:27522-27525`):
     /// the reset runs every tick before the day gate/phases, so a stale
     /// `true` clears outside the queen's spin arm; the spin arm re-arms
     /// it only under the queen.

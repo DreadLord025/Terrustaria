@@ -1094,15 +1094,40 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             }
         }
         15 => {
-            // `Minecart.FrameTrack(x, y, pound: true)` (`MessageBuffer.cs:1279-1282`) — the
-            // C# default `mute: false`. The f11 canonical track-framing
-            // seam (`tr_core::minecart`, the switch-cycle pound branch);
-            // the fail-tile tail is the documented no-op fix over f11
-            // (the C# `KillTile(fail: true)` never removes the track,
-            // `WorldGen.cs:63709-63737` — the module doc). The relay
-            // still runs (the C# falls through to `:1329`).
-            if tr_core::minecart::frame_track(&mut app.world, x, y, true, false) {
-                app.world_key = None;
+            // `Minecart.FrameTrack(x, y, pound: true)` (`MessageBuffer.cs:1279-1282`,
+            // default `mute: false`): the app-side full body returns the
+            // `(pound & flag4) && !mute` fail tail (`Minecart.cs:1178-1181`),
+            // which runs `WorldGen.KillTile(i, j, fail: true)`. On the host
+            // (`netMode == 2`) the cue (`LegacySoundPlayer.cs:386-389`) and the
+            // dust spawn (`Dust.cs:94-97`) are refused, but the `genRand` draws
+            // of the 314 arm (`WorldGen.cs:69122-69129`: 3 per dust x 3 fail
+            // dusts), the `SquareTileFrame` wake (`:64364`) and the case-314
+            // 3x3 refit (`:86801-86805`) still run; the `!active()` early
+            // return (`:64157-64160`) gates the whole tail. c2481 / c28628-c28636.
+            let fail_kill = crate::minecart::frame_track_hammer(&mut app.world, x, y);
+            app.world_key = None;
+            if fail_kill && app.world.tile(x, y).is_some_and(|t| t.active()) {
+                if let Some(t) = app.world.tile(x, y).copied() {
+                    let ctx = app.spawn_ctx();
+                    let mut gen_rng = app.world.frame_rng.clone();
+                    let mut scratch_rng = tr_core::UnifiedRandom::new(0);
+                    let mut scratch_dust = tr_core::particles::DustPool::new();
+                    crate::world_dust_tile::tile_break_burst(
+                        &mut scratch_rng,
+                        &mut gen_rng,
+                        app.disco,
+                        &mut scratch_dust,
+                        &ctx,
+                        &app.world,
+                        x,
+                        y,
+                        &t,
+                        true,
+                    );
+                    app.world.frame_rng = gen_rng;
+                }
+                let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
+                crate::minecart::refit_tracks_around(&mut app.world, x, y);
             }
         }
         18 => {
@@ -1454,7 +1479,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // the bare global stream (the message handler runs outside every
             // SwapRandom). c2481.
             let fail_kill = crate::minecart::frame_track_hammer(&mut app.world, x, y);
-            if fail_kill {
+            if fail_kill && app.world.tile(x, y).is_some_and(|t| t.active()) {
                 let sounds = edit::kill_tile_sound_with_rng(314, 0, true, app.rngs.global());
                 let (px, py) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
                 for cue in [sounds.primary, sounds.extra, sounds.shatter]
@@ -2568,7 +2593,20 @@ fn replace_tile_apply(
         holds,
         rainbow_sand,
         tenth_plain,
+        app.rngs.global(),
     );
+    // The `SquareTileFrame` tail's Check*/torch kills (`WorldGen.cs:63256`):
+    // `plan.kills` carries the full `TileKill` records; the host resolves
+    // their drops (the client's loot arrives as `21`, like the extras above).
+    if host {
+        let tail: Vec<edit::TileKill> = std::mem::take(&mut plan.kills)
+            .into_iter()
+            .map(|(_, _, kill)| kill)
+            .collect();
+        if !tail.is_empty() {
+            crate::world_sim::editing::resolve_placement_edit_kills(app, tail);
+        }
+    }
     app.world_key = None;
     true
 }

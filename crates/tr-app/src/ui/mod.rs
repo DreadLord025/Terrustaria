@@ -1065,6 +1065,10 @@ pub fn draw_hud(
     // filter, which retitles the crafting panel.
     craft_filter: Option<&crate::craft::CraftingFilter>,
     mouse_item: &ItemSlot,
+    // `Main.FakeCursorItem` (`Main.cs:3167-3177` `MouseDisplayItem`): the
+    // banner-claim cursor overlay; `MouseDisplayItem` reads its `Item` while
+    // non-air, else `mouse_item`.
+    fake_cursor: &crate::banners::FakeCursorItem,
     mouse_pos: Vec2,
     cursor_state: &cursor::CursorState,
     // `Main.MouseBorderColor` (`Main.cs:278`) — the thick-cursor ring
@@ -1082,6 +1086,9 @@ pub fn draw_hud(
     // `Recipe._ownedItems` (`Recipe.cs:313-320`): the folded per-requirement
     // counts the modern crafting detail's material row reads (K2-1).
     craft_owned: &std::collections::HashMap<u16, u32>,
+    // `Main.guideItem` (`NewCraftingUI.cs:441-448`): the guide-mode slot's live
+    // item, threaded into `crafting::draw` for the guide slot/label.
+    guide_item: &ItemSlot,
     // c22307 — the live crafting environment (adjacent stations/liquids, zones,
     // gates, world evil) the unavailable-recipe hover reason
     // (`NewCraftingUI.GetReasonForRecipeNotAvailable`, `NewCraftingUI.cs:534-543`)
@@ -1206,10 +1213,10 @@ pub fn draw_hud(
     // favourite (3) icons replace the normal cursor. W4-e19.
     cursor_override: i32,
     // W4-g79 — the cursor interact-icon pass
-    // (`DrawInterface_40_InteractItemIcon`, `Main.cs:46201-46310`): the
+    // (`DrawInterface_40_InteractItemIcon`, `Main.cs:46201-46280`): the
     // world the biome-torch/campfire hold-style conversions read.
     world: &tr_core::world::World,
-    // S1-W4-g81 residuals — the 10-frame cache linger (`Main.cs:45063`):
+    // S1-W4-g81 residuals — the 10-frame cache linger (`Main.cs:46227`):
     // the `(kind, time)` pair the verification left (the batch-H keep-one
     // compose — g79's module draws, g81's cache feeds the linger arm).
     icon_cache: (u16, i32),
@@ -1298,17 +1305,17 @@ pub fn draw_hud(
     // (`:44730-44734`) — BEFORE the check — so they keep drawing.
     hide_ui: bool,
     // S1-W4-g81 residuals — `DrawInterface_40_InteractItemIcon`
-    // (`Main.cs:46201-46310`): the held-tool cursor icon + the 10-frame
+    // (`Main.cs:46201-46280`): the held-tool cursor icon + the 10-frame
     // cache linger. `icon_enabled` is `Player.cursorItemIconEnabled`; the
     // union's duplicate `_icon_cache_linger` alias was folded into the
-    // canonical `icon_cache` above (the same `(kind, time)` pair, `:45063`).
+    // canonical `icon_cache` above (the same `(kind, time)` pair, `:46227`).
     // K10-1: the gate now lives inside `interact_icon::draw`, so `draw_hud`
     // itself no longer reads it.
     _icon_enabled: bool,
     // W4-g86 research/244 phase 1 — the layer-40 ID override's state:
     // `Player.cursorItemIconID/Text/Push/Reversed` (`Player.cs:1852-1858`).
     // `(id, push, reversed, text)` — the C# field order of the draw reads
-    // (:45057/:45089/:45083/:45102).
+    // (:46221/:46254/:46248/:46267).
     icon_override: (i32, i32, bool, &str),
     // The layer-40 head gate's `Main.HoveringOverAnNPC || mouseInterface`
     // (`Main.cs:46203`): the port's resolved NPC-hover / over-UI pair.
@@ -1360,13 +1367,17 @@ pub fn draw_hud(
     // `mouse_interface_now()` snapshot — the hover chat-bubble pick clears
     // while the pointer is over the interface (c22962/c22963).
     mouse_interface: bool,
+    // `GlyphTagHandler.GlyphStyle` (`Main.cs:4386`/`:4621-4624`,
+    // `settings.glyph_style`): the chat `[g:N]` glyph row (-1 auto).
+    glyph_style: i32,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
     // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
     // `ResetEffects` `:17088`, set in `UpdateVisibleAccessory` `:37333-37336`
     // only for the slots `UpdateVisibleAccessories` `:37092-37144` walks):
     // slots 3..9 need the unlock/usable gate AND `!hideVisibleAccessory[i]`,
-    // slots 13..19 always; the item is read through `GetEffectiveArmor`.
+    // slots 13..19 need the same `IsItemSlotUnlockedAndUsable` gate; the
+    // item is read through `GetEffectiveArmor`.
     // K10-29.
     let rainbow_cursor = has_rainbow_cursor(player, equip, hide_visible_accessory);
     if hud_layer_scope(hide_ui) == HudLayerScope::Layer1_1Only {
@@ -1401,9 +1412,10 @@ pub fn draw_hud(
         zoom,
         screen,
         ui_scale,
+        pulse,
     );
     // `Main.ingameOptionsWindow`: layer 11 returns `false` while the window is
-    // up (`Main.cs:46160-46173`), so the resource/inventory/hotbar layers after
+    // up (`Main.cs:47393-47406`), so the resource/inventory/hotbar layers after
     // it never draw.
     let options_window_open = ingame_options.is_some_and(|(_, o)| o.open);
     // `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:272`): the
@@ -2381,6 +2393,8 @@ pub fn draw_hud(
                 &craft_shown_filtered,
                 craft_owned,
                 false,
+                guide_item,
+                world.crimson,
                 // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
                 // Journey tuple is `Some` only while `CreativeUI.Draw`'s gate
                 // passes (`frame/draw.rs`'s `journey::blocked`), i.e. exactly
@@ -2727,7 +2741,7 @@ pub fn draw_hud(
         // The HUD batch already carries `Main.UIScale` in the renderer, so
         // the chat coordinates are logical (`1.0`); the fullscreen-map tail
         // passes the applied scale itself.
-        draw_chat(r, lookups, screen, chat_state, 1.0);
+        draw_chat(r, lookups, screen, chat_state, 1.0, pulse, glyph_style);
     }
     // `Main.DrawInterface_35_YouDied` (`Main.cs:46488-46559`): layer 35,
     // after the chat (34) and before the layer-36 cursor. K10-12. Layer 35 is
@@ -3127,6 +3141,10 @@ pub fn draw_hud(
     // (`ClearHoverItem` sets `HoverItem` to air), so no item tooltip /
     // air-slot label paints under the tab label.
     let hover_item = if page_tab_text.is_some() { None } else { hover_item };
+    // `Main.MouseDisplayItem.IsAir` (`Main.cs:3167-3177` + `Item.cs:379-389`):
+    // the `FakeCursorItem.Item` while it is non-air (`FakeCursorItem.cs:13-33`),
+    // else `Main.mouseItem`; `Item.IsAir` is `type <= 0 || stack <= 0`.
+    let mouse_display_air = mouse_display_item_is_air(mouse_item, fake_cursor);
     // c2537 — the air-slot `Main.hoverItemName` label: only an inventory panel
     // cell whose item is air (and not superseded by a journey/crafting/chat
     // `HoverItem`, nor drawn while a cursor stack is carried — layer 33's
@@ -3134,7 +3152,7 @@ pub fn draw_hud(
     // maps the hovered cell to the air slot, so its context is available even
     // though `tooltip::draw_item_tooltip` returns on `count == 0`.
     let air_slot_label: Option<String> = if inventory_open
-        && hover_name_cursor_is_air(mouse_item)
+        && mouse_display_air
         && hover_item.is_some_and(|(_, item)| !slot_non_empty(item))
     {
         open_hover.and_then(air_slot_hover_label)
@@ -3342,7 +3360,7 @@ pub fn draw_hud(
     // `MouseDisplayItem.IsAir` gate refuses the name while a stack rides the
     // cursor (c2539 / a03-005).
     let hotbar_name = closed_hotbar_hover.filter(|&i| {
-        hover_name_cursor_is_air(mouse_item)
+        mouse_display_air
             && !mouse_npc.carried()
             && slot_non_empty(&inventory[i])
             && hover_item.is_none()
@@ -3391,7 +3409,7 @@ pub fn draw_hud(
     }
     if let Some(text) = defense_hover_text
         .as_deref()
-        .filter(|_| hover_name_cursor_is_air(mouse_item) && !mouse_npc.carried())
+        .filter(|_| mouse_display_air && !mouse_npc.carried())
     {
         tooltip::draw_mouse_text(
             r,
@@ -3419,7 +3437,7 @@ pub fn draw_hud(
     // port, now carrying g81's cache-linger arm; the C# has one pass.)
     if let Some(text) = reforge_hover_text
         .as_ref()
-        .filter(|_| hover_name_cursor_is_air(mouse_item) && !mouse_npc.carried())
+        .filter(|_| mouse_display_air && !mouse_npc.carried())
     {
         tooltip::draw_mouse_text(
             r,
@@ -3455,7 +3473,7 @@ pub fn draw_hud(
                     | inventory::HoverRef::SortButton
             )
         );
-    let hover_text_claimed = hover_item_nonempty
+    let other_text_claimed = hover_item_nonempty
         || air_slot_label.is_some()
         || hotbar_name.is_some()
         || pvp_hover_text.is_some()
@@ -3484,13 +3502,17 @@ pub fn draw_hud(
         // tick labels and the bestiary button (`:43581-43608`).
         || journey_hover.as_ref().is_some_and(|h| h.text_drawn)
         || buff_hover_drawn
-        || hover_ref_label_drawn
-        || bestiary_button_hover;
+        || hover_ref_label_drawn;
+    // c22876 — `DrawBestiaryIcon` checks `if (!mouseText & flag)` before
+    // queueing its `MouseTextNoOverride` (`Main.cs:43606`), so the label gate
+    // below reads the OTHER claimants only; the bestiary button itself joins
+    // the shared claim set (it sets `mouseInterface` / the pending text).
+    let hover_text_claimed = other_text_claimed || bestiary_button_hover;
     // `DrawBestiaryIcon` (`Main.cs:42473-42476`): `MouseTextNoOverride(
     // "GameUI.Bestiary")` while the inventory's bestiary button is hovered
     // (K6-22), under `if (!mouseText & flag)` (`Main.cs:43606`). The hover
     // tick lives in the update pass (`world.rs`).
-    if bestiary_button_hover && !hover_text_claimed {
+    if bestiary_button_hover && !other_text_claimed {
         tooltip::draw_mouse_text(
             r,
             lookups,
@@ -3500,6 +3522,21 @@ pub fn draw_hud(
             pulse,
         );
     }
+
+    // `Main.DrawMouseOver`'s head (`Main.cs:44010-44013`):
+    // `if (!LocalPlayer.ghost && LocalPlayer.spectating < 0)
+    // ResourceSetsManager.TryToHoverOverResources();` — the classic life/mana
+    // bar hover (`ClassicPlayerResourcesDisplaySet.TryToHover`, `:184-205` →
+    // `CommonResourceBarMethods.DrawLifeMouseOver/DrawManaMouseOver`), whose
+    // `!Main.mouseText` gate is the earlier-text predicate; its returned
+    // `true` is `Main.mouseText = true`, and `cursorItemIconEnabled = false`
+    // folds into the layer-40 gates below. The port has no `spectating` field;
+    // the ghost gate rides `Player.ghost`.
+    let resource_hover_drawn = if let Some(p) = player.filter(|p| !p.ghost) {
+        resources::try_to_hover(r, lookups, mouse_pos, screen, p, pulse, hover_text_claimed)
+    } else {
+        false
+    };
 
     // `DrawInterface_39_MouseOver` → `Main.DrawMouseOver`
     // (`Main.cs:46311-46315`, `:44004-44123`): the in-world hover texts —
@@ -3535,7 +3572,7 @@ pub fn draw_hud(
     // (drop `Main.cs:44042-44043`, NPC `:44239-44240`), which the sign arm's
     // `!mouseText` gate (`Main.cs:44074`) reads. Remember that this pass drew.
     let mut world_hover_drawn = false;
-    if !hover_text_claimed && !bestiary_open && !emotes_state.menu_open {
+    if !hover_text_claimed && !resource_hover_drawn && !bestiary_open && !emotes_state.menu_open {
         let mouse_world =
             world_hover::mouse_world_point(mouse_pos, camera, zoom, screen);
         // The item walk first (`:44017-44044`), then the NPC walk
@@ -3588,6 +3625,9 @@ pub fn draw_hud(
     // / chest panel / dialog box under the cursor, and the fullscreen bestiary.
     // W4-f22.
     let mouse_text_drawn = hover_text_claimed
+        // `Main.cs:44012` — the resource-bar hover prints through
+        // `MouseTextHackZoom` and raises `Main.mouseText`.
+        || resource_hover_drawn
         // c2541 — the drop/NPC world hover sets `Main.mouseText = true`
         // (`Main.cs:44042-44043`, `:44239-44240`), so the sign arm's
         // `!mouseText` gate (`:44074`) must stay shut.
@@ -3680,7 +3720,7 @@ pub fn draw_hud(
             opaque_tooltip_box,
         );
     }
-    // W4-g79 - `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46310`),
+    // W4-g79 - `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46280`),
     // interface layer 40 after the layer-39 world/sign hover (`:46065-46075`):
     // the held tool's cursor icon while a tile-interaction gate arms
     // `cursorItemIconEnabled` (the paint-tool gates), plus the paint
@@ -3690,7 +3730,7 @@ pub fn draw_hud(
     // `HoveringOverAnNPC || mouseInterface` gate is applied here.
     // c22863 — drawn AFTER the layer-39 `DrawMouseOver` pass (world drop/NPC
     // hover + sign preview), matching `SetupDrawInterfaceLayers` 39 → 40.
-    if !icon_suppressed {
+    if !icon_suppressed && !resource_hover_drawn {
         let (icon_id, icon_push, icon_reversed, _icon_text) = icon_override;
         interact_icon::draw_with_pulse(
             r,
@@ -3708,6 +3748,7 @@ pub fn draw_hud(
             icon_push,
             icon_reversed,
             pulse,
+            mouse_display_air,
         );
     }
     // K10-1: the layer-40 ICON is drawn exactly once, by
@@ -3718,7 +3759,7 @@ pub fn draw_hud(
     // (`Main.cs:46225-46231`) as the icon draw — see
     // [`cursor_icon_text_gate`].
     let mut cursor_icon_text_drawn = false;
-    if !icon_suppressed {
+    if !icon_suppressed && !resource_hover_drawn {
         let (icon_id, _icon_push, _icon_reversed, icon_text) = icon_override;
         let icon_enabled = player.is_some_and(|p| p.cursor_item_icon_enabled);
         if !icon_text.is_empty()
@@ -3728,6 +3769,7 @@ pub fn draw_hud(
                 icon_id,
                 mouse_item,
                 icon_cache,
+                mouse_display_air,
             )
         {
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
@@ -3778,22 +3820,24 @@ pub fn draw_hud(
 /// the non-zero 8/966 kinds, so zero-ness is unchanged. A negative `-1`
 /// sentinel (named-chest hover) still has `num != 0`: its NAME text keeps
 /// drawing while the icon itself fails `num > 0` (`:46252`). `mouse_item` is
-/// the port's `MouseDisplayItem`/`mouseItem` (`interact_icon::interact_icon_gate`'s
-/// IsAir + the `interact_icon::draw_with_pulse` cache lane).
+/// the raw `Main.mouseItem` (`flag2`'s IsAir); `mouse_display_air` is
+/// `MouseDisplayItem.IsAir` (`:46225`, fake cursor + mouse item).
 fn cursor_icon_text_gate(
     icon_enabled: bool,
     held_kind: u16,
     icon_id: i32,
     mouse_item: &ItemSlot,
     icon_cache: (u16, i32),
+    mouse_display_air: bool,
 ) -> bool {
     let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
-    // `Item.IsAir`: `type <= 0 || stack <= 0` (`Item.cs:385`).
-    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
-    let flag = icon_enabled && num != 0 && mouse_air;
+    // `MouseDisplayItem.IsAir` (`Main.cs:3167-3177` + `Item.cs:379-389`).
+    let flag = icon_enabled && num != 0 && mouse_display_air;
     // `flag2`: `_itemIconCacheTime > 0 && mouseItem.type < 1` (`:46227`).
     // Layer 33 zeroes `mouseItem.type` when `stack <= 0` (`Main.cs:46579-
-    // 46582`) before this pass, so `type < 1` is `mouse_air` (`Item.IsAir`).
+    // 46582`) before this pass, so `type < 1` is the raw `Item.IsAir`:
+    // `type <= 0 || stack <= 0` (`Item.cs:379-389`).
+    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
     let cache_live = icon_cache.1 > 0 && mouse_air;
     flag || cache_live
 }
@@ -3890,7 +3934,7 @@ fn closed_hotbar_notify_projectile(
     counts[1098] > 0 || counts[1123] > 0
 }
 
-/// `Player.HasItem(905)` (`Player.cs:55894-55904`): the Coin Gun scan over
+/// `Player.HasItem(905)` (`Player.cs:56621-56631`): the Coin Gun scan over
 /// the full 58 carry slots — the grid PLUS the coin/ammo rows
 /// (`inv::INV_SLOTS` = 50 + 4 + 4). The C# keeps all 58 in one array; the
 /// port splits them, so the scan walks the three (`research/128 §4.4` —
@@ -3905,7 +3949,7 @@ fn has_coin_gun(inventory: &[ItemSlot; INV], equip: &inv::EquipSlots) -> bool {
 /// `DrawInterface_27_Inventory` → `DrawInventory` → `CreativeMenu.Draw`
 /// (`Main.cs:46869-46878`, `:42798`): the Journey powers panel / Creative
 /// toggle draws only while the inventory is open, and the layer-11 options
-/// stop (`Main.cs:46160-46173`) prevents layer 27 from running at all.
+/// stop (`Main.cs:47393-47406`) prevents layer 27 from running at all.
 fn journey_draw_visible(inventory_open: bool, options_window_open: bool) -> bool {
     inventory_open && !options_window_open
 }
@@ -3922,11 +3966,25 @@ fn super_cart_hover_label(enabled_super_cart: bool) -> String {
     })
 }
 
-/// `MouseDisplayItem.IsAir` (`Main.cs:3167-3177` + `Item.cs:385`) for the
-/// layer-33 `hoverItemName` gate (`Main.cs:46583`): the hover name, defense
-/// and reforge `hoverItemName` texts draw only while no stack rides the cursor.
+/// `Item.IsAir` (`Item.cs:379-389`: `type <= 0 || stack <= 0`) for the raw
+/// `Main.mouseItem`, used by the layer-33 `hoverItemName` gate
+/// (`Main.cs:46583`): the hover name, defense and reforge `hoverItemName`
+/// texts draw only while no stack rides the cursor. The `MouseDisplayItem`
+/// arm (fake cursor + mouse item) is [`mouse_display_item_is_air`].
 fn hover_name_cursor_is_air(mouse_item: &ItemSlot) -> bool {
-    mouse_item.count == 0
+    mouse_item.kind == 0 || mouse_item.count == 0
+}
+
+/// `Main.MouseDisplayItem.IsAir` (`Main.cs:3167-3177`): while
+/// `FakeCursorItem.Item` is non-air (`FakeCursorItem.cs:13-33` — type and
+/// stack clear together, `_type <= 0 || _stack <= 0` is air) it shadows
+/// `Main.mouseItem`, so the display item is air only when both are air
+/// (`Item.IsAir`, `Item.cs:379-389`).
+fn mouse_display_item_is_air(
+    mouse_item: &ItemSlot,
+    fake_cursor: &crate::banners::FakeCursorItem,
+) -> bool {
+    (fake_cursor.item_type() <= 0 || fake_cursor.stack() <= 0) && hover_name_cursor_is_air(mouse_item)
 }
 
 /// `DrawInterface_33_MouseText`'s `hoverItemName` origin offset under
@@ -3995,7 +4053,8 @@ fn slot_non_empty(slot: &ItemSlot) -> bool {
 /// `:17088`): the item 5075 check. `UpdateVisibleAccessories`
 /// (`Player.cs:37092-37144`) walks armour slots 3..9 under the
 /// `IsItemSlotUnlockedAndUsable` gate and `!hideVisibleAccessory[i]`
-/// (`:37096-37132`), then vanity slots 13..19 unconditionally (`:37134-37143`),
+/// (`:37096-37132`), then vanity slots 13..19 under the same
+/// `IsItemSlotUnlockedAndUsable(j)` gate (`:37134-37144`),
 /// each through `GetEffectiveArmor(i)` (`:5712`) and `UpdateVisibleAccessory`
 /// (`:37333-37336`). `ItemIsVisuallyIncompatible`'s visual arms are not
 /// modelled in the port (they never reject item 5075: its five gates read
@@ -4066,7 +4125,7 @@ pub struct ShopTooltipState<'a> {
     pub sellback: &'a crate::shop::SellbackHelper,
 }
     // S1-W4-g81 residuals + W4-g86 research/244 phase 1 —
-    // `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46310`): the
+    // `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46280`): the
     // cursor-side item icon. Layer 40 draws AFTER the cursor (36) /
     // debug (37) / carried head (38) / mouse-over (39) — the layer list
     // `:46053-46075` — so the block rides after `cursor::draw` above (the
@@ -4074,29 +4133,29 @@ pub struct ShopTooltipState<'a> {
     // on screen, override or normal). The wiring/mining tools' latch
     // (`Player.cs:46756-46760`/`:45620-45624`) arms `icon_enabled` in reach;
     // the cache linger draws the last kind for 10 frames after the tool
-    // leaves reach (`:45063`'s `_itemIconCacheTime > 0 && mouseItem.type < 1`).
+    // leaves reach (`:46227`'s `_itemIconCacheTime > 0 && mouseItem.type < 1`).
     // The icon rides `ItemSlot.DrawItemIcon` at context 21, sizeLimit 9999
     // (no clamp), centred on `mouse + (10 + Push, 10 + Push) +
-    // hitbox.Size()*cursorScale/2` (`:45089-45092`).
+    // hitbox.Size()*cursorScale/2` (`:46254-46257`).
     //
-    // The ID-override arm (g81's declared gap, NOW PORTED — `:45057-45060`):
+    // The ID-override arm (g81's declared gap, NOW PORTED — `:46221-46224`):
     // `cursorItemIconID != 0` REPLACES the held kind (the tile-hover decode /
     // the ItemCheck head's bait/solution id). The override forces
-    // `currentColor = White, color = default` (`:45074-45078`), Push offsets
-    // the icon (`:45089`), Reversed flips it (`:45083-45086`), Text draws
-    // `MouseText(Text, 0, 0)` (`:45102-45105`). The `!flag` linger path swaps
-    // the cached kind with the live ID around the draw (`:45067-45071`/
-    // `:45111-45114`) - the swap-back leaves the field unchanged, so the
+    // `currentColor = White, color = default` (`:46239-46243`), Push offsets
+    // the icon (`:46254`), Reversed flips it (`:46248-46251`), Text draws
+    // `MouseText(Text, 0, 0)` (`:46267-46270`). The `!flag` linger path swaps
+    // the cached kind with the live ID around the draw (`:46232-46236`/
+    // `:46276-46279`) - the swap-back leaves the field unchanged, so the
     // port draws `num` in both lanes (the cache id is never drawn).
     //
     // DEFERRED halves (documented, no feed exists on this branch): the
-    // UsingBiomeTorches 8/966 swap (`:45045-45056` — needs the player's
+    // UsingBiomeTorches 8/966 swap (`:46209-46220` — needs the player's
     // zones at draw, the light-feed precedent computes it sim-side), the
-    // TryGetAmmo sub-icon (`:45093-45100`/`:45117-45144` — FindPaintOrCoating
+    // TryGetAmmo sub-icon (`:46258-46265` — FindPaintOrCoating
     // + the FlexibleTileWand system), the painted-held overlay
-    // (`:45106-45110` — the port's ItemSlot carries no per-item color),
-    // ItemSlot.GetItemLight (`:45081`) and the held-slot GetAlpha/GetColor
-    // (`:45072-45073` — the port draws the icon plain white, the g81
+    // (`:46271-46275` — the port's ItemSlot carries no per-item color),
+    // ItemSlot.GetItemLight (`:46246`) and the held-slot GetAlpha/GetColor
+    // (`:46237-46238` — the port draws the icon plain white, the g81
     // stand-in kept).
 
 /// Maps an `inventory::HoverRef` (which panel the pointer is over) to the item it
@@ -4137,7 +4196,7 @@ mod tests {
     use super::*;
 
     /// W4-f28 salvage (research/128 §4.4): `Player.HasItem(905)`
-    /// (`Player.cs:55894-55904`) scans 58 slots — the grid plus the coin
+    /// (`Player.cs:56621-56631`) scans 58 slots — the grid plus the coin
     /// (50-53) and ammo (54-57) rows. A Coin Gun parked in a coin or ammo
     /// cell must satisfy the coin-damage gate; the old `.take(58)` over
     /// the 50-slot grid slice missed them. An empty stack never counts.
@@ -4183,40 +4242,40 @@ mod tests {
         let empty_stack = ItemSlot { kind: 40, count: 0, ..EMPTY_SLOT };
         // The altar hover (ID 6135) overrides a held Copper Pickaxe (1).
         assert_eq!(
-            interact_icon::layer40_selection(true, 6135, 1, &air, (0, 0)),
+            interact_icon::layer40_selection(true, 6135, 1, &air, (0, 0), true),
             Some((6135, true)),
             "the override replaces the held kind (:46221-46224)"
         );
         // The override fires with an EMPTY held slot — the C# num comes
         // from the ID, not the stack.
         assert_eq!(
-            interact_icon::layer40_selection(true, 1293, 0, &air, (0, 0)),
+            interact_icon::layer40_selection(true, 1293, 0, &air, (0, 0), true),
             Some((1293, true))
         );
         // ID 0: the held kind is the icon (the g81 held-kind arm).
         assert_eq!(
-            interact_icon::layer40_selection(true, 0, 509, &air, (0, 0)),
+            interact_icon::layer40_selection(true, 0, 509, &air, (0, 0), true),
             Some((509, true))
         );
         // The live gate: disabled → no live icon even with a lit ID…
         assert_eq!(
-            interact_icon::layer40_selection(false, 6135, 1, &air, (0, 0)),
+            interact_icon::layer40_selection(false, 6135, 1, &air, (0, 0), true),
             None
         );
         // …a carried cursor stack (MouseDisplayItem NOT air) → same.
         assert_eq!(
-            interact_icon::layer40_selection(true, 6135, 1, &carried, (0, 0)),
+            interact_icon::layer40_selection(true, 6135, 1, &carried, (0, 0), false),
             None
         );
         // An empty held slot with ID 0 draws nothing (num == 0).
         assert_eq!(
-            interact_icon::layer40_selection(true, 0, 0, &air, (0, 0)),
+            interact_icon::layer40_selection(true, 0, 0, &air, (0, 0), true),
             None
         );
         // The linger (`cacheTime > 0`, mouse type < 1, live gate shut) draws
         // the LIVE `num`, not the cached id (the swap is net-zero).
         assert_eq!(
-            interact_icon::layer40_selection(false, 6135, 1, &air, (509, 7)),
+            interact_icon::layer40_selection(false, 6135, 1, &air, (509, 7), true),
             Some((6135, false)),
             "the linger draws the live kind (the cache id is never drawn)"
         );
@@ -4224,18 +4283,24 @@ mod tests {
         // 46582`) before layer 40 reads `type < 1` (`:46227`), so an empty
         // stack of a real kind lingers too (live gate shut — disabled).
         assert_eq!(
-            interact_icon::layer40_selection(false, 0, 1, &empty_stack, (509, 7)),
+            interact_icon::layer40_selection(false, 0, 1, &empty_stack, (509, 7), true),
             Some((1, false))
         );
         // A carried cursor stack kills the linger too.
         assert_eq!(
-            interact_icon::layer40_selection(false, 0, 1, &carried, (509, 7)),
+            interact_icon::layer40_selection(false, 0, 1, &carried, (509, 7), false),
             None
         );
         // The sign arm's -1 sentinel: enabled, non-zero num — but `num > 0`
         // (:46252) refuses the draw.
         assert_eq!(
-            interact_icon::layer40_selection(true, -1, 1, &air, (0, 0)),
+            interact_icon::layer40_selection(true, -1, 1, &air, (0, 0), true),
+            None
+        );
+        // An armed FakeCursorItem (`MouseDisplayItem` not air, `Main.cs:3167-3177`)
+        // closes the live lane even with an air mouse item.
+        assert_eq!(
+            interact_icon::layer40_selection(true, 6135, 1, &air, (0, 0), false),
             None
         );
     }
@@ -4287,11 +4352,11 @@ mod tests {
         );
     }
 
-    /// The corner chat's row anchor (`RemadeChatMonitor.cs:83`):
+    /// The corner chat's row anchor (`RemadeChatMonitor.cs:84`):
     /// `(88, screenHeight - 30 - 28 - row*22)` — x=88, the newest row 58 px
-    /// above the bottom edge, each older row 22 px higher. The input strip
-    /// sits at `(88, screenHeight - 30)` (`Main.cs:40987`), so row 0 is one
-    /// 28 px gap above it.
+    /// above the bottom edge, each older row 22 px higher. The input line
+    /// sits at `(88, screenHeight - 30)` (`Main.cs:42073`; the `Text_Back`
+    /// strip at `:42037-42057`), so row 0 is one 28 px gap above it.
     #[test]
     fn the_chat_rows_anchor_at_the_csharp_constants() {
         let screen_y = 900.0;
@@ -4314,9 +4379,9 @@ mod tests {
         assert_eq!(chat.visible_lines(chat.open).count(), 1);
     }
 
-    /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`,
-    /// `:376-382`): the four shadow directions at the default spread 2 — the
-    /// chat rows and the input line draw all four (K8-14).
+    /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:335-346`,
+    /// over `ShadowDirections` `:30-35`): the four shadow directions at the
+    /// default spread 2 — the chat rows and the input line draw all four (K8-14).
     #[test]
     fn the_chat_shadow_ring_is_the_four_side_two_px_set() {
         assert_eq!(
@@ -4599,7 +4664,8 @@ mod tests {
 
     /// c2529 — `hasRainbowCursor` (`Player.cs:2002`) is only set for the slots
     /// `UpdateVisibleAccessories` (`Player.cs:37092-37144`) walks: 3..9 need
-    /// `!hideVisibleAccessory[i]`, 13..19 always, and `miscEquips` is never
+    /// `!hideVisibleAccessory[i]`, 13..19 need `IsItemSlotUnlockedAndUsable(j)`
+    /// (`:37136`), and `miscEquips` is never
     /// scanned (`UpdateVisibleAccessory`'s 5075 arm `:37333-37336`). The old
     /// inline scan covered every armor slot (hidden included) plus misc equips.
     #[test]
@@ -4615,11 +4681,35 @@ mod tests {
             "`!hideVisibleAccessory[i]` gate (`Player.cs:37129-37132`)"
         );
         hide[3] = false;
-        // Vanity accessory slot 13 has no hide gate (`:37134-37143`).
+        // Vanity accessory slot 13 has no hide gate, but the slot-18/19
+        // unlock gate (`:37136`) still applies (`IsItemSlotUnlockedAndUsable`).
         equip.armor[3] = EMPTY_SLOT;
         equip.armor[13] = rainbow;
         hide[9] = true;
         assert!(has_rainbow_cursor(None, &equip, &hide), "vanity 13 always counts");
+        // Some(player) witness: a fresh player has no Demon Heart / Master
+        // mode, so slots 18 and 19 are locked and skipped (`:37136`).
+        let world = tr_core::world::World::new("t".into(), 64, 800);
+        let p = Player::spawn(&world);
+        equip.armor[13] = EMPTY_SLOT;
+        equip.armor[19] = rainbow;
+        assert!(
+            !has_rainbow_cursor(Some(&p), &equip, &hide),
+            "slot 19 needs Master mode (`:37136`)"
+        );
+        equip.armor[19] = EMPTY_SLOT;
+        equip.armor[18] = rainbow;
+        assert!(
+            !has_rainbow_cursor(Some(&p), &equip, &hide),
+            "slot 18 needs the Demon Heart + expert (`:37136`)"
+        );
+        equip.armor[18] = EMPTY_SLOT;
+        equip.armor[13] = rainbow;
+        assert!(
+            has_rainbow_cursor(Some(&p), &equip, &hide),
+            "slot 13 is unlocked and usable on a fresh player"
+        );
+        equip.armor[13] = EMPTY_SLOT;
         // miscEquips is a separate C# array; it never fed UpdateVisibleAccessory.
         equip.armor[13] = EMPTY_SLOT;
         equip.misc_equips[0] = rainbow;
@@ -4714,7 +4804,7 @@ mod tests {
     /// c2534 — `CreativeMenu.Draw` runs inside `DrawInventory`
     /// (`Main.cs:42798`), which only runs while `playerInventory`
     /// (`:46869-46878`), and the layer-11 options stop keeps layer 27 from
-    /// running (`:46160-46173`).
+    /// running (`:47393-47406`).
     #[test]
     fn c2534_journey_panel_needs_open_inventory_without_options() {
         assert!(journey_draw_visible(true, false));
@@ -4795,6 +4885,30 @@ mod tests {
             count: 1,
             prefix: 0
         }));
+        // `Item.IsAir` is `type <= 0 || stack <= 0` (`Item.cs:379-389`): a
+        // zero-kind slot with a nonzero stack is still air.
+        assert!(hover_name_cursor_is_air(&ItemSlot {
+            kind: 0,
+            name: "",
+            count: 5,
+            prefix: 0
+        }));
+        // `MouseDisplayItem.IsAir` (`Main.cs:3167-3177`): an armed
+        // `FakeCursorItem` (`FakeCursorItem.cs:13-33`) shadows the mouse item,
+        // so the display item is not air even with an empty mouse item.
+        let mut fake = crate::banners::FakeCursorItem::default();
+        assert!(mouse_display_item_is_air(&EMPTY_SLOT, &fake));
+        fake.add(99, 1, 0);
+        assert!(!mouse_display_item_is_air(&EMPTY_SLOT, &fake));
+        assert!(!mouse_display_item_is_air(
+            &ItemSlot { kind: 2, name: "", count: 1, prefix: 0 },
+            &fake
+        ));
+        fake.reset();
+        assert!(mouse_display_item_is_air(
+            &ItemSlot { kind: 0, name: "", count: 5, prefix: 0 },
+            &fake
+        ));
         let mouse = Vec2::new(100.0, 50.0);
         assert_eq!(hover_name_mouse(mouse, false), mouse);
         assert_eq!(hover_name_mouse(mouse, true), Vec2::new(102.0, 52.0));
@@ -4814,30 +4928,34 @@ mod tests {
         let carried = ItemSlot { kind: 9, count: 3, ..EMPTY_SLOT };
         let empty_stack = ItemSlot { kind: 9, count: 0, ..EMPTY_SLOT };
         // Named chest: id -1 sentinel, enabled, empty cursor -> flag true.
-        assert!(cursor_icon_text_gate(true, 1, -1, &air, (0, 0)));
+        assert!(cursor_icon_text_gate(true, 1, -1, &air, (0, 0), true));
         // Disabled with no live cache: the text must NOT draw (the bug).
-        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (0, 0)));
-        assert!(!cursor_icon_text_gate(false, 0, 306, &air, (0, 0)));
+        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (0, 0), true));
+        assert!(!cursor_icon_text_gate(false, 0, 306, &air, (0, 0), true));
         // `num == 0` (no override, air held) fails the live flag even enabled.
-        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0)));
+        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0), true));
         // The cache lane still passes: cacheTime > 0 && mouse type < 1
         // (`:46227`).
-        assert!(cursor_icon_text_gate(false, 0, 0, &air, (306, 1)));
-        assert!(cursor_icon_text_gate(true, 0, 0, &air, (306, 1)));
+        assert!(cursor_icon_text_gate(false, 0, 0, &air, (306, 1), true));
+        assert!(cursor_icon_text_gate(true, 0, 0, &air, (306, 1), true));
         // A carried cursor stack fails BOTH: MouseDisplayItem not air and
         // mouseItem.type >= 1.
-        assert!(!cursor_icon_text_gate(true, 1, -1, &carried, (306, 7)));
+        assert!(!cursor_icon_text_gate(true, 1, -1, &carried, (306, 7), false));
         // Empty stack of a real kind: layer 33 zeroes `mouseItem.type` at
         // `stack <= 0` (`Main.cs:46579-46582`), so `type < 1` holds and the
         // linger passes whether or not the live flag is enabled.
-        assert!(cursor_icon_text_gate(true, 1, -1, &empty_stack, (306, 7)));
-        assert!(cursor_icon_text_gate(false, 1, -1, &empty_stack, (306, 7)));
+        assert!(cursor_icon_text_gate(true, 1, -1, &empty_stack, (306, 7), true));
+        assert!(cursor_icon_text_gate(false, 1, -1, &empty_stack, (306, 7), true));
         // Cache time 0 is not live.
-        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (306, 0)));
+        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (306, 0), true));
         // Held-kind path (icon_id == 0) when enabled: nonzero held kind passes
         // `num != 0`; an air held slot fails.
-        assert!(cursor_icon_text_gate(true, 5, 0, &air, (0, 0)));
-        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0)));
+        assert!(cursor_icon_text_gate(true, 5, 0, &air, (0, 0), true));
+        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0), true));
+        // An armed `FakeCursorItem` makes `MouseDisplayItem.IsAir` false
+        // (`Main.cs:3167-3177`), closing the live flag while the raw mouse
+        // item is still air.
+        assert!(!cursor_icon_text_gate(true, 1, -1, &air, (0, 0), false));
     }
 
     /// F379/c2601 — `Main.HoverOverCraftingItemButton` (`Main.cs:43389-43392`):
@@ -5026,7 +5144,7 @@ mod tests {
     }
 }
 
-/// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:83`):
+/// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:84`):
 /// `new Vector2(88f, Main.screenHeight - 30 - 28 - num5 * 22)` — the
 /// bottom-left corner above the hotbar, newest row lowest, 22 px apart.
 fn chat_row_anchor(screen_y: f32, row: usize) -> Vec2 {
@@ -5034,7 +5152,7 @@ fn chat_row_anchor(screen_y: f32, row: usize) -> Vec2 {
 }
 
 /// `ChatManager.DrawColorCodedStringWithShadow`'s default `spread = 2f`
-/// (`ChatManager.cs:333`, `:341`) over `ShadowDirections` (`:376-382`):
+/// (`ChatManager.cs:335`, `:343`) over `ShadowDirections` (`:30-35`):
 /// `-X, +X, -Y, +Y`. Every chat row and the input line draw four black
 /// passes at ±2 before the colour (K8-14).
 pub(crate) const CHAT_SHADOW: [[f32; 2]; 4] = [
@@ -5083,6 +5201,22 @@ pub(crate) fn chat_input_spans(
     spans
 }
 
+/// `ChatManager.WaveColor` (`ChatManager.cs:38-44`):
+/// `num = mouseTextColor / 255f; color = Color.Lerp(color, Color.Black,
+/// 1f - num); color.A = mouseTextColor;`. XNA `Color.Lerp` truncates each
+/// channel to a byte — `(byte)(c + (0 - c) * (1 - num))` = `floor(c * m / 255)`
+/// — so `m == 0` renders transparent black (`Lerp(..., 1)`), not full bright.
+/// Returns the renderer tint `[r/255, g/255, b/255, m/255]`.
+pub(crate) fn chat_wave_color(c: [u8; 3], m: u8) -> [f32; 4] {
+    let num = m as f32 / 255.0;
+    let amount = 1.0 - num;
+    let ch = |v: u8| -> f32 {
+        let f = v as f32;
+        (f + (0.0 - f) * amount) as u8 as f32 / 255.0
+    };
+    [ch(c[0]), ch(c[1]), ch(c[2]), num]
+}
+
 /// The chat draw (`Main.DrawPlayerChat`, `Main.cs:40923-40999` +
 /// `RemadeChatMonitor.DrawChat`): the blinker and the input strip live
 /// inside the `drawingPlayerChat` arm only (`:40932-40996`), but
@@ -5090,8 +5224,8 @@ pub(crate) fn chat_input_spans(
 /// (`:40997`) — the fresh lines stay visible in the corner while the input
 /// is closed, gated per line by `CanBeShownWhenChatIsClosed`
 /// (`ChatMessageContainer.cs:23`). Rows anchor at
-/// `(88, screenHeight - 30 - 28 - i*22)` (`RemadeChatMonitor.cs:83`),
-/// the input strip at `(88, screenHeight - 30)` (`Main.cs:40987`).
+/// `(88, screenHeight - 30 - 28 - i*22)` (`RemadeChatMonitor.cs:84`),
+/// the input line at `(88, screenHeight - 30)` (`Main.cs:42073`).
 /// Also called from the fullscreen map's draw tail (`Main.cs:63865`'s
 /// `DrawPlayerChat`, W4-e18 final sweep) — the same pass, the map batch, drawn
 /// under `UIScaleMatrix` (`Main.cs:63862-63865`). `ui_scale` is `Main.UIScale`:
@@ -5124,6 +5258,11 @@ pub fn draw_chat(
     // `Main.UIScale`.
     let s = ui_scale;
     let width_limit = crate::chat::chat_line_width_limit(screen.x, ui_scale);
+    if !chat.open {
+        // `SetIMEPanelAnchor` only runs inside `drawingPlayerChat`
+        // (`Main.cs:42017-42082`); the closed input releases the anchor.
+        chat.ime_anchor = None;
+    }
     if chat.open {
         // `Main.cs:42017-42031`: the blinker advances once per drawn frame.
         chat.blink_frame();
@@ -5194,13 +5333,25 @@ pub fn draw_chat(
         // appends the blinker snippet — the span order lives in
         // [`chat_input_spans`]. The four ±2 shadow passes stay (K8-14).
         //
-        // Residual (cross-file, F149 c2546): `ChatMonitor` has no
-        // `ime_composition` field yet (crates/tr-app/src/chat.rs), winit's
-        // `Ime::Preedit`/`Commit` events are not fed (crates/tr-app/src/app/
-        // loop.rs), and the `SetIMEPanelAnchor((88 + x, screenHeight - 36), 0)`
-        // panel anchor (`:42061-42062`) has no renderer/window API; the input
-        // passes `""` until that feed lands.
-        let input_spans = chat_input_spans(&chat.text, "", chat.blink_on);
+        // `SetIMEPanelAnchor(new Vector2(88 + x, screenHeight - 36), 0)`
+        // (`:42061-42062`): `x` is the width of the parsed `chatText` list
+        // BEFORE the composition and blinker appends. The anchor is recorded
+        // on the monitor (`logical * s`) for `app/loop.rs` to push into the
+        // window's `set_ime_cursor_area`.
+        let typed_spans = chat_input_spans(&chat.text, "", false);
+        let mut anchor_x = 88.0f32;
+        for span in &typed_spans {
+            anchor_x += match span.kind {
+                crate::chat::ChatSnippetKind::Item => 24.0,
+                crate::chat::ChatSnippetKind::Glyph { .. } => 26.0,
+                _ => text::hud_text_width(r, lookups, &span.text, 1.0),
+            };
+        }
+        chat.ime_anchor = Some((anchor_x * s, (screen.y - 36.0) * s));
+        // The live IME composition (`Platform.Get<IImeService>().CompositionString`,
+        // `:42063-42067`) is fed from winit `Ime::Preedit`/`Commit` in
+        // `app/loop.rs` onto `ChatMonitor::ime_composition`.
+        let input_spans = chat_input_spans(&chat.text, &chat.ime_composition, chat.blink_on);
         let input_y = (screen.y - 30.0) * s;
         for [dx, dy] in CHAT_SHADOW {
             let mut x = 88.0 * s;
@@ -5224,7 +5375,10 @@ pub fn draw_chat(
                 }
             }
         }
-        let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
+        // `ChatManager.WaveColor` over the default-White input snippet: the
+        // raw `Main.mouseTextColor` (no 0→255 substitution; `m == 0` is
+        // `Color.Lerp(color, Black, 1)` = transparent black, `ChatManager.cs:38-44`).
+        let m = chat.wave_color;
         let f = m as f32 / 255.0;
         let mut x = 88.0 * s;
         for span in &input_spans {
@@ -5256,12 +5410,7 @@ pub fn draw_chat(
                 _ => {}
             }
             // `ChatManager.WaveColor` over the default-White input snippet.
-            let c = [
-                span.color[0] as f32 / 255.0 * f,
-                span.color[1] as f32 / 255.0 * f,
-                span.color[2] as f32 / 255.0 * f,
-                f,
-            ];
+            let c = chat_wave_color(span.color, m);
             x += text::hud_text_run(r, lookups, x, input_y, s, c, &span.text);
         }
     }
@@ -5286,18 +5435,10 @@ pub fn draw_chat(
             }];
             spans = fallback.as_slice();
         }
-        let wave = |c: [u8; 3]| -> [f32; 4] {
-            // `ChatManager.WaveColor` (`ChatManager.cs:37-42`): Lerp toward
-            // black by `1 - mouseTextColor/255` (RGB x m/255), alpha = m/255.
-            let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
-            let f = m as f32 / 255.0;
-            [
-                c[0] as f32 / 255.0 * f,
-                c[1] as f32 / 255.0 * f,
-                c[2] as f32 / 255.0 * f,
-                f,
-            ]
-        };
+        // `ChatManager.WaveColor` (`ChatManager.cs:38-44`) over the row's
+        // `GetVisibleColor`: `Color.Lerp(color, Black, 1 - m/255)` with the
+        // byte-truncated channels and `A = m` ([`chat_wave_color`]).
+        let wave = |c: [u8; 3]| -> [f32; 4] { chat_wave_color(c, chat.wave_color) };
         for [dx, dy] in CHAT_SHADOW {
             let mut x = ax;
             for span in spans {
@@ -5327,12 +5468,27 @@ pub fn draw_chat(
         let mut x = ax;
         for span in spans {
             match span.kind {
-                crate::chat::ChatSnippetKind::Glyph { .. } => {
+                crate::chat::ChatSnippetKind::Glyph { index, style } => {
+                    // `GlyphSnippet.UniqueDraw` colour pass
+                    // (`GlyphTagHandler.cs:120-145`); the shadow pass above
+                    // skips it (`color != Color.Black`, `:123`).
+                    draw_chat_glyph(
+                        r,
+                        lookups,
+                        index,
+                        style,
+                        x,
+                        ay,
+                        s,
+                        glyph_style,
+                        pulse.global_time,
+                        wave(span.color),
+                    );
                     x += 26.0 * s;
                     continue;
                 }
                 crate::chat::ChatSnippetKind::Item => {
-                    draw_chat_item_icon(r, lookups, span, x, ay, s);
+                    draw_chat_item_icon(r, lookups, span, x, ay, s, pulse);
                     x += 24.0 * s;
                     continue;
                 }
@@ -5359,6 +5515,7 @@ pub(crate) fn draw_chat_item_icon(
     x: f32,
     y: f32,
     ui_scale: f32,
+    pulse: UiPulse,
 ) {
     let tag = span.text_original.replacen("[item", "[i", 1);
     let Some(item) = crate::chat::item_from_tag(&tag) else {
@@ -5377,10 +5534,61 @@ pub(crate) fn draw_chat_item_icon(
         false,
         slot_scale,
         [1.0; 4],
-        UiPulse::default(),
+        pulse,
         None,
         0,
         true,
         false,
     );
+}
+
+/// `GlyphTagHandler.GlyphSnippet.UniqueDraw` (`GlyphTagHandler.cs:120-145`):
+/// draws the `TextureAssets.TextGlyph[0]` (`Images/UI/Glyphs_0`) `25 x 3` frame
+/// at the snippet position (`GlyphsScale` / `GlyphsOffset` are the stock
+/// `1` / `0`, `:152-154`). Row = `ForcedStyle` else `GlyphSnippet.GlyphStyle`
+/// (`settings.glyph_style`) else `GetAutoRow` (row 0 outside Steam,
+/// `:82-118`); index 25 blinks between frames 17/18 every 0.3 s
+/// (`GlobalTimeWrappedHourly % 0.6f < 0.3f`, `:138`). The shadow pass passes
+/// `Color.Black` and is skipped by the caller (`:123`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_chat_glyph(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    index: i32,
+    style: Option<u8>,
+    x: f32,
+    y: f32,
+    ui_scale: f32,
+    glyph_style: i32,
+    global_time: f32,
+    color: [f32; 4],
+) {
+    let Some(sheet) = lookups.ui_glyph_sheet else {
+        return;
+    };
+    let row: i32 = match style {
+        Some(s) => s as i32,
+        None if glyph_style >= 0 => glyph_style,
+        None => 0,
+    }
+    .clamp(0, 2);
+    let frame_x = if index == 25 {
+        if global_time % 0.6 < 0.3 { 17 } else { 18 }
+    } else {
+        index
+    };
+    if !(0..25).contains(&frame_x) {
+        return;
+    }
+    let fw = sheet.width as f32 / 25.0;
+    let fh = sheet.height as f32 / 3.0;
+    if fw <= 0.0 || fh <= 0.0 {
+        return;
+    }
+    let aw = lookups.atlas_size.0 as f32;
+    let ah = lookups.atlas_size.1 as f32;
+    let sx = sheet.x as f32 + fw * frame_x as f32;
+    let sy = sheet.y as f32 + fh * row as f32;
+    let uv = [sx / aw, sy / ah, (sx + fw) / aw, (sy + fh) / ah];
+    r.push_ui_sprite([x, y], [fw * ui_scale, fh * ui_scale], uv, color);
 }

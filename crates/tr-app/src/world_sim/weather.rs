@@ -46,6 +46,21 @@ fn weather_atmo(app: &App) -> f32 {
 /// `max(1, day_rate)` (`Main.cs:61902-61906`).
 pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
     let day_rate = weather_day_rate(app);
+    let is_host = matches!(app.net, crate::app::NetRole::Host(_));
+    // `Main.gameMenu`: the in-game chest/sign/debug keyboard overlay is
+    // `Main.InGameUI` and never sets `Main.gameMenu` (`IngameFancyUI` only
+    // reads it), matching `app/frame.rs`'s `autosave_tick` predicate.
+    let in_world_keyboard = matches!(
+        app.front.as_ref(),
+        Some(crate::app::flow::FrontScreen::Keyboard(s))
+            if matches!(
+                s.tail,
+                crate::app::flow::KeyboardTail::ChestRename
+                    | crate::app::flow::KeyboardTail::SignEdit
+                    | crate::app::flow::KeyboardTail::DebugCommandSearch
+                    | crate::app::flow::KeyboardTail::DebugLoadoutSearch
+            )
+    );
     // `Rain.cs`'s per-call Main statics, gathered once per frame (the vanilla
     // reads them live inside MakeRain/NewRain/Update — constant per frame).
     let inputs = crate::rain::RainInputs {
@@ -78,10 +93,11 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
         any_danger: crate::world_sim::npcs::any_danger(app),
         gfx_quality: app.gfx_quality.quality,
         remix_world: app.wind.remix_world,
-        // `Main.gameMenu` (g67b fold): the frame gates the weather cluster
-        // out of menus, so this is false in production — carried for shape
-        // (the residual-drop menu tick, `Rain.cs:103-109`).
-        game_menu: app.menu.is_some() || app.front.is_some(),
+        // `Main.gameMenu` (g67b fold): `menu || front`, minus the in-world
+        // keyboard overlay (`Main.InGameUI`, not a menu).
+        game_menu: app.menu.is_some() || (app.front.is_some() && !in_world_keyboard),
+        // `Main.netMode == 2` (`Rain.cs:32` host early-out in `MakeRain`).
+        is_host_netmode2: is_host,
     };
     // g67's splash drain (transplanted, docs/research/83 §3): the collision
     // splashes drain into the shared `DustPool` (the d50 contract) —
@@ -548,6 +564,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     let mut night_raining = false;
     let mut max_raining_changed = false;
     let mut homeless_events = 0u32;
+    let mut homeless_arrivals: Vec<crate::npc::NpcKind> = Vec::new();
     let not_client = !app.is_client();
     let is_host = matches!(app.net, crate::app::NetRole::Host(_));
     let (scr_w, scr_h) = app.screen_size();
@@ -945,6 +962,10 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 &world,
                 ready,
                 day_rate,
+                // `Main.expertMode => Main.Difficulty >= Expert`
+                // (`Main.cs:2899`) — the live difficulty incl. Journey
+                // override (`App::world_difficulty`, captured at the top).
+                travel_difficulty,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
             ) {
                 let started = start_slime_rain(
@@ -1116,6 +1137,13 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 if app.town_arrival.check_ran {
                     app.town_arrival.prioritized = app.town_arrival.priority_before_check;
                 }
+                // c21858: the `:4973` `LastFoundHouse` retry returns only on
+                // `Successful`, which arms `homelessSpawnTimeout = 54000`
+                // (`WorldGen.cs:4973-4976`). Detect that arrival here so the
+                // caller fires its event 18 / roster-achievement tail
+                // (`:5488-5518`), which spawn_town_npc leaves to the caller.
+                let npcs_before_homeless = app.npcs.len();
+                let timeout_before_homeless = app.town_spawn.homeless_spawn_timeout;
                 homeless_events += crate::town_spawn::spawn_homeless_npc(
                     world,
                     &mut app.npcs,
@@ -1124,8 +1152,16 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                     &mut app.town_spawn,
                     app.player.as_ref(),
                     app.rngs.stream(crate::app::RngKey::UpdateTime),
+                    &app.shimmered_npcs,
                     &mut app.chat,
                 );
+                if app.town_spawn.homeless_spawn_timeout == 54000
+                    && timeout_before_homeless != 54000
+                {
+                    if let Some(kind) = app.npcs.get(npcs_before_homeless).map(|n| n.kind) {
+                        homeless_arrivals.push(kind);
+                    }
+                }
                 if app.town_arrival.check_ran {
                     app.town_arrival.prioritized = check_value;
                 }
@@ -1136,6 +1172,17 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // the mutable pass releases the field borrows.
     for _ in 0..homeless_events {
         let _ = app.notify_progression_net(8);
+    }
+    // c21858 — the `Successful` `LastFoundHouse` retry's `SpawnTownNPC` tail
+    // (`WorldGen.cs:5488-5518`): Truffle fires IT_CAN_TALK (18) + the host
+    // world repush (`SendData(7)`), and every arrival re-runs the roster
+    // achievement.
+    for kind in homeless_arrivals {
+        if kind == crate::npc::NpcKind::Truffle {
+            let _ = app.notify_progression_net(18);
+            app.net_world_repush();
+        }
+        crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
     }
     // (6) The Deerclops arm (`Main.cs:66961-66975`): the tick that steps
     // past 16200 while raining; the roll + the player gates ride
@@ -1307,23 +1354,24 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
 }
 
 
-/// `Main.cs:64927-64948`'s roll shape: `num3 = (int)(450000.00000000006 /
-/// dayRate)` — halved before the first King (INTEGER division, `:64930`),
-/// then the `WorldGen.Skyblock.lowTiles` `/5` arm (`:64931-64934` — the flag
-/// now rides `World.skyblock_low_tiles`, the g67 R5 census; f39's tip left
-/// this documented-false, the d130 compose activates it), x1.5 hardmode
-/// after (the ELSE-if, `:64936-64939`), x5 without a fight-ready player
-/// (`:64941-64944`); the classic requires ready (`(flag3 || expertMode)`
-/// `Main.UpdateTime_StartNight`'s meteor bookend (`Main.cs:65230-65237`),
-/// W4-g85 final — the full gate:
-/// * `:65230`: `Main.rand.Next(50) == 0 && netMode != 1 && downedBoss2` —
+/// `Main.cs:66762-66786`'s roll shape: `num3 = (int)(450000.00000000006 /
+/// dayRate)` (`:66764`) — halved before the first King (INTEGER division,
+/// `:66765-66767`), then the `WorldGen.Skyblock.lowTiles` `/5` arm
+/// (`:66768-66770` — the flag now rides `World.skyblock_low_tiles`, the g67
+/// R5 census; f39's tip left this documented-false, the d130 compose
+/// activates it), x1.5 hardmode after (the ELSE-if, `:66773-66776`), x5
+/// without a fight-ready player (`:66777-66780`); the classic requires ready
+/// (`(flag3 || expertMode)` / `Next(num3) == 0`, `:66782`) — the gate:
+/// * `Main.UpdateTime_StartNight`'s meteor bookend (`Main.cs:67071-67078`,
+///   W4-g85 final):
+/// * `:67071`: `Main.rand.Next(50) == 0 && netMode != 1 && downedBoss2` —
 ///   the DRAW runs unconditionally (leftmost operand; the boss flag and
 ///   the client check only gate the raise). The boss-2 flag is armed by
 ///   the orb-boss DEATHS (`NPC.cs:79457`'s shared `downedBoss2`, npcs.rs)
 ///   — a 3-orb smash alone never meteors; the summoned EoW/Brain must
 ///   die first (its death raises the flag directly, the guaranteed
 ///   first) or a later night rolls 1/50.
-/// * `:65234-65237`: `!isThereAWorldSurface` (`Main.cs:2788`:
+/// * `:67075-67078`: `!isThereAWorldSurface` (`Main.cs:2998`:
 ///   `worldSurface <= 50.0` — the remix/FTW inversion) CANCELS the raise
 ///   immediately after the roll. Boundary-only: a mid-day boss-death
 ///   flag survives to the next morning's `HandleMeteorFall`.
@@ -1333,35 +1381,52 @@ pub(crate) fn meteor_night_bookend(app: &mut App) {
     crate::world_sim::clock::meteor_night_roll(&mut app.world, rng, is_client);
 }
 
-/// `Main.cs:64932-64947`'s roll shape: `num3 = (int)(450000.00000000006 /
+/// `Main.cs:66762-66786`'s roll shape: `num3 = (int)(450000.00000000006 /
 /// dayRate)` — halved before the first King, x1.5 hardmode after, x5 without
 /// a fight-ready player; the classic requires `(flag3 || expertMode)`, the
 /// roll is `Main.rand.Next(num3) == 0` — one `Next(num3)` draw, consumed
 /// only when the gates pass (`&&` order). E3-8: `Main.expertMode`
-/// (`Main.cs:2700`, `Difficulty >= Expert`) includes Expert/Master and the
-/// FTW difficulty bump (`:2712-2715`).
+/// (`Main.cs:2899`, `Difficulty >= Expert`) is the live `Main.Difficulty`
+/// (override + Expert/Master + the FTW `getGoodWorld` bump, `:2901-2923`).
 #[cfg(test)]
 pub(crate) fn slime_rain_roll(
     world: &tr_core::World,
     ready: bool,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    slime_rain_roll_at(world, ready, world.day_rate(), rng)
+    // Non-Journey default of `App::world_difficulty` (no override in the
+    // test wrapper): GameMode 1 -> 2.0, 2 -> 3.0, else 1.0, +1.0 for FTW.
+    let base = match world.game_mode {
+        1 => 2.0,
+        2 => 3.0,
+        _ => 1.0,
+    } + if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        1.0
+    } else {
+        0.0
+    };
+    slime_rain_roll_at(world, ready, world.day_rate(), base, rng)
 }
 
 /// `slime_rain_roll` fed the caller's effective `Main.dayRate` (the
-/// Journey `ModifyTimeRate` / `FreezeTime` fold, [`weather_day_rate`]) so the
-/// `450000/dayRate` denominator matches `Main.cs:64927`.
+/// Journey `ModifyTimeRate` / `FreezeTime` fold, [`weather_day_rate`]) and
+/// the live `Main.Difficulty` (`App::world_difficulty`, including the Journey
+/// `_gameModeDifficultyOverride`) so the `450000/dayRate` denominator and the
+/// `expertMode` term match `Main.cs:66762-66786`.
 fn slime_rain_roll_at(
     world: &tr_core::World,
     ready: bool,
     day_rate: i32,
+    difficulty: f32,
     rng: &mut UnifiedRandom,
 ) -> bool {
     let mut num3 = (450000.00000000006f64 / (day_rate.max(1) as f64)) as i32;
     if !world.downed_slime_king {
         num3 /= 2;
-        // `:64931-64934`: the low-tiles skyblock arm — inside the pre-King
+        // `:66768-66770`: the low-tiles skyblock arm — inside the pre-King
         // half (integer division again).
         if world.skyblock_low_tiles {
             num3 /= 5;
@@ -1373,24 +1438,23 @@ fn slime_rain_roll_at(
         num3 *= 5;
     }
     // `Main.expertMode => Difficulty >= GameDifficultyLevel.Expert`
-    // (`Main.cs:2899`): `Difficulty` maps ONLY GameMode 1 -> Expert and
-    // 2 -> Master (`:2912-2919`); a Journey world (GameMode 3) stays
-    // Classic unless `getGoodWorld` (`:2920-2923`,
-    // `SeedFlags::FOR_THE_WORTHY`) bumps it. The old `>= 1` folded 3 in.
-    let expert = matches!(world.game_mode, 1 | 2)
-        || world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // (`Main.cs:2899`): `Difficulty` reads `_gameModeDifficultyOverride`
+    // first (the Journey difficulty slider, set in
+    // `UpdateCreativeGameModeOverride`, `Main.cs:17571-17577`), then
+    // GameMode 1 -> Expert / 2 -> Master (`:2912-2919`), then the
+    // `getGoodWorld` +1 (`:2920-2923`) — all folded into
+    // `App::world_difficulty()`.
+    let expert = difficulty >= 2.0;
     (ready || expert) && num3 > 0 && rng.next_max(num3) == 0
 }
 
-/// `Main.StopSlimeRain()` (`Main.cs:64787-64820`): the single-player arm —
+/// `Main.StopSlimeRain()` (`Main.cs:66623-66656`): the single-player arm —
 /// the flag down, the clock set to the negative cooldown
-/// `-Next(3024, 6048) * 100` (it climbs back to zero in the tick's slime
-/// clock), and the announcement armed (`slimeWarningTime = slimeWarningDelay`,
-/// `:64811`). The kill counter is NOT cleared here — the C# only resets it in
-/// `StartSlimeRain`. A no-op when the rain is already down (`:64789-64792`),
-/// so the guard draws nothing.
+/// `-Next(3024, 6048) * 100` (`:66641`, it climbs back to zero in the tick's
+/// slime clock), and the announcement armed (`slimeWarningTime =
+/// slimeWarningDelay`, `:66647`). The kill counter is NOT cleared here — the
+/// C# only resets it in `StartSlimeRain`. A no-op when the rain is already
+/// down (`:66625-66628`), so the guard draws nothing.
 pub(crate) fn stop_slime_rain(world: &mut tr_core::World, rng: &mut UnifiedRandom) {
     if !world.slime_rain {
         return;
@@ -1400,10 +1464,10 @@ pub(crate) fn stop_slime_rain(world: &mut tr_core::World, rng: &mut UnifiedRando
     world.slime_warning_time = SLIME_WARNING_DELAY;
 }
 
-/// `Main.slimeWarningDelay` (`Main.cs:66802`'s `420`).
+/// `Main.slimeWarningDelay` (`Main.cs:1152`'s `420`).
 pub(crate) const SLIME_WARNING_DELAY: i32 = 420;
 
-/// `Main.UpdateSlimeRainWarning` (`Main.cs:65504-65522`): the 420-tick
+/// `Main.UpdateSlimeRainWarning` (`Main.cs:67345-67363`): the 420-tick
 /// countdown after a start/stop, then the announcement — `Lang.gen[74]`
 /// ("Slime is falling from the sky!") while the rain clock is still
 /// positive, `Lang.gen[75]` once it has gone negative. Returns the message
@@ -1442,9 +1506,9 @@ pub(crate) fn start_slime_rain_announce(
     if world.slime_rain {
         return false;
     }
-    // `Main.remixWorld || !Main.isThereAWorldSurface` (`:64744`): W4-f39
+    // `Main.remixWorld || !Main.isThereAWorldSurface` (`:66580`): W4-f39
     // (folded, final phase) — the remix seed refuses outright, and
-    // `isThereAWorldSurface` is `worldSurface > 50.0` (`Main.cs:2788`),
+    // `isThereAWorldSurface` is `worldSurface > 50.0` (`Main.cs:2998`),
     // EXCLUSIVE — the earlier `<= 0.0` check let a 1..50-tile surface
     // through.
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) || world.world_surface <= 50.0 {
@@ -1453,7 +1517,7 @@ pub(crate) fn start_slime_rain_announce(
     if raining {
         return false;
     }
-    // `:64765-64768`: re-arm only from a spent clock — a running duration or
+    // `:66601-66604`: re-arm only from a spent clock — a running duration or
     // a live cooldown keeps its value (`StartSlimeRain(announce: false)` from
     // the save/network path relies on that).
     if world.slime_rain_time <= 0.0 {
@@ -1461,7 +1525,7 @@ pub(crate) fn start_slime_rain_announce(
     }
     world.slime_rain = true;
     world.slime_rain_kills = 0;
-    // `:66610-66614`: the announcement arm — inside `if (announce)` only.
+    // `:66610-66613`: the announcement arm — inside `if (announce)` only.
     if announce {
         world.slime_warning_time = SLIME_WARNING_DELAY;
     }
@@ -1478,15 +1542,15 @@ pub(crate) fn start_slime_rain(
     start_slime_rain_announce(world, raining, true, rng)
 }
 
-/// `Main.cs:65121-65134`'s midnight-crossing arm: the instantaneous
+/// `Main.cs:66959-66976`'s midnight-crossing arm: the instantaneous
 /// `num4 < 16200 && time >= 16200` crossing while raining, the
-/// `!downedDeerclops || Next(4) == 0` repeat roll (`:65123` — the first
+/// `!downedDeerclops || Next(4) == 0` repeat roll (`:66964` — the first
 /// encounter is guaranteed and draws nothing; afterwards one `Next(4)`
 /// draw, 1-in-4; the pre-P2 arm had this polarity flipped and now resolves
 /// toward the C#), and the player gates in the C# order:
 /// `!dead`, `!(position.Y >= worldSurface*16)`, `ZoneSnow`,
 /// `townNPCs <= 0`, `(statLifeMax2 >= 200 || statDefense >= 9)`,
-/// `CanSpawnEnemiesNear`, `!AnyDanger` (`:65128`). E3-7: the town count is
+/// `CanSpawnEnemiesNear`, `!AnyDanger` (`:66969`). E3-7: the town count is
 /// `Player.townNPCs` (`Player.cs:16692` = `SceneMetrics.TownNPCCount`), the
 /// life threshold is the EFFECTIVE `stat_life_max2` (Lifeforce raises it),
 /// and the two NPC scans are `world_sim::npcs` helpers.
@@ -1518,27 +1582,125 @@ pub(crate) fn deerclops_roll(
     true
 }
 
-/// `NPC.SpawnOnPlayer(plr, 668)` → `NPC.SpawnBoss` (`NPC.cs:81640-81693`):
-/// `NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:81749`), so the top-left is
-/// `(px - w * 0.5, py - h)` — the same conversion the other boss spawns use
-/// (`world_sim/npcs.rs:1145-1147`). `SpawnBoss` passes the summoning player
-/// as `target` (`NPC.cs:81655`, `:81760`), marks the host spawn for syncing
-/// (`spawnNeedsSyncing` / `SendData(23)`, `:81667-81670`, `:81762-81765` —
-/// the port's `net_update`, as in `world_sim/npcs.rs:1169-1170`), scales
-/// `timeLeft` by 20 (`:81665`) and broadcasts `Announcement.HasAwoken`
-/// (`:81682`, 668 is not in the silent switch list). Placement is the port's
-/// simplified at-player spawn: the 500×50 `Main.rand` tile scan
-/// (`NPC.cs:81553-81605`) is not ported (same deviation as
-/// `world_sim/npcs.rs:1024-1030`).
+/// `NPC.SpawnOnPlayer(plr, 668)` (`Main.cs:66971`) → `NPC.SpawnBoss`
+/// (`NPC.cs:81640-81693`): 668 is not one of the 245/370/398 special arms, so
+/// the generic 500×50 `Main.rand` candidate scan (`NPC.cs:81542-81611`,
+/// `spawner::spawn_on_player_tile`) picks the ground tile `(num10, num11)` from
+/// `GetSpawnArea` and `SpawnBoss` places the boss at `(num10*16 + 8,
+/// num11*16)` — `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`), top-left
+/// `(sx*16 + 8 - w*0.5, sy*16 - h)` — or spawns nothing when every candidate
+/// refuses (`flag` stays false). The scan rides the `UpdateTime` stream
+/// (`SpawnOnPlayer` runs inside `Main.UpdateTime`); on a found tile
+/// `NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`) draws one
+/// `Main.rand.Next(3)` afterwards. `SpawnBoss` passes the summoning player as
+/// `target` (`NPC.cs:81655`, `:81760`), marks the host spawn for syncing
+/// (`spawnNeedsSyncing`, `Main.netMode == 2` only, `:81762-81765` — the port's
+/// `net_update`), scales `timeLeft` by 20 (`:81665`) and broadcasts
+/// `Announcement.HasAwoken` (`:81682`, 668 is not in the silent switch list).
 pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
-    let Some((px, py)) = player else {
+    // `Main.player[plr]` must exist (the C# loop's `player.active` gate).
+    if player.is_none() || app.player.is_none() {
+        return;
+    }
+    let (pcx, pcy, px, py, life_max, luck) = {
+        let Some(p) = app.player.as_ref() else {
+            return;
+        };
+        let (pcx, pcy) = p.center();
+        (pcx, pcy, p.x, p.y, p.max_hp, p.luck())
+    };
+    // `Main.player[0..255]`'s active slots for `CheckNotSpawningOnScreen`
+    // (`NPC.cs:5456-5467`): the local player plus the live remote peers.
+    let dual = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+    let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
+    if let Some(p) = app.player.as_ref() {
+        screen_players.push(crate::spawner::ScreenPlayer {
+            center: p.center(),
+            inside_unbreakable_walls: dual && app.scene_metrics.inside_unbreakable_walls,
+        });
+    }
+    let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let peer = &app.remote_players[&id];
+        let center = (
+            peer.x + crate::player::WIDTH * 0.5,
+            peer.y + crate::player::HEIGHT * 0.5,
+        );
+        screen_players.push(crate::spawner::ScreenPlayer {
+            center,
+            inside_unbreakable_walls: dual
+                && tr_core::scene::inside_unbreakable_walls(
+                    &app.world,
+                    (center.0 / tr_core::TILE_PX) as i32,
+                    (center.1 / tr_core::TILE_PX) as i32,
+                ),
+        });
+    }
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let tile = {
+        let ctx = crate::spawner::SpawnContext {
+            world: &app.world,
+            player_center: (pcx, pcy),
+            player_pos: (px, py),
+            nearby_active_npcs: 0.0,
+            town_npcs: 0,
+            active_players: 1,
+            screen_players: &screen_players,
+            day_time: app.world.day_time,
+            player_life_max: life_max,
+            luck,
+            flags: crate::spawner::SpawnFlags::default(),
+            bound_goblin_ok: false,
+            bound_wizard_ok: false,
+            bound_mech_ok: false,
+            invaders: false,
+            downed_golem: false,
+            downed_martians: false,
+            invasion_type: 0,
+            invasion_summoner_alive: false,
+            invasion_captain_alive: false,
+            invasion_walker_alive: false,
+            invasion_saucer_alive: false,
+            invasion_progress_30: false,
+            invasion_size: 0,
+            invasion_size_start: 0,
+            any_danger: false,
+            probe_exists: false,
+            wyvern_exists: false,
+            sky_behind_player: false,
+            moon_boss_cap_count: 0.0,
+            moon_npc_counts: &[],
+            downed_boss1: app.world.downed_eoc,
+            sandstorm_happening: app.sandstorm.happening,
+            area_inputs: crate::spawner::SpawnAreaInputs::default(),
+            chum_rects: &[],
+            spike_ball_rects: &[],
+        };
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        crate::spawner::spawn_on_player_tile(&ctx, &mut *rng, 668).map(|(sx, sy)| {
+            // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`): one
+            // `Main.rand.Next(3)` once the slot resolved.
+            if get_good_world {
+                let _ = rng.next_max(3);
+            }
+            (sx, sy)
+        })
+    };
+    let Some((sx, sy)) = tile else {
         return;
     };
     let (w, h) = crate::npc::NpcKind::Deerclops.size();
     let mut d = crate::npc::Npc::new(
         crate::npc::NpcKind::Deerclops,
-        px - w * 0.5,
-        py - h,
+        sx as f32 * tr_core::TILE_PX + 8.0 - w * 0.5,
+        sy as f32 * tr_core::TILE_PX - h,
         1,
         0.0,
     );
@@ -1546,7 +1708,8 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
     // `NPC.NewNPC`'s `Target` is `targetPlayerIndex` (`NPC.cs:81655`,
     // `:81760`); the port's local player is slot 0.
     d.target = 0;
-    d.net_update = true;
+    // `spawnNeedsSyncing` only when `Main.netMode == 2` (`NPC.cs:81762-81765`).
+    d.net_update = matches!(app.net, crate::app::NetRole::Host(_));
     // `SpawnBoss`'s `timeLeft *= 20` + the `HasAwoken` announcement.
     crate::spawner::stamp_boss_spawn(&mut d, &mut app.chat, 668);
     app.npcs.push(d);
@@ -1574,7 +1737,9 @@ fn travel_visit_roll_at(day_rate: i32, rng: &mut UnifiedRandom) -> bool {
 /// never carries it.
 fn travel_residents(npcs: &[crate::npc::Npc]) -> usize {
     npcs.iter()
-        .filter(|n| n.kind.is_town_resident() && n.kind != crate::npc::NpcKind::OldMan)
+        .filter(|n| {
+            n.hp > 0 && n.kind.is_town_resident() && n.kind != crate::npc::NpcKind::OldMan
+        })
         .count()
 }
 
@@ -1709,10 +1874,10 @@ pub(crate) fn spawn_travel_npc_with_players(
     {
         return;
     }
-    // `:5165-5171`'s single-merchant early return.
+    // `:5165-5171`'s single-merchant early return (`Main.npc[i].active && type == 368`).
     if npcs
         .iter()
-        .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant)
+        .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant)
     {
         return;
     }
@@ -1734,7 +1899,8 @@ pub(crate) fn spawn_travel_npc_with_players(
         .iter()
         .enumerate()
         .filter(|(_, n)| {
-            n.kind.is_town_resident()
+            n.hp > 0
+                && n.kind.is_town_resident()
                 && n.kind != crate::npc::NpcKind::OldMan
                 && n.home.is_some()
         })
@@ -1748,7 +1914,10 @@ pub(crate) fn spawn_travel_npc_with_players(
     // excludes the Old Man (37) here.
     if homes.is_empty() {
         for (i, n) in npcs.iter().enumerate() {
-            if !n.kind.is_town_resident() || n.kind == crate::npc::NpcKind::OldMan {
+            if n.hp <= 0
+                || !n.kind.is_town_resident()
+                || n.kind == crate::npc::NpcKind::OldMan
+            {
                 continue;
             }
             if let Some(h) = town_rooms.has_room(n.kind.net_id()) {
@@ -1893,9 +2062,18 @@ pub(crate) fn spawn_travel_npc_with_players(
     // `TravelingMerchantNames` — a legacy profile (`TownNPCProfiles.cs:133-136`),
     // variation 0. `SpawnTravelNPC` runs inside `Main.UpdateTime`
     // (`Main.cs:66876`), where `WorldGen.genRand` aliases `Main.rand`
-    // (`WorldGen.cs:4445`) = the active UpdateTime stream, so BOTH name draws
+    // (`WorldGen.cs:4349`) = the active UpdateTime stream, so BOTH name draws
     // ride `rng` (single stream; `world.frame_rng` untouched — the same shape
     // as `town_arrival_pets.rs:680`).
+    // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`): one
+    // `Main.rand.Next(3)` on the UpdateTime stream, BEFORE
+    // `GiveTownUniqueDataToNPCsThatNeedIt`'s name draws (`:81748`).
+    if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = rng.next_max(3);
+    }
     crate::town_arrival_pets::spawn_town_tail_unique_data(&mut m, false, rng);
     npcs.push(m);
     // `:5314`: `Announcement.HasArrived` ("{0} has arrived!") with
@@ -1927,9 +2105,10 @@ pub(crate) fn unspawn_travel_npc_with_players(
     peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     chat: &mut crate::chat::ChatMonitor,
 ) {
+    // `WorldGen.cs:4910-4917`: the first ACTIVE merchant (`npc.active && type == 368`).
     let Some(idx) = npcs
         .iter()
-        .position(|n| n.kind == crate::npc::NpcKind::TravellingMerchant)
+        .position(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant)
     else {
         return;
     };
@@ -2084,6 +2263,7 @@ mod tests {
             gfx_quality: 1.0,
             remix_world: false,
             game_menu: false,
+            is_host_netmode2: false,
         }
     }
 
@@ -3007,29 +3187,59 @@ mod tests {
     }
 
     /// c2920 — `Main.cs:66971` calls `NPC.SpawnOnPlayer(n, 668)` →
-    /// `SpawnBoss` (`NPC.cs:81640-81693`): NewNPC sets `target` to the
-    /// summoning player (`:81760`) and `spawnNeedsSyncing` on the host
-    /// (`:81762-81765`), SpawnBoss multiplies `timeLeft` by 20 (`:81665`)
-    /// and broadcasts `Announcement.HasAwoken` (`:81682`; 668 is not in the
-    /// silent switch list). `spawnNeedsSyncing` is host-only
-    /// (`Main.netMode == 2`, `:81762`) — asserted on a host-role app.
-    /// DEVIATION: `spawn_deerclops`'s at-player placement is the port's
-    /// documented simplification — C# `SpawnOnPlayer` scans the 500×50
-    /// spawn area with `Main.rand` and spawns at `(num10 * 16 + 8,
-    /// num11 * 16)` only when a tile qualifies (`NPC.cs:81553-81611`), and
-    /// `NewNPC` sets `Bottom = (X, Y)` (`:81749`) to that point. The
-    /// placement asserts below pin the port's at-player deviation, not the
-    /// C# scan result.
+    /// `SpawnBoss` (`NPC.cs:81640-81693`): 668 rides the generic 500×50
+    /// `Main.rand` candidate scan (`NPC.cs:81542-81611`) and places the boss
+    /// at `(num10*16 + 8, num11*16)` (`:81608-81610`, `NewNPC` `Bottom = (X, Y)`
+    /// `:81749`) only when a valid tile was found (`flag`), never on the
+    /// player's own position. NewNPC sets `target` to the summoning player
+    /// (`:81760`) and `spawnNeedsSyncing` only on the host (`Main.netMode == 2`,
+    /// `:81762-81765`), SpawnBoss multiplies `timeLeft` by 20 (`:81665`) and
+    /// broadcasts `Announcement.HasAwoken` (`:81682`; 668 is not in the silent
+    /// switch list).
     #[test]
     fn c2920_deerclops_spawn_uses_spawn_boss_semantics() {
         let _guard = crate::lang::test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
+        let grounded = || {
+            let mut w = tr_core::World::new("t".into(), 64, 200);
+            for x in 0..64 {
+                for y in 120..200 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = tr_core::Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            w.compute_column_surface();
+            w.world_surface = 120.0;
+            w
+        };
+        // No ground in the 8x8 `flow_app` fixture: every candidate refuses
+        // (`flag` stays false) and `SpawnOnPlayer` spawns nothing
+        // (`NPC.cs:81606-81611`).
+        let mut empty = flow_app(None, vec![], vec![]);
+        let mut ep = crate::player::Player::spawn(&empty.world);
+        ep.x = 30.0 * 16.0;
+        ep.y = 20.0 * 16.0;
+        empty.player = Some(ep);
+        let e_at = empty.player.as_ref().map(|p| p.center());
+        crate::world_sim::weather::spawn_deerclops(&mut empty, e_at);
+        assert!(
+            empty
+                .npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::Deerclops),
+            "no qualifying tile: SpawnOnPlayer spawns nothing"
+        );
         let mut app = flow_app(None, vec![], vec![]);
+        app.world = grounded();
         let mut player = crate::player::Player::spawn(&app.world);
         player.x = 30.0 * 16.0;
-        player.y = 20.0 * 16.0;
+        player.y = 100.0 * 16.0;
         app.player = Some(player);
         let at = app.player.as_ref().map(|p| p.center());
         crate::world_sim::weather::spawn_deerclops(&mut app, at);
@@ -3040,12 +3250,13 @@ mod tests {
             .expect("the Deerclops spawned");
         assert_eq!(d.target, 0, "SpawnBoss targets the summoning player");
         // `NPC.cs:81762-81765`: `spawnNeedsSyncing` only when
-        // `Main.netMode == 2`; `flow_app` is single-player (`NetRole::Off`),
-        // so the host flag is asserted on a host-role app instead.
+        // `Main.netMode == 2`; `flow_app` is single-player (`NetRole::Off`).
+        assert!(!d.net_update, "single-player spawn is not marked for syncing");
         let mut host = host_role_app();
+        host.world = grounded();
         let mut hp = crate::player::Player::spawn(&host.world);
         hp.x = 30.0 * 16.0;
-        hp.y = 20.0 * 16.0;
+        hp.y = 100.0 * 16.0;
         host.player = Some(hp);
         let h_at = host.player.as_ref().map(|p| p.center());
         crate::world_sim::weather::spawn_deerclops(&mut host, h_at);
@@ -3075,20 +3286,28 @@ mod tests {
             "the Announcement.HasAwoken broadcast (`NPC.cs:81682`)"
         );
         let (w, h) = crate::npc::NpcKind::Deerclops.size();
-        let (px, py) = app.player.as_ref().unwrap().center();
-        // Documented deviation: the port spawns at the player's bottom-centre;
-        // C# `SpawnOnPlayer` places it on a 500×50-scanned tile
-        // (`NPC.cs:81553-81611` → `:81608-81610`), `Bottom = (num10*16+8,
-        // num11*16)` (`:81749`).
-        assert_eq!(
-            d.x,
-            px - w * 0.5,
-            "port deviation: at-player bottom-centre X (not the C# scan)"
+        // Scanned placement (`NPC.cs:81608-81610`, `:81749`): the bottom
+        // centre is `(num10*16 + 8, num11*16)` on a scanned solid tile, not
+        // the player's centre.
+        let bx = d.x + w * 0.5 - 8.0;
+        let by = d.y + h;
+        let sx = (bx / 16.0).round() as i32;
+        let sy = (by / 16.0).round() as i32;
+        assert!(
+            (bx - sx as f32 * 16.0).abs() < 0.05 && (by - sy as f32 * 16.0).abs() < 0.05,
+            "bottom-centre on the tile grid: ({bx}, {by})"
         );
-        assert_eq!(
-            d.y,
-            py - h,
-            "port deviation: at-player bottom-centre Y (not the C# scan)"
+        assert!(
+            app.world
+                .tile(sx, sy)
+                .is_some_and(|t| t.active() && t.kind == 1),
+            "settled on the scanned solid tile ({sx}, {sy})"
+        );
+        assert!(
+            !app.world
+                .tile(sx, sy - 1)
+                .is_some_and(|t| t.active() && t.kind == 1),
+            "the cell above the scanned ground is open"
         );
     }
     #[test]
@@ -3104,13 +3323,33 @@ mod tests {
         // `a20-s13-1`: the dusk gate is STRICT — `if (time > 54000.0)
         // UpdateTime_StartNight(ref stopEvents);` (`Main.cs:66990`), unlike
         // the 16200 arm's half-open `>=` crossing above. `crossed_boundary`
-        // is the 16200-only predicate, so pin the real dusk gate shape
-        // instead of reusing it for 54000 (which wrongly encoded `>=`):
+        // is the 16200-only predicate, so drive the real clock boundary
+        // (`clock.rs:220-222`'s `if t > 54000.0`) at both sides of 54000:
         // exactly 54000.0 stays day; only the next increment starts night.
-        // The live gate is `clock.rs`'s `t > 54000.0` (`:201`/`:776`).
-        let dusk_gate = |t: f64| t > 54000.0;
-        assert!(!dusk_gate(54000.0), "exactly 54000 is still day");
-        assert!(dusk_gate(54000.5), "past 54000 starts the night");
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        w.day_time = true;
+        w.time = 54000.0;
+        let mut rng = UnifiedRandom::new(0);
+        let _ = crate::world_sim::clock::advance_time(
+            &mut w,
+            0.0,
+            &mut rng,
+            false,
+            true,
+            (6, 1),
+        );
+        assert!(w.day_time, "exactly 54000 is still day");
+        assert_eq!(w.time, 54000.0);
+        let _ = crate::world_sim::clock::advance_time(
+            &mut w,
+            0.05,
+            &mut rng,
+            false,
+            true,
+            (6, 1),
+        );
+        assert!(!w.day_time, "past 54000 starts the night");
+        assert_eq!(w.time, 0.0);
     }
 
     #[test]
@@ -3136,7 +3375,7 @@ mod tests {
 
     #[test]
     fn e3_2_the_deerclops_arm_is_night_gated() {
-        // `Main.cs:65064`: the whole arm lives in `if (!Main.dayTime)`. The
+        // `Main.cs:66903`: the whole arm lives in `if (!Main.dayTime)`. The
         // same 16200 crossing at day time (~8 am) must not spawn it.
         let mut app = deerclops_crossing_app(true);
         update_world_tick(&mut app, STEP);
@@ -3150,16 +3389,13 @@ mod tests {
 
     #[test]
     fn the_world_tick_writes_any_player_120_life_into_wind() {
-        // `Main.cs:58863-58871`: the target-walk scan writes the
-        // `any_player_120_life` flag the 0.35 cap reads (`Wind::update_rain`,
+        // `Main.cs:60494-60511`: inside the wind walk's
+        // `!FreezeWind && !LanternNight.LanternsUp && windCounter <= 0` block
+        // the C# scans the players for `active && statLifeMax >= 120`; the
+        // flag feeds the 0.35 cap (`Main.cs:60529-60532`/`:60557-60560`, `Wind::update_rain`,
         // S1-L-2). The port folds the 255-player scan to its single player.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.world_surface = 200.0;
-        // Observe the flag, not the walk — the freeze power is the source.
-        app.creative_powers.set(
-            crate::creative::PowerId::FreezeWind,
-            crate::creative::PowerState::Toggle(true),
-        );
         app.wind.any_player_120_life = true;
         let mut low = crate::player::Player::spawn(&app.world);
         low.max_hp = 100;
@@ -3181,7 +3417,7 @@ mod tests {
 
     #[test]
     fn the_world_tick_writes_lanterns_up_into_wind() {
-        // `Main.cs:58856-58859`: the wind walk's `LanternNight.LanternsUp`
+        // `Main.cs:60496-60499`: the wind walk's `LanternNight.LanternsUp`
         // early-out — the tick snapshots the event state into
         // `Wind.lanterns_up` before the walk (W4-d130). Both lantern sources
         // (`GenuineLanterns`/`ManualLanterns`, `LanternNight.cs:20-26`) arm it.
@@ -3248,12 +3484,12 @@ mod tests {
 
     #[test]
     fn the_meteor_roll_and_boss_death_flag() {
-        // The night roll (`Main.cs:65230`) gates on the boss-2 downing;
+        // The night roll (`Main.cs:67071-67073`) gates on the boss-2 downing;
         // the orb-boss death arms the flag (the guaranteed first, the
-        // `NPC.cs:79450-79456` arm).
+        // `NPC.cs:80410-80413` arm).
         let mut app = flow_app(None, vec![], vec![]);
         app.world.downed_eow = false;
-        // `Main.cs:65230`: the `Next(50)` draw happens before the boss-flag
+        // `Main.cs:67071`: the `Next(50)` draw happens before the boss-flag
         // read — a gated-off call still consumes exactly one draw.
         let mut rng = UnifiedRandom::new(42);
         assert!(!tr_core::worldgen::meteor::night_roll(
@@ -3267,7 +3503,7 @@ mod tests {
             }
         }
         assert_eq!(hits, 47, "the 1/50 rate over the seed-42 prefix");
-        // The orb-boss death arm (`NPC.cs:79450-79456`): the guaranteed
+        // The orb-boss death arm (`NPC.cs:80410-80413`): the guaranteed
         // first with no draw, then `Next(2)` — seed 42's first two draws
         // miss (1) then hit (0).
         let mut rng2 = UnifiedRandom::new(42);
@@ -3277,15 +3513,15 @@ mod tests {
     }
 
     /// DW-2.1: one weather tick consumes EXACTLY the weather rolls' draws
-    /// from the `UpdateTime` stream — the slime-rain roll (`Main.cs:64945`,
-    /// one `Next(num3)`) and the travel visit roll (`Main.cs:65025-65034`,
+    /// from the `UpdateTime` stream — the slime-rain roll (`Main.cs:66782`,
+    /// one `Next(num3)`) and the travel visit roll (`Main.cs:66855-66864`,
     /// one `Next(num6 * 4)`), in that order. Twin-stream equality proves the
     /// count and the order (no more, no fewer draws); the C# int pipelines
     /// are mirrored by hand so a shape drift breaks the equality. The
     /// crossings (deerclops, meteor night) do not fire on this tick and
     /// draw nothing.
     /// Draw ledger (decompiled 1.4.6.2): `Main.cs:66782` slime roll
-    /// `Next(num3)` = 1 draw; `Sandstorm.cs:71` `Next(18000)` = 1 draw
+    /// `Next(num3)` = 1 draw; `GameContent/Events/Sandstorm.cs:71` `Next(18000)` = 1 draw
     /// (called at `Main.cs:66803`); `Main.cs:66864` travel `Next(num6 * 4)`
     /// = 1; `Main.cs:66896` homeless `Next(maxValue)` with
     /// `maxValue = (int)(27000 / max(dayRate,1))` = 1 — 4 draws, or 5 when
@@ -3297,8 +3533,8 @@ mod tests {
         app.world.day_time = true;
         app.world.time = 10000.0;
         // The whole block (slime clock + roll + rain) is wrapped in
-        // `Main.cs:64846`'s `isThereAWorldSurface` (`worldSurface > 50.0`,
-        // `Main.cs:2788`) — flow_app's 8x8 default is surface-less, so the
+        // `Main.cs:66682`'s `isThereAWorldSurface` (`worldSurface > 50.0`,
+        // `Main.cs:2998`) — flow_app's 8x8 default is surface-less, so the
         // roll would never run; arm the gate the C# requires.
         app.world.world_surface = 200.0;
         let mut player = crate::player::Player::spawn(&app.world);
@@ -3307,9 +3543,9 @@ mod tests {
         app.player = Some(player);
 
         // The C# draw shapes, mirrored by hand: `num3`
-        // (`Main.cs:64933-64943`) = (int)(450000.00000000006/dayRate), /2
+        // (`Main.cs:66764-66781`) = (int)(450000.00000000006/dayRate), /2
         // (no King downed), the hardmode ELSE-if not taken, the ready
-        // player so no x5; `num6` (`Main.cs:65028-65033`) =
+        // player so no x5; `num6` (`Main.cs:66857-66864`) =
         // (int)(27000/dayRate), `Next(num6 * 4)`.
         let day_rate = app.world.day_rate().max(1);
         let mut num3 = (450000.00000000006f64 / day_rate as f64) as i32;
@@ -3323,17 +3559,17 @@ mod tests {
         let cloud_bg = app.cloud_field.cloud_bg_active;
         twin_rain_start_arms(day_rate, cloud_bg, &mut twin);
         let slime_fired = twin.next_max(num3) == 0;
-        // A hit runs `StartSlimeRain`'s `Next(32400, 54000)` (`:64767`).
+        // A hit runs `StartSlimeRain`'s `Next(32400, 54000)` (`:66603`).
         if slime_fired {
             let _duration = twin.next_range(32400, 54000);
         }
         update_world_tick(&mut app, STEP);
-        // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:64966`) follows the
+        // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:66803`) follows the
         // slime roll on the shared stream, ahead of the travel roll.
         twin_sandstorm(&app, &mut twin);
         let _travel_fired = twin.next_max(num6 * 4) == 0;
         // The homeless-arrival roll closes the tick's `Main.rand` draws
-        // (`Main.cs:65052-65057`: `Next((int)(27000.0 / dayRate))`).
+        // (`Main.cs:66882-66901`, roll at `:66896`: `Next((int)(27000.0 / dayRate))`).
         let _homeless = twin.next_max(num6);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
@@ -3350,8 +3586,8 @@ mod tests {
     /// slime/travel rolls — the slime roll's `time < 27000` gate and the
     /// travel roll's day gate both refuse, no crossing fires, and the slime
     /// clock sits at zero. The ONLY `UpdateTime` draw is scene_1509's
-    /// `Sandstorm.UpdateTime` baseline (`Main.cs:64966`: `Next(18000)`).
-    /// Draw ledger (decompiled 1.4.6.2): exactly 1 draw — `Sandstorm.cs:71`
+    /// `Sandstorm.UpdateTime` baseline (`Main.cs:66803`: `Next(18000)`).
+    /// Draw ledger (decompiled 1.4.6.2): exactly 1 draw — `GameContent/Events/Sandstorm.cs:71`
     /// `Next(18000)`, reached at `Main.cs:66803`. The slime roll refuses on
     /// `time < 27000` (`Main.cs:66762`), the travel/homeless rolls on
     /// `time < 27000` (`:66855`/`:66888`), and the rain start arms need
@@ -3376,7 +3612,7 @@ mod tests {
     /// from the named stream (a clone replayed through the same calls pins
     /// the exact draw sequence — a20-s13-3; every other stage stream stays
     /// pristine), the flag clears and the ore lands.
-    /// Draw ledger (decompiled 1.4.6.2): `Sandstorm.cs:71` `Next(18000)`
+    /// Draw ledger (decompiled 1.4.6.2): `GameContent/Events/Sandstorm.cs:71` `Next(18000)`
     /// (call at `Main.cs:66803`) + `HandleMeteorFall` (`Main.cs:66982`): the
     /// `WorldGen.dropMeteor` site pick's draw loop and the conditional
     /// `Next(3)` (`:67338`, only on a failed pick). The pick's draw count is
@@ -3397,10 +3633,10 @@ mod tests {
         }
         big.compute_column_surface();
         big.time = 17000.0; // > 16200: the resolve window
-        big.day_time = false; // `HandleMeteorFall` is night-only (`:65064`)
+        big.day_time = false; // `HandleMeteorFall` is night-only (`:66903`)
         big.spawn_meteor = true;
         app.world = big;
-        // `HandleMeteorFall`'s pick needs an active player box (`:6259-6266`,
+        // `HandleMeteorFall`'s pick needs an active player box (`WorldGen.cs:6196-6203`,
         // `drop_meteor` refuses an empty list); put it far outside any impact
         // box so it never vetoes the landing.
         let mut player = crate::player::Player::spawn(&app.world);
@@ -3465,9 +3701,9 @@ mod tests {
     }
 
     /// E3-4 (`audit_E3.md`): `WorldGen.HandleMeteorFall` runs only inside
-    /// `UpdateTime`'s `if (!Main.dayTime)` branch (`Main.cs:65064-65142`,
-    /// call at `:65141`). A `spawn_meteor` raised in daylight (orb-boss death,
-    /// `NPC.cs:79450-79456`) must survive until the next night — the port used
+    /// `UpdateTime`'s `if (!Main.dayTime)` branch (`Main.cs:66903-66983`,
+    /// call at `:66982`). A `spawn_meteor` raised in daylight (orb-boss death,
+    /// `NPC.cs:80410-80413`) must survive until the next night — the port used
     /// to resolve it on the same daylight tick.
     #[test]
     fn e3_4_daytime_holds_the_meteor_until_night() {
@@ -3498,12 +3734,12 @@ mod tests {
         assert!(!app.world.spawn_meteor, "the night tick resolves the flag");
     }
 
-    /// W4-g85 final: the dusk bookend's full meteor gate (`Main.cs:65230`
-    /// + `:65234-65237`, `meteor_night_bookend`): the smash flag alone
+    /// W4-g85 final: the dusk bookend's full meteor gate (`Main.cs:67071-67078`,
+    /// `meteor_night_bookend`): the smash flag alone
     /// never meteors — the roll reads `downedBoss2` (armed by the
-    /// orb-boss DEATH, `NPC.cs:79457`), the `Next(50)` draws even when
+    /// orb-boss DEATH, `NPC.cs:80410-80414`), the `Next(50)` draws even when
     /// the flag is down, and a no-surface world (`worldSurface <= 50`,
-    /// `Main.cs:2788`) cancels the raise. The crossing arm itself is the
+    /// `Main.cs:2998`) cancels the raise. The crossing arm itself is the
     /// recorded dead arm (ANALYSIS S1-A-10's follow-up row — the clock
     /// advances in `time_phase` before this tick); the helper keeps the
     /// gate faithful and directly witnessable.
@@ -3520,7 +3756,7 @@ mod tests {
         // (a) The smash flag UP but no boss death: the draw runs, no raise.
         let mut app = flow_app(None, vec![], vec![]);
         app.rngs = crate::app::rng::NamedRngs::new(hit_seed);
-        // A real surface (`> 50`, `Main.cs:2788`) so the no-surface cancel
+        // A real surface (`> 50`, `Main.cs:2998`) so the no-surface cancel
         // below is the ONLY gate refusing the raise.
         app.world.world_surface = 200.0;
         app.world.shadow_orb_smashed = true;
@@ -3543,7 +3779,7 @@ mod tests {
         app2.world.downed_eow = true;
         meteor_night_bookend(&mut app2);
         assert!(app2.world.spawn_meteor, "the 1/50 hit + downedBoss2 raises");
-        // (c) The no-surface cancel (`:65234-65237`): worldSurface <= 50
+        // (c) The no-surface cancel (`:67075-67078`): worldSurface <= 50
         // clears even a hit raise.
         let mut app3 = flow_app(None, vec![], vec![]);
         app3.rngs = crate::app::rng::NamedRngs::new(hit_seed);
@@ -3570,7 +3806,7 @@ mod tests {
     /// pair.
     /// Draw ledger (decompiled 1.4.6.2): 4 draws in the prefix test's fixture
     /// order — `Main.cs:66782` slime `Next(num3)` (or 5 with
-    /// `Next(32400, 54000)` on a hit, `Main.cs:66603`), `Sandstorm.cs:71`
+    /// `Next(32400, 54000)` on a hit, `Main.cs:66603`), `GameContent/Events/Sandstorm.cs:71`
     /// `Next(18000)` (call `Main.cs:66803`), `Main.cs:66864` travel
     /// `Next(num6 * 4)`, `Main.cs:66896` homeless `Next(num6)`.
     #[test]
@@ -3580,7 +3816,7 @@ mod tests {
         for app in [&mut a, &mut b] {
             app.world.day_time = true;
             app.world.time = 10000.0;
-            // a20-s13-4 — above `Main.cs:2788`'s `worldSurface > 50.0`
+            // a20-s13-4 — above `Main.cs:2998`'s `worldSurface > 50.0`
             // gate so the slime/travel rolls really execute (the old 8x8
             // fixture left the whole block gated off and the pair compared
             // an empty tick).
@@ -3655,11 +3891,11 @@ mod tests {
     }
 
     /// The batch-review blocker's edge case, now executed:
-    /// `Main.StopSlimeRain`'s SP arm (`Main.cs:64787-64820`) sets the clock
-    /// to `-Next(3024, 6048) * 100` (`:64805`) — ONE integer draw, negated
+    /// `Main.StopSlimeRain`'s SP/host arm (`Main.cs:66623-66656`) sets the clock
+    /// to `-Next(3024, 6048) * 100` (`:66641`) — ONE integer draw, negated
     /// and scaled. Twin equality pins the draw shape (the stream consumed
     /// exactly one `Next(3024, 6048)`), the exact seed-42 value pins the
-    /// ×100 arithmetic, and the already-down no-op arm (`:64789-64792`)
+    /// ×100 arithmetic, and the already-down no-op arm (`:66625-66628`)
     /// consumes nothing.
     #[test]
     fn the_stop_slime_rain_cooldown_is_one_next3024_6048_draw() {
@@ -3681,33 +3917,80 @@ mod tests {
             "the -Next(3024,6048)*100 clock"
         );
         assert_eq!(want, -504_400.0, "the seed-42 draw is 5044");
-        // The already-down no-op arm (`Main.cs:64789-64792`) draws nothing
+        // The already-down no-op arm (`Main.cs:66625-66628`) draws nothing
         // and leaves the cooldown alone.
         let pristine = rng.clone();
         crate::world_sim::weather::stop_slime_rain(&mut world, &mut rng);
         assert_eq!(rng, pristine, "the !slime_rain guard draws nothing");
         assert_eq!(world.slime_rain_time, want, "the cooldown untouched");
-        // The announcement arms here because every C# `StopSlimeRain()`
+        // The announcement arms here because every C# SP/host `StopSlimeRain()`
         // caller uses the default `announce: true` (:49564, :66689,
         // NPC.cs:80365) — the 420 arm itself sits under `if (announce)`
-        // (`:66645-66648`). `a20-s11-2`: unlike Start, the C# never calls
-        // Stop with `announce: false`, so the port's unconditional arm is
-        // behaviourally exact.
+        // (`:66645-66648`). The client branch (`netMode == 1`,
+        // `:66629-66635`) returns BEFORE the draw/warning; the callers
+        // (`npcs.rs` King Slime death, `debug_panel.rs`) take that branch.
         assert_eq!(world.slime_warning_time, super::SLIME_WARNING_DELAY);
     }
 
-    /// S1-E-37: `StartSlimeRain`'s own gates (`Main.cs:64744-64768`) — the
+    #[test]
+    fn the_client_king_death_stop_slime_rain_has_no_draw_or_warning() {
+        // `Main.cs:66629-66635`: a `netMode == 1` client clears the rain
+        // with `slimeRainTime = 0.0` and no `Next(3024, 6048)` draw and no
+        // `slimeWarningTime = 420`; the King-death caller
+        // (`NPC.cs:80362-80367`) takes that branch on a client.
+        let mut app = client_role_app();
+        let mut big = tr_core::World::new("t".into(), 64, 200);
+        for x in 0..64 {
+            for y in 120..200 {
+                let i = big.index(x, y);
+                big.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                big.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        big.compute_column_surface();
+        big.slime_rain = true;
+        big.slime_rain_time = 30000.0;
+        big.slime_warning_time = 0;
+        app.world = big;
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.max_hp = 200;
+        app.player = Some(player);
+        let mut king = crate::npc::Npc::new(
+            crate::npc::NpcKind::KingSlime,
+            30.0 * 16.0,
+            118.0 * 16.0,
+            1,
+            0.0,
+        );
+        king.hp = 0;
+        app.npcs.push(king);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        assert!(!app.world.slime_rain, "the client clears the rain");
+        assert_eq!(
+            app.world.slime_rain_time, 0.0,
+            "client sets the clock to 0, not the negative RNG cooldown"
+        );
+        assert_eq!(
+            app.world.slime_warning_time, 0,
+            "client arms no 420-tick warning"
+        );
+    }
+
+    /// S1-E-37: `StartSlimeRain`'s own gates (`Main.cs:66578-66621`) — the
     /// surface, the rain, the already-raining arm and the `slimeRainTime <= 0`
     /// re-arm. The panel used to hardcode 43200 with none of these.
     #[test]
     fn s1_e_37_start_slime_rain_gates_and_rearm() {
         let mut world = tr_core::World::new("t".into(), 64, 64);
         let mut rng = UnifiedRandom::new(7);
-        // `!Main.isThereAWorldSurface` (`:64744`).
+        // `!Main.isThereAWorldSurface` (`:66580`).
         world.world_surface = 0.0;
         assert!(!super::start_slime_rain(&mut world, false, &mut rng));
         assert!(!world.slime_rain);
-        // `Main.raining` (`:64761-64764`).
+        // `Main.raining` (`:66597-66600`).
         world.world_surface = 200.0;
         assert!(!super::start_slime_rain(&mut world, true, &mut rng));
         assert!(!world.slime_rain);
@@ -3717,11 +4000,11 @@ mod tests {
         assert!(super::start_slime_rain(&mut world, false, &mut rng));
         assert_eq!(world.slime_rain_time, want);
         assert!(want >= 32400.0 && want < 54000.0, "the band: {want}");
-        // Already raining (`:64744`) — no draw, no change.
+        // Already raining (`:66580`) — no draw, no change.
         let pristine = rng.clone();
         assert!(!super::start_slime_rain(&mut world, false, &mut rng));
         assert_eq!(rng, pristine, "the slimeRain guard draws nothing");
-        // A live duration survives the call (`:64765-64768` re-arms only a
+        // A live duration survives the call (`:66601-66604` re-arms only a
         // spent clock) — the `announce: false` save/network path relies on it.
         world.slime_rain = false;
         world.slime_rain_time = 40000.0;
@@ -3733,7 +4016,7 @@ mod tests {
         // a20-s11-2 — the `announce: false` save/network path arms no
         // warning (`Main.cs:66610-66618`: the 420-tick arm sits inside
         // `if (announce)`), while the kill-counter reset stays unconditional
-        // (`:66605`). The load path's `Main.StartSlimeRain(announce: false)`
+        // (`:66606`). The load path's `Main.StartSlimeRain(announce: false)`
         // (`WorldFile.cs:783-786`) relies on this.
         world.slime_rain = false;
         world.slime_rain_time = 0.0;
@@ -3752,10 +4035,10 @@ mod tests {
         assert_eq!(world.slime_rain_kills, 0, "the kill reset is unconditional");
     }
 
-    /// W4-f39 (folded, final phase) — `StartSlimeRain`'s `:64744` gate
+    /// W4-f39 (folded, final phase) — `StartSlimeRain`'s `:66580` gate
     /// fixes: the REMIX seed refuses outright (the port HAS the flag,
     /// `World.seeds`), and `isThereAWorldSurface` is EXCLUSIVE
-    /// `worldSurface > 50.0` (`Main.cs:2788`) — a 1..50-tile surface
+    /// `worldSurface > 50.0` (`Main.cs:2998`) — a 1..50-tile surface
     /// refuses too (the earlier `<= 0.0` check let it through).
     #[test]
     fn the_f39_start_slime_rain_remix_and_surface_gate() {
@@ -3779,20 +4062,20 @@ mod tests {
         assert_eq!(rng2, pristine2, "the remix gate draws nothing");
     }
 
-    /// W4-f39 (folded, final phase) — the `:64846` surface gate wraps the
+    /// W4-f39 (folded, final phase) — the `Main.cs:66682` surface gate wraps the
     /// slime CLOCK: in a surface-less world (`worldSurface <= 50`, no
     /// remix) the positive duration does NOT decay and the negative
     /// cooldown does NOT climb — the pre-fold port decayed unconditionally.
     #[test]
     fn the_f39_surface_gate_wraps_the_slime_clock() {
         let mut app = flow_app(None, vec![], vec![]);
-        // flow_app's 8x8 world has worldSurface 0 — surface-less.
+        // flow_app's 8x8 world has worldSurface 2.0 (`height * 0.25`) — below the >50 gate.
         app.world.slime_rain = true;
         app.world.slime_rain_time = 100.0;
         update_world_tick(&mut app, STEP);
         assert_eq!(
             app.world.slime_rain_time, 100.0,
-            "the clock freezes without a surface (`:64846`)"
+            "the clock freezes without a surface (`:66682`)"
         );
         assert!(app.world.slime_rain, "no expiry stop either");
         app.world.slime_rain_time = -100.0;
@@ -3806,7 +4089,7 @@ mod tests {
     }
 
     /// W4-f39 (folded, final phase) — the ladder samples its arm ONCE
-    /// (`Main.cs:64864`/`:64890`): a rain that EXPIRES inside
+    /// (`Main.cs:66700`/`:66726`): a rain that EXPIRES inside
     /// `Rain::update_time` this tick leaves the tick in the raining arm —
     /// the slime morning roll stays closed until the NEXT tick, even with
     /// a fire-seeded `UpdateTime` stream and every other gate open.

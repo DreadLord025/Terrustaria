@@ -162,8 +162,9 @@ pub fn shadow_kill_gores(
     }
 }
 
-/// Sites 95/96 — `Kill()`'s 724/725/726/907/1133 (`:75202-75209`) and
-/// 91/92 (`:75219-75222`) gores: 3 × `NewGore(pos, velocity*0.05,
+/// Sites 95/96 — `Kill()`'s 724/725/726/907/1133 (`:76728-76762`, gores
+/// `:76752-76760`) and
+/// 91/92 (`:76763-76773`) gores: 3 × `NewGore(pos, velocity*0.05,
 /// Next(16, 18))`; the 907 flag halves the velocity AFTER (the 91/92 arm
 /// passes false). One keep-one fn.
 pub fn falling_star_kill_gores(
@@ -203,7 +204,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:74810-74814` — the tombstone gore: the INTEGER
+    /// `Projectile.cs:76337-76342` — the tombstone gore: the INTEGER
     /// half-size offset, the spawn scale, the ×0.1 postlude.
     #[test]
     fn w4_g16_the_tombstone_kill_uses_integer_halves() {
@@ -226,7 +227,7 @@ mod tests {
         assert_eq!(g.scale, 0.8);
     }
 
-    /// `Projectile.cs:74898-74913` — the lava boulder: four type rolls +
+    /// `Projectile.cs:76429-76444` — the lava boulder: four type rolls +
     /// kicks, scale 1.5, the ±1.5 sign pairs in order.
     #[test]
     fn w4_g16_the_lava_boulder_four_signs() {
@@ -253,7 +254,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:75140-75147` — the star kill: 7 × (one float + Next(8)
+    /// `Projectile.cs:76690-76694` — the star kill: 7 × (one float + Next(8)
     /// + kicks), the velocity scaled by the length.
     #[test]
     fn w4_g16_the_star_kill_draws_one_float_plus_next_eight() {
@@ -275,7 +276,7 @@ mod tests {
         assert_eq!(active, 7);
     }
 
-    /// `Projectile.cs:75170-75173` — the 723 kill: 3 × (Next(3) + kicks),
+    /// `Projectile.cs:76717-76722` — the 723 kill: 3 × (Next(3) + kicks),
     /// the ×2 lands on the kicked velocity.
     #[test]
     fn w4_g16_the_shadow_kill_doubles_the_kicked_velocity() {
@@ -298,7 +299,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:75202-75209` / `:75219-75222` — the shared row:
+    /// `Projectile.cs:76752-76760` / `:76770-76773` — the shared row:
     /// 3 × (Next(16,18) + kicks); the 907 halving lands after, the 91/92
     /// arm leaves the kicked velocity.
     #[test]

@@ -1,4 +1,4 @@
-//! `UIWorkshopHub` (`GameContent/UI/States/UIWorkshopHub.cs:13-374`) — the
+//! `UIWorkshopHub` (`GameContent/UI/States/UIWorkshopHub.cs:14-372`) — the
 //! Workshop hub: the 2x2 fancy-button grid (Import Worlds / Use Resource
 //! Packs / Publish Worlds / Publish Resource Packs), the hover description
 //! panel, Back + Logs. W4-d84 row 1; `FrontScreen::WorkshopHub`.
@@ -8,9 +8,9 @@
 //!   null` (`Main.cs:48937-48947`); the port is no-Steam, so the row stays
 //!   the ResourcePacks else branch (`:48949-48957`, already landed) and the
 //!   hub is reachable through `TR_UI=wshub` (the screenshot entry).
-//! - `GoLogsClick` (`:295-300`) opens `UIReportsPage` — d85 row 10, out of
+//! - `GoLogsClick` (`:300-305`) opens `UIReportsPage` — d85 row 10, out of
 //!   this range; the click plays 10 and sets the `front_hint` notice.
-//! - The gamepad snap points (`SetupGamepadPoints`, `:347-366`) are out of
+//! - The gamepad snap points (`SetupGamepadPoints`, `:352-371`) are out of
 //!   scope (§J.3).
 
 use glam::Vec2;
@@ -24,29 +24,29 @@ use crate::ui::{color, framework, panel, workshop_kit as kit};
 
 /// The hub's own state — `_previousUIState` (`:15`), the Back target. The
 /// menu row constructs it with null (`Main.cs:48944`); `None` runs
-/// `menuMode = 0` (`HandleBackButtonUsage`, `:331-334`).
+/// `menuMode = 0` (`HandleBackButtonUsage`, `:334-339`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HubState {
     /// `_previousUIState` — `None` is the null target (Back closes to the
     /// main menu); `Some` parks the exact screen.
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
-    /// The Back panel's `FadedMouseOut` latch (`:309-313`): false keeps the
+    /// The Back panel's `FadedMouseOut` latch (`:314-318`): false keeps the
     /// ctor 0.7 until the pointer first enters, then the panel settles at
     /// the C#-persistent 0.8.
     pub back_faded: bool,
-    /// The Logs panel's `FadedMouseOut` latch (`:309-313`).
+    /// The Logs panel's `FadedMouseOut` latch (`:314-318`).
     pub logs_faded: bool,
 }
 
 /// The four grid buttons in the C# append order (`OnInitialize`,
-/// `:96-111`): import (top-left), use (top-right), publish-worlds
+/// `:100-115`): import (top-left), use (top-right), publish-worlds
 /// (bottom-left), publish-packs (bottom-right).
 pub(crate) const BTN_IMPORT: usize = 0;
 pub(crate) const BTN_USE: usize = 1;
 pub(crate) const BTN_PUBLISH_WORLDS: usize = 2;
 pub(crate) const BTN_PUBLISH_PACKS: usize = 3;
 
-/// The button text keys (`MakeButton_*`, `:122/:136/:150/:164`).
+/// The button text keys (`MakeButton_*`, `:124/:138/:152/:166`).
 const BUTTON_KEYS: [&str; 4] = [
     "Workshop.HubWorlds",
     "Workshop.HubResourcePacks",
@@ -54,7 +54,7 @@ const BUTTON_KEYS: [&str; 4] = [
     "Workshop.HubPublishResourcePacks",
 ];
 
-/// The hover description keys (`ShowOptionDescription`, `:186-209`) —
+/// The hover description keys (`ShowOptionDescription`, `:191-214`) —
 /// indexed by the button constants.
 const DESCRIPTION_KEYS: [&str; 4] = [
     "Workshop.HubDescriptionImportWorlds",
@@ -63,32 +63,32 @@ const DESCRIPTION_KEYS: [&str; 4] = [
     "Workshop.HubDescriptionPublishResourcePacks",
 ];
 
-/// Every static rect of the hub (`OnInitialize`, `:45-118`).
+/// Every static rect of the hub (`OnInitialize`, `:48-122`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
-    /// The 600-wide root at Top 250, Height 350 (`:48-57`); 375 on the six
+    /// The 600-wide root at Top 250, Height 350 (`:52-61`); 375 on the six
     /// long-translation cultures (`:51-56`).
     pub root: [f32; 4],
-    /// The container panel, Height 260 (`:59-62`); 285 localized.
+    /// The container panel, Height 260 (`:63-66`); 285 localized.
     pub panel: [f32; 4],
-    /// The 154 px button block (`:63-66`, `SetPadding(0)`).
+    /// The 154 px button block (`:67-70`, `SetPadding(0)`).
     pub block: [f32; 4],
     /// The four `MakeFancyButton` panels — `Width/Height (-3, 0.5)` of the
-    /// block (`:252-253`), the HAlign/VAlign corners (`:97-110`).
+    /// block (`:257-258`), the HAlign/VAlign corners (`:101-114`).
     pub buttons: [[f32; 4]; 4],
-    /// The horizontal separator (`AddHorizontalSeparator`, `:112/:176-184`):
+    /// The horizontal separator (`AddHorizontalSeparator`, `:116/:180-188`):
     /// `Top 166-8 = 158`, `Width (0, 1)`, the sheet's own height.
     pub separator: [f32; 4],
-    /// The description highlight (`AddDescriptionPanel`, `:113/:216-230`):
+    /// The description highlight (`AddDescriptionPanel`, `:117/:221-235`):
     /// `VAlign 1`, `Top 2`, Height 74 (99 localized), the CategoryPanelHighlight
     /// 10-slice.
     pub desc_panel: [f32; 4],
-    /// The title panel (`:67-71`): 0.8 large, `Top -46`, padding 15.
+    /// The title panel (`:71-75`): 0.8 large, `Top -46`, padding 15.
     pub title: [f32; 4],
-    /// The Back panel (`:72-77`): `Width (-10, 0.5)`, Height 50,
+    /// The Back panel (`:76-81`): `Width (-10, 0.5)`, Height 50,
     /// `VAlign 1`, `HAlign 0`, `Top -20` of the ROOT.
     pub back: [f32; 4],
-    /// The Logs panel (`:84-89`): the Back twin, `HAlign 1`.
+    /// The Logs panel (`:88-93`): the Back twin, `HAlign 1`.
     pub logs: [f32; 4],
 }
 
@@ -125,7 +125,7 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
     } else {
         600.0
     };
-    // `:48-57` — Width 600, Top 250, Height num5-250 (350 / 375), HAlign 0.5.
+    // `:52-61` — Width 600, Top 250, Height num5-250 (350 / 375), HAlign 0.5.
     let root = uistate::resolve(
         [0.0, 0.0, screen.x, screen.y],
         Style::px(0.0),
@@ -139,7 +139,7 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         600.0,
         [0.0; 4],
     );
-    // `:59-62` — Width (0, 1), Height num5-250-90 = num5-340 (260 / 285).
+    // `:63-66` — Width (0, 1), Height num5-250-90 = num5-340 (260 / 285).
     let panel = uistate::resolve(
         root,
         Style::px(0.0),
@@ -154,10 +154,10 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         [0.0; 4],
     );
     let panel_inner = uistate::inner(panel, [12.0; 4]);
-    // `:63-66` — the button block: Width (0, 1), Height 154, padding 0.
+    // `:67-70` — the button block: Width (0, 1), Height 154, padding 0.
     let block = [panel_inner[0], panel_inner[1], panel_inner[2], 154.0];
-    // `MakeFancyButton` (`:252-253`): Width/Height (-3, 0.5); the corners
-    // (`:97-110`): import (0,0), use (1,0), publishWorlds (0,1),
+    // `MakeFancyButton` (`:257-258`): Width/Height (-3, 0.5); the corners
+    // (`:101-114`): import (0,0), use (1,0), publishWorlds (0,1),
     // publishPacks (1,1).
     let button = |h: f32, v: f32| {
         uistate::resolve(
@@ -175,10 +175,10 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         )
     };
     let buttons = [button(0.0, 0.0), button(1.0, 0.0), button(0.0, 1.0), button(1.0, 1.0)];
-    // `AddHorizontalSeparator` (`:176-184`): Top 166-8 = 158 of the panel
+    // `AddHorizontalSeparator` (`:180-188`): Top 166-8 = 158 of the panel
     // inner, Width (0, 1), the sheet's height.
     let separator = [panel_inner[0], panel_inner[1] + 158.0, panel_inner[2], sep_h];
-    // `AddDescriptionPanel` (`:216-230`): HAlign 0.5, VAlign 1, Width (0, 1),
+    // `AddDescriptionPanel` (`:221-235`): HAlign 0.5, VAlign 1, Width (0, 1),
     // Height num6-154-12-12-8 = num5-526 (74 / 99), Top 2.
     let desc_panel = uistate::resolve(
         panel_inner,
@@ -193,7 +193,7 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         panel_inner[2],
         [0.0; 4],
     );
-    // `:67-71` — the title: 0.8 large, HAlign 0.5, Top -46, padding 15.
+    // `:71-75` — the title: 0.8 large, HAlign 0.5, Top -46, padding 15.
     let title = uistate::resolve(
         root,
         Style::px(0.0),
@@ -207,7 +207,7 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         root[2],
         [0.0; 4],
     );
-    // `:72-77` / `:84-89` — Back / Logs: Width (-10, 0.5), Height 50,
+    // `:76-81` / `:88-93` — Back / Logs: Width (-10, 0.5), Height 50,
     // VAlign 1, Top -20, HAlign 0 / 1 (of the ROOT).
     let fat = |h: f32| {
         uistate::resolve(
@@ -248,7 +248,7 @@ pub(crate) enum Click {
     None,
     /// `GoBackClick` (`:289-293`) → `HandleBackButtonUsage` (`:329-339`).
     Back,
-    /// `GoLogsClick` (`:295-300`) — the out-of-range reports page.
+    /// `GoLogsClick` (`:300-305`) — the out-of-range reports page.
     Logs,
     /// One of the four grid buttons (`Click_Open*`, `:128-174`).
     Button(usize),
@@ -284,7 +284,7 @@ pub(crate) fn click_at(l: &Layout, mouse: Vec2) -> Click {
     }
 }
 
-/// The hovered grid button (`ShowOptionDescription`, `:186-209`) — `None`
+/// The hovered grid button (`ShowOptionDescription`, `:191-214`) — `None`
 /// shows `Workshop.HubDescriptionDefault` (`ClearOptionDescription`,
 /// `:211-214`).
 pub(crate) fn hovered_button(l: &Layout, mouse: Vec2) -> Option<usize> {
@@ -319,11 +319,11 @@ pub(crate) fn draw(
     let sep_h = lookups.ui_separator.map_or(2.0, |s| s.height as f32);
     let l = layout(screen, title_w, sep_h);
 
-    // The container panel (`:59-62`), bg (33,43,79)*0.8.
+    // The container panel (`:63-66`), bg (33,43,79)*0.8.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
 
-    // The separator (`:176-184`): Lerp(White,(63,65,151),.85)*.9 — the
+    // The separator (`:180-188`): Lerp(White,(63,65,151),.85)*.9 — the
     // creation screens' colour; `Utils.DrawPanel` edge 2 (`Utils.cs:
     // 2612-2617`): the 2 px end columns + the stretched middle.
     if let Some(sheet) = lookups.ui_separator {
@@ -432,7 +432,7 @@ pub(crate) fn draw(
         }
     }
 
-    // The title (`:67-71`): 0.8 large, padding 15, TITLE_BG.
+    // The title (`:71-75`): 0.8 large, padding 15, TITLE_BG.
     uistate::draw_text_panel(
         r, lookups, l.title,
         &uistate::TextPanelStyle {
@@ -448,7 +448,7 @@ pub(crate) fn draw(
     // Back / Logs (`:72-95`): 0.7 large, FadedMouseOver/Out. The panels are
     // plain `UITextPanel`s with no colour assignment, so they start at the
     // ctor 0.7 (`UIPanel.cs:20`) and settle at `(63,82,151)*0.8` after the
-    // first mouse-out (`:309-313`) - each keeps its own latch.
+    // first mouse-out (`:314-318`) - each keeps its own latch.
     draw_hub_fat(r, lookups, l.back, "UI.Back", &mut state.back_faded, mouse);
     draw_hub_fat(
         r,

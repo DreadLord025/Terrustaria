@@ -132,6 +132,11 @@ pub struct World {
     /// SmoothWorld clears it (`:16708`) and Piles restores it (`:19609`).
     /// Boots solid (`Main.cs:10544`). Runtime-only.
     pub tile_solid_192: bool,
+    /// `Main.tileSolid[137]` (Traps / dart trap) live slot: `JungleShrines`
+    /// clears it at the pass tail (`WorldGen.cs:16223`) and `SmoothWorld`
+    /// restores it (`:16706`). Boots solid (`Main.cs:7731`). Runtime-only
+    /// (not persisted).
+    pub tile_solid_137: bool,
     /// `Main.tileSolid[659]` (ShimmerBlock) live slot: `WorldGen.Reset` clears
     /// it for the whole pass loop (`WorldGen.cs:11511`, backed up `:11139`)
     /// and `RestoreTemporaryStateChanges` (`:22709-22715`) restores it after
@@ -841,22 +846,17 @@ pub struct World {
     /// the manager (the core carries no achievement system).
     /// W4-g85 final — `WorldGen.CheckOrb`'s summon-half selector
     /// (`WorldGen.cs:54296-54318`'s `flag` = `type == 31 && frameX >= 36`):
-    /// the LAST completed case-31 smash's crimson bit. A crimson half
-    /// summons the Brain of Cthulhu 266 (`!AnyNPCs(266)` — the second
-    /// operand `(!AnyNPCs(13) || flag)` is vacuously true); the corruption
-    /// half summons the EoW 13 (`!AnyNPCs(13)` — the first operand
-    /// `!(AnyNPCs(266) & flag)` is vacuously true). The core
-    /// kill plan records the bit beside the count; the app's third-orb
-    /// summon polls it (the count-poll deferral keeps the last smash's
-    /// bit — the vanilla summons synchronously inside that smash).
+    /// the LAST completed case-31 smash's crimson bit (kept for the kill-plan
+    /// witnesses; the summon itself reads the per-smash queue below).
     pub orb_smash_crimson: bool,
-    /// W4-g85 final — the chat watermark for `:54322-54330`'s arm (the
-    /// else of the summon threshold): the C# broadcasts once per
-    /// non-third 31 smash inside CheckOrb; the port's count-poll cannot
-    /// see per-smash edges, so the sim broadcasts for each count the
-    /// watermark has not covered (`Lang.misc[10]`, the second `[11]`).
-    /// Port-only bookkeeping — no C# field, no save byte.
-    pub orb_smash_chat_count: i32,
+    /// Audit 4 c25857/c25858/c25859/c25860 — `WorldGen.CheckOrb`'s case-31
+    /// summon queue (`WorldGen.cs:54846-54884`): each completed 31 smash
+    /// pushes its own `(crimson flag, decoded orb anchor x, y)` in smash
+    /// order; the app's NPC pass drains the queue once per tick and runs the
+    /// C# threshold, living-boss gate, nearest-player `SpawnOnPlayer` and
+    /// chat once per smash (the C# runs it synchronously inside CheckOrb).
+    /// Runtime-only bookkeeping — no C# field, no save byte.
+    pub orb_smash_queue: Vec<(bool, i32, i32)>,
     /// W4-g85 wiring round 2 — `WorldGen.CheckOrb`'s achievement tail
     /// (`WorldGen.cs:54331`, `AchievementsHelper.NotifyProgressionEvent(7)`
     /// = SMASHING_POPPET): the call sits INSIDE case 31 (after the
@@ -1116,6 +1116,9 @@ pub struct World {
     /// the per-dusk firefly chances `setFireFlyChance` rolls (`NPC.cs:94641-94681`);
     /// the night firefly arm reads them (`NPC.cs:4520-4545`).
     pub firefly_chance: i32,
+    /// `NPC.fireFlyFriendly` (`NPC.cs:6123`): the per-dusk friendly-firefly
+    /// chance `setFireFlyChance` rolls (`NPC.cs:94644`/`:94650`/`:94656`).
+    pub firefly_friendly: i32,
     pub firefly_multiple: i32,
     /// `NPC.stinkBugChance` (`NPC.cs:6115`-range static): the per-dusk
     /// stink-bug chance `setFireFlyChance` rolls (`NPC.cs:94659-94675`);
@@ -1346,6 +1349,9 @@ impl World {
             tile_solid_225: true,
             tile_solid_190: true,
             tile_solid_192: true,
+            // Boot table holds Traps 137 solid (`Main.cs:7731`); the
+            // JungleShrines tail clears it until SmoothWorld restores it.
+            tile_solid_137: true,
             // Boot table holds ShimmerBlock 659 solid; `WorldGen.Reset`
             // (`:11511`) clears it for the pass loop.
             tile_solid_659: true,
@@ -1555,7 +1561,7 @@ impl World {
             shadow_orb_smashed: false,
             shadow_orb_count: 0,
             orb_smash_crimson: false,
-            orb_smash_chat_count: 0,
+            orb_smash_queue: Vec::new(),
             orb_smash_notify_pending: false,
             altar_smash_pending: Vec::new(),
             downed_goblins: false,
@@ -1642,6 +1648,7 @@ impl World {
             t_blood: 0,
             butterfly_chance: 0,
             firefly_chance: 0,
+            firefly_friendly: 0,
             firefly_multiple: 0,
             stink_bug_chance: 0,
             generator_version: 0,

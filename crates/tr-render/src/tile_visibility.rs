@@ -1,5 +1,6 @@
 //! W4-g31 TILEPASS final — the `IsVisible` keep-one survivor
-//! (`TileDrawing.cs:1411-1432`), promoted per research/136 §4's correction:
+//! (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:1431-1452`),
+//! promoted per research/136 §4's correction:
 //! d56's tip has NO standalone fn (the logic is inlined in `tile_draw_gate`,
 //! `animated_tiles.rs:489-503`); the only standalone pub copy is d60's
 //! `tile_draw_particles.rs:442`. This module IS that promotion — d60's
@@ -21,7 +22,8 @@
 //! `render/pylons.rs::is_visible` are thin world-reading wrappers over
 //! this fn (the g31/pylons rebind of UNION-CONTRACT §1.4, executed).
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`): an Echo-coated
+/// `TileDrawing.IsVisible`
+/// (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:1431-1452`): an Echo-coated
 /// block hides unless sight is granted; the martian-conduit platform row
 /// 48 (`frameY / 18 == 48`) and the two invisible wiring tiles (541/631)
 /// ALWAYS ride the sight flag regardless of the coating bit.
@@ -51,8 +53,8 @@ pub fn is_visible(
 mod tests {
     use super::*;
 
-    /// The coating bit gates every kind; sight grants it back (`:1413`,
-    /// `:1427-1430`). An uncoated ordinary block is always visible.
+    /// The coating bit gates every kind (`:1433`); sight grants it back
+    /// (`:1447-1451`). An uncoated ordinary block is always visible.
     #[test]
     fn w4_g31_is_visible_echo_bit_rides_the_sight_flag() {
         assert!(is_visible(1, 0, false, false));
@@ -60,7 +62,7 @@ mod tests {
         assert!(is_visible(1, 0, true, true));
     }
 
-    /// The platform row-48 arm (`:1416-1421`): ONLY `frameY / 18 == 48`
+    /// The platform row-48 arm (`:1436-1441`): ONLY `frameY / 18 == 48`
     /// (864..881) forces the flag on an uncoated platform; every other
     /// row draws normally. The division is the C# int division.
     #[test]
@@ -74,7 +76,7 @@ mod tests {
         assert!(is_visible(1, 48 * 18, false, false));
     }
 
-    /// 541/631 (`:1422-1425`) are sight-gated on EVERY row, coating or
+    /// 541/631 (`:1442-1445`) are sight-gated on EVERY row, coating or
     /// not — d60's shape, verbatim.
     #[test]
     fn w4_g31_is_visible_wiring_tiles_always_gated() {

@@ -18,9 +18,12 @@
 //! spends one `Main.rand.Next(3)` word (`NPC.cs:81731-81741`), so each spawn
 //! costs that word ahead of its profile words. The pass draws from its own
 //! `pass_rng("Guide")` stream (the per-pass contract), so the insertion
-//! shifts no other step's ledger. The `TownNPCProfiles` variant *selection* and the shimmered-town
-//! overrides are not ported (no profile table): the 656 name still resolves
-//! through `BunnyNames_White` whatever variant the bunny rolled. The
+//! shifts no other step's ledger. The bunny 656 is the one `VariantNPCProfile`
+//! in the starter set: its rolled variation index (0..5) rides
+//! `StarterNpc::name_variation` so the App resolves the kept name from the
+//! rolled `BunnyNames_<variant>` category; the post-spawn `variation` stays
+//! the pinned 1. The `TownNPCProfiles` shimmered-town overrides are not
+//! ported. The
 //! anniversary arms set their fixed names/variation indices verbatim.
 //!
 //! Deviations (ANALYSIS "Starter NPCs (W4-d105)"):
@@ -77,6 +80,11 @@ pub struct StarterNpc {
     /// (`UnifiedRandom.cs:134-141`, A7-18). Ignored when `given_name_key` is
     /// non-empty (the fixed anniversary names).
     pub name_roll: u32,
+    /// The rolled `VariantNPCProfile` name-variant index (`RollVariation`,
+    /// `Next(6)`, `Profiles.cs:214-222`; the bunny 656's 0..5 `BunnyNames_*`
+    /// category) — distinct from [`Self::variation`], the post-spawn
+    /// `townNpcVariationIndex` the pass pins to 1. `-1` = no variant profile.
+    pub name_variation: i32,
 }
 
 /// `WorldGen.GetAdjustedFloorPosition` (`WorldGen.cs:24175-24198`) +
@@ -211,6 +219,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: name_key,
                 variation,
                 name_roll,
+                name_variation: -1,
             },
         );
         if !skyblock {
@@ -235,6 +244,7 @@ pub(crate) fn pass_starter_npcs(
                     given_name_key: name_key,
                     variation: -1,
                     name_roll,
+                    name_variation: -1,
                 },
             );
             // `:19751-19774` — the −2 companion: the Angler (Not the Bees,
@@ -264,6 +274,7 @@ pub(crate) fn pass_starter_npcs(
                     given_name_key: name_key,
                     variation: -1,
                     name_roll,
+                    name_variation: -1,
                 },
             );
             // `:19775-19797` — the +4 companion: the Painter (drunk) or the
@@ -290,6 +301,7 @@ pub(crate) fn pass_starter_npcs(
                     given_name_key: name_key,
                     variation: -1,
                     name_roll,
+                    name_variation: -1,
                 },
             );
             // `:19798-19820` — the −4 pet: the rainbow slime (remix), the
@@ -313,16 +325,19 @@ pub(crate) fn pass_starter_npcs(
             // that draws its variation: the pair's second word is that
             // `Next(6)` (`Profiles.cs:214-217`), and the NEXT word is the
             // kept name from the rolled `BunnyNames_<variant>` category
-            // (`:219-222`). The App still resolves 656 through
-            // `BunnyNames_White` (no profile table), so the word and the
-            // ledger are vanilla while the displayed name is the White one.
+            // (`:219-222`). The rolled variant index rides `name_variation`
+            // so the App resolves the name from the right category; the
+            // post-spawn `variation` stays the pinned 1.
             // The remix/drunk slimes use plain `LegacyNPCProfile`s and keep
             // the two-word pair.
-            let name_roll = if kind == 656 {
-                let _variation_roll = name_draw(rng);
-                rng.next_u32()
+            let (name_roll, name_variation) = if kind == 656 {
+                let variation_roll = name_draw(rng);
+                // `Next(6) = (int)(Sample() * 6)` (`UnifiedRandom.cs:63-66`,
+                // `:135-142`): `Sample() = InternalSample * 4.656612875245797e-10`.
+                let variant = (variation_roll as f64 * 4.656612875245797e-10 * 6.0) as i32;
+                (rng.next_u32(), variant)
             } else {
-                name_draw(rng)
+                (name_draw(rng), -1)
             };
             push(
                 world,
@@ -336,6 +351,7 @@ pub(crate) fn pass_starter_npcs(
                     given_name_key: name_key,
                     variation,
                     name_roll,
+                    name_variation,
                 },
             );
         }
@@ -357,6 +373,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: 1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if vampire {
@@ -374,6 +391,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if remix {
@@ -392,6 +410,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if drunk && starve {
@@ -410,6 +429,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if bees && !starve {
@@ -429,6 +449,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if good {
@@ -448,6 +469,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else if drunk {
@@ -466,6 +488,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     } else {
@@ -483,6 +506,7 @@ pub(crate) fn pass_starter_npcs(
                 given_name_key: "",
                 variation: -1,
                 name_roll,
+                name_variation: -1,
             },
         );
     }

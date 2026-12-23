@@ -605,10 +605,9 @@ pub(crate) struct TownSpawnNaming<'a> {
 
 /// The per-call `GiveTownUniqueDataToNPCsThatNeedIt` seam: the active stage
 /// RNG the name/variation draws debit (`WorldGen.genRand` aliases the active
-/// `Main.rand`, `WorldGen.cs:4445`) and the `ShimmeredTownNPCs` table
-/// (`NPC.cs:81826-81829`). `shimmered: None` = the table is not reachable
-/// from the call site, so only the post-roll `variation = 1` override is
-/// skipped — the name/variation draws are identical.
+/// `Main.rand`, `WorldGen.cs:4349`) and the `ShimmeredTownNPCs` table
+/// (`NPC.cs:81826-81829`); both `NewNPC` call sites thread the live table,
+/// so the post-roll `variation = 1` override (`:81829-81832`) applies.
 pub(crate) struct TownSpawnNameDraw<'a> {
     rng: &'a mut UnifiedRandom,
     shimmered: Option<&'a crate::town::ShimmeredTownNpcs>,
@@ -884,13 +883,13 @@ pub(crate) fn unspawn_homeless_npc(
     player: Option<&crate::player::Player>,
     chat: &mut crate::chat::ChatMonitor,
 ) {
-    // `:5116-5124`: the first homelessDespawn NPC.
-    let Some(mut num) = npcs.iter().position(|n| n.homeless_despawn) else {
+    // `:5116-5124`: the first ACTIVE (`hp > 0`) homelessDespawn NPC.
+    let Some(mut num) = npcs.iter().position(|n| n.hp > 0 && n.homeless_despawn) else {
         return;
     };
     // `:5129-5133`: `!homeless || !active || !townNPC` clears the flag.
     // The port's `home.is_none()` is `homeless`; the live list is active.
-    if (!npcs[num].homeless && npcs[num].home.is_some()) || !npcs[num].kind.is_town_npc_like() {
+    if (!npcs[num].homeless && npcs[num].home.is_some()) || !npcs[num].kind.is_town_npc_flag() {
         npcs[num].homeless_despawn = false;
         num = usize::MAX; // the C#'s `num = -1`
     }
@@ -920,19 +919,25 @@ pub(crate) fn unspawn_homeless_npc(
     npcs.remove(num);
 }
 
-/// `WorldGen.cs:5108-5111`'s chat roll + announcement on the type-0 arm: a
+/// `WorldGen.cs:5093-5111`'s chat roll + announcement on the type-0 arm: a
 /// relocation inside the `:4973` retry zeroed `prioritizedTownNPCType`
 /// (`:5369`), and `:4973` returns only on `Successful`, so the C# still draws
-/// `Main.rand.Next(6)` (`:5108`) and broadcasts
-/// `Announcement.HomelessArrived_{num16}` with `Main.npc[num15].GetFullNetName()`
-/// (`:5111`) — for type 0 that is `Lang.GetNPCName(0)` =
-/// `LocalizedText.Empty` (`Lang.cs:180-189`, key/value "").
+/// `Main.rand.Next(6)` (`:5108`), runs `QuickFindHome(num15)` (`:5107`, whose
+/// success clears `homeless`, fires `NotifyProgressionEvent(8)` and switches
+/// the key to `Announcement.HasArrived`), and broadcasts with
+/// `Main.npc[num15].GetFullNetName()` (`:5111`) — for type 0 that is
+/// `Lang.GetNPCName(0)` = `LocalizedText.Empty` (`Lang.cs:180-189`).
 fn broadcast_type_zero_homeless_arrival(
     rng: &mut UnifiedRandom,
     chat: &mut crate::chat::ChatMonitor,
+    housed: bool,
 ) {
     let num16 = rng.next_max(6);
-    let key = format!("Announcement.HomelessArrived_{num16}");
+    let key = if housed {
+        "Announcement.HasArrived".to_string()
+    } else {
+        format!("Announcement.HomelessArrived_{num16}")
+    };
     crate::chat::broadcast_death_text(
         chat,
         &crate::lang::text_args(&key, &[String::new()]),
@@ -959,15 +964,14 @@ fn broadcast_type_zero_homeless_arrival(
 /// `GiveTownUniqueDataToNPCsThatNeedIt` draws (`NPC.cs:81821-81830`) debit
 /// `rng` (the `UpdateTime` stream) in C# order: the retry's draws inside
 /// `SpawnTownNPC`, the edge arrival's right after `NewNPC`, both before the
-/// `:5108` `Next(6)`. The `ShimmeredTownNPCs` table (`NPC.cs:81826-81829`)
-/// is not reachable from this signature (the `weather.rs:839` call site
-/// would pass it) — the post-roll `variation = 1` override is the one piece
-/// skipped; the name/variation RNG draws are exact.
+/// `:5108` `Next(6)`. `shimmered` is the live `ShimmeredTownNPCs` table
+/// (`NPC.cs:81826-81829`), applied as the post-roll `variation = 1`
+/// override at both sites (`audit c21868/c21872/c21873/c21874`).
 ///
 /// Port model note: `Npc.home` conflates homeless + homeTile — the arrival's
-/// anchor tiles are consumed by the immediate `QuickFindHome` and not
-/// stored on a homeless NPC (the later re-scans ride the 2 s look pass at
-/// the NPC's position, the landed convention).
+/// anchor feeds the immediate `QuickFindHome` and is recorded on
+/// `Npc.home_anchor` (audit c21856), which later re-scans read when `home`
+/// is `None` (`audit c21870`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_homeless_npc(
     world: &mut World,
@@ -977,6 +981,7 @@ pub(crate) fn spawn_homeless_npc(
     statics: &mut TownSpawnStatics,
     player: Option<&crate::player::Player>,
     rng: &mut UnifiedRandom,
+    shimmered: &crate::town::ShimmeredTownNpcs,
     chat: &mut crate::chat::ChatMonitor,
 ) -> u32 {
     let mut nohobo = 0u32;
@@ -1019,7 +1024,7 @@ pub(crate) fn spawn_homeless_npc(
     let retry = {
         let mut naming = TownSpawnNameDraw {
             rng: &mut *rng,
-            shimmered: None,
+            shimmered: Some(shimmered),
         };
         spawn_town_npc(
             world,
@@ -1054,7 +1059,11 @@ pub(crate) fn spawn_homeless_npc(
     let homes: Vec<(i32, i32)> = npcs
         .iter()
         .filter(|n| {
-            n.hp > 0 && n.kind.is_town_npc_like() && n.kind.net_id() != 37 && n.home.is_some()
+            n.hp > 0
+                && n.kind.is_town_npc_flag()
+                && n.kind.net_id() != 37
+                && !n.homeless
+                && n.home.is_some()
         })
         .map(|n| n.home.unwrap())
         .collect();
@@ -1070,25 +1079,49 @@ pub(crate) fn spawn_homeless_npc(
     // `:5039-5091`: the surface spiral.
     let (num8, num9) = homeless_surface_scan(world, best_x, best_y, hitbox);
     // `:5093`: `NPC.NewNPC(..., prioritizedTownNPCType, 1)` — after a
-    // relocation the C# passes type 0 (an unmodelled record: `SetDefaults(0)`
-    // is a nameless `townNPC=false` NPC with no `NpcKind` in the port,
-    // `kind_from_net_id(0) == None`). The port keeps the `:5108` `Next(6)`
-    // draw and the HomelessArrived broadcast with the empty type name
-    // (`Lang.GetNPCName(0)` is `LocalizedText.Empty`), and skips only the
-    // unrepresentable record / `QuickFindHome` (zero draws).
+    // relocation the C# passes type 0 (`SetDefaults(0)` is a nameless
+    // `townNPC=false` NPC with no `NpcKind` in the port,
+    // `kind_from_net_id(0) == None`). The persistent type-0 record is a
+    // documented deviation (`docs/ANALYSIS.md`); its `QuickFindHome(0)` scan
+    // still runs at the `(bestX, bestY)` anchor (zero draws, special
+    // conditions pass for type 0) and selects the `:5110` key / NO_HOBO.
     let Some(prioritized) = prioritized else {
-        broadcast_type_zero_homeless_arrival(rng, chat);
+        let unlocked_truffle_spawn = world.unlocked_truffle_spawn;
+        let housed = town::quick_find_home(
+            world,
+            npcs,
+            best_x,
+            best_y,
+            None,
+            0,
+            unlocked_truffle_spawn,
+        )
+        .is_some();
+        if housed {
+            nohobo += 1; // `:5689` NotifyProgressionEvent(8)
+        }
+        broadcast_type_zero_homeless_arrival(rng, chat, housed);
         return nohobo;
     };
     // `:5093-5107`: NewNPC, the home tiles, homeless + homelessDespawn, the
     // facing. The port's home Option: the anchor feeds QuickFindHome below.
     let mut n = new_town_npc(prioritized, num8 * 16, num9 * 16);
+    // `:5094-5095`: `homeTileX = bestX; homeTileY = bestY;` — the anchor
+    // survives a failed `QuickFindHome` (c21856).
+    n.home_anchor = Some((best_x, best_y));
     // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81748`/
     // `:81818-81835`): the name + variation draws ride the active
     // `UpdateTime` stream (`Main.cs:18075`; `WorldGen.genRand` aliases
-    // `Main.rand`, `WorldGen.cs:4445`) before the `:5108` `Next(6)`.
-    crate::town_arrival_pets::spawn_town_tail_unique_data(&mut n, false, &mut *rng);
-    n.homeless_despawn = true;
+    // `Main.rand`, `WorldGen.cs:4349`) before the `:5108` `Next(6)`; the
+    // `ShimmeredTownNPCs[type]` post-roll override (`:81829-81832`) rides
+    // the live table threaded from the caller.
+    crate::town_arrival_pets::spawn_town_tail_unique_data(
+        &mut n,
+        shimmered.is_shimmered(prioritized.net_id()),
+        &mut *rng,
+    );
+    n.homeless = true; // `:5096`
+    n.homeless_despawn = true; // `:5097`
     if num8 < best_x {
         n.facing = 1;
     } else if num8 > best_x {
@@ -1108,13 +1141,15 @@ pub(crate) fn spawn_homeless_npc(
         unlocked_truffle_spawn,
     ) {
         npcs[idx].home = Some((hx, hy));
+        npcs[idx].home_anchor = Some((hx, hy));
+        npcs[idx].homeless = false;
         npcs[idx].homeless_despawn = false;
         nohobo += 1;
     }
     // `:5108-5111`: the Next(6) chat variant — drawn even when the NPC just
     // housed (the key picks HasArrived instead).
     let num16 = rng.next_max(6);
-    let key = if npcs[idx].home.is_none() {
+    let key = if npcs[idx].homeless {
         format!("Announcement.HomelessArrived_{num16}")
     } else {
         "Announcement.HasArrived".to_string()
@@ -1151,6 +1186,7 @@ mod tests {
         arrival: ArrivalState,
         statics: TownSpawnStatics,
         rng: UnifiedRandom,
+        shimmered: crate::town::ShimmeredTownNpcs,
         chat: crate::chat::ChatMonitor,
     }
 
@@ -1163,6 +1199,7 @@ mod tests {
                 arrival: ArrivalState::new(),
                 statics: TownSpawnStatics::default(),
                 rng: UnifiedRandom::new(42),
+                shimmered: crate::town::ShimmeredTownNpcs::new(),
                 chat: crate::chat::ChatMonitor::default(),
             }
         }
@@ -1176,6 +1213,7 @@ mod tests {
                 &mut self.statics,
                 None,
                 &mut self.rng,
+                &self.shimmered,
                 &mut self.chat,
             )
         }
@@ -1426,8 +1464,9 @@ mod tests {
     /// F278 c2375 (a11-049) — the type-0 arm of the C# `:4984-5111`
     /// fall-through (a relocation inside the `:4973` retry zeroes
     /// `prioritizedTownNPCType`, `:5369`): the `:5108` `Next(6)` draw and the
-    /// `:5111` `HomelessArrived_{n}` broadcast with the empty type name
-    /// (`Lang.GetNPCName(0)` is `LocalizedText.Empty`). The arm sits behind
+    /// `:5111` broadcast with the empty type name (`Lang.GetNPCName(0)` is
+    /// `LocalizedText.Empty`), keyed by the `QuickFindHome(0)` outcome
+    /// (`:5110`: `HomelessArrived_{n}` vs `HasArrived`). The arm sits behind
     /// the `:4962-4968` gate (any live NPC of the prioritized type returns
     /// before the retry), so the tail is exercised directly.
     #[test]
@@ -1438,7 +1477,7 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut rng = UnifiedRandom::new(42);
         let mut chat = crate::chat::ChatMonitor::default();
-        broadcast_type_zero_homeless_arrival(&mut rng, &mut chat);
+        broadcast_type_zero_homeless_arrival(&mut rng, &mut chat, false);
         let mut twin = UnifiedRandom::new(42);
         let num16 = twin.next_max(6);
         assert_eq!(rng, twin, "one Next(6) draw (`:5108`)");
@@ -1452,6 +1491,69 @@ mod tests {
             "GetFullNetName of type 0 is the empty type name (`:5111`)"
         );
         assert_eq!(chat.messages[0].color, crate::chat::COLOR_NPC_TRAVEL);
+        // A successful QuickFindHome(0) (`:5685-5690`) flips the key to
+        // HasArrived; the Next(6) draw still happens (`:5108`).
+        let mut rng = UnifiedRandom::new(42);
+        let mut chat = crate::chat::ChatMonitor::default();
+        broadcast_type_zero_homeless_arrival(&mut rng, &mut chat, true);
+        let mut twin = UnifiedRandom::new(42);
+        let _ = twin.next_max(6);
+        assert_eq!(rng, twin, "one Next(6) draw even when housed");
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(
+            chat.messages[0].text,
+            crate::lang::text_args("Announcement.HasArrived", &[String::new()]),
+            "the housed type-0 key (`:5110`)"
+        );
+    }
+
+    /// Audit 4 c21868/c21872/c21873/c21874 — `GiveTownUniqueDataToNPCsThatNeedIt`
+    /// forces `townNpcVariationIndex = 1` when `ShimmeredTownNPCs[Type]` is
+    /// set (`NPC.cs:81829-81832`); both homeless `NewNPC` sites (the `:4973`
+    /// retry and the edge arrival) must read the live table.
+    #[test]
+    fn a_shimmered_homeless_arrival_keeps_variation_one() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Edge arrival (`:5093`).
+        let mut h = Harness::new();
+        h.world.day_time = true;
+        h.statics.homeless_spawn_timeout = 0;
+        h.arrival.prioritized = Some(NpcKind::Merchant);
+        h.npcs.push(guide(Some((65, 106))));
+        h.shimmered.set_shimmered(NpcKind::Merchant.net_id(), true);
+        h.spawn();
+        let edge = h
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Merchant)
+            .expect("the edge arrival");
+        assert_eq!(
+            edge.variation_index, 1,
+            "ShimmeredTownNPCs[17] forces variation 1 (`NPC.cs:81829-81832`)"
+        );
+        // LastFoundHouse retry (`:5467`).
+        let mut r = Harness::new();
+        build_furnished_room(&mut r.world, 60, 100, 12, 9);
+        r.world.day_time = true;
+        r.statics.homeless_spawn_timeout = 0;
+        r.statics.last_found_house = (65, 105);
+        r.arrival.prioritized = Some(NpcKind::Merchant);
+        r.arrival.set_can_spawn(NpcKind::Merchant);
+        r.npcs.push(guide(Some((20, 20))));
+        r.shimmered.set_shimmered(NpcKind::Merchant.net_id(), true);
+        assert_eq!(r.spawn(), 1, "the Successful retry counts NO_HOBO");
+        let retry = r
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Merchant)
+            .expect("the retry arrival");
+        assert_eq!(
+            retry.variation_index, 1,
+            "the retry naming seam also carries the live shimmer table"
+        );
     }
 
     /// `WorldGen.cs:5114-5157`: the first homelessDespawn NPC departs at

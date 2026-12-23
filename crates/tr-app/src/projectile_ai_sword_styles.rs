@@ -14,12 +14,11 @@
 //! - aiStyle 183: `AI_183_ZoologistStrike` `:43862-43876` — the Zoologist
 //!   whip-slash frames (880 ZoologistStrikeGreen / 929 ZoologistStrikeRed,
 //!   rows `:8489-8501`/`:8858-8870`; `Main.projFrames` 8 each,
-//!   `Main.cs:8694-8695`).
+//!   `Main.cs:8980-8981`).
 //! - aiStyle 184: `AI_184_BadTorchLuck` `:43524-43559` — the Torch God's
 //!   fireball (949 TorchGod, row `:9002-9009`) + `SelfHurtPlayers`
-//!   `:15033-15073`. The dispatch routes this style to
-//!   `projectile_ai_torch_god::ai_184_bad_torch_luck`; the copy in this
-//!   file is a test-only legacy duplicate (see `ai_bad_torch_luck`).
+//!   `:15033-15073`. The dispatch (and the witnesses in this file) use
+//!   `projectile_ai_torch_god::ai_184_bad_torch_luck`.
 //! - aiStyle 185: `AI_185_LifeDrain` `:43366-43400` — the Soul Drain's
 //!   one-shot mana-pay latch (476 SoulDrain, row `:5543-5555`).
 //! - aiStyle 186: `AI_186_PrincessWeapon` `:43402-43522` — the Resonance
@@ -56,13 +55,12 @@
 //!   velocity floats (`:48`/`:50`). ZERO draws past tick 60 or on the
 //!   kill tick.
 //! - 183: ZERO draws (pure velocity/frame maths).
-//! - 184: the LIVE machine is `projectile_ai_torch_god::ai_184_bad_torch_luck`
-//!   (the dispatch below routes there): four dusts per tick, each replaying
+//! - 184: the arm is `projectile_ai_torch_god::ai_184_bad_torch_luck`
+//!   (the dispatch routes there): four dusts per tick, each replaying
 //!   the `Dust.NewDust` census (six base rolls + the torch-family seventh)
 //!   then the AI's `Next(3)` noGravity gate (`:43548-43551`); the
 //!   `SelfHurtPlayers` `DamageVar` draws ride `tr_core::damage::damage_var`
-//!   on the same stream. The copy in THIS file is test-only (see
-//!   `ai_bad_torch_luck`) and keeps only the explicit `Next(3)`.
+//!   on the same stream.
 //! - 185: ZERO draws — the arm is a hitbox scan + one `CheckMana` pay.
 //! - 186: while `ai[0]/60 < 0.9` two 3-iteration dust loops, each iteration
 //!   one `Next(2)` gate, on a hit one `NextFloat` (the ring angle), the six
@@ -97,7 +95,9 @@
 //!   post-play `Volume *= 0.65f` (`:42692`) rides the tuple's
 //!   volumeScale field;
 //! * the `Lighting.AddLight` writes (182 `:43943-43944`, 1126
-//!   `:42893-42898`, 984 `:42923`) are the lighting seam's skip;
+//!   `:42893-42898`, 984 `:42923`) are NOT emitted here: the draw-side
+//!   projection `proj_lights_a::proj_lights_a_ctx` feeds them into
+//!   `EntityLights` (the 1126/984/182 arms of that file);
 //! * the `ParticleOrchestrator.RequestParticleSpawn` calls (186
 //!   `:43494-43521`) are the particle layer's skip — their gates'
 //!   `Next(4)` draws stay;
@@ -345,7 +345,8 @@ pub(crate) fn ai_final_fractal(
 /// `AI_182_FinalFractal`'s dust-trail block (`Projectile.cs:43926-43945`):
 /// the per-particle position lerp draw + the profile's `StripDust` gate
 /// (`FinalFractalHelper.cs:39-53`). The two `AddLight` writes (`:43943-
-/// 43944`) are the lighting skip. Called only while `localAI[0] < 60`.
+/// 43944`) ride the draw-side `proj_lights_a::proj_lights_a_ctx` feed.
+/// Called only while the trail is visible (`num2 < 1.0`).
 fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
     let trail_width = final_fractal_trail_width(p.ai[1] as i32);
     let vector3 = rotation_vector(p.rot - PI / 2.0);
@@ -386,7 +387,7 @@ fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
 /// `AI_183_ZoologistStrike` (`:43862-43876`) — the Zoologist's whip
 /// slashes (880/929): the x-velocity decays ×0.2, the y zeroes, the
 /// facing follows the x sign and the frame advances one per tick,
-/// clamped at the sheet's last row (8 frames, `Main.cs:8694-8695`).
+/// clamped at the sheet's last row (8 frames, `Main.cs:8980-8981`).
 /// ZERO rand draws. `manualDirectionChange = true` (`:8500`/`:8869`)
 /// keeps the post-movement direction rewrite off — the arm's own write
 /// stands.
@@ -412,117 +413,10 @@ pub(crate) fn ai_zoologist_strike(p: &mut Projectile) {
 // ---------------------------------------------------------------------------
 // aiStyle 184 — AI_184_BadTorchLuck (Projectile.cs:43524-43559)
 // ---------------------------------------------------------------------------
-
-/// `SelfHurtPlayers` (`Projectile.cs:15033-15073`) for the 949 — the
-/// Torch God's fireball hurts its OWN owner when the biome-torch unlock
-/// is missing. The 949 sets no `ownerHitCheck`/`trap`/gravestone row, so
-/// the melee-line gate, the sweater halving and the gravestone index
-/// override all fold out (module doc). `flag = !hostile && type != 949`
-/// is FALSE for the 949 — the hurt rides `pvp: false` and the death
-/// reason's player index −1 (the port's `hurt` carries no pvp lane; the
-/// single-player fold, ANALYSIS). The C#'s post-hurt `StatusPlayer` gate
-/// (`:15061-15064`) is a no-op for the 949 — it applies no debuff.
-///
-/// LEGACY TEST-ONLY COPY: the live 949 self-hurt is
-/// `projectile_ai_torch_god::self_hurt_players`; the aiStyle-184 dispatch
-/// never reaches this function (it is `#[cfg(test)]` and exists for the
-/// `w4_d19` witnesses below).
-#[cfg(test)]
-fn torch_god_self_hurt(
-    p: &mut Projectile,
-    player: Option<&mut crate::player::Player>,
-    rng: &mut dyn DropRng,
-) {
-    let Some(player) = player else { return };
-    // `:15036` — the active/dead/immune/colliding gates. The port's
-    // liveness is `hp > 0` + `!dead`; `immune` is the field; the hitbox
-    // is the strict XNA overlap.
-    if player.dead || player.hp <= 0 || player.immune {
-        return;
-    }
-    let c = center_of(p);
-    let (pcx, _) = player.center();
-    if !hitbox_intersects(
-        p.pos.x, p.pos.y, p.w, p.h,
-        player.x, player.y, crate::player::WIDTH, player.height,
-    ) {
-        return;
-    }
-    // `:15040` — the knockback direction: away from the fireball.
-    p.direction = if !(pcx < c.x) { 1 } else { -1 };
-    // `:15041-15047` — the damage: no FixedSelfDamageForPlayers row for
-    // 949 (`ProjectileID.cs:342-422`), so the shot's own damage rides
-    // `DamageVar(damage, -luck)` (`Main.cs:66118-66145`).
-    let num2 = tr_core::damage::damage_var(rng, p.damage as f32, -player.luck_state.luck);
-    // `:15061` — `Hurt(dodgeable: IsDamageDodgeable(), ...)`; the 949 is
-    // not in the 9999-damage exemption set, so dodgeable = true. The source
-    // is `PlayerDeathReason.ByProjectile` — the shimmer gate (`Player.cs:
-    // 38768`) reads `CanHitPastShimmer[949]`.
-    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
-    player.next_hurt_reason =
-        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
-    player.hurt_with_source(num2, c.x, rng, true, p.kind);
-}
-
-/// `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`) — the Torch God's
-/// fireball (949). The owner-gated self-hurt (no biome-torch unlock), the
-/// one-shot `Item8` cue, the `ai[1]` velocity-length drain that re-arms
-/// `tileCollide` at zero, and the four-dust trail (one `Next(3)` gate per
-/// dust; the dust bodies skip). The dust TYPE is `(int)ai[0]` — the
-/// spawner passes the torch biome's dust id; the 66 disco-colour arm is
-/// dust-only (skipped, its `Main.DiscoR/G/B` reads draw nothing).
-///
-/// LEGACY TEST-ONLY COPY — NOT WIRED. The aiStyle-184 dispatch calls
-/// `projectile_ai_torch_god::ai_184_bad_torch_luck`, whose census is
-/// complete: per dust it replays `Dust.NewDust`'s six base rolls plus the
-/// torch-family seventh before this arm's `Next(3)` (`:43548-43551`).
-/// This copy deliberately keeps only the explicit `Next(3)` (the dust-body
-/// skip convention) and is `#[cfg(test)]`; it exists only for the
-/// `w4_d19` witnesses below. Do not re-point the dispatch here without
-/// first porting the `Dust.NewDust` census.
-#[cfg(test)]
-pub(crate) fn ai_bad_torch_luck(
-    p: &mut Projectile,
-    mut player: Option<&mut crate::player::Player>,
-    local_owner: u8,
-    rng: &mut dyn DropRng,
-) {
-    // `:43526-43529` — the self-hurt gate: local owner + no unlock. The
-    // player borrow is reborrowed for the read, then moved into the hurt.
-    let unlocked = player.as_deref().is_some_and(|pl| pl.unlocked_biome_torches);
-    if p.owner == local_owner && !unlocked {
-        torch_god_self_hurt(p, player.as_deref_mut(), rng);
-    }
-    // `:43530-43534` — the one-shot magic-missile cue.
-    if p.local_ai[0] == 0.0 {
-        p.local_ai[0] = 1.0;
-        let c = center_of(p);
-        p.wants_sound = Some((2, 8, c.x, c.y, 0.0, 1.0));
-    }
-    // `:43535-43542` — the flight-distance drain; at zero the fireball
-    // starts colliding with tiles.
-    if p.ai[1] > 0.0 {
-        p.ai[1] -= p.vel.length();
-    } else {
-        p.tile_collide = true;
-    }
-    // `:43543-43558` — the four-dust trail: the position steps along the
-    // velocity, each dust rolls its `Next(3)` noGravity gate (explicit,
-    // stays); the `velocity *= 0.3` and the 66 disco arm are dust-body
-    // writes (skipped). ZERO further draws.
-    let num = p.ai[0] as i32;
-    let num2 = 4.0f32;
-    let mut num3 = 0.0f32;
-    while num3 < num2 {
-        let _pos = p.pos + p.vel / num2 * num3;
-        // The noGravity gate (`:43548`). This test-only copy keeps only the
-        // explicit draw; the live torch-god machine replays Dust.NewDust's
-        // six + family seventh per dust before this one.
-        let _ = rng.next_range(0, 3); // the noGravity gate (`:43548`)
-        num3 += 1.0;
-    }
-    let _ = num; // the dust type feeds only the skipped body
-}
+// The live arm is `projectile_ai_torch_god::ai_184_bad_torch_luck` (the
+// dispatch routes 949 there, with its full `Dust.NewDust` census via the
+// `DustPool`). The test-only legacy duplicate that used to sit here is
+// gone; the `w4_d19` witnesses below call the live function.
 
 // ---------------------------------------------------------------------------
 // aiStyle 185 — AI_185_LifeDrain (Projectile.cs:43366-43400)
@@ -928,11 +822,13 @@ fn claymore_spore_tick(
     if p.local_ai[2] == 1.0 {
         let num11 = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
         let _vector5 = rotation_vector(num11 + p.ai[0] * (PI / 2.0));
-        // `:42800-42805` — the opacity-gated dust (one NextFloat gate;
-        // the taken branch's NewDustPerfect 157 body skips, no explicit
-        // inner draws).
+        // `:42800-42805` — the opacity-gated dust: the NextFloat gate; on
+        // a hit the radial-position float then the `Dust.NewDustPerfect(…,
+        // 157, …)` -> `NewDust(…, 0, 0, 157)` six internals (`Dust.cs:177-
+        // 197`; type 157 has no tweak; the body stays the dust layer's).
         if rng.next_float() * 2.0 < opacity_of(p) {
             let _ = rng.next_float(); // the radial position (`:42802`)
+            crate::projectile_ai_201_210::new_dust_direct_draws(rng, 157, 0, 0);
         }
         let num12 = (p.local_ai[0] - 1.0) / p.ai[1];
         let num13 = (num10 as f32 * 0.5 - 4.0) * p.scale;
@@ -958,6 +854,8 @@ fn claymore_spore_tick(
             for _ in 0..4 {
                 let _ = rng.next_float(); // NextVector2Square X
                 let _ = rng.next_float(); // NextVector2Square Y
+                // the `Dust.NewDustPerfect(…, 157, …)` six internals
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 157, 0, 0);
             }
         }
     }
@@ -969,7 +867,8 @@ fn claymore_spore_tick(
             out.clouds.push(cloud);
         }
     }
-    // `:42893-42898` — the green AddLight: the lighting skip.
+    // `:42893-42898` — the green AddLight rides `proj_lights_a_ctx` (the
+    // draw-side 1126 arm: (0,96,0) Lerped to (34,128,0) by `num`).
     out
 }
 
@@ -1174,7 +1073,7 @@ pub(crate) fn ai_nights_edge(
         excalibur_dust(p, rng, 1.0, 1.5);
     }
     // `:42916-42940` — the 984 Terra Blade: the colour-ramped dust pair
-    // (the AddLight at `:42923` is the lighting skip).
+    // (the AddLight at `:42923` rides the draw-side `proj_lights_a_ctx`).
     if p.kind == 984 {
         terra_blade_dust(p, rng);
     }
@@ -1202,16 +1101,20 @@ fn nights_edge_thrust(p: &mut Projectile, num: f32, num2: f32) {
 
 /// The 972 Night's Edge dust sprinkle (`Projectile.cs:42741-42754`): the
 /// `Next(2)` gate, on a hit the direction float + the `Next(5)` dust-14
-/// gate + the `Next(2)` dust-27 gate. The dust bodies skip.
+/// gate (its `Dust.NewDustPerfect(…, 14, …)` six internals) + the
+/// `Next(2)` dust-27 gate (six internals). The dust bodies skip.
 fn nights_edge_972_dust(p: &Projectile, rng: &mut dyn DropRng) {
     if rng.next_range(0, 2) == 0 {
         let f = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
         let _vector = center_of(p) + rotation_vector(f) * 84.0 * p.scale;
         if rng.next_range(0, 5) == 0 {
-            // Dust 14 (noLight/noLightEmittance) — body skip.
+            // Dust 14 (noLight/noLightEmittance) — body skip, six NewDust
+            // internals (`Dust.cs:177-197`; type 14 has no tweak).
+            crate::projectile_ai_201_210::new_dust_direct_draws(rng, 14, 0, 0);
         }
         if rng.next_range(0, 2) == 0 {
-            // Dust 27 (the owner-velocity kick) — body skip.
+            // Dust 27 (the owner-velocity kick) — body skip, six internals.
+            crate::projectile_ai_201_210::new_dust_direct_draws(rng, 27, 0, 0);
         }
     }
 }
@@ -1228,21 +1131,28 @@ fn excalibur_dust(p: &Projectile, rng: &mut dyn DropRng, gate1: f32, gate2: f32)
     if rng.next_float() * gate1 < opacity_of(p) {
         let _ = rng.next_float(); // the radial position
         let _ = rng.next_float(); // the colour lerpToWhite
+        // The `Dust.NewDustPerfect(…, 278, …)` six internals sit BETWEEN
+        // the colour and fadeIn floats (`:42770-42771`/`:42907-42908`).
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 278, 0, 0);
         let _ = rng.next_float(); // fadeIn
     }
     if rng.next_float() * gate2 < opacity_of(p) {
-        // Dust 43 — body skip, no explicit inner draws.
+        // Dust 43 — body skip; six NewDust internals (`Dust.cs:177-197`).
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 43, 0, 0);
     }
 }
 
 /// The 997 Horseman's Blade dust (`Projectile.cs:42779-42790`): the
-/// direction float + ONE opacity gate (×2) with its radial-position
-/// float. The dust-6 body skips.
+/// direction float + ONE opacity gate (×2) with its radial-position float,
+/// then the dust-6 `Dust.NewDustPerfect` internals (six + the type-6
+/// family seventh). The body skips.
 fn horseman_dust(p: &Projectile, rng: &mut dyn DropRng) {
     let angle = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
     let _vector4 = rotation_vector(angle + p.ai[0] * (PI / 2.0));
     if rng.next_float() * 2.0 < opacity_of(p) {
         let _ = rng.next_float(); // the radial position (`:42786`)
+        // 7 draws: the six base internals + the type-6 tweak (`Dust.cs:221`).
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 6, 0, 0);
     }
 }
 
@@ -1257,13 +1167,18 @@ fn terra_blade_dust(p: &Projectile, rng: &mut dyn DropRng) {
     if rng.next_float() * 2.0 < opacity_of(p) {
         let _ = rng.next_float(); // the radial position (`:42928`)
         let _ = rng.next_float(); // the colour lerpToWhite
+        // The `Dust.NewDustPerfect(…, 278, …)` six internals sit BETWEEN
+        // the colour and fadeIn floats (`:42928-42929`).
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 278, 0, 0);
         let _ = rng.next_float(); // fadeIn
     }
     if rng.next_float() < opacity_of(p) {
         // `:42934` — the C# computes a colour and DISCARDS it (a dead
         // expression); the NextFloat inside it still draws.
         let _ = rng.next_float();
-        // Dust 107's velocity kicks read the player — body skip.
+        // Dust 107's velocity kicks read the player — body skip; its
+        // `Dust.NewDustPerfect` six internals stay (`:42935`).
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 107, 0, 0);
     }
 }
 
@@ -1385,7 +1300,7 @@ mod tests {
             assert!(d.uses_local_immunity);
             assert_eq!(d.local_hit_cooldown, -1);
         }
-        // The Zoologist sheets slice 8 frames (`Main.cs:8694-8695`).
+        // The Zoologist sheets slice 8 frames (`Main.cs:8980-8981`).
         assert_eq!(crate::projectile::proj_frames(880), 8);
         assert_eq!(crate::projectile::proj_frames(929), 8);
     }
@@ -1520,47 +1435,82 @@ mod tests {
         assert!(p.local_ai[0] >= 120.0);
     }
 
-    /// Style 184 (`:43530-43542`, `:43545-43558`): the one-shot cue, the
-    /// ai[1] drain that re-arms tileCollide, and the four `Next(3)` dust
-    /// gates. The self-hurt needs the owner + no unlock + an overlap.
+    /// The LIVE aiStyle-184 step on a fresh on-screen, low-pressure dust
+    /// fixture (the `projectile_ai_torch_god` witness shape): every slot
+    /// sits below the pressure bands, so `Dust.NewDust` spends exactly the
+    /// six default-block draws + the torch-family seventh.
+    fn run_torch_god(
+        p: &mut Projectile,
+        pl: &mut crate::player::Player,
+        w: &World,
+        rng: &mut dyn DropRng,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+        };
+        crate::projectile_ai_torch_god::ai_184_bad_torch_luck(
+            p, Some(pl), 0, rng, &mut dust, &ctx, w, [255, 0, 0],
+        );
+    }
+
+    /// Style 184 (`:43530-43542`, `:43545-43558`) through the LIVE
+    /// dispatched arm (`projectile_ai_torch_god::ai_184_bad_torch_luck`):
+    /// the one-shot cue, the ai[1] drain that re-arms tileCollide, and the
+    /// four-dust trail's full C# census — each dust spends `Dust.NewDust`'s
+    /// six base rolls + the torch-family seventh before the `Next(3)`
+    /// noGravity gate. The self-hurt needs the owner + no unlock + an
+    /// overlap (skipped here via the unlock).
     #[test]
     fn w4_d19_the_torch_fireball_drains_and_rearms_collision() {
         let w = world();
         let mut pl = crate::player::Player::spawn(&w);
         pl.unlocked_biome_torches = true; // skip the self-hurt lane
         let mut p = proj(949);
+        p.pos = Vec2::new(100.0, 100.0); // on-screen for the NewDust cull
         p.vel = Vec2::new(3.0, 4.0); // length 5
-        p.ai[0] = 6.0; // the dust type
+        p.ai[0] = 6.0; // the dust type (torch family → seventh draw)
         p.ai[1] = 12.0;
         let mut rng = census();
-        ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_torch_god(&mut p, &mut pl, &w, &mut rng);
         assert_eq!(p.local_ai[0], 1.0, "the cue latch (`:43532`)");
         assert_eq!(p.wants_sound, Some((2, 8, p.pos.x + 2.0, p.pos.y + 2.0, 0.0, 1.0)));
         assert_eq!(p.ai[1], 7.0, "12 − |v| = 12 − 5 (`:43537`)");
         assert!(!p.tile_collide, "still draining");
-        assert_eq!(rng.ranges.len(), 4, "four Next(3) dust gates");
-        assert!(rng.ranges.iter().all(|&r| r == (0, 3)));
+        // The full C# stream (`:43547-43551`): 4 × (6 base NewDust draws +
+        // the type-6 family seventh + the Next(3) noGravity gate) = 32.
+        let per_dust = [
+            (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21), (-10, 6), (0, 3),
+        ];
+        let expected: Vec<(i32, i32)> = per_dust.iter().copied().cycle().take(32).collect();
+        assert_eq!(rng.ranges, expected, "4 × NewDust(6) + Next(3)");
         // Drain to zero → tileCollide re-arms.
         p.ai[1] = 3.0;
-        ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_torch_god(&mut p, &mut pl, &w, &mut rng);
         assert_eq!(p.ai[1], -2.0);
         // The tick that ENTERS with ai[1] > 0 takes the drain arm (so
         // tileCollide is still false); the NEXT tick hits the else arm and
         // re-arms collision (`:43535-43542`).
         assert!(!p.tile_collide, "the drain tick still took the ai[1] > 0 arm");
-        ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_torch_god(&mut p, &mut pl, &w, &mut rng);
         assert!(p.tile_collide, "the else arm (`:43541`)");
     }
 
-    /// W4-d19 follow-up — the 949 self-hurt IS dodgeable
-    /// (`SelfHurtPlayers` `:15061` passes `IsDamageDodgeable()`; the 949
-    /// is outside the exactly-9999 Moon Lord exemption `:15078`, so the
+    /// W4-d19 follow-up — the 949 self-hurt IS dodgeable through the LIVE
+    /// arm (`SelfHurtPlayers` `:15061` passes `IsDamageDodgeable()`; the
+    /// 949 is outside the exactly-9999 Moon Lord exemption `:15078`, so the
     /// parameter is TRUE): the hurt rides the shared `Player::hurt` dodge
-    /// lane (`Player.cs:38214-38241` — sash → belt → brain → shadow).
+    /// lane (`Player.cs:38549-38588` — sash → belt → brain → shadow; the
+    /// `Hurt` head is `:38549`, the dodge block `:38566-38588`).
     /// A belt-armed owner rolls the 1/10 dodge BEFORE any damage lands;
     /// the CensusRng's `next_range` returns min 0 → the dodge fires.
     /// This is the torch-god EVENT integration contract (f33's event
-    /// machine — `Player.TorchAttack` `Player.cs:17813-17910` — spawns
+    /// machine — `Player.TorchAttack` `Player.cs:17914` — spawns
     /// the 949 with ai0 = the torch dust id / ai1 = the flight distance;
     /// the arm + the dodge lane are the projectile side, landed here).
     #[test]
@@ -1576,13 +1526,12 @@ mod tests {
         p.owner = 0;
         let hp_before = pl.hp;
         let mut rng = census();
-        ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_torch_god(&mut p, &mut pl, &w, &mut rng);
         // The DamageVar draw + the belt's Next(10) rode the stream; the
         // dodge swallowed the hit (no HP loss, no hurt cooldown).
         assert_eq!(pl.hp, hp_before, "the belt dodged the fireball");
         assert!(rng.ranges.contains(&(0, 10)), "the belt's 1/10 roll");
-        // Without the belt the same overlap DOES hurt (the DamageVar
-        // draw is the only range draw before the four dust gates).
+        // Without the belt the same overlap DOES hurt.
         let mut pl2 = crate::player::Player::spawn(&w);
         pl2.unlocked_biome_torches = false;
         let mut q = proj(949);
@@ -1591,7 +1540,7 @@ mod tests {
         q.owner = 0;
         let hp2 = pl2.hp;
         let mut rng2 = census();
-        ai_bad_torch_luck(&mut q, Some(&mut pl2), 0, &mut rng2);
+        run_torch_god(&mut q, &mut pl2, &w, &mut rng2);
         assert!(pl2.hp < hp2, "the un-dodged fireball hurts");
     }
 
@@ -1704,7 +1653,7 @@ mod tests {
     }
 
     /// The terra-chain compose-contract receipt (research/26g §7, the
-    /// d20c-T5 dependency): the use-path payload (`Player.cs:48917` —
+    /// d20c-T5 dependency): the use-path payload (`Player.cs:49517` —
     /// ai0 = dir·gravDir, ai1 = itemAnimationMax, ai2 =
     /// GetAdjustedItemScale) feeds the 190 envelope through the spawn
     /// seam. The row is the gate (the seam declines rowless kinds —
@@ -1714,7 +1663,7 @@ mod tests {
         let w = world();
         let mut pl = crate::player::Player::spawn(&w);
         let mut pool = crate::projectile::ProjectilePool::new();
-        // The TrueNightsEdge slash spawn (`Player.cs:48917`): kind 972,
+        // The TrueNightsEdge slash spawn (`Player.cs:49517`): kind 972,
         // MountedCenter, (dir, 0), Damage, ai0 = 1·1, ai1 = 20 (the
         // itemAnimationMax stand-in), ai2 = 1.0 (the adjusted scale).
         let slot = pool

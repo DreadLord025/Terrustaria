@@ -555,8 +555,8 @@ pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
-    if p.dead {
-        return; // `UpdateDead` returns before `LookForTileInteractions`
+    if p.dead || p.ghost {
+        return; // `UpdateDead`/`Ghost` return before `LookForTileInteractions`
     }
     if app.map.as_ref().is_some_and(|m| m.open) {
         return; // `Main.mapFullscreen` (`:31924`)

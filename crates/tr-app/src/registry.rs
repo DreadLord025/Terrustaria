@@ -829,6 +829,15 @@ pub fn rare(id: u16) -> i32 {
     get(id).map_or(0, |d| d.rare)
 }
 
+/// `Item.rare` of a live chest item: the kind's `SetDefaults` base `rare` plus
+/// `Item.Prefix`'s rarity shift (`Item.cs:582-608`) for the stored prefix
+/// (`0` leaves the base value). The worldgen `errorWorldBalancedChests`
+/// equal-rarity gate (`WorldGen.cs:1323`) reads this through the generation
+/// entry's `item_rare` hook.
+pub fn item_rare(kind: u16, prefix: u8) -> i32 {
+    crate::prefix::prefixed_stats(kind, prefix as u16).map_or(0, |s| s.rare)
+}
+
 /// `Item.expert` (`Item.cs`): the -12 (expert) jar rarity override.
 pub fn expert(id: u16) -> bool {
     get(id).is_some_and(|d| d.expert)

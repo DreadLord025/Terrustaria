@@ -1403,22 +1403,18 @@ def h_DefaultToLegs(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToAccessory(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48612-48617."""
-    ctx.row["width"] = _arg(args, named, "newwidth", 0, 24, env, src, line)
-    ctx.row["height"] = _arg(args, named, "newheight", 1, 24, env, src, line)
+    """Item.cs:40808-40811."""
     ctx.row["accessory"] = True
 
 
 def h_DefaultToInfoAccessory(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48619-48623."""
+    """Item.cs:40813-40817."""
     h_DefaultToAccessory(ctx, type_value, args, named, src, line, env)
     ctx.row["hasVanityEffects"] = True
 
 
 def h_DefaultToGuitar(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48625-48633 (UseSound not provisioned)."""
-    ctx.row["width"] = _arg(args, named, "newwidth", 0, 24, env, src, line)
-    ctx.row["height"] = _arg(args, named, "newheight", 1, 24, env, src, line)
+    """Item.cs:40819-40825."""
     ctx.row["autoReuse"] = True
     ctx.row["holdStyle"] = 5
     ctx.row["useStyle"] = 12
@@ -1427,7 +1423,7 @@ def h_DefaultToGuitar(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToMusicBox(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48635-48652."""
+    """Item.cs:40827-40842."""
     ctx.row["useStyle"] = 1
     ctx.row["useTurn"] = True
     ctx.row["useAnimation"] = 15
@@ -1436,8 +1432,6 @@ def h_DefaultToMusicBox(ctx, type_value, args, named, src, line, env):
     ctx.row["consumable"] = True
     ctx.row["createTile"] = 139
     ctx.row["placeStyle"] = eval_expr(args[0], env, src, line)
-    ctx.row["width"] = 24
-    ctx.row["height"] = 24
     ctx.row["rare"] = 4
     ctx.row["value"] = 100000
     ctx.row["accessory"] = True
@@ -1446,25 +1440,21 @@ def h_DefaultToMusicBox(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToQuestFish(ctx, type_value, args, named, src, line, env):
-    """Item.cs:27651-27657."""
+    """Item.cs:23306-23310."""
     ctx.row["questItem"] = True
-    ctx.row["width"] = 26
-    ctx.row["height"] = 26
     ctx.row["rare"] = -11
 
 
 def h_DefaultToGolfBall(ctx, type_value, args, named, src, line, env):
-    """Item.cs:35444-35460."""
+    """Item.cs:30026-30040."""
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     _set_sound(ctx, "Item1")
     ctx.row["useStyle"] = 1
     ctx.row["shootSpeed"] = 12.0
-    ctx.row["width"] = 18
-    ctx.row["height"] = 20
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 15
-    ctx.row["noUseGraphic"] = True   # :35454
-    ctx.row["noMelee"] = True        # :35455
+    ctx.row["noUseGraphic"] = True   # :30034
+    ctx.row["noMelee"] = True        # :30035
     ctx.row["value"] = 0
     ctx.row["accessory"] = True
     h_SetShopValues(ctx, type_value, ["ItemRarityColor.Green2", "Item.buyPrice(0, 1)"],
@@ -1473,51 +1463,43 @@ def h_DefaultToGolfBall(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToBanner(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47753-47758."""
+    """Item.cs:39988-39992."""
     h_SetShopValues(ctx, type_value, ["ItemRarityColor.Blue1", "1000"], {}, src, line, env)
     h_DefaultToPlaceableTile(ctx, type_value, ["(ushort)91", args[0] if args else "0"],
                              {}, src, line, env)
-    ctx.row["width"] = 10
-    ctx.row["height"] = 24
 
 
 def h_DefaultToMonolith(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47761-47768."""
+    """Item.cs:39994-39999."""
     h_DefaultToPlaceableTile(ctx, type_value, [args[0]], {"tileStyleToPlace": args[1]}
                              if len(args) > 1 else {}, src, line, env)
-    ctx.row["width"] = 22
-    ctx.row["height"] = 32
     ctx.row["accessory"] = True
     ctx.row["vanity"] = True
 
 
 def h_DefaultToBomb(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47770-47783."""
+    """Item.cs:40001-40012."""
     ctx.row["useStyle"] = 1
     ctx.row["shootSpeed"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     _set_sound(ctx, "Item1")
-    ctx.row["width"] = 8
-    ctx.row["height"] = 28
     ctx.row["consumable"] = True
     ctx.row["useAnimation"] = 40
     ctx.row["useTime"] = 40
-    ctx.row["noUseGraphic"] = True   # :47781
-    ctx.row["noMelee"] = True        # :47782
+    ctx.row["noUseGraphic"] = True   # :40010
+    ctx.row["noMelee"] = True        # :40011
 
 
 def h_DefaultToVoiceOverrideAccessory(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47785-47797 (UseSound = null)."""
+    """Item.cs:40014-40024 (UseSound = null)."""
     _set_sound(ctx, None)
     ctx.row["useStyle"] = 4
     ctx.row["useTurn"] = False
     ctx.row["useAnimation"] = 17
     ctx.row["useTime"] = 17
-    ctx.row["width"] = 24
-    ctx.row["height"] = 24
     ctx.row["accessory"] = True
     ctx.row["vanity"] = True
-    ctx.row["voiceSlot"] = eval_expr(args[0], env, src, line)   # :47796
+    ctx.row["voiceSlot"] = eval_expr(args[0], env, src, line)   # :40023
 
 
 def h_DefaultToSolution(ctx, type_value, args, named, src, line, env):

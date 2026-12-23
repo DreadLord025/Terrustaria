@@ -503,10 +503,11 @@ pub(crate) fn slot_at_with_max_items(
     scroll_row: i32,
     max_items: u32,
 ) -> Option<usize> {
-    // `ChestUI.cs:364-366`: the C# clamps `StartingRowForDrawing` to `0..=…` in
-    // `DrawSlots` before `ItemSlot.Handle`; a negative row here would wrap to a
-    // huge `usize` and silently disable the whole grid.
-    let scroll_row = scroll_row.max(0) as usize;
+    // `ChestUI.cs:364-366`: the C# clamps `StartingRowForDrawing` to
+    // `0..=ceil(maxItems/10) - 4` in `DrawSlots` before `ItemSlot.Handle`; a
+    // negative row would wrap to a huge `usize` and a stale row above the
+    // bound would hit-test cells the draw never paints.
+    let scroll_row = clamp_scroll_row(scroll_row, max_items) as usize;
     for i in 0..COLS {
         for j in 0..VISIBLE_ROWS {
             let abs = i + j * COLS + scroll_row * COLS;
@@ -668,7 +669,8 @@ fn float_contains(mouse: Vec2, rect: [f32; 4]) -> bool {
         && mouse.y <= rect[1] + rect[3]
 }
 
-/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): four
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:335-355`,
+/// `ShadowDirections` at `:30-36`): four
 /// black-shadowed copies at the ±1.5 px offsets (the C# `spread` argument),
 /// then the text — the same structure as `ui/slot.rs`'s item-font twin; the
 /// shared `text.rs` helper is a phase-6 cleanup candidate (`text.rs` is

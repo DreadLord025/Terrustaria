@@ -1822,6 +1822,9 @@ fn tick_with_light(
     };
     let mut sand = 0;
     let mut snow = 0;
+    // `Main.player[num108].Center` (`Dust.cs:2166`): the local player's
+    // Center is slot 0 (this pass snapshots only Main.myPlayer).
+    let local_centers = [player.center];
     // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:435-437`) rides
     // `update_dust`; the type-76 arm's `++` (`:1822`) accumulates here and
     // lands on the pool after the pass (the snowfall budget reads it).
@@ -1865,7 +1868,7 @@ fn tick_with_light(
                 player_vx: player.vx,
                 player_vy: player.vy,
                 player_wet: player.wet,
-                player_center: player.center,
+                player_centers: &local_centers,
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,

@@ -761,6 +761,35 @@ impl TileEntities {
         self.by_id.get_mut(id as usize)
     }
 
+    /// `TileEntity.Add`'s books insert (`TileEntity.cs:78-89`):
+    /// `ByID[id] = entity` + `ByPosition[pos] = entity`. The id is forced by
+    /// the caller and `next_id` is independent (`TileEntitiesNextID` is only
+    /// written by `AssignNewID` / `LoadTileEntities`), so the dense `by_id`
+    /// vector is padded/overwritten at `id` rather than appended.
+    fn put_entity(&mut self, entity: TileEntity) {
+        let id = entity.id;
+        while self.by_id.len() <= id as usize {
+            let n = self.by_id.len() as u32;
+            self.by_id.push(cleared_slot(n));
+        }
+        let (new_x, new_y) = (entity.x, entity.y);
+        let was_live = self.slot_of.contains_key(&id);
+        // `ByPosition[ent.Position] = ent` overwrite: an overwritten slot
+        // whose old record sat at a different cell drops that stale cell.
+        if let Some((old_x, old_y)) = self.by_id.get(id as usize).map(|e| (e.x, e.y)) {
+            if (old_x, old_y) != (new_x, new_y)
+                && self.by_position.get(&(old_x, old_y)) == Some(&id)
+            {
+                self.by_position.remove(&(old_x, old_y));
+            }
+        }
+        self.by_id[id as usize] = entity;
+        self.by_position.insert((new_x, new_y), id);
+        if !was_live {
+            self.alloc_slot(id);
+        }
+    }
+
     /// The books' insert without the validity gate — the fixtures and the
     /// worldgen paths that pre-validate.
     pub fn place_unchecked(&mut self, kind: TeKind, x: i16, y: i16) -> u32 {
@@ -794,15 +823,13 @@ impl TileEntities {
         };
         let id = self.next_id;
         self.next_id += 1;
-        self.by_id.push(TileEntity {
+        self.put_entity(TileEntity {
             id,
             x,
             y,
             kind,
             data,
         });
-        self.by_position.insert((x, y), id);
-        self.alloc_slot(id);
         id
     }
 
@@ -843,15 +870,13 @@ impl TileEntities {
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.by_id.push(TileEntity {
+        self.put_entity(TileEntity {
             id,
             x,
             y,
             kind,
             data,
         });
-        self.by_position.insert((x, y), id);
-        self.alloc_slot(id);
         id
     }
 
@@ -931,15 +956,13 @@ impl TileEntities {
         };
         let id = self.next_id;
         self.next_id += 1;
-        self.by_id.push(TileEntity {
+        self.put_entity(TileEntity {
             id,
             x,
             y,
             kind,
             data,
         });
-        self.by_position.insert((x, y), id);
-        self.alloc_slot(id);
         Some(id)
     }
 
@@ -975,13 +998,14 @@ impl TileEntities {
     }
 
     /// `TileEntity.Add(ent)` (`TileEntity.cs:78-89`) with the `86` reader's
-    /// forced id (`MessageBuffer.cs:3288-3290`: `tileEntity.ID = num114`):
-    /// the record lands at exactly that id slot — the books grow with
-    /// tombstones when the id runs ahead, and a slot already in use is
-    /// overwritten (the C# `ByID[ent.ID] = ent` indexer). The position book
-    /// maps the cell to the id. Returns false when the id is past the
-    /// port's sane bound (a corrupt frame, not a placement). W4-g50 seam,
-    /// lifted for the W4-g51 TE apply arms.
+    /// forced id (`MessageBuffer.cs:3382-3384`: `tileEntity.ID = num113`):
+    /// the record lands at exactly that id slot and `next_id` is left
+    /// untouched (the C# `Add` never writes `TileEntitiesNextID` — only
+    /// `AssignNewID` / `LoadTileEntities` do). The position book maps the
+    /// cell to the id. Returns false when the id is past the port's DoS
+    /// bound ([`MAX_NET_TILE_ENTITY_ID`]; the C# `Dictionary` stores any
+    /// `int` id — the cap is a documented port-only deviation, not C#
+    /// behaviour). W4-g50 seam, lifted for the W4-g51 TE apply arms.
     pub fn add_net(&mut self, entity: TileEntity) -> bool {
         let id = entity.id;
         // The C# keys `ByID` on the id in a dictionary (`TileEntity.cs:21`)
@@ -996,42 +1020,7 @@ impl TileEntities {
         if id as usize >= MAX_NET_TILE_ENTITY_ID {
             return false;
         }
-        while self.by_id.len() <= id as usize {
-            self.by_id.push(TileEntity {
-                id: self.by_id.len() as u32,
-                x: 0,
-                y: 0,
-                kind: TeKind::TrainingDummy,
-                data: TeData::None,
-            });
-        }
-        let (new_x, new_y) = (entity.x, entity.y);
-        // `ByID[ent.ID] = ent`: a replace keeps the existing entry slot, a
-        // new id takes a free slot (or appends) like the dictionary `Add`.
-        let was_live = self.slot_of.contains_key(&id);
-        // `TileEntity.Add`'s `ByPosition[ent.Position] = ent` overwrite: the
-        // port keys the position book by id, so an overwritten slot whose old
-        // record was at a different cell must drop that stale cell — otherwise
-        // `get_at(old)` resolves to this new entity at the new position. (The
-        // C# leaves the old *object* at the old cell; the id-keyed port cannot
-        // reproduce that without a per-slot object identity, so it drops it.)
-        if let Some((old_x, old_y)) = self.by_id.get(id as usize).map(|e| (e.x, e.y)) {
-            if (old_x, old_y) != (new_x, new_y)
-                && self.by_position.get(&(old_x, old_y)) == Some(&id)
-            {
-                self.by_position.remove(&(old_x, old_y));
-            }
-        }
-        self.by_id[id as usize] = entity;
-        // The port's `by_id` is a Vec indexed by id (the C# `ByID` is a
-        // dictionary), so `next_id` must stay at least `id + 1` for `place`'s
-        // `push` to keep the two in step — the C# `Add` does not touch
-        // `TileEntitiesNextID`.
-        self.next_id = self.next_id.max(id + 1);
-        self.by_position.insert((new_x, new_y), id);
-        if !was_live {
-            self.alloc_slot(id);
-        }
+        self.put_entity(entity);
         true
     }
 
@@ -1171,8 +1160,10 @@ impl TileEntities {
 const MAX_TILE_ENTITIES: usize = 1 << 20;
 
 /// The `86` sharing / `10` trailer forced-id ceiling for
-/// [`TileEntities::add_net`]. The wire is remote input and the port's
-/// `by_id` is a dense vector indexed by id, so one packet with an id near
+/// [`TileEntities::add_net`] — a **port-only DoS bound**, not C# behaviour
+/// (`TileEntity.Add` stores any `int` id in its `Dictionary`,
+/// `TileEntity.cs:82`). The wire is remote input and the port's `by_id` is a
+/// dense vector indexed by id, so one packet with an id near
 /// [`MAX_TILE_ENTITIES`] would pad ~1M tombstones (≈170 MB). A server's
 /// `AssignNewID` counter (`TileEntity.cs:39-42`) starts from the loaded
 /// book's count (a `.wld` load reassigns ids sequentially,
@@ -1829,7 +1820,9 @@ mod tests {
         assert_eq!(&net[5..], &[0x75, 0x07, 1, 1, 0]);
         let back = TileEntity::read_net(&mut Reader::new(&net)).expect("decode");
         assert_eq!(back.data, e.data);
-        // The save shape carries the id + the presence byte.
+        // The port's native `.trwld` save shape (`TileEntity::write`) carries
+        // the id + a presence byte before the triple; the C# `SaveTileEntities`
+        // shape (no presence byte) is `write_cs_save`.
         let mut save = Writer::new();
         e.write(&mut save);
         assert_eq!(save.into_inner().len(), 15);
@@ -1863,7 +1856,9 @@ mod tests {
         assert_eq!(bytes.len(), 10);
         let back = TileEntity::read_net(&mut Reader::new(&bytes)).expect("decode");
         assert_eq!(back.data, jar.data);
-        // The dummy: a short on the wire, not the save's int.
+        // The dummy: a short on the wire, while the port's `.trwld` save
+        // writes it as an i32 (`TETrainingDummy.WriteExtraData` writes a short
+        // in both; the C# SaveTileEntities payload is 2 bytes).
         let dummy = TileEntity {
             id: 0,
             x: 4,
@@ -1910,7 +1905,9 @@ mod tests {
     }
 
     /// `add_net` lands the record at the forced id (`MessageBuffer.cs:3383`)
-    /// and `remove_by_id` tombstones it (`TileEntity.Remove`, `:118-133`).
+    /// without touching `next_id` (C# `TileEntity.Add`, `TileEntity.cs:78-89`,
+    /// never writes `TileEntitiesNextID`), and `remove_by_id` tombstones it
+    /// (`TileEntity.Remove`, `:118-133`).
     #[test]
     fn w4_g51_add_net_forces_the_id_and_remove_tombstones() {
         let mut book = TileEntities::default();
@@ -1928,7 +1925,9 @@ mod tests {
         assert!(book.add_net(e.clone()));
         assert_eq!(book.get_by_id(5).map(|x| x.kind), Some(TeKind::ItemFrame));
         assert_eq!(book.get_at(10, 10).map(|x| x.id), Some(5));
-        assert_eq!(book.next_id(), 6);
+        // `TileEntity.Add` does not move `TileEntitiesNextID`: the counter
+        // stays 0 after a foreign-id 86, so the next placement takes id 0.
+        assert_eq!(book.next_id(), 0);
         // The removal drops both books; the id slot tombstones.
         let out = book.remove_by_id(5).expect("removed");
         assert_eq!(out.0, TeKind::ItemFrame);
@@ -1938,6 +1937,12 @@ mod tests {
         // tombstoned slot is no longer live either.
         assert!(book.remove_by_id(99).is_none());
         assert!(book.remove_by_id(5).is_none());
+        // The next local placement writes its own `next_id` slot (0), even
+        // though the dense book was padded up to the foreign id 5.
+        let next = book.place_unchecked(TeKind::ItemFrame, 4, 4);
+        assert_eq!(next, 0);
+        assert_eq!(book.get_at(4, 4).map(|e| e.id), Some(0));
+        assert_eq!(book.get_by_id(0).map(|e| (e.x, e.y)), Some((4, 4)));
     }
 
     /// c29093/c29103/c29105: a removed id reads as absent from both books like
@@ -1957,10 +1962,11 @@ mod tests {
         assert_eq!(book.live_entities().count(), 0);
     }
 
-    /// One `86` packet must not pad the dense book up to the save ceiling:
-    /// `add_net` refuses an id at or past [`MAX_NET_TILE_ENTITY_ID`] without
-    /// touching either book (the C# dictionary would store it in O(1),
-    /// `TileEntity.cs:82`).
+    /// Port-only hardening (not C# parity): one `86` packet must not pad the
+    /// dense book up to the save ceiling, so `add_net` refuses an id at or
+    /// past [`MAX_NET_TILE_ENTITY_ID`] without touching either book. C#
+    /// `TileEntity.Add` stores any `int` id in its `Dictionary`
+    /// (`TileEntity.cs:82`); the dense-Vec cap is a documented deviation.
     #[test]
     fn add_net_refuses_an_id_past_the_network_ceiling() {
         let mut book = TileEntities::default();
@@ -1975,7 +1981,8 @@ mod tests {
         assert_eq!(book.next_id(), 0);
         assert_eq!(book.live_entities().count(), 0);
         assert!(book.get_by_id(MAX_NET_TILE_ENTITY_ID as u32).is_none());
-        // A normal forced id still lands and pads only its small gap.
+        // A normal forced id still lands and pads only its small gap; like
+        // the C# `TileEntity.Add`, it does not advance `next_id`.
         let ok = TileEntity {
             id: 3,
             x: 10,
@@ -1985,7 +1992,7 @@ mod tests {
         };
         assert!(book.add_net(ok));
         assert_eq!(book.get_at(10, 10).map(|e| e.id), Some(3));
-        assert_eq!(book.next_id(), 4);
+        assert_eq!(book.next_id(), 0);
         // The save loader keeps its own wider ceiling.
         assert!(MAX_NET_TILE_ENTITY_ID < MAX_TILE_ENTITIES);
     }
@@ -2340,8 +2347,9 @@ mod tests {
         assert_eq!(before.len(), after.len());
         for (a, b) in before.iter().zip(&after) {
             assert_eq!((a.id, a.x, a.y, a.kind), (b.id, b.x, b.y, b.kind));
-            // The logic sensor's grace is runtime-only (`CountedData`,
-            // `TELogicSensor.cs:381-388`): the save carries it but the load
+            // The logic sensor's grace is runtime-only in C# (`CountedData`,
+            // `TELogicSensor.cs:381-397`; C# `SaveTileEntities` never writes
+            // it): only the port's `.trwld` payload carries it, and the load
             // resets it, so that one payload is compared below instead.
             if !matches!(a.data, TeData::Logic { .. }) {
                 assert_eq!(a.data, b.data);
@@ -2361,8 +2369,9 @@ mod tests {
         assert_eq!(
             loaded.get_by_id(2).unwrap().data,
             // The load restarts the liquid grace (`CountedData` is
-            // runtime-only, `TELogicSensor.cs:381-388`); the LED rides `on`,
-            // so `check`/`on` still survive exactly.
+            // runtime-only in C#, `TELogicSensor.cs:381-397`; only the port's
+            // `.trwld` payload carries it); the LED rides `on`, so
+            // `check`/`on` still survive exactly.
             TeData::Logic { check: SENSOR_NIGHT, on: true, counted: 0 }
         );
         assert_eq!(loaded.get_by_id(3).unwrap().data, TeData::None);
@@ -2376,7 +2385,7 @@ mod tests {
     }
 
     #[test]
-    fn write_all_is_deterministic_and_pins_the_layout() {
+    fn write_all_is_deterministic_and_pins_the_trwld_layout() {
         let w = world_with_entities();
         let mut a = Writer::new();
         w.tile_entities.write_all(&mut a);
@@ -2385,10 +2394,14 @@ mod tests {
         let (a, b) = (a.into_inner(), b.into_inner());
         assert_eq!(a, b);
 
-        // `SaveTileEntities` (`WorldFile.cs:3302-3313`): u32 count, then a
-        // record per entity — u8 kind, u32 id, i16 x, i16 y (9 bytes) plus
-        // the payload: dummy 4, item frame 1 + 5, sensor 1 + 1 + 4, pylon 0,
-        // hat rack 1 + 5 + 5.
+        // The port's own `.trwld` save layout (`TileEntity::write`, NOT the
+        // C# `SaveTileEntities` shape, `WorldFile.cs:3364-3375`): u32 count,
+        // then a record per entity — u8 kind, u32 id, i16 x, i16 y (9 bytes)
+        // plus the port payload: dummy i32 4, item frame presence byte 1 +
+        // triple 5, sensor check byte 1 + On byte 1 + CountedData i32 4,
+        // pylon 0, hat rack bits 1 + triple 5 + triple 5. The C#-shape codec
+        // is `write_cs_save`/`read_cs_save` (payloads dummy 2, frame 5 with
+        // no presence byte, sensor 2 with no CountedData).
         assert_eq!(a.len(), 4 + (9 + 4) + (9 + 6) + (9 + 6) + 9 + (9 + 11));
         // The first record: the dummy — kind 0, id 0, (5, 5), npc 7.
         assert_eq!(&a[0..4], &5u32.to_le_bytes());

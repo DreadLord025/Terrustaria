@@ -89,9 +89,11 @@ impl Tile {
     }
 
     /// `Tile.active()` (`Tile.cs:589-592`): the raw placed-tile bit. This is
-    /// deliberately NOT `Tile.nactive()` (`Tile.cs:240-246`), which also
-    /// requires the actuator bit clear; callers matching C# `nactive()`
-    /// must write `active() && !inactive()`.
+    /// deliberately NOT `Tile.nactive()` (`Tile.cs:240-246`), which is
+    /// `(sTileHeader & 0x60) == 32`, i.e. exactly `active() && !inactive()`;
+    /// the actuator bit (`0x800`) is independent and never consulted by
+    /// `nactive()`. Callers matching C# `nactive()` must write
+    /// `active() && !inactive()`.
     #[inline]
     pub fn active(&self) -> bool {
         self.flags & FLAG_ACTIVE != 0

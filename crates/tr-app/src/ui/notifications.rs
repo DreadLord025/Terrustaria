@@ -5,12 +5,12 @@
 //! unreachable.
 //!
 //! The chain: `AchievementManager.AchievementCompleted`
-//! (`AchievementManager.cs:180-187`) fires `OnAchievementCompleted`;
+//! (`AchievementManager.cs:200-207`) fires `OnAchievementCompleted`;
 //! `InGameNotificationsTracker.AddCompleted` (`:75-81`, the `netMode != 2`
 //! gate) appends an `AchievementUnlockedPopup`; the tracker's `Update`
-//! (`Main.cs:17045`) ticks the 300-frame display timer and
-//! `DrawInterface_13_AchievementCompletePopups` (`Main.cs:44779-44783`,
-//! `:46143-46146`; the menu twin at `:48457`) draws the stack bottom-centre.
+//! (`Main.cs:17320`) ticks the 300-frame display timer and
+//! `DrawInterface_13_AchievementCompletePopups` (`Main.cs:45943-45947`, body
+//! `:47376-47379`; the menu twin at `:49803`) draws the stack bottom-centre.
 //! The port's event seam is `AchievementManager::completed_events`, drained
 //! by `App::drain_achievement_completions`.
 //!
@@ -34,7 +34,7 @@ pub const DISPLAY_TIME: i32 = 300;
 #[derive(Clone, Debug)]
 pub struct AchievementPopup {
     /// `CreationObject`'s achievement name — the click's
-    /// `OpenAchievementsAndGoto` target (`:133`/`:138`).
+    /// `OpenAchievementsAndGoto` target (`:134`/`:139`).
     pub name: &'static str,
     /// `_title` — `Achievement.FriendlyName.Value` at construction (`:73`).
     pub title: String,
@@ -43,7 +43,7 @@ pub struct AchievementPopup {
     pub icon: u16,
     /// `_ingameDisplayTimeLeft` (`:33`), armed to 300 (`:71`).
     pub time_left: i32,
-    /// `ShouldBeRemoved` (`:35`) — set only by the click (`:141`); an expired
+    /// `ShouldBeRemoved` (`:35`) — set only by the click (`:141-142`); an expired
     /// popup stays in the list at opacity 0 until `Clear` (the vanilla
     /// behaviour — `Update` never sets it, `:80-87`).
     pub should_be_removed: bool,
@@ -112,6 +112,11 @@ pub fn opacity_at(time_left: i32) -> f32 {
 #[derive(Default)]
 pub struct NotificationsTracker {
     pub popups: Vec<AchievementPopup>,
+    /// `Main.player[Main.myPlayer].mouseInterface` written by the toast
+    /// hover (`InGamePopups.cs:124`): re-set by every `draw` while a visible
+    /// popup rect contains the pointer and `PlayerInput.IgnoreMouseInterface`
+    /// is clear; `App::mouse_interface_now` folds it into the claim.
+    pub hovered: bool,
 }
 
 impl NotificationsTracker {
@@ -164,16 +169,38 @@ pub fn popup_rect(anchor: [f32; 2], title_size: [f32; 2], scale: f32) -> [f32; 4
     centered_rect([anchor[0], anchor[1] - size[1] * 0.5], size)
 }
 
-/// `DrawInGame` + `OnMouseOver` (`InGamePopups.cs:95-142`) over the tracker
+/// `InGameNotificationsTracker.DrawInGame`'s stack anchor (`:40-45`):
+/// `(Main.screenWidth / 2, Main.screenHeight - 40)`, both ints, minus the
+/// 25 px gamepad drop (`:41-44`).
+pub fn anchor_position(screen: Vec2, using_gamepad: bool) -> [f32; 2] {
+    let mut y = (screen.y as i32) as f32 - 40.0;
+    if using_gamepad {
+        y -= 25.0;
+    }
+    [(screen.x as i32 / 2) as f32, y]
+}
+
+/// `AchievementUnlockedPopup.PushAnchor` (`InGamePopups.cs:89-93`):
+/// `anchorPosition.Y -= 50f * Opacity`, where `Opacity` is re-read from the
+/// popup's CURRENT timer (a click that zeroed it pushes 0 that frame).
+pub fn push_anchor_y(anchor_y: f32, time_left: i32) -> f32 {
+    anchor_y - 50.0 * opacity_at(time_left)
+}
+
+/// `DrawInGame` + `OnMouseOver` (`InGamePopups.cs:95-143`) over the tracker
 /// walk (`InGameNotificationsTracker.DrawInGame`, `:38-55`). Returns the
 /// clicked achievement's name — the caller runs
 /// `IngameFancyUI.OpenAchievementsAndGoto` (`UI/IngameFancyUI.cs`).
 ///
 /// `left_release` is the port's `Main.mouseLeft && Main.mouseLeftRelease`
-/// click edge (`:124`); the `PlayerInput.IgnoreMouseInterface` gate (`:119`)
-/// and the `mouseInterface` flag (`:123`) have no port counterpart (the buff
-/// bar's hover carries the same documented gap). The gamepad anchor drop
-/// (`-25f`, `InGameNotificationsTracker.cs:41-44`) is unported — no gamepad.
+/// click edge (`:125`). `ignore_mouse_interface` is
+/// `PlayerInput.IgnoreMouseInterface` (`:120`): under it `OnMouseOver`
+/// returns before claiming `mouseInterface` (`:124`) and before the click.
+/// `using_gamepad` drops the anchor 25 px (`InGameNotificationsTracker.cs:
+/// 41-44`); the port has no gamepad input, so the caller passes `false`.
+/// `tracker.hovered` records the `mouseInterface` claim (`:124`) for
+/// `App::mouse_interface_now`; a returned name means the click consumed
+/// `mouseLeftRelease` (`:129`).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -182,14 +209,15 @@ pub fn draw(
     mouse: Vec2,
     mouse_text_color: u8,
     left_release: bool,
+    ignore_mouse_interface: bool,
+    using_gamepad: bool,
 ) -> Option<&'static str> {
     // `Main.screenHeight - 40`, `Main.screenWidth / 2` (`:40`/`:45`) — both
     // are ints in the C# (`SetZoom_Scaled`'s `(int)` cast), so the anchor is
-    // integral: int-truncate, then integer-halve the width.
-    let mut anchor = [
-        (screen.x as i32 / 2) as f32,
-        (screen.y as i32) as f32 - 40.0,
-    ];
+    // integral: int-truncate, then integer-halve the width; the gamepad arm
+    // subtracts 25 (`:41-44`).
+    let mut anchor = anchor_position(screen, using_gamepad);
+    let mut hovered = false;
     let mut clicked: Option<&'static str> = None;
     for popup in &mut tracker.popups {
         let opacity = popup.opacity();
@@ -272,25 +300,32 @@ pub fn draw(
                 color::tint(title_color),
                 &popup.title,
             );
-            // `OnMouseOver` (`:117-142`): the click opens the achievements
-            // menu at the row, zeroes the timer and flags the removal. The
-            // C# consumes `mouseLeftRelease` so only the first hovered popup
-            // fires; the `gameMenu` arm's `menuMode == 0` gate (`:129-134`)
-            // is moot in the port — `SaveAndQuit` clears the tracker
+            // `OnMouseOver` (`:118-143`): gated on `IgnoreMouseInterface`
+            // (`:120`), the hover claims `mouseInterface` (`:124`) and the
+            // click consumes `mouseLeftRelease` (`:129`), opens the
+            // achievements menu at the row, zeroes the timer and flags the
+            // removal (`:141-142`); only the first hovered popup fires. The
+            // `gameMenu` arm's `menuMode == 0` gate (`:130-136`) is moot in
+            // the port — `SaveAndQuit` clears the tracker
             // (`WorldGen.cs:6714`), so no popup survives onto the menu.
-            if hover && left_release && clicked.is_none() {
-                popup.time_left = 0;
-                popup.should_be_removed = true;
-                clicked = Some(popup.name);
+            if hover && !ignore_mouse_interface {
+                hovered = true;
+                if left_release && clicked.is_none() {
+                    popup.time_left = 0;
+                    popup.should_be_removed = true;
+                    clicked = Some(popup.name);
+                }
             }
         }
-        // `PushAnchor` (`:89-93`): `anchor.Y -= 50 * Opacity`.
-        anchor[1] -= 50.0 * opacity;
+        // `PushAnchor` (`:89-93`): `anchor.Y -= 50 * Opacity`, re-reading
+        // `Opacity` after the click zeroed `_ingameDisplayTimeLeft` (`:141`).
+        anchor[1] = push_anchor_y(anchor[1], popup.time_left);
         // The walk's off-screen break (`InGameNotificationsTracker.cs:50-53`).
         if anchor[1] < -100.0 {
             break;
         }
     }
+    tracker.hovered = hovered;
     clicked
 }
 
@@ -321,6 +356,29 @@ mod tests {
         assert_eq!(opacity_at(16), (16.0 / 30.0 - 0.5) / 0.5);
         assert_eq!(scale_at(0), 0.0);
         assert_eq!(opacity_at(0), 0.0);
+    }
+
+    /// `DrawInGame`'s anchor (`InGameNotificationsTracker.cs:40-45`): the
+    /// int-truncated `(screenWidth / 2, screenHeight - 40)` and the 25 px
+    /// gamepad drop (`:41-44`).
+    #[test]
+    fn the_anchor_is_bottom_centre_with_the_gamepad_drop() {
+        assert_eq!(
+            anchor_position(Vec2::new(1601.0, 900.0), false),
+            [800.0, 860.0]
+        );
+        assert_eq!(
+            anchor_position(Vec2::new(1601.0, 900.0), true),
+            [800.0, 835.0]
+        );
+    }
+
+    /// `PushAnchor` (`InGamePopups.cs:89-93`): `50 * Opacity` — after the
+    /// click zeroes the timer (`:141`) the push is 0 on that frame.
+    #[test]
+    fn the_anchor_push_follows_the_post_click_opacity() {
+        assert_eq!(push_anchor_y(860.0, 200), 810.0);
+        assert_eq!(push_anchor_y(860.0, 0), 860.0);
     }
 
     /// `Update` (`InGamePopups.cs:80-87`) + the tracker's removal walk
@@ -433,7 +491,7 @@ mod tests {
     }
 
     /// `OnMouseOver` → `IngameFancyUI.OpenAchievementsAndGoto`
-    /// (`InGamePopups.cs:133-140`): the click opens the overlay and
+    /// (`InGamePopups.cs:134-140`): the click opens the overlay and
     /// `UIList.Goto` scrolls to the row's `Top.Pixels`.
     #[test]
     fn the_goto_opens_the_overlay_and_scrolls_to_the_row() {

@@ -99,7 +99,7 @@ pub fn get_snap_points(
 ) -> Vec<SnapPoint> {
     let index = SnapIndex::new(elements, points, rects);
     let mut out = Vec::new();
-    index.walk(root, &mut out);
+    index.walk(root, &mut Vec::new(), &mut out);
     out
 }
 
@@ -117,8 +117,14 @@ pub fn get_snap_points_all(
 ) -> Vec<SnapPoint> {
     let index = SnapIndex::new(elements, points, rects);
     let mut out = Vec::new();
+    let mut visited = Vec::new();
     for root in &index.roots {
-        index.walk(*root, &mut out);
+        index.walk(*root, &mut visited, &mut out);
+    }
+    // A self-parent or parent cycle has no root; emit it in table order so a
+    // malformed table cannot silently drop its rows.
+    for element in elements {
+        index.walk(element.id, &mut visited, &mut out);
     }
     out
 }
@@ -182,7 +188,14 @@ impl<'a> SnapIndex<'a> {
     /// own outer rect is that same `GetDimensions()` box (`Element.rect`).
     /// A point is only emitted once it has been calculated — pushing the
     /// clone without one would leak a stale `position` (default 0,0).
-    fn walk(&self, id: u32, out: &mut Vec<SnapPoint>) {
+    fn walk(&self, id: u32, visited: &mut Vec<u32>, out: &mut Vec<SnapPoint>) {
+        // C# walks the real `Elements` tree (cycles impossible); a flat table
+        // can name a self-parent or cycle, so never re-enter an id (mirrors
+        // `framework::bubble_chain`).
+        if visited.contains(&id) {
+            return;
+        }
+        visited.push(id);
         if let Some(point) = self.points.get(&id) {
             let rect = self
                 .rects
@@ -198,7 +211,7 @@ impl<'a> SnapIndex<'a> {
         // `:284-287` — the children in append order, each recursed.
         if let Some(children) = self.children.get(&id) {
             for child in children {
-                self.walk(*child, out);
+                self.walk(*child, visited, out);
             }
         }
     }
@@ -332,6 +345,36 @@ mod tests {
         // Walking the real root still returns only the real root's subtree.
         let list = get_snap_points(&elements, 1, &points, &[]);
         assert_eq!(list.iter().map(|p| p.id).collect::<Vec<_>>(), vec![10]);
+    }
+
+    #[test]
+    fn cyclic_parent_links_terminate_and_keep_their_points() {
+        // A flat table can name a self-parent or a 2-cycle; C# `Parent`/`Elements`
+        // is a tree and cannot. The walk mirrors `framework::bubble_chain`
+        // (`framework.rs:185`): no infinite recursion, and a rootless cycle is
+        // still emitted in table order instead of being dropped.
+        let elements = [
+            Element::child([0.0, 0.0, 10.0, 10.0], 2, 2),
+            Element::child([0.0, 0.0, 10.0, 10.0], 3, 4),
+            Element::child([0.0, 0.0, 10.0, 10.0], 4, 3),
+        ];
+        let points = vec![
+            (2, SnapPoint::set("self", 20, None, None)),
+            (3, SnapPoint::set("a", 30, None, None)),
+            (4, SnapPoint::set("b", 40, None, None)),
+        ];
+        let self_walk = get_snap_points(&elements, 2, &points, &[]);
+        assert_eq!(self_walk.iter().map(|p| p.id).collect::<Vec<_>>(), vec![20]);
+        let cycle_walk = get_snap_points(&elements, 3, &points, &[]);
+        assert_eq!(
+            cycle_walk.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![30, 40]
+        );
+        let all = get_snap_points_all(&elements, &points, &[]);
+        assert_eq!(
+            all.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![20, 30, 40]
+        );
     }
 
     #[test]

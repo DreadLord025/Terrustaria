@@ -260,6 +260,13 @@ pub(crate) struct PackSelectionState {
     /// `UIScrollbar` view positions. `enter_front` reads this flag to keep the
     /// still-edited store and scrolls (L2-4); a fresh open leaves it false.
     pub restored: bool,
+    /// c23047 — the `GroupOptionButton.DrawSelf` hover latch (`_soundedHover`,
+    /// `GroupOptionButton.cs:212-223`): the `Click` naming the button the
+    /// pointer was on at the last draw. The draw plays 12 on the first hovered
+    /// frame after it changes (toggle / order arrows); the `OnMouseOver` 12
+    /// handlers (`UIResourcePackSelectionMenu.cs:144-147/196-199/258-261`) and
+    /// `FadedMouseOver` (`:494-499`) are the generic `front_hover_tick` cue.
+    pub group_hover_sounded: Option<Click>,
 }
 
 impl PackSelectionState {
@@ -963,7 +970,9 @@ fn scrollbar_handle_alpha(
 /// fat buttons. `mouse` drives the hover colours + the card hover. Returns
 /// the per-button MouseText key over the pointer (`DisplayMouseTextIfHovered`
 /// via the six `OnUpdate` hooks) for the caller's `front_hint` channel —
-/// `None` when no button is hovered.
+/// `None` when no button is hovered — and the count of `GroupOptionButton.
+/// DrawSelf` hover-enter 12 cues (`_soundedHover`, `GroupOptionButton.cs:
+/// 212-223`) for the caller's audio channel (c23047).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
@@ -973,7 +982,7 @@ pub(crate) fn draw(
     mouse: Vec2,
     scroll_drag: bool,
     scroll_drag_enabled: bool,
-) -> Option<&'static str> {
+) -> (Option<&'static str>, u32) {
     let header_text = crate::lang::text("UI.ResourcePacks");
     let header_w = death_width(r, lookups, &header_text);
     // The two fat buttons are `new UITextPanel<LocalizedText>(label, 0.7f,
@@ -996,7 +1005,7 @@ pub(crate) fn draw(
     let enabled = state.enabled();
     let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
 
-    // The container panel (`:298-306`), bg (33,43,79)*0.8.
+    // The container panel (`:301-309`), bg (33,43,79)*0.8.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
 
@@ -1088,7 +1097,7 @@ pub(crate) fn draw(
     // The six `OnUpdate` hooks' `DisplayMouseTextIfHovered` (`:532-539`):
     // the same hit table as the click, so the hint matches what a press
     // would do.
-    hover_text_key(
+    let key = hover_text_key(
         &l,
         &available,
         &enabled,
@@ -1096,7 +1105,29 @@ pub(crate) fn draw(
         state.enabled_scroll,
         divider_h,
         mouse,
-    )
+    );
+    // c23047 — `GroupOptionButton.DrawSelf`'s hover latch (`_soundedHover`,
+    // `GroupOptionButton.cs:212-223`): the toggle and the two order arrows
+    // play 12 on the first drawn frame after the pointer enters them and stay
+    // silent while hovered; the latch clears on the first unhovered draw. At
+    // most one element is hovered (`UserInterface.cs:206-216`), so the latch
+    // is "the hovered button changed since the last frame".
+    let click = click_at(
+        &l,
+        &available,
+        &enabled,
+        state.available_scroll,
+        state.enabled_scroll,
+        divider_h,
+        mouse,
+    );
+    let group_hover = matches!(
+        click,
+        Click::Enable(_) | Click::Disable(_) | Click::OrderUp(_) | Click::OrderDown(_)
+    );
+    let hover_ticks = u32::from(group_hover && state.group_hover_sounded != Some(click));
+    state.group_hover_sounded = group_hover.then_some(click);
+    (key, hover_ticks)
 }
 
 /// One `AddBackAndFolderButtons` panel: the 0.7-large, 12-padded
@@ -1200,6 +1231,31 @@ fn draw_list(
     );
 }
 
+/// c23043 — whether the pointer is over the `UIResourcePack` card panel
+/// itself: inside the owning `UIList` and the card, and outside the children
+/// that intercept `GetElementAt` (`UIElement.cs:330-358`) in the C#: the name
+/// `UIText` (16 px tall, `UIText.cs:187`), the 0.7 author `UIText` (11.2 px),
+/// the divider `UIImage` and the `ContentPanel` (all buttons live inside it)
+/// (`UIResourcePack.cs:57-96`). `name_w`/`author_w` are the measured text
+/// widths (`ChatManager.GetStringSize`, the `UIText` `MinWidth`).
+fn pack_card_hover(
+    mouse: Vec2,
+    list: [f32; 4],
+    card: &kit::PackCard,
+    name_w: f32,
+    author_w: f32,
+) -> bool {
+    crate::ui::in_rect(mouse, list)
+        && crate::ui::in_rect(mouse, card.card)
+        && !crate::ui::in_rect(mouse, [card.name_pos[0], card.name_pos[1], name_w, 16.0])
+        && !crate::ui::in_rect(
+            mouse,
+            [card.author_pos[0], card.author_pos[1], author_w, 16.0 * 0.7],
+        )
+        && !crate::ui::in_rect(mouse, card.divider)
+        && !crate::ui::in_rect(mouse, card.content)
+}
+
 /// One `UIResourcePack` card (`UIResourcePack.cs:40-114` +
 /// `PopulatePackList`'s buttons). `enabled_row` picks the four-button strip;
 /// `row`/`count` feed the offset arrows' dead-end gate (`:131`). `list` is
@@ -1221,7 +1277,17 @@ fn draw_pack_card(
     count: usize,
     mouse: Vec2,
 ) {
-    let hover = crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, card.card);
+    // `UserInterface.cs:206-216` hands `MouseOver` to the single deepest
+    // element under the pointer and `UIElement.GetElementAt` (`UIElement.cs:
+    // 330-358`) returns the card's children first: the name/author `UIText`s,
+    // the divider `UIImage` and the `ContentPanel` (the buttons live inside
+    // it) are plain non-ignoring children (`UIResourcePack.cs:57-96`), so the
+    // card's hover colours (`:121-133`) only show on the bare panel around
+    // them (c23043).
+    let author = kit::author_line(pack);
+    let name_w = text::hud_text_width(r, lookups, &pack.name, 1.0);
+    let author_w = text::hud_text_width(r, lookups, &author, 0.7);
+    let hover = pack_card_hover(mouse, list, card, name_w, author_w);
     let (bg, border) = if hover {
         (kit::PACK_BG_HOVER, kit::PACK_BORDER_HOVER)
     } else {
@@ -1270,7 +1336,6 @@ fn draw_pack_card(
     let in_list = |rect: [f32; 4]| crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, rect);
     // The name (UIText scale 1, `:61-65`) + the author (0.7, `:68-72`).
     text::border_string(r, lookups, card.name_pos[0], card.name_pos[1] - 2.0, [1.0; 4], &pack.name);
-    let author = kit::author_line(pack);
     // The author is a small `new UIText(..., 0.7f)` (`UIResourcePack.cs:68`);
     // `UIText.DrawSelf` draws `ChatManager.DrawColorCodedStringShadow(...,
     // shadowColor, ..., spread: 1.5f)` (`UIText.cs:156-159`) — the four ±1.5
@@ -1281,7 +1346,7 @@ fn draw_pack_card(
         r, lookups, text::BorderFont::Ui, card.author_pos[0], card.author_pos[1] - 2.0 * 0.7,
         0.7, &text::BORDER_STRING_SHADOW, [1.0; 4], &author,
     );
-    // The divider (`:74-83`): ScaleToFit over the (-80, 1) box;
+    // The divider (`:74-86`): ScaleToFit over the (-80, 1) box;
     // `UIImage.DrawSelf` draws `dimensions.ToRectangle()` (`UIImage.cs:86-89`),
     // so the rectangle truncates to ints.
     if let Some(sheet) = lookups.ui_divider {
@@ -1455,7 +1520,7 @@ mod selection_menu_tests {
     }
 
     /// The toggle click flips IsEnabled then runs SetResourcePackAsTopPriority
-    /// (`:198-205`): enabling lands above every other enabled pack.
+    /// (`:200-207`): enabling lands above every other enabled pack.
     #[test]
     fn enabling_a_pack_lands_it_at_top_priority() {
         let mut s = state();

@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(SAND_ELEMENTAL.hit_sound, (3, 23));
         assert_eq!(SAND_ELEMENTAL.death_sound, (4, 39));
         assert_eq!(SAND_ELEMENTAL.knock_back_resist, 0.05);
-        // `:15907` — `value = Item.buyPrice(0, 1, 50)`
+        // `:15949` — `value = Item.buyPrice(0, 1, 50)`
         // (`Item.cs:2455-2465`: platinum ×1e6 + gold ×1e4 + silver ×100),
         // so 1 gold + 50 silver = 15000 copper (not 10150).
         assert_eq!(SAND_ELEMENTAL.value, 15000.0); // buyPrice(0,1,50)
@@ -871,28 +871,41 @@ mod tests {
         assert_eq!(SAND_ELEMENTAL_FRAME_COUNT, 13);
     }
 
-    /// The hp-scaled chase: full life → speed 2 / accel 0.1; half life
-    /// → speed 3 / accel 0.11 + the kb zero; the rotation/sprite writes.
+    /// The hp-scaled chase: full life → accel 0.1, cap 2; half life
+    /// → accel 0.11, cap 3 (`NPC.cs:40617-40619`); the kb zero is strict
+    /// (`< 0.5`); the rotation/sprite writes (`:40611-40613`).
     #[test]
     fn w4_c40_the_chase_scales_with_missing_life() {
         let w = desert();
         let p = player_at(200.0 * 16.0, 100.0 * 16.0);
+        let mut rng = UnifiedRandom::new(1);
+        // Full life: one tick from vx=0 adds the base accel 0.1.
         let mut n = elemental(&w);
         n.ai[0] = -300.0; // the cooldown — no attack cycle
-        let mut rng = UnifiedRandom::new(1);
-        // Full life: the accel toward the facing cap 2 at 0.1/tick.
         n.vx = 0.0;
         n.facing = 1;
         let _ = step(&mut n, &w, &p, &mut rng);
-        // (The movement core's exact landing depends on the probes; the
-        // INVARIANT is the cap scale — pin the constants directly.)
-        let full = 2.0f32 + (1.0 - 1.0f32) * 2.0;
-        assert_eq!(full, 2.0);
+        assert!((n.vx - 0.1).abs() < 1e-6, "full life accel 0.1, got {}", n.vx);
+        assert_eq!(n.kb_resist_override, None);
+        // The cap holds at the base speed 2.0 (0.1 × 20 ticks, then clamped).
+        for _ in 0..19 {
+            let _ = step(&mut n, &w, &p, &mut rng);
+        }
+        assert!((n.vx - 2.0).abs() < 1e-6, "full life cap 2.0, got {}", n.vx);
+        // Half life: accel 0.1 + 0.5 × 0.02 = 0.11, cap 2 + 0.5 × 2 = 3.0;
+        // the kb zero is STRICT (`num1471 < 0.5`), so exactly half keeps it.
+        let mut n = elemental(&w);
+        n.ai[0] = -300.0;
         n.hp = n.max_hp / 2;
-        let half_speed = 2.0f32 + (1.0 - 0.5f32) * 2.0;
-        let half_accel = 0.1f32 + (1.0 - 0.5f32) * 0.02;
-        assert_eq!(half_speed, 3.0);
-        assert_eq!(half_accel, 0.11);
+        n.vx = 0.0;
+        n.facing = 1;
+        let _ = step(&mut n, &w, &p, &mut rng);
+        assert!((n.vx - 0.11).abs() < 1e-6, "half life accel 0.11, got {}", n.vx);
+        assert_eq!(n.kb_resist_override, None, "num1471 < 0.5 is strict");
+        for _ in 0..29 {
+            let _ = step(&mut n, &w, &p, &mut rng);
+        }
+        assert!((n.vx - 3.0).abs() < 1e-6, "half life cap 3.0, got {}", n.vx);
         // Below half life the kb override zeroes.
         n.hp = n.max_hp / 2 - 1;
         // `:40611` — rotation = velocity.X * 0.04 runs at the TOP of the
@@ -955,7 +968,9 @@ mod tests {
         n.ai[0] = 53.0; // increments to 54 this tick
         let mut rng = UnifiedRandom::new(42);
         let out = step(&mut n, &w, &p, &mut rng);
-        assert!(out.sandnados.len() <= 3);
+        // The flat floor accepts every non-duplicate column, so the scan
+        // always fills its three picks (the old `<= 3` passed vacuously).
+        assert_eq!(out.sandnados.len(), 3, "three picks on the flat floor");
         for i in 0..out.sandnados.len() {
             for j in i + 1..out.sandnados.len() {
                 let dx = (out.sandnados[i].x - out.sandnados[j].x).abs();

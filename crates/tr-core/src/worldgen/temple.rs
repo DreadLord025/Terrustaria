@@ -2015,7 +2015,7 @@ fn slope_tile_p2(world: &mut World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11029-11048`).
+/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11055-11075`).
 fn can_pressure_plate_at_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     if !in_world(world, x, y, 3) {
         return false;
@@ -2023,7 +2023,7 @@ fn can_pressure_plate_at_p2(world: &World, x: i32, y: i32, spike_solid: bool) ->
     if !solid_allow_bottom_slope_p2(world, x, y + 1, spike_solid) {
         return false;
     }
-    // `:11040-11043`: the RAW floor type against `TileID.Sets.Boulders`
+    // `:11065-11069`: the RAW floor type against `TileID.Sets.Boulders`
     // (no active gate), then the echo wall 350.
     if world.tile(x, y + 1).is_some_and(|t| td::SET_BOULDERS.has(t.kind)) {
         return false;
@@ -2034,7 +2034,7 @@ fn can_pressure_plate_at_p2(world: &World, x: i32, y: i32, spike_solid: bool) ->
     true
 }
 
-/// The `Tile.lava()` flag (`Tile.cs:691`): the port packs the liquid kind
+/// The `Tile.lava()` flag (`Tile.cs:345`): the port packs the liquid kind
 /// in the flags.
 fn is_lava(t: &Tile) -> bool {
     t.liquid > 0 && (t.flags & crate::tile::FLAG_LIQUID_LAVA) != 0
@@ -2066,7 +2066,7 @@ fn has_wire(world: &World, x: i32, y: i32, wire_color: i32) -> bool {
 }
 
 /// `WorldGen.AddWireFromPointToPoint(x, y, x2, y2, wireColor)`
-/// (`WorldGen.cs:58065-58121`): the staircase walk from `(x2, y2)` to
+/// (`WorldGen.cs:58654-58698`): the staircase walk from `(x2, y2)` to
 /// `(x, y)`, laying the colour at every step.
 fn add_wire_from_point_to_point(world: &mut World, x: i32, y: i32, x2: i32, y2: i32, wire_color: i32) {
     let (mut x2, mut y2) = (x2, y2);
@@ -2093,8 +2093,8 @@ fn add_wire_from_point_to_point(world: &mut World, x: i32, y: i32, x2: i32, y2: 
 }
 
 /// The dart-trap write — `PlaceTile(x, y, 137, style)`'s branch
-/// (`WorldGen.cs:59750-59755`): `active(true); type = 137;
-/// frameY = 18 * style`. Frame-important (`Main.cs:7431`), so the stored
+/// (`WorldGen.cs:60347-60352`): `active(true); type = 137;
+/// frameY = 18 * style`. Frame-important (`Main.cs:7717`), so the stored
 /// frames stand. The branch does NOT write frameX: the pre-branch Clear
 /// (`:60070-60073`) only runs on an INACTIVE cell, so an overwrite of an
 /// active frame-important tile keeps its old frameX (the C# quirk — the
@@ -2120,15 +2120,15 @@ fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
 }
 
 /// The pressure-plate write — `PlaceTile(x, y, 135, forced: true, style)`
-/// → `Place1x1` (`WorldGen.cs:45188-45234`, the default arm `:45230-45232`):
+/// → `Place1x1` (`WorldGen.cs:45626-45673`, the default arm `:45668-45670`):
 /// `InWorld(x, y, 2)`, `SolidTile2` floor, the target cell empty; then the
 /// pre-branch Clear (`:60070-60073`, the cell is empty here) and
 /// `frameY = 18 * style`, `frameX` 0. `forced: true` skips the outer
 /// EmptyTile gate but NOT Place1x1's own empty + floor checks. The
-/// mechanism-over-boulder guard (`:45214`) is ported verbatim — 135 is not
-/// in `IsAMechanism` (`TileID.cs:184`), so its boulder term never fires.
+/// mechanism-over-boulder guard (`:45652`) is ported verbatim — 135 is not
+/// in `IsAMechanism` (`TileID.cs:132`), so its boulder term never fires.
 fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: bool) {
-    // `PlaceTile`'s outer bounds (`:59354`, fluff 0), then the pre-branch
+    // `PlaceTile`'s outer bounds (`:59951`, fluff 0), then the pre-branch
     // Clear on an inactive cell (`:60070-60073`) — it runs BEFORE Place1x1's
     // own guards, so a refused placement still clears the stored frames.
     if !in_world(world, x, y, 0) {
@@ -2139,12 +2139,12 @@ fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: 
         // `Tile.Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-777`).
         clear_anchor_tile(world, x, y);
     }
-    // `Place1x1`'s guards (`:45190-45214`). The mechanism-over-boulder
-    // guard (`:45214`) reads `(type < 0 || !IsAMechanism[type] || ...)` —
-    // 135 is NOT in `TileID.Sets.Wiring.IsAMechanism` (`TileID.cs:184`), so
+    // `Place1x1`'s guards (`:45628-45652`). The mechanism-over-boulder
+    // guard (`:45652`) reads `(type < 0 || !IsAMechanism[type] || ...)` —
+    // 135 is NOT in `TileID.Sets.Wiring.IsAMechanism` (`TileID.cs:132`), so
     // the disjunct short-circuits the boulder term away for the plate;
     // ported verbatim (the trap caller's `CanGeneratePressurePlateAt` is
-    // what refuses boulder floors, `:11040`).
+    // what refuses boulder floors, `:11066`).
     if !in_world(world, x, y, 2) {
         return;
     }
@@ -2163,12 +2163,12 @@ fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: 
     t.flags |= FLAG_ACTIVE;
     t.kind = 135;
     t.frame_y = (18 * style) as i16;
-    // `PlaceTile` case 135 (`:60129-60140`) + the active tail
-    // (`:60255-60262`): `SquareTileFrame`.
+    // `PlaceTile` case 135 (`:60727-60736`) + the active tail
+    // (`:60852-60858`): `SquareTileFrame`.
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
 }
 
-/// `WorldGen.Place2x1` (`WorldGen.cs:47368-47406`) for the temple workbench
+/// `WorldGen.Place2x1` (`WorldGen.cs:47831-47869`) for the temple workbench
 /// 18 style 10: both floor columns solid, both cells empty, then
 /// `frameX = 36 * style + col * 18`, `frameY = 0` + `SquareTileFrame`.
 /// `gen_rng` is the worldgen `genRand` stand-in (`world.frame_rng`) the
@@ -2212,7 +2212,7 @@ fn place_workbench(
     true
 }
 
-/// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52066-52195`) for the
+/// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52604-52734`) for the
 /// temple table 14 style 9: the 3×2 body empty, the floor solid under all
 /// three columns, `frameX = 54 * style + col * 18`, `frameY = row * 18`.
 /// `gen_rng` threads the worldgen `genRand` stand-in (the [`place_workbench`]
@@ -2261,17 +2261,17 @@ fn place_table(
             t.frame_y = (row * 18) as i16;
         }
     }
-    // `PlaceTile` case 14 (`:59987`/`:60001-60002`) + the active tail
-    // (`:60255-60262`): `SquareTileFrame`.
+    // `PlaceTile` case 14 (`:60584`/`:60598`) + the active tail
+    // (`:60852-60858`): `SquareTileFrame`.
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
     true
 }
 
-/// `WorldGen.Place1x2` (`WorldGen.cs:46652-46679`) for the temple chair 15
+/// `WorldGen.Place1x2` (`WorldGen.cs:47109-47136`) for the temple chair 15
 /// style 12: the floor solid, the top cell empty, then
 /// `frameY = 40 * style + row * 18` (the chair sheet's 40-px stride),
 /// `frameX = 0` (the sapling swing roll never fires for chairs), then
-/// `SquareTileFrame` (`:60027-60041`).
+/// `SquareTileFrame` (`:60636-60637`).
 fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
     // cell BEFORE the case-15 dispatch (`:60636`) and `Place1x2`'s guards.
@@ -2297,7 +2297,7 @@ fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     true
 }
 
-/// `WorldGen.Place2xX` (`WorldGen.cs:39663-39715`) for the temple statue
+/// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) for the temple statue
 /// 105 styles 43-45: three body rows empty over both columns, the floor
 /// solid under both, `frameX = 36 * style + col * 18`,
 /// `frameY = row * 18`, `SquareTileFrame`. `gen_rng` threads the worldgen
@@ -2382,7 +2382,7 @@ fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
             }
         }
     }
-    // `:44274-44281`: the style/row fold (style 88 → row 2, style 16).
+    // `:44712-44719`: the style/row fold (style 88 → row 2, style 16).
     let mut style = style;
     let mut num3 = 0;
     while style > 35 {
@@ -2405,14 +2405,14 @@ fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
             t.frame_y = (num5 + 18 * row) as i16;
         }
     }
-    // `PlaceTile`'s active tail (`:60255-60262`): `SquareTileFrame` — the
-    // framer keeps the stored 240 frames (frame-important, `Main.cs:10207`).
+    // `PlaceTile`'s active tail (`:60852-60858`): `SquareTileFrame` — the
+    // framer keeps the stored 240 frames (frame-important, `Main.cs:10493`).
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
     true
 }
 
-/// `Chest.NearOtherChests` (`Chest.cs:543-558`): a basic chest tile
-/// (`TileID.Sets.BasicChest` = {21, 467}, `TileID.cs:570`) within the
+/// `Chest.NearOtherChests` (`Chest.cs:539-553`): a basic chest tile
+/// (`TileID.Sets.BasicChest` = {21, 467}, `TileID.cs:315`) within the
 /// ± 25 × ± 8 window of `(x, y)`.
 fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
     for i in (x - 25)..(x + 25) {
@@ -2429,12 +2429,32 @@ fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.PlaceChest(x, y, 21, notNearOtherChests, style)`
-/// (`WorldGen.cs:57813-57845`): the boulder-floor refusal FIRST (`:57816`,
+/// (`WorldGen.cs:58401-58434`): the boulder-floor refusal FIRST (`:58404`,
 /// the raw type of both floor cells), then the `TileObject.CanPlace`/`Place`
 /// route for the 2×2 chest — the frames come from the same registry
 /// def the player-facing placement uses. Shared with the `AddBuriedChest`
 /// placement half (`structures.rs`, W4-c33) — hence `pub(crate)`.
 pub(crate) fn place_buried_chest(world: &mut World, x: i32, y: i32, not_near: bool, style: i32) -> bool {
+    // Standalone `PlaceChest`: no pass window (both 162 and 232 stay solid).
+    place_buried_chest_window(world, x, y, not_near, style, true, true)
+}
+
+/// [`place_buried_chest`] under the caller's `Main.tileSolid[162]/[232]`
+/// window. `TileObject.CanPlace`'s AnchorBottom reads the live `tileSolid`
+/// table (`TileObject.cs:388/402/411`) for BOTH floor columns `(x, y + 1)`
+/// and `(x + 1, y + 1)`, while `tileobject::can_place` tests the static
+/// `TILE_SOLID`: under the window a 162/232 floor cell is non-solid and the
+/// 2×2 chest is refused (C#), so reject those cells here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_buried_chest_window(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    not_near: bool,
+    style: i32,
+    ice_solid: bool,
+    spike_solid: bool,
+) -> bool {
     let Some(def) = crate::tileobject::def_for_tile(21) else {
         return false;
     };
@@ -2442,6 +2462,14 @@ pub(crate) fn place_buried_chest(world: &mut World, x: i32, y: i32, not_near: bo
         || world
             .tile(x + 1, y + 1)
             .is_some_and(|t| td::SET_BOULDERS.has(t.kind))
+    {
+        return false;
+    }
+    if world.tile(x, y + 1).is_some_and(|t| {
+        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
+    }) || world.tile(x + 1, y + 1).is_some_and(|t| {
+        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
+    })
     {
         return false;
     }
@@ -2470,14 +2498,15 @@ pub(crate) fn place_buried_chest(world: &mut World, x: i32, y: i32, not_near: bo
     crate::tileobject::place(world, &instance)
 }
 
-/// `WorldGen.AddBuriedChest`'s placement half for the temple call
-/// (`mainItem 1293, style 16, trySlope false, chestTileType 21`) — a thin
-/// wrapper over the shared port (`structures.rs`, W4-c33): the temple-part-2
-/// window keeps 162 non-solid (`ice_solid = false`) and the caller's spike
-/// bit rides through. `stock` is the pass's `ChestStockHook` (the 1293 Power
-/// Cell row, `WorldGen.cs:34892-34898`); the shared half creates the
-/// `Chest.CreateChest` record and draws its loot on the caller's `genRand`
-/// stream (`:58417-58418`), so the wrapper needs no stream of its own.
+/// `WorldGen.AddBuriedChest` (`WorldGen.cs:36293`)'s placement half for the
+/// temple call (`mainItem 1293, style 16, trySlope false, chestTileType 21`)
+/// — a thin wrapper over the shared port (`structures.rs`, W4-c33): the
+/// temple-part-2 window keeps 162 non-solid (`ice_solid = false`) and the
+/// caller's spike bit rides through. `stock` is the pass's `ChestStockHook`
+/// (the 1293 Power Cell row, `WorldGen.cs:34892-34898`); the shared half
+/// creates the `Chest.CreateChest` record (`:58418`) and draws its loot on
+/// the caller's `genRand` stream (`:36622`, `:36634-36649`), so the wrapper
+/// needs no stream of its own.
 fn add_buried_chest(
     world: &mut World,
     x: i32,
@@ -2503,12 +2532,12 @@ fn add_buried_chest(
     )
 }
 
-/// `WorldGen.mayanTrap` (`WorldGen.cs:8296-8680`) — the temple's dart-trap
+/// `WorldGen.mayanTrap` (`WorldGen.cs:8296-8628`) — the temple's dart-trap
 /// generator: the pressure plate with the dart column(s) and the wire run
 /// between them. Case 0 lays the trap along a wall (the horizontal
 /// staircase), case 1 down a wall (the vertical one). The 232/162 window
-/// rides on `spike_solid` — the trap loop runs before the C#'s `:34499`
-/// flip, so the spikes still count solid there.
+/// rides on `spike_solid` — the trap loop runs before the C#'s
+/// `tileSolid[232] = false` (`:34889`), so the spikes still count solid there.
 ///
 /// Shared with the dual-dungeon `DungeonGlobalTraps` mayan-trap pass
 /// (`dungeon_features::place_traps_scoped`). `floor_abort` is the caller's
@@ -2524,16 +2553,16 @@ pub(crate) fn mayan_trap(
     rng: &mut super::Rng,
     gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
-    // `:8351-8354`: the actuallyNoTraps variation counts the attempt as a
+    // `:8298-8301`: the actuallyNoTraps variation counts the attempt as a
     // placed trap (draw-free) so the loop's budget still drains. The getter
     // (`WorldGen.cs:269-279`) is the raw bit AND fewer than four active
     // secret seeds.
     if super::pipeline::actually_no_traps_for_real(world.micro_seeds) {
         return true;
     }
-    // `:8355-8359`: `num = maxTilesY - 300` (the caller's floor_abort), the
+    // `:8302-8306`: `num = maxTilesY - 300` (the caller's floor_abort), the
     // dualDungeons seed moves it to `UnderworldLayer - 5`
-    // (`Main.cs:2790`: UnderworldLayer = maxTilesY - 200). The seed prunes
+    // (`Main.cs:3000`: UnderworldLayer = maxTilesY - 200). The seed prunes
     // the temple chain (`WorldGen.cs:22504`), so this arm only matters to
     // the dual-dungeon trap pass's future reuse — ported verbatim.
     let floor_abort = if world
@@ -2562,7 +2591,7 @@ pub(crate) fn mayan_trap(
     if world.tile(x2, num3).is_some_and(is_lava) {
         return false;
     }
-    // `:8383-8390`: the num2 == -1 arms are dead code (num2 ∈ {0, 1}) — the
+    // `:8330-8337`: the num2 == -1 arms are dead code (num2 ∈ {0, 1}) — the
     // two extra draws never fire; kept as the citation, not ported.
     let nactive = |world: &World, x: i32, y: i32| {
         world
@@ -2594,7 +2623,7 @@ pub(crate) fn mayan_trap(
     }
 }
 
-/// `mayanTrap`'s case 0 (`WorldGen.cs:8409-8572`) — the wall-hugging
+/// `mayanTrap`'s case 0 (`WorldGen.cs:8356-8520`) — the wall-hugging
 /// horizontal trap.
 fn mayan_trap_horizontal(
     world: &mut World,
@@ -2625,7 +2654,7 @@ fn mayan_trap_horizontal(
     if flag2 && !solid_or_sloped_p2(world, num14, num12 + 1, spike_solid) {
         flag2 = false;
     }
-    // `:8442-8446`: `num17 = 48`, the dualDungeons seed swaps it for 232.
+    // `:8390-8394`: `num17 = 48`, the dualDungeons seed swaps it for 232.
     let num17 = if world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS) {
         232
     } else {
@@ -2677,7 +2706,7 @@ fn mayan_trap_horizontal(
     // genRand stand-in (`world.frame_rng`), not the pass's xorshift stream.
     crate::edit::kill_tile(world, num11, num12, true, gen_rng);
     let num19 = {
-        // `:8518` — the colour draw is UNCONDITIONAL; the wire flags only
+        // `:8466` — the colour draw is UNCONDITIONAL; the wire flags only
         // OVERRIDE its result below (the stream advances even when the
         // plate cell already carries a wire).
         let mut wire = rng.range(0, 3);
@@ -2723,7 +2752,7 @@ fn mayan_trap_horizontal(
     true
 }
 
-/// `mayanTrap`'s case 1 (`WorldGen.cs:8573-8676`) — the vertical trap.
+/// `mayanTrap`'s case 1 (`WorldGen.cs:8521-8624`) — the vertical trap.
 #[allow(clippy::too_many_arguments)]
 fn mayan_trap_vertical(
     world: &mut World,
@@ -2745,7 +2774,7 @@ fn mayan_trap_vertical(
     if num6 < 3 {
         return false;
     }
-    // `:8590-8602`: the colour draw first (unconditional), then the wire
+    // `:8538-8550`: the colour draw first (unconditional), then the wire
     // overrides — same stream shape as the horizontal arm.
     let mut num7 = rng.range(0, 3);
     if has_wire(world, x2, num3, 0) {
@@ -2804,7 +2833,7 @@ fn mayan_trap_vertical(
 /// random cell in the published bounds and accepts the ones that are
 /// unsafe-wall and empty; the counts are the room count scaled, with the
 /// C#'s retry caps. `spike_solid` is `true` only for the trap loop (the
-/// C#'s `:34499` flip); the C#'s post-pass `tileSolid[232] = false` window
+/// C#'s `:34889` flip); the C#'s post-pass `tileSolid[232] = false` window
 /// outlives the step in the C# chain and is a recorded substitution.
 pub(crate) fn pass_temple_part2(
     world: &mut World,
@@ -3010,7 +3039,7 @@ pub(crate) fn pass_lihzahrd_altar(world: &mut World, l_altar_x: i32, l_altar_y: 
             t.frame_x = (i * 18) as i16;
             t.frame_y = (j * 18) as i16;
         }
-        // `:21959-21962`: the base row is written unconditionally (no `x + i`
+        // `:22146-22149`: the base row is written unconditionally (no `x + i`
         // or height guard); the anchor is always inside the temple, so the
         // bounds-safe lookup only protects `index()` from a malformed anchor.
         let py = y + 2;
@@ -4290,6 +4319,21 @@ mod tests {
         let mut crng = Rng(0x5EED);
         let _ = mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng, &mut crate::UnifiedRandom::new(0));
         assert_ne!(crng.0, state, "the classic arm draws");
+        // The derived getter requires fewer than four active secrets
+        // (`WorldGen.cs:269-279`): with three more flags active, the trap
+        // runs normally instead of the draw-free early return.
+        let mut crowded = World::new("t".into(), 300, 600);
+        pocket(&mut crowded, 101, 140, 140, 150);
+        crowded.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
+            crate::seeds::MicroSeedFlags::ACTUALLY_NO_TRAPS
+                | crate::seeds::MicroSeedFlags::ERROR_WORLD
+                | crate::seeds::MicroSeedFlags::RANDOM_SPAWN
+                | crate::seeds::MicroSeedFlags::ADD_TELEPORTERS,
+        );
+        assert_eq!(crate::seeds::active_secret_seed_count(crowded.micro_seeds), 4);
+        let mut crowded_rng = Rng(0x5EED);
+        let _ = mayan_trap(&mut crowded, 120, 145, 300, 200.0, true, &mut crowded_rng, &mut crate::UnifiedRandom::new(0));
+        assert_ne!(crowded_rng.0, state, "the crowded arm draws");
     }
 
     /// W4-g43: the dualDungeons trap arms (`WorldGen.cs:8356-8359`,
@@ -4458,6 +4502,23 @@ mod tests {
             ..Default::default()
         };
         assert!(!place_buried_chest(&mut floor, 119, 149, false, 16));
+        // c31856: the pass window also holds at placement — a 232 floor cell
+        // under the chest's left column is non-solid under `spike_solid=false`
+        // (`:34889`), so PlaceChest's AnchorBottom refuses it even though the
+        // static TILE_SOLID table would accept it.
+        let mut spike_floor = World::new("t".into(), 300, 300);
+        pocket(&mut spike_floor, 100, 140, 140, 150);
+        let i = spike_floor.index(119, 150);
+        spike_floor.tiles[i].kind = 232;
+        spike_floor.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(!add_buried_chest(&mut spike_floor, 120, 145, false, 16, false, None, &mut Rng(0)));
+        // Positive control: the same 232 cell stays solid when the pass does.
+        let mut spike_solid_world = World::new("t".into(), 300, 300);
+        pocket(&mut spike_solid_world, 100, 140, 140, 150);
+        let i = spike_solid_world.index(119, 150);
+        spike_solid_world.tiles[i].kind = 232;
+        spike_solid_world.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(add_buried_chest(&mut spike_solid_world, 120, 145, false, 16, true, None, &mut Rng(0)));
         // The remix centre-bottom band refuses the scan before any other gate
         // (`:36361-36364`): the same clean pocket on a remix world, at
         // x = 120 ∈ (0.37·300, 0.63·300) and k > 300 - 250, never places.

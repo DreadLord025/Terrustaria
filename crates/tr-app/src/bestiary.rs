@@ -102,7 +102,7 @@ pub(crate) fn counts_as_a_critter(kind: NpcKind) -> bool {
 /// every `CountsAsACritter` NPC registers with the
 /// `CritterUICollectionInfoProvider`, NOT the kill-count provider
 /// (`AddEmptyEntries_CrittersAndEnemies_Automated`,
-/// `BestiaryDatabaseNPCsPopulator.cs:851-868`). W4-c8 final: the dispatch
+/// `BestiaryDatabaseNPCsPopulator.cs:765-782`). W4-c8 final: the dispatch
 /// is the GENERIC [`counts_as_a_critter`] gate (was the nine-kind list)
 /// — the Goldfish 55's C# provider IS the critter one (`NPC.cs:9460-9473`
 /// lifeMax 5 / damage 0), so the c4-wave freeze is lifted here (the c4
@@ -455,10 +455,10 @@ fn scaled_bestiary_stats(
 /// (`BestiaryUnlockProgressReport.EntriesTotal`; `UIBestiaryTest.GetUnlockProgress`
 /// walks `_originalEntriesList`, a copy of `database.Entries`, `:56-57`/`:497-513`,
 /// and `Main.GetBestiaryProgressReport` walks `Main.BestiaryDB.Entries`,
-/// `Main.cs:67365-67381`). The vanilla 1.4.5.8 roster is the generated,
+/// `Main.cs:67365-67381`). The vanilla 1.4.6.2 roster is the generated,
 /// decompiled 546-row table (`BestiaryDatabaseNPCsPopulator.Populate` →
 /// `GetSortedBestiaryEntriesList` with the `NPCBestiaryDrawOffset.Hide` rows
-/// removed, `ContentSamples.cs:765-773`/`:1083-1092`), exposed as
+/// removed, `ContentSamples.cs:751-759`/`:1069-1078`), exposed as
 /// [`crate::bestiary_sorting_ids::SORTING_IDS`]. The port's own `ENTRIES`
 /// catalog is narrower (the I10/G roster waves); it feeds only the NUMERATOR.
 pub fn vanilla_roster_len() -> usize {
@@ -1618,7 +1618,7 @@ mod tests {
         assert_eq!(
             vanilla_roster_len(),
             546,
-            "the decompiled 1.4.5.8 bestiary roster"
+            "the decompiled 1.4.6.2 bestiary roster"
         );
         // A hidden boss-part id (BurningSphere 25) is NOT a vanilla entry:
         // killing it must not move the bar (the roster omits every

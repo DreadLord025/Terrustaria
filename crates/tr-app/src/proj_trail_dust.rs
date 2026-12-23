@@ -109,10 +109,12 @@ fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
 }
 
-/// XNA `Vector2.Normalize` — NO zero guard (the d50 `dust_physics`
-/// convention: `v / v.length()`, NaN on zero exactly like the source).
+/// XNA `Vector2.Normalize` — NO zero guard (NaN on zero exactly like the
+/// source): f32 `X*X + Y*Y`, f64 `Math.Sqrt` cast to f32, the `1f /`
+/// reciprocal and two f32 multiplies (`bow_launch::safe_normalize`'s sequence).
 fn xna_normalize(v: Vec2) -> Vec2 {
-    v / v.length()
+    let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * inv, v.y * inv)
 }
 
 /// `Math.Sign(float)` — -1 / 0 / +1 (the 447 column's facing read).
@@ -127,8 +129,8 @@ fn sign_f(v: f32) -> i32 {
 }
 
 /// Kind 406 — the Nebula Blaze's blue flame trail (`AI()` aiStyle 60,
-/// `Projectile.cs:29197-29233`), inside the `ai[0] > 3f` window (the caller's
-/// gate — the block sits under `:29003`'s `if`, after the `:29153` age add).
+/// `Projectile.cs:29592-29637`), inside the `ai[0] > 3f` window (the caller's
+/// gate — the block sits under `:29374`'s `if`, after the `:29539` age add).
 /// Six box dusts type 4 (alpha 175, colour (0,80,255,100), scale 1.2) at the
 /// 6-px-inset box, each with THREE independent `Next(2)` alpha bumps, then
 /// the `Next(4)` seventh-dust gate. RNG per iteration: 3×`Next(2)` AFTER the
@@ -143,11 +145,11 @@ pub fn trail_406(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num470 = 175; // `:29199`
-    let new_color2 = Color::new(0, 80, 255, 100); // `:29200`
+    let num470 = 175; // `:29594`
+    let new_color2 = Color::new(0, 80, 255, 100); // `:29595`
     let center = pos + Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
     for num471 in 0..6 {
-        // `:29203` — (velocity * i) / 6f, the multiply BEFORE the divide.
+        // `:29598` — (velocity * i) / 6f, the multiply BEFORE the divide.
         let vector36 = vel * num471 as f32 / 6.0;
         let num472 = 6;
         let idx = dust.new_dust(
@@ -165,7 +167,7 @@ pub fn trail_406(
             1.2,
         );
         let d = dust.slot_mut(idx);
-        // `:29206-29217` — three separate Next(2) gates, +25 alpha each.
+        // `:29602-29616` — three separate Next(2) gates, +25 alpha each.
         if rng.next_range(0, 2) == 0 {
             d.alpha += 25;
         }
@@ -175,15 +177,15 @@ pub fn trail_406(
         if rng.next_range(0, 2) == 0 {
             d.alpha += 25;
         }
-        d.no_gravity = true; // `:29218`
-        d.velocity *= 0.3; // `:29219`
-        d.velocity += vel * 0.5; // `:29220`
-        d.position = center; // `:29221`
-        d.position.x -= vector36.x; // `:29222`
-        d.position.y -= vector36.y; // `:29223`
-        d.velocity *= 0.2; // `:29224`
+        d.no_gravity = true; // `:29617`
+        d.velocity *= 0.3; // `:29619`
+        d.velocity += vel * 0.5; // `:29621`
+        d.position = center; // `:29622`
+        d.position.x -= vector36.x; // `:29623`
+        d.position.y -= vector36.y; // `:29624`
+        d.velocity *= 0.2; // `:29626`
     }
-    // `:29226-29232` — the seventh dust on a Next(4).
+    // `:29628-29636` — the seventh dust on a Next(4).
     if rng.next_range(0, 4) == 0 {
         let num474 = 6;
         let idx = dust.new_dust(
@@ -1936,7 +1938,7 @@ pub fn trail_1026(
 }
 
 /// Kind 1048 — the Poo's flight speck (`AI()` aiStyle 25,
-/// `Projectile.cs:26395-26399`), behind `velocity.Length() > 1` (the
+/// `Projectile.cs:26681-26686`), behind `velocity.Length() > 1` (the
 /// `netMode != 2` guard folds — single-player). The spawn position is
 /// `Center + NextVector2Circular(w*0.4, h*0.4) - One` — TWO draws (unit
 /// NextFloat, radius NextFloat) — and the scale argument draws a THIRD
@@ -1953,10 +1955,10 @@ pub fn trail_1048(
     world: &World,
 ) {
     if vel.length() <= 1.0 {
-        return; // `:26395` — no draws when settled.
+        return; // `:26681` — no draws when settled.
     }
     let vector23 = center + next_vector2_circular(rng, w as f32 * 0.4, h as f32 * 0.4);
-    let scale = 0.75 + rng.next_float() * 0.25; // `:26398` argument
+    let scale = 0.75 + rng.next_float() * 0.25; // `:26684` argument
     let idx = dust.new_dust(
         &mut DustDraw(rng),
         ctx,
@@ -1975,11 +1977,11 @@ pub fn trail_1048(
 }
 
 /// Kind 1053 — the Rolling Cactus's tumble dust (`AI()` aiStyle 25,
-/// `Projectile.cs:26031-26049`): THREE independent `Next(3)` gates, each
+/// `Projectile.cs:26313-26331`): THREE independent `Next(3)` gates, each
 /// drawing every tick. Gate 1: type 31 at the 6-px-inset box (scale 1.5),
 /// velocity ×0.3 then −2 Y. Gate 2: type 6 at the 4-px-inset box (scale
 /// 1.5), noGravity only. Gate 3: type 6 at the full box, velocity.Y −1.
-/// The bounce burst in `HandleMovement` (`:18949/18952`) is the movement
+/// The bounce burst in `HandleMovement` (`:18968/18971`) is the movement
 /// lane's, not this trail.
 pub fn trail_1053(
     pos: Vec2,
@@ -1991,7 +1993,7 @@ pub fn trail_1053(
     world: &World,
 ) {
     if rng.next_range(0, 3) == 0 {
-        // `:26033-26038`
+        // `:26315-26321`
         let idx = dust.new_dust(
             &mut DustDraw(rng),
             ctx,
@@ -2011,7 +2013,7 @@ pub fn trail_1053(
         d.velocity.y -= 2.0;
     }
     if rng.next_range(0, 3) == 0 {
-        // `:26039-26043`
+        // `:26322-26326`
         let idx = dust.new_dust(
             &mut DustDraw(rng),
             ctx,
@@ -2029,7 +2031,7 @@ pub fn trail_1053(
         dust.slot_mut(idx).no_gravity = true;
     }
     if rng.next_range(0, 3) == 0 {
-        // `:26044-26048`
+        // `:26327-26331`
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 6, 0.0, 0.0, 100, Color::default(), 1.0);
         dust.slot_mut(idx).velocity.y -= 1.0;
     }

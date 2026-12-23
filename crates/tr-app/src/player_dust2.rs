@@ -865,34 +865,32 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 sites 16725/16735 — the teleport gate: style 0 reads
-    /// `Next(100) <= 100*time*2`, style 1 `<= 100*time`. A time of 0.0 fails
-    /// both (the gate draw still rides); a time of 1.0 passes both.
+    /// W4-e1 sites 16725/16735 — the teleport gate: `teleportTime <= 0`
+    /// returns before any draw (`Player.cs:16717-16720`); otherwise style 0
+    /// reads `Next(100) <= 100*time*2` and style 1 `<= 100*time`. A time of
+    /// 0.0 spawns nothing and consumes no RNG; a time of 1.0 passes both.
     #[test]
     fn w4_e1_teleport_gate_time_and_style() {
         let w = world();
         let c = ctx();
-        // time 0 → gate fails (Next(100) >= 0 always, <= 0 only when draw 0).
-        // Use a seed whose Next(100) != 0 so the gate fails deterministically.
-        let mut seed = 0i32;
-        loop {
-            let mut r = UnifiedRandom::new(seed);
-            if r.next_max(100) != 0 {
-                break;
-            }
-            seed += 1;
-        }
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(seed);
         let b0 = TeleportVisualsDust {
             style: 0, time: 0.0, x: 100.0, y: 100.0, width: 20.0, height: 40.0,
             portal_color_index: 0, pylon_style: 0,
         };
+        // time 0 → early return: no dust, zero draws (stream untouched).
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
         teleport_visuals(&mut rng, &mut pool, &c, &w, &b0, 0);
-        assert!(active(&pool).is_empty(), "time 0 fails the gate");
+        assert!(active(&pool).is_empty(), "time 0 returns before the gate");
+        let mut untouched = UnifiedRandom::new(7);
+        assert_eq!(
+            rng.next_range(0, 1000),
+            untouched.next_range(0, 1000),
+            "time 0 consumes no RNG draw",
+        );
         // time 1.0 → style 1 gate `<= 100` always passes.
         let mut pool2 = DustPool::new();
-        let mut rng2 = UnifiedRandom::new(seed);
+        let mut rng2 = UnifiedRandom::new(7);
         let b1 = TeleportVisualsDust { style: 1, time: 1.0, ..b0 };
         teleport_visuals(&mut rng2, &mut pool2, &c, &w, &b1, 0);
         assert_eq!(active(&pool2).len(), 1);

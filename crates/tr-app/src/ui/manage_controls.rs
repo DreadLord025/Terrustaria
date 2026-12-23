@@ -456,10 +456,23 @@ pub struct ManageControlsState {
     /// host drains it through [`Self::take_click_cue`].
     pub click_cue: bool,
     /// The trigger + listening mode the last accepted bind wrote
-    /// (`PlayerInput.cs:1646-1652`/`:1667-1673`/`:1685-1691` write only that
+    /// (`PlayerInput.cs:1622-1644`/`:1667-1673`/`:1685-1691` write only that
     /// one row of that one `InputModes[mode]` table). Consumed by
     /// [`Self::sync_action_binds`] / [`Self::sync_map_binds`].
     pub last_bound: Option<(&'static str, InputMode)>,
+    /// The `FixDerpedRebinds` trio rows (`PlayerInput.cs:1562-1580`) whose
+    /// Keyboard table actually changed during the last [`Self::bind_key`]
+    /// beyond `last_bound`. Drained by [`Self::sync_action_binds`] so the live
+    /// table follows the profile's side edits (e.g. `Inventory` restored when
+    /// `MouseLeft`/`MouseRight` collide with it).
+    pub changed_binds: Vec<&'static str>,
+    /// Set by the sp9 reset row in `Keyboard` mode: the whole live gameplay
+    /// table is re-read from the profile on the next sync
+    /// (`CopyKeysFrom`, `PlayerInputProfile.cs:338-348`).
+    pub resync_actions: bool,
+    /// Set by the sp11 reset row in `Keyboard` mode: the live map table is
+    /// re-read from the profile on the next sync.
+    pub resync_maps: bool,
     /// The two tab-border colours of each pair. The C# stores them on the
     /// `_buttonBorder*` elements and mutates them only inside the hover
     /// `On`/`Off` handlers (`UIManageControls.cs:839-861`, `:879-901`), so a
@@ -503,6 +516,9 @@ impl ManageControlsState {
             scroll_hover_edge: std::cell::Cell::new(false),
             click_cue: false,
             last_bound: None,
+            changed_binds: Vec::new(),
+            resync_actions: false,
+            resync_maps: false,
             kb_borders: std::cell::Cell::new(([192, 192, 192, 255], [0, 0, 0, 0])),
             vs_borders: std::cell::Cell::new(([192, 192, 192, 255], [0, 0, 0, 0])),
             kb_hover: std::cell::Cell::new(None),
@@ -571,6 +587,15 @@ impl ManageControlsState {
 
     pub fn click_menu_tab(&mut self) {
         self.on_gameplay = false;
+    }
+
+    /// `UIList.Recalculate` → `UpdateScrollbar` → `UIScrollbar.SetView`
+    /// (`UIList.cs:132-139`, `UIScrollbar.cs:72-78`): a tab refill clamps the
+    /// stored `ViewPosition` to the new content's max, not only a local copy —
+    /// a shorter tab must not keep the old larger scroll.
+    pub fn clamp_scroll(&mut self, list: [f32; 4]) {
+        let content = place(self, list);
+        self.scroll = self.scroll.clamp(0.0, scroll_max(&content, list));
     }
 
     /// The keyboard/gamepad border pair (`ManageBorderKeyboardOn/Off` +
@@ -657,6 +682,12 @@ impl ManageControlsState {
         let Some(slot) = mode.slot() else {
             return false;
         };
+        const TRIO: [&str; 3] = ["MouseLeft", "MouseRight", "Inventory"];
+        let before_trio = if mode == InputMode::Keyboard {
+            TRIO.map(|t| self.registry.current().keys(InputMode::Keyboard, t).to_vec())
+        } else {
+            [Vec::new(), Vec::new(), Vec::new()]
+        };
         let cur = self.registry.current_mut();
         let list = cur.input_modes[slot]
             .entry(bind.to_string())
@@ -668,6 +699,55 @@ impl ManageControlsState {
         }
         self.last_bound = Some((bind, mode));
         self.fix_derped_rebinds();
+        // `FixDerpedRebinds` (`PlayerInput.cs:1562-1580`) edits the trio rows
+        // in place; in the C# the live table IS the profile, so record every
+        // Keyboard trio row it changed for the live-table push.
+        self.changed_binds.clear();
+        self.resync_actions = false;
+        self.resync_maps = false;
+        if mode == InputMode::Keyboard {
+            for (i, trigger) in TRIO.into_iter().enumerate() {
+                if before_trio[i] != self.registry.current().keys(InputMode::Keyboard, trigger) {
+                    self.changed_binds.push(trigger);
+                }
+            }
+        }
+        true
+    }
+
+    /// `PlayerInput.CheckRebindingProcessGamepad` (`PlayerInput.cs:1610-1653`)
+    /// over the port's one-button bind model: a gamepad-mode listener toggles
+    /// the button off when the trigger already has it, otherwise replaces the
+    /// list (`:1622-1629`/`:1637-1644`), clears the listener (`:1630`/`:1645`)
+    /// and runs `FixDerpedRebinds` (`:1647`). A `Keyboard`/`KeyboardUI`
+    /// listener is not completed by a gamepad button (`:1617`/`:1632`), so it
+    /// returns false and stays armed. Returns whether a gamepad-mode listener
+    /// accepted the button (the caller then plays sound 12, `:1621`/`:1636`).
+    pub fn bind_pad(&mut self, button: &str) -> bool {
+        let Some((bind, mode)) = self.listening else {
+            return false;
+        };
+        if !matches!(mode, InputMode::XBoxGamepad | InputMode::XBoxGamepadUi) {
+            return false;
+        }
+        let Some(slot) = mode.slot() else {
+            return false;
+        };
+        self.listening = None;
+        let cur = self.registry.current_mut();
+        let list = cur.input_modes[slot]
+            .entry(bind.to_string())
+            .or_default();
+        if let Some(pos) = list.iter().position(|k| k == button) {
+            list.remove(pos); // `:1622-1624`/`:1637-1639`
+        } else {
+            *list = vec![button.to_string()]; // `:1628`/`:1643`
+        }
+        self.last_bound = Some((bind, mode));
+        self.fix_derped_rebinds();
+        self.changed_binds.clear();
+        self.resync_actions = false;
+        self.resync_maps = false;
         true
     }
 
@@ -679,37 +759,49 @@ impl ManageControlsState {
     /// (`:1680-1697`), which the in-game `Processkey` read
     /// (`:1506-1510` reads `Keyboard` outside the menu) never consults. The
     /// port keeps the live gameplay table in `settings.keybinds`/`App.keybinds`,
-    /// so push only the row [`Self::bind_key`] changed in the Keyboard table;
-    /// rewriting every row would clobber config binds that legitimately differ
-    /// from the boot-seeded profile (and clears the unseeded `Throw`).
+    /// so push the row [`Self::bind_key`] changed in the Keyboard table PLUS
+    /// every Keyboard trio row `FixDerpedRebinds` (`PlayerInput.cs:1562-1580`)
+    /// edited in place (the C# live table IS the profile), and the whole table
+    /// after the sp9 reset row (`CopyGameplaySettingsFrom`,
+    /// `PlayerInputProfile.cs:287-296`). Untouched rows stay untouched so
+    /// config binds that legitimately differ from the boot-seeded profile are
+    /// kept (and the unseeded `Throw` is not cleared).
     /// `KeyboardUI`/gamepad edits stay in the profile (`registry.current()`).
     /// Returns whether a row changed (the caller then re-seeds `App.keybinds`).
     pub fn sync_action_binds(
-        &self,
+        &mut self,
         out: &mut [String; crate::input_map::BIND_COUNT],
     ) -> bool {
-        let Some((bind, mode)) = self.last_bound else {
-            return false;
-        };
+        let mut binds: Vec<&'static str> = Vec::new();
+        if self.resync_actions {
+            self.resync_actions = false;
+            binds.extend(ACTION_BINDS.iter().map(|(b, _)| *b));
+        }
         // `PlayerInput.cs:1662-1679` vs `:1506-1510`: only the Keyboard-mode
         // table feeds the live gameplay keybinds.
-        if mode != InputMode::Keyboard {
-            return false;
-        }
-        let Some(&(_, action)) = ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
-            return false;
-        };
-        let name = self.registry.current().input_modes[0]
-            .get(bind)
-            .and_then(|keys| keys.first())
-            .cloned()
-            .unwrap_or_default();
-        if out[action.index()] != name {
-            out[action.index()] = name;
-            true
+        if let Some((bind, InputMode::Keyboard)) = self.last_bound {
+            binds.push(bind);
+            binds.extend(self.changed_binds.drain(..));
         } else {
-            false
+            self.changed_binds.clear();
         }
+        let cur = self.registry.current();
+        let mut changed = false;
+        for bind in binds {
+            let Some(&(_, action)) = ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
+                continue;
+            };
+            let name = cur.input_modes[0]
+                .get(bind)
+                .and_then(|keys| keys.first())
+                .cloned()
+                .unwrap_or_default();
+            if out[action.index()] != name {
+                out[action.index()] = name;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The map-group half of the live-table push: `bindings4`'s six rows edit
@@ -717,41 +809,48 @@ impl ManageControlsState {
     /// (`UIKeybindingListItem.cs:28-41` → `PlayerInput.cs:1673` writes
     /// `InputModes[Keyboard].KeyStatus`, `PlayerInput.cs:1539` reads it), so the
     /// port must push the changed row into `settings.map_binds`/`App.map_binds`
-    /// just like [`Self::sync_action_binds`] does for `ACTION_BINDS`. A
-    /// `KeyboardUI` edit writes `InputModes[KeyboardUI]` (`:1685-1691`) and must
-    /// not touch the gameplay map table. Returns whether a row changed (the
-    /// caller then re-seeds `App.map_binds`).
+    /// just like [`Self::sync_action_binds`] does for `ACTION_BINDS`, and the
+    /// whole map table after the sp11 reset row (`CopyMapSettingsFrom`,
+    /// `PlayerInputProfile.cs:308-311`). A `KeyboardUI` edit writes
+    /// `InputModes[KeyboardUI]` (`:1685-1691`) and must not touch the gameplay
+    /// map table. Returns whether a row changed (the caller then re-seeds
+    /// `App.map_binds`).
     pub fn sync_map_binds(
-        &self,
+        &mut self,
         out: &mut [String; crate::input_map::MAP_BIND_COUNT],
     ) -> bool {
-        let Some((bind, mode)) = self.last_bound else {
-            return false;
-        };
-        if mode != InputMode::Keyboard {
-            return false;
+        let mut binds: Vec<&'static str> = Vec::new();
+        if self.resync_maps {
+            self.resync_maps = false;
+            binds.extend(MAP_ACTION_BINDS.iter().map(|(b, _)| *b));
         }
-        let Some(&(_, action)) = MAP_ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
-            return false;
-        };
-        let name = self.registry.current().input_modes[0]
-            .get(bind)
-            .and_then(|keys| keys.first())
-            .cloned()
-            .unwrap_or_default();
-        if out[action.index()] != name {
-            out[action.index()] = name;
-            true
-        } else {
-            false
+        if let Some((bind, InputMode::Keyboard)) = self.last_bound {
+            binds.push(bind);
         }
+        let cur = self.registry.current();
+        let mut changed = false;
+        for bind in binds {
+            let Some(&(_, action)) = MAP_ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
+                continue;
+            };
+            let name = cur.input_modes[0]
+                .get(bind)
+                .and_then(|keys| keys.first())
+                .cloned()
+                .unwrap_or_default();
+            if out[action.index()] != name {
+                out[action.index()] = name;
+                changed = true;
+            }
+        }
+        changed
     }
 
-    /// `PlayerInput.FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): the
+    /// `PlayerInput.FixDerpedRebinds` (`PlayerInput.cs:1562-1580`): the
     /// MouseLeft/MouseRight/Inventory trio must stay bound in every non-Mouse
-    /// mode — shared keys are removed from both lists (`FixKeysConflict`) and
-    /// a trigger left empty is restored from the copyable original
-    /// (`ResetKeyBinding`).
+    /// mode — shared keys are removed from both lists (`FixKeysConflict`,
+    /// `:1582-1597`) and a trigger left empty is restored from the copyable
+    /// original (`ResetKeyBinding`, `:1599-1608`).
     fn fix_derped_rebinds(&mut self) {
         const TRIO: [&str; 3] = ["MouseLeft", "MouseRight", "Inventory"];
         let name = self.registry.copyable_profile_name().to_string();
@@ -817,6 +916,44 @@ impl ManageControlsState {
         edge
     }
 
+    /// `UIKeybindingSliderItem.DrawSelf` (`:106-109`): every frame the row is
+    /// RAW-hovered (`IsMouseHovering` — not the lock-forced `flag`, `:63-71`)
+    /// and the profile allows editing, its `_SlideGamepadAction` runs. The
+    /// menu's gamepad `_SlideGamepadAction` for sp3..sp8 is
+    /// `HandleSliderHorizontalInput(value, 0, 0.95, deadzone, 0.35)` (`:457-504`),
+    /// sp18 is the 3-arg form (`:608-617`), sp19 the `INV_MOVE_OPTION_CD`
+    /// cooldown step (`:622-638`) — the port's `step_*` methods. `stick_x` is
+    /// the caller's left-stick poll (`GamepadThumbstickLeft.X`); the port has
+    /// no gamepad axis source yet, so the host passes `0.0` (the no-deflection
+    /// value: `HandleSliderHorizontalInput` leaves the value unchanged).
+    pub fn slide_gamepad_hovered(&mut self, screen: Vec2, mouse: Vec2, stick_x: f32) {
+        if !self.registry.current().allow_editing {
+            return;
+        }
+        let l = layout(screen, self);
+        let content = place(self, l.list);
+        let in_list = crate::ui::in_rect(mouse, l.list);
+        if !in_list {
+            return;
+        }
+        let Some(bind) = content
+            .rows
+            .iter()
+            .find(|r| row_action(r.bind) == RowAction::Slider && crate::ui::in_rect(mouse, r.rect))
+            .map(|r| r.bind)
+        else {
+            return;
+        };
+        match bind {
+            "sp18" => self.step_radial_hold(stick_x),
+            "sp19" => self.step_inventory_move(stick_x),
+            "sp3" | "sp4" | "sp5" | "sp6" | "sp7" | "sp8" => {
+                self.step_deadzone_slider(bind, stick_x);
+            }
+            _ => {}
+        }
+    }
+
     /// `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and the locked
     /// slider row's `:94-100` write: while the left button is held, the latched
     /// handle/bar value re-derives from the pointer every frame. A slider row's
@@ -842,19 +979,14 @@ impl ManageControlsState {
             );
             return;
         }
-        // `UIKeybindingSliderItem.cs:97`: the held-pointer write requires
-        // `MouseLeft` (the caller's `mouse_left`), `AllowEditing` and
-        // `rightLock == _sliderIDInPage` (the lock latched by the press).
-        if !self.registry.current().allow_editing {
-            return;
-        }
         let Some(bind) = self.slider_lock else {
             // `UIKeybindingSliderItem.cs:94-105`: DrawSelf runs every held frame
             // and latches `rightHover = _sliderIDInPage` → `rightLock =
             // rightHover` whenever the pointer is inside the bar (`inBar`), even
-            // when the press began outside it. Latch only: the write requires
-            // `rightLock == _sliderIDInPage`, so it starts on the next held
-            // frame (the `:97` test precedes the `:102` latch).
+            // when the press began outside it and even while `AllowEditing` is
+            // false (`:102-105` sits outside the `:106` gate). Latch only: the
+            // write requires `rightLock == _sliderIDInPage`, so it starts on
+            // the next held frame (the `:97` test precedes the `:102` latch).
             self.slider_lock = content
                 .rows
                 .iter()
@@ -874,10 +1006,16 @@ impl ManageControlsState {
                 .map(|r| r.bind);
             return;
         };
+        // `UIKeybindingSliderItem.cs:97`: the held-pointer write requires
+        // `MouseLeft` (the caller's `mouse_left`), `AllowEditing` and
+        // `rightLock == _sliderIDInPage` (the lock latched above / by the press).
+        if !self.registry.current().allow_editing {
+            return;
+        }
         let Some(row) = content.rows.iter().find(|r| r.bind == bind) else {
             return;
         };
-        // `UIKeybindingSliderItem.cs:82`: `valuePosition = (X + W - 10,
+        // `UIKeybindingSliderItem.cs:91`: `valuePosition = (X + W - 10,
         // Y + 10 + 6)`; `DrawValueBar` centres the 16 px bar on that Y.
         let (rect, _) = crate::ui::sliders::value_bar_rects_at(
             row.rect[0] + row.rect[2] - 10.0,
@@ -935,9 +1073,11 @@ impl ManageControlsState {
         true
     }
 
-    /// The sp9-sp13 reset rows (`:499-548`): copy from
-    /// `OriginalProfiles[GetCopyableProfileName()]` in the row's mode.
-    /// Returns false when the row id is not a reset row.
+    /// The sp9-sp13 reset rows (`:505-554`): copy from
+    /// `OriginalProfiles[GetCopyableProfileName()]` in the row's mode. A
+    /// `Keyboard`-mode sp9/sp11 reset marks the live table for a re-push
+    /// (`CopyKeysFrom` replaces every row in the C# profile, which IS the live
+    /// table). Returns false when the row id is not a reset row.
     pub fn click_reset_row(&mut self, sp: &str, mode: InputMode) -> bool {
         let name = self.registry.copyable_profile_name().to_string();
         let source = self.registry.original(&name).clone();
@@ -949,6 +1089,13 @@ impl ManageControlsState {
             "sp12" => cur.copy_gamepad_settings_from(&source, mode),
             "sp13" => cur.copy_gamepad_advanced_settings_from(&source, mode),
             _ => return false,
+        }
+        if mode == InputMode::Keyboard {
+            match sp {
+                "sp9" => self.resync_actions = true,
+                "sp11" => self.resync_maps = true,
+                _ => {}
+            }
         }
         true
     }
@@ -1252,13 +1399,27 @@ fn culture_decimal_separator() -> char {
     }
 }
 
+/// .NET Framework's `Single.ToString()` rounds the float to 7 significant
+/// decimal digits first (the `G7` representation), then the format specifier
+/// scales and rounds half-away-from-zero; widening the exact binary f32 to
+/// f64 instead makes `0.9565f` (exact 0.9564999938…) format one tenth low.
+fn single_g7(value: f32) -> f64 {
+    let v = value as f64;
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    let exp = v.abs().log10().floor();
+    let scale = 10f64.powf(6.0 - exp);
+    (v * scale).round() / scale
+}
+
 /// .NET's `"P1"` percent format on the deadzone floats: ×100, one decimal,
 /// `%` appended — the same half-away-from-zero custom-format rounding the
 /// loading screen's `"0.0%"` documents (`generation_progress::format_percent`).
 /// `P1` is a STANDARD specifier, so the separator before `%` follows the
 /// active culture's `PercentPositivePattern` (0 = `"n %"`).
 pub fn format_percent_p1(value: f32) -> String {
-    let scaled = (value as f64 * 100.0 * 10.0).round() / 10.0;
+    let scaled = (single_g7(value) * 100.0 * 10.0).round() / 10.0;
     let text = format!("{scaled:.1}");
     let text = if culture_decimal_separator() == ',' {
         text.replace('.', ",")
@@ -1276,7 +1437,7 @@ pub fn format_percent_p1(value: f32) -> String {
 /// scaled value (the custom-format rule, as `"P1"` above), with the culture's
 /// decimal separator.
 pub fn format_fixed_f2(value: f32) -> String {
-    let scaled = (value as f64 * 100.0).round() / 100.0;
+    let scaled = (single_g7(value) * 100.0).round() / 100.0;
     let text = format!("{scaled:.2}");
     if culture_decimal_separator() == ',' {
         text.replace('.', ",")
@@ -1690,6 +1851,104 @@ fn item_text(
     );
 }
 
+/// `GlyphTagHandler.GlyphsScale` while a keybinding row's value draws
+/// (`UIKeybindingListItem.cs:85-87`): the value's glyph frames shrink to 0.85
+/// and the static resets to 1 after the value pass.
+const ROW_GLYPHS_SCALE: f32 = 0.85;
+
+/// `ChatManager.GetStringSize(FontAssets.ItemStack, text, 0.8)` of the row
+/// value (`UIKeybindingListItem.cs:79`), measured BEFORE the `GlyphsScale =
+/// 0.85` window (`:85`): an `[g:N]` glyph snippet reserves `26 * scale` px
+/// (`GlyphTagHandler.cs:143`) and each plain run measures with the item font.
+fn row_value_width(
+    r: &tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    text: &str,
+    scale: f32,
+) -> f32 {
+    crate::chat::parse_message(text, [255, 255, 255])
+        .iter()
+        .map(|span| match span.kind {
+            crate::chat::ChatSnippetKind::Glyph { .. } => 26.0 * scale,
+            crate::chat::ChatSnippetKind::Item => 24.0 * scale,
+            _ => crate::ui::text::hud_item_text_width(r, lookups, &span.text, scale),
+        })
+        .sum()
+}
+
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:335-355`) for
+/// the keybinding row VALUE (`UIKeybindingListItem.cs:86`) inside its
+/// `GlyphsScale = 0.85` window: the four ±2 black shadow passes first (plain
+/// runs only — `GlyphSnippet.UniqueDraw` skips the sprite for `Color.Black`,
+/// `GlyphTagHandler.cs:123`, while keeping its box), then the colour pass
+/// where an `[g:N]` snippet draws its `Glyphs_0` frame via
+/// `ui::draw_chat_glyph` (`GlyphTagHandler.cs:120-145`) and advances `26 *
+/// scale * GlyphsScale`. The row draw has no `UiPulse`, so the LR (index 25)
+/// blink frame stays 17.
+#[allow(clippy::too_many_arguments)]
+fn row_value_text(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    max_width: f32,
+    text: &str,
+    glyph_style: i32,
+) {
+    let spans = crate::chat::parse_message(text, [255, 255, 255]);
+    let glyph_scale = scale * ROW_GLYPHS_SCALE;
+    for [dx, dy] in [[-2.0f32, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
+        let mut pen = x;
+        for span in &spans {
+            match span.kind {
+                crate::chat::ChatSnippetKind::Glyph { .. } => pen += 26.0 * glyph_scale,
+                crate::chat::ChatSnippetKind::Item => pen += 24.0 * scale,
+                _ => {
+                    let wrapped = wrap_item_text(lookups, &span.text, scale, max_width);
+                    crate::ui::text::hud_item_text(
+                        r,
+                        lookups,
+                        pen + dx,
+                        y + dy,
+                        scale,
+                        [0.0, 0.0, 0.0, 1.0],
+                        &wrapped,
+                    );
+                    pen += crate::ui::text::hud_item_text_width(r, lookups, &span.text, scale);
+                }
+            }
+        }
+    }
+    let mut pen = x;
+    for span in &spans {
+        match span.kind {
+            crate::chat::ChatSnippetKind::Glyph { index, style } => {
+                super::draw_chat_glyph(
+                    r,
+                    lookups,
+                    index,
+                    style,
+                    pen,
+                    y,
+                    glyph_scale,
+                    glyph_style,
+                    0.0,
+                    color,
+                );
+                pen += 26.0 * glyph_scale;
+            }
+            crate::chat::ChatSnippetKind::Item => pen += 24.0 * scale,
+            _ => {
+                let wrapped = wrap_item_text(lookups, &span.text, scale, max_width);
+                crate::ui::text::hud_item_text(r, lookups, pen, y, scale, color, &wrapped);
+                pen += crate::ui::text::hud_item_text_width(r, lookups, &span.text, scale);
+            }
+        }
+    }
+}
+
 /// A row's title and value, from the live profile. The special controls carry
 /// the C# label keys (`CreatePanel`, `:439-692`); the plain binds read
 /// `UIKeybindingListItem.GetFriendlyName` (`UIKeybindingListItem.cs:114-176`).
@@ -1763,14 +2022,12 @@ pub fn row_text(state: &ManageControlsState, bind: &str, mode: InputMode) -> (St
             let row =
                 crate::ui::keybinding_rows::KeybindingRow::new(bind, kb_mode, [63, 65, 151, 255]);
             let keys = k.keys(mode, bind);
-            // `UIKeybindingListItem.GenInput` (`:80-112`) + the empty-bind
-            // fallback (`:62-68`): an unbound row reads `Lang.menu[195]`.
+            // `UIKeybindingListItem.GenInput` (`:90-122`) + the empty-bind
+            // fallback (`:70-73`): an unbound row reads `Lang.menu[195]`; the
+            // gamepad modes emit `[g:N]` glyph tags (`GlyphTagHandler.GenerateTag`
+            // `:286-293`), the keyboard/mouse modes join the raw key names.
             let value = if keys.is_empty() {
                 crate::lang::menu(195)
-            } else if mode.is_gamepad() {
-                // The port has no glyph sheets: the gamepad pair joins the raw
-                // trigger names instead of `[g:N]` tags (documented deviation).
-                keys.join("/")
             } else {
                 row.gen_input(keys)
             };
@@ -1919,7 +2176,21 @@ pub fn draw_screen(
     // (`:177-210`): the `Settings_Inputs` 2x2 frames with the separate border
     // sheet tinted by the `ManageBorder*` rule (`:828-890`). Hovering either
     // sibling paints both borders through the same pair.
-    let kb_hover = if crate::ui::in_rect(mouse, l.keyboard) {
+    //
+    // `UserInterface.Update` hands MouseOver only to the topmost child from
+    // `GetElementAt` (`UserInterface.cs:206-215`, `UIElement.cs:330-344`), an
+    // exclusive reverse-append scan: `_uilist` > `_buttonProfile` >
+    // `_buttonStyle` > the tabs (`UIManageControls.cs:143-242`). Where the
+    // glyph/profile plates or the list cover a tab (narrow window), the tab
+    // never gets OnMouseOver and `ManageBorder*On` never fires. Same hit-test
+    // precedence as `click_screen`.
+    let in_list = crate::ui::in_rect(mouse, l.list);
+    let profile_hover = !in_list && crate::ui::in_rect(mouse, l.profile);
+    let glyph_hover = !in_list && crate::ui::in_rect(mouse, l.glyph);
+    let tab_hoverable = !in_list && !profile_hover && !glyph_hover;
+    let kb_hover = if !tab_hoverable {
+        None
+    } else if crate::ui::in_rect(mouse, l.keyboard) {
         Some(true)
     } else if crate::ui::in_rect(mouse, l.gamepad) {
         Some(false)
@@ -1945,7 +2216,9 @@ pub fn draw_screen(
         [1, if state.on_keyboard { 1 } else { 0 }],
         crate::ui::color::tint(gp_border),
     );
-    let vs_hover = if crate::ui::in_rect(mouse, l.gameplay) {
+    let vs_hover = if !tab_hoverable {
+        None
+    } else if crate::ui::in_rect(mouse, l.gameplay) {
         Some(true)
     } else if crate::ui::in_rect(mouse, l.menu) {
         Some(false)
@@ -1976,10 +2249,8 @@ pub fn draw_screen(
     // rows — `Utils.DrawSettings2Panel` + `FontAssets.ItemStack` at `(X+8, Y+8)`
     // with the hover colour multiply, NOT the `UITextPanel` 9-slice (finding P1).
     let glyph_label = crate::lang::text(state.glyph_label_key());
-    let glyph_hover = crate::ui::in_rect(mouse, l.glyph);
     draw_simple_button(r, lookups, l.glyph, &glyph_label, glyph_hover);
     let profile_label = state.registry.current().show_name().to_string();
-    let profile_hover = crate::ui::in_rect(mouse, l.profile);
     draw_simple_button(r, lookups, l.profile, &profile_label, profile_hover);
 
     // The scrolled list is `OverflowHidden = true` (`UIList.cs:56-61`):
@@ -2045,7 +2316,6 @@ pub fn draw_screen(
     // The rows. `GetElementAt` gates the whole `_uilist` subtree on its own
     // `ContainsPoint` (`UIElement.cs:330`), so the hover test needs that frame
     // too (finding 03-1).
-    let in_list = crate::ui::in_rect(mouse, l.list);
     for row in &content.rows {
         if row.rect[1] + row.rect[3] < l.list[1] || row.rect[1] > l.list[1] + l.list[3] {
             continue;
@@ -2332,9 +2602,10 @@ fn draw_row(
         }
         RowAction::Cycle | RowAction::Bind => {
             // `UIKeybindingListItem.cs:69` measures with `FontAssets.ItemStack`
-            // (`ChatManager.GetStringSize`) — the port draws with `item_text`,
-            // so the right edge must use the same font (`finding P2`).
-            let w = crate::ui::text::hud_item_text_width(r, lookups, &value, ROW_TEXT_SCALE);
+            // (`ChatManager.GetStringSize`) before the `GlyphsScale = 0.85`
+            // window (`:85`), so the right edge uses the snippet-aware width
+            // (`row_value_width`: glyph snippets reserve `26 * scale`).
+            let w = row_value_width(r, lookups, &value, ROW_TEXT_SCALE);
             // `UIKeybindingListItem.cs:71-74`: the gamepad pair shifts the value
             // `(0, -3)`.
             let shift = if kind == RowAction::Bind && state.active_mode().is_gamepad() {
@@ -2342,7 +2613,10 @@ fn draw_row(
             } else {
                 0.0
             };
-            item_text(
+            // `UIKeybindingListItem.cs:85-87`: the value draws with
+            // `GlyphTagHandler.GlyphsScale = 0.85` (the `[g:N]` glyph tags from
+            // `GenInput`, `:90-122`), then the static resets to 1.
+            row_value_text(
                 r,
                 lookups,
                 rect[0] + dim_w - w - 10.0,
@@ -2351,6 +2625,7 @@ fn draw_row(
                 value_colour,
                 rect[2],
                 &value,
+                state.glyph_style,
             );
         }
     }
@@ -2390,18 +2665,22 @@ pub fn click_screen(
     }
     if !in_list && crate::ui::in_rect(mouse, l.keyboard) {
         state.click_keyboard_tab();
+        state.clamp_scroll(l.list);
         return None;
     }
     if !in_list && crate::ui::in_rect(mouse, l.gamepad) {
         state.click_gamepad_tab();
+        state.clamp_scroll(l.list);
         return None;
     }
     if !in_list && crate::ui::in_rect(mouse, l.gameplay) {
         state.click_gameplay_tab();
+        state.clamp_scroll(l.list);
         return None;
     }
     if !in_list && crate::ui::in_rect(mouse, l.menu) {
         state.click_menu_tab();
+        state.clamp_scroll(l.list);
         return None;
     }
     // The scrollbar's track/handle jump (`UIScrollbar.LeftMouseDown`, `:126-149`).
@@ -2798,6 +3077,12 @@ mod tests {
         crate::lang::init(GameCulture::English);
         assert_eq!(format_percent_p1(0.3), "30.0%");
         assert_eq!(format_percent_p1(0.95), "95.0%");
+        // .NET Framework Single formatting rounds to 7 significant digits
+        // first: measured (0.9565f).ToString("P1") == "95.7%" on 4.8.
+        assert_eq!(format_percent_p1(0.9565), "95.7%");
+        assert_eq!(format_percent_p1(0.9705), "97.1%");
+        assert_eq!(format_percent_p1(0.4075), "40.8%");
+        assert_eq!(format_percent_p1(0.1855), "18.6%");
         assert_eq!(format_fixed_f2(16.0 / 60.0), "0.27");
         assert_eq!(format_fixed_f2(0.5), "0.50");
         assert_eq!(format_fixed_f2(6.0 / 60.0), "0.10");
@@ -3425,6 +3710,117 @@ mod tests {
         assert_eq!(
             row_toggle_on(&flipped, "sp20"),
             flipped.dash_control == DashPreference::AllowDoubleTap
+        );
+    }
+
+    /// c22752 (`PlayerInput.cs:1610-1653`): `CheckRebindingProcessGamepad`
+    /// completes a gamepad-mode listener with a gamepad button — toggle off
+    /// when the trigger already has it, else replace the list, clear the
+    /// listener and run `FixDerpedRebinds` (`:1647`). A keyboard key still
+    /// leaves the gamepad listener armed (`bind_key` false), and a gamepad
+    /// button leaves a keyboard listener armed (`:1617`).
+    #[test]
+    fn c22752_gamepad_rows_bind_a_gamepad_button() {
+        let mut s = ManageControlsState::new();
+        for mode in [InputMode::XBoxGamepad, InputMode::XBoxGamepadUi] {
+            assert!(s.begin_bind("Jump", mode));
+            assert!(!s.bind_key("X"), "a keyboard key skips a gamepad row");
+            assert_eq!(s.listening, Some(("Jump", mode)));
+            assert!(s.bind_pad("DPadUp"));
+            assert_eq!(s.listening, None, "the gamepad listener clears (`:1630`/`:1645`)");
+            assert_eq!(
+                s.registry.current().keys(mode, "Jump"),
+                ["DPadUp"],
+                "the gamepad table takes the button (`:1628`/`:1643`)"
+            );
+            // The same button toggles the trigger off (`:1622-1624`).
+            assert!(s.begin_bind("Jump", mode));
+            assert!(s.bind_pad("DPadUp"));
+            assert!(s.registry.current().keys(mode, "Jump").is_empty());
+            s.registry.current_mut().input_modes[mode.slot().unwrap()]
+                .insert("Jump".into(), vec!["Space".into()]);
+            // Gamepad edits never feed the live keyboard tables.
+            let mut out = crate::input_map::default_binds();
+            assert!(!s.sync_action_binds(&mut out));
+        }
+        // A gamepad button does not complete a keyboard listener (`:1617`).
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        assert!(!s.bind_pad("DPadUp"));
+        assert_eq!(s.listening, Some(("Jump", InputMode::Keyboard)));
+        assert!(s.bind_key("X"));
+        assert_eq!(s.listening, None);
+    }
+
+    /// c22753 (`PlayerInput.cs:1562-1580`): the live table IS the profile in
+    /// the C#, so `FixDerpedRebinds` side edits (and the sp9/sp11 reset rows)
+    /// reach `settings.keybinds`/`map_binds` too, not only `last_bound`.
+    #[test]
+    fn c22753_derped_and_reset_rows_reach_the_live_tables() {
+        let mut s = ManageControlsState::new();
+        let mut out = crate::input_map::default_binds();
+        // Inventory -> Q through the Keyboard row: the live table takes Q.
+        assert!(s.begin_bind("Inventory", InputMode::Keyboard));
+        assert!(s.bind_key("Q"));
+        assert!(s.sync_action_binds(&mut out));
+        assert_eq!(out[crate::input_map::Action::Inventory.index()], "Q");
+        // MouseLeft -> Q collides with Inventory; `FixDerpedRebinds` removes
+        // Q from both and restores them from the original. MouseLeft is not in
+        // ACTION_BINDS, yet the live Inventory row must become Escape again.
+        assert!(s.begin_bind("MouseLeft", InputMode::Keyboard));
+        assert!(s.bind_key("Q"));
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Inventory"),
+            ["Escape"]
+        );
+        assert!(s.sync_action_binds(&mut out));
+        assert_eq!(out[crate::input_map::Action::Inventory.index()], "Escape");
+        // sp9 reset: the profile rows are replaced without a bind; the live
+        // table follows (`CopyGameplaySettingsFrom`, `PlayerInputProfile.cs:287-296`).
+        s.registry.current_mut().input_modes[0]
+            .insert("Jump".into(), vec!["Z".into()]);
+        out[crate::input_map::Action::Jump.index()] = "Z".into();
+        assert!(s.click_reset_row("sp9", InputMode::Keyboard));
+        assert!(s.sync_action_binds(&mut out));
+        assert_eq!(out[crate::input_map::Action::Jump.index()], "Space");
+        // sp11 reset: the map rows are replaced and pushed.
+        let mut map = crate::input_map::default_map_binds();
+        s.registry.current_mut().input_modes[0]
+            .insert("MapStyle".into(), vec!["K".into()]);
+        map[crate::input_map::MapAction::Style.index()] = "K".into();
+        assert!(s.click_reset_row("sp11", InputMode::Keyboard));
+        assert!(s.sync_map_binds(&mut map));
+        assert_eq!(map[crate::input_map::MapAction::Style.index()], "Tab");
+    }
+
+    /// c22762 (`UIList.cs:132-139`): a shorter tab refill clamps the stored
+    /// `ViewPosition` (`UIScrollbar.SetView`), so returning to or wheeling on
+    /// the shorter tab does not start from the stale larger scroll.
+    #[test]
+    fn c22762_tab_switch_clamps_the_stored_scroll() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let screen = Vec2::new(1600.0, 900.0);
+        s.click_gamepad_tab();
+        let l = layout(screen, &s);
+        let long_max = scroll_max(&place(&s, l.list), l.list);
+        s.scroll = long_max;
+        let mut probe = s.clone();
+        probe.click_keyboard_tab();
+        let short_max = scroll_max(&place(&probe, l.list), l.list);
+        assert!(short_max < long_max, "the keyboard tab is shorter");
+        let p = Vec2::new(l.keyboard[0] + 4.0, l.keyboard[1] + 4.0);
+        assert_eq!(click_screen(&mut s, screen, p), None);
+        assert_eq!(s.active_mode(), InputMode::Keyboard);
+        assert_eq!(
+            s.scroll, short_max,
+            "SetView clamps the stored ViewPosition to the new content max"
+        );
+        let c = place(&s, l.list);
+        scroll_by(&mut s, &c, l.list, 1.0);
+        assert_eq!(
+            s.scroll,
+            (short_max - crate::ui::char_select::WHEEL_STEP).max(0.0),
+            "one wheel notch up moves at once from the clamped scroll"
         );
     }
 }

@@ -1,10 +1,10 @@
 //! The town-chatter UI half (S1-E-10b): the hover bubble
-//! (`Main.DrawNPCChatBubble`, `Main.cs:43135-43161`) and the dialogue panel
-//! (`NPCChatPanel.cs` — `Draw` `:52-86`, `DrawText` `:215-263`,
-//! `DrawButtons` `:88-162`, `Close` `:265-274`).
+//! (`Main.DrawNPCChatBubble`, `Main.cs:44274-44300`) and the dialogue panel
+//! (`NPCChatPanel.cs` - `Draw` `:52-86`, `DrawText` `:217-265`,
+//! `DrawButtons` `:88-162`, `Close` `:267-271`).
 //!
 //! The selection ladder (`crate::npc_chat::get_chat`) and the right-click
-//! open (`crate::world_sim::npcs::talk_to_npc`, `Main.cs:43069-43083`)
+//! open (`crate::world_sim::npcs::talk_to_npc`, `Main.cs:44208-44223`)
 //! landed with S1-E-10a; this module draws their result.
 //!
 //! The interaction row is the full `NPCInteractions.All` registry
@@ -569,7 +569,7 @@ pub(crate) fn draw_panel(
                         continue;
                     }
                     crate::chat::ChatSnippetKind::Item => {
-                        super::draw_chat_item_icon(r, lookups, span, sx, ly, 1.0);
+                        super::draw_chat_item_icon(r, lookups, span, sx, ly, 1.0, pulse);
                         sx += 24.0;
                         continue;
                     }
@@ -1135,10 +1135,11 @@ mod tests {
         );
     }
 
-    /// `Main.cs:43049`/`:43065` — the bubble pick needs a live town-like
+    /// `Main.cs:44127`/`:44204` — the bubble pick needs a live town-like
     /// NPC under BOTH the pointer and the player's reach region.
     #[test]
     fn the_bubble_pick_gates_on_hover_and_reach() {
+        let lookups = assets::Lookups::default();
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.player = Some(crate::player::Player::spawn(&app.world));
         let p = app.player.as_ref().unwrap();
@@ -1147,21 +1148,62 @@ mod tests {
         let (gw, gh) = guide.size();
         let over = Vec2::new(guide.x + gw * 0.5, guide.y + gh * 0.5);
         let npcs = vec![guide];
-        assert_eq!(bubble_npc(&npcs, app.player.as_ref(), over), Some(0));
+        assert_eq!(
+            bubble_npc(&npcs, app.player.as_ref(), &lookups, over, false),
+            Some(0)
+        );
         // Off the NPC box: no bubble.
         assert_eq!(
-            bubble_npc(&npcs, app.player.as_ref(), over + Vec2::new(500.0, 0.0)),
+            bubble_npc(
+                &npcs,
+                app.player.as_ref(),
+                &lookups,
+                over + Vec2::new(500.0, 0.0),
+                false,
+            ),
             None
         );
         // Out of reach (the region is ±5 tiles): no bubble even hovered.
         let mut far = npcs.clone();
         far[0].x += 16.0 * 40.0;
         let far_over = Vec2::new(far[0].x + gw * 0.5, far[0].y + gh * 0.5);
-        assert_eq!(bubble_npc(&far, app.player.as_ref(), far_over), None);
+        assert_eq!(
+            bubble_npc(&far, app.player.as_ref(), &lookups, far_over, false),
+            None
+        );
+        // c22962/c22963: projectile 651 / stinky / mouseInterface clear the
+        // bubble (`Main.cs:44192-44203`).
+        let mut loud = app.player.take().unwrap();
+        loud.owned_projectile_counts[651] = 1;
+        assert_eq!(bubble_npc(&npcs, Some(&loud), &lookups, over, false), None);
+        loud.owned_projectile_counts[651] = 0;
+        loud.luck_state.stinky = true;
+        assert_eq!(bubble_npc(&npcs, Some(&loud), &lookups, over, false), None);
+        loud.luck_state.stinky = false;
+        assert_eq!(bubble_npc(&npcs, Some(&loud), &lookups, over, true), None);
+        app.player = Some(loud);
+        // c22965: a shimmer-transparent NPC is skipped (`:44131`).
+        let mut shimmered = npcs.clone();
+        shimmered[0].shimmer_transparency = 0.89;
+        assert_eq!(
+            bubble_npc(&shimmered, app.player.as_ref(), &lookups, over, false),
+            None
+        );
+        // c22967: the first hovered NPC ends the walk — a critter in front of
+        // the Guide blocks the bubble (`:44244-44248`).
+        let mut critter = Npc::new(crate::npc::NpcKind::Bunny, npcs[0].x, npcs[0].y, 1, 0.0);
+        critter.hp = critter.max_hp;
+        let (cw, ch) = critter.size();
+        let c_over = Vec2::new(critter.x + cw * 0.5, critter.y + ch * 0.5);
+        let stacked = vec![critter, npcs[0].clone()];
+        assert_eq!(
+            bubble_npc(&stacked, app.player.as_ref(), &lookups, c_over, false),
+            None
+        );
     }
 
     /// `CloseChat.Interact` → `Main.CloseNPCChatOrSign`
-    /// (`NPCInteractions.cs:283-286`, `Main.cs:40680-40692`): the click
+    /// (`NPCInteractions.cs:283-286`, `Main.cs:41760-41772`): the click
     /// clears `talkNPC`/`npcChatText` and plays sound 11; the panel's
     /// `Close` resets `_lastHovered` (`NPCChatPanel.cs:265-269`).
     #[test]
@@ -1178,8 +1220,8 @@ mod tests {
         app.mouse_pos = Vec2::new(rect[0] + 2.0, rect[1] + 2.0);
         app.ui_left_press = true;
         app.handle_npc_chat_clicks();
-        assert_eq!(app.talk_npc, None, "SetTalkNPC(-1) (`Main.cs:40683`)");
-        assert!(app.npc_chat_text.is_empty(), "npcChatText = \"\" (`:40685`)");
+        assert_eq!(app.talk_npc, None, "SetTalkNPC(-1) (`Main.cs:41763`)");
+        assert!(app.npc_chat_text.is_empty(), "npcChatText = \"\" (`:41765`)");
         assert!(!app.ui_left_press, "the press is consumed (`NPCChatPanel.cs:152`)");
         // `Close()` reset `_lastHovered = -1` inside `Interact`, then the
         // `DrawButtons` tail re-latched the hovered row (`:157-161`); the next
@@ -1503,7 +1545,7 @@ mod tests {
     }
 
     /// W4-g58 final — `Utils.EaseOutBounce` (`Utils.cs:355-363`) and the
-    /// hop lift (`Main.cs:40355-40359`): `1 − (1−t)²·|sin(4πt)|` sampled
+    /// hop lift (`Main.cs:41425-41431`): `1 − (1−t)²·|sin(4πt)|` sampled
     /// at the quarter points (the sin zeros make them exact), the lift
     /// `-56·0.25·(1−ease)` clamped at frame 80, and the `num4 == 0` gate
     /// (past frame 119 the hop does NOT repeat).
@@ -1531,16 +1573,16 @@ mod tests {
         assert_eq!(portrait_hop_lift(80), 0.0);
         assert_eq!(portrait_hop_lift(119), 0.0);
         // The `num4 == 0` gate: frame 120 wraps num3 to 0 but num4 = 1 —
-        // no second hop (the C# `flag = num4 == 0`, `:40345`/`:40355`).
+        // no second hop (the C# `flag = num4 == 0`, `:41415`/`:41425`).
         assert_eq!(portrait_hop_lift(120), 0.0);
         assert_eq!(portrait_hop_lift(130), 0.0);
         assert_eq!(portrait_hop_lift(1000), 0.0);
     }
 
-    /// W4-g58 final — `Main.DoNPCPortraitHop` (`Main.cs:40675-40678`)
-    /// resets the counter; the talk open hops (`Player.cs:4401`), the
+    /// W4-g58 final — `Main.DoNPCPortraitHop` (`Main.cs:41755-41758`)
+    /// resets the counter; the talk open hops (`Player.cs:4389`), the
     /// Happiness button hops (`NPCInteractions.cs:310`), and the counter
-    /// ticks per drawn frame (`Main.cs:40335`).
+    /// ticks per drawn frame (`Main.cs:41388`/`:41405`).
     #[test]
     fn the_portrait_hop_resets_on_the_talk_and_the_report() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1551,7 +1593,7 @@ mod tests {
         guide.home = Some((6, 6));
         app.npcs.push(guide);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        // A mid-hop counter: the talk open resets it (`Player.cs:4401`).
+        // A mid-hop counter: the talk open resets it (`Player.cs:4389`).
         app.npc_chat_portrait_frame_counter = 57;
         app.set_talk_npc(Some(0));
         assert_eq!(app.npc_chat_portrait_frame_counter, 0, "the talk open hops");
@@ -1566,7 +1608,7 @@ mod tests {
         app.ui_left_press = true;
         app.handle_npc_chat_clicks();
         assert_eq!(app.npc_chat_portrait_frame_counter, 0, "the report hops");
-        // The close does NOT hop (`Player.cs:4397` clears the provider;
+        // The close does NOT hop (`Player.cs:4383` clears the provider;
         // the hop is inside the `nPC != null` arm).
         app.npc_chat_portrait_frame_counter = 9;
         app.set_talk_npc(None);

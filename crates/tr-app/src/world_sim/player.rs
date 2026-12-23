@@ -1247,6 +1247,26 @@ pub(crate) fn drain_player_frame_dust(app: &mut App) {
 /// -> `PlayerFrame` (`:28499`). The walk-dust / Rudolph / rabbit-order
 /// snapshots it queues drain in [`drain_player_frame_dust`] right after.
 pub(crate) fn update_player_frames(app: &mut App) {
+    // c26626 — `Player.cs:36833-36844`: `PlayerFrame` derives the grapple pose
+    // from the hooks' centroid relative to the LIVE post-movement center. The
+    // tick-head snapshot (`update_player_body`) is pre-movement; refresh it
+    // here, against the moved player, before `update_frames`.
+    if let Some(p) = app.player.as_mut() {
+        if p.grappling_active {
+            let (reg, count) = app.projectiles.hook_reg();
+            if count > 0 {
+                let mut dx = 0.0f32;
+                let mut dy = 0.0f32;
+                for &idx in reg[..count].iter() {
+                    let pr = &app.projectiles.slots()[idx as usize];
+                    dx += pr.pos.x + pr.w * 0.5;
+                    dy += pr.pos.y + pr.h * 0.5;
+                }
+                p.frame_inputs.grapple_dx = dx / count as f32 - (p.x + p.width * 0.5);
+                p.frame_inputs.grapple_dy = dy / count as f32 - (p.y + p.height * 0.5);
+            }
+        }
+    }
     if let (Some(p), world) = (app.player.as_mut(), &app.world) {
         p.update_frames(world);
     }
@@ -1428,6 +1448,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // `Collision.cs:3355-3358`: a client's own plate trip resends the `13`
     // `PlayerState` before the plate's `59` (`send_player_sync` on the outcome).
     let mut switch_player_sync = false;
+    // `Collision.cs:3361-3368`: the broken row-7 plate's `17` tile-kill
+    // (kind 0) goes out after its `59` on a client.
+    let mut switch_kills: Vec<(i32, i32)> = Vec::new();
     // S1-P-i54 — `TriggersSet.CopyInto` (`TriggersSet.cs:844-847`): the
     // left button up clears `Main.blockMouse` every tick (the port's
     // `mine_down` is the button state the winit arm keeps current).
@@ -2350,7 +2373,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // `Player.Spawn`'s local-player arm (`Player.cs:37569`):
                 // `Main.instantBGTransitionCounter = 10` — the instant-BG
                 // window that also forces the waterfall rescan
-                // (`Main.cs:61841`, world_sim/liquids.rs reads it).
+                // (`Main.cs:63543-63545`, world_sim/liquids.rs reads it).
                 app.bg_instant = 10;
                 // ONE `revive()` (the old double call re-ran the whole spawn
                 // reset; all position fields are now final before it).
@@ -2496,22 +2519,30 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             p.misc_dye_slots[i] = app.equip.misc_dyes[i].kind;
         }
         p.swing_aim = app.swing_aim;
-        // The held-kind snapshot the `CanUseStressBall` grant reads
-        // (`Player.cs:14352`'s `inventory[selectedItem]`), filled before the
-        // tick's `update_equips` pass.
-        p.held_item_kind = app.inventory[app.selected].kind;
+        // c26596/c26597 — slot 58 (`selected == 58`) is the cursor stack
+        // (`Main.mouseItem`); the held snapshot exposes it for the tick.
+        let cursor_selected = app.selection.cursor_selected;
+        p.held_item_kind = if cursor_selected {
+            app.mouse_item.kind
+        } else {
+            app.inventory[app.selected].kind
+        };
         // `Player.CanUseStressBall`'s other two inputs (`Player.cs:14435-
         // 14446`): `selectedItem` (the `>= inventory.Length - 1` gate) and
         // `releaseUseItem` (`:43239` = the previous tick's `!controlUseItem`,
         // the port's `mine_released`, refreshed by `update_editing` after the
         // tick — the same last-tick value the C# UpdateEquips reads).
-        p.selected_slot = app.selected;
+        p.selected_slot = if cursor_selected { 58 } else { app.selected };
         p.release_use_item = app.mine_released;
         // `PlayerFrame()`'s held-item inputs (`Player.cs:36143-36146`): the C#
         // reads `inventory[selectedItem]` straight out of the player, the port
         // hands the summary in before the fixed step.
         {
-            let held = app.inventory[app.selected];
+            let held = if app.selection.cursor_selected {
+                app.mouse_item
+            } else {
+                app.inventory[app.selected]
+            };
             let kind = held.kind;
             let use_style = crate::item::use_style(kind);
             let hold_style = crate::item::hold_style(kind);
@@ -2598,9 +2629,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 item_rotation,
                 // `num21 = itemRotation * direction` (`Player.cs:36423`).
                 aim_relative: item_rotation * dir,
-                // `!wet || !item.noWet` (`Player.cs:36455`): the port has no
-                // `Item.noWet` field, so the gate stays open (ANALYSIS).
-                hold_style_dry: true,
+                // c26627 — `!wet || !item.noWet` (`Player.cs:36455`): ItemDef
+                // carries `no_wet` (itemdata.rs), so a wet player holding a
+                // noWet=false item (holdStyle 1/2) drops the hold row.
+                hold_style_dry: !p.wet
+                    || crate::registry::get(kind).is_none_or(|d| !d.no_wet),
                 // `!happyFunTorchTime || createTile != 4` (`Player.cs:36455`,
                 // W4-f33): during the Torch God event a held torch
                 // (`createTile == 4`) drops the torch-hold body row. The
@@ -2641,7 +2674,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // gate the swing render uses (`self.swing > 0.0` with a held
             // item, `frame.rs:483`). The sleeping danger gate is the live
             // `world_sim::npcs::any_danger` (`NPC.AnyDanger(quickBossNPCCheck: true)`).
-            let item_in_use = app.swing > 0.0 && app.inventory[app.selected].count > 0;
+            // c26628/c26629/c26630 — `Player.cs:36648`/`:3847`/`:19950`: the
+            // held-use state is the `itemAnimation` timer alone
+            // (`app.swing > 0.0`), with no held-stack count gate — an emptied
+            // slot mid-swing keeps `itemAnimation > 0` in C# (the `type == 0`
+            // arm at `:36650`).
+            let item_in_use = app.swing > 0.0;
             // `Player.miscCounter++` (`Player.UpdateMiscCounter`,
             // `Player.cs:29295-29302`): the sandstorm leg pose's 4-tick turn
             // cadence reads it; the counter wraps at 300.
@@ -2870,6 +2908,20 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // `update_player_frames` after the ItemCheck port.
                 false,
             );
+            // c26619 — `Player.cs:6396-6399`: QuickGrapple's client `51
+            // MiscDataSync` `(whoAmI, 2)` right after the UseSound; the host
+            // relays it (`MessageBuffer.cs:2570-2579`) and the other clients
+            // play Item1 at this player's position. Client-only (`netMode == 1`).
+            if p.take_grapple_use_sound() {
+                if let crate::app::NetRole::Client(client) = &app.net {
+                    client.send(&crate::net::C2s::MiscDataSync(
+                        crate::net::MiscDataSync {
+                            player_id: app.local_id as u8,
+                            kind: 2,
+                        },
+                    ));
+                }
+            }
             // `UpdateEquips`' stressBall edge (`Player.cs:13036-13040`):
             // `controlUseItem = false` when `stressBall` changed this tick;
             // the port's `controlUseItem` is `app.mine_down`.
@@ -3545,6 +3597,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     gfx_quality: app.gfx_quality.quality,
                     remix_world: false,
                     game_menu: false,
+                    is_host_netmode2: false,
                 };
                 let vel = Vec2::new(app.wind.speed_current * 3.0, 9.0);
                 app.rain.new_rain_forced(
@@ -4596,6 +4649,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         x,
                         y,
                     );
+                    // `Collision.cs:3364-3367`: `NetMessage.SendData(17, -1,
+                    // -1, null, 0, i, j)` on the client, after the `59`.
+                    switch_kills.push((x, y));
                 }
                 // The `59 HitSwitch` send sites (`Collision.cs:3317`/`:3331`/
                 // `:3337`/`:3360`).
@@ -5058,6 +5114,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     }
     for (x, y) in switch_sends {
         app.send_hit_switch(x, y);
+    }
+    // `Collision.cs:3361-3368`: the broken row-7 plate's `17` tile-kill
+    // (`kind 0`, `value 0`) follows its `59`, client-only (`Main.netMode == 1`).
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        for (x, y) in switch_kills {
+            app.request_edit(x, y, 0, 0);
+        }
     }
     // W4-g11 union-exec — the `Player.Teleport` effect pair
     // (`Player.cs:37791`/`:37836`): the Entry effect at the OLD box, the
@@ -6267,7 +6330,7 @@ mod tests {
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
-            assert!(p.ruler_line, "rulerLine defaults true (:18693)");
+            assert!(p.ruler_line, "rulerLine defaults true (:18794)");
             assert!(!p.ruler_grid && !p.auto_paint, "grid/paint clear");
         }
         // The Wire Kite (3611) grants line + grid on top of the wires (the
@@ -6475,9 +6538,9 @@ mod tests {
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.buffs.find_buff_index(28).is_some(), "the buff stays pinned");
-        assert!(p.were_wolf, "the wiring's status arm grants the effect (`:11898`)");
-        assert_eq!(p.melee_crit, 4 + 2, "`:11899`");
-        assert_eq!(p.stat_defense, 3, "`:11902`");
+        assert!(p.were_wolf, "the wiring's status arm grants the effect (`:11973`)");
+        assert_eq!(p.melee_crit, 4 + 2, "`:11974`");
+        assert_eq!(p.stat_defense, 3, "`:11977`");
         // Day breaks: the wiring's day gate deletes the buff (`:11980-11984`).
         app.world.day_time = true;
         tick_ammo(&mut app);
@@ -6677,7 +6740,7 @@ mod tests {
             app.equip.armor[3] = EMPTY_SLOT;
             tick_ammo(&mut app);
             let p = app.player.as_ref().unwrap();
-            assert!(!p.acc_ammo_cycler_damage, "off {kind} clears (:18523)");
+            assert!(!p.acc_ammo_cycler_damage, "off {kind} clears (:18624)");
             assert!((p.ranged_damage - 1.0).abs() < 1e-4, "off {kind}");
         }
         // Two cyclers in two slots: the bool folds ONCE (+0.08, not +0.16).
@@ -6687,7 +6750,7 @@ mod tests {
         tick_ammo(&mut app);
         assert!(
             (app.player.as_ref().unwrap().ranged_damage - 1.08).abs() < 1e-4,
-            "two cyclers still fold once — the flag is a bool (:12958)"
+            "two cyclers still fold once — the flag is a bool (:1208)"
         );
     }
 
@@ -6705,8 +6768,8 @@ mod tests {
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
-            assert!(p.acc_sharp_barb, "6160 grants the flag (:14501)");
-            assert_eq!(p.ranged_crit, 12, "4 + 8 (:12968)");
+            assert!(p.acc_sharp_barb, "6160 grants the flag (:14593-14594)");
+            assert_eq!(p.ranged_crit, 12, "4 + 8 (:13050-13054)");
             assert_eq!((p.melee_crit, p.magic_crit), (4, 4), "ranged-only");
             assert!((p.ranged_damage - 1.0).abs() < 1e-4, "no damage row");
             assert!((p.melee_damage - 1.0).abs() < 1e-4);
@@ -6727,7 +6790,7 @@ mod tests {
         app.equip.armor[3] = EMPTY_SLOT;
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert!(!p.acc_sharp_barb, "the clear (:18475)");
+        assert!(!p.acc_sharp_barb, "the clear (:18576)");
         assert_eq!(p.ranged_crit, 4, "back to the 4-point base");
         assert!((p.ranged_damage - 1.08).abs() < 1e-4, "cycler still on");
     }
@@ -6866,7 +6929,7 @@ mod tests {
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.audio.played_count(), mid, "no re-fire while held");
         // No granting item: `QuickGrapple_GetItemToUse` answers null and the
-        // C# returns (`:6320-6323`) - no hook, no sound. `Player.releaseHook`
+        // C# returns (`:6306-6310`) - no hook, no sound. `Player.releaseHook`
         // starts false (`Player.cs:1748`) and the edge requires it true
         // (`:27670-27681`), so one key-up tick arms the latch first; the
         // held-key tick is then the real edge.
@@ -7247,11 +7310,12 @@ mod tests {
     }
 
     /// W4-e10 — the cart-cue drain rides the wave-A style façade
-    /// (`Player.cs:19983`/`:20041` Item55, `DelegateMethods.cs:249`/`:254`
+    /// (`Player.cs:19983`/`:20041` Item55, `DelegateMethods.cs:251`/`:256`
     /// Item53/56): the audible ride's Item55 plays spend ONE case-2
     /// `Next(-20, -11)` pitch draw each on `UpdatePlayers` (style 55's
-    /// negated arm, `LegacySoundPlayer.cs:615-616`), AFTER the spark gate
-    /// rolls the producer queued; the silent twin plays nothing and its
+    /// negated arm, `LegacySoundPlayer.cs:615-616`); in the C# the Item55
+    /// sound (`:19983`) plays BEFORE the spark rolls (`:19988-19999`), which
+    /// the port queues from the producer; the silent twin plays nothing and its
     /// gate refuses before any pitch draw, so the two UpdatePlayers
     /// streams diverge by the audible cue's pitch draws.
     ///
@@ -8037,6 +8101,10 @@ mod tests {
         // follow — the witness does not assert them, but they must stay
         // AFTER the heal rolls (the spawn runs last in `quick_heal`).
         let _ = &mut expect; // the twin stream stays aligned for a future pin
+        // Fresh `App` seeds the inverted latch true = C# `releaseQuickHeal`
+        // false (not ready, `Player.cs:1754`); arm it without spending a
+        // tick's RNG so the mirror below stays aligned.
+        app.quick_heal_prev = false;
         app.keys.insert(KeyCode::KeyH);
         update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
@@ -9325,8 +9393,10 @@ mod w4_d80_vampire_sizzle_tests {
     /// F546 c2855 — `Player.cs:25000-25023`: the QuickHeal/QuickMana block
     /// sits after the ghost (`:24922-24926`) and dead (`:24927-24933`) early
     /// returns, so a dead/ghost tick freezes the `releaseQuickHeal`/
-    /// `releaseQuickMana` latches; holding the key through death fires the
-    /// first live tick after the revive.
+    /// `releaseQuickMana` latches. A latch armed by an unheld live tick and
+    /// held through death fires on the first live tick after the revive; a
+    /// fresh (never-armed, C# default false) latch held through death does
+    /// NOT fire on the revive tick (`Player.cs:1752-1754`).
     #[test]
     fn c2855_dead_and_ghost_ticks_freeze_the_quick_use_latches() {
         let mut app = ammo_app();
@@ -9340,6 +9410,17 @@ mod w4_d80_vampire_sizzle_tests {
             p.mana = 0;
             p.mana_max = 200;
             p.mana_max_base = 200;
+        }
+        // Arm both latches on an unheld live tick first (C# `releaseQuickHeal`/
+        // `releaseQuickMana` start false = not ready, `Player.cs:1752-1754`);
+        // the port's inverted prev latch reads `false` = armed.
+        tick_ammo(&mut app);
+        assert!(
+            !app.quick_heal_prev && !app.quick_mana_prev,
+            "an unheld live tick arms both release latches"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
             p.dead = true;
             // Keep the respawn timer positive: `UpdateDead` calls
             // `Spawn(ReviveFromDeath)` the same tick the timer reaches 0
@@ -9349,9 +9430,6 @@ mod w4_d80_vampire_sizzle_tests {
             // observable after it.
             p.respawn_timer = 3600;
         }
-        // Arm both latches on an unheld live tick first (C# `releaseQuickHeal`/
-        // `releaseQuickMana` start false = not ready), then die with the keys held.
-        tick_ammo(&mut app);
         app.keys.insert(KeyCode::KeyH);
         app.keys.insert(KeyCode::KeyJ);
         tick_ammo(&mut app); // dead tick: no quick use, latches frozen
@@ -9360,11 +9438,12 @@ mod w4_d80_vampire_sizzle_tests {
             assert_eq!(app.inventory[4].count, 3, "no heal while dead");
             assert_eq!(app.inventory[5].count, 3, "no mana drink while dead");
             assert_eq!(p.hp, 0, "the dead tick zeroes the life pool (UpdateDead)");
-            assert!(!app.quick_heal_prev, "releaseQuickHeal latch frozen");
-            assert!(!app.quick_mana_prev, "releaseQuickMana latch frozen");
+            assert!(!app.quick_heal_prev, "armed releaseQuickHeal latch frozen");
+            assert!(!app.quick_mana_prev, "armed releaseQuickMana latch frozen");
         }
-        // Revive with both keys still held: the first live tick fires both
-        // (the C# releaseQuickHeal/releaseQuickMana are still true).
+        // Revive with both keys still held: the armed latch fires both once
+        // (`if (controlQuickHeal) { if (releaseQuickHeal) QuickHeal();
+        // releaseQuickHeal = false; }`).
         {
             let p = app.player.as_mut().unwrap();
             p.dead = false;
@@ -9382,6 +9461,48 @@ mod w4_d80_vampire_sizzle_tests {
             assert!(p.hp >= 150, "the 100-point heal landed: {}", p.hp);
             assert!(p.mana >= 50, "the 50-point mana restore landed: {}", p.mana);
         }
+        assert!(
+            app.quick_heal_prev && app.quick_mana_prev,
+            "a held key disarms both latches again"
+        );
+        // A fresh (never-armed) player held through a dead tick into revive:
+        // the first live tick with the keys held does NOT fire; only an
+        // unheld live tick arms the latch.
+        let mut fresh = ammo_app();
+        fresh.inventory[4] = stocked(188, 3);
+        fresh.inventory[5] = stocked(110, 3);
+        {
+            let p = fresh.player.as_mut().unwrap();
+            p.hp = 50;
+            p.max_hp = 200;
+            p.stat_life_max2 = 200;
+            p.mana = 0;
+            p.mana_max = 200;
+            p.mana_max_base = 200;
+            p.dead = true;
+            p.respawn_timer = 3600;
+        }
+        fresh.keys.insert(KeyCode::KeyH);
+        fresh.keys.insert(KeyCode::KeyJ);
+        tick_ammo(&mut fresh); // dead tick leaves the fresh latch unarmed
+        {
+            let p = fresh.player.as_mut().unwrap();
+            p.dead = false;
+            p.hp = 50;
+            p.stat_life_max2 = 200;
+            p.mana = 0;
+            p.mana_max = 200;
+            p.mana_max_base = 200;
+        }
+        tick_ammo(&mut fresh);
+        assert_eq!(
+            fresh.inventory[4].count, 3,
+            "a key held from the fresh player's first live tick does not heal"
+        );
+        assert_eq!(
+            fresh.inventory[5].count, 3,
+            "a key held from the fresh player's first live tick does not drink"
+        );
         // Ghost ticks freeze the latches the same way (the `:24922-24926`
         // early return precedes the quick-use block).
         let mut g = ammo_app();
@@ -9396,7 +9517,7 @@ mod w4_d80_vampire_sizzle_tests {
         g.keys.insert(KeyCode::KeyH);
         tick_ammo(&mut g);
         assert_eq!(g.inventory[4].count, 3, "no heal while ghost");
-        assert!(!g.quick_heal_prev, "latch frozen on a ghost tick");
+        assert!(!g.quick_heal_prev, "armed latch frozen on a ghost tick");
     }
 
     /// F546 c2855 — `Player.cs:24948`/`:25000-25023`: the quick-use order is
@@ -9528,6 +9649,71 @@ mod w4_d80_vampire_sizzle_tests {
         assert!(
             !p.acc_timer_crit,
             "ResetEffects cleared the flag later in the same tick, after the tail read it"
+        );
+    }
+
+    /// c26596/c26597 — `Player.cs:17513-17517`: a non-empty `Main.mouseItem`
+    /// short-circuits `PickItemSelectionOverride` to slot 58 before
+    /// `SmartSelectLookup`; clearing it restores the hotbar slot.
+    #[test]
+    fn c26596_cursor_item_suppresses_the_smart_select_override() {
+        let mut app = switch_app();
+        app.world = World::new("cursor".into(), 40, 40);
+        let i = app.world.index(11, 10);
+        app.world.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&app.world);
+        p.x = 160.0;
+        p.y = 160.0;
+        app.player = Some(p);
+        app.inventory[5] = stocked(1, 1); // Iron Pickaxe
+        app.inventory_open = true; // keep the cursor stack alive
+        app.mouse_item = stocked(3, 1); // Stone Block on the cursor
+        app.camera = Vec2::new(170.0, 181.0);
+        app.mouse_pos = Vec2::new(
+            640.0 + (11.0 * 16.0 + 8.0 - 170.0),
+            360.0 + (10.0 * 16.0 + 8.0 - 181.0),
+        );
+        app.keys.insert(KeyCode::ShiftLeft);
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            app.selection.cursor_selected,
+            "the non-empty mouse item owns the live slot (58)"
+        );
+        assert_eq!(app.selected, 0, "smart-select must not win over the cursor item");
+        assert_eq!(app.player.as_ref().unwrap().selected_slot, 58);
+        assert_eq!(app.player.as_ref().unwrap().held_item_kind, 3);
+        // Drop the cursor stack and release Shift: the stored slot restores.
+        app.mouse_item = crate::item::EMPTY_SLOT;
+        app.keys.remove(&KeyCode::ShiftLeft);
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(!app.selection.cursor_selected);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.player.as_ref().unwrap().selected_slot, 0);
+    }
+
+    /// c26598 — the afk auto-kite override reads the previous tick's
+    /// `UpdateEquips` pin (`Player.cs:25397` < `:25672` < `:25814`); a kite
+    /// that appears this tick is pinned at the UpdateEquips slot and only
+    /// becomes eligible next tick.
+    #[test]
+    fn c26598_kite_pin_lands_after_the_selection_override() {
+        let mut app = ammo_app();
+        app.inventory[3] = stocked(4367, 1); // a kite
+        {
+            let p = app.player.as_mut().unwrap();
+            p.afk_counter_for_kiting = 3600;
+            p.selected_kite = -1;
+        }
+        tick_ammo(&mut app);
+        assert_eq!(app.selected, 0, "no override from the current inventory");
+        assert_eq!(
+            app.player.as_ref().unwrap().selected_kite,
+            3,
+            "UpdateEquips pins the kite slot later in the tick"
         );
     }
 

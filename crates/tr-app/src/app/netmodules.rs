@@ -1252,6 +1252,10 @@ impl App {
                     }
                     Some(crate::creative::NetPowerEffect::SetRainCache(cache)) => {
                         let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                        // `Main.cs:66491`: the StartRain coin-rain broadcast
+                        // (`Lang.gen[93]`) is inside StartRain itself, so the
+                        // replicated slider path fires it too.
+                        let coin_before = self.world.coin_rain;
                         let rng = self.rngs.global();
                         self.rain.set_rain_power(
                             &mut Some(rng),
@@ -1260,6 +1264,10 @@ impl App {
                             self.wind.remix_world,
                             luck,
                         );
+                        if coin_before == 0 && self.world.coin_rain > 0 {
+                            self.chat
+                                .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                        }
                     }
                     None => {}
                 }

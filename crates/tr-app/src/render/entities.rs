@@ -133,6 +133,19 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[174]` (`Images/Extra_174`): the 5462 charged-shot
     /// muzzle bursts (`PlayerDrawLayers.cs:3531-3537`).
     pub(crate) extra_174: Option<BgTex>,
+    /// `TextureAssets.Extra[153]` (`Images/Extra_153`): legs 60's Jims Cloak
+    /// (`PlayerDrawLayers.cs:339-347`).
+    pub(crate) extra_153: Option<BgTex>,
+    /// `TextureAssets.Extra[261]` (`Images/Extra_261`): the Jims drone radio
+    /// (`PlayerDrawLayers.cs:2056-2066`).
+    pub(crate) extra_261: Option<BgTex>,
+    /// `TextureAssets.Extra[212]`/`Extra[213]`: the full-armor-set backpacks
+    /// (`PlayerDrawLayers.cs:446-469`).
+    pub(crate) extra_212: Option<BgTex>,
+    pub(crate) extra_213: Option<BgTex>,
+    /// `TextureAssets.BackPack[1..9]` (`Images/BackPack_{n}`, `AssetInitializer.cs:719-721`):
+    /// the `DrawPlayer_08_Backpacks` secret-backpack sheets, slot 0 empty.
+    pub(crate) backpacks: [Option<BgTex>; 10],
     /// `TextureAssets.Extra[171]` (`Images/Extra_171`): the style-44
     /// `PlayerRainbowWings` overlay source (`PlayerDrawLayers.cs:1024-1035`,
     /// `PlayerRainbowWingsTextureContent.cs:13`).
@@ -306,6 +319,11 @@ impl Default for PlayerAssets {
             extra_64: None,
             extra_92: None,
             extra_174: None,
+            extra_153: None,
+            extra_261: None,
+            extra_212: None,
+            extra_213: None,
+            backpacks: [None; 10],
             extra_171: None,
             item_flame_1866: None,
             armor_head: Vec::new(),
@@ -454,6 +472,17 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         extra_64: sky_tex(atlas, "Extra_64", None),
         extra_92: sky_tex(atlas, "Extra_92", None),
         extra_174: sky_tex(atlas, "Extra_174", None),
+        extra_153: sky_tex(atlas, "Extra_153", None),
+        extra_261: sky_tex(atlas, "Extra_261", None),
+        extra_212: sky_tex(atlas, "Extra_212", None),
+        extra_213: sky_tex(atlas, "Extra_213", None),
+        backpacks: std::array::from_fn(|slot| {
+            if slot == 0 {
+                None
+            } else {
+                sky_tex(atlas, &format!("BackPack_{slot}"), None)
+            }
+        }),
         extra_171: sky_tex(atlas, "Extra_171", None),
         item_flame_1866: sky_tex(atlas, "ItemFlame_1866", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
@@ -4847,7 +4876,9 @@ pub(crate) fn push_layers(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    mounted_rotating: bool,
 ) -> u32 {
+    let first = r.world.len();
     let mut quads = 0;
     for s in layers {
         let pos = layer_top_left(s, camera, zoom, screen);
@@ -4862,6 +4893,16 @@ pub(crate) fn push_layers(
             r.push_sprite(pos, s.size, s.uv, s.color);
         }
         quads += 1;
+    }
+    // `LegacyPlayerRenderer.DrawPlayerFull` (`LegacyPlayerRenderer.cs:264-269`):
+    // a mounted player with a non-zero `fullRotation` begins its whole batch
+    // with `MountedSamplerState`; tag this player's pushes so `draw_ranges`
+    // binds `player_sampler(draw_to_screen, true)` (`AnisotropicClamp` under
+    // `!drawToScreen`, `LinearClamp` otherwise) for their runs.
+    if mounted_rotating {
+        for inst in &mut r.world[first..] {
+            inst.blend |= tr_render::sprite::MOUNTED_SAMPLER_TAG;
+        }
     }
     quads
 }
@@ -4976,7 +5017,8 @@ pub(crate) fn draw_player(
         assets, lookups, player, held, armor, light, style, anim_time, local_misc_counter,
         mouse_text_color, world,
     );
-    push_layers(r, &layers, camera, zoom, screen)
+    let mounted_rotating = player.mount.is_active() && player.full_rotation != 0.0;
+    push_layers(r, &layers, camera, zoom, screen, mounted_rotating)
 }
 
 /// Crop a packed sheet handle to a source-pixel rect (the `sky_tex` `crop`
@@ -5380,6 +5422,7 @@ fn player_draw_layers_with_shadow(
         light_head_bright,
         light_eyebrella,
         female: !player.male(),
+        owned_projectile_902: player.owned_projectile_counts.get(902).copied().unwrap_or(0),
         // `PlayerDrawSet.cs:1759-1774`: `(merman || forceMerman) && !hideMerman`
         // tilts the head; `Player.cs:17133` integrates the death ragdoll
         // `headRotation` (`UpdateDead`), and `:1771` only clears it while
@@ -5992,6 +6035,10 @@ pub(crate) fn draw_dodge_afterimages(
     // the port clones once and shifts `x/y` per ghost instead of deep-cloning
     // `Player` for each one (~20+ copies per frame).
     let mut copy = player.clone();
+    // `LegacyPlayerRenderer.DrawPlayerFull` (`:264-269`) selects
+    // `MountedSamplerState` once per player batch from the live player, so the
+    // ghost copies of a mounted rotating player share that sampler.
+    let mounted_rotating = player.mount.is_active() && player.full_rotation != 0.0;
     // The hair/eyebrella light samples stay on the live player's raw position
     // (`Player.cs:56617`: `drawPlayer.position` is never moved by the ghost).
     let raw_hair_tiles = Some(hair_cloud_light_tiles(player));
@@ -6019,7 +6066,7 @@ pub(crate) fn draw_dodge_afterimages(
         // Beetle orb builder does not (its own file), so the retain is the
         // portable expression of the `:4132` gate.
         layers.retain(|l| retain_ghost_layer(l.part));
-        quads += push_layers(r, &layers, camera, zoom, screen);
+        quads += push_layers(r, &layers, camera, zoom, screen, mounted_rotating);
     }
     quads
 }
@@ -6898,7 +6945,8 @@ pub(crate) fn draw_player_map_icon(
             .min(2);
         let tex = assets.armor_head.get(265).copied().flatten();
         if let Some(tex) = tex.as_ref() {
-            let frame = player.rabbit_order_frame.clamp(0, 5) as u32;
+            // Every iteration overwrites `rectangle.Y` (`Frame(1, 6, 0, ..)`
+            // itself only supplies the 40x56 cell size).
             let frame_h = (tex.h as i32 / 6).max(1) as f32;
             let origin = [tex.w * 0.5, frame_h * 0.5];
             // `DrawPlayer_04_GetHatDrawPosition(drawinfo, (0, -9), 1)`.
@@ -7211,7 +7259,7 @@ pub(crate) fn draw_npc_health_bars(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
-    // `Main.expertMode` (`Main.cs:45928`'s `!expertMode || type != 266`).
+    // `Main.expertMode` (`Main.cs:47155`'s `!expertMode || type != 266`).
     expert: bool,
     // `player[myPlayer].Center` (`Main.cs:47166`) — the nearest-segment scan.
     player_center: Option<(f32, f32)>,
@@ -7231,7 +7279,7 @@ pub(crate) fn draw_npc_health_bars(
         // PNG-only runs (`Lookups::default()`) draw no bars.
         return;
     };
-    // R-23: `for (num = maxNPCs - 1; num >= 0; num--)` (`Main.cs:45830`)
+    // R-23: `for (num = maxNPCs - 1; num >= 0; num--)` (`Main.cs:47057`)
     // — the lowest slot ends up on top. The index rides the worm-head
     // dispatch (`DrawInterface_Healthbar_Worm` scans FORWARD from the head).
     // `destroyer_bar_done` is the C#'s `flag` (`Main.cs:47160`): the
@@ -7249,7 +7297,7 @@ pub(crate) fn draw_npc_health_bars(
         if npc.hp == npc.max_hp {
             continue;
         }
-        // `position += netOffset` (`Main.cs:45831`, restored at `:46108`) —
+        // `position += netOffset` (`Main.cs:47061`, restored at `:47339`) —
         // the same smoothed draw position `draw_npcs` uses.
         let n_owned = npc.offset_clone();
         let n: &Npc = if npc.net_offset == Vec2::ZERO {
@@ -7394,7 +7442,7 @@ pub(crate) fn draw_npc_health_bars(
             width: w,
             height: h,
         };
-        // `life != lifeMax && ShowLife` (`Main.cs:45835`).
+        // `life != lifeMax && ShowLife` (`Main.cs:47062`).
         let Some(bar) = crate::combat_text::health_bar_rect(box_, n.hp, n.max_hp) else {
             continue;
         };
@@ -7414,9 +7462,9 @@ pub(crate) fn draw_npc_health_bars(
         // (1.2 at full light). The old `style.shade` clamped it to 1.0.
         let raw = light.get(tx, ty);
         let brightness = style.brightness * (raw[0] + raw[1] + raw[2]) / 3.0;
-        // `float num9 = 0.95f; num5 = num5 * alpha * num9` (`Main.cs:21943-21946`),
+        // `float num9 = 0.95f; num5 = num5 * alpha * num9` (`Main.cs:22362-22365`),
         // then each channel AND the alpha byte clamp into [0, 255]
-        // (`:21947-21969`) — with GlobalBrightness 1.2 the product can
+        // (`:22366-22390`) - with GlobalBrightness 1.2 the product can
         // exceed 1, so the clamp is load-bearing.
         let a = brightness * 0.95;
         let color = [
@@ -7425,8 +7473,8 @@ pub(crate) fn draw_npc_health_bars(
             (rgb[2] as f32 / 255.0 * a).clamp(0.0, 1.0),
             a.clamp(0.0, 1.0),
         ];
-        // `Main.cs:46023-46024`: `num3 += NPCAddHeight`, then
-        // `X = position.X + width / 2`, `Y = position.Y + height + num3` —
+        // `Main.cs:47252-47253`: `num3 += NPCAddHeight`, then
+        // `X = position.X + width / 2`, `Y = position.Y + height + num3 + gfxOffY` —
         // and the interface pass's screen mapping.
         // `Main.cs:22340`'s `float num3 = X - 18f * scale;` runs INSIDE the
         // "Vanilla: Entity Health Bars" layer, which is registered with no
@@ -7494,11 +7542,11 @@ fn worm_health_bar_anchor(head: &Npc, npcs: &[Npc], from: usize, tail_id: u16) -
 
 /// The `DrawInterface_14_EntityHealthBars` per-NPC gates: active/life `> 0`,
 /// `life != lifeMax` (`Main.cs:47062`), `shimmerTransparency == 0f`
-/// (`Main.cs:45832`), `ShowLife` (`:45835` — `NPC.cs:6832-6842`: `dontTakeDamage ? dontTakeDamageStillShowLife : true`, and the only
+/// (`Main.cs:47059`), `ShowLife` (`:47062` — `NPC.cs:6832-6842`: `dontTakeDamage ? dontTakeDamageStillShowLife : true`, and the only
 /// `dontTakeDamageStillShowLife = true` default is type 412, the solar
 /// crawltipede head, `NPC.cs:15279-15280`), and the cultist's ritual-phase
 /// exclusion `(type != 439 && type != 440) || ai[0] != 5f`
-/// (`Main.cs:45928`; the expert-Brain term `!expertMode || type != 266`
+/// (`Main.cs:47155`; the expert-Brain term `!expertMode || type != 266`
 /// reads the world flag the pass's caller threads in; the `type != 690`
 /// StatueMimic term is enforced below).
 fn npc_shows_health_bar_expert(n: &Npc, expert: bool) -> bool {
@@ -7510,7 +7558,7 @@ fn npc_shows_health_bar_expert(n: &Npc, expert: bool) -> bool {
     if n.hp == n.max_hp {
         return false;
     }
-    // `Main.cs:45928`: `!expertMode || type != 266` — the Brain of Cthulhu
+    // `Main.cs:47155`: `!expertMode || type != 266` — the Brain of Cthulhu
     // draws no bar in expert/master worlds.
     if expert && n.kind == NpcKind::BrainOfCthulhu {
         return false;
@@ -7523,14 +7571,14 @@ fn npc_shows_health_bar_expert(n: &Npc, expert: bool) -> bool {
     if n.dont_take_damage && n.kind != NpcKind::SolarCrawltipedeHead {
         return false;
     }
-    // `Main.cs:45928`: the cultist's ritual-phase exclusion covers BOTH
+    // `Main.cs:47155`: the cultist's ritual-phase exclusion covers BOTH
     // 439 (the Lunatic Cultist) and 440 (his clone), not just 439.
     if matches!(n.kind, NpcKind::AncientCultist | NpcKind::CultistBossClone)
         && n.ai[0] == 5.0
     {
         return false;
     }
-    // `Main.cs:46032-46068`: the worm/wyvern segment skip list (the segment
+    // `Main.cs:47261-47297`: the worm/wyvern segment skip list (the segment
     // would otherwise carry a floating bar over the body).
     if matches!(
         crate::npc::wire_net_id(n.kind),
@@ -7654,12 +7702,12 @@ pub(crate) struct EmpressDrawCtx {
 }
 
 /// The z-layer a `draw_npcs` call paints (`Main.CacheNPCDraws`,
-/// `Main.cs:38080-38146` + the frame order at `:63265-63308`).
+/// `Main.cs:39109-39180` + the frame order at `:63265-63308`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NpcDrawPass {
     /// `DrawCacheNPCsMoonMoon` (`Main.cs:63271`, before walls/tiles):
     /// the Moon Lord core + both hands + the head, gated on the C#'s
-    /// all-parts-found search (`:38090-38131`).
+    /// all-parts-found search (`:39127-39164`).
     MoonMoon,
     /// `DrawCacheNPCsBehindNonSolidTiles` (`Main.cs:63279`, after the
     /// walls and before the non-solid tiles): the Eternia Crystal (548).

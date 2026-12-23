@@ -95,8 +95,9 @@ pub(crate) struct UnderworldLayerPlan {
     pub first_index: i32,
     /// The loop's last index, inclusive (`num11 + 4 + num12`, `:54246`).
     pub last_index: i32,
-    /// The `.Floor()`ed seed position (`Main.cs:54238`) BEFORE the off-screen
-    /// walk — the walk only ever adds whole `tile_w` steps to X.
+    /// The C#-`Floor()`ed (truncated toward zero, `Utils.Floor`) seed position
+    /// (`Main.cs:54239-54240`) BEFORE the off-screen walk — the walk only ever
+    /// adds whole `tile_w` steps to X.
     pub seed_position: [f32; 2],
     /// `position` after the walk — the first tile's screen-space top-left;
     /// each next tile adds `tile_w` to X (`Main.cs:54254`).
@@ -104,6 +105,14 @@ pub(crate) struct UnderworldLayerPlan {
     /// The layer-0 black fill row (`Main.cs:54249-54252`): `(x, y, w, h)` with
     /// the (11, 3, 7) tint; `None` for the other layers. `h` clamps at 0.
     pub black_fill: Option<[i32; 4]>,
+}
+
+/// `Utils.Floor` (`Utils.cs:1782-1787`) is an `(int)` cast — truncation toward
+/// zero, NOT `Math.Floor` (toward -infinity). Object-init `vec.Floor()` sites
+/// (`Main.cs:54236`, `:54240`) use this.
+#[inline]
+fn csharp_floor(v: f32) -> f32 {
+    (v as i32) as f32
 }
 
 /// `Main.DrawUnderworldBackgroundLayer` (`Main.cs:54142-54256`), verbatim.
@@ -209,29 +218,33 @@ pub(crate) fn underworld_layer_plan(
     let mut num11 = (((screen_offset[0] * vector - vec[0] + zero[0]
         - (screen[0] as i32 >> 1) as f32) as i32 as f32)
         / num10) as i32;
-    // Main.cs:54236: the anchor floors AFTER the index computation.
-    vec = [vec[0].floor(), vec[1].floor()];
+    // Main.cs:54236: `vec = vec.Floor()` — C# Utils.Floor truncates toward
+    // zero (`(int)`), after the index computation.
+    vec = [csharp_floor(vec[0]), csharp_floor(vec[1])];
     // Main.cs:54237: `Math.Ceiling((float)screenWidth / num10)` — int cast.
     let num12 = (screen[0] / num10).ceil() as i32;
     // Main.cs:54238: the position chain. The X pitch is
     // `(int)(num3 * ((float)(value2.Width - 1) / vector.X))` — width MINUS ONE,
     // divided by the parallax factor, scaled, truncated. The Y anchor is
     // `UnderworldLayer * 16f`. Then `+ vec - screenOffset`, parallax-scaled,
-    // `+ screenOffset - screenPosition - vec + zero`, floored per component.
+    // `+ screenOffset - screenPosition - vec + zero`, then `vec2.Floor()`
+    // (`:54240`) truncates each component toward zero (`Utils.Floor`).
     let pitch = (num3 * ((src[2] - 1) as f32 / vector)) as i32;
     let px = ((num11 - 2) * pitch) as f32;
     let py = underworld_layer as f32 * 16.0;
     let mut position = [
-        ((px + vec[0] - screen_offset[0]) * vector + screen_offset[0]
-            - screen_pos[0]
-            - vec[0]
-            + zero[0])
-            .floor(),
-        ((py + vec[1] - screen_offset[1]) * vector + screen_offset[1]
-            - screen_pos[1]
-            - vec[1]
-            + zero[1])
-            .floor(),
+        csharp_floor(
+            (px + vec[0] - screen_offset[0]) * vector + screen_offset[0]
+                - screen_pos[0]
+                - vec[0]
+                + zero[0],
+        ),
+        csharp_floor(
+            (py + vec[1] - screen_offset[1]) * vector + screen_offset[1]
+                - screen_pos[1]
+                - vec[1]
+                + zero[1],
+        ),
     ];
     // Main.cs:54241-54245: walk the first tile on-screen (strict `< 0`).
     let seed_position = position;
@@ -370,21 +383,21 @@ mod underworld_bg_tests {
         assert_eq!(base.seed_position[1], 62.0);
         assert_eq!(lifted.seed_position[1], 162.0);
         // Texture 10 at layer 2 (num2 = 7): +250*7 = 1750 lands 1:1:
-        // seed -35 -> 1715.
+        // seed -34 -> 1715 (C# Utils.Floor truncates -34.57 to -34).
         let t10 = underworld_layer_plan(2, 10, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
         let t0 = underworld_layer_plan(2, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
-        assert_eq!(t0.seed_position[1], -35.0);
+        assert_eq!(t0.seed_position[1], -34.0);
         assert_eq!(t10.seed_position[1], 1715.0);
         // The push-up subtracts AFTER the lifts (Main.cs:54233): zoom 2's
         // 100 px push moves the seed 62 -> -38.
         let pushed = underworld_layer_plan(0, 0, 1024, 858, so, sp, sc, 100.0, 0.0, 1000);
         assert_eq!(pushed.seed_position[1], -38.0);
-        // Texture 9's -30 lift at layer 4 (num2 = 11): the floor base shifts
-        // the delta to -30 exactly here (-61 -> -91).
+        // Texture 9's -30 lift at layer 4 (num2 = 11): the trunc base shifts
+        // the delta to -30 exactly here (-60 -> -90).
         let t9 = underworld_layer_plan(4, 9, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
         let t0l4 = underworld_layer_plan(4, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
-        assert_eq!(t0l4.seed_position[1], -61.0);
-        assert_eq!(t9.seed_position[1], -91.0);
+        assert_eq!(t0l4.seed_position[1], -60.0);
+        assert_eq!(t9.seed_position[1], -90.0);
     }
 
     #[test]
@@ -398,14 +411,15 @@ mod underworld_bg_tests {
         // num10 = 1.3f*1024 = 1331.19995; 9467/1331.19995 = 7.11 -> num11 = 7.
         // pitch = (int)(1.3f * (1023/(1/3f))) = 3989;
         // seedX = ((7-2)*3989 + 665 - 32800)*vector + 32800 - 32000 - 665
-        //       = -3929 (floored). Walk (step 1331.19995): -3929 -> -2597.8
-        //       -> -1266.6001 (stop: + num10 >= 0). num11 = 7 + 2 = 9.
+        //       = -3928.334 -> -3928 (truncated; Utils.Floor is `(int)`).
+        // Walk (step 1331.19995): -3928 -> -2596.8 -> -1265.6001
+        //       (stop: + num10 >= 0). num11 = 7 + 2 = 9.
         let (so, sp, sc) = scene();
         let p = underworld_layer_plan(0, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
         assert_eq!(p.tile_w, 1331.199951171875);
-        assert_eq!(p.seed_position[0], -3929.0);
+        assert_eq!(p.seed_position[0], -3928.0);
         assert_eq!(p.first_index, 9);
-        assert_eq!(p.position[0], -1266.60009765625);
+        assert_eq!(p.position[0], -1265.60009765625);
         // num12 = ceil(1600/1331.19995) = 2; the loop spans first-2 .. first+4+2.
         assert_eq!(p.last_index, 9 + 4 + 2);
         assert!(p.position[0] + p.tile_w >= 0.0);
@@ -422,15 +436,15 @@ mod underworld_bg_tests {
         let p = underworld_layer_plan(0, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
         let f = p.black_fill.expect("layer 0 fills");
         // seedY (exact f32 derivation): py = 16000; vec.Y = 429*1.3f =
-        // 557.69995, floored 557; (16000 + 557 - 16050)*vector + 16050 - 15600
-        //   - 557 = 507*0.333333343 - 107 = 169.0000 - 107 = 62.0 -> floor 62.
+        // 557.69995, truncated 557; (16000 + 557 - 16050)*vector + 16050 - 15600
+        //   - 557 = 507*0.333333343 - 107 = 169.0000 - 107 = 62.0 -> trunc 62.
         // The walk never touches Y.
         assert_eq!(p.position[1], 62.0);
         // num13 = (int)(62 + 858*1.3f) = (int)(62 + 1115.3999) = 1177.
         assert_eq!(f[1], 1177);
         assert_eq!(f[2], (1024.0 * 1.3f32) as i32); // 1331
         assert_eq!(f[3], 0); // screenH 900 - 1177 < 0 -> clamped
-        assert_eq!(f[0], p.position[0] as i32); // -1266 (trunc toward zero)
+        assert_eq!(f[0], p.position[0] as i32); // -1265 (trunc toward zero)
         // Other layers never fill.
         let q = underworld_layer_plan(1, 1, 2048, 1900, so, sp, sc, 0.0, 0.0, 1000);
         assert!(q.black_fill.is_none());

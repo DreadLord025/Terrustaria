@@ -671,10 +671,15 @@ pub(crate) fn wheel_target(l: &Layout, _n: usize, mouse: Vec2) -> bool {
     in_rect(mouse, l.list)
 }
 
-/// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`) for the craft
+/// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:127-145`) for the craft
 /// grid's bar: `(new ViewPosition, drag latch)` — `Some(offset)` grabs the
-/// handle (`_dragYOffset = mouse.Y - handle.Y`, `:134-135`), `None` is the
-/// track jump (`:137-141`). `None` overall = the press was not the bar's.
+/// handle (`_dragYOffset = mouse.Y - handle.Y`, `:135-136`), `None` is the
+/// track jump (`:138-142`). `None` overall = the press was not the bar's.
+/// C# has no `AutoHide`/`CanScroll` guard here: a detached bar is still an
+/// appended, hit-testable child (`NewCraftingUI.cs:386`) and
+/// `GetHandleRectangle` (`:85-94`) spans the whole bar (`view == max`), so the
+/// press latches `_isDragging` with no visible effect (`DrawSelf` skips the
+/// drag update while hidden, `:105`); the clamp keeps the view at 0.
 pub(crate) fn scrollbar_press(
     l: &Layout,
     n: usize,
@@ -682,9 +687,7 @@ pub(crate) fn scrollbar_press(
     mouse: Vec2,
 ) -> Option<(f32, Option<f32>)> {
     let content_h = grid_content_height(l, n);
-    if !super::char_select::scrollbar_attaches(l.list[3], content_h)
-        || !in_rect(mouse, l.scrollbar)
-    {
+    if !in_rect(mouse, l.scrollbar) {
         return None;
     }
     let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, scroll);
@@ -721,9 +724,16 @@ pub(crate) fn scrollbar_drag(l: &Layout, n: usize, drag_offset: f32, mouse_y: f3
 // of this task). The real game runs update/draw/click on one thread, while the
 // parallel test binary's tests each get a fresh panel instance.
 std::thread_local! {
-    /// `UISearchBar.actualContents` (`UISearchBar.cs:17`) — the panel
-    /// singleton's search text.
+    /// The search filter query — `OnContentsChanged(contents)`
+    /// (`UISearchBar.cs:84-87`) / `NewCraftingUI.OnSearchContentsChanged`
+    /// -> `_filterer.SetSearchFilter(contents)` (`NewCraftingUI.cs:649-653`):
+    /// the UNTRIMMED `SetContents` argument.
     static SEARCH_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// `UISearchBar.actualContents` (`UISearchBar.cs:17`) — the editable /
+    /// displayed buffer, rewritten to the surviving prefix by the trim loop
+    /// (`UISearchBar.cs:111` `actualContents = _text.Text;`), separate from the
+    /// untrimmed filter query above.
+    static SEARCH_ACTUAL: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`) — the focus latch.
     static SEARCH_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `UITextBox._frameCount` (`UITextBox.cs:99-100`): advanced only while
@@ -732,9 +742,9 @@ std::thread_local! {
 }
 
 /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`).
-/// `OnStartTakingInput` (`UIWrappedSearchBar.cs:199-202`) swaps the box border
+/// `OnStartTakingInput` (`UIWrappedSearchBar.cs:200-203`) swaps the box border
 /// to `Main.OurFavoriteColor`; `OnEndTakingInput` restores the theme colour
-/// (`:204-211`).
+/// (`:205-212`).
 pub fn search_focused() -> bool {
     SEARCH_FOCUS.with(|c| c.get())
 }
@@ -744,17 +754,31 @@ pub fn set_search_focused(focused: bool) {
     SEARCH_FOCUS.with(|c| c.set(focused));
 }
 
-/// `UISearchBar.actualContents` (`UISearchBar.cs:17`) / `HasContents`
-/// (`:23`): the trimmed query is non-empty while editing.
+/// The stored search filter query (`OnSearchContentsChanged` ->
+/// `_filterer.SetSearchFilter(contents)`, `NewCraftingUI.cs:649-653`).
 pub fn search_text() -> String {
     SEARCH_TEXT.with(|s| s.borrow().clone())
 }
 
+/// `UISearchBar.actualContents` (`UISearchBar.cs:17`) / `HasContents`
+/// (`:23`): the editable/displayed buffer the trim loop shortens.
+pub fn search_actual_contents() -> String {
+    SEARCH_ACTUAL.with(|s| s.borrow().clone())
+}
+
 /// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) — the shared
 /// `OnContentsChanged`/`OnSearchContentsChanged` hook (the filter re-derives
-/// every frame, so the C# `ResetRecipes` falls out).
+/// every frame, so the C# `ResetRecipes` falls out). A new contents string
+/// resets both the filter query and `actualContents`.
 pub fn set_search_text(text: &str) {
     SEARCH_TEXT.with(|s| *s.borrow_mut() = text.to_string());
+    SEARCH_ACTUAL.with(|s| *s.borrow_mut() = text.to_string());
+}
+
+/// `TrimDisplayIfOverElementDimensions`'s `actualContents = _text.Text`
+/// (`UISearchBar.cs:111`): the trimmed prefix replaces only the edited buffer.
+fn set_search_actual(trimmed: &str) {
+    SEARCH_ACTUAL.with(|s| *s.borrow_mut() = trimmed.to_string());
 }
 
 /// `UIWrappedSearchBar.searchCancelButton_OnClick` (`:153-164`): the cancel
@@ -787,7 +811,7 @@ fn search_player_ctx<'a>(
 ) -> super::tooltip::TooltipContext<'a> {
     super::tooltip::TooltipContext {
         player,
-        // `Main.cs:21318` — `Main.LocalPlayer.difficulty` gates the research
+        // `Main.cs:21736` — `Main.LocalPlayer.difficulty` gates the research
         // rows (`Player.difficulty` is the live field).
         difficulty: player.map_or(0, |p| p.difficulty),
         ..Default::default()
@@ -812,6 +836,13 @@ fn recipe_matches_search_ctx(
     // (damage/crit/knockback/use-time/research) are built with it too.
     let mut ctx = ctx.clone();
     ctx.stack = 1;
+    // c22352 — `FitsFilter` (`ItemFilters.cs:34-46`) scans ONLY the
+    // `GetLinesInfo` lines. `AddShopLines` (`Main.cs:20361-20362`) and
+    // `NewCraftingUI.AddTooltipLines` (`:20363-20366`) run afterwards inside
+    // `MouseText_DrawItemTooltip`, never inside `GetLinesInfo`, so the
+    // hover-only shop price and missing-requirements rows must not match.
+    ctx.shop_lines = None;
+    ctx.crafting_missing_reason = None;
     super::tooltip::item_tooltip_lines(kind, def, ctx)
         .iter()
         .any(|(line, _)| contains_ignore_case(line, needle_lower))
@@ -1097,8 +1128,10 @@ pub fn draw(
     //    `UI.PlayerNameSlot` placeholder (or the typed contents) and the cancel
     //    button (`UIWrappedSearchBar.cs`). The query narrows the grid exactly
     //    like `OnSearchContentsChanged` → `EntryFilterer.SetSearchFilter`
-    //    (`NewCraftingUI.cs:643-647`).
-    let search = search_text();
+    //    (`NewCraftingUI.cs:643-647`). The drawn/edited text is
+    //    `UISearchBar.actualContents`; the filter query is `search_text()`
+    //    (untrimmed, `OnContentsChanged(contents)`).
+    let search = search_actual_contents();
     draw_search_bar(r, lookups, &l, mouse_pos, &search);
 
     // 4. The separator (`:359-365`): colour =
@@ -1354,21 +1387,29 @@ fn draw_grid_selection_overlay(
     super::push_whole(r, lookups, &sheet, cell, inventory_back);
 }
 
-/// `NewCraftingUI.cs:448`: `RecipeEntry recipeEntry = this._hoveredEntry ??
+/// `NewCraftingUI.cs:451`: `RecipeEntry recipeEntry = this._hoveredEntry ??
 /// this.SelectedEntry;` — the hovered grid cell wins over the selected entry,
 /// with the selected one as the fallback (K2-2). The fallback entry's
 /// `availableIndex` is resolved against the RAW `availableRecipe` list the
-/// same way `UpdateContents:610` stamps it (`>= 0` ⇒ `Available`).
+/// same way `NewCraftingUI.cs:616` stamps it (`>= 0` ⇒ `Available`).
+/// `SelectedEntry` (`:242-250`) is `_recipeListLookup[_selectedRecipeIndex]`,
+/// and that lookup is filled only for entries of the raw list (`:602-617`), so
+/// an index absent from `available` is `null` (nothing drawn) — not a greyed
+/// synthetic entry (c22350).
 pub(crate) fn detail_recipe_entry(
     hovered: Option<super::crafting_grid::RecipeEntry>,
     selected: Option<usize>,
     available: &[usize],
 ) -> Option<super::crafting_grid::RecipeEntry> {
     hovered.or_else(|| {
-        selected.map(|idx| {
+        selected.and_then(|idx| {
+            let available_index = super::crafting_grid::available_position(available, idx);
+            if available_index < 0 {
+                return None;
+            }
             let mut entry = super::crafting_grid::RecipeEntry::new(idx);
-            entry.available_index = super::crafting_grid::available_position(available, idx);
-            entry
+            entry.available_index = available_index;
+            Some(entry)
         })
     })
 }
@@ -1932,13 +1973,13 @@ fn draw_recipe_product(
     );
 }
 
-/// `ItemSlot.cs:2697-2706`: the stack count for `item.stack > 1`. The C# draws
+/// `ItemSlot.cs:2689-2700`: the stack count for `item.stack > 1`. The C# draws
 /// `item.stack.ToString()` with `FontAssets.ItemStack` at
 /// `position + (10, 26 + LineSpacing) * inventoryScale`, origin `(0,
 /// LineSpacing)`, scale `inventoryScale * stackTextScale` and spread the same
 /// scale. At rest (`stackTextScale = 1`, contexts 41/42) the origin cancels:
 /// the glyph top-left is `(x + 10s, y + 26s)`. Context 43 adds `(-5,+7)` and
-/// scales by 1.2 (`:2701-2704`), the material row.
+/// scales by 1.2 (`:2693-2697`), the material row.
 fn draw_stack_count(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1985,7 +2026,7 @@ fn draw_stack_count(
     );
 }
 
-/// `Main.MouseTextNoOverride` (`Main.cs:20123-20131`) for the toggle labels:
+/// `Main.MouseTextNoOverride` (`Main.cs:20413-20416`) for the toggle labels:
 /// the `GameUI.*` strings carry a `\n` (title + input hint), so split them into
 /// tooltip lines instead of measuring only the first line.
 fn draw_toggle_label(
@@ -2004,8 +2045,8 @@ fn draw_toggle_label(
 }
 
 /// `CraftingUI.DrawGridToggle` (`CraftingUI.cs:267-334`) for one toggle centre.
-/// `frame_base` is `4` while `NewCraftingUI.Visible` (`:281-283`) and `2` while
-/// the classic pips list owns the toggle (`Main.DrawInventory`, `:41722-41727`);
+/// `frame_base` is `4` while `NewCraftingUI.Visible` (`:281-284`) and `2` while
+/// the classic pips list owns the toggle (`Main.DrawInventory`, `:42819-42820`);
 /// `+1` when hovered (`:289`). The selected-crafting indicator always draws in
 /// the port because `Main.PipsCurrentPage == Recipes` is the only page
 /// (`:275-277`).
@@ -2040,7 +2081,7 @@ fn draw_grid_toggle(
     }
 }
 
-/// `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`) for one centre.
+/// `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-356`) for one centre.
 fn draw_nearby_toggle(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2054,14 +2095,14 @@ fn draw_nearby_toggle(
     let hover = toggle_hover(mouse_pos, x, y);
     // `num = 2 - CraftFromNearbyChests.ToInt() * 2 + hover`
     // (`CraftingUI.cs:340`): ON → 0/1 (the open chest), OFF → 2/3 (the
-    // closed chest). The setting defaults to true (`Player.cs:406`) but
+    // closed chest). The setting defaults to true (`Player.cs:356`) but
     // the toggle flips it, so the frame reads the LIVE setting — the old
     // `num = hover` stand-in drew the open chest even when the setting
     // was off (W4-f23 closeout item 4).
     let num = 2 - (craft_from_nearby_chests as usize) * 2 + hover as usize;
     draw_centered_toggle(r, lookups, lookups.chest_craft[num], x, y);
     if hover {
-        // `:344`: `GameUI.CraftFromNearbyChestsOn` / `Off`.
+        // `:345`: `GameUI.CraftFromNearbyChestsOn` / `Off`.
         let key = if craft_from_nearby_chests {
             "GameUI.CraftFromNearbyChestsOn"
         } else {
@@ -2078,9 +2119,9 @@ fn draw_nearby_toggle(
     }
 }
 
-/// `DrawChildren`'s toggles (`NewCraftingUI.cs:484-495`): the grid toggle with its
+/// `DrawChildren`'s toggles (`NewCraftingUI.cs:488-499`): the grid toggle with its
 /// selected-crafting indicator, then the nearby-chests toggle (hidden in the guide
-/// menu, `:492-494`).
+/// menu, `:495-498`).
 fn draw_toggles(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2094,8 +2135,8 @@ fn draw_toggles(
     let (gx, gy) = (l.grid_toggle[0], l.grid_toggle[1]);
     draw_grid_toggle(r, lookups, screen, mouse_pos, pulse, gx, gy, 4);
 
-    // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`), only outside the
-    // guide menu (`NewCraftingUI.cs:492-494`).
+    // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-356`), only outside the
+    // guide menu (`NewCraftingUI.cs:495-498`).
     if !guide_mode {
         draw_nearby_toggle(
             r,
@@ -2110,11 +2151,13 @@ fn draw_toggles(
     }
 }
 
-/// The closed-panel toggles (`Main.cs:41722-41732`, the `else` arm of
+/// The closed-panel toggles (`Main.cs:42804-42830`; the grid toggle at
+/// `:42819-42820` and the nearby toggle at `:42822-42825`, the `else` arm of
 /// `if (NewCraftingUI.Visible)`): `Main.DrawInventory` draws the same pips
-/// CraftToggle at `(94, 450 + num50)` and the nearby-chests toggle 40 px below
-/// it while the panel is not visible. This is the K2-8 open path — the toggle
-/// the player presses to bring the panel back.
+/// CraftToggle at `(94, num68)` (`num68 = (InGuideCraftMenu ? 300 : 450) +
+/// num53`) and the nearby-chests toggle 40 px below it while the panel is not
+/// visible. This is the K2-8 open path — the toggle the player presses to bring
+/// the panel back.
 pub fn draw_inventory_toggles(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2147,16 +2190,16 @@ pub fn draw_inventory_toggles(
     );
 }
 
-/// `Main.DoStatefulTickSound(ref bool flag, bool state)` (`Main.cs:3237-3247`):
+/// `Main.DoStatefulTickSound(ref bool flag, bool state)` (`Main.cs:3449-3458`):
 /// the latch follows the state, and the enter edge (`false → true`) plays
 /// `SoundEngine.PlaySound(12)`. The nearby-chests toggle's hover cue
-/// (`CraftingUI.cs:354`, `ref Main.nearbyCraftingMouseOver`) rides it.
+/// (`CraftingUI.cs:355`, `ref Main.nearbyCraftingMouseOver`) rides it.
 /// Returns whether the cue plays so the caller owns the audio side effect.
 pub fn stateful_tick_sound(flag: &mut bool, state: bool) -> bool {
     if *flag != state {
         *flag = state;
         if *flag {
-            return true; // `:3244` — SoundEngine.PlaySound(12)
+            return true; // `:3456` — SoundEngine.PlaySound(12)
         }
     }
     false
@@ -2174,8 +2217,8 @@ std::thread_local! {
     /// The hovered sound-emitting element as a bitmask (bit 0 magnifier,
     /// bit 1 cancel, bits 2..=12 the eleven filter tabs) — the `MouseOver`
     /// event latch (`UIImageButton.cs:58-62`, `UISearchBar.cs:116-120`,
-    /// `UIWrappedSearchBar.cs:166-169`,
-    /// `UICreativeItemsInfiniteFilteringOptions.cs:58-59,75-78`).
+    /// `UIWrappedSearchBar.cs:167-170`,
+    /// `UICreativeItemsInfiniteFilteringOptions.cs:60,76-79`).
     static UI_HOVER_LATCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// `UserInterface.InputPointerCache.LastDown` (`UI/UserInterface.cs:238`),
     /// one cache per button (`LeftMouse` / `RightMouse`, `:220-221`): the UI
@@ -2243,7 +2286,7 @@ pub(crate) fn grid_toggle_tick_cue(
 }
 
 /// The modern panel's state edges: `OnActivate` (`NewCraftingUI.cs:907-915`)
-/// and `OnDeactivate` (`:911-918`). `panel_state` is `NewCraftingUI.Visible` —
+/// and `OnDeactivate` (`:917-924`). `panel_state` is `NewCraftingUI.Visible` —
 /// the port's `crafting_open`, NOT `inventory_open`: the caller closes the
 /// panel quietly whenever `inventory_open` is false (`Main.cs:46902-46909`,
 /// `NewCraftingUI.Close(quiet: true)`), so hiding the inventory (e.g. the
@@ -2313,15 +2356,15 @@ pub(crate) fn reset_hover_latches() {
 /// The icon frame of each of the 11 filters, in `NewCraftingUI`'s order —
 /// Weapon, Armor, Vanity, BuildingBlock, Furniture, Accessories,
 /// MiscAccessories, Consumables, Tools, Materials, MiscFallback
-/// (`NewCraftingUI.cs:282-298`) — from `ItemFilters.GetImage`:
+/// (`NewCraftingUI.cs:284-300`) — from `ItemFilters.GetImage`:
 /// Weapon `ItemFilters.cs:206` `Frame(11)`, Armor `:241` `Frame(11, 1, 2)`,
 /// Vanity `:264` 8, BuildingBlock `:98` 4, Furniture `:126` 7, Accessories
 /// `:319` 1, MiscAccessories `:342` 9, Consumables `:375` 3, Tools `:183` 6,
 /// Materials `:458` 10, MiscFallback `:435` 5. Not sequential.
 pub const FILTER_ICON_K: [usize; 11] = [0, 2, 8, 4, 7, 1, 9, 3, 6, 10, 5];
 
-/// The `i`-th filter button (`:57` `Left.Set(num * i, 0f)` with `num = 40`,
-/// `:40`): 40 px pitch, and the 40x46 tab frame (`:55-56`
+/// The `i`-th filter button (`:58` `Left.Set(num * i, 0f)` with `num = 40`,
+/// `:40`): 40 px pitch, and the 40x46 tab frame (`:56-57`
 /// `Frame(2, 4).OffsetSize(-2, -2)` on the 84x192 `Infinite_Tabs_B_2` sheet) hung
 /// off the strip's top — it overflows the 40 px-tall strip by 6 px.
 pub fn filter_button_rect(strip: [f32; 4], i: usize) -> [f32; 4] {
@@ -2339,7 +2382,7 @@ pub fn filter_icon_rect(strip: [f32; 4], i: usize) -> [f32; 4] {
     [b[0] + 6.0, b[1] + (46.0 - 30.0) * 0.5, 28.0, 30.0]
 }
 
-/// `UpdateVisuals` (`UICreativeItemsInfiniteFilteringOptions.cs:106`):
+/// `UpdateVisuals` (`UICreativeItemsInfiniteFilteringOptions.cs:107-109`):
 /// `SetFrame(2, 4, flag.ToInt(), flag.ToInt() * 2 + isMouseHovering.ToInt(), -2, -2)`
 /// — the frame column is the active flag, the row is `active*2 + hover`.
 pub fn filter_frame_col_row(active: bool, hover: bool) -> (usize, usize) {
@@ -2349,7 +2392,7 @@ pub fn filter_frame_col_row(active: bool, hover: bool) -> (usize, usize) {
 
 /// The `Infinite_Tabs_B_2` source rect for frame `(col, row)`:
 /// `SetFrame(2, 4, ...)` cells are 42x48 on the 84x192 sheet (`:28-30`
-/// `barFramesX = 2`, `barFramesY = 4`), and `OffsetSize(-2, -2)` (`:106`,
+/// `barFramesX = 2`, `barFramesY = 4`), and `OffsetSize(-2, -2)` (`:107-109`,
 /// `UIImageFramed.cs:40-43`) trims them to 40x46.
 pub fn filter_button_src(col: usize, row: usize) -> [f32; 4] {
     [42.0 * col as f32, 48.0 * row as f32, 40.0, 46.0]
@@ -2364,11 +2407,12 @@ pub fn filter_icon_src(k: usize) -> [f32; 4] {
 
 /// The `Name:` placeholder's draw position (`UITextPanel.TextDrawPosition`,
 /// `UITextPanel.cs:92-109`). The inner `UITextBox` fills the 24 px box
-/// (`UIWrappedSearchBar.cs:128-131`) but `SetText` pins
+/// (`UIWrappedSearchBar.cs:129-135`) but `SetText` pins
 /// `MinHeight = 16*0.8 + 12 + 12 = 36.8` (`UITextPanel.cs:132-134`), which clamps
-/// the 24 px height up to 36.8; `VAlign 0.5` (`:131`) centres that in the box, the
+/// the 24 px height up to 36.8; `VAlign 0.5` (`UIWrappedSearchBar.cs:132`) centres
+/// that in the box, the
 /// box's own padding puts the text 12 px in (`UIPanel.cs:32` — the box
-/// `SetPadding(0)`s itself, `UIWrappedSearchBar.cs:124`, but the `UITextBox` keeps
+/// `SetPadding(0)`s itself, `UIWrappedSearchBar.cs:125`, but the `UITextBox` keeps
 /// the `UIPanel` default), and the draw shifts `Y -= 2*0.8` (`UITextPanel.cs:105`):
 /// `y = box.y + (24 - 36.8)/2 + 12 - 1.6 = box.y + 4.0`, `x = box.x + 12`.
 pub fn search_text_pos(l: &Layout) -> (f32, f32) {
@@ -2404,10 +2448,11 @@ fn push_sheet_rect(
 /// text origin is 12 px into the box (`UITextPanel.cs:92-134`).
 ///
 /// c2464 — the C# trim loop also writes `actualContents = _text.Text`
-/// (`UISearchBar.cs:111`), so overflowing characters leave the stored/edited
-/// query; the crafting draw site feeds the trimmed result back with
-/// [`commit_trimmed_search`]. This helper stays pure (the Journey duplication
-/// / bestiary / debug callers own their own stores — W6-UI-CRAFT).
+/// (`UISearchBar.cs:111`), so overflowing characters leave the edited buffer,
+/// while `OnContentsChanged(contents)` (`:86`) keeps the untrimmed argument as
+/// the filter query; the crafting draw site writes the visible prefix back
+/// with [`commit_trimmed_search`]. This helper stays pure (the Journey
+/// duplication / bestiary / debug callers own their own stores — W6-UI-CRAFT).
 pub(crate) fn trim_search_display(
     text: &str,
     max_width: f32,
@@ -2425,16 +2470,16 @@ pub(crate) fn trim_search_display(
 
 /// c2464 — `UISearchBar.TrimDisplayIfOverElementDimensions` writes the
 /// surviving prefix back into `actualContents` inside the trim loop
-/// (`UISearchBar.cs:111` `actualContents = _text.Text;`), and
-/// `UISearchBar.DrawSelf` feeds `Main.GetInputText(actualContents)` back
-/// through `SetContents` (`:155-165`), so the overflow characters leave the
-/// stored/edited query too; the next filter pass and the next typed character
-/// start from the visible prefix. `trimmed` is the [`trim_search_display`]
-/// result; a fitting query leaves the store untouched. Returns the text to
-/// draw.
+/// (`UISearchBar.cs:111` `actualContents = _text.Text;`), while
+/// `SetContents` fires `OnContentsChanged(contents)` with the original
+/// untrimmed argument (`:84-87`) -> `NewCraftingUI.OnSearchContentsChanged`
+/// -> `_filterer.SetSearchFilter(contents)` (`:649-653`). Only the editable
+/// buffer is shortened; the stored filter query keeps the untrimmed string.
+/// `trimmed` is the [`trim_search_display`] result; a fitting query leaves the
+/// buffer untouched. Returns the text to draw.
 pub(crate) fn commit_trimmed_search(contents: &str, trimmed: &str) -> String {
     if trimmed != contents {
-        set_search_text(trimmed);
+        set_search_actual(trimmed);
     }
     trimmed.to_string()
 }
@@ -2460,7 +2505,7 @@ fn push_full_sheet(
     );
 }
 
-/// `UICreativeItemsInfiniteFilteringOptions` (`:36-73`): 11 buttons, 40 px each.
+/// `UICreativeItemsInfiniteFilteringOptions` (`:36-74`): 11 buttons, 40 px each.
 /// `active[i]` is `EntryFilterer.IsFilterActive(i)`; all false by default.
 pub fn draw_filter_strip(
     r: &mut SpriteRenderer,
@@ -2473,7 +2518,7 @@ pub fn draw_filter_strip(
     for (i, &flag) in active.iter().enumerate() {
         let button = filter_button_rect(strip, i);
         // The tab: `UIImageFramed` draws at its default `Color = Color.White`
-        // (`UIImageFramed.cs:21`), unlit or hovered alike (`UIImageFramed.cs:45-49`'s
+        // (`UIImageFramed.cs:22`), unlit or hovered alike (`UIImageFramed.cs:45-49`'s
         // DrawSelf).
         let (col, row) = filter_frame_col_row(flag, filter_button_hovered(strip, i, mouse_pos));
         push_sheet_rect(
@@ -2485,7 +2530,7 @@ pub fn draw_filter_strip(
             [1.0; 4],
         );
         // The icon: `colorable.Color = (flag ? Color.White : (Color.White * 0.5f))`
-        // (`UICreativeItemsInfiniteFilteringOptions.cs:107-110`).
+        // (`UICreativeItemsInfiniteFilteringOptions.cs:110-113`).
         let tint = if flag {
             [1.0; 4]
         } else {
@@ -2502,14 +2547,14 @@ pub fn draw_filter_strip(
     }
 }
 
-/// `UIWrappedSearchBar` (`UIWrappedSearchBar.cs:76-151`) + its inner `UIPanel`.
+/// `UIWrappedSearchBar` (`UIWrappedSearchBar.cs:77-152`) + its inner `UIPanel`.
 /// `layout` supplies `search` / `search_button` / `search_box` / `search_cancel`.
 ///
 /// The plan assumed vanilla hides the cancel icon while the box is empty; it does
 /// not: `UIImageButton` in 1.4.5.8 never hides (`_visibilityInactive = 0.4f`,
 /// `UIImageButton.cs:13-15`) and draws always, `White * 0.4` at rest and `White`
 /// on hover (`:51`) — which is exactly what the port does. The search bar has no
-/// state in P3 (`UIWrappedSearchBar.cs:155-159` only reacts to clicks).
+/// state in P3 (`UIWrappedSearchBar.cs:154-165` only reacts to clicks).
 pub fn draw_search_bar(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2517,9 +2562,9 @@ pub fn draw_search_bar(
     mouse_pos: Vec2,
     contents: &str,
 ) {
-    // 1. The magnifier button (`:102-109`): the 22x22 `Button_Search_2` sheet
-    //    (`:100`, `UIImageButton.cs:31-32`). `SetVisibility(1f, 1f)`
-    //    (`UIWrappedSearchBar.cs:108`) means it draws at full White hovered or
+    // 1. The magnifier button (`:103-110`): the 22x22 `Button_Search_2` sheet
+    //    (`:101`, `UIImageButton.cs:31-32`). `SetVisibility(1f, 1f)`
+    //    (`UIWrappedSearchBar.cs:109`) means it draws at full White hovered or
     //    not (`UIImageButton.cs:51`); the `Button_Search_Border` hover frame is
     //    drawn *over* the base image, not instead of it
     //    (`UIImageButton.cs:52-55`).
@@ -2535,12 +2580,12 @@ pub fn draw_search_bar(
         );
     }
 
-    // 2. The text-field panel (`:110-124`): the default `PanelBackground` /
-    //    `PanelBorder` sheets with `SetPadding(0)` (`:124`), both colours
-    //    `ShiftBlueToCyanTheme(new Color(35, 40, 83))` (`:117-123`, the Red theme)
+    // 2. The text-field panel (`:111-125`): the default `PanelBackground` /
+    //    `PanelBorder` sheets with `SetPadding(0)` (`:125`), both colours
+    //    `ShiftBlueToCyanTheme(new Color(35, 40, 83))` (`:118-124`, the Red theme)
     //    = `(27, 56, 111, 255)`; background, then border (`UIPanel.cs:68-77`).
-    //    `OnStartTakingInput` (`:199-202`) swaps the border to
-    //    `Main.OurFavoriteColor`; `OnEndTakingInput` (`:204-211`) restores it.
+    //    `OnStartTakingInput` (`:200-203`) swaps the border to
+    //    `Main.OurFavoriteColor`; `OnEndTakingInput` (`:205-212`) restores it.
     let field = color::tint(color::shift_blue_to_cyan([35, 40, 83, 255]));
     let border = if search_focused() {
         FAVORITE_COLOR_F32
@@ -2552,10 +2597,10 @@ pub fn draw_search_bar(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, border);
 
     // 3. `UISearchBar.SetContents` (`UISearchBar.cs:67-89`): an empty box draws
-    //    the `UI.PlayerNameSlot` placeholder (`UIWrappedSearchBar.cs:80`) in
+    //    the `UI.PlayerNameSlot` placeholder (`UIWrappedSearchBar.cs:81`) in
     //    `Color.Gray`; non-empty contents draw in `Color.White`. Both at scale
-    //    0.8 (`:126`, `UISearchBar.cs:52`) through `DrawBorderString`'s 4-way
-    //    shadow at spread 1.5 (`UITextPanel.cs:151-155`).
+    //    0.8 (`:127`, `UISearchBar.cs:52`) through `DrawBorderString`'s 4-way
+    //    shadow at spread 1.5 (`UITextPanel.cs:160-169`).
     let (tx, ty) = search_text_pos(layout);
     let placeholder = crate::lang::text("UI.PlayerNameSlot");
     let shown = if contents.is_empty() {
@@ -2569,7 +2614,8 @@ pub fn draw_search_bar(
             0.8,
         );
         // c2464 — `actualContents = _text.Text` (`UISearchBar.cs:111`): the
-        // trimmed visible prefix is also the stored/edited query.
+        // trimmed visible prefix replaces only the edited buffer; the filter
+        // query (`OnContentsChanged(contents)`, `:86`) stays untrimmed.
         commit_trimmed_search(contents, &trimmed)
     };
     if contents.is_empty() {
@@ -2588,8 +2634,8 @@ pub fn draw_search_bar(
         // ≤50-char query must not reach the box's right edge. The C# trims while
         // `box.x + textWidth + 24 > box.right` (12 px padding on both sides), so
         // the effective width is `box.width - 24`. The trim feedback
-        // (`commit_trimmed_search`) already shortened the stored query to
-        // `shown`; the drawn text is that same visible prefix.
+        // (`commit_trimmed_search`) already shortened the edited buffer to
+        // `shown`; the filter query keeps the untrimmed `contents`.
         hud_text_shadowed(
             r,
             lookups,
@@ -2627,7 +2673,7 @@ pub fn draw_search_bar(
         }
     }
 
-    // 4. The cancel button (`:142-150`): the 24x24 `SearchCancel` sheet. Unlike the
+    // 4. The cancel button (`:143-151`): the 24x24 `SearchCancel` sheet. Unlike the
     //    magnifier it never calls `SetVisibility`, so it draws at the
     //    `_visibilityInactive = 0.4f` dim until hovered (`UIImageButton.cs:13-15`,
     //    `:51`). Drawn always — see the deviation note above.
@@ -2809,7 +2855,7 @@ mod tests {
         assert_eq!(frame(false, true), 3, "OFF, hovered: ChestCraft_3");
     }
 
-    /// `Main.DoStatefulTickSound(ref bool, bool)` (`Main.cs:3237-3247`): the
+    /// `Main.DoStatefulTickSound(ref bool, bool)` (`Main.cs:3449-3458`): the
     /// latch follows the state; only the enter edge (`false → true`) plays
     /// the cue. Held-hover and leave are silent; a re-enter plays again.
     #[test]
@@ -3021,8 +3067,8 @@ mod tests {
     }
 
     /// W4-f23 doc-sweep: the grid's scroll geometry — `UpdateSize`
-    /// (`UIDynamicItemCollection.cs:160-165`), `GetGridParameters`' culling
-    /// window (`:81-97`) and the `UIList.cs:181` lift.
+    /// (`UIDynamicItemCollection.cs:165-170`), `GetGridParameters`' culling
+    /// window (`:85-102`) and the `UIList.cs:181` lift.
     #[test]
     fn grid_content_height_and_culling_match_the_source() {
         let l = layout(Vec2::new(1600.0, 900.0), W, false);
@@ -3035,7 +3081,8 @@ mod tests {
         assert_eq!(grid_content_height(&l, 110), 484.0);
         assert_eq!(clamp_scroll(999.0, &l, 110), 80.0);
         // Unscrolled: start 0, end = min(110, ceil(404/44)*10 + 0 + 10) = 110
-        // (`:92-96` — the +cols slack keeps the whole list).
+        // (`UIDynamicItemCollection.cs:94-101`: start at :94-96, the +cols
+        // slack at :97-101 keeps the whole list).
         assert_eq!(grid_cull_range(&l, 110, 0.0), (0, 110));
         // Fully scrolled (80): num = (min(446, 366) - 446)/44 = -1 (C# int
         // division toward zero) → start 10, startY 410; end = min(110,
@@ -3111,13 +3158,25 @@ mod tests {
         );
     }
 
-    /// W4-f23 doc-sweep: `UIScrollbar.LeftMouseDown` (`:126-143`) — the
+    /// W4-f23 doc-sweep: `UIScrollbar.LeftMouseDown` (`:127-145`) — the
     /// handle grab latches the offset, the track press centres the handle.
     #[test]
     fn the_bar_press_grabs_the_handle_or_jumps_the_track() {
         let l = layout(Vec2::new(1600.0, 900.0), W, false);
-        // Detached (25 recipes): no press.
-        assert_eq!(scrollbar_press(&l, 25, 0.0, Vec2::new(490.0, 500.0)), None);
+        // Detached (25 recipes): `AutoHide` gates only the draw
+        // (`UIScrollbar.cs:105`); `LeftMouseDown` has no `CanScroll` guard and
+        // `GetHandleRectangle` (`:85-94`) spans the whole bar (view == max), so
+        // the press still latches the drag offset (no visible movement).
+        let detached = panel::scrollbar_handle_at(
+            l.scrollbar,
+            l.list[3],
+            grid_content_height(&l, 25),
+            0.0,
+        );
+        assert_eq!(
+            scrollbar_press(&l, 25, 0.0, Vec2::new(490.0, 500.0)),
+            Some((0.0, Some(500.0 - detached[1])))
+        );
         // Attached (110 recipes): the handle at pos 0 spans the bar's top.
         let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], 484.0, 0.0);
         let grab = Vec2::new(handle[0] + 10.0, handle[1] + 5.0);
@@ -3140,8 +3199,8 @@ mod tests {
 
     #[test]
     fn the_recipe_list_clip_rect_bounds_the_grid_content() {
-        // `UIList.OverflowHidden = true` (`UIList.cs:59`) + `GetClippingRectangle`
-        // reading `_innerDimensions` (`UIElement.cs:254`): the crafting list
+        // `UIList.OverflowHidden = true` (`UIList.cs:61`) + `GetClippingRectangle`
+        // reading `_innerDimensions` (`UIElement.cs:256-258`): the crafting list
         // sets no padding (`NewCraftingUI.cs:367-373`), so the scissor is the
         // list rect itself. At 1600x900 the 404 px view holds 9 whole 44 px
         // rows; row 9 (cell y 842..882) straddles the 850 bottom edge and is
@@ -3235,7 +3294,7 @@ mod tests {
     }
 
     /// Task 10: the detail slot's hit rect is `DrawRecipeSlot`'s 52x52
-    /// `Rectangle` (`NewCraftingUI.cs:456, 566`), and the search elements'
+    /// `Rectangle` (`NewCraftingUI.cs:460, 572`), and the search elements'
     /// hit boxes are the layout's boxes (`UIWrappedSearchBar.cs:102-150`).
     #[test]
     fn the_detail_slot_and_search_targets_match_the_layout() {
@@ -3336,7 +3395,7 @@ mod tests {
         reset_hover_latches();
     }
 
-    /// Task 10: `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:399-415`)
+    /// Task 10: `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:28-48`)
     /// — the empty query is `_search == null` (everything passes), and a
     /// non-empty query narrows the shown grid to products whose localized name
     /// (or tooltip) contains it OrdinalIgnoreCase.
@@ -3379,7 +3438,7 @@ mod tests {
     }
 
     /// K2-5: the Journey (difficulty 3, no NPC talk) shift applies to BOTH the
-    /// draw layout and the click hit-tests (`NewCraftingUI.cs:484-494`).
+    /// draw layout and the click hit-tests (`NewCraftingUI.cs:488-499`).
     #[test]
     fn journey_shift_moves_both_toggle_hitboxes() {
         let screen = Vec2::new(1600.0, 900.0);
@@ -3462,9 +3521,11 @@ mod tests {
     }
 
     /// K2-8 review: the closed-panel pips toggle is `Main.DrawInventory`'s
-    /// `(num64, num65) = (94, 450 + (screenHeight - 600) / 2)`
-    /// (`Main.cs:41722-41727`, `:41528`); the nearby toggle is 40 px BELOW it
-    /// (`:41729-41732`). Both hit-test the same strict ±15 px square as the
+    /// `(num67, num68) = (94, (InGuideCraftMenu ? 300 : 450) + num53)` with
+    /// `num53 = (screenHeight - 600) / 2` (`Main.cs:42621`) or
+    /// `(screenHeight - 508) / 2` below 700 px (`:42625`)
+    /// (`Main.cs:42819-42820`); the nearby toggle is 40 px BELOW it
+    /// (`:42822-42825`). Both hit-test the same strict ±15 px square as the
     /// open panel's toggles.
     #[test]
     fn crafting_closed_panel_toggles_sit_where_draw_inventory_draws_them() {
@@ -3542,10 +3603,10 @@ mod tests {
         assert_eq!(material_slot_hit(detail, 0, Vec2::new(120.0, 395.0)), None);
     }
 
-    /// K2-2 — `NewCraftingUI.cs:448`: `_hoveredEntry ?? SelectedEntry`.
+    /// K2-2 — `NewCraftingUI.cs:451`: `_hoveredEntry ?? SelectedEntry`.
     /// Hovering a grid cell swaps the detail to that entry; without a hover it
     /// falls back to the selected one, whose `Available` comes from the RAW
-    /// list (`UpdateContents:610`). Both null draws nothing.
+    /// list (`NewCraftingUI.cs:616`). Both null draws nothing.
     #[test]
     fn the_detail_follows_the_hovered_entry_with_a_selected_fallback() {
         use super::super::crafting_grid::RecipeEntry;
@@ -3564,21 +3625,24 @@ mod tests {
         assert_eq!(picked.index, 3);
         assert_eq!(picked.available_index, 1);
         assert!(picked.available());
-        // A selected recipe absent from the raw list greys to disabled.
-        let picked = detail_recipe_entry(None, Some(99), &available).unwrap();
-        assert_eq!(picked.available_index, -1);
-        assert!(!picked.available());
-        // No hover and no selection -> the area stays empty (`:449`).
+        // A selected index never in the raw list has no `_recipeListLookup`
+        // entry: `SelectedEntry` (`NewCraftingUI.cs:242-251`) is null, so the
+        // detail area stays empty (c22350).
+        assert!(detail_recipe_entry(None, Some(99), &available).is_none());
+        // No hover and no selection -> the area stays empty (`:451-452`).
         assert!(detail_recipe_entry(None, None, &available).is_none());
     }
 
-    /// c2460 — `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:34-39`)
+    /// c2460 / c22352 — `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:34-46`)
     /// calls `Main.MouseText_DrawItemTooltip_GetLinesInfo` against the live
     /// player state, so `search_shown_with` takes the caller's
     /// [`super::super::tooltip::TooltipContext`] (the same context the hover
-    /// tooltip builds). A row that only the caller's live state produces must
-    /// match through that path, and the player-only wrapper's context carries
-    /// `difficulty` from the player (`Main.cs:21318`).
+    /// tooltip builds). A `GetLinesInfo` row produced only by the caller's live
+    /// state (`Item.GetHoverName`'s override) must match through that path,
+    /// while `NewCraftingUI.AddTooltipLines` (`NewCraftingUI.cs:545-553`) and
+    /// `AddShopLines` (`Main.cs:20361-20362`) append AFTER `GetLinesInfo` and
+    /// are never scanned by `BySearch`. The player-only wrapper's context
+    /// carries `difficulty` from the player (`Main.cs:21736`).
     #[test]
     fn the_search_uses_the_callers_tooltip_context() {
         let _guard = crate::lang::test_lock()
@@ -3589,14 +3653,16 @@ mod tests {
             .iter()
             .position(|r| r.create.0 != 0)
             .expect("a non-air product row");
-        // `AddTooltipLines` (`NewCraftingUI.cs:545-553`) appends the crafting
-        // reason as the last row, so the marker exists only through the
-        // caller's context.
         let ctx = super::super::tooltip::TooltipContext {
-            crafting_missing_reason: Some("zz-live-ctx-row".to_string()),
+            name_override: Some("zz-live-ctx-row"),
+            crafting_missing_reason: Some("zz-hover-only-row".to_string()),
             ..Default::default()
         };
         assert_eq!(search_shown_with(&[idx], "zz-live-ctx-row", &ctx), vec![idx]);
+        assert!(
+            search_shown_with(&[idx], "zz-hover-only-row", &ctx).is_empty(),
+            "AddTooltipLines (`NewCraftingUI.cs:545-553`) is appended after GetLinesInfo and is never searched"
+        );
         assert!(
             search_shown(&[idx], "zz-live-ctx-row", None).is_empty(),
             "the default context never produces the live-state row"
@@ -3737,14 +3803,40 @@ mod tests {
             recipe_requirements_text(none, true, false),
             format!("{} {}", crate::lang::inter(22), crate::lang::inter(23))
         );
+        // `Recipe.GetRequiredTileStyle` (`Recipe.cs:16738-16749`): tile 26
+        // (Demon/Crimson Altar) takes style 1 on a `WorldGen.crimson` world.
+        let altar = crate::craft::RECIPES
+            .iter()
+            .find(|r| r.stations.first() == Some(&26))
+            .expect("an altar recipe");
+        assert_eq!(
+            recipe_requirements_text(altar, false, false),
+            format!(
+                "{} {}",
+                crate::lang::inter(22),
+                crate::lang::map_object_name_for_tile(26, 0)
+            )
+        );
+        assert_eq!(
+            recipe_requirements_text(altar, false, true),
+            format!(
+                "{} {}",
+                crate::lang::inter(22),
+                crate::lang::map_object_name_for_tile(26, 1)
+            )
+        );
+        assert_ne!(
+            crate::lang::map_object_name_for_tile(26, 0),
+            crate::lang::map_object_name_for_tile(26, 1)
+        );
     }
 
     /// c2464 — `UISearchBar.TrimDisplayIfOverElementDimensions` writes the
     /// trimmed text back into `actualContents` inside the loop
-    /// (`UISearchBar.cs:103-112`, `:111` `actualContents = _text.Text;`), and
-    /// `DrawSelf` feeds `Main.GetInputText(actualContents)` through
-    /// `SetContents` (`:155-165`), so the overflow tail leaves the stored
-    /// query. A fitting query is left untouched.
+    /// (`UISearchBar.cs:103-112`, `:111` `actualContents = _text.Text;`), while
+    /// `OnContentsChanged(contents)` (`:86`) keeps the original untrimmed
+    /// `SetContents` argument as the filter query. A fitting query is left
+    /// untouched.
     #[test]
     fn the_trimmed_search_display_feeds_back_into_the_stored_query() {
         set_search_text("a-very-long-query");
@@ -3752,10 +3844,20 @@ mod tests {
             commit_trimmed_search("a-very-long-query", "a-very"),
             "a-very"
         );
-        assert_eq!(search_text(), "a-very", "the overflow tail left the store");
+        assert_eq!(
+            search_text(),
+            "a-very-long-query",
+            "the filter query keeps the untrimmed contents"
+        );
+        assert_eq!(
+            search_actual_contents(),
+            "a-very",
+            "actualContents keeps the trimmed prefix"
+        );
         set_search_text(" iron");
         assert_eq!(commit_trimmed_search(" iron", " iron"), " iron");
         assert_eq!(search_text(), " iron", "a fitting query is not rewritten");
+        assert_eq!(search_actual_contents(), " iron");
         set_search_text("");
     }
 }

@@ -222,7 +222,7 @@ pub fn flairon_step(
 /// `Damage_PVE_Inner`'s aiStyle-69 arm (`Projectile.cs:14158-14162`) and
 /// `Damage_PVP`'s identical arm (`:14707-14711`): the FIRST hit latches
 /// the recall (`ai[0] = 1`) + netUpdate. The live PVE latch is applied
-/// inline by `damage_pve`'s aiStyle-13/69 arm (`projectile.rs:42682-42687`);
+/// inline by `damage_pve`'s aiStyle-13/69 arm (`projectile.rs:43549-43554`);
 /// this helper mirrors those two writes and has no production caller yet
 /// (the 404 row's penetrate −1 keeps the head alive until the hit).
 pub fn flairon_hit_latch(p: &mut Projectile) {
@@ -571,12 +571,13 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(14.0, 3.0), "69 keeps its velocity");
         assert_eq!(p.wants_sound, Some((0, 0, 100.0, 100.0, 0.0, 1.0)));
         assert!(p.active, "the head recalls, it does not die on the tile");
-        // A solid dirt tile (8, 7) = px 128..144 × 112..128 overlaps the
+        // A solid grass tile (8, 7) = px 128..144 × 112..128 overlaps the
         // HitTiles target box ((100,100)+(14,3) + 26×26): the effect-only
-        // dust draws run on the same stream before the latch.
+        // `KillTile(fail: true)` genRand type-pick draws run on the same
+        // stream before the latch.
         let mut w = tr_core::World::new("t".into(), 64, 64);
         let idx = w.index(8, 7);
-        w.tiles[idx] = Tile { kind: 1, ..Default::default() };
+        w.tiles[idx] = Tile { kind: 2, ..Default::default() };
         w.tiles[idx].flags |= FLAG_ACTIVE;
         let mut q = head(Vec2::new(100.0, 100.0), Vec2::new(14.0, 3.0));
         let mut solid = Recorder { ranges: Vec::new(), floats: Cell::new(0) };

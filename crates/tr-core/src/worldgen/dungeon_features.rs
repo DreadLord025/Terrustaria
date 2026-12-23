@@ -1701,12 +1701,14 @@ fn solid_for_trap(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71270`): active, solid, and
 /// either unsloped or a top-sloped platform (`TileID.Sets.Platforms`), not a
-/// half brick and not actuated. A null (out-of-world) tile counts as solid in
-/// the C#. Line 71261 is
+/// half brick and not actuated. `Main.tile` is a plain array: an out-of-range
+/// index throws into the bare `catch` (`:71266-71268`) and falls to
+/// `return false`; only an in-array null slot returns true, and the port's
+/// dense grid has no in-world null. Line 71261 is
 /// `((Platforms[type] && (halfBrick() || topSlope())) || slope() == 0) && !halfBrick()`.
 fn solid_tile_2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = tile_opt(world, x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && solid_kind(t.kind)
@@ -4400,11 +4402,13 @@ mod tests {
         assert!(!solid_tile_2(&w, 10, 10), "top-sloped brick stays non-solid");
         w.tiles[i].set_slope(0);
         assert!(solid_tile_2(&w, 10, 10), "flat brick is solid");
-        // `WorldGen.cs:71257-71260`: an out-of-world (`null`) tile reads
-        // solid — the empty in-world cell (0, 0) is not solid.
+        // `WorldGen.cs:71253-71270`: `Main.tile` is a plain `Tile[,]`, so an
+        // out-of-range index throws `IndexOutOfRangeException` into the bare
+        // `catch` (`:71266-71268`) and returns false; the empty in-world cell
+        // is not solid either.
         assert!(!solid_tile_2(&w, 0, 0), "empty in-world cell is not solid");
-        assert!(solid_tile_2(&w, -1, 0), "out of world counts solid");
-        assert!(solid_tile_2(&w, 20, 20), "out of world counts solid");
+        assert!(!solid_tile_2(&w, -1, 0), "negative index falls to the C# catch's false");
+        assert!(!solid_tile_2(&w, 20, 20), "out of world falls to the C# catch's false");
     }
 
     /// c3258 — `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint |

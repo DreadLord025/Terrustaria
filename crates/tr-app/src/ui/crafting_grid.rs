@@ -17,7 +17,7 @@
 //! drives [`draw_slot`] per cell (the mouse arm: `using_gamepad = false`,
 //! `current_point = 0`), [`slot_hovering`] gates the hover, [`slot_tint`]
 //! tints the icon, and `grid_selection_highlight` draws the
-//! `Inventory_Back24` overlay (`ItemSlot.cs:2371-2374`). The gamepad half
+//! `Inventory_Back24` overlay (`ItemSlot.cs:2355-2358`). The gamepad half
 //! (`is_grid_point`, `gamepad_selected_highlight`) stays parked data.
 #![allow(dead_code)] // the parked gamepad half (is_grid_point + the shortcut)
 
@@ -128,7 +128,7 @@ pub fn is_grid_point(point: i32) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotDraw {
     /// `ItemSlot.DrawSelectionHighlightForGridSlot` (`:61`/`:66`) — the
-    /// context-41 `InventoryBack24` overlay gate (`ItemSlot.cs:2371-2374`).
+    /// context-41 `InventoryBack24` overlay gate (`ItemSlot.cs:2355-2358`).
     pub grid_selection_highlight: bool,
     /// `UILinkPointNavigator.Shortcuts.ItemSlotShouldHighlightAsSelected`
     /// (`:62`/`:67`) — gamepad-only, unported consumer, kept as data.

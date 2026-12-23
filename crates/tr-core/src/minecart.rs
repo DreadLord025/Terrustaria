@@ -3,18 +3,18 @@
 //! (`:1185-1213`), `FrameTrack` (`:958-1183`) and `FlipSwitchTrack`
 //! (`:1313-1336`).
 //!
-//! **DEPRECATED-BY-UNION (research/95 §6 + research/71 §1-2, EXECUTED on
-//! e20 `cf0b8f9c`)**: this WHOLE module is the f11 duplicate half — the
-//! merger drops it for e20's `TRACK_FRAMES` superset + `flip_switch_track`/
-//! `frame_track_pound` (assert-on-front-absent — this module now asserts the
-//! same at `:1100`, c3111) and the `CheckMech(5)` → `switch_track_flips`
-//! request seam. The OnceLock cache shape (`track_switch_options`) already
-//! merged into e20 (`6336e3b4`) over the e20 table; the table/cooldown
-//! witnesses were rebased there (`5272cd52`). Kept, NOT deleted (the
-//! pushed-history consumers); the `frame_track` non-pound branch + `flag4`/
-//! `KillTile(fail)` half is the hammer-placement follow-up salvage note
-//! (95 §8.8), not wiring code — the fail half runs the tr-core 3×3
-//! `SquareTileFrame` wake (`c3112`; the cue/dust/refit are app-layer seams). See
+//! **Shared-table note (research/95 §6 + research/71 §1-2)**: this module is
+//! NOT deprecated — it is the single source of the connection tables
+//! (`LEFT_SIDE_CONNECTION`, `RIGHT_SIDE_CONNECTION`, `TRACK_TYPE`,
+//! `BOOST_LEFT`, `FIRST_PRESSURE_FRAME`), embedded by `tr-app/src/minecart.rs`'s
+//! `TRACK_FRAMES` superset. The runtime wiring/hammer/net-17 callers use the
+//! app superset (`tr-app/src/minecart.rs::frame_track` / `flip_switch_track` /
+//! `refit_tracks_around`); this module's `frame_track` serves the worldgen
+//! track pass (pound: false) and the tr-core tests, its `flip_switch_track`
+//! is test-only. The `(pound & flag4) && !mute` fail tail runs the tr-core 3×3
+//! `SquareTileFrame` wake, whose `TileFrameImportant` case 314 arm
+//! (`edit/kill.rs`) refits the tracks (+ rope-end framing); the app-layer
+//! cue/dust run in the `net_apply.rs` kind-15 host/client arms. See
 //! `docs/research/133-f11-unique-folds.md` §4b.
 //!
 //! W4-f11 ports the slice the wiring switch-track arm (`Wiring.cs:1748-1753`,
@@ -370,26 +370,19 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
         world.set_tile_frame_y(i, j, array[num5 as usize]);
     }
     // `:1178-1181` — `(pound & flag4) && !mute` → `WorldGen.KillTile(i, j,
-    // fail: true)` (`WorldGen.cs:64145`). The wire/hammer callers pass mute:
-    // true, so this never fires there. The net-17 reader
-    // (`MessageBuffer.cs:1281`) passes the DEFAULT mute: false — the branch
-    // fires, and for tile 314 the fail tick plays the KillTile cue
-    // (`:64186`), spawns `KillTile_GetTileDustAmount(fail: true)` dusts
-    // (`:64328-64332`), converts nothing (`:64344-64362` has no 314 row) and
-    // runs `SquareTileFrame(i, j)` (`:64364` → `:81694-81705`) before
-    // returning without removing the cell (`:64365`). W4-g48 fix over the
-    // f11 body: the old `kill_tile(world, i, j, true)` mapped `true` to
-    // no_item and KILLED the track; the port's kill seam has no fail
-    // flavour, so the fail tick skips the break. c3112 adds the tr-core part
-    // of the fail tick — the 3×3 `SquareTileFrame` wake — via the
-    // `legacy_gen_rng` stand-in (`square_tile_frame_gen_legacy`). Three
-    // app-layer pieces of that fail tick remain outside this tr-core seam:
-    // the cue (314 → `(2, 52)`, `edit::kill_tile_sound`), the type-213 fail
-    // dusts (`WorldGen.cs:69877-69883`), and the `TileFrameImportant` case
-    // 314 refit of the wake (`FrameTrack(pound: false)`,
-    // `WorldGen.cs:86801-86805` — the app's `refit_tracks_around`). The
-    // net-17 callers (`net_apply.rs:711`/`:975`) do not run them yet.
-    if (pound & flag4) && !mute {
+    // fail: true)` (`WorldGen.cs:64145`). The wiring flip passes mute: true,
+    // so this never fires there; the hammer and the net-17 reader
+    // (`MessageBuffer.cs:1281`, default mute: false) run the full app fail
+    // tick (`net_apply.rs` kind-15 host/client arms, `world_sim/editing.rs`
+    // `TrackHammer`: 314 cue, 3 type-213 fail dusts, `SquareTileFrame` wake,
+    // `refit_tracks_around`) on the caller's live stream. This tr-core seam
+    // keeps the core slice only: the `!tile.active()` early return
+    // (`:64157-64160`) gates the wake, and the 3×3 `SquareTileFrame` wake now
+    // includes `TileFrameImportant`'s case 314 (`FrameTrack(pound: false)` +
+    // `HandleRopeEndFraming`, `WorldGen.cs:86801-86806`) through
+    // `edit/kill.rs`'s 314 arm. `legacy_gen_rng` only feeds the seaweed tip
+    // re-rolls; the cue/dust are app-layer.
+    if (pound & flag4) && !mute && world.tile(i, j).is_some_and(|t| t.active()) {
         crate::edit::square_tile_frame_gen_legacy_runtime(world, i, j);
     }
     true

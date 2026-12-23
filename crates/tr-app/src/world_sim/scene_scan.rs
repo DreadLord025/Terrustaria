@@ -3,8 +3,8 @@
 //! Lives in `tr-app` because the scan is centered on the player (a `tr-app`
 //! type); everything it fills is `tr_core::scene::SceneMetrics` data.
 //!
-//! Source: `decompiled/Terraria/SceneMetrics.cs` (`Scan` `:336-351`,
-//! `ScanTiles` `:353-379`, `CalculateZones` `:662-707`), `Main.cs:62541`
+//! Source: `decompiled/Terraria/SceneMetrics.cs` (`Scan` `:327-352`,
+//! `ScanTiles` `:354-451`, `CalculateZones` `:668-732`), `Main.cs:64245`
 //! (the scan center is the local player's `Center`).
 
 use glam::Vec2;
@@ -32,12 +32,12 @@ const MUSIC_BOX_IDS: [u16; 73] = [
 ];
 
 /// `Main.SceneMetrics.Scan(new SceneMetricsScanSettings { BiomeScanCenterPositionInWorld =
-/// player.Center … })` (`Main.cs:62533-62546`, `SceneMetrics.cs:336-351`): reset,
+/// player.Center … })` (`Main.cs:64245-64255`, `SceneMetrics.cs:327-352`): reset,
 /// compute the tile center, run the window pass, derive the counts and the zones.
 ///
 /// `raining` is `Main.raining` (our `Rain::is_raining()`), `sandstorm_happening`
 /// is `Sandstorm::happening` — both are game-state inputs the zone derivation
-/// reads (`SceneMetrics.cs:701,703`).
+/// reads (`SceneMetrics.cs:705-706`).
 #[cfg(test)]
 pub(crate) fn scan_scene(
     world: &World,
@@ -46,7 +46,7 @@ pub(crate) fn scan_scene(
     sandstorm_happening: bool,
 ) -> SceneMetrics {
     // `metrics.Center` = the local player's center in world pixels
-    // (`Main.cs:62541`; the player position is the top-left corner).
+    // (`Main.cs:64245`; the player position is the top-left corner).
     let center = [
         player.x + player::WIDTH * 0.5,
         player.y + player::HEIGHT * 0.5,
@@ -86,8 +86,8 @@ pub(crate) fn scan_scene_at(
 /// [`scan_scene_at`] plus the two settings the live driver passes and the
 /// unit tests do not need: `visual_area` is the C#'s
 /// `SceneMetricsScanSettings.VisualScanArea` as `(left, top, right, bottom)`
-/// in tiles (`Main.cs:62536-62543`, `Main.GetAreaToLight()` inflated by 28)
-/// and `npcs` is `Main.npc` for `ScanNPCPositions` (`:727-745`).
+/// in tiles (`Main.cs:64247-64255`, `Main.GetAreaToLight()` inflated by 28)
+/// and `npcs` is `Main.npc` for `ScanNPCPositions` (`:734-752`).
 pub(crate) fn scan_scene_full(
     world: &World,
     center: [f32; 2],
@@ -98,10 +98,10 @@ pub(crate) fn scan_scene_full(
     npcs: &[Npc],
 ) -> SceneMetrics {
     // `this.TileCenter = Center.ToTileCoordinates().ClampedInWorld()`
-    // (`SceneMetrics.cs:333`); `ToTileCoordinates` is `(int)v >> 4`
-    // (`Utils.cs:1807-1810`). `ClampedInWorld` clamps both coordinates to
+    // (`SceneMetrics.cs:334`); `ToTileCoordinates` is `(int)v >> 4`
+    // (`Utils.cs:1891-1894`). `ClampedInWorld` clamps both coordinates to
     // `maxTilesX - 1` — the vanilla Y clamp uses `maxTilesX` too
-    // (`Utils.cs:1855-1860`, latent bug: width > height on every vanilla world
+    // (`Utils.cs:1951-1954`, latent bug: width > height on every vanilla world
     // size, so it never binds there either).
     let tx = (center[0] as i32) >> 4;
     let ty = (center[1] as i32) >> 4;
@@ -127,13 +127,13 @@ pub(crate) fn scan_scene_full(
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
     scan_tiles(world, &mut metrics);
-    // `SceneMetrics.cs:338-341`: the visual-area pass runs only when the
-    // settings carry the rect (`Main.cs:62540` always does).
+    // `SceneMetrics.cs:336-339`: the visual-area pass runs only when the
+    // settings carry the rect (`Main.cs:64247-64251` always does).
     if let Some(area) = visual_area {
         metrics.scan_on_screen_tiles(world, area);
     }
-    // `SceneMetrics.cs:342-345`: `ScanNPCPositions` when the settings ask
-    // (`Main.cs:62541` sets `ScanNPCPositions = true`).
+    // `SceneMetrics.cs:340-343`: `ScanNPCPositions` when the settings ask
+    // (`Main.cs:64253` sets `ScanNPCPositions = true`).
     scan_npc_positions(&mut metrics, npcs);
     // `CalculateZones`'s `BehindBackwall` probe (`SceneMetrics.cs:671-672`):
     // `Framing.GetTileSafely(TileCenter).wall > 0`.
@@ -147,9 +147,9 @@ pub(crate) fn scan_scene_full(
     // hands the player's flag in; the metric itself has no tile input.
     metrics.player_shimmering = player_shimmering;
     // `CalculateZones`' `ZoneUnderworldHeight`/`ZoneBeach` terms
-    // (`SceneMetrics.cs:674,691`): `Main.UnderworldLayer` is `maxTilesY - 200`
+    // (`SceneMetrics.cs:677,698`): `Main.UnderworldLayer` is `maxTilesY - 200`
     // (`Main.cs:2790`, `spawner::UNDERWORLD_LAYER`).
-    // `SceneMetrics.cs:680-685`: ZoneDungeon — the brick count, below the
+    // `SceneMetrics.cs:687-692`: ZoneDungeon — the brick count, below the
     // `num` floor, behind a dungeon wall at the scan centre. `num` is
     // `Main.worldSurface`, raised to `max(num, Main.dungeonY + 40)` on drunk
     // worlds / when there is no world surface (`!isThereAWorldSurface` =
@@ -181,7 +181,7 @@ pub(crate) fn scan_scene_full(
     // tile's wall — the temple/granite/marble/hive/gem-cave zones and the
     // underground desert.
     metrics.calculate_wall_zones(world);
-    // `CalculateZones`' tail block (`SceneMetrics.cs:709-724`): the
+    // `CalculateZones`' tail block (`SceneMetrics.cs:716-731`): the
     // dual-dungeons 300-row downward rescan overrides the zone set. Runs after
     // the wall zones (it re-derives `ZoneUndergroundDesert` from the centre
     // wall) and before `AddPlayerEffects`, matching the C# order.
@@ -192,10 +192,10 @@ pub(crate) fn scan_scene_full(
     metrics
 }
 
-/// `SceneMetrics.ScanTiles` (`SceneMetrics.cs:353-379`): count every active
+/// `SceneMetrics.ScanTiles` (`SceneMetrics.cs:354-451`): count every active
 /// tile in `ClampToWorld(CenteredRectangle(TileCenter, ZoneScanSize))`.
 fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
-    // `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:952-956`).
+    // `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:966-969`).
     let left = metrics.tile_center.0 - ZONE_SCAN_SIZE.0 / 2;
     let top = metrics.tile_center.1 - ZONE_SCAN_SIZE.1 / 2;
     let right = left + ZONE_SCAN_SIZE.0;
@@ -210,11 +210,11 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
     for x in left..right {
         for y in top..bottom {
             let Some(tile) = world.tile(x, y) else {
-                // `SceneMetrics.cs:361-363`: absent tiles are skipped.
+                // `SceneMetrics.cs:362-366`: absent tiles are skipped.
                 continue;
             };
             if !tile.active() {
-                // `SceneMetrics.cs:365-371`: inactive tiles only feed the
+                // `SceneMetrics.cs:367-373`: inactive tiles only feed the
                 // liquid counts (`_liquidCounts`) — the shimmer count is the
                 // M1 reader (`ShimmerTileCount` = `_liquidCounts[3]`, `:594`).
                 if tile.liquid > 0 && tile.liquid_kind() == tr_core::tile::LiquidKind::Shimmer {
@@ -222,17 +222,17 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
                 }
                 continue;
             }
-            // `SceneMetrics.cs:373`: `_tileCounts[tile.type]++`.
+            // `SceneMetrics.cs:375`: `_tileCounts[tile.type]++`.
             if let Some(count) = metrics.tile_counts.get_mut(tile.kind as usize) {
                 *count += 1;
             }
-            // `SceneMetrics.cs:377-379`: ocean-edge desert sand.
+            // `SceneMetrics.cs:376-379`: ocean-edge desert sand.
             if is_desert_biome_sand(tile.kind)
                 && ocean_depths(world.world_surface, world.rock_layer, x, world.width, y)
             {
                 metrics.ocean_sand_tile_count += 1;
             }
-            // The M2-BUFF-8 banner arm (`SceneMetrics.cs:410-443`): tile 91
+            // The M2-BUFF-8 banner arm (`SceneMetrics.cs:412-447`): tile 91
             // decodes to the `NPCBannerBuff` index (the C#'s `num3`, the
             // -21-shifted `NPCtoBanner` space — `banner_num_from_frame`);
             // the strength-enabled ones raise the buff (the port's family
@@ -247,7 +247,7 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
                     }
                 }
             }
-            // The M2-BUFF-5 auras (`SceneMetrics.cs:378-409`): the lit-frame
+            // The M2-BUFF-5 auras (`SceneMetrics.cs:380-411`): the lit-frame
             // gates ride the stored frames — the object system (DW-1.6)
             // writes real frames, so a computed `-1` only slips through the
             // `<` gates (a legacy -1 lantern matches neither range).
@@ -292,22 +292,22 @@ fn scan_tiles(world: &World, metrics: &mut SceneMetrics) {
                 }
                 _ => {}
             }
-            // `SceneMetrics.cs:445`: `UpdateOreFinder(new Point(i, j), tile)`
+            // `SceneMetrics.cs:448`: `UpdateOreFinder(new Point(i, j), tile)`
             // closes the per-tile body of `ScanTiles`.
             metrics.update_ore_finder((x, y), tile);
         }
     }
 }
 
-/// `SceneMetrics.ScanNPCPositions` (`SceneMetrics.cs:727-745`): the nearest
+/// `SceneMetrics.ScanNPCPositions` (`SceneMetrics.cs:734-752`): the nearest
 /// active NPC of each type (for `WithinRangeOfNPC`) plus `TownNPCCount`.
 ///
 /// `TownNPCRectSize` is `AssumedConstantScreenSize.ToVector2() * 2f`
 /// (`:920`) = (3840, 2400) px, so the town rect is the player-centred
 /// ±1920 x ±1200 box; `Utils.CenteredRectangle(Vector2, Vector2)`
-/// (`Utils.cs:947-950`) truncates the origin toward zero.
+/// (`Utils.cs:961-964`) truncates the origin toward zero.
 fn scan_npc_positions(metrics: &mut SceneMetrics, npcs: &[Npc]) {
-    // `Utils.CenteredRectangle(Vector2, Vector2)` (`Utils.cs:947-950`): the
+    // `Utils.CenteredRectangle(Vector2, Vector2)` (`Utils.cs:961-964`): the
     // origin truncates, the size is the vector cast to int.
     let rect_x = (metrics.center[0] - TOWN_NPC_RECT_SIZE.0 * 0.5) as i32;
     let rect_y = (metrics.center[1] - TOWN_NPC_RECT_SIZE.1 * 0.5) as i32;
@@ -414,6 +414,32 @@ pub(crate) fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2
     )
 }
 
+/// `Main.GetAreaToLight()` (`Main.cs:65645-65659`): the tile rect of the
+/// camera view, `ScaledPosition`/`ScaledSize` under `Lighting.UsingNewLighting`
+/// (`Mode == LightMode.Color`, `Lighting.cs:75`) and the truncated unscaled
+/// screen rect (`Camera.UnscaledPosition`/`UnscaledSize`) in the legacy modes
+/// (White/Retro/Trippy). `floor(v / 16) - 1` on the leading edges, `+ 2` on
+/// the trailing ones.
+fn get_area_to_light(
+    light_mode: tr_core::lighting::LightMode,
+    camera: Vec2,
+    screen: Vec2,
+    zoom: f32,
+) -> (i32, i32, i32, i32) {
+    let (view_min, view_size) = if light_mode == tr_core::lighting::LightMode::Color {
+        camera_scaled_rect(camera, screen, zoom)
+    } else {
+        ((camera - screen * 0.5).trunc(), screen)
+    };
+    let view_max = view_min + view_size;
+    (
+        (view_min.x / 16.0).floor() as i32 - 1,
+        (view_min.y / 16.0).floor() as i32 - 1,
+        (view_max.x / 16.0).floor() as i32 + 2,
+        (view_max.y / 16.0).floor() as i32 + 2,
+    )
+}
+
 /// `Main.gameMenu`: a legacy menu or a front-end screen, EXCEPT the in-world
 /// virtual keyboard (`ChestRename` / `SignEdit`). `IngameFancyUI.OpenVirtualKeyboard`
 /// (`IngameFancyUI.cs:86-160`) only sets `Main.editSign` / `Main.editChest` /
@@ -458,7 +484,7 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
         npcs,
         ..
     } = app;
-    // `Sandstorm.EmitDust` (`Main.cs:17247`): the flying sand spawns off the
+    // `Sandstorm.EmitDust` (`Main.cs:17522`): the flying sand spawns off the
     // stored `SceneMetrics` (vanilla's last-scan persistence).
     let show = sandstorm.show_sandstorm_visuals(
         app.scene_metrics.zone_sandstorm,
@@ -477,7 +503,7 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
         *zoom,
         app.gfx_quality.max_dust_to_draw,
     );
-    // W4-g11 — `Main.snowing()` (`Main.cs:17238`; `:17247`'s
+    // W4-g11 — `Main.snowing()` (`Main.cs:17513`; `:17522`'s
     // `Sandstorm.EmitDust` follows it). The flakes spawn into the shared
     // pool on `NamedRngs::global()`, the retired `rain.rs` `Snowflake`
     // stand-in is gone.
@@ -527,8 +553,8 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
 }
 
 /// The per-frame scene update, fused from the TR_ pins; the
-/// `SceneMetrics.Scan` (`Main.cs:62560` / `UpdateSceneMetrics`, vanilla
-/// draw-side from the lighting engines) + `SceneState.Update` (`:17816`) +
+/// `SceneMetrics.Scan` (`Main.cs:64227` / `UpdateSceneMetrics`, vanilla
+/// draw-side from the lighting engines) + `SceneState.Update` (`:18096`) +
 /// the `ApplyVisuals` driver. The emitters (`snowing` / `Sandstorm.EmitDust`,
 /// `Main.cs:17513`/`:17522`) run in their C# pre-step slot
 /// ([`emit_weather_dust`], `app/frame/world.rs::update_world_frame`); only
@@ -537,7 +563,7 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
 /// regardless of `TR_POST` — the C# update runs unconditionally and the
 /// driver output is simply unconsumed without the post pipeline.
 ///
-/// `Sandstorm.UpdateTime` (`Main.cs:64966`) and the wind walk moved onto the
+/// `Sandstorm.UpdateTime` (`Main.cs:66803`) and the wind walk moved onto the
 /// shared 60 Hz world tick (M1.4-BG-22, `world_sim::weather::update_world_tick`,
 /// which `frame()` runs before `update_rain`/this scan): the wind and the
 /// sandstorm state read here are same-frame fresh, no longer the one-draw-frame
@@ -564,10 +590,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // The world tick earlier this frame gates its sandstorm arm on
     // `forced_severity` too, so the pin holds from the first tick.
     apply_scene_forces_from_env(scene_state, sandstorm);
-    // The stored-metrics `Main.snowing()` view rect (`Camera.ScaledPosition` /
-    // `ScaledSize`): the scan's `visual_area` below reads the same fold.
-    let (scaled_position, scaled_size) = camera_scaled_rect(*camera, screen, *zoom);
-    // `Main.UpdateSceneMetrics` (`Main.cs:62560`): the scan center is the
+    // `Main.UpdateSceneMetrics` (`Main.cs:64227`): the scan center is the
     // local player's center; headless shots (TR_NOPLAYER) stand in the camera.
     let center = player
         .as_ref()
@@ -576,18 +599,15 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             [cx, cy]
         })
         .unwrap_or([camera.x, camera.y]);
-    // `Main.GetAreaToLight()` (`Main.cs:65645-65658`) then `.Inflate(28, 28)`
-    // (`:62537`): the view rect in tiles, one tile of slack on the leading
-    // edges and two on the trailing ones. `ScaledPosition`/`ScaledSize` are
-    // the world-space view rect built above (not `screen / bare_zoom`).
-    let view_min = scaled_position;
-    let view_max = scaled_position + scaled_size;
-    let visual_area = (
-        (view_min.x / 16.0).floor() as i32 - 1 - 28,
-        (view_min.y / 16.0).floor() as i32 - 1 - 28,
-        (view_max.x / 16.0).floor() as i32 + 2 + 28,
-        (view_max.y / 16.0).floor() as i32 + 2 + 28,
-    );
+    // `Main.GetAreaToLight()` (`Main.cs:65647-65653`) then `.Inflate(28, 28)`
+    // (`Main.cs:64248`): the view rect in tiles, one tile of slack on the
+    // leading edges and two on the trailing ones. The rect is mode-dependent:
+    // `ScaledPosition`/`ScaledSize` only for `Lighting.UsingNewLighting`
+    // (`Mode == LightMode.Color`, `Lighting.cs:75`); the legacy modes
+    // (White/Retro/Trippy) use the unscaled screen rect
+    // (`Camera.UnscaledPosition`/`UnscaledSize`).
+    let (l, t, r, b) = get_area_to_light(app.light_mode, *camera, screen, *zoom);
+    let visual_area = (l - 28, t - 28, r + 28, b + 28);
     // `Main.UpdateSceneMetrics`'s capture gate (`Main.cs:64229-64232`):
     // `if (CaptureManager.Instance.IsCapturing) return;` — the metrics scan
     // freezes while a capture renders (the chunk draws read the parked
@@ -614,7 +634,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             npcs,
         )
     };
-    // `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:747+`) plus the
+    // `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:754-781`) plus the
     // `ScreenObstruction`/`ScreenDarkness` inputs. Vanilla reads them off
     // `PerspectivePlayer` / `Main.npc[]`; the port has neither field, so the
     // driver fills the metrics directly. These fills sit inside
@@ -623,20 +643,48 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         if let Some(p) = player.as_ref() {
             // `Player.headcovered` (`Player.cs:11826-11829`): buff 163.
             metrics.headcovered = p.buffs.find_buff_index(163).is_some();
-            // `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:770-773`,
+            // `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:777-780`,
             // W4-f33): `player.happyFunTorchTime` → InTorchGodMinigame (the
             // music ladder's track-101 gate, `Main.cs:12542`).
             metrics.in_torch_god_minigame = p.torch_god.happy_fun_torch_time;
-            // `Player.DoUnbreakableWallScan` (`Player.cs:28606-28619`) behind
-            // the `Main.dualDungeonsSeed` gate (`:28608`).
-            metrics.inside_unbreakable_walls = world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
-                && tr_core::scene::inside_unbreakable_walls(
-                    world,
-                    (metrics.center[0] as i32) >> 4,
-                    (metrics.center[1] as i32) >> 4,
-                );
+            // `Player.DoUnbreakableWallScan` (`Player.cs:28837-28855`): the
+            // local scan runs behind the `Main.dualDungeonsSeed` gate
+            // (`:28839`) but is SKIPPED on a client (`Main.netMode == 1`,
+            // `:28839`), which only consumes the server's module-14 broadcast
+            // (`UnbreakableWallScan.cs:17`, `Player.cs:28850-28853`).
+            if matches!(app.net, crate::app::NetRole::Client(_)) {
+                metrics.inside_unbreakable_walls = app
+                    .net_stores
+                    .unbreakable_walls
+                    .get(&(app.local_id as u8))
+                    .copied()
+                    .unwrap_or(false);
+            } else {
+                metrics.inside_unbreakable_walls = world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+                    && tr_core::scene::inside_unbreakable_walls(
+                        world,
+                        (metrics.center[0] as i32) >> 4,
+                        (metrics.center[1] as i32) >> 4,
+                    );
+                // `:28850-28853`: the host (`netMode == 2`) broadcasts a flip.
+                if metrics.inside_unbreakable_walls
+                    != app.scene_metrics.inside_unbreakable_walls
+                {
+                    if let crate::app::NetRole::Host(server) = &app.net {
+                        server.broadcast(&crate::net::S2c::NetModule {
+                            module: crate::app::netmodules::module_id::UNBREAKABLE_WALL,
+                            body: <crate::app::netmodules::UnbreakableWall as crate::app::netmodules::ModuleBody>::encode(
+                                &crate::app::netmodules::UnbreakableWall {
+                                    player: app.local_id as u8,
+                                    inside: metrics.inside_unbreakable_walls,
+                                },
+                            ),
+                        });
+                    }
+                }
+            }
             // `DangerousDungeonCurse` (`DangerousDungeonCurse.cs:5-55`).
             metrics.curse_progress_needed = tr_core::scene::curse_progress_needed(
                 metrics.zone_lihzhard_temple,
@@ -655,7 +703,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 world.downed_slime_king || world.downed_eoc,
             );
         }
-        // `SceneMetrics.AddPlayerEffects`' held-item arms (`:750-761`):
+        // `SceneMetrics.AddPlayerEffects`' held-item arms (`SceneMetrics.cs:757-768`):
         // holding a Water (148) / Peace (3117) / Shadow (5322) Candle raises
         // the matching zone even with no candle tile in the window. The
         // inventory lives on the App (`Player` carries no copy).
@@ -666,7 +714,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             _ => {}
         }
         // `SceneMetrics.AddPlayerEffects`' held music box (`:769-776`): the
-        // `Player.ApplyMusicBox` map (`Player.cs:16097-16403`). The Rust
+        // `Player.ApplyMusicBox` map (`Player.cs:16099-16401`). The Rust
         // `Player` carries no `musicBox`/`musicBoxSilence` field (C#
         // `Player.cs:2006/:2026`), so the held item is read here instead.
         if let Some(kind) = app.inventory.get(app.selected).map(|slot| slot.kind) {
@@ -684,9 +732,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 }
             }
         }
-        // `ScreenDarkness.Update`'s `Main.npc[]` walk (`:17-32`): both kinds
-        // with an arm — Duke Fishron (370, phase 10 or 9-with-timer) and the
-        // Wall of Flesh (113).
+        // `GameContent/Events/ScreenDarkness.cs:17-32` (`ScreenDarkness.Update`)'s
+        // `Main.npc[]` walk: both kinds with an arm — Duke Fishron (370, phase
+        // 10 or 9-with-timer) and the Wall of Flesh (113).
         metrics.screen_darkness_npcs = npcs
             .iter()
             .filter(|n| n.hp > 0 && matches!(n.kind, NpcKind::WallOfFlesh | NpcKind::DukeFishron))
@@ -708,30 +756,30 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             })
             .collect();
     }
-    // `Main.SceneState.Update` (`Main.cs:17816`); the `skipTransitions` the
-    // manage calls read is the pre-update value — vanilla flips it at `:62`,
+    // `Main.SceneState.Update` (`Main.cs:18096`); the `skipTransitions` the
+    // manage calls read is the pre-update value — vanilla flips it at `:65`,
     // after `ApplyVisuals` inside `Update`.
     let skip = scene_state.skip_transitions;
-    // `Main.getGoodWorld` (`SceneState.cs:261`): the FTW seed gate.
+    // `Main.getGoodWorld` (`SceneState.cs:307`): the FTW seed gate.
     scene_state.for_the_worthy = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     scene_state.update(&metrics);
     // M6-AUDIO-1: the SceneState blizzard loops' sound half
-    // (`SceneState.cs:189-253`, inside `ApplyVisuals` — hence inside the
+    // (`SceneState.cs:235-298`, inside `ApplyVisuals` — hence inside the
     // port's `SceneState::update` call). The gate is the raw
-    // `metrics.ZoneRain && metrics.ZoneSnow` (`:80`); the cloud-alpha /
+    // `metrics.ZoneRain && metrics.ZoneSnow` (`:102`); the cloud-alpha /
     // outside-weather split and the ±0.01 ramp are
     // `ambient_sound::blizzard_loop_volumes`. The whole call chain runs only
     // in game (the C# `SceneState.Update` is under `!gameMenu`, `:17802`), so
     // the loops freeze at their last volume in menus.
     //
     // S1-E-23: the loops ride the tracked-sound layer verbatim
-    // (`SceneState.cs:197-247`) — the ensure-plays behind the dead
+    // (`SceneState.cs:241-255`) — the ensure-plays behind the dead
     // `SlotId`s, the split landing on the `ActiveSound.Volume` override,
     // and the `SlotId.Invalid` drops when the sound died at volume 0.
     let blizzard_on = metrics.zone_rain && metrics.zone_snow;
-    // `SceneState.MoveTowards` (`SceneState.cs:472-491`) SNAPS to the target
+    // `SceneState.MoveTowards` (`SceneState.cs:519-538`) SNAPS to the target
     // when `skipTransitions` is set (the load frame); the ramp only runs
     // otherwise. Feed the snapped start into the shared ±0.01 ramp so the
     // load frame starts at 1.0/0.0 instead of one step in.
@@ -752,7 +800,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             blizzard_start,
         );
     scene_state.blizzard_sound_volume = blizzard_volume;
-    // `:197-206`: while blizzard, both sounds exist (a dead slot re-plays).
+    // `:241-255`: while blizzard, both sounds exist (a dead slot re-plays).
     if blizzard_on {
         if app
             .audio
@@ -773,7 +821,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 .play_tracked_global(crate::ambient_sound::blizzard_inside_loop_style());
         }
     }
-    // `:222-247`: the split as the volume override; a dead sound and a zero
+    // `:256-293`: the split as the volume override; a dead sound and a zero
     // volume drop the slot.
     if blizzard_volume > 0.0 {
         if app
@@ -807,7 +855,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             inside.volume = inside_volume;
         }
     } else {
-        // `:236-245`: mute the live instances, drop the dead slots.
+        // `:275-293`: mute the live instances, drop the dead slots.
         match app
             .audio
             .get_active_sound_mut(scene_state.strong_blizzard_sound)
@@ -841,8 +889,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // overwrite from `bgAlphaFrontLayer[1]` + `bgDelay = 1000` before
     // `SetBackColor` (F568 c3144). `Main.gameMenu` excludes the in-world
     // virtual keyboard (`IngameFancyUI.OpenVirtualKeyboard` never sets it).
-    let in_game_menu_or_server = game_menu(app.menu.is_some(), app.front.as_ref())
-        || matches!(app.net, crate::app::NetRole::Host(_));
+    let menu_now = game_menu(app.menu.is_some(), app.front.as_ref());
+    let in_game_menu_or_server =
+        menu_now || matches!(app.net, crate::app::NetRole::Host(_));
     if in_game_menu_or_server {
         *bg_delay = 1000;
     }
@@ -871,8 +920,10 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     let mut c = back.bg;
     // `ModifyHorizonLight` (`Main.cs:63921`) — the same blend the frame's
     // light-map sky colour takes, so the filters see the tinted tileColor.
-    // The `ShouldDrawSurfaceBackground` gate reads remix only (see draw.rs).
-    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+    // `NextHorizonRenderer.cs:156-159` gates it on
+    // `Main.ShouldDrawSurfaceBackground()` (`Main.cs:61306-61318`): a remix
+    // world's front end (`game_menu`) still applies it.
+    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) || menu_now {
         crate::render::sky::modify_horizon_light(
             &mut c,
             world.moon_phase,
@@ -1779,5 +1830,30 @@ mod tests {
         let (pos, size) = camera_scaled_rect(camera, small, 1.0);
         assert_eq!(size, small);
         assert_eq!(pos, camera - small * 0.5);
+    }
+
+    /// `Main.GetAreaToLight()` (`Main.cs:65647-65653`): the scaled rect only
+    /// under `Lighting.UsingNewLighting` (`LightMode::Color`); White/Retro/
+    /// Trippy scan the unscaled screen rect (camera - screen/2, size = screen).
+    #[test]
+    fn get_area_to_light_switches_to_the_unscaled_rect_in_legacy_modes() {
+        use tr_core::lighting::LightMode;
+        let screen = Vec2::new(1280.0, 720.0);
+        let camera = Vec2::new(4800.0, 800.0);
+        // Color, zoom 2: ScaledPosition (4480, 620), ScaledSize (640, 360),
+        // so max (5120, 980): floor(/16) -> (280, 38) .. (320, 61) + 2.
+        assert_eq!(
+            get_area_to_light(LightMode::Color, camera, screen, 2.0),
+            (279, 37, 322, 63)
+        );
+        // Legacy modes: UnscaledPosition (4160, 440) + screen (1280, 720), so
+        // max (5440, 1160): floor(/16) -> (260, 27) .. (340, 72) + 2.
+        for mode in [LightMode::White, LightMode::Retro, LightMode::Trippy] {
+            assert_eq!(
+                get_area_to_light(mode, camera, screen, 2.0),
+                (259, 26, 342, 74),
+                "{mode:?} scans the unscaled rect"
+            );
+        }
     }
 }

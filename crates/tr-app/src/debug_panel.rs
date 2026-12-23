@@ -1445,7 +1445,14 @@ fn world_click(app: &mut App, row: usize) {
             // (`Main.cs:66578-66656`) with their own gates — the duration is
             // the C# `Next(32400, 54000)` draw, never a hardcoded midpoint.
             if app.world.slime_rain {
-                crate::world_sim::weather::stop_slime_rain(&mut app.world, app.rngs.global());
+                if app.is_client() {
+                    // `Main.cs:66629-66635`: the client branch clears the
+                    // clock to 0 with no RNG draw and no warning arm.
+                    app.world.slime_rain_time = 0.0;
+                    app.world.slime_rain = false;
+                } else {
+                    crate::world_sim::weather::stop_slime_rain(&mut app.world, app.rngs.global());
+                }
             } else {
                 let raining = app.rain.is_raining();
                 crate::world_sim::weather::start_slime_rain(

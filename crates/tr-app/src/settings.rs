@@ -108,10 +108,10 @@ pub struct Settings {
     /// `LoadSettings` accepts the pre-1.4 **integer** form too:
     /// `int.TryParse(text)` routes through `LanguageManager.SetLanguage(int)`
     /// → `GameCulture.FromLegacyId` (`Main.cs:4336-4345`; ids 1..12,
-    /// `GameCulture.cs:49-64`). [`Settings::parse`] maps such an id to the
+    /// `GameCulture.cs:49-60`, id table `:67-121`). [`Settings::parse`] maps such an id to the
     /// matching culture name, and an unknown id to `"en-US"`
     /// (`FromLegacyId`'s out-of-table fallback to `DefaultCulture`,
-    /// `GameCulture.cs:40-46`).
+    /// `GameCulture.cs:55-58`).
     pub language: String,
     /// `Main.autoSave`.
     pub auto_save: bool,
@@ -169,7 +169,7 @@ pub struct Settings {
     /// spellings (vanilla-last) while `to_json` writes only the vanilla name.
     pub hide_password: bool,
     /// `Main.SettingPlayWhenUnfocused`: default **false** — `static Main()`
-    /// (`Main.cs:66512`), persisted under `"PlayWhenUnfocused"` (`Put`
+    /// (`Main.cs:270`), persisted under `"PlayWhenUnfocused"` (`Put`
     /// `Main.cs:4468`, `Get` `:4609`). The menuMode 11 row inverts it into the
     /// "Pause When Unfocused" label ("Off" when the flag is true).
     pub play_when_unfocused: bool,
@@ -183,7 +183,7 @@ pub struct Settings {
     /// `Main.cs:4135`, `Get` `:4409`) — the port's old key was `"PickupText"`.
     pub pickup_text: bool,
     /// `Main.invasionProgressMode`: 0 off, 1 timed, 2 on; default **2** (On) —
-    /// `static Main()` (`Main.cs:67080`). Vanilla persists it under
+    /// `Main.cs:2029`. Vanilla persists it under
     /// `"InvasionBarMode"` (`Put` `Main.cs:4368`, `Get` `:4589`) — the port's
     /// old key was `"InvasionProgressMode"`. Kept as the raw `int` the C#
     /// `Get(ref int)` stores (an out-of-range file value survives; the port
@@ -202,12 +202,12 @@ pub struct Settings {
     /// at the boundary so the field stays "shown" (true prints `menu[242]` "On",
     /// `Main.cs:49935`), matching the row in `menu/pages.rs:333`.
     pub gamepad_instructions: bool,
-    /// `Main.bgScroll` (`Main.cs:2429`, a plain static): the "Parallax" slider
+    /// `Main.bgScroll` (`Main.cs:2625`, a plain static): the "Parallax" slider
     /// value, 0..=100 — the bar stores `(int)(value * 100f)` (`Main.cs:51642`)
     /// and the backdrop scrolls by `caveParallax = 1 - bgScroll / 500`
     /// (`Main.cs:50383`, `:51643`). Vanilla persists it under "BackgroundParallax"
     /// (`:4134`, read back at `:4407`). A fresh config still starts at 60, not 0:
-    /// `static Main()` seeds `caveParallax = 0.88f` (`Main.cs:66809`), the
+    /// `caveParallax = 0.88f` (`Main.cs:1212`), the
     /// `Get("Parallax", ref caveParallax)` finds no key so 0.88 survives, then
     /// `bgScroll = (int)((1f - 0.88f) * 500f)` = 60 and the trailing
     /// `Get("BackgroundParallax", ref bgScroll)` keeps it (`Main.cs:4405-4408`)
@@ -220,7 +220,7 @@ pub struct Settings {
     /// `"BackgroundParallax"` key did not parse.
     pub parallax_scroll: i32,
     /// `Main.FrameSkipMode`: 0 off, 1 on, 2 subtle (`FrameSkipMode.cs:3-8`);
-    /// default **2** (Subtle) — `static Main()` (`Main.cs:67204`).
+    /// default **2** (Subtle) — `Main.cs:2271`.
     pub frame_skip: u8,
     /// `Lighting.Mode` in the **port's internal** order (`LightMode.cs:3-9`'s
     /// mirror, `tr-core/src/lighting/params.rs:12-17`): 0 Color, 1 White,
@@ -235,7 +235,7 @@ pub struct Settings {
     /// port's old key was `"Quality"`. Kept as the raw `int` (`Get(ref int)`);
     /// only the label match clamps.
     pub quality: i32,
-    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1665`): default
+    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1766`): default
     /// **false** (`static Main()`, `Main.cs:67008`). NOT a config.json key
     /// — the only vanilla writer is the `slowliquids=1` line of the
     /// dedicated-server config file (`Main.LoadDedConfig`,
@@ -281,7 +281,7 @@ pub struct Settings {
     pub zoom: f32,
     /// `Main._uiScaleWanted` (`Main.cs:251`), the persisted **wanted** UI scale
     /// — the value `Main.SaveSettings` writes under `"UIScale"`
-    /// (`Put` `Main.cs:4201`, read back by `LoadSettings` `:4487`). The setter
+    /// (`Put` `Main.cs:4452`, read back by `LoadSettings` `:4744`). The setter
     /// (`Main.UIScale`, `:2755-2772`) stores the raw `value` here and clamps only
     /// the *used* value to `UIScaleMax` (`:2764-2768`, getter `:2774-2782`), so the
     /// wanted and the applied scale can differ; [`Settings::applied_ui_scale`]
@@ -299,15 +299,15 @@ pub struct Settings {
     /// state the boot pick leaves behind. A stored `true` therefore asks the
     /// *next* boot to re-pick the scale.
     pub reset_default_ui_scale: bool,
-    /// `Main.musicVolume`: default **1f** — `static Main()` (`Main.cs:66857`).
+    /// `Main.musicVolume`: default **1f** — `static Main()` (`Main.cs:1456`).
     /// Persisted under `"VolumeMusic"` (`Put` `Main.cs:4379`, `Get` `:4614`) —
     /// the port's old key was `"MusicVolume"`.
     pub music_volume: f32,
-    /// `Main.soundVolume`: default **1f** — `static Main()` (`Main.cs:66859`).
+    /// `Main.soundVolume`: default **1f** — `static Main()` (`Main.cs:1460`).
     /// Persisted under `"VolumeSound"` (`Put` `Main.cs:4377`, `Get` `:4612`) —
     /// the port's old key was `"SoundVolume"`.
     pub sound_volume: f32,
-    /// `Main.ambientVolume`: default **1f** — `static Main()` (`Main.cs:66858`).
+    /// `Main.ambientVolume`: default **1f** — `static Main()` (`Main.cs:1458`).
     /// Persisted under `"VolumeAmbient"` (`Put` `Main.cs:4378`, `Get` `:4613`) —
     /// the port's old key was `"AmbientVolume"`.
     pub ambient_volume: f32,
@@ -318,12 +318,12 @@ pub struct Settings {
     /// `MinimapFrameManager.cs:13-18`: the active minimap frame style key
     /// (`"Default"`, `"Golden"`, ...; unknown names fall back to index 0).
     pub minimap_frame: String,
-    /// `Main.mouseColor` (`Main.cs:67199`, default `new Color(255, 50, 95)`):
+    /// `Main.mouseColor` (`Main.cs:2251`, default `new Color(255, 50, 95)`):
     /// the cursor colour the menuMode 25 screen edits (`Main.cs:50324`).
     /// Vanilla persists R/G/B only (`:4164-4176`, `:4448-4460`), so the alpha
     /// byte stays 255.
     pub mouse_color: [u8; 4],
-    /// `Main.MouseBorderColor` (`Main.cs:66514`, default
+    /// `Main.MouseBorderColor` (`Main.cs:278`, default
     /// `new Color(64, 64, 64, 64)`): the smart-cursor border colour the
     /// menuMode 252 screen edits (`Main.cs:50346`). Vanilla persists R/G/B/A
     /// (`:4179-4197`, `:4462-4478`).
@@ -339,7 +339,7 @@ pub struct Settings {
     /// screen's set, seeded from the persisted RGBA at load (`:4893-4894`,
     /// alpha included). Not persisted (`Main.cs:4179-4197`).
     pub mouse_border_color_sliders: ColorSlidersSet,
-    /// `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`, default
+    /// `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:2191`, default
     /// true): the "Smart Cursor Mode" row of menuMode 1125
     /// (`Main.cs:50269-50277`).
     pub smart_cursor_toggle: bool,
@@ -402,7 +402,7 @@ pub struct Settings {
     /// "Heat Distortion" row (`Main.cs:50127-50132`). Vanilla key
     /// `"UseHeatDistortion"` (`Put` `:4160`, `Get` `:4437`).
     pub use_heat_distortion: bool,
-    /// `Main.WaveQuality` (`Main.cs:427`, default 3 at `:66571`): the "Waves
+    /// `Main.WaveQuality` (`Main.cs:435`, default 3): the "Waves
     /// Quality" row cycles `(q + 1) % 4` (`Main.cs:50144`); the label reads
     /// 1 Low, 2 Medium, 3 High, anything else Off (`Main.cs:50134-50143`).
     /// Vanilla key `"WaveQuality"` (`Put` `:4162`), load-clamped to 0..=3
@@ -461,12 +461,12 @@ pub struct Settings {
     /// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:42`): the
     /// menuMode 1112 "Boss Health Bar Numbers" row (`Main.cs:49967-49971`).
     /// The default is **true** — the static constructor sets it
-    /// (`BigProgressBarSystem.cs:259`), so the field's `false` never shows.
-    /// Vanilla key `"ShowBossBarHealthText"` (`Put` `:231`, `Get` `:236`).
+    /// (`BigProgressBarSystem.cs:42`), so the field's `false` never shows.
+    /// Vanilla key `"ShowBossBarHealthText"` (`Put` `:153`, `Get` `:158`).
     /// Stored only: P4's boss bar draws the numbers unconditionally.
     pub boss_bar_text: bool,
-    /// `Main.FlashyEffectsInterface` (`Main.cs:439`, default true in the
-    /// static block `:66578`): the menuMode 1112 "Inventory Effects" row
+    /// `Main.FlashyEffectsInterface` (`Main.cs:447`, default true): the
+    /// menuMode 1112 "Inventory Effects" row
     /// (`Main.cs:49973-49979`). Vanilla key `"FlashyEffectsInterface"`
     /// (`Put` `:4216`, `Get` `:4351`).
     pub flashy_effects_interface: bool,
@@ -520,7 +520,7 @@ pub struct Settings {
     /// `Next(3)` pick when `title_music_style == Random` (`:4770-4773`).
     /// Not persisted; recomputed by [`Settings::parse`].
     pub title_music_random: crate::audio::TitleMusicStyle,
-    /// `Main._lastLoadedPacks` / `SaveResourcePacks` (`Main.cs:6523-6536`):
+    /// `Main._lastLoadedPacks` / `SaveResourcePacks` (`Main.cs:6806-6821`):
     /// the `"ResourcePacks"` config array — one `{FileName, Enabled,
     /// SortingOrder}` entry per pack (`ResourcePackList.ToJson`,
     /// `IO/ResourcePackList.cs:47-53`). The selection menu's Back writes
@@ -540,6 +540,13 @@ pub struct Settings {
     /// `Disable` never removes (`:527-534`). A JSON array, so [`load`]
     /// extracts it whole and [`to_json`] writes it compact on one line.
     pub secret_seeds: Vec<String>,
+    /// Unmodelled `config.json` entries loaded from the file — the vanilla
+    /// `SaveSettings` keys this port has no field for (`UPnPEnabled`,
+    /// `ClientUUID`, `Support4K`, `DisplayScreen`, `CraftingControlMode`, …,
+    /// `Main.cs:4364-4472`) plus any hand-added key. Kept verbatim and merged
+    /// back by [`Settings::to_json`], so a save never drops them from a file a
+    /// vanilla install also reads. Empty for a fresh default.
+    pub extra_config: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -573,12 +580,12 @@ impl Default for Settings {
             display_height: 900,
             map_enabled: true,
             hide_password: false,
-            // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:66512`).
+            // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:270`).
             play_when_unfocused: false,
             // `Main.ThrottleWhenInactive = true` (`Main.cs:2275`).
             throttle_when_inactive: true,
             pickup_text: true,
-            // `Main.invasionProgressMode = 2` (`Main.cs:67080`) — the
+            // `Main.invasionProgressMode = 2` (`Main.cs:2029`) — the
             // "Event Progress Bar: On" row of menuMode 1112.
             event_progress: 2,
             placement_preview: true,
@@ -589,7 +596,7 @@ impl Default for Settings {
             // for it; the port stores the shown bit.
             gamepad_instructions: true,
             parallax_scroll: 60,
-            // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:67204`), i.e.
+            // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:2271`), i.e.
             // the enum's 2 (`Terraria/Enums/FrameSkipMode.cs:3-8`).
             frame_skip: 2,
             light_mode: 0,
@@ -609,8 +616,8 @@ impl Default for Settings {
             // `Main.shouldSetDefaultUIScale = true` (`Main.cs:2323`) — the
             // fresh-install state before the first `TryPickingDefaultUIScale`.
             reset_default_ui_scale: true,
-            // `Main.musicVolume = 1f` (`Main.cs:66857`), `Main.ambientVolume =
-            // 1f` (`:66858`), `Main.soundVolume = 1f` (`:66859`) — the
+            // `Main.musicVolume = 1f` (`Main.cs:1456`), `Main.ambientVolume =
+            // 1f` (`:1458`), `Main.soundVolume = 1f` (`:1460`) — the
             // `static Main()` values, not the 0.75 the port used before.
             music_volume: 1.0,
             sound_volume: 1.0,
@@ -621,29 +628,29 @@ impl Default for Settings {
             title_music_random: crate::audio::TitleMusicStyle::Current,
             map_scale: 1.0,
             minimap_frame: "Default".to_string(),
-            mouse_color: [255, 50, 95, 255],      // Main.cs:67199
-            mouse_border_color: [64, 64, 64, 64], // Main.cs:66514
+            mouse_color: [255, 50, 95, 255],      // Main.cs:2251
+            mouse_border_color: [64, 64, 64, 64], // Main.cs:278
             // The same seed `LoadSettings` applies to the two `ColorSlidersSet`
             // statics after the reads (`Main.cs:4892-4894`): `SetHSL(color)`,
             // plus the border set's `Alpha = A / 255f`.
             mouse_color_sliders: ColorSlidersSet::from_rgb([255, 50, 95, 255]),
             mouse_border_color_sliders: ColorSlidersSet::from_color([64, 64, 64, 64]),
-            smart_cursor_toggle: true,            // Main.cs:67178
+            smart_cursor_toggle: true,            // Main.cs:2191
             smart_axe_first: false,               // Player.cs:334
             smart_blocks: false,                  // Player.cs:331
             smart_doors: 2,                       // DoorOpeningHelper.cs:216 (EnabledForEverything)
             hover_control: 0,                     // Player.cs:407 (Hold)
             dash_control: 0,                      // Player.cs:366 (AllowDoubleTap)
             glyph_style: crate::input_profiles::DEFAULT_GLYPH_STYLE, // Main.cs:4621 (-1)
-            auto_reuse_all: false,                // Main.cs:261
+            auto_reuse_all: false,                // Main.cs:264
             lock_on_priority: 2,                  // Main.cs:4496-4505
-            use_storm_effects: true,              // Main.cs:66572
-            foreground_sunlight: true,            // Main.cs:66574
-            use_heat_distortion: true,            // Main.cs:66573
-            wave_quality: 3,                      // Main.cs:66571
-            use_screen_shake: true,               // Main.cs:66575
-            flashy_effects_world: true,           // Main.cs:66576
-            reversed_armor_bonuses: false,        // Main.cs:273
+            use_storm_effects: true,              // Main.cs:437
+            foreground_sunlight: true,            // Main.cs:441
+            use_heat_distortion: true,            // Main.cs:439
+            wave_quality: 3,                      // Main.cs:435
+            use_screen_shake: true,               // Main.cs:443
+            flashy_effects_world: true,           // Main.cs:445
+            reversed_armor_bonuses: false,        // Main.cs:276
             disable_left_shift_trash: true,       // ItemSlot.cs:28
             quick_trash: false,                   // ItemSlot.cs:30
             favorite_key: "LeftAlt".into(),       // Main.cs:2189,2245
@@ -651,7 +658,7 @@ impl Default for Settings {
             portrait_preference: 0,               // Main.cs:2331 (Detailed)
             boss_bar_text: true,                  // BigProgressBarSystem.cs:42
             flashy_effects_interface: true,       // Main.cs:447
-            opaque_tooltip_box: true,             // Main.cs:66513
+            opaque_tooltip_box: true,             // Main.cs:272
             // `Player.Settings.ShowLoadoutShareHint = true` (static ctor,
             // `Player.cs:368`).
             show_loadout_share_hint: true,
@@ -660,12 +667,13 @@ impl Default for Settings {
             // `Main._needsLanguageSelect` starts `true` (`Main.cs:2453`); a
             // loaded file clears it when it carries a `"Language"` key (`:4592`).
             needs_language_select: true,
-            // `prefs.Get("ResourcePacks", new JArray())` (`Main.cs:6525`).
+            // `prefs.Get("ResourcePacks", new JArray())` (`Main.cs:6810`).
             resource_packs: serde_json::Value::Array(vec![]),
             // `SecretSeedsTracker._seedsForConfig` starts empty
             // (`SecretSeedsTracker.cs:8`); `PrepareInterface` fills it from the
             // config only once something unlocked (`:21-40`).
             secret_seeds: Vec::new(),
+            extra_config: serde_json::Map::new(),
         }
     }
 }
@@ -893,7 +901,7 @@ impl Settings {
     /// raw file bytes.
     fn from_config_value(v: &serde_json::Value) -> Self {
         let mut me = Self::parse_lines(&value_lines(v));
-        // `LoadResourcePacks` (`Main.cs:6523-6526`): `prefs.Get("ResourcePacks",
+        // `LoadResourcePacks` (`Main.cs:6806-6811`): `prefs.Get("ResourcePacks",
         // new JArray())`. The line-based [`Self::parse`] cannot walk a JSON
         // array, so the whole-file parse extracts it here; a non-array value
         // keeps the empty default (the `Get` fallback).
@@ -903,6 +911,9 @@ impl Settings {
         // (`SecretSeedsTracker.cs:16-40`); a missing/non-array key keeps the
         // empty default.
         me.secret_seeds = secret_seeds_from_value(v);
+        // Keep the top-level entries the port does not model (the ~24 vanilla
+        // `SaveSettings` keys without a port field) verbatim for the write-back.
+        me.extra_config = extra_config_from_value(v);
         // `_needsLanguageSelect = !configuration.Contains("Language")`
         // (`Main.cs:4592`): key presence, not a usable value, decides it.
         me.needs_language_select = v.get("Language").is_none();
@@ -922,7 +933,7 @@ impl Settings {
     /// port's own configs.
     ///
     /// Boolean tokens follow `Preferences.Get<bool>`
-    /// (`Terraria/IO/Preferences.cs:171-192`): a JSON `true`/`false` is taken
+    /// (`Terraria/IO/Preferences.cs:193-224`): a JSON `true`/`false` is taken
     /// as-is, a number is `!= 0`, a `"true"`/`"True"` string converts through
     /// `Convert.ToBoolean`, and a `null`/unconvertible token keeps the field's
     /// current value (the C# `try`/`catch` default arm). Each arm passes the
@@ -1364,7 +1375,7 @@ impl Settings {
                     // (`SelectionHolder.cs:67-88`) and stores that canonical
                     // key back into `ActiveSelectionConfigKey`, so a later
                     // `Configuration_Save` writes `"Default"` (the first
-                    // `CreateAndAdd`, `MinimapFrameManager.cs:25-33`).
+                    // `CreateAndAdd`, `MinimapFrameManager.cs:34-42`).
                     let bare = json_bare_string(value);
                     me.minimap_frame =
                         if crate::menu::MINIMAP_FRAME_KEYS.contains(&bare.as_str()) {
@@ -1604,9 +1615,9 @@ impl Settings {
                     me.portrait_preference = pref_num::<i32>(value, me.portrait_preference)
                 }
                 // `BigProgressBarSystem.Configuration_Save` writes
-                // `"ShowBossBarHealthText"` (`BigProgressBarSystem.cs:231`),
-                // read back at `:236` — a missing key keeps the static-ctor
-                // `true` (`:259`).
+                // `"ShowBossBarHealthText"` (`BigProgressBarSystem.cs:153`),
+                // read back at `:158` — a missing key keeps the static-ctor
+                // `true` (`:42`).
                 "ShowBossBarHealthText" => me.boss_bar_text = pref_bool(value, me.boss_bar_text),
                 // `configuration.Put("FlashyEffectsInterface",
                 // Main.FlashyEffectsInterface)` (`Main.cs:4466`, read back at
@@ -1806,6 +1817,9 @@ impl Settings {
     /// `Main.cs:4377-4379`, `:4451-4453`) — rounding to 3 decimals would lose
     /// the stored value.
     pub fn to_json(&self) -> String {
+        // `SaveSettings` writes the vanilla `Put` set; unmodelled keys loaded
+        // from the file ride along verbatim after the port's bind rows.
+        let trailing = format!("{}{}", self.bind_block(), self.extra_block());
         format!(
             "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"MultiplayerNPCSmoothingRange\": {},\n  \"Language\": \"{}\",\n  \"KeyFavoriteModifier\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
@@ -1926,7 +1940,7 @@ impl Settings {
             self.title_music_style.as_str(),
             // The Task 5 keys, written under the vanilla names (`Main.cs:4417`,
             // `:4413`, `:4414`, `:4471`, `:4467`, `:4427`, `:4470`;
-            // `BigProgressBarSystem.cs:231`; `PlayerResourceSetsManager.cs:37`).
+            // `BigProgressBarSystem.cs:153`; `PlayerResourceSetsManager.cs:37`).
             self.reversed_armor_bonuses,
             self.disable_left_shift_trash,
             self.quick_trash,
@@ -1936,7 +1950,7 @@ impl Settings {
             self.flashy_effects_interface,
             self.opaque_tooltip_box,
             self.show_loadout_share_hint,
-            // `SaveResourcePacks` (`Main.cs:6528-6536`): the live pack list's
+            // `SaveResourcePacks` (`Main.cs:6813-6821`): the live pack list's
             // `ToJson` — compact on one line so [`Self::parse`]'s line walk
             // stays intact (the field's doc).
             self.resource_packs,
@@ -1945,8 +1959,32 @@ impl Settings {
             // array on one line (the field's doc).
             secret_seeds_json(&self.secret_seeds),
             json_escape(&self.minimap_frame),
-            self.bind_block(),
+            trailing,
         )
+    }
+
+    /// The loaded unmodelled `config.json` entries ([`Self::extra_config`]) as
+    /// comma-prefixed `"Key": <compact JSON value>` lines appended after the
+    /// modelled keys, so [`Settings::to_json`] keeps the vanilla keys the port
+    /// does not model (`Main.cs:4364-4472`).
+    fn extra_block(&self) -> String {
+        let mut out = String::new();
+        for (key, value) in &self.extra_config {
+            out.push_str(&format!(",\n  \"{}\": {}", json_escape(key), value));
+        }
+        out
+    }
+
+    /// `SecretSeedsTracker.PrepareInterface` (`SecretSeedsTracker.cs:21-40`) as
+    /// called from `UIWorldCreation`'s `ClearSeed` →
+    /// `PreparePreviouslyUnlockedSecretSeeds` (`UIWorldCreation.cs:318`/`:532`,
+    /// `:201-204`): resolve every stored text through
+    /// `CheckInputForSecretSeed`, drop the unknown ones, de-duplicate by
+    /// registry seed (`Distinct()`), replace each entry with the canonical
+    /// `TextThatWasUsedToUnlock` and sort. The load path keeps the raw list
+    /// (`SetstringsFromConfig`), so this runs when the world creation UI opens.
+    pub fn prepare_secret_seeds(&mut self) {
+        self.secret_seeds = normalise_secret_seeds(&self.secret_seeds);
     }
 
     /// `SecretSeedsTracker.AddSeedToTrack` (`SecretSeedsTracker.cs:47-55`):
@@ -1957,8 +1995,9 @@ impl Settings {
     /// removes an entry (`WorldGen.cs:527-534`), so the row survives as
     /// disabled until the config is edited. The stored text is the
     /// `CheckInputForSecretSeed` alnum+space-filtered input
-    /// (`WorldGen.cs:505-506`, `:51`) and the list stays sorted like
-    /// `PrepareInterface` leaves it (`:37-39`). Returns whether the list changed.
+    /// (`WorldGen.cs:505-506`, `:51`) and the row is appended **unsorted**
+    /// (`_seedsForConfig.Add`, `:51`); `PrepareInterface` sorts the list later
+    /// (`:38`). Returns whether the list changed.
     pub fn track_secret_seed(&mut self, text: &str) -> bool {
         let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
             return false; // `SeedHasSecret` false (`:49`)
@@ -1970,7 +2009,6 @@ impl Settings {
             return false; // `_seedsForInterface.Contains(seed)` (`:49`)
         }
         self.secret_seeds.push(secret_seed_unlock_text(text));
-        sort_secret_seed_texts(&mut self.secret_seeds);
         true
     }
 
@@ -2156,7 +2194,7 @@ fn pref_u8(token: &str, default: u8) -> u8 {
     pref_u8_opt(token).unwrap_or(default)
 }
 
-/// `Preferences.Get<bool>` (`Terraria/IO/Preferences.cs:171-192`) for one raw
+/// `Preferences.Get<bool>` (`Terraria/IO/Preferences.cs:193-224`) for one raw
 /// JSON token: a JSON bool is itself, a number is `!= 0` (both integer and
 /// floating forms, `Convert.ToBoolean`), a quoted `"true"`/`"false"` converts
 /// case-insensitively, and anything else (`null`, `"maybe"`) keeps `default` —
@@ -2192,8 +2230,8 @@ fn pref_bool(token: &str, default: bool) -> bool {
     default
 }
 
-/// `GameCulture.FromLegacyId` (`GameCulture.cs:32-46` + the id table
-/// `:49-64`): ids 1..12 name a culture, an id below 1 is clamped to 1, and an
+/// `GameCulture.FromLegacyId` (`GameCulture.cs:49-60` + the id table
+/// `:67-121`): ids 1..12 name a culture, an id below 1 is clamped to 1, and an
 /// unknown id falls back to `DefaultCulture` (English).
 fn legacy_language_name(id: i32) -> &'static str {
     match id {
@@ -2331,16 +2369,80 @@ fn json_bare_string(value: &str) -> String {
     out
 }
 
-/// One `f32` setting as the JSON number `Preferences.Save` writes through
-/// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`): Rust's shortest
-/// round-trip `Display` plus Newtonsoft's `EnsureDecimalPlace` (`1f` →
-/// `1.0`). Non-finite values keep their plain text (as before).
+/// One `f32` setting as JSON `Preferences.Save` writes through
+/// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`): Newtonsoft's
+/// `JsonConvert.ToString(float)` calls `EnsureDecimalPlace(value,
+/// value.ToString("R"))`, and the 1.4.6.2 build targets `net40`
+/// (`Terraria.csproj:7`), where .NET Framework's `"R"` is `"G7"` when the
+/// 7-digit text round-trips, else `"G9"` (e.g. `1.2345679f` → `1.23456788`,
+/// `0.33333334f` → `0.333333343`; `EnsureDecimalPlace` appends `.0` to a whole
+/// number). Non-finite values are the quoted JSON strings Json.NET's default
+/// `FloatFormatHandling.String` emits (`"NaN"`, `"Infinity"`, `"-Infinity"`),
+/// so `config.json` stays valid JSON for the next load (`PrefNum::from_str`
+/// parses those spellings back as `f32`).
 fn json_f32(value: f32) -> String {
-    let text = value.to_string();
-    if !value.is_finite() || text.contains('.') || text.contains('e') || text.contains('E') {
+    if !value.is_finite() {
+        return if value.is_nan() {
+            "\"NaN\"".to_string()
+        } else if value.is_sign_negative() {
+            "\"-Infinity\"".to_string()
+        } else {
+            "\"Infinity\"".to_string()
+        };
+    }
+    let mut text = net40_general_f32(value, 7);
+    if text
+        .parse::<f32>()
+        .map_or(true, |back| back.to_bits() != value.to_bits())
+    {
+        text = net40_general_f32(value, 9);
+    }
+    if text.contains('.') || text.contains('e') || text.contains('E') {
         text
     } else {
         format!("{text}.0")
+    }
+}
+
+/// .NET Framework `Single.ToString("G<digits>")` for a finite value: round to
+/// `digits` significant digits, emit fixed-point while the decimal exponent is
+/// in `-4..digits` and scientific (`E+0X`) outside, with trailing zeros and a
+/// bare decimal point stripped.
+fn net40_general_f32(value: f32, digits: usize) -> String {
+    let sci = format!("{:.*e}", digits - 1, value);
+    let (mantissa, exp_text) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let exponent: i32 = exp_text.parse().unwrap_or(0);
+    let negative = mantissa.starts_with('-');
+    let mantissa = mantissa.trim_start_matches('-');
+    let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let mut all: String = format!("{int_part}{frac_part}");
+    while all.len() > 1 && all.ends_with('0') {
+        all.pop();
+    }
+    let sign = if negative { "-" } else { "" };
+    if exponent >= -4 && exponent < digits as i32 {
+        if exponent < 0 {
+            let zeros = "0".repeat((-exponent - 1) as usize);
+            format!("{sign}0.{zeros}{all}")
+        } else {
+            let point = exponent as usize + 1;
+            if all.len() <= point {
+                let pad = point - all.len();
+                let mut out = all;
+                out.push_str(&"0".repeat(pad));
+                format!("{sign}{out}")
+            } else {
+                format!("{sign}{}.{}", &all[..point], &all[point..])
+            }
+        }
+    } else {
+        let mut m = all[..1].to_string();
+        if all.len() > 1 {
+            m.push('.');
+            m.push_str(&all[1..]);
+        }
+        let exp_sign = if exponent < 0 { '-' } else { '+' };
+        format!("{sign}{m}E{exp_sign}{:02}", exponent.abs())
     }
 }
 
@@ -2414,7 +2516,7 @@ fn value_lines(v: &serde_json::Value) -> String {
     out
 }
 
-/// `LoadResourcePacks` (`Main.cs:6523-6526`): the `"ResourcePacks"` array out
+/// `LoadResourcePacks` (`Main.cs:6806-6811`): the `"ResourcePacks"` array out
 /// of the whole-file value; a non-array (or missing) key keeps the empty
 /// `new JArray()` fallback [`Settings::default`] seeds.
 fn resource_packs_from_value(v: &serde_json::Value) -> serde_json::Value {
@@ -2484,13 +2586,14 @@ fn normalise_secret_seeds(seeds: &[String]) -> Vec<String> {
 }
 
 /// `SecretSeedsTracker.SetstringsFromConfig` (`Main.cs:4816`): the
-/// `"SecretSeeds"` string array out of the whole-file value, normalised by
-/// `PrepareInterface` (resolve, drop unknown, dedupe, canonical unlock text,
-/// sort). A missing key or a non-array keeps the empty start
-/// (`SecretSeedsTracker.cs:8`).
+/// `"SecretSeeds"` string array out of the whole-file value, kept **raw**
+/// (`_seedsForConfig.AddRange(seedStrings)`, `SecretSeedsTracker.cs:16-19`):
+/// the resolve/drop/dedupe/canonical/sort cleanup only runs in
+/// `PrepareInterface` ([`Settings::prepare_secret_seeds`]) when the world
+/// creation UI opens (`UIWorldCreation.cs:532`, `:201-204`). A missing key or
+/// a non-array keeps the empty start (`SecretSeedsTracker.cs:8`).
 fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
-    let raw: Vec<String> = v
-        .get("SecretSeeds")
+    v.get("SecretSeeds")
         .and_then(|seeds| seeds.as_array())
         .map(|seeds| {
             seeds
@@ -2498,8 +2601,141 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
                 .filter_map(|s| s.as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default();
-    normalise_secret_seeds(&raw)
+        .unwrap_or_default()
+}
+
+/// Keeps every top-level `config.json` entry the port does not model (the ~24
+/// vanilla `SaveSettings` keys with no port field, `Main.cs:4364-4472`), so
+/// [`Settings::to_json`] can write them back verbatim instead of dropping them.
+fn extra_config_from_value(v: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    if let Some(map) = v.as_object() {
+        for (key, value) in map {
+            if !config_key_modelled(key) {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The `config.json` keys [`Settings::parse`] / [`Settings::to_json`] own: the
+/// modelled vanilla names, the port's legacy aliases and the `Key*` bind rows.
+/// Everything else loaded from a file is preserved in
+/// [`Settings::extra_config`].
+fn config_key_modelled(key: &str) -> bool {
+    matches!(
+        key,
+        "ResetDefaultUIScale"
+            | "AutoSave"
+            | "AutoPause"
+            | "WorldRollbacksToKeep"
+            | "TeamNameplateDistance"
+            | "MultiplayerNPCSmoothingRange"
+            | "Language"
+            | "KeyFavoriteModifier"
+            | "Fullscreen"
+            | "WindowMaximized"
+            | "WindowBorderless"
+            | "ControllerGlyphs"
+            | "DisplayWidth"
+            | "DisplayHeight"
+            | "ThrottleWhenInactive"
+            | "MapEnabled"
+            | "HidePasswords"
+            | "HidePassword"
+            | "PlayWhenUnfocused"
+            | "SettingPlayWhenUnfocused"
+            | "ShowItemText"
+            | "PickupText"
+            | "LastLaunchedVersion"
+            | "InvasionBarMode"
+            | "InvasionProgressMode"
+            | "PlacementPreview"
+            | "HighlightNewItems"
+            | "MouseShowBuildingGrid"
+            | "GamepadDisableInstructionsDisplay"
+            | "GamepadInstructions"
+            | "BackgroundParallax"
+            | "Parallax"
+            | "FrameSkipMode"
+            | "FrameSkip"
+            | "LightingMode"
+            | "GraphicsQuality"
+            | "Quality"
+            | "BackgroundEnabled"
+            | "GoreVisualsAllowed"
+            | "BloodAndGore"
+            | "SettingsEnabled_MinersWobble"
+            | "MinersWobble"
+            | "SettingsEnabled_TilesSwayInWind"
+            | "TilesSwayInWind"
+            | "UseStormEffect"
+            | "UseHeatDistortion"
+            | "ForegroundSunlightEffects"
+            | "WaveQuality"
+            | "FlashyEffectsWorld"
+            | "UseScreenShake"
+            | "Zoom"
+            | "UIScale"
+            | "VolumeMusic"
+            | "MusicVolume"
+            | "VolumeSound"
+            | "SoundVolume"
+            | "VolumeAmbient"
+            | "AmbientVolume"
+            | "MapScale"
+            | "MouseColor"
+            | "MouseBorderColor"
+            | "SmartCursorToggle"
+            | "UseSmartAxeAfterSmartPickaxe"
+            | "UseSmartCursorForCommonBlocks"
+            | "DoorAutoOpeningMode"
+            | "HoverControlMode"
+            | "DashControlMode"
+            | "SettingsEnabled_AutoReuseAllItems"
+            | "CraftFromNearbyChests"
+            | "StackToChestsPreferredMode"
+            | "LockOnPriority"
+            | "TitleMusic"
+            | "ReverseUpDownForArmorSetBonuses"
+            | "DisableLeftShiftTrashCan"
+            | "DisableQuickTrash"
+            | "PlayerResourcesSet"
+            | "PortraitPreference"
+            | "ShowBossBarHealthText"
+            | "FlashyEffectsInterface"
+            | "SettingsEnabled_OpaqueBoxBehindTooltips"
+            | "ShowLoadoutShareHint"
+            | "ResourcePacks"
+            | "SecretSeeds"
+            | "MinimapFrame"
+            | "ThickMouseEdges"
+            | "ThickMouseEdgesPackedColor"
+            | "MouseColorR"
+            | "MouseColorG"
+            | "MouseColorB"
+            | "KeyUp"
+            | "KeyDown"
+            | "KeyLeft"
+            | "KeyRight"
+            | "KeyJump"
+            | "KeyThrowItem"
+            | "KeyInventory"
+            | "KeyQuickHeal"
+            | "KeyQuickMana"
+            | "KeyQuickBuff"
+            | "KeyUseHook"
+            | "KeyAutoSelect"
+            | "KeySmartCursor"
+            | "KeyMount"
+            | "KeyMapStyle"
+            | "KeyFullscreenMap"
+            | "KeyMapZoomIn"
+            | "KeyMapZoomOut"
+            | "KeyMapAlphaUp"
+            | "KeyMapAlphaDown"
+    )
 }
 
 /// Converts one entry of a colour `Dictionary<string, byte>`
@@ -2613,18 +2849,18 @@ mod tests {
         assert!(!s.auto_pause);
         assert!(s.map_enabled);
         assert!(!s.hide_password);
-        // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:66512`) — the
+        // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:270`) — the
         // port's `true` was a plain parity break.
         assert!(!s.play_when_unfocused);
         assert!(s.placement_preview);
         assert!(!s.tile_grid);
-        // `Main.bgScroll` is a plain static (`Main.cs:2429`) that a fresh config
-        // seeds to 60: `caveParallax = 0.88f` (`Main.cs:66809`) survives the
+        // `Main.bgScroll` is a plain static (`Main.cs:2625`) that a fresh config
+        // seeds to 60: `caveParallax = 0.88f` (`Main.cs:1212`) survives the
         // keyless `Get("Parallax", ...)`, then `(int)((1f - 0.88f) * 500f)` = 60
         // and the keyless `Get("BackgroundParallax", ...)` keeps it
         // (`Main.cs:4405-4408`).
         assert_eq!(s.parallax_scroll, 60);
-        // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:67204`), the
+        // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:2271`), the
         // enum's 2 (`FrameSkipMode.cs:3-8`) — the port's 0 (Off) was wrong.
         assert_eq!(s.frame_skip, 2);
         assert_eq!(s.light_mode, 0);
@@ -2634,21 +2870,21 @@ mod tests {
         assert!(!s.reduced_max_liquids);
         assert!(s.background);
         assert!(s.blood);
-        // `Main.invasionProgressMode = 2` (`Main.cs:67080`).
+        // `Main.invasionProgressMode = 2` (`Main.cs:2029`).
         assert_eq!(s.event_progress, 2);
-        // `Main.musicVolume = 1f` (`Main.cs:66857`), `Main.soundVolume = 1f`
-        // (`:66859`), `Main.ambientVolume = 1f` (`:66858`).
+        // `Main.musicVolume = 1f` (`Main.cs:1456`), `Main.soundVolume = 1f`
+        // (`:1460`), `Main.ambientVolume = 1f` (`:1458`).
         assert_eq!(s.music_volume, 1.0);
         assert_eq!(s.sound_volume, 1.0);
         assert_eq!(s.ambient_volume, 1.0);
         assert_eq!(s.map_scale, 1.0);
         assert_eq!(s.minimap_frame, "Default");
-        // `Main.mouseColor = new Color(255, 50, 95)` (`Main.cs:67199`) and
-        // `Main.MouseBorderColor = new Color(64, 64, 64, 64)` (`:66514`): the
+        // `Main.mouseColor = new Color(255, 50, 95)` (`Main.cs:2251`) and
+        // `Main.MouseBorderColor = new Color(64, 64, 64, 64)` (`:278`): the
         // static-initializer defaults, not field declarations.
         assert_eq!(s.mouse_color, [255, 50, 95, 255]);
         assert_eq!(s.mouse_border_color, [64, 64, 64, 64]);
-        // `Main.cSmartCursorModeIsToggleAndNotHold = true` (`:67178`); the two
+        // `Main.cSmartCursorModeIsToggleAndNotHold = true` (`:2191`); the two
         // `SmartCursorSettings` statics are plain bools (`Player.cs:331-334`).
         assert!(s.smart_cursor_toggle);
         assert!(!s.smart_axe_first);
@@ -2656,7 +2892,7 @@ mod tests {
         // `DoorOpeningHelper.PreferenceSettings = EnabledForEverything`
         // (`DoorOpeningHelper.cs:216`), `Player.Settings.HoverControl = Hold`
         // (`Player.cs:358/407`), `SettingsEnabled_AutoReuseAllItems = false`
-        // (`Main.cs:261`), `StackToChestsPreferredMode =
+        // (`Main.cs:264`), `StackToChestsPreferredMode =
         // QuickStackToNearbyChests` (`Player.cs:354/405`) and
         // `SettingsEnabled_OpaqueBoxBehindTooltips = true` (`Main.cs:272`).
         assert_eq!(s.smart_doors, 2);
@@ -2668,8 +2904,8 @@ mod tests {
         // keyless -1 to 0 and remaps FocusTarget to ThreeDS
         // (`Main.cs:4752-4766`).
         assert_eq!(s.lock_on_priority, 2);
-        // The menuMode 2008 statics (`Main.cs:66571-66576`), not the field
-        // declarations (`Main.cs:427-437`).
+        // The menuMode 2008 statics (`Main.cs:435-445`), not the field
+        // declarations (`Main.cs:427-433`).
         assert!(s.use_storm_effects);
         assert!(s.foreground_sunlight);
         assert!(s.use_heat_distortion);
@@ -2677,7 +2913,7 @@ mod tests {
         assert!(s.use_screen_shake);
         assert!(s.flashy_effects_world);
         // The Task 5 statics: `Main.ReversedUpDownArmorSetBonuses` is a plain
-        // static (`Main.cs:273`), the `ItemSlot.Options` defaults live in the
+        // static (`Main.cs:276`), the `ItemSlot.Options` defaults live in the
         // `static Options()` ctor (`ItemSlot.cs:36-37`), the resource-set key
         // defaults to vanilla's `"New"` (`PlayerResourceSetsManager.cs:28`),
         // the portrait enum's 0 is Detailed (`Main.cs:186-189`), `ShowText`
@@ -2866,7 +3102,7 @@ mod tests {
         assert!(!back.show_loadout_share_hint);
     }
 
-    /// `SaveResourcePacks`/`LoadResourcePacks` (`Main.cs:6519-6536`): the
+    /// `SaveResourcePacks`/`LoadResourcePacks` (`Main.cs:6806-6821`): the
     /// `"ResourcePacks"` array round-trips through `to_json` + the `load`
     /// extraction step; the line parser alone cannot walk it (the field's doc).
     #[test]
@@ -2885,11 +3121,11 @@ mod tests {
             serde_json::Value::Array(vec![]),
             "the line parser leaves the array alone"
         );
-        // The `load` extraction step (`LoadResourcePacks`, `:6525`) through the
+        // The `load` extraction step (`LoadResourcePacks`, `:6810`) through the
         // helper `load` itself calls, not a copy of its body.
         let loaded = Settings::from_config_text(&text);
         assert_eq!(loaded.resource_packs, s.resource_packs);
-        // A non-array value keeps the `new JArray()` default (`:6525`).
+        // A non-array value keeps the `new JArray()` default (`:6810`).
         let v: serde_json::Value = serde_json::from_str("{\"ResourcePacks\": 7}").unwrap();
         assert_eq!(
             resource_packs_from_value(&v),
@@ -2946,7 +3182,8 @@ mod tests {
     /// `TextThatWasUsedToUnlock = Regex.Replace(input, "[^a-zA-Z0-9 ]+", "")`),
     /// drops unknown seeds, keeps one entry per registry seed (`Distinct()`),
     /// replaces the text with the canonical `TextThatWasUsedToUnlock` and
-    /// sorts; `AddSeedToTrack` (`:47-55`) stores the filtered text too.
+    /// sorts; `SetstringsFromConfig` (`:16-19`) keeps the raw list and
+    /// `AddSeedToTrack` (`:47-55`) appends the filtered text unsorted.
     #[test]
     fn secret_seeds_normalise_like_prepare_interface() {
         let v: serde_json::Value = serde_json::from_str(
@@ -2954,22 +3191,38 @@ mod tests {
              \"pumpkinseason\",\"ARACHNOPHOBIA?\"]}",
         )
         .unwrap();
+        // `SetstringsFromConfig` stores the config array raw (`AddRange`).
+        assert_eq!(
+            secret_seeds_from_value(&v),
+            [
+                "unknown seed",
+                "Pumpkin Season!!",
+                "arachnophobia",
+                "pumpkinseason",
+                "ARACHNOPHOBIA?"
+            ]
+        );
+        let mut loaded = Settings::from_config_text(
+            "{\"SecretSeeds\":[\"unknown seed\",\"ARACHNOPHOBIA?\"]}",
+        );
+        assert_eq!(loaded.secret_seeds, ["unknown seed", "ARACHNOPHOBIA?"]);
         // `Pumpkin Season!!` and `pumpkinseason` are the same registry seed
         // (`Distinct()` keeps one); `CheckInputForSecretSeed` writes the text
         // on the shared registry object, so the later spelling wins; the
-        // result is sorted like `_seedsForConfig.Sort()`.
-        assert_eq!(
-            secret_seeds_from_value(&v),
-            ["ARACHNOPHOBIA", "pumpkinseason"]
-        );
-        let loaded = Settings::from_config_text(
-            "{\"SecretSeeds\":[\"unknown seed\",\"ARACHNOPHOBIA?\"]}",
-        );
+        // result is sorted like `_seedsForConfig.Sort()`. `PrepareInterface`
+        // runs when the world creation UI opens (`UIWorldCreation.cs:532`).
+        loaded.prepare_secret_seeds();
         assert_eq!(loaded.secret_seeds, ["ARACHNOPHOBIA"]);
         let mut s = Settings::default();
-        assert!(s.track_secret_seed("Arachnophobia!!"));
-        assert!(!s.track_secret_seed("arachnophobia"), "same registry seed");
         assert!(s.track_secret_seed("pumpkin season"));
+        assert!(s.track_secret_seed("Arachnophobia!!"));
+        assert_eq!(
+            s.secret_seeds,
+            ["pumpkin season", "Arachnophobia"],
+            "AddSeedToTrack appends unsorted (`SecretSeedsTracker.cs:51`)"
+        );
+        assert!(!s.track_secret_seed("arachnophobia"), "same registry seed");
+        s.prepare_secret_seeds();
         assert_eq!(s.secret_seeds, ["Arachnophobia", "pumpkin season"]);
     }
 
@@ -3457,8 +3710,8 @@ mod tests {
     #[test]
     fn colour_sliders_keep_the_float_hsl_state() {
         // The default seed: `Main.mouseColor = new Color(255, 50, 95)` and
-        // `Main.MouseBorderColor = new Color(64, 64, 64, 64)` (`Main.cs:67199`,
-        // `:66514`) through `SetHSL` (`LoadSettings` `:4892-4893`).
+        // `Main.MouseBorderColor = new Color(64, 64, 64, 64)` (`Main.cs:278`,
+        // default from `Main.cs:2251`'s cursor colour) through `SetHSL` (`LoadSettings` `:4892-4893`).
         let s = Settings::default();
         let (h, sat, l) = crate::ui::color::rgb_to_hsl([255, 50, 95, 255]);
         assert!((f64::from(s.mouse_color_sliders.hue) - h).abs() < 1e-6);
@@ -3622,7 +3875,7 @@ mod tests {
         // `:4673`), "DisableQuickTrash" (`:4414`/`:4677`),
         // "PlayerResourcesSet" (`PlayerResourceSetsManager.cs:37`/`:28`),
         // "PortraitPreference" (`Main.cs:4471`/`:4808`),
-        // "ShowBossBarHealthText" (`BigProgressBarSystem.cs:231`/`:236`),
+        // "ShowBossBarHealthText" (`BigProgressBarSystem.cs:153`/`:158`),
         // "FlashyEffectsInterface" (`Main.cs:4466`/`:4608`).
         let s = Settings::parse(
             "{\n \"LastLaunchedVersion\": 329,\n \
@@ -4150,14 +4403,27 @@ mod tests {
     #[test]
     fn test_DW_2_3_to_json_writes_the_vanilla_key_names() {
         let json = Settings::default().to_json();
-        // The exact key sequence, in the writer's own order (the order the port
-        // has always written; only the names changed, plus the two keys the
-        // vanilla `SaveSettings` writes and the port used to omit:
-        // `ResetDefaultUIScale` at the head and `LastLaunchedVersion` after
-        // `ShowItemText`, `Main.cs:4364`, `:4408`). The brace-aware reader
-        // keeps the two colour dicts as single pairs.
+        // The exact key sequence, in the writer's own order (the port's
+        // long-standing `Put` order, under the vanilla `SaveSettings` names).
+        // The ~19 engine-only keys `Main.SaveSettings` writes and the port does
+        // not model (`UPnPEnabled`, `ClientUUID`, `Support4K`, `QuickLaunch`,
+        // `Display`, `WaterfallDrawLimit`, …) are not emitted by `to_json`;
+        // `Settings::save_to` re-emits them from the file being replaced, so a
+        // port save keeps every `Main.SaveSettings` key (`Main.cs:4360-4472`).
+        // The brace-aware reader keeps the two colour dicts as single pairs.
+        let keys = json_keys(&json);
+        assert_eq!(keys.len(), 90, "70 vanilla rows + the 20 Key* rows");
+        // The first 70 rows are the port's modelled subset of the vanilla
+        // `SaveSettings` keys (its own order); the trailing 20 `Key*` rows are
+        // NOT vanilla `SaveSettings` output — C# 1.4.6.2 writes none of them
+        // (`SaveSettings` ends with `PlayerInput.Save()` at `Main.cs:4475`;
+        // keybinds live in `input profiles.json`) and only reads them back for
+        // a pre-1.3 file (`Main.cs:4838-4859`). They are the port's legacy
+        // persistence bridge (`Settings::bind_block`), asserted separately.
+        let binds = keys[keys.len() - 20..].to_vec();
+        let vanilla = keys[..keys.len() - 20].to_vec();
         assert_eq!(
-            json_keys(&json),
+            vanilla,
             [
                 "ResetDefaultUIScale",
                 "AutoSave",
@@ -4238,9 +4504,11 @@ mod tests {
                 // tracker's unlock texts, written after the pack list.
                 "SecretSeeds",
                 "MinimapFrame",
-                // `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`) and the 6
-                // map binds (`:67190-67195`), written under the names a
-                // pre-1.3 `Main.LoadSettings` reads back (`:4838-4879`).
+            ]
+        );
+        assert_eq!(
+            binds,
+            [
                 "KeyUp",
                 "KeyDown",
                 "KeyLeft",
@@ -4317,7 +4585,7 @@ mod tests {
         // (`Main.cs:4628`), `InvasionBarMode` (`:4589`) and `PortraitPreference`
         // (`:4808`) all go through `Preferences.Get(name, ref field)` unchanged.
         // The booleans now follow `Preferences.Get<bool>`
-        // (`Terraria/IO/Preferences.cs:171-192`), not the old port-wide
+        // (`Terraria/IO/Preferences.cs:193-224`), not the old port-wide
         // "anything but `true` is false" coercion. Both spellings must agree.
         // (`LastLaunchedVersion` 329 keeps the version-gated arms live.)
         for key in ["GraphicsQuality", "Quality"] {
@@ -4569,8 +4837,13 @@ mod tests {
             assert_eq!(s.blood, d.blood, "{text:?}");
             assert_eq!(s.language, d.language, "{text:?}");
         }
-        // Blank-ish whitespace around a real key still parses (the parser
-        // trims each line).
+        // Port-only leniency, NOT C# parity: a bare non-JSON line still parses
+        // because the port's line walk trims each line. C#
+        // `Preferences.Load` calls `JsonConvert.DeserializeObject`
+        // (`IO/Preferences.cs:79`), which throws on the missing braces, is
+        // caught (`:105-108`) and leaves `_data` empty — every option keeps its
+        // static default (`ChildSafety.Disabled` true, `Main.cs:4606`).
+        // Recorded as a deliberate robustness deviation in docs/ANALYSIS.md.
         assert!(!Settings::parse("   \"GoreVisualsAllowed\" : false   ").blood);
     }
 
@@ -4615,14 +4888,15 @@ mod tests {
             (s.applied_ui_scale(800.0, 600.0) - 1.0).abs() < 1e-6,
             "1.2 clamps to 1.0"
         );
-        // The wanted value is what persists, unclamped (`Main.cs:4201`).
+        // The wanted value is what persists, unclamped (`Put("UIScale",
+        // _uiScaleWanted)`, `Main.cs:4452`).
         assert!((s.ui_scale - 1.2).abs() < 1e-6);
     }
 
     /// c2286: `MinimapFrameManager.Configuration_OnLoad` reads
     /// `Get("MinimapFrame", "Default")` (`MinimapFrameManager.cs:13`), then
     /// `SelectionHolder.SetActiveFrame` resolves the name against `Options`
-    /// (filled Default-first, `:25-33`) and falls back to
+    /// (filled Default-first, `:34-42`) and falls back to
     /// `Options.Values.First()` = `"Default"` (`SelectionHolder.cs:73-88`),
     /// storing that canonical key back so a later save writes it. An unknown
     /// name therefore normalises to `"Default"` on load.
@@ -4701,8 +4975,11 @@ mod tests {
 
     /// c2289: `SaveSettings` puts the live `float`s (`Main.cs:4377-4379`,
     /// `:4451-4453`) and `Preferences.Save` serialises `_data` through
-    /// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`), which writes
-    /// Newtonsoft's round-trip float text — not `{:.3}`. The 1440p pick
+    /// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`), which is not
+    /// `{:.3}`: Newtonsoft calls `value.ToString("R")`, and the 1.4.6.2 build
+    /// targets `net40` (`Terraria.csproj:7`), where .NET Framework's `"R"` is
+    /// G7 when that text round-trips, else G9 (e.g. `1.2345679f` →
+    /// `1.23456788`, `0.33333334f` → `0.333333343`). The 1440p pick
     /// `1440f / 1080f * 1.1f` (`Main.cs:4513`) is `1.4666667`, not `1.467`.
     #[test]
     fn float_settings_save_full_f32_precision() {
@@ -4727,16 +5004,18 @@ mod tests {
             Settings::default().to_json().contains("\"Zoom\": 1.0,"),
             "a whole f32 keeps its decimal place"
         );
-        for (key, value) in [
-            ("Zoom", s.zoom),
-            ("VolumeMusic", s.music_volume),
-            ("VolumeSound", s.sound_volume),
-            ("VolumeAmbient", s.ambient_volume),
-            ("MapScale", s.map_scale),
+        // .NET Framework net40 `Single.ToString("R")` text (G7 when it
+        // round-trips, else G9 — `1.46666670` trims to `1.4666667`).
+        for (key, expected) in [
+            ("Zoom", "1.23456788"),
+            ("VolumeMusic", "0.1"),
+            ("VolumeSound", "0.333333343"),
+            ("VolumeAmbient", "0.123456791"),
+            ("MapScale", "0.7"),
         ] {
             assert!(
-                json.contains(&format!("\"{key}\": {value},")),
-                "{key} writes its shortest round-trip f32: {json}"
+                json.contains(&format!("\"{key}\": {expected},")),
+                "{key} writes the net40 \"R\" text: {json}"
             );
         }
         let back = Settings::parse(&json);

@@ -123,6 +123,37 @@ pub struct LayerCamera {
     pub zoom: f32,
 }
 
+/// The `UpdateContent` camera override math
+/// (`WorldSceneLayerTarget.cs:49-52,57`), pure: the screen size shrinks to
+/// the target minus the padding, `screenPosition` snaps to
+/// `Utils.Round(center - ScreenSize/2)` (banker's rounding, `Utils.cs:112-
+/// 115`), the zoom resets to 1 and `_position = screenPosition - (osr, osr)`.
+/// Returns `(LayerCamera, position)`; [`WorldSceneLayerTarget::update_content`]
+/// installs exactly this.
+pub fn layer_camera_override(
+    camera_center: [f32; 2],
+    target_size: (u32, u32),
+    offscreen_range: i32,
+) -> (LayerCamera, [f32; 2]) {
+    let osr = offscreen_range as f32;
+    let screen_size = [
+        target_size.0 as f32 - osr * 2.0,
+        target_size.1 as f32 - osr * 2.0,
+    ];
+    let screen_position = [
+        (camera_center[0] - screen_size[0] / 2.0).round_ties_even(),
+        (camera_center[1] - screen_size[1] / 2.0).round_ties_even(),
+    ];
+    (
+        LayerCamera {
+            screen_position,
+            screen_size,
+            zoom: 1.0,
+        },
+        [screen_position[0] - osr, screen_position[1] - osr],
+    )
+}
+
 /// One world-space layer cache (`Graphics/WorldSceneLayerTarget.cs:7-70`):
 /// a transparent-cleared render target plus the world position of its top-
 /// left corner (`_position`, `:57`).
@@ -202,18 +233,8 @@ impl WorldSceneLayerTarget {
     ) {
         // WorldSceneLayerTarget.cs:49-52 — the size override comes FIRST,
         // the position rounds against the overridden size.
-        let (w, h) = self.size();
-        let osr = offscreen_range as f32;
-        let screen_size = [w as f32 - osr * 2.0, h as f32 - osr * 2.0];
-        let screen_position = [
-            (camera_center[0] - screen_size[0] / 2.0).round_ties_even(),
-            (camera_center[1] - screen_size[1] / 2.0).round_ties_even(),
-        ];
-        let camera = LayerCamera {
-            screen_position,
-            screen_size,
-            zoom: 1.0,
-        };
+        let (camera, position) =
+            layer_camera_override(camera_center, self.size(), offscreen_range);
         // WorldSceneLayerTarget.cs:55-56 — SetRenderTarget + Clear(Transparent).
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("layer-clear"),
@@ -238,7 +259,7 @@ impl WorldSceneLayerTarget {
         }
         queue.submit(Some(encoder.finish()));
         // WorldSceneLayerTarget.cs:57-58
-        self.position = [screen_position[0] - osr, screen_position[1] - osr];
+        self.position = position;
         render(&self.view, camera);
     }
 }
@@ -337,11 +358,16 @@ pub enum LayerUpdate {
 /// `offscreen(layer)` answers `IsPartiallyOffscreen` for the CURRENT target
 /// (for `Background` the caller must re-answer after a swap — the closure
 /// is called again after the plan emits `ApplyBackgroundSwap`; the pure
-/// form here models that with `offscreen_after_swap`).
+/// form here models that with `offscreen_after_swap`). `swap_pending` is
+/// `backgroundTargetSwapPending` on entry (`Main.cs:58900`): when the phase-3
+/// wall arm runs with a pending swap, `RenderWallsAndBlacks` applies it
+/// (`:59685`) BEFORE the `backgroundTarget.IsPartiallyOffscreen` test
+/// (`:58920`), so that test is answered by `offscreen_after_swap`.
 pub fn render_to_targets_plan(
     render: bool,
     render_now: bool,
     render_count: i32,
+    swap_pending: bool,
     mut offscreen: impl FnMut(SceneLayer) -> bool,
     offscreen_after_swap: impl FnOnce() -> bool,
 ) -> Vec<LayerUpdate> {
@@ -350,6 +376,10 @@ pub fn render_to_targets_plan(
         return Vec::new();
     }
     let mut plan = Vec::new();
+    let mut after_swap = Some(offscreen_after_swap);
+    // Set when the phase-3 wall render applied a pending swap: the
+    // background target is then the swapped-in one for the :58920 test.
+    let mut swap_applied = false;
     // Main.cs:58892-58907 — the else-if chain, verbatim.
     if render_now || render_count == 1 {
         plan.push(LayerUpdate::Render(SceneLayer::Water));
@@ -360,6 +390,10 @@ pub fn render_to_targets_plan(
         // applied by RenderWallsAndBlacks (:59685) or the background
         // offscreen arm below (:58922).
     } else if render_now || render_count == 3 {
+        // Main.cs:59685 — RenderWallsAndBlacks applies the pending swap
+        // first (a no-op when unset), before the :58920 background test.
+        plan.push(LayerUpdate::ApplyBackgroundSwap);
+        swap_applied = swap_pending;
         plan.push(LayerUpdate::Render(SceneLayer::Wall));
         plan.push(LayerUpdate::Render(SceneLayer::Tile));
         plan.push(LayerUpdate::Render(SceneLayer::Tile2));
@@ -374,13 +408,25 @@ pub fn render_to_targets_plan(
     if offscreen(SceneLayer::BackWater) {
         plan.push(LayerUpdate::Render(SceneLayer::BackWater));
     }
-    if offscreen(SceneLayer::Background) {
+    let background_offscreen = if swap_applied {
+        (after_swap.take().expect("offscreen_after_swap is queried once"))()
+    } else {
+        offscreen(SceneLayer::Background)
+    };
+    if background_offscreen {
         plan.push(LayerUpdate::ApplyBackgroundSwap);
-        if offscreen_after_swap() {
+        let still_offscreen = if swap_applied {
+            true
+        } else {
+            (after_swap.take().expect("offscreen_after_swap is queried once"))()
+        };
+        if still_offscreen {
             plan.push(LayerUpdate::Render(SceneLayer::Background));
         }
     }
     if offscreen(SceneLayer::Wall) {
+        // Main.cs:59685 again — every wall render applies the pending swap.
+        plan.push(LayerUpdate::ApplyBackgroundSwap);
         plan.push(LayerUpdate::Render(SceneLayer::Wall));
     }
     if offscreen(SceneLayer::Water) {
@@ -859,19 +905,16 @@ mod tests {
     #[test]
     fn layer_camera_rounds_bankers_and_resets_zoom() {
         // Utils.Round is Math.Round — banker's rounding (Utils.cs:112-115).
-        // screen = 2304x1464, osr 192 → override size 1920x1080;
-        // centre (1000.5, 2000.5) - (960, 540) = (40.5, 1460.5)
-        // → round-ties-even (40, 1460); position = (40-192, 1460-192).
-        let centre = [1000.5, 2000.5];
-        let size = [2304.0_f32, 1464.0];
-        let osr = 192.0;
-        let screen_size = [size[0] - osr * 2.0, size[1] - osr * 2.0];
-        let sp = [
-            (centre[0] - screen_size[0] / 2.0).round_ties_even(),
-            (centre[1] - screen_size[1] / 2.0).round_ties_even(),
-        ];
-        assert_eq!(sp, [40.0, 1460.0]);
-        assert_eq!([sp[0] - osr, sp[1] - osr], [-152.0, 1268.0]);
+        // WorldSceneLayerTarget.cs:49-57: screen = 2304x1464 minus osr 192 on
+        // every side → 1920x1080; centre (1000.5, 2000.5) - (960, 540) =
+        // (40.5, 1460.5) → round-ties-even (40, 1460); position =
+        // (40-192, 1460-192). Drives the production helper that update_content
+        // installs (the GPU test covers update_content wiring).
+        let (camera, position) = layer_camera_override([1000.5, 2000.5], (2304, 1464), 192);
+        assert_eq!(camera.screen_size, [1920.0, 1080.0]);
+        assert_eq!(camera.screen_position, [40.0, 1460.0]);
+        assert_eq!(camera.zoom, 1.0);
+        assert_eq!(position, [-152.0, 1268.0]);
     }
 
     // ---- RenderToTargets scheduling (Main.cs:58886-58936) ----
@@ -881,6 +924,7 @@ mod tests {
             true,
             now,
             count,
+            false,
             |l| off.contains(&l),
             || off.contains(&SceneLayer::Background),
         )
@@ -897,6 +941,9 @@ mod tests {
         assert_eq!(
             plan(3, false, &[]),
             vec![
+                // Main.cs:59685 — RenderWallsAndBlacks applies the pending
+                // swap first (no-op when unset).
+                LayerUpdate::ApplyBackgroundSwap,
                 R(SceneLayer::Wall),
                 R(SceneLayer::Tile),
                 R(SceneLayer::Tile2)
@@ -911,7 +958,7 @@ mod tests {
     #[test]
     fn render_false_skips_everything() {
         // Main.cs:58888-58891.
-        assert!(render_to_targets_plan(false, true, 1, |_| true, || true).is_empty());
+        assert!(render_to_targets_plan(false, true, 1, false, |_| true, || true).is_empty());
     }
 
     #[test]
@@ -919,7 +966,8 @@ mod tests {
         use LayerUpdate::Render as R;
         // All layers offscreen, phase 3: the phase group first, then the
         // offscreen order tile, tile2, backWater, background(swap+recheck),
-        // wall, water (Main.cs:58908-58935).
+        // wall, water (Main.cs:58908-58935). Every wall render carries the
+        // RenderWallsAndBlacks swap-first step (Main.cs:59685).
         let all = [
             SceneLayer::Water,
             SceneLayer::BackWater,
@@ -931,6 +979,7 @@ mod tests {
         assert_eq!(
             plan(3, false, &all),
             vec![
+                LayerUpdate::ApplyBackgroundSwap,
                 R(SceneLayer::Wall),
                 R(SceneLayer::Tile),
                 R(SceneLayer::Tile2),
@@ -939,6 +988,7 @@ mod tests {
                 R(SceneLayer::BackWater),
                 LayerUpdate::ApplyBackgroundSwap,
                 R(SceneLayer::Background),
+                LayerUpdate::ApplyBackgroundSwap,
                 R(SceneLayer::Wall),
                 R(SceneLayer::Water),
             ]
@@ -949,8 +999,45 @@ mod tests {
     fn background_swap_can_cancel_the_rerender() {
         // Main.cs:58920-58927: the swap applies first; if the swapped-in
         // target is NOT offscreen the re-render is skipped.
-        let p = render_to_targets_plan(true, false, 99, |l| l == SceneLayer::Background, || false);
+        let p = render_to_targets_plan(
+            true,
+            false,
+            99,
+            false,
+            |l| l == SceneLayer::Background,
+            || false,
+        );
         assert_eq!(p, vec![LayerUpdate::ApplyBackgroundSwap]);
+    }
+
+    #[test]
+    fn phase3_pending_swap_precedes_the_background_test() {
+        use LayerUpdate::Render as R;
+        // RenderWallsAndBlacks applies the pending swap (Main.cs:59685)
+        // BEFORE the backgroundTarget.IsPartiallyOffscreen test (:58920):
+        // the test sees the swapped-in target, not the pre-swap one.
+        // Pre-swap target offscreen, post-swap onscreen → no background render.
+        assert_eq!(
+            render_to_targets_plan(true, false, 3, true, |l| l == SceneLayer::Background, || false),
+            vec![
+                LayerUpdate::ApplyBackgroundSwap,
+                R(SceneLayer::Wall),
+                R(SceneLayer::Tile),
+                R(SceneLayer::Tile2),
+            ]
+        );
+        // Pre-swap onscreen, post-swap offscreen → the background rerenders.
+        assert_eq!(
+            render_to_targets_plan(true, false, 3, true, |_| false, || true),
+            vec![
+                LayerUpdate::ApplyBackgroundSwap,
+                R(SceneLayer::Wall),
+                R(SceneLayer::Tile),
+                R(SceneLayer::Tile2),
+                LayerUpdate::ApplyBackgroundSwap,
+                R(SceneLayer::Background),
+            ]
+        );
     }
 
     // ---- The skyTarget gate (Main.cs:63726-63732) ----

@@ -5,8 +5,9 @@
 //! MinWidth 300) at Top 230, the `(33,43,79)*0.8` panel, the 28 px
 //! "Reports Page" header, the highlighted log area with the wrapped
 //! report rows + dividers (ListPadding 40), the scrollbar that attaches
-//! only when the content overflows (`Recalculate`, `:190-208`) and starts
-//! at the bottom (`GoToBottom`, `:125`; `SetScrollbar` `:124`), and the fat Back panel.
+//! only when the content overflows (`Recalculate`, `:190-208`) and
+//! `GoToBottom` (`:125`) runs before layout after `SetScrollbar` (`:124`),
+//! leaving the view at the top, and the fat Back panel.
 //!
 //! The reporters (`IProvideReports.GetReports`) are `Main.IssueReporter`
 //! (the [`GeneralIssueReporter`] below — the only non-Steam producer is
@@ -48,7 +49,7 @@ pub struct Report {
 
 /// The shared creation clock behind [`Report::time_reported`]. Every
 /// reporter (general + Workshop) allocates from it, so `PopulateLogs`'
-/// `orderby report.timeReported` (`UIReportsPage.cs:144-146`) interleaves
+/// `orderby report.timeReported` (`UIReportsPage.cs:145-147`) interleaves
 /// the two logs exactly as they were produced.
 static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -63,7 +64,7 @@ impl Report {
 }
 
 /// `GeneralIssueReporter` (`DataStructures/GeneralIssueReporter.cs:5-18`)
-/// — `Main.IssueReporter` (`Main.cs:2169`, created `:10832`): an unbounded
+/// — `Main.IssueReporter` (`Main.cs:2351`, created `:11135`): an unbounded
 /// append log. The only non-Steam producer is the resource-pack music
 /// replacement failure (`LegacyAudioSystem.FindReplacementTrack`'s catch,
 /// `LegacyAudioSystem.cs:114-119` — "A resource pack failed to load
@@ -89,7 +90,7 @@ impl GeneralIssueReporter {
 /// `WorkshopIssueReporter._maxReports` (`Social/Base/WorkshopIssueReporter.
 /// cs:10`) — the Steam reporter's 1000-entry ring: `AddReport` appends then
 /// drops from the front while over the cap (`:18-26`). Steam-only
-/// (`SocialAPI.Workshop != null`, `Main.cs:52356-52359`); the port's
+/// (`SocialAPI.Workshop != null`, `Main.cs:53800-53803`); the port's
 /// `Workshop == null` state never constructs one — the shape is pinned
 /// here for the census.
 pub const WORKSHOP_MAX_REPORTS: usize = 1000;
@@ -106,7 +107,7 @@ pub fn workshop_add_report(reports: &mut Vec<Report>, text: String) {
 /// `Main.OpenReportsMenu`'s reporter merge (`Main.cs:53796-53807`):
 /// `Main.IssueReporter` first, then `SocialAPI.Workshop.IssueReporter`
 /// when Steam is live; `PopulateLogs` then orders the merged rows by
-/// `timeReported` (an interleaved global order, `UIReportsPage.cs:144-146`).
+/// `timeReported` (an interleaved global order, `UIReportsPage.cs:145-147`).
 pub fn merged_reports(general: &[Report], workshop: Option<&[Report]>) -> Vec<Report> {
     let mut out = general.to_vec();
     if let Some(w) = workshop {
@@ -116,7 +117,7 @@ pub fn merged_reports(general: &[Report], workshop: Option<&[Report]>) -> Vec<Re
     out
 }
 
-// `PopulateLogs` (`UIReportsPage.cs:142-184`) orders by `timeReported`; the
+// `PopulateLogs` (`UIReportsPage.cs:143-188`) orders by `timeReported`; the
 // merge applies it once at open (`merged_reports`, `Main.cs:53796-53807`),
 // so the draw reads `ReportsState.reports` directly instead of re-sorting
 // every frame.
@@ -196,7 +197,7 @@ pub fn list_rect_latched(
 
 /// One report `UIText`'s wrap width: the list's inner width (`PaddingRight
 /// 20`, `:110`) less the item's own `Width (-10, 1)` (`:163-172`) —
-/// `UIText.cs:178` wraps at `GetInnerDimensions().Width`.
+/// `UIText.cs:179` wraps at `GetInnerDimensions().Width`.
 pub fn report_wrap_w(list: &[f32; 4]) -> f32 {
     list[2] - 30.0
 }
@@ -208,13 +209,13 @@ pub fn empty_wrap_w(list: &[f32; 4]) -> f32 {
 }
 
 /// The attached scrollbar: `Height (0, 1)`, `HAlign 1` of the log
-/// container (`:118-121`), width 20.
+/// container (`:119-122`), width 20.
 pub fn scrollbar_rect(log: &[f32; 4]) -> [f32; 4] {
     [log[0] + log[2] - 20.0, log[1], 20.0, log[3]]
 }
 
 /// The Back panel: `Width (-10, 0.5)`, `Height 50`, `VAlign 1`,
-/// `HAlign 0.5`, `Top -45` (`:125-130`).
+/// `HAlign 0.5`, `Top -45` (`:126-131`).
 pub fn back_rect(container: &[f32; 4]) -> [f32; 4] {
     let w = container[2] * 0.5 - 10.0;
     [
@@ -228,9 +229,9 @@ pub fn back_rect(container: &[f32; 4]) -> [f32; 4] {
 /// One report row's height: the wrapped `UIText` at scale 1 with
 /// `WrappedTextBottomPadding = 0` (`:163-172`) — the line count times the
 /// Mouse font's line spacing (`UIText.InternalSetText`, `UIText.cs:
-/// 178-183`), plus the divider child's own height (the `UIImage`'s
-/// `Height = asset.Height()`, `:174-181` — `UI/Divider` is 4 px tall).
-/// The row's `MinHeight` is the text height (`UIText.cs:189`); the
+/// 179-184`), plus the divider child's own height (the `UIImage`'s
+/// `Height = asset.Height()`, `:176-183` — `UI/Divider` is 4 px tall).
+/// The row's `MinHeight` is the text height (`UIText.cs:190`); the
 /// divider appends BELOW the text inside the same element (its `VAlign
 /// 1` rides the text's own height, so the row's outer height is
 /// `max(textH, dividerH)` = textH for any non-empty wrap).
@@ -239,8 +240,8 @@ pub fn row_height(lines: usize, lookups: &Lookups) -> f32 {
 }
 
 /// The list content height (`UIList.RecalculateChildren`,
-/// `UIList.cs:116-128`): the leading empty `UIElement` (0 px, `:114`),
-/// each row + 40 padding, the trailing empty element (`:183`) — with the
+/// `UIList.cs:118-130`): the leading empty `UIElement` (0 px, `:114`),
+/// each row + 40 padding, the trailing empty element (`:186-187`) — with the
 /// single-item special case dropping the padding. The empty log's
 /// initial-message row counts as one item between the two empties.
 pub fn content_height(row_heights: &[f32]) -> f32 {
@@ -255,14 +256,16 @@ pub fn content_height(row_heights: &[f32]) -> f32 {
     uistate::list_total_height(&items, LIST_PADDING)
 }
 
-/// `UIScrollbar.GoToBottom` (`UIScrollbar.cs:80-83`): `ViewPosition =
-/// MaxViewSize - ViewSize` — the open scrolls to the newest report.
+/// `UIScrollbar.GoToBottom` (`UIScrollbar.cs:51-54`): `ViewPosition =
+/// _maxViewSize - _viewSize` (the setter clamps to `[0, max - view]`,
+/// `:45`). At the open it runs before layout (view = max = 0), so the page
+/// opens at the top; use this only after `SetView` has real sizes.
 pub fn go_to_bottom(view_h: f32, content_h: f32) -> f32 {
     (content_h - view_h).max(0.0)
 }
 
 /// Whether the scrollbar attaches (`Recalculate`'s `CanScroll` arm,
-/// `:190-201` — `UIScrollbar.CanScroll` is `maxView != view`).
+/// `:190-208` — `UIScrollbar.CanScroll` is `maxView != view`).
 pub fn scrollbar_attaches(view_h: f32, content_h: f32) -> bool {
     // `UIScrollbar.SetView` (`:74`) clamps the view into `[0, maxViewSize]`
     // before `CanScroll` (`:49`) compares it with the max: a short log
@@ -276,7 +279,7 @@ pub fn scrollbar_attaches(view_h: f32, content_h: f32) -> bool {
 /// (`Width (-10, 1)`, `:104-112`) decides whether the bar attaches; once
 /// it does, the C# re-lays the list out at `(-25, 1)` (`:194`/`:200`) and
 /// the narrower `UIText` can grow a line, so the content is re-measured at
-/// the attached width (`UIList.cs:116-128`). Renderer-free — the draw, the
+/// the attached width (`UIList.cs:118-130`). Renderer-free — the draw, the
 /// wheel and `open_reports` share one answer.
 pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -> (bool, f32) {
     let (attached, content, _) = log_content_latched(log, rows, lookups, false);
@@ -285,9 +288,9 @@ pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -
 
 /// [`log_content`] with the sticky attach latch (c1191) and the first
 /// (detached-width) pass returned alongside: `(attached, settled_content,
-/// detached_content)`. The C# `GoToBottom` (`:125`) runs before the
-/// `Recalculate` attach re-wrap, so `open_reports` takes its opening scroll
-/// from the detached pass (c1187/c1188).
+/// detached_content)`. The C# `GoToBottom` (`UIReportsPage.cs:125`) runs
+/// from `BuildPage` before layout (`SetScrollbar` -> `SetView(0, 0)`), so it
+/// leaves `ViewPosition` at 0 and `open_reports` opens at the top (c23004).
 pub(crate) fn log_content_latched(
     log: &[f32; 4],
     rows: &[&Report],
@@ -324,7 +327,7 @@ pub(crate) fn log_content_latched(
 // --- The issue indicator (`IssueReportsIndicator.cs:10-80`) ------------------
 //
 // The consumer-side half of the reporter pipeline (W4-d85 FINAL): the
-// menu-tail button `Main.DrawMenu` draws (`Main.cs:51886`, right before
+// menu-tail button `Main.DrawMenu` draws (`Main.cs:53272`, right before
 // `DrawCursor`) that opens this page. `AttemptLettingPlayerKnow` (`:20-25`)
 // is called by the resource-pack music failure (`LegacyAudioSystem.cs:118`)
 // and the Steam Workshop reporter's notify event
@@ -442,7 +445,7 @@ pub fn draw_indicator(
 
 // --- Hits --------------------------------------------------------------------
 
-/// The Back panel under the pointer (`GoBackClick`, `:206-211`).
+/// The Back panel under the pointer (`GoBackClick`, `:210-215`).
 pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
     in_rect(mouse, back_rect(&container_rect(screen)))
 }
@@ -519,7 +522,7 @@ fn scrollbar_handle_alpha(
 }
 
 /// `UIReportsPage.Draw` (the port draws over the front-end backdrop —
-/// the state is a `Main.MenuUI` screen, `Main.cs:52361-52362`).
+/// the state is a `Main.MenuUI` screen, `Main.cs:53805-53806`).
 pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -546,7 +549,7 @@ pub fn draw_screen(
     // (`:77-80`) — centred in the 28 px strip, lifted 10*0.7 (large). A
     // large `UIText`'s shadow is `ChatManager.DrawColorCodedStringShadow`
     // at spread 1.5 (`UIText.cs:158`): four ±1.5 px passes along the axes
-    // (`ChatManager.ShadowDirections`, `ChatManager.cs:376-382`), not one
+    // (`ChatManager.ShadowDirections`, `ChatManager.cs:30-36`), not one
     // `(+1,+1)` corner.
     let header = header_rect(&panel);
     let label = lang::text("UI.ReportsPage");
@@ -609,9 +612,9 @@ pub fn draw_screen(
     let heights: Vec<f32> = wrapped.iter().map(|lines| row_height(lines.len(), lookups)).collect();
     let content = content_height(&heights);
     // `UIScrollbar.SetView` clamps the view into `[0, maxViewSize]`
-    // (`UIScrollbar.cs:74`); nothing re-clamps the stored scroll after a
-    // window resize, so the draw clamps the one it uses (the wheel path
-    // clamps too, `flow.rs`'s `reports_wheel`).
+    // (`UIScrollbar.cs:74`); the resolve pass writes the clamp back into
+    // `ReportsState.scroll` (`FrontScreenBehaviours::draw` in `flow.rs`), so
+    // this draw clamps the same value the hit/press paths read.
     let scroll = scroll.clamp(0.0, (content - list[3]).max(0.0));
 
     r.push_clip(list);
@@ -621,8 +624,8 @@ pub fn draw_screen(
         let h = heights[i];
         if y + h >= list[1] && y <= list[1] + list[3] {
             let tint = if rows.is_empty() { GRAY } else { [1.0; 4] };
-            // `TextOriginX = 0.5` for the empty message (`:157`), 0 for
-            // the reports (`:171`); the small-font draw lifts 2*scale
+            // `TextOriginX = 0.5` for the empty message (`:158`), 0 for
+            // the reports (`:173`); the small-font draw lifts 2*scale
             // (`UIText.cs:138`). `textSize.X` is the widest line
             // (`ChatManager.GetStringSize`, `ChatManager.cs:191-200`), so
             // the block origin is computed once and every wrapped line
@@ -642,7 +645,7 @@ pub fn draw_screen(
                 line_y += text::line_height(lookups);
             }
             // The divider child (`UIImage`, VAlign 1, ScaleToFit,
-            // `:174-181`) — at the row's bottom, the UIText's own width
+            // `:176-183`) — at the row's bottom, the UIText's own width
             // (`list.w - 30`).
             if !rows.is_empty() {
                 if let Some(sheet) = lookups.ui_divider {
@@ -686,7 +689,7 @@ pub fn draw_screen(
 
     // The Back panel (`UI.Back`, 0.7 large, the faded pair, `:125-134`).
     // The C# panel starts at the ctor 0.7 and settles at 0.8 after the
-    // first mouse-out (`:220-223`).
+    // first mouse-out (`:224-228`).
     let back = back_rect(&container);
     let label = lang::text("UI.Back");
     let style = super::cards::fat_button_style();
@@ -769,7 +772,7 @@ mod tests {
     }
 
     /// The content lattice: two empty spacer elements + the rows, each
-    /// followed by the 40 px padding (`UIList.cs:119-127`).
+    /// followed by the 40 px padding (`UIList.cs:118-130`).
     #[test]
     fn the_content_height_counts_the_spacers() {
         // No reports: the initial-message row (one wrapped line, the
@@ -786,7 +789,7 @@ mod tests {
     /// K9-10: the report `UIText` wraps at the list inner width less its own
     /// `(-10, 1)` (`list.w - 30`); the attached list is 15 px narrower
     /// (`(-25, 1)` re-lay), so the wrap and divider follow the attached
-    /// width (`UIReportsPage.cs:163-181`; `UIText.cs:178`).
+    /// width (`UIReportsPage.cs:163-181`; `UIText.cs:179`).
     #[test]
     fn the_report_wrap_and_divider_follow_the_attached_list() {
         let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
@@ -826,9 +829,9 @@ mod tests {
         assert_eq!(content, 752.0);
     }
 
-    /// c1187/c1188/c1191 — the detached pass's height feeds `GoToBottom`
-    /// before the attach re-wrap, and after an attach→detach the list keeps
-    /// the `(0, 1)` width (`UIReportsPage.cs:194-204`).
+    /// c1187/c1188/c1191 — the attach two-pass and sticky latch: after an
+    /// attach→detach the list keeps the `(0, 1)` width (`UIReportsPage.cs:194-204`);
+    /// `go_to_bottom` is the post-layout `ViewPosition` formula (`:51-54`).
     #[test]
     fn the_detached_pass_and_sticky_attach_latch_match_the_source() {
         let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
@@ -855,10 +858,11 @@ mod tests {
         );
     }
 
-    /// `GoToBottom` (`:125`) and the attach rule (`Recalculate`,
-    /// `:190-208`).
+    /// `GoToBottom`'s post-layout formula (`UIScrollbar.cs:51-54`) and the
+    /// attach rule (`Recalculate`, `:190-208`). At the open it is a
+    /// pre-layout no-op: `open_reports` starts the view at 0 (c23004).
     #[test]
-    fn the_scrollbar_starts_at_the_bottom_and_attaches_on_overflow() {
+    fn the_go_to_bottom_formula_and_attach_rule() {
         assert_eq!(go_to_bottom(496.0, 1000.0), 504.0);
         assert_eq!(go_to_bottom(496.0, 128.0), 0.0);
         assert!(!scrollbar_attaches(496.0, 496.0));
@@ -888,7 +892,7 @@ mod tests {
     /// `GeneralIssueReporter.AddReport`/`GetReports`
     /// (`GeneralIssueReporter.cs:9-17`): the unbounded append log;
     /// `OpenReportsMenu`'s merge passes the general rows first, the
-    /// Workshop rows after (`Main.cs:52354-52359`).
+    /// Workshop rows after (`Main.cs:53798-53803`).
     #[test]
     fn the_general_reporter_appends_and_merges() {
         let mut r = GeneralIssueReporter::default();
@@ -906,7 +910,7 @@ mod tests {
         assert_eq!(merged_reports(r.get_reports(), None), r.get_reports());
     }
 
-    /// `PopulateLogs` (`UIReportsPage.cs:144-146`): the merged reporters
+    /// `PopulateLogs` (`UIReportsPage.cs:145-147`): the merged reporters
     /// are re-ordered by `timeReported`, so the two logs interleave by
     /// creation order rather than concatenating general-then-Workshop
     /// (K9-15).

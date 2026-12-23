@@ -149,6 +149,11 @@ pub(crate) struct CaptureWorld<'a> {
     pub tile_draw_rand: &'a mut tr_core::UnifiedRandom,
     /// `MoonLordScreenShaderData.LatestFilterStrength`.
     pub latest_filter_strength: f32,
+    /// `Main.netMode` (0 SP / 1 client / 2 host) — the 209 glow portal
+    /// colour's `PortalHelper.GetPortalColor` fork (`PortalHelper.cs:383`).
+    pub net_mode: u8,
+    /// `Main.myPlayer` — the local player slot for the 209 MP hue.
+    pub my_player: i32,
     /// The capture's biome background-index override inputs
     /// (`Main.cs:56675-56680`): the surface chains' texture-id tables read
     /// the world's per-biome styles; the cloud field is the live frame's
@@ -271,7 +276,8 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     /// when the driver has no live entity state (headless tests).
     pub entities: Option<crate::app::capture_entities::CaptureEntities<'a>>,
     /// `CaptureCamera._frameBuffer` (`:97`) — App-owned, so the 2048² texture
-    /// survives every chunk of a capture.
+    /// survives every chunk and every capture (`FinishCapture` `:395-399`
+    /// clears only the scaled buffer; `_frameBuffer.Dispose` is `:415-418`).
     pub frame_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView)>,
     /// `CaptureCamera._scaledFrameBuffer` (`:155`), sized per capture.
     pub scaled_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView, u32)>,
@@ -1585,7 +1591,7 @@ fn render_capture_layer(
 /// `draw.rs:1663-1669`): the `TR_SHOW_INVISIBLE` pin OR the live echo
 /// monolith / perspective player's `CanSeeInvisibleBlocks`. `DrawCapture`
 /// never resets it, so the tile, wall and background passes share it.
-fn capture_show_invisible(cw: &CaptureWorld<'_>) -> bool {
+pub(crate) fn capture_show_invisible(cw: &CaptureWorld<'_>) -> bool {
     crate::env::show_invisible()
         || tr_core::scene::should_show_invisible_blocks_and_walls(
             cw.metrics.echo_monolith,
@@ -1626,6 +1632,11 @@ fn draw_capture_tiles(
     // `_shouldShowInvisibleBlocks = Main.ShouldShowInvisibleBlocksAndWalls()`
     // (`TileDrawing.cs:384`): tiles and walls read one live predicate.
     let show_invisible_blocks = capture_show_invisible(cw);
+    // `Filters.Scene["Noir"].Opacity` (`TileDrawing.cs:1297`) — the capture
+    // driver's filter board when present, else the filter is not active.
+    let noir_opacity = cw
+        .filter_driver
+        .map_or(0.0, |d| d.board.state_opacity(tr_core::scene::FilterId::Noir));
     draw_tiles(
         renderer,
         cw.world,
@@ -1704,6 +1715,9 @@ fn draw_capture_tiles(
         // the entity `player` arg above stays `None`.
         cw.perspective_player,
         cw.tile_draw_rand,
+        noir_opacity,
+        cw.net_mode,
+        cw.my_player,
     )
 }
 

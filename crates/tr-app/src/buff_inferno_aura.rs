@@ -300,9 +300,13 @@ pub fn inferno_aura_scan_with_sink(
             projectiles.crystal_leaf_on_hit(p, ncx, ncy, victim_chaseable, victim_vel);
         }
         let n_defense = npcs[idx].defense();
-        let ichor = npcs[idx].buffs.has_buff(69);
-        let broken_armor = npcs[idx].buffs.has_buff(36);
-        let betsys_curse = npcs[idx].buffs.has_buff(203);
+        // `NPC.checkArmorPenetration` reads the latched `ichor`/`brokenArmor`/
+        // `betsysCurse` fields (`UpdateNPC_BuffSetFlags`), not the live buff
+        // table (audit4 c24409).
+        let buff_flags = npcs[idx].last_buff_flags;
+        let ichor = buff_flags.ichor;
+        let broken_armor = buff_flags.broken_armor;
+        let betsys_curse = buff_flags.betsys_curse;
         dmg += tr_core::damage::check_armor_penetration(
             p.get_armor_penetration(false),
             0.0,

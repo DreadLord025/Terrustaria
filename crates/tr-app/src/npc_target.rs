@@ -554,6 +554,25 @@ mod tests {
         assert_eq!(n.facing, -1, "the confused flip mirrors the aim");
     }
 
+    /// `NPC.cs:78654-78663`, `:78642` — `session_candidate` carries the live
+    /// tank-pet box stamped on `Player::tank_pet_box`
+    /// (`world_sim::npcs::update_npcs`), and `session_candidate_for` resolves
+    /// the per-kind `npcTypeNoAggro[kind.cs_id()]` flag.
+    #[test]
+    fn session_candidate_carries_the_tank_pet_and_the_per_kind_calm_flag() {
+        let w = air();
+        let mut p = crate::player::Player::spawn(&w);
+        p.tank_pet = 5;
+        p.tank_pet_box = Some((1100.0, 1010.0, 10, 10));
+        p.npc_type_no_aggro[NpcKind::Zombie.cs_id() as usize] = true;
+        let cand = session_candidate_for(&p, NpcKind::Zombie);
+        assert!(cand.npc_type_no_aggro, "the Royal Gel row reaches the candidate");
+        let pet = cand.tank_pet.expect("the stamped tank-pet box");
+        assert_eq!((pet.index, pet.x, pet.y, pet.width), (5, 1100.0, 1010.0, 10));
+        p.tank_pet = -1;
+        assert!(session_candidate(&p).tank_pet.is_none());
+    }
+
     /// `NPC.cs:93239-93294` + `:93152-93171` — the Confused latch survives
     /// the buff's expiry tick: the buff scan decrements buffTime 1 → 0 and
     /// still sets `confused`, the sweep only deletes the slot, and

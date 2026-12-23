@@ -191,15 +191,18 @@ pub(crate) fn style2_burst_968(
 /// `:23434-23487` / `:23488-23541` / `:23542-23595` — the 162/281/240
 /// `ai[0] == 3f` burst: `n31` dust-31 puffs (×0.5 velocity + 0.1·vel), then
 /// `n6` pairs (the dust-6 ×3 + 0.2·vel noGravity, the dust-6 ×2 + 0.3·vel).
-/// The trailing `Gore.NewGore`'s TYPE argument (`Next(61,64)`,
-/// `:23476`/`:23530`/`:23584`) is an AI-level draw and stays on the stream;
-/// only the `Gore.NewGore` body's internal jitter is the gore lane's skip.
+/// The trailing `Gore.NewGore` (`Next(61,64)`, `:23476`/`:23530`/`:23584`)
+/// spawns through `projectile_gore_a::tombstone_landing_gore` on the live
+/// path (scale 1.5 for 162/281, 1.25 for 240); the pure replay (`gore =
+/// None`) keeps the type draw only.
 pub(crate) fn style2_burst_31_6(
     p: &Projectile,
     world: &World,
     d: &mut ProjDust,
     n31: i32,
     n6: i32,
+    scale: f32,
+    gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     for _ in 0..n31 {
         let idx = d.new_dust(
@@ -251,10 +254,16 @@ pub(crate) fn style2_burst_31_6(
         dust.velocity *= 2.0;
         dust.velocity += p.vel * 0.3;
     }
-    // `:23476`/`:23530`/`:23584` — the trailing gore's TYPE argument draws
-    // `Next(61,64)` at the call site (AI-level, stays on the stream); the
-    // `Gore.NewGore` body's internal jitter is the gore lane's skip.
-    let _ = d.rng.next_range(61, 64);
+    // `:23476`/`:23530`/`:23584` — the trailing gore (`:23474-23484`,
+    // `:23528-23538`, `:23582-23592`): live path spawns through
+    // `tombstone_landing_gore` (Next(61,64) + kicks + post-writes); the
+    // pure replay keeps the Next(61,64) draw only.
+    match gore {
+        Some(g) => crate::projectile_gore_a::tombstone_landing_gore(p, scale, g, d.rng, world),
+        None => {
+            let _ = d.rng.next_range(61, 64);
+        }
+    }
 }
 
 /// `:23596-23615` — the 497 Bone Throwing Knife's per-tick dust-27 trail:
@@ -2014,7 +2023,7 @@ pub(crate) fn style89_ritual_puff_490(p: &Projectile, world: &World, d: &mut Pro
 /// multiplies (the `bow_launch::safe_normalize` shape). UNGUARDED: a zero
 /// vector yields NaN (the (0,0) direction pick propagates NaN into the
 /// position/velocity exactly as the original).
-fn xna_normalize(v: Vec2) -> Vec2 {
+pub(crate) fn xna_normalize(v: Vec2) -> Vec2 {
     let inv = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
     Vec2::new(v.x * inv, v.y * inv)
 }
@@ -2784,6 +2793,9 @@ pub(crate) struct EnchantmentBurst {
     /// (`UpdateEnchantmentVisuals` `:17307-17309`), or the whip-tip box
     /// (`:17322-17323`).
     pub pos: Vec2,
+    /// The projectile's own `position` (`Projectile.cs:17466` reads it for
+    /// the enchant-7 gore, not the whip-tip box).
+    pub origin: Vec2,
     pub w: i32,
     pub h: i32,
     pub vel: Vec2,
@@ -2879,6 +2891,7 @@ pub(crate) fn enchantment_burst(
         .map(|(pos, bw, bh)| {
             DustBurst::Enchantment(EnchantmentBurst {
                 pos,
+                origin: p.pos,
                 w: bw,
                 h: bh,
                 vel: p.vel,
@@ -2946,6 +2959,13 @@ pub(crate) fn drain(app: &mut App, b: DustBurst) {
     let ctx = app.spawn_ctx();
     let water_style = app.projectiles.water_style();
     let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+    // W4-g16 — the enchant-7 gore body (`:17463-17472`) spawns into the live
+    // pool here (the pass restored `app.gore` before the drain); the pure
+    // `drain_burst` replay keeps the census draws only.
+    if let DustBurst::Enchantment(e) = b {
+        enchantment_visuals(rng, &mut app.dust, &ctx, &app.world, &e, Some(&mut app.gore));
+        return;
+    }
     if let DustBurst::WetSplash { pos, w, h, entry, kind } = b {
         // The machine's style pick: shimmer entry 4 / exit 5, the rest the
         // int overload's default style 1 (`SoundEngine.cs:102`).
@@ -2985,7 +3005,7 @@ pub(crate) fn drain_burst(
     b: DustBurst,
 ) {
     match b {
-        DustBurst::Enchantment(e) => enchantment_visuals(rng, dust, ctx, world, &e),
+        DustBurst::Enchantment(e) => enchantment_visuals(rng, dust, ctx, world, &e, None),
         DustBurst::ArrowTrail { kind, pos, w, h, vel } => {
             arrow_trail(rng, dust, ctx, world, kind, pos, w, h, vel)
         }
@@ -3320,6 +3340,7 @@ fn enchantment_visuals(
     ctx: &SpawnCtx,
     world: &World,
     e: &EnchantmentBurst,
+    gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:17323-17329` — the Frost set's frostBurn trail (melee/ranged,
     // friendly, !hostile folded into the owner gate, !noEnchantments): the
@@ -3501,7 +3522,11 @@ fn enchantment_visuals(
             d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
             d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
         }
-        if rng.next_max(40) == 0 {
+        if let Some(g) = gore {
+            // `:17463-17472` — the live pool path: the gore fn owns the
+            // `Next(40)` gate + type + kicks + post-writes.
+            crate::projectile_gore_a::enchant_seven_gore(e.origin, e.vel, g, rng, world);
+        } else if rng.next_max(40) == 0 {
             // `Gore.NewGore(Type: Next(276,283), Position, Velocity: vector)`
             // — the type-argument draw, then the NewGore-internal velocity
             // kicks (`Gore.cs:1327-1328`: Y `Next(10,31)` then X
@@ -3978,6 +4003,7 @@ mod d53_tests {
     fn ench(melee_enchant: u8) -> EnchantmentBurst {
         EnchantmentBurst {
             pos: Vec2::new(60.0 * 16.0, 100.0 * 16.0),
+            origin: Vec2::new(60.0 * 16.0, 100.0 * 16.0),
             w: 16,
             h: 16,
             vel: Vec2::new(6.0, -2.0),
@@ -5073,7 +5099,7 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(31);
         let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-        style2_burst_31_6(&p, &w, &mut d, 10, 5);
+        style2_burst_31_6(&p, &w, &mut d, 10, 5, 1.5, None);
         for _ in 0..10 {
             let idx = mpool.new_dust(
                 &mut mirror, &c, &w, p.pos, 10, 10, 31,
@@ -5111,7 +5137,7 @@ mod tests {
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(31);
         let mut d2 = ProjDust { pool: &mut pool2, ctx: &c, rng: &mut rng2 };
-        style2_burst_31_6(&proj(240), &w, &mut d2, 7, 3);
+        style2_burst_31_6(&proj(240), &w, &mut d2, 7, 3, 1.25, None);
         assert_eq!(active(&pool2).len(), 13);
     }
 

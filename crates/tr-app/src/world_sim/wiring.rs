@@ -1,5 +1,5 @@
 ﻿//! The wiring tick (plan stage A4): the `Wiring.UpdateMech` cooldown queue,
-//! the teleport events' entity half (`Wiring.Teleport`, `Wiring.cs:3120-3178`)
+//! the teleport events' entity half (`Wiring.Teleport`, `Wiring.cs:3203-3266`)
 //! and — since M7-WIRE-2 — the device effects' app half: the statue spawns,
 //! the trap emissions and the device shots.
 //!
@@ -39,6 +39,7 @@ pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let npcs: Vec<(f32, f32, u16)> = app
         .npcs
         .iter()
+        .filter(|n| n.hp > 0)
         .map(|n| (n.x, n.y, n.kind.cs_id()))
         .collect();
     app.wiring.set_npc_mech_snapshot(npcs);
@@ -78,7 +79,10 @@ pub(crate) fn collect_entity_boxes(
     if let Some(p) = player.filter(|p| !p.dead) {
         boxes.push((p.x, p.y, p.width, p.height));
     }
-    for n in npcs {
+    // `Main.npc[l].active` (`Collision.cs:1377`): the port's inactive Npc is
+    // `hp <= 0` (a dead NPC stays in `app.npcs` until the next npcs_phase
+    // retain, while the projectile/item phases can kill it before wiring runs).
+    for n in npcs.iter().filter(|n| n.hp > 0) {
         let (w, h) = n.size();
         boxes.push((n.x, n.y, w, h));
     }
@@ -91,15 +95,15 @@ pub(crate) fn collect_entity_boxes(
 }
 
 /// `PressurePlateHelper.UpdatePlayerPosition`
-/// (`PressurePlateHelper.cs:60-100`): the **weighted** pressure plates
+/// (`GameContent/PressurePlateHelper.cs:51-92`): the **weighted** pressure plates
 /// (428) — the ones that stay pressed while the player stands on them.
 ///
 /// The C#'s shape: the old tile list (the tiles the player covered last
 /// tick, inset by one pixel) and the new one, the player's box deflated by
 /// one pixel and the same box at the last position. A plate is *pressed*
-/// when the player's box reaches the plate's top ten pixels and it was not
+/// when the player's box reaches the plate's lower ten pixels and it was not
 /// reached before, and *released* when the player left it — each transition
-/// fires the plate's switch (`PokeLocation`, `:157-165`).
+/// fires the plate's switch (`PokeLocation`, `GameContent/PressurePlateHelper.cs:156-164`).
 ///
 /// The C#'s helper keeps the last position per player; the port takes it as
 /// a parameter (the sim captures the player's `prev_x`/`prev_y` before the
@@ -151,7 +155,7 @@ pub(crate) fn update_pressure_plates(
     player: u8,
 ) {
     // `Collision.GetTilesIn` over the two boxes, each inset by one pixel
-    // (`PressurePlateHelper.cs:62-64`).
+    // (`GameContent/PressurePlateHelper.cs:55-56`).
     let old_tiles = tr_core::wind::get_tiles_in(
         world,
         (last_x + 1.0, last_y + 1.0),
@@ -178,8 +182,8 @@ pub(crate) fn update_pressure_plates(
         width - 2.0,
         height - 2.0,
     );
-    // The plate's own rect: the tile's top ten pixels
-    // (`pressurePlateBounds`, `PressurePlateHelper.cs:11`/:70-71).
+    // The plate's own rect: the tile's lower ten pixels (`Rectangle(0, 0, 16,
+    // 10)`, `y * 16 + 16 - height` at `GameContent/PressurePlateHelper.cs:17`/:69-71).
     let plate_rect = |x: i32, y: i32| (x as f32 * 16.0, y as f32 * 16.0 + 6.0, 16.0, 10.0);
     let intersects = |r: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| -> bool {
         // `Rectangle.Intersects` (XNA): the strict overlap test.
@@ -215,7 +219,7 @@ pub(crate) fn update_pressure_plates(
 
 /// `PressurePlateHelper.Update` (`Main.cs:17763-17765`): the load-time
 /// wake-up (F-14). The C# pokes every `PressurePlatesPressed` entry and clears
-/// the dict while `NeedsFirstUpdate` (`PressurePlateHelper.cs:19-31`); this
+/// the dict while `NeedsFirstUpdate` (`GameContent/PressurePlateHelper.cs:19-31`); this
 /// runs between `UpdateWorld_SpawnNPCs` (`:17759`) and `UpdateWorld_NPCs`
 /// (`:17767`). The pokes queue `HitSwitch` clicks/doors, played on the
 /// `UpdatePressurePlates` stream (the C# `SwapRandom` at the call site).
@@ -249,7 +253,7 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
         }
     }
     // `PokeLocation`'s `SendData(59, -1, -1, null, x, y)`
-    // (`PressurePlateHelper.cs:162`): host broadcast / client send.
+    // (`GameContent/PressurePlateHelper.cs:162`): host broadcast / client send.
     for (x, y) in app.wiring.take_hit_switch_echoes() {
         app.send_hit_switch(x, y);
     }
@@ -259,7 +263,7 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
 /// walk (`Wiring.cs:3218-3257`) replays **per pad**: inside each pad's
 /// iteration the player loop (`:3227-3243`) runs before the NPC loop
 /// (`:3245-3256`), so the effect order is pair → pad → player → NPCs. The
-/// statue teleports (`Wiring.cs:2437`/`:2465`) ride the same `NPC.Teleport`
+/// statue teleports (`Wiring.cs:2512`/`:2540`) ride the same `NPC.Teleport`
 /// seam. One insertion-ordered list preserves that sequence across the drain.
 enum TeleportReplay {
     Player(crate::main_dust::PlayerTeleportReq),
@@ -325,6 +329,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         let npcs: Vec<(f32, f32, u16)> = app
             .npcs
             .iter()
+            .filter(|n| n.hp > 0)
             .map(|n| (n.x, n.y, n.kind.cs_id()))
             .collect();
         app.wiring.set_npc_mech_snapshot(npcs);
@@ -370,8 +375,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // `HitWireSingle`'s statue case (105): the engine parses the style,
         // runs `CheckMech(30/600/300/900)` and emits the spawn request; the app
         // runs the `MechSpawn` caps against its entity lists and constructs the
-        // ported kinds (`NPC.MechSpawn`, `NPC.cs:7420`; `Item.MechSpawn`,
-        // `Item.cs:49385`).
+        // ported kinds (`NPC.MechSpawn`, `NPC.cs:7454`; `Item.MechSpawn`,
+        // `Item.cs:41576`).
         for spawn in app.wiring.take_statue_spawns() {
             match spawn {
                 tr_core::wiring::StatueSpawn::Npc {
@@ -385,14 +390,17 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     // `Wiring.cs:2376-2388`: the core already picked the bunny
                     // statue's 46/540 at the hit inside the flood (`PartyIsUp`
                     // live, `:2304-2307`) — no post-toggle re-resolve here.
-                    // `NPC.MechSpawn` (`NPC.cs:7454-7526`): the caps over the
+                    // `NPC.MechSpawn` (`NPC.cs:7454-7542`): the caps over the
                     // app's npc list — 3 within 200 px, 6 within 600 px, 10
                     // global, grouped by the C#'s type families, measured from
                     // the statue body anchor `(cap_x, cap_y)`. Every id in
                     // `cap_ids` (the spawn id when empty) must pass.
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
                     if !crate::wiring_stub::npc_mech_spawn(
-                        app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
+                        app.npcs
+                            .iter()
+                            .filter(|n| n.hp > 0)
+                            .map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         npc_id as u16,
                         cap_x as f32,
@@ -426,7 +434,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     // poof too.
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
                     if !crate::wiring_stub::npc_mech_spawn(
-                        app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
+                        app.npcs
+                            .iter()
+                            .filter(|n| n.hp > 0)
+                            .map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         npc_id as u16,
                         cap_x as f32,
@@ -472,7 +483,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     cap_x,
                     cap_y,
                 } => {
-                    // `Item.MechSpawn` (`Item.cs:41576-41597`): the same caps
+                    // `Item.MechSpawn` (`Item.cs:41576-41606`): the same caps
                     // over the dropped items, rings 300/800 px, one exact type
                     // per cap id (the seasonal ids ride along — F6), measured
                     // from the statue body anchor `(cap_x, cap_y)`. The caps
@@ -490,25 +501,16 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         continue;
                     }
                     // S1-P-i52 — `Item.NewItem`'s seasonal remap
-                    // (`Item.cs:49668-49714`): the heart statue drops the
+                    // (`Item.cs:41860-41906`): the heart statue drops the
                     // Candy Apple/Candy Cane under the seasonal flags, the
-                    // star statue the Soul Cake/Sugar Plum. The remap draw
-                    // (only the anniversary/both-seasons arms draw) rides
-                    // the wiring stream — `Main.rand` at the `HitWireSingle`
-                    // site (the port's wiring-RNG stand-in, M7-WIRE-1).
-                    // W4-f39: the seasonal flags are the resolved
-                    // `Main.halloween`/`Main.xMas` (`World.halloween`/`xmas`)
-                    // — the date windows + the force flags, not the micro
-                    // seeds alone.
-                    let kind = crate::world_sim::items::seasonal_pickup_kind(
-                        item_id as u16,
-                        app.world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
-                        app.world.halloween,
-                        app.world.xmas,
-                        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-                    );
+                    // star statue the Soul Cake/Sugar Plum. The shared
+                    // `spawn_item_drop_centre` funnel owns the remap (one
+                    // `Next(len)` draw on the wiring stream — `Main.rand` at
+                    // the `HitWireSingle` site, the port's wiring-RNG stand-in,
+                    // M7-WIRE-1 — BEFORE the `Prefix`/velocity draws; the
+                    // resolved `Main.halloween`/`Main.xMas` come from the
+                    // world's installed season mirror).
+                    let kind = item_id as u16;
                     // `Wiring.cs:2385`: `Item.NewItem(..., num140, num141 - 16,
                     // 0, 0, 58)` — a zero-size rect whose centre is the spawn
                     // point, so the shared centre entry also carries the
@@ -614,12 +616,13 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
             app.liquids.wake_around(&mut app.world, rng, px, py, 1);
         }
-        // c2930 known gap (cross-file: `tr-core/src/wiring.rs` must tag the
-        // requests with their wire-hit sequence or pre-roll in the core): the
-        // deferred `Wiring.rand` draws below (ceiling spiky ball, fountain
-        // `419 + Next(4)`) drain trap-then-shot, while the C# draws them
-        // inside `HitWireSingle` in wire-hit order together with the core
-        // draws (`Wiring.cs:1546`, `Wiring.cs:2030-2031`).
+        // c2930/c29508-c29511 (resolved): the core now pre-rolls the ceiling
+        // spiky ball's spread and the fountain's `419 + Next(4)` INLINE at the
+        // wire hit (`Wiring.cs:1546`, `:2030-2031`) against the stamped pool
+        // (`stamp_wiring_projectiles`) + the flood's pending entries, so the
+        // draws join the flood's `Wiring.rand` (= the `UpdateWorldGen` stream)
+        // in wire-hit order; the drain below only re-checks the app-side
+        // `BunnyCannonCanFire` spawn gate.
         // The trap emissions (`HitWireSingle`'s case 137): the spear's
         // proximity cap reads the pool, so the drain splits it from the
         // direct shots.
@@ -653,7 +656,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 app.chat.new_text_with_limit(text, [255, 192, 203], 460);
             }
         }
-        // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3120-3178`):
+        // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3203-3266`):
         // every living player/NPC standing in a pad's 48×48 box moves to the
         // other pad. The `teleporting` re-entry flag and the MP section sync
         // are single-player no-ops.
@@ -802,8 +805,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // `Utils.PoofOfSmoke` at `(lampX, i) * 16 - (10, 10)` on the
     // `UpdateWorldGen` stream (the wiring tick's swap) plus the host `106`
     // broadcast (`SendData(106, -1, -1, null, (int)x, y)`).
-    let poof_ctx = app.spawn_ctx();
     for (px, py) in app.wiring.take_logic_poofs() {
+        let poof_ctx = app.spawn_ctx();
         let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
         {
             let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
@@ -2463,10 +2466,12 @@ mod tests {
 
     #[test]
     fn e5_1_the_style_28_statue_spawns_a_bird_after_the_cap() {
-        // `Wiring.cs:2351-2355`: style 28 = `CheckMech(30)` → `MechSpawn(74)`
-        // → `Utils.SelectRandom({74,297,298})`. The bird trio is ported, so
-        // the deferred roll's result is an observable spawn.
+        // `Wiring.cs:2426-2431`: style 28 = `CheckMech(30)` → `MechSpawn(74)`
+        // → `Utils.SelectRandom({74,297,298})` at the statue's hit position in
+        // the flood. The bird trio is ported, so the rolled result is an
+        // observable spawn.
         let mut app = app_with(105, 28 * 36, 0);
+        stamp_wiring_entity_boxes(&mut app);
         trip_and_tick(&mut app);
         assert_eq!(app.npcs.len(), 1, "the bird spawns");
         let npc = &app.npcs[0];
@@ -2480,15 +2485,16 @@ mod tests {
 
     #[test]
     fn e5_1_the_style_28_cap_blocks_the_eleventh_bird() {
-        // `NPC.MechSpawn`'s bird group (74/297/298, `NPC.cs:7443-7449`): ten
-        // live birds hit the global cap; the deferred roll never runs and no
-        // new bird spawns (`Wiring.cs:2352`).
+        // `NPC.MechSpawn`'s bird group (74/297/298, `NPC.cs:7462-7517`): ten
+        // live birds hit the global cap; the roll never runs (the cap is checked
+        // before the draw, `Wiring.cs:2427-2429`) and no new bird spawns.
         let mut app = app_with(105, 28 * 36, 0);
         for i in 0..10 {
             let mut npc = npc_of(NpcKind::Bird, 400.0 + i as f32 * 4.0, 400.0);
             npc.spawned_from_statue = true;
             app.npcs.push(npc);
         }
+        stamp_wiring_entity_boxes(&mut app);
         trip_and_tick(&mut app);
         assert_eq!(app.npcs.len(), 10, "the bird-group cap blocks the 11th");
     }
@@ -2535,7 +2541,7 @@ mod tests {
 
     #[test]
     fn dw_4_3_the_item_caps_filter_by_type() {
-        // `Item.MechSpawn` (`Item.cs:49385-49406`) counts only the requested
+        // `Item.MechSpawn` (`Item.cs:41576-41606`) counts only the requested
         // type: ten unrelated items must not block the heart statue.
         let mut app = app_with(105, 37 * 36, 0); // the heart statue (item 58)
         for i in 0..10 {
@@ -2609,6 +2615,7 @@ mod tests {
             // Halloween alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.halloween = true;
+            crate::world_sim::items::install_season_flags(&app.world);
             // F-12: the statue remap rides the `UpdateWorldGen` stream. The
             // single-season remap is draw-free (`Item.cs:49692-49713`), but
             // the `Item.NewItem` spawn itself carries the `Prefix` roll and
@@ -2629,6 +2636,7 @@ mod tests {
             // Christmas alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.xmas = true;
+            crate::world_sim::items::install_season_flags(&app.world);
             let mut expect = app.rngs.stream(key).clone();
             let _ = crate::prefix::roll_prefix(xmas_kind, -1, &mut expect);
             let _ = expect.next_range(-30, 31);
@@ -2651,6 +2659,7 @@ mod tests {
         let mut app = app_with(105, 37 * 36, 0);
         app.world.halloween = true;
         app.world.xmas = true;
+        crate::world_sim::items::install_season_flags(&app.world);
         // F-12: seed the `UpdateWorldGen` stream (the production stream).
         *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
@@ -2669,6 +2678,7 @@ mod tests {
         app.world
             .seeds
             .insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        crate::world_sim::items::install_season_flags(&app.world);
         *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867, 58][twin.next_max(3) as usize];

@@ -338,7 +338,7 @@ pub fn lacewing_step_with_pressure(
     n.local_ai[0] -= 1.0; // :44975
     if n.local_ai[0] <= 0.0 {
         n.local_ai[0] = rng.next_range(90, 240) as f32; // :44977
-        let cand = crate::npc_target::session_candidate(player);
+        let cand = crate::npc_target::session_candidate_for(player, n.kind);
         crate::npc_target::target_closest(n, world, &[cand], true, 65, 0); // :44978
         // `:44979-45011` — the re-aim reads Main.player[target]; an
         // invalid target reads slot 255's zero position (documented).

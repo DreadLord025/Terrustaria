@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave A: the FIRST 11
-//! sites in source order (`:17452`, `:22155`, `:23312`-`:23402`,
-//! `:23965`-`:24060`). The `:24037` type-9 trail was missed by the first
+//! sites in source order (`:17463`, `:22276`, `:23476`-`:23584`,
+//! `:24153`-`:24256`). The `:24228` type-9 trail was missed by the first
 //! wave-A pass and filled in the gap commit (the census is authoritative).
 //!
 //! The pool itself is already ported (`tr_core::gore::GorePool::new_gore`,
@@ -15,43 +15,45 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1 | `:17452` | `EmitEnchantmentVisualsAt`, meleeEnchant 7 |
-//! | 2 | `:22155` | `AI_151_SuperStar` trail |
-//! | 3 | `:23312` | `AI()` type 162 (Tombstone) landing burst |
-//! | 4 | `:23357` | `AI()` type 281 landing burst |
-//! | 5 | `:23402` | `AI()` type 240 landing burst |
-//! | 6 | `:23965` | `AI()` type 503 trail |
-//! | 7 | `:23980` | `AI()` type 12/955 trail (anniversary arm) |
-//! | 8 | `:23995` | `AI()` type 725/726/1133 trail |
-//! | 9 | `:24018` | `AI()` type 723 trail |
-//! | 10 | `:24037` | `AI()` type 9 trail (the gap fill) |
-//! | 11 | `:24060` | `AI()` `ai[1] == 1`/type 92 trail |
+//! | 1 | `:17463-17472` | `EmitEnchantmentVisualsAt`, meleeEnchant 7 |
+//! | 2 | `:22276-22279` | `AI_151_SuperStar` trail |
+//! | 3 | `:23476-23483` | `AI()` type 162 (Tombstone) landing burst |
+//! | 4 | `:23530-23537` | `AI()` type 281 landing burst |
+//! | 5 | `:23584-23591` | `AI()` type 240 landing burst |
+//! | 6 | `:24153-24160` | `AI()` type 503 trail |
+//! | 7 | `:24165-24172` | `AI()` type 12/955 trail (anniversary arm) |
+//! | 8 | `:24185-24188` | `AI()` type 725/726/1133 trail |
+//! | 9 | `:24209-24212` | `AI()` type 723 trail |
+//! | 10 | `:24228-24231` | `AI()` type 9 trail (the gap fill) |
+//! | 11 | `:24254-24257` | `AI()` `ai[1] == 1`/type 92 trail |
 //!
-//! Sites 12+ (`:24267` onward) are wave B (`projectile_gore_b.rs`) and
+//! Sites 12+ (`:24476` onward) are wave B (`projectile_gore_b.rs`) and
 //! later; the full 165-site census lives in docs/ANALYSIS.md
 //! "The Projectile gore sites (W4-g16)".
 //!
-//! ## Wiring status — five site fns still have no caller (tracked, not silent)
+//! ## Wiring status — all 11 sites are wired
 //!
-//! Wired already: `ai503_trail` (`projectile_dust.rs:639`,
-//! `projectile.rs:18470`), `falling_star_trail` (`projectile.rs:9156`),
-//! `tombstone_landing_gore` (`projectile_gore_b.rs:156`) and
-//! `ai_style2_gore` (`special_arrows.rs:906`). The other five are deferred
-//! to the cross-file wiring round; their C# sites are open
-//! (`Projectile.cs:17463`, `:22278`, `:24187`, `:24211`, `:24230`) and the
-//! hosts still roll the same gates as dummies, so this is a missing
-//! dispatch, NOT a spawn that already happens:
+//! `enchant_seven_gore` (`projectile_dust.rs` `enchantment_visuals`, live
+//! via `drain`), `super_star_trail` (`projectile_ai_misc.rs::ai_super_star`),
+//! `tombstone_landing_gore` (`projectile_gore_b.rs::ai49_tombstone_landing`
+//! and `projectile_dust.rs::style2_burst_31_6` for the 162/281/240 arms),
+//! `ai503_trail` (`projectile_dust.rs:639`, `projectile.rs:18470`),
+//! `falling_star_trail` (`projectile.rs:9156`), `shadowflare_trail`
+//! (`projectile.rs` type-725/726/1133 arm), `ai723_trail` (`projectile.rs`
+//! type-723 arm), `ai9_trail` (`projectile.rs` aiStyle-5 type-9 arm) and
+//! `ai_style2_gore` (`special_arrows.rs`, the `ai[1] == 1`/type-92 arm).
 //!
-//! | fn | C# site | host holding the dummy today |
-//! | --- | --- | --- |
-//! | `enchant_seven_gore` | `:17463` | `projectile_dust.rs:3442-3456` (the `Next(40)` block) |
-//! | `super_star_trail` | `:22278` | `projectile_ai_misc.rs:1693-1699` (AI_151) |
-//! | `shadowflare_trail` | `:24187` | `projectile_dust.rs` `style5_shooting_star` (`725/726/1133`) + `projectile.rs:18515-18519` |
-//! | `ai723_trail` | `:24211` | `projectile.rs:18492-18499` + `projectile_dust.rs` (`kind == 723`) |
-//! | `ai9_trail` | `:24230` | the aiStyle-5 type-9 arm (no gate stub yet) |
-//!
-//! Each host must call the fn and drop its dummy gate, so the gate rolls
-//! exactly once in C# order.
+//! | fn | C# site |
+//! | --- | --- |
+//! | `enchant_seven_gore` | `:17463-17472` |
+//! | `super_star_trail` | `:22276-22279` |
+//! | `tombstone_landing_gore` | `:23476-23483`, `:23530-23537`, `:23584-23591` |
+//! | `ai503_trail` | `:24153-24160` |
+//! | `falling_star_trail` | `:24165-24172` |
+//! | `shadowflare_trail` | `:24185-24188` |
+//! | `ai723_trail` | `:24209-24212` |
+//! | `ai9_trail` | `:24228-24231` |
+//! | `ai_style2_gore` | `:24254-24257` |
 //!
 //! ## RNG contract (the update's stream)
 //!
@@ -59,11 +61,11 @@
 //! forward) under that pass's `Main.rand`; the caller hands the stream in
 //! and every draw hits it in C# order:
 //!
-//! * Enchant-7: the `Next(20)` dust gate (`:17441`) is the DUST host's and
-//!   rolls there (`projectile_dust.rs:3429`), before this fn — the gore fn
-//!   starts at the `Next(40)` gore gate (`:17450`), then the taken branch's
+//! * Enchant-7: the `Next(20)` dust gate (`:17453`) is the DUST host's and
+//!   rolls there (`projectile_dust.rs:3491`), before this fn — the gore fn
+//!   starts at the `Next(40)` gore gate (`:17463`), then the taken branch's
 //!   `Next(276, 283)` type, the pool's two kicks (`Gore.cs:1327-1328`) and
-//!   the five post-writes' rolls (`:17453-17457`). Every fn here starts at
+//!   the five post-writes' rolls (`:17467-17471`). Every fn here starts at
 //!   its own gate (the ai503/ai_style2 convention).
 //! * The trail gates (`Next(6)`/`Next(24)`/`Next(20)`) roll ONLY when the
 //!   hitbox intersects the padded screen rect — the C# `&&` short-circuit;
@@ -79,18 +81,17 @@
 //! * The dust bodies around each site are the dust lanes' (the
 //!   `projectile_ai_misc.rs` census precedent); only the GORE draws ride
 //!   here. A dust gate that precedes one on the same stream is the dust
-//!   host's, not ours — the enchant-7 `Next(20)` (`:17441`) rolls inside
-//!   `projectile_dust.rs:3429`.
+//!   host's, not ours — the enchant-7 `Next(20)` (`:17453`) rolls inside
+//!   `projectile_dust.rs:3491`.
 //! * `Main.tenthAnniversaryWorld` (site 7) rides [`TrailCtx`] — the
 //!   second `SelectRandom` REPLACES the first's value but BOTH draws stay
-//!   on the stream (`:23975-23978`).
+//!   on the stream (`:24167-24171`).
 //! * `netMode` guards: single-player port (the `!= 1` arms run, `== 2`
 //!   arms drop), the pool's own convention.
 //! * `ChildSafety` stays at the pool default (disabled) — the App arms it
 //!   at wiring; the witnesses read the pool's own gate.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // five site fns unwired — tracked in "Wiring status" above (cross-file round)
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -105,11 +106,11 @@ use tr_core::UnifiedRandom;
 #[derive(Default)]
 pub struct TrailCtx {
     /// `base.Hitbox.Intersects(Utils.CenteredRectangle(screenPosition +
-    /// screen/2, screen + (400,400)))` (`:23973` etc.) resolved by the
+    /// screen/2, screen + (400,400)))` (`:24165` etc.) resolved by the
     /// caller — the port's screen seam. The `Next` gate rolls only when
     /// this is true (the C# `&&`).
     pub on_screen: bool,
-    /// `Main.tenthAnniversaryWorld` (`:23976`) — the 12/955 type re-pick.
+    /// `Main.tenthAnniversaryWorld` (`:24168`) — the 12/955 type re-pick.
     pub anniversary: bool,
 }
 
@@ -120,29 +121,31 @@ fn center(p: &Projectile) -> Vec2 {
 }
 
 /// Site 1 — `EmitEnchantmentVisualsAt`'s meleeEnchant-7 gore
-/// (`Projectile.cs:17434-17458`). `box_position`/`box_width`/`box_height`
-/// are the caller's arguments (the melee swing's box); only the enchant-7
-/// arm's draws ride here — the earlier enchant arms' dust gates are the
-/// dust lane's. The velocity clamp (`:17436-17440`) runs BEFORE the gates.
+/// (`Projectile.cs:17446-17472`). `pos`/`vel` are the projectile's own
+/// `position`/`velocity` (the melee swing's box is the dust host's); only
+/// the enchant-7 arm's draws ride here — the earlier enchant arms' dust
+/// gates are the dust lane's. The velocity clamp (`:17448-17452`) runs
+/// BEFORE the gates.
 pub fn enchant_seven_gore(
-    p: &Projectile,
+    pos: Vec2,
+    vel: Vec2,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    // `:17436-17440` — clamp the velocity copy to length 4.
-    let mut vector = p.vel;
+    // `:17448-17452` — clamp the velocity copy to length 4.
+    let mut vector = vel;
     let len = vector.length();
     if len > 4.0 {
         vector *= 4.0 / len;
     }
-    // `:17450-17457` — the gore gate, then the type + kicks + five rolls.
-    // The `Next(20)` dust gate that precedes it in C# (`:17441`) is NOT
-    // re-rolled here: the dust host owns it (`projectile_dust.rs:3429`) and
+    // `:17463-17471` — the gore gate, then the type + kicks + five rolls.
+    // The `Next(20)` dust gate that precedes it in C# (`:17453`) is NOT
+    // re-rolled here: the dust host owns it (`projectile_dust.rs`) and
     // rolls it before this call, so exactly one draw lands on the stream.
     if rng.next_max(40) == 0 {
         let ty = rng.next_range(276, 283);
-        let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos, vector, ty, 1.0);
+        let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, vector, ty, 1.0);
         let g = gore.slot_mut(idx);
         g.velocity.x *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
         g.velocity.y *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
@@ -152,7 +155,7 @@ pub fn enchant_seven_gore(
     }
 }
 
-/// Site 2 — `AI_151_SuperStar`'s trail gore (`Projectile.cs:22153-22156`):
+/// Site 2 — `AI_151_SuperStar`'s trail gore (`Projectile.cs:22276-22279`):
 /// the padded-screen gate, `Next(6)`, then `SelectRandom(16, 17, 17, 17)`
 /// at velocity ×0.2.
 pub fn super_star_trail(
@@ -169,8 +172,8 @@ pub fn super_star_trail(
     }
 }
 
-/// Sites 3-5 — the `AI()` tombstone landing bursts (`Projectile.cs:23310-
-/// 23317` type 162, `:23355-23362` type 281, `:23400-23407` type 240).
+/// Sites 3-5 — the `AI()` tombstone landing bursts (`Projectile.cs:23474-
+/// 23484` type 162, `:23528-23538` type 281, `:23582-23592` type 240).
 /// The dust loops before each gore are the dust lane's; the gore row is
 /// identical bar the scale (1.5 / 1.5 / 1.25). The caller gates on
 /// `ai[0] == 3` (the C# `ai[0] > 2 && ai[0] == 3` pair).
@@ -181,14 +184,14 @@ pub fn tombstone_landing_gore(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    // `:23312` / `:23357` / `:23402` — position −10/−10, default velocity,
+    // `:23476` / `:23530` / `:23584` — position −10/−10, default velocity,
     // the `Next(61, 64)` type; the kicks roll inside the pool.
     let ty = rng.next_range(61, 64);
     let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world,
         Vec2::new(p.pos.x - 10.0, p.pos.y - 10.0),
         Vec2::ZERO, ty, 1.0,
     );
-    // `:23313-23316` — the post-writes, sentinel included.
+    // `:23477-23483` — the post-writes, sentinel included.
     let g = gore.slot_mut(idx);
     g.position += p.vel * 1.25;
     g.scale = scale;
@@ -196,7 +199,7 @@ pub fn tombstone_landing_gore(
     g.velocity *= 0.02;
 }
 
-/// Site 6 — the `AI()` type-503 trail gore (`Projectile.cs:23963-23968`):
+/// Site 6 — the `AI()` type-503 trail gore (`Projectile.cs:24153-24160`):
 /// the `Next(48)` gate, type 16 at the centre, velocity ×0.2 then ×0.66
 /// plus `velocity * 0.3`. The `Next(16)` dust gate before it is the dust
 /// lane's.
@@ -216,10 +219,10 @@ pub fn ai503_trail(
     }
 }
 
-/// Site 7 — the `AI()` type-12/955 trail gore (`Projectile.cs:23973-
-/// 23981`): the screen gate, `Next(6)`, `SelectRandom(16,17,17,17)`; the
+/// Site 7 — the `AI()` type-12/955 trail gore (`Projectile.cs:24165-
+/// 24172`): the screen gate, `Next(6)`, `SelectRandom(16,17,17,17)`; the
 /// anniversary world re-picks via `SelectRandom(16,16,16,17)` — BOTH draws
-/// stay on the stream, the second value wins (`:23975-23978`).
+/// stay on the stream, the second value wins (`:24167-24171`).
 pub fn falling_star_trail(
     p: &Projectile,
     ctx: &TrailCtx,
@@ -236,9 +239,9 @@ pub fn falling_star_trail(
     }
 }
 
-/// Site 8 — the `AI()` type-725/726/1133 trail gore (`Projectile.cs:23992-
-/// 23996`): the screen gate, `Next(24)`, `SelectRandom(16, 17)`. The C#
-/// inner gate (`:23990`) lists 726 twice and omits 724 — the caller's
+/// Site 8 — the `AI()` type-725/726/1133 trail gore (`Projectile.cs:24184-
+/// 24188`): the screen gate, `Next(24)`, `SelectRandom(16, 17)`. The C#
+/// inner gate (`:24182`) lists 726 twice and omits 724 — the caller's
 /// dispatch reproduces that quirk; this fn is the taken branch.
 pub fn shadowflare_trail(
     p: &Projectile,
@@ -253,7 +256,7 @@ pub fn shadowflare_trail(
     }
 }
 
-/// Site 9 — the `AI()` type-723 trail gore (`Projectile.cs:24016-24019`):
+/// Site 9 — the `AI()` type-723 trail gore (`Projectile.cs:24208-24212`):
 /// the screen gate, `Next(6)`, the literal type 17.
 pub fn ai723_trail(
     p: &Projectile,
@@ -267,7 +270,7 @@ pub fn ai723_trail(
     }
 }
 
-/// Site 10 — the `AI()` type-9 trail gore (`Projectile.cs:24034-24038`):
+/// Site 10 — the `AI()` type-9 trail gore (`Projectile.cs:24227-24231`):
 /// the screen gate, `Next(20)`, `Next(16, 18)` at velocity ×0.2. The
 /// `Next(4)` dust gate after is the dust lane's. (The wave-A gap fill.)
 pub fn ai9_trail(
@@ -284,7 +287,7 @@ pub fn ai9_trail(
 }
 
 /// Site 11 — the `AI()` `ai[1] == 1 || type == 92` trail gore
-/// (`Projectile.cs:24058-24061`): the `Next(20)` gate (NO screen gate on
+/// (`Projectile.cs:24253-24257`): the `Next(20)` gate (NO screen gate on
 /// this arm), `Next(16, 18)` at velocity ×0.2. The `Next(10)` dust gate
 /// before it is the dust lane's.
 pub fn ai_style2_gore(
@@ -323,7 +326,7 @@ mod tests {
     }
 
     /// `Projectile.cs:17463-17471` — the enchant-7 gore stream: the dust
-    /// host's `Next(20)` gate is NOT re-rolled here (`projectile_dust.rs:3429`
+    /// host's `Next(20)` gate is NOT re-rolled here (`projectile_dust.rs:3491`
     /// owns it), so the fn starts at the gore gate; a taken branch adds the
     /// type, the two kicks and the five post-write rolls. The twin replays
     /// the C# argument draws + the NewGore internals on a second stream.
@@ -343,7 +346,7 @@ mod tests {
         }
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(seed);
-        enchant_seven_gore(&p, &mut gore, &mut rng, &w);
+        enchant_seven_gore(p.pos, p.vel, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(seed);
         let _ = twin.next_max(40); // the gore gate (taken)
         let _ty = twin.next_range(276, 283);
@@ -362,7 +365,7 @@ mod tests {
         assert_eq!(g.position, p.pos);
     }
 
-    /// `Projectile.cs:23973-23981` — the 12/955 anniversary arm draws TWO
+    /// `Projectile.cs:24165-24172` — the 12/955 anniversary arm draws TWO
     /// SelectRandom picks (the second wins); the normal arm draws one.
     #[test]
     fn w4_g16_the_falling_star_anniversary_repick_draws_twice() {
@@ -393,7 +396,7 @@ mod tests {
         assert_eq!(rng2.peek(), UnifiedRandom::new(seed).peek());
     }
 
-    /// `Projectile.cs:23312-23316` — the tombstone row: the Next(61,64)
+    /// `Projectile.cs:23476-23483` — the tombstone row: the Next(61,64)
     /// type + the two kicks, then the four post-writes (no draws). The
     /// 162/281 scale is 1.5, the 240 scale 1.25.
     #[test]
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(g.velocity, (kicked + p.vel * 0.5) * 0.02);
     }
 
-    /// `Projectile.cs:23963-23968` — the 503 trail: the Next(48) gate, the
+    /// `Projectile.cs:24153-24160` — the 503 trail: the Next(48) gate, the
     /// fixed type 16, the kicks, then ×0.66 + vel×0.3 (no extra draws).
     #[test]
     fn w4_g16_the_ai503_trail_gates_on_forty_eight() {
@@ -442,7 +445,7 @@ mod tests {
         assert_eq!(g.velocity, kicked * 0.66 + p.vel * 0.3);
     }
 
-    /// `Projectile.cs:22155` / `:23995` / `:24018` / `:24060` — the four
+    /// `Projectile.cs:22278` / `:24187` / `:24211` / `:24256` — the four
     /// remaining trail shapes: their gates (6/24/6/20) and type draws
     /// (SelectRandom(4)/SelectRandom(2)/none/Next(16,18)) in order.
     #[test]

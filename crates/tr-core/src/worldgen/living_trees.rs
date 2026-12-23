@@ -261,6 +261,7 @@ pub(crate) fn plant_living_trees(
     _desert: (i32, i32),
     stock: Option<&mut ChestStockHook<'_>>,
 ) {
+    let mut hell_chest = 0usize;
     plant_living_trees_ctx(
         world,
         rng,
@@ -273,6 +274,8 @@ pub(crate) fn plant_living_trees(
         &[],
         None,
         None,
+        &mut hell_chest,
+        &[],
     );
 }
 
@@ -292,6 +295,8 @@ pub(crate) fn plant_living_trees_ctx(
     m_cave_x: &[i32],
     shimmer_position: Option<(i32, i32)>,
     dual_dungeons: Option<&DualDungeonSetup>,
+    hell_chest: &mut usize,
+    hell_chest_item: &[u16],
 ) {
     let count = living_tree_count(world, rng);
     let exclusion = living_tree_exclusion(world);
@@ -451,6 +456,8 @@ pub(crate) fn plant_living_trees_ctx(
                 stock.as_deref_mut(),
                 shimmer_position,
                 dual_dungeons,
+                &mut *hell_chest,
+                hell_chest_item,
             );
             if flag {
                 anchor = Some((x, y));
@@ -504,6 +511,8 @@ pub(crate) fn plant_living_trees_ctx(
                         stock.as_deref_mut(),
                         shimmer_position,
                         dual_dungeons,
+                        &mut *hell_chest,
+                        hell_chest_item,
                     );
                 }
             }
@@ -668,7 +677,19 @@ pub(crate) fn grow_living_tree(
     patch: bool,
     stock: Option<&mut ChestStockHook<'_>>,
 ) -> bool {
-    grow_living_tree_ctx(world, rng, i, j, patch, stock, None, None)
+    let mut hell_chest = 0usize;
+    grow_living_tree_ctx(
+        world,
+        rng,
+        i,
+        j,
+        patch,
+        stock,
+        None,
+        None,
+        &mut hell_chest,
+        &[],
+    )
 }
 
 /// [`grow_living_tree`] with `GenVars.shimmerPosition` for the
@@ -682,6 +703,8 @@ fn grow_living_tree_ctx(
     mut stock: Option<&mut ChestStockHook<'_>>,
     shimmer_position: Option<(i32, i32)>,
     dual_dungeons: Option<&DualDungeonSetup>,
+    hell_chest: &mut usize,
+    hell_chest_item: &[u16],
 ) -> bool {
     // `WorldGen.cs:28269-28294`: the ground check. Under `skyblockWorldGen`
     // the row RELOCATES first (`:28269-28282`: walk down to the first active,
@@ -1238,6 +1261,8 @@ fn grow_living_tree_ctx(
                 stock.as_deref_mut(),
                 shimmer_position,
                 dual_dungeons,
+                &mut *hell_chest,
+                hell_chest_item,
             );
         }
     }
@@ -1404,8 +1429,10 @@ fn make_passage(
     mut stock: Option<&mut ChestStockHook<'_>>,
     shimmer_position: Option<(i32, i32)>,
     dual_dungeons: Option<&DualDungeonSetup>,
+    hell_chest: &mut usize,
+    hell_chest_item: &[u16],
 ) {
-    // `WorldGen.cs:28867-28895`: the locals, the seed arms and the one-shot
+    // `WorldGen.cs:29168-29193`: the locals, the seed arms and the one-shot
     // tunnel countdown. `noSecretRoom = patch`.
     let start_minl = minl;
     let start_minr = minr;
@@ -1426,7 +1453,7 @@ fn make_passage(
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
     if extra_living {
-        // `WorldGen.cs:28878`: `float num7 = Main.maxTilesY / 1200;` — the
+        // `WorldGen.cs:29179`: `float num7 = Main.maxTilesY / 1200;` — the
         // `int` division truncates BEFORE widening (medium 1800 -> 1, not 1.5).
         let scale = (world.height / 1200) as f64;
         num6 *= 5;
@@ -1508,7 +1535,7 @@ fn make_passage(
                 dungeon_seen = true;
             }
             if i > num10 - 2 && i <= num10 + 1 {
-                // `WorldGen.cs:28950-28978`: the 3-wide interior carve.
+                // `WorldGen.cs:29249-29280`: the 3-wide interior carve.
                 if num4 > j - 4 {
                     let above_kind = kind_at(world, i, num4 - 1);
                     let below_kind = kind_at(world, i, num4 + 1);
@@ -1560,7 +1587,7 @@ fn make_passage(
                     }
                 }
             } else {
-                // `WorldGen.cs:28980-29003`: the shell wall and the wall-244
+                // `WorldGen.cs:29281-29304`: the shell wall and the wall-244
                 // band just under the trunk.
                 let kind = kind_at(world, i, num4);
                 let left_kind = kind_at(world, i - 1, num4);
@@ -1590,7 +1617,7 @@ fn make_passage(
                 }
             }
         }
-        // `WorldGen.cs:29010-29066`: the six-row drift + tunnel retrigger.
+        // `WorldGen.cs:29311-29361`: the six-row drift + tunnel retrigger.
         num8 += 1;
         if num8 >= 6 {
             num8 = 0;
@@ -1643,7 +1670,7 @@ fn make_passage(
                     };
                 }
             }
-            // The secret-room trigger (`:29061-29065`): carve the room at
+            // The secret-room trigger (`:29362-29366`): carve the room at
             // the first six-row block after the countdown hits zero.
             if num5 <= 0 && !no_room {
                 no_room = true;
@@ -1655,6 +1682,8 @@ fn make_passage(
                     num4,
                     stock.as_deref_mut(),
                     dual_dungeons,
+                    &mut *hell_chest,
+                    hell_chest_item,
                 );
             }
         }
@@ -1681,7 +1710,7 @@ fn make_passage(
             }
         }
     }
-    // `WorldGen.cs:29108-29132`: restore the refs and fill the entrance room
+    // `WorldGen.cs:29409-29433`: restore the refs and fill the entrance room
     // walls (the 3×3-solid inner cells only).
     minl = start_minl;
     minr = start_minr;
@@ -1728,6 +1757,8 @@ fn grow_living_tree_passage_room(
     y: i32,
     mut stock: Option<&mut ChestStockHook<'_>>,
     dual_dungeons: Option<&DualDungeonSetup>,
+    hell_chest: &mut usize,
+    hell_chest_item: &[u16],
 ) {
     let mut dir = rng.range(0, 2);
     if dir == 0 {
@@ -1748,7 +1779,7 @@ fn grow_living_tree_passage_room(
         right = left;
         left -= half;
     }
-    // `:29148-29158`: an open sky cell above the world surface aborts the
+    // `:29460-29469`: an open sky cell above the world surface aborts the
     // room (the passage hangs in the open).
     for i in left..right {
         for j in (y - 20)..(y + 10) {
@@ -1764,7 +1795,7 @@ fn grow_living_tree_passage_room(
     if potential_dungeon_overlap(dual_dungeons, left, y - 20, right, y + 10).is_some() {
         return;
     }
-    // `:29164-29188`: the first chamber.
+    // `:29474-29507`: the first chamber.
     for k in left..=right {
         for l in (floor - 2)..=(y + 2) {
             grass_to_dirt_ring(world, k, l);
@@ -1780,10 +1811,10 @@ fn grow_living_tree_passage_room(
             }
         }
     }
-    // `:29190`: the entrance door — `PlaceTile(…, 10, …, 7)` runs `PlaceDoor`
+    // `:29508-29509`: the entrance door — `PlaceTile(…, 10, …, 7)` runs `PlaceDoor`
     // (three rows, one `Next(3)` frame roll per row).
     place_door(world, rng, center + 3 * dir, y, 7);
-    // `:29191-29202`: the second chamber's expansion.
+    // `:29510-29522`: the second chamber's expansion.
     let extra = rng.range(5, 9);
     let depth = rng.range(4, 6);
     if dir < 0 {
@@ -1808,14 +1839,14 @@ fn grow_living_tree_passage_room(
             }
         }
     }
-    // `:29204-29208`: the second door. Its column already sits inside the
+    // `:29557-29562`: the second door. Its column already sits inside the
     // first chamber's cleared band (`:29474-29506` writes wall 244 and clears
     // rows `Y-2..=Y`), so the second loop's `place_wood` skips it and
     // `PlaceTile`'s `Collision.EmptyTile` gate passes — the door lands and
     // spends its three `Next(3)` rolls.
     let door_x = if dir < 0 { right + 2 } else { left - 2 };
     place_door(world, rng, door_x, y, 7);
-    // `:29209-29225`: the first chair (`Next(2)`; on success `num9 = 4`).
+    // `:29563-29578`: the first chair (`Next(2)`; on success `num9 = 4`).
     // `PlaceTile(num8, Y, 15, ..., 5)` → `Place1x2`; the `dir < 0` frame bump
     // is the C# caller's own write after the placement call (it runs even
     // when the `Place1x2` gate refuses).
@@ -1829,11 +1860,11 @@ fn grow_living_tree_passage_room(
             bump_frame_x(world, chair_x, y, 18);
         }
     }
-    // `:29226-29231`: the Living Loom (`PlaceTile(..., 304, style 0)` →
+    // `:29579-29584`: the Living Loom (`PlaceTile(..., 304, style 0)` →
     // `Place3x3`'s `num = -2` 3×3 arm).
     chair_x = if dir < 0 { left + 2 } else { right - 2 };
     place_3x3(world, chair_x, y, 304, 0);
-    // `:29232-29241`: the second chair (same `num9`, so `Next(4)` after a
+    // `:29585-29598`: the second chair (same `num9`, so `Next(4)` after a
     // successful first chair).
     chair_x = if dir < 0 { left + 4 } else { right - 4 };
     if rng.range(0, num9) == 0 {
@@ -1843,7 +1874,7 @@ fn grow_living_tree_passage_room(
             bump_frame_x(world, chair_x, y, 18);
         }
     }
-    // `:29242-29247`: the chest's main item, then the buried-chest place.
+    // `:29599-29608`: the chest's main item, then the buried-chest place.
     let chest_x = if dir < 0 { left + 8 } else { right - 7 };
     let main = if rng.range(0, 3) == 0 { 4281 } else { 832 };
     if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
@@ -1866,7 +1897,6 @@ fn grow_living_tree_passage_room(
                     && !tile_nearby_kind(world, cx, cy, 147, 20)
                     && !tile_nearby_kind(world, cx, cy, 59, 20)
                 {
-                    let mut hell = 0usize;
                     let flags = room_chest_flags(world);
                     if let Some(p) = super::buried_chest::add_buried_chest(
                         world,
@@ -1882,8 +1912,8 @@ fn grow_living_tree_passage_room(
                         flags,
                         0,
                         0,
-                        &mut hell,
-                        &[],
+                        &mut *hell_chest,
+                        hell_chest_item,
                         rng,
                     ) {
                         super::chest_stock::stock_placed_chest_plain_flag12(
@@ -1907,7 +1937,6 @@ fn grow_living_tree_passage_room(
         }
         let style = if world.crimson { 14 } else { 7 };
         let flags = room_chest_flags(world);
-        let mut hell = 0usize;
         if let Some(p) = super::buried_chest::add_buried_chest(
             world,
             chest_x,
@@ -1922,8 +1951,8 @@ fn grow_living_tree_passage_room(
             flags,
             0,
             0,
-            &mut hell,
-            &[],
+            &mut *hell_chest,
+            hell_chest_item,
             rng,
         ) {
             super::chest_stock::stock_placed_chest_plain_flag12(
@@ -1942,12 +1971,21 @@ fn grow_living_tree_passage_room(
             );
         }
     } else {
-        place_room_chest(world, rng, chest_x, y, main, stock.as_deref_mut());
+        place_room_chest(
+            world,
+            rng,
+            chest_x,
+            y,
+            main,
+            stock.as_deref_mut(),
+            &mut *hell_chest,
+            hell_chest_item,
+        );
     }
 }
 
 /// The 40 ⇄ 0 ring conversions the room does around every cell
-/// (`WorldGen.cs:29166-29179` / `:29213-29224`).
+/// (`WorldGen.cs:29478-29493` / `:29527-29542`).
 fn grass_to_dirt_ring(world: &mut World, x: i32, y: i32) {
     if kind_at(world, x - 1, y) == 40 {
         set_kind_raw(world, x - 1, y, 0);
@@ -1965,8 +2003,38 @@ fn grass_to_dirt_ring(world: &mut World, x: i32, y: i32) {
 
 /// `Main.tileSolid` as the plain array read the door probes use — no
 /// `SolidTile` slope/top/half-brick exclusions (`WorldGen.cs:60466`, `:32091`).
+/// `GrowLivingTree` flips `Main.tileSolid[48] = false` for the whole call
+/// (`WorldGen.cs:28388`, restored `:28895`), so spikes read non-solid.
 fn solid_kind_at(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| td::TILE_SOLID.has(t.kind))
+    world
+        .tile(x, y)
+        .is_some_and(|t| td::TILE_SOLID.has(t.kind) && t.kind != 48)
+}
+
+/// `SolidTile2` with the `GrowLivingTree` spike flip (`WorldGen.cs:28388`).
+fn body_solid_tile2(world: &World, x: i32, y: i32) -> bool {
+    crate::edit::solid_tile2(world, x, y) && kind_at(world, x, y) != 48
+}
+
+/// `PlaceTile`'s pre-dispatch `Tile.Clear(Tile | TilePaint | Slope)`
+/// (`WorldGen.cs:60070-60073`, `Tile.cs:744-777`): an inactive target cell
+/// loses kind/frames, block paint, Glow/Echo coatings and slope/half-brick
+/// before the tile arm runs.
+fn clear_place_tile_target(world: &mut World, x: i32, y: i32) {
+    if active_at(world, x, y) {
+        return;
+    }
+    world.set_invisible_block(x, y, false);
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.flags &= !(crate::tile::FLAG_ACTIVE
+            | crate::tile::FLAG_HALF_BRICK
+            | crate::tile::FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+    }
 }
 
 /// `Main.tile[].active()` (the plain flag, not `nactive()`).
@@ -1987,6 +2055,7 @@ fn place_door(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> b
     if active_at(world, x, y) {
         return false;
     }
+    clear_place_tile_target(world, x, y);
     // `:60466-60478`: the anchor probe.
     let anchor = if !active_at(world, x, y - 1)
         && !active_at(world, x, y - 2)
@@ -2007,8 +2076,8 @@ fn place_door(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> b
     // the anchor, `SolidTile` two rows below.
     let ceiling_ok = world
         .tile(x, anchor - 2)
-        .is_some_and(|t| t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind));
-    if !ceiling_ok || !solid_at(world, x, anchor + 2) {
+        .is_some_and(|t| t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind) && t.kind != 48);
+    if !ceiling_ok || !body_solid_at(world, x, anchor + 2) {
         return false;
     }
     let frame_x_base = 54 * (style / 36);
@@ -2025,14 +2094,15 @@ fn place_door(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> b
     true
 }
 
-/// `WorldGen.Place1x2(x, y, type, style)` (`WorldGen.cs:47108-47136`), the
+/// `WorldGen.Place1x2(x, y, type, style)` (`WorldGen.cs:47109-47136`), the
 /// arm `PlaceTile` dispatches for tile 15 (`:60624-60638`): the two-tile
 /// furniture occupies `(x, y - 1)` and `(x, y)` when `SolidTile2(x, y + 1)`
 /// and `!tile[x, y - 1].active()`, with `frameY = style * 40` on the upper
 /// cell and `style * 40 + 18` on the lower, `frameX = 0` on both. The C#
 /// `&` reads both operands before the test.
 fn place_1x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
-    let floor_ok = crate::edit::solid_tile2(world, x, y + 1);
+    clear_place_tile_target(world, x, y);
+    let floor_ok = body_solid_tile2(world, x, y + 1);
     let top_free = !active_at(world, x, y - 1);
     if !(floor_ok && top_free) {
         return false;
@@ -2058,6 +2128,7 @@ fn place_1x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
 /// `col = 0, 1, 2`) and `frameY = row * 18` (for rows `y-2`, `y-1`, `y` at
 /// `row = 0, 1, 2`).
 fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+    clear_place_tile_target(world, x, y);
     for dx in -1..=1 {
         for dy in -2..=0 {
             if active_at(world, x + dx, y + dy) {
@@ -2066,7 +2137,7 @@ fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
         }
     }
     for k in (x - 1)..=(x + 1) {
-        if !crate::edit::solid_tile2(world, k, y + 1) {
+        if !body_solid_tile2(world, k, y + 1) {
             return false;
         }
     }
@@ -2089,6 +2160,7 @@ fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
 /// are not solid, so the caller's `active(false)` is all `PlaceTile`'s
 /// `EmptyTile` gate needs, and no RNG is spent.
 fn place_platform(world: &mut World, x: i32, y: i32, style: i32) {
+    clear_place_tile_target(world, x, y);
     let Some(t) = world.tile_mut(x, y) else {
         return;
     };
@@ -2119,13 +2191,13 @@ fn room_chest_flags(world: &World) -> super::buried_chest::ChestSeedFlags {
         no_traps: world.seeds.contains(SeedFlags::NO_TRAPS),
         error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
         crimson: world.crimson,
-        crimson_left: world.crimson,
+        crimson_left: world.crimson_left,
         dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
     }
 }
 
 /// `AddBuriedChest(chest_x, y, main, …, 12, …)` from the room
-/// (`WorldGen.cs:29325-29342`): the shared core scans down to the first solid
+/// (`WorldGen.cs:29627-29642`): the shared core scans down to the first solid
 /// floor, applies the shimmer / planter's-bulb and boulder/altar vetoes, the
 /// style-12 living-tree wall probe, and places the 2×2 chest; the site then
 /// rides the stocking seam. The core draws no RNG for the classic style-12 arm.
@@ -2136,11 +2208,12 @@ fn place_room_chest(
     y: i32,
     main: u16,
     mut stock: Option<&mut ChestStockHook<'_>>,
+    hell_chest: &mut usize,
+    hell_chest_item: &[u16],
 ) {
     let world_surface = world.world_surface;
     let rock_layer = world.rock_layer;
     let flags = room_chest_flags(world);
-    let mut hell = 0usize;
     let placed = super::buried_chest::add_buried_chest(
         world,
         x,
@@ -2155,8 +2228,8 @@ fn place_room_chest(
         flags,
         0,
         0,
-        &mut hell,
-        &[],
+        hell_chest,
+        hell_chest_item,
         rng,
     );
     if let Some(p) = placed {
@@ -2975,7 +3048,8 @@ mod tests {
                 t.wall = WALL_LIVING_WOOD;
             }
             let mut got = Rng(seed);
-            grow_living_tree_passage_room(&mut w, &mut got, 30, 60, 100, None, None);
+            let mut hell = 0usize;
+            grow_living_tree_passage_room(&mut w, &mut got, 30, 60, 100, None, None, &mut hell, &[]);
 
             let mut want = Rng(seed);
             let mut dir = want.range(0, 2);
@@ -3080,7 +3154,8 @@ mod tests {
             if skyblock {
                 w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
             }
-            make_passage(&mut w, &mut Rng(7), 150, 2, 38, 42, false, None, None, None);
+            let mut hell = 0usize;
+            make_passage(&mut w, &mut Rng(7), 150, 2, 38, 42, false, None, None, None, &mut hell, &[]);
             w
         };
         let classic = build(false);
@@ -3193,7 +3268,8 @@ mod tests {
                 w.tiles[i].kind = TILE_LIVING_WOOD;
                 w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
             }
-            grow_living_tree_passage_room(&mut w, &mut Rng(seed), 30, 60, 100, None, None);
+            let mut hell = 0usize;
+            grow_living_tree_passage_room(&mut w, &mut Rng(seed), 30, 60, 100, None, None, &mut hell, &[]);
 
             // Replay the room's shape/gate ledger to locate the furniture.
             let mut want = Rng(seed);
@@ -3307,6 +3383,7 @@ mod tests {
         w.tiles[blocker].kind = 1;
         w.tiles[blocker].flags |= crate::tile::FLAG_ACTIVE;
         let mut got = Rng(1);
+        let mut hell = 0usize;
         plant_living_trees_ctx(
             &mut w,
             &mut got,
@@ -3319,6 +3396,8 @@ mod tests {
             &[],
             None,
             None,
+            &mut hell,
+            &[],
         );
         assert_eq!(living_wood(&w), 0, "every candidate is refused");
         let mut want = Rng(1);

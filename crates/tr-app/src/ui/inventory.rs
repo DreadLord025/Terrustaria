@@ -1,5 +1,5 @@
 //! Inventory panels: the geometry half of `Main.DrawInventory`
-//! (`decompiled/Terraria/Main.cs:41001-42367`).
+//! (`decompiled/Terraria/Main.cs:42087-42999`).
 //!
 //! Covers the 10x5 main grid, the coin and ammo columns, the three equipment
 //! columns (`EquipPage == 0`), the NPC housing page (`EquipPage == 1`, see
@@ -24,28 +24,28 @@ use crate::item::{ItemSlot, INV};
 // Constants (every literal carries its `Main.cs` line)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:41017`: `Main.inventoryScale = 0.85f` for the grid and equipment.
+/// `Main.cs:42103`: `Main.inventoryScale = 0.85f` for the grid and equipment.
 const INVENTORY_SCALE: f32 = 0.85;
-/// `Main.cs:41752`: `Main.inventoryScale = 0.6f` for the coin column.
+/// `Main.cs:42846`: `Main.inventoryScale = 0.6f` for the coin column.
 const COIN_SCALE: f32 = 0.6;
-/// `Main.cs:41770`: `Main.inventoryScale = 0.6f` for the ammo column.
+/// `Main.cs:42864`: `Main.inventoryScale = 0.6f` for the ammo column.
 const AMMO_SCALE: f32 = 0.6;
-/// `Main.cs:41026-41027`: grid pivot `(20, 20)` and layout pitch `56f`.
+/// `Main.cs:42112-42113`: grid pivot `(20, 20)` and layout pitch `56f`.
 const GRID_PIVOT: f32 = 20.0;
 const GRID_PITCH: f32 = 56.0;
-/// `Main.cs:41022-41028`: 10 columns x 5 rows, slot `i + j*10`.
+/// `Main.cs:42108-42114`: 10 columns x 5 rows, slot `i + j*10`.
 const GRID_COLS: usize = 10;
 const GRID_ROWS: usize = 5;
-/// `Main.cs:41146`: `num20 = 174 + Main.mH` — the `174` base; `m_h` threads in
+/// `Main.cs:42231`: `num20 = 174 + Main.mH` — the `174` base; `m_h` threads in
 /// as an `equip_base_y` parameter (`0`, or `256` while the minimap HUD is live,
 /// `Main.cs:45780`).
 const EQUIP_BASE_Y: f32 = 174.0;
-/// `Main.cs:41147,41149-41153`: `num21 = 950`; below it a `>= 10`-slot stack is
+/// `Main.cs:42232,42234-42238`: `num21 = 950`; below it a `>= 10`-slot stack is
 /// pulled up by `(int)(56 * inventoryScale * (num19 - 9))`.
 const EQUIP_COLLAPSE_SCREEN_H: f32 = 950.0;
 /// `Main.cs:41374`: `num33 = 4` — the extra offset of the accessory rows.
 const EQUIP_ROW_SHIFT: f32 = 4.0;
-/// `Main.cs:41223`: `r.Y = num24 + m * 47`.
+/// `Main.cs:42309`: `r.Y = num24 + m * 47`.
 const MISC_PITCH: f32 = 47.0;
 /// `Main.cs:42352-42353`: `num = 448`, `num2 = 258` (pivot `(0, 0)`).
 const TRASH_X: f32 = 448.0;
@@ -110,7 +110,7 @@ pub fn chest_or_shop_ui_visible(chest: i32, shop_open: bool, crafting_open: bool
 }
 
 /// The raw `chest != -1 || npcShop > 0` gate the quick-stack/sort row reads
-/// (`Main.cs:41833`'s `chest == -1 && npcShop == 0`), independent of the
+/// (`Main.cs:42930`'s `chest == -1 && npcShop == 0`), independent of the
 /// crafting-visibility early-return.
 pub fn chest_or_shop_open(chest: i32, shop_open: bool) -> bool {
     chest != crate::bank::CHEST_CLOSED || shop_open
@@ -119,16 +119,16 @@ pub fn chest_or_shop_open(chest: i32, shop_open: bool) -> bool {
 /// `TextureAssets.InventoryBack.Size()`; the retail sheet is 52x52).
 const SLOT_FALLBACK_PX: f32 = 52.0;
 
-/// The reforge menu's input-slot hit box (`Main.cs:41673`):
+/// The reforge menu's input-slot hit box (`Main.cs:42767`):
 /// `mouseX >= num51 && mouseX <= num51 + InventoryBack.Width() * inventoryScale`
 /// and the same for Y with `num52`, where `num51 = 50`, `num52 = 270`
-/// (`Main.cs:41581-41582`) and `inventoryScale = 0.85` (`Main.cs:41017`, restored
-/// at `:41526` before the reforge block). The C# compares are inclusive on the
+/// (`Main.cs:42674-42675`) and `inventoryScale = 0.85` (`Main.cs:42103`, restored
+/// at `Main.cs:42674-42767` before the reforge block). The C# compares are inclusive on the
 /// right/bottom. Neither coordinate rides `Main.mH` — the reforge block uses the
 /// literal `(50, 270)`; `mH` only shifts the equipment column's `num20`
-/// (`Main.cs:41146`). `cell` is the `Inventory_Back` width (52 px retail).
+/// (`Main.cs:42231`). `cell` is the `Inventory_Back` width (52 px retail).
 pub(crate) fn reforge_slot_hit(mouse: Vec2, cell: f32) -> bool {
-    let (x, y) = (50.0_f32, 270.0_f32); // `Main.cs:41581-41582`
+    let (x, y) = (50.0_f32, 270.0_f32); // `Main.cs:42674-42675`
     mouse.x >= x
         && mouse.x <= x + cell * INVENTORY_SCALE
         && mouse.y >= y
@@ -347,9 +347,9 @@ pub enum HoverRef {
     SuperCart,
     /// `Player.miscDyes[0..4]`.
     MiscDye(usize),
-    /// The quick-stack-all button (`Main.cs:41833-41868`, W4-g21 batch 3).
+    /// The quick-stack-all button (`Main.cs:42930-42965`, W4-g21 batch 3).
     QuickStackButton,
-    /// The sort-inventory button (`Main.cs:41869-41897`, W4-g21 batch 3).
+    /// The sort-inventory button (`Main.cs:42967-42995`, W4-g21 batch 3).
     SortButton,
     /// `Player.trashItem`.
     Trash,
@@ -395,7 +395,7 @@ pub struct InventoryHit {
 // Pure geometry (unit-tested)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:41026-41027`: a grid cell's top-left, `(int)(20 + n*56*scale)`.
+/// `Main.cs:42112-42113`: a grid cell's top-left, `(int)(20 + n*56*scale)`.
 fn grid_pos(i: usize, j: usize, scale: f32) -> Vec2 {
     Vec2::new(
         (GRID_PIVOT + i as f32 * GRID_PITCH * scale) as i32 as f32,
@@ -420,21 +420,21 @@ enum EquipColumn {
     Dye,
 }
 
-/// `Main.cs:41404,41475,41508`: `screenWidth - 64 - 28 - 47*k`.
+/// `Main.cs:42493,42568,42601`: `screenWidth - 64 - 28 - 47*k`.
 fn equip_column_x(column: EquipColumn, screen_w: f32) -> f32 {
     match column {
-        // `Main.cs:41404`: `Main.screenWidth - 64 - 28`.
+        // `Main.cs:42493`: `Main.screenWidth - 64 - 28`.
         EquipColumn::Armor => screen_w - 92.0,
-        // `Main.cs:41475`: `Main.screenWidth - 64 - 28 - 47`.
+        // `Main.cs:42568`: `Main.screenWidth - 64 - 28 - 47`.
         EquipColumn::Vanity => screen_w - 139.0,
-        // `Main.cs:41508`: `Main.screenWidth - 64 - 28 - 47 - 47`.
+        // `Main.cs:42601`: `Main.screenWidth - 64 - 28 - 47 - 47`.
         EquipColumn::Dye => screen_w - 186.0,
     }
 }
 
 /// `Main.cs:41145-41153`: `num20 = 174 + Main.mH`, including the
 /// `screenHeight < 950 && n >= 10` collapse (dead at 1600x900 with `n = 8`,
-/// kept for fidelity). `m_h` is `Main.mH` (`Main.cs:41146`) — `256` while the
+/// kept for fidelity). `m_h` is `Main.mH` (`Main.cs:42231`) — `256` while the
 /// minimap HUD is live (`Main.cs:45780`), `0` otherwise.
 fn equip_base_y(screen_h: f32, m_h: f32, n: i32, scale: f32) -> f32 {
     let mut y = EQUIP_BASE_Y + m_h;
@@ -452,7 +452,7 @@ fn equip_row_y(base_y: f32, row: usize, lower: bool, scale: f32) -> f32 {
     (y + if lower { EQUIP_ROW_SHIFT as i32 } else { 0 }) as f32
 }
 
-/// `Main.cs:41223`: `r.Y = num24 + m * 47` (integer arithmetic, no truncation).
+/// `Main.cs:42309`: `r.Y = num24 + m * 47` (integer arithmetic, no truncation).
 fn misc_row_y(base_y: f32, m: usize) -> f32 {
     base_y + m as f32 * MISC_PITCH
 }
@@ -650,7 +650,7 @@ pub fn misc_tick_click(
     None
 }
 
-/// `Main.cs:41833-41868`: the quick-stack-all button at `(498, 244)` in the
+/// `Main.cs:42930-42965`: the quick-stack-all button at `(498, 244)` in the
 /// `ChestStack[0]` sheet's native size; the hover box is inclusive on every
 /// edge (`mouseX >= num79 && mouseX <= num79 + num81`, `:41842`). The sheet
 /// fallback is 30x30 (the retail `UI/ChestStack_0` cell).
@@ -659,7 +659,7 @@ pub fn quick_stack_button_hit(mouse: Vec2, size: (f32, f32)) -> bool {
     mouse.x >= x && mouse.x <= x + size.0 && mouse.y >= y && mouse.y <= y + size.1
 }
 
-/// `Main.cs:41869-41897`: the sort-inventory button at `(534, 244)`, a fixed
+/// `Main.cs:42967-42995`: the sort-inventory button at `(534, 244)`, a fixed
 /// 30x30 box (`num86 = num87 = 30`, `:41874-41875`), inclusive edges (`:41878`).
 pub fn sort_button_hit(mouse: Vec2) -> bool {
     let (x, y) = (534.0, 244.0); // `Main.cs:41872-41873`
@@ -851,7 +851,7 @@ pub(crate) fn coin_ammo_hit(mouse: Vec2, cell: f32) -> Option<(i32, usize)> {
 
 /// `Main.DrawInventory`: the inventory panels (grid, coins, ammo, equipment,
 /// misc equips, trash) and their labels. `mouse` resolves the hovered slot.
-/// `m_h` is `Main.mH` (`Main.cs:41146`) — the equipment/misc pages sit at
+/// `m_h` is `Main.mH` (`Main.cs:42231`) — the equipment/misc pages sit at
 /// `174 + m_h`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
@@ -882,7 +882,7 @@ pub fn draw(
     // container's per-slot glow time/hue (contexts 4/32 here, 3 in the chest
     // panel). `None` outside the glow system's reach (the closed inventory).
     glow: Option<&crate::ui::glow::GlowState>,
-    // `Main.cs:41833`: the raw `chest != -1 || npcShop > 0` gate for the
+    // `Main.cs:42930`: the raw `chest != -1 || npcShop > 0` gate for the
     // quick-stack/sort buttons.
     chest_or_shop: bool,
     // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the crafting
@@ -1141,7 +1141,7 @@ pub fn draw(
     }
 
     if equip_page == EQUIP_PAGE_MISC {
-        // `Main.cs:41172-41223`: misc equips (x screenWidth-92) and misc dyes
+        // `Main.cs:42257-42309`: misc equips (x screenWidth-92) and misc dyes
         // (x screenWidth-139), pitch 47, contexts 16-20 / 33.
         let base_y = equip_base_y(
             screen.y,
@@ -1850,7 +1850,7 @@ pub fn draw(
         }
     }
 
-    // `Main.cs:41833-41897`: the quick-stack-all + sort-inventory buttons —
+    // `Main.cs:42930-42995`: the quick-stack-all + sort-inventory buttons —
     // both ride `chest == -1 && npcShop == 0` (the port's `bank.is_none()` +
     // `!chest_or_shop` covers the world-chest/shop case; the bank panel keeps
     // its own transfer row). The hover latches advance via DoStatefulTickSound
@@ -2026,14 +2026,26 @@ fn bank_pos(i: usize, j: usize) -> Vec2 {
     chest::slot_pos(i, j)
 }
 
+/// `TextureAssets.InventoryBack.Width()` — the live sheet cell the draw pass
+/// hit-tests with, falling back to the retail 52 px sheet when the asset is
+/// absent (`ChestUI.cs:83,378`, `Main.cs:43494`).
+fn ui_back_cell(lookups: &assets::Lookups) -> f32 {
+    lookups
+        .ui_back
+        .map(|b| b.width as f32)
+        .unwrap_or(SLOT_FALLBACK_PX)
+}
+
 /// The bank cell at `mouse` for the click pass (the same `hit_test` shape,
-/// App-side). `None` off the grid. Uses the `ChestUI` `CHEST_SCALE` cell.
-pub(crate) fn bank_slot_at(mouse: Vec2) -> Option<usize> {
+/// App-side). `None` off the grid. Uses the `ChestUI` `CHEST_SCALE` cell and the
+/// live `Inventory_Back` width the draw pass uses.
+pub(crate) fn bank_slot_at(lookups: &assets::Lookups, mouse: Vec2) -> Option<usize> {
+    let cell = ui_back_cell(lookups);
     for idx in 0..crate::bank::BANK_SLOTS {
         let i = idx % 10;
         let j = idx / 10;
         let p = bank_pos(i, j);
-        if hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, SLOT_FALLBACK_PX) {
+        if hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
             return Some(idx);
         }
     }
@@ -2062,10 +2074,14 @@ pub fn trash_rect(chest_or_shop: bool) -> ([f32; 4], f32) {
 
 /// The trash cell at `mouse` for the click pass — the same `hit_test` shape
 /// the draw pass's hover uses, at the same shifted rect (`Main.cs:42359-42365`
-/// hit-tests the drawn slot).
-pub(crate) fn trash_slot_at(mouse: Vec2, chest_or_shop: bool) -> bool {
+/// hit-tests the drawn slot) and the live `Inventory_Back` width.
+pub(crate) fn trash_slot_at(
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    chest_or_shop: bool,
+) -> bool {
     let ([x, y, _, _], scale) = trash_rect(chest_or_shop);
-    hit_test(mouse, x, y, scale, SLOT_FALLBACK_PX)
+    hit_test(mouse, x, y, scale, ui_back_cell(lookups))
 }
 
 /// `Main.DrawInventory`'s shop grid (`Main.cs:41798-41818`): the 10×4
@@ -2134,7 +2150,7 @@ mod tests {
 
     #[test]
     fn grid_positions_at_1600x900() {
-        // Slots 0, 9, 10, 49 at `Main.inventoryScale = 0.85` (`Main.cs:41026`).
+        // Slots 0, 9, 10, 49 at `Main.inventoryScale = 0.85` (`Main.cs:42112`).
         assert_eq!(grid_pos(slot_ij(0).0, slot_ij(0).1, SCALE), Vec2::new(20.0, 20.0));
         assert_eq!(grid_pos(slot_ij(9).0, slot_ij(9).1, SCALE), Vec2::new(448.0, 20.0));
         assert_eq!(grid_pos(slot_ij(10).0, slot_ij(10).1, SCALE), Vec2::new(20.0, 67.0));
@@ -2145,16 +2161,34 @@ mod tests {
     fn trash_slot_hit_matches_the_draw_geometry() {
         // `Main.cs:42352-42353`: (448, 258) at scale 0.85, cell 52 —
         // inclusive edges, the same shape the draw pass's hover uses.
-        assert!(trash_slot_at(Vec2::new(448.0, 258.0), false));
-        assert!(trash_slot_at(Vec2::new(470.0, 280.0), false));
+        let lookups = assets::Lookups::default();
+        assert!(trash_slot_at(&lookups, Vec2::new(448.0, 258.0), false));
+        assert!(trash_slot_at(&lookups, Vec2::new(470.0, 280.0), false));
         assert!(trash_slot_at(
+            &lookups,
             Vec2::new(448.0 + 52.0 * 0.85, 258.0 + 52.0 * 0.85),
             false
         ));
-        assert!(!trash_slot_at(Vec2::new(447.9, 280.0), false));
-        assert!(!trash_slot_at(Vec2::new(470.0, 257.9), false));
-        assert!(!trash_slot_at(Vec2::new(492.3, 280.0), false));
-        assert!(!trash_slot_at(Vec2::new(470.0, 302.3), false));
+        assert!(!trash_slot_at(&lookups, Vec2::new(447.9, 280.0), false));
+        assert!(!trash_slot_at(&lookups, Vec2::new(470.0, 257.9), false));
+        assert!(!trash_slot_at(&lookups, Vec2::new(492.3, 280.0), false));
+        assert!(!trash_slot_at(&lookups, Vec2::new(470.0, 302.3), false));
+        // A non-52 px sheet: the click box follows the live width, not the
+        // 52 px fallback (`TextureAssets.InventoryBack.Width()`).
+        let mut wide = assets::Lookups::default();
+        wide.ui_back = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 60,
+            height: 60,
+            plain_frame: (1, 1),
+        });
+        let trash_tail_y = 258.0 + 52.0 * 0.85 + 2.0;
+        assert!(trash_slot_at(&wide, Vec2::new(448.0, trash_tail_y), false));
+        assert!(!trash_slot_at(&lookups, Vec2::new(448.0, trash_tail_y), false));
+        let bank_tail_y = 258.0 + 52.0 * 0.755 + 2.0;
+        assert!(bank_slot_at(&wide, Vec2::new(73.0, bank_tail_y)).is_some());
+        assert!(bank_slot_at(&lookups, Vec2::new(73.0, bank_tail_y)).is_none());
     }
 
     #[test]
@@ -2172,12 +2206,12 @@ mod tests {
 
     #[test]
     fn reforge_slot_hit_matches_the_csharp_rect() {
-        // `Main.cs:41673`: `mouseX >= 50 && mouseX <= 50 + InventoryBack.Width()
+        // `Main.cs:42767`: `mouseX >= 50 && mouseX <= 50 + InventoryBack.Width()
         // * inventoryScale` (and Y with 270) — INCLUSIVE edges, cell 52 at
-        // scale 0.85 (`Main.cs:41017`), so the box is [50, 94.2] x [270, 314.2].
+        // scale 0.85 (`Main.cs:42103`), so the box is [50, 94.2] x [270, 314.2].
         // No `Main.mH` term: the reforge block's coordinates are literal
-        // (`Main.cs:41581-41582`); the minimap push shifts only the equipment
-        // column's `num20` (`Main.cs:41146`).
+        // (`Main.cs:42674-42675`); the minimap push shifts only the equipment
+        // column's `num20` (`Main.cs:42231`).
         let cell = 52.0;
         assert!(reforge_slot_hit(Vec2::new(50.0, 270.0), cell));
         assert!(reforge_slot_hit(Vec2::new(70.0, 290.0), cell));
@@ -2210,7 +2244,7 @@ mod tests {
 
     #[test]
     fn equipment_column_x_at_1600() {
-        // `Main.cs:41404,41475,41508`: 1600-92, -139, -186.
+        // `Main.cs:42493,42568,42601`: 1600-92, -139, -186.
         assert_eq!(equip_column_x(EquipColumn::Armor, SCREEN_W), 1508.0);
         assert_eq!(equip_column_x(EquipColumn::Vanity, SCREEN_W), 1461.0);
         assert_eq!(equip_column_x(EquipColumn::Dye, SCREEN_W), 1414.0);
@@ -2218,7 +2252,7 @@ mod tests {
 
     #[test]
     fn equipment_base_y_and_collapse() {
-        // `Main.cs:41146`: 174 at 1600x900 with n = 8 and `mH = 0` (no collapse).
+        // `Main.cs:42231`: 174 at 1600x900 with n = 8 and `mH = 0` (no collapse).
         assert_eq!(equip_base_y(SCREEN_H, 0.0, 8, SCALE), 174.0);
         // `Main.cs:41149-41153`: dead at 1600x900 but ported; n = 10 and
         // screenHeight < 950 pulls it up by (int)(56*0.85*1) = 47.
@@ -2229,7 +2263,7 @@ mod tests {
 
     #[test]
     fn m_h_pushes_the_equipment_block_down() {
-        // `Main.cs:41146`: `num20 = 174 + Main.mH` — 430 with the minimap HUD
+        // `Main.cs:42231`: `num20 = 174 + Main.mH` — 430 with the minimap HUD
         // live (`mH = 256`, `Main.cs:45780`) and 174 without it.
         assert_eq!(equip_base_y(900.0, 256.0, 8, SCALE), 430.0);
         assert_eq!(equip_base_y(900.0, 0.0, 8, SCALE), 174.0);
@@ -2288,7 +2322,7 @@ mod tests {
 
     #[test]
     fn misc_row_pitch_is_47() {
-        // `Main.cs:41223`: num24 + m*47, num24 = 174.
+        // `Main.cs:42309`: num24 + m*47, num24 = 174.
         assert_eq!(misc_row_y(174.0, 0), 174.0);
         assert_eq!(misc_row_y(174.0, 1), 221.0);
         assert_eq!(misc_row_y(174.0, 2), 268.0);

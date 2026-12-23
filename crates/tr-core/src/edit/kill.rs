@@ -2410,6 +2410,17 @@ fn square_tile_frame_ordered(
         if !cell.active() {
             continue;
         }
+        // `TileFrameImportant`'s `case 314` (`WorldGen.cs:86801-86806`):
+        // `Minecart.FrameTrack(i, j, pound: false)` + `HandleRopeEndFraming`,
+        // after which the C# `TileFrame` returns for every frame-important
+        // kind (`:82862-82868`). The refit is order-independent (it reads
+        // only the neighbour KINDS, `GetNearbyTilesSetLookupIndex`
+        // `:1185-1213`).
+        if cell.kind == 314 {
+            let _ = crate::minecart::frame_track(world, cx, cy, false, false);
+            crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
+            continue;
+        }
         // The vanilla's `TileFrameImportant` runs off `Main.tileFrameImportant`
         // alone (`WorldGen.cs:82862-82868`) — the frame-important kinds
         // (the orbs 12/31/639, the altars 26) need no `TileObject` def.
@@ -2825,10 +2836,23 @@ fn square_tile_frame_ordered(
             // !generatingWorld)` (`:54772`): a replicated client break
             // (`net_client_kill`) or a worldgen pass must not touch them.
             if cell_kind == 31 && !net_client_kill() && !generating_or_loading_frame() {
+                let flag = i32::from(cell.frame_x) >= 36;
                 world.shadow_orb_smashed = true;
                 world.shadow_orb_count += 1;
-                world.orb_smash_crimson = i32::from(cell.frame_x) >= 36;
+                world.orb_smash_crimson = flag;
                 world.orb_smash_notify_pending = true;
+                // Audit 4 c25857/c25858/c25859/c25860 — `CheckOrb`'s summon
+                // edge (`WorldGen.cs:54846-54884`): queue THIS smash's own
+                // `frameX >= 36` flag (`:54721-54724`) + the decoded anchor
+                // `(num, num2)` (`:54731-54732`), so the app resolves each
+                // smash in order instead of polling the shared counter.
+                let orb_x = if i32::from(cell.frame_x) != 0 && i32::from(cell.frame_x) != 36 {
+                    cx - 1
+                } else {
+                    cx
+                };
+                let orb_y = if i32::from(cell.frame_y) != 0 { cy - 1 } else { cy };
+                world.orb_smash_queue.push((flag, orb_x, orb_y));
             }
             // c2997 / c27578 — `CheckSign`'s case 85 tail (`WorldGen.cs:44146-
             // 44181`): after the 2x2 kill loop + `Item.NewItem`, the tombstone
@@ -3114,6 +3138,12 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[137]` live slot (`World::tile_solid_137`): the
+    // JungleShrines tail clears it (`WorldGen.cs:16223`) and SmoothWorld
+    // restores it (`:16706`).
+    if t.kind == 137 && !world.tile_solid_137 {
+        return false;
+    }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
@@ -3149,6 +3179,12 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
     // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
     // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
     if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
+    // `Main.tileSolid[137]` live slot (`World::tile_solid_137`): the
+    // JungleShrines tail clears it (`WorldGen.cs:16223`) and SmoothWorld
+    // restores it (`:16706`).
+    if t.kind == 137 && !world.tile_solid_137 {
         return false;
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
@@ -3190,6 +3226,12 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[137]` live slot (`World::tile_solid_137`): the
+    // JungleShrines tail clears it (`WorldGen.cs:16223`) and SmoothWorld
+    // restores it (`:16706`).
+    if t.kind == 137 && !world.tile_solid_137 {
+        return false;
+    }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
@@ -3226,6 +3268,12 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[137]` live slot (`World::tile_solid_137`): the
+    // JungleShrines tail clears it (`WorldGen.cs:16223`) and SmoothWorld
+    // restores it (`:16706`).
+    if t.kind == 137 && !world.tile_solid_137 {
+        return false;
+    }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
@@ -3260,6 +3308,12 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
     // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
     // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
     if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
+    // `Main.tileSolid[137]` live slot (`World::tile_solid_137`): the
+    // JungleShrines tail clears it (`WorldGen.cs:16223`) and SmoothWorld
+    // restores it (`:16706`).
+    if t.kind == 137 && !world.tile_solid_137 {
         return false;
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
@@ -11088,7 +11142,7 @@ fn check_alch_plan(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 }
 
 /// `WorldGen.CheckAlch(x, y)` (`WorldGen.cs:46425-46545`) — the direct call
-/// `Liquid.DelWater`'s retirement tail makes (`Liquid.cs:1580-1583`): the
+/// `Liquid.DelWater`'s retirement tail makes (`Liquid.cs:1591-1594`): the
 /// plan's `frameY = 0` / Fireblossom-blink writes land inside
 /// [`check_alch_plan`], the death is the plain unguarded `KillTile`
 /// (:46543). No `HerbEvent` is emitted (`check_alch_plan`'s `herb_event` is

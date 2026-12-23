@@ -162,10 +162,10 @@ assert len(tag_overlay) == 11, f"overlay catalog: {len(tag_overlay)} != 11"
 # --- the ctor display flags ---------------------------------------------------
 # DisplayTextPriority (FilterProviderInfoElement.cs:20) feeds the biome-flavor
 # fallback's >= scan; HideInPortraitInfo (:22) suppresses the Misc info row
-# (Blizzard only, :109). DisplayPriority (the OVERLAY classes' own property,
+# (Blizzard only, BestiaryDatabaseNPCsPopulator.cs:84). DisplayPriority (the OVERLAY classes' own property,
 # SpawnConditionBestiaryOverlayInfoElement.cs:13 /
 # SpawnConditionDecorativeOverlayInfoElement.cs:14) orders the portrait
-# overlays (NPCPortraitInfoElement.cs:82-83's OrderBy). All Visuals rows set 1.
+# overlays (NPCPortraitInfoElement.cs:82-83's OrderBy, GetSortingValueForElement :99-106). All Visuals rows set 1.
 tag_text_prio = {}
 tag_hide_info = set()
 tag_overlay_prio = {}
@@ -212,6 +212,9 @@ pat_add = re.compile(
 pat_addtags = re.compile(
     r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.AddTags\(new BestiaryPortraitBackgroundProviderPreferenceInfoElement\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)\)",
 )
+pat_addtags_evil = re.compile(
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.AddTags\(new BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement\(CommonTags\.SpawnConditions\.(\w+)\.(\w+), CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)\)",
+)
 pat_remove = re.compile(
     r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.Info\.Remove\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)",
 )
@@ -246,6 +249,20 @@ for m in pat_addtags.finditer(text):
     if not in_ranges(ln, MOD_RANGES):
         continue
     events.append((1, ln, int(m.group(1)), "add", f"{m.group(2)}.{m.group(3)}", True))
+# The two world-evil preference wraps (533/529, :546/:548) are a DIFFERENT
+# class (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`)
+# — not a spawn-condition tag and not the plain wrap; they are materialized in
+# the generated WORLD_EVIL_PREFERENCE table instead of being dropped.
+world_evil_wraps = []  # (net, corrupt_tag, crimson_tag, line)
+for m in pat_addtags_evil.finditer(text):
+    ln = lineno(m.start())
+    if not in_ranges(ln, MOD_RANGES):
+        continue
+    world_evil_wraps.append(
+        (int(m.group(1)), f"{m.group(2)}.{m.group(3)}", f"{m.group(4)}.{m.group(5)}", ln)
+    )
+assert len(world_evil_wraps) == 2, f"world-evil wraps: {world_evil_wraps}"
+world_evil_nets = {w_[0] for w_ in world_evil_wraps}
 for m in pat_remove.finditer(text):
     ln = lineno(m.start())
     if not in_ranges(ln, REL_RANGES + MOD_RANGES):
@@ -385,7 +402,7 @@ for net in sorted(per_entry):
         if p:
             # Only the plain preference wrap class matches :695; the two
             # world-evil rows (533/529) are the OTHER class — skipped there.
-            if net in (533, 529):
+            if net in world_evil_nets:
                 continue
             chosen = t
             break
@@ -421,7 +438,7 @@ w("//! `ModifyEntriesThatNeedIt`'s preference wraps and `Info.Remove` rows")
 w("//! replayed in source order), the search aliases and the three")
 w("//! `NPCID.Sets.*BestiaryPriority` lists the sorting-id order reads")
 w("//! (`ContentSamples.BestiaryHelper.GetSortedBestiaryEntriesList`,")
-w("//! `ContentSamples.cs:765-773`).")
+w("//! `ContentSamples.cs:751-759`).")
 w("//!")
 w("//! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.6.2).")
 w("")
@@ -454,12 +471,13 @@ w("    /// `DisplayTextPriority` (`FilterProviderInfoElement.cs:20`) — the")
 w("    /// biome-flavor fallback's `>=` scan (`:700-704`).")
 w("    pub text_priority: i32,")
 w("    /// `HideInPortraitInfo` (`FilterProviderInfoElement.cs:22`, `:57-60`)")
-w("    /// — the Misc info row is suppressed (Blizzard only, `:109`).")
+w("    /// — the Misc info row is suppressed (Blizzard only,")
+w("    /// `BestiaryDatabaseNPCsPopulator.cs:84`).")
 w("    pub hide_in_portrait_info: bool,")
 w("    /// The overlay class's `DisplayPriority`")
 w("    /// (`SpawnConditionBestiaryOverlayInfoElement.cs:13` /")
 w("    /// `SpawnConditionDecorativeOverlayInfoElement.cs:14`) — the portrait")
-w("    /// overlay sort key (`NPCPortraitInfoElement.cs:82-83`, `:97-104`).")
+w("    /// overlay sort key (`NPCPortraitInfoElement.cs:82-83`, `:99-106`).")
 w("    pub display_priority: f32,")
 w("    /// `OrderPriority` (`IBestiaryPrioritizedElement`) — the Misc info")
 w("    /// rows' descending order (`UIBestiaryEntryInfoPage.cs:142`/`:165-172`).")
@@ -468,7 +486,7 @@ w("}")
 w("")
 w(f"/// The tag catalog in id order. Ids 0..{len(filter_order)-1} are the")
 w(f"/// `GetCommonInfoElementsForFilters` list (`:{filter_list_line}`), the")
-w("/// order `GetLowestBiomeGroupIndex` scans (`ContentSamples.cs:775-786`);")
+w("/// order `GetLowestBiomeGroupIndex` scans (`ContentSamples.cs:761-772`);")
 w("/// the remaining ids are catalog tags outside the filter list (Oasis,")
 w("/// SlimeRain, Blizzard, the eight Visuals), ctor order.")
 w("pub const TAGS: &[TagDef] = &[")
@@ -487,15 +505,17 @@ for t in tag_names:
     w(f'    TagDef {{ key: "{key}", frame: {frame}, bg: {bg_lit}, bg_color: {color_lit}, overlay: {ov_lit}, overlay_color: {ov_color_lit}, text_priority: {tp}, hide_in_portrait_info: {hide}, display_priority: {dp}, order_priority: {op} }}, // {t} (:{ln})')
 w("];")
 w("")
-w(f"/// The filter-list length — `AvailableFilters` carries the three named")
-w(f"/// filters (ByUnlockState/ByBoss/ByRareCreature, `:583-585`) plus these")
-w(f"/// {len(filter_order)} tag filters (`:586-590`).")
+w(f"/// The filter-list length — `RegisterFilters` (`BestiaryDatabaseNPCsPopulator.cs:493-503`)")
+w(f"/// carries the three named filters (ByUnlockState/ByBoss/ByRareCreature, `:495-497`)")
+w(f"/// plus these {len(filter_order)} tag filters (`:498-502`).")
 w(f"pub const COMMON_FILTER_COUNT: usize = {len(filter_order)};")
 w("")
 w("/// One entry's tag: the tag id + whether the populator wrapped it in a")
 w("/// `BestiaryPortraitBackgroundProviderPreferenceInfoElement`")
 w("/// (`ModifyEntriesThatNeedIt:515-548` — the preferred background wins the")
-w("/// portrait pick, `UIBestiaryEntryButton.cs:104-129`).")
+w("/// portrait pick, `UIBestiaryEntryButton.cs:104-129`). The two world-evil")
+w("/// wraps (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`,")
+w("/// `:546`/`:548`) are kept in `WORLD_EVIL_PREFERENCE` instead.")
 w("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
 w("pub struct EntryTag {")
 w("    pub tag: u32,")
@@ -508,6 +528,11 @@ w("/// decorations -> modify) with the eleven `Info.Remove` rows applied")
 w("/// (first-occurrence removal, C# `List.Remove`). The decorations pass")
 w("/// (`AddNPCBiomeRelationships_AddDecorations_Automated:1942-1985`) appends")
 w("/// the Visuals overlay rows. Entries without tags carry no row.")
+w("///")
+w("/// NOTE: the full-vanilla replay also carries rows for the Hide=true ids C#")
+w("/// never registers (`GetExclusions`, `:784-800`): their `FindEntryByNPCID`")
+w("/// writes go to the shared, cleared `_trashEntry` (`BestiaryDatabase.cs:52-60`).")
+w("/// `entry_tags` gates those ids out (`&[]`).")
 w("pub static ENTRY_TAGS: &[(i32, &[EntryTag])] = &[")
 
 
@@ -531,6 +556,15 @@ for net, alias, ln in sorted(aliases, key=lambda a: (a[0], a[2])):
     w(f'    ({net}, "{alias}"), // :{ln}')
 w("];")
 w("")
+w("/// The world-evil preference wraps (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`,")
+w("/// `ModifyEntriesThatNeedIt:546`/`:548`): `(net id, corrupt tag id, crimson tag id)`.")
+w("/// `Matches`/`GetPreferredProvider` pick the corrupt arm when `!WorldGen.crimson`,")
+w("/// the crimson one otherwise (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-37`).")
+w("pub static WORLD_EVIL_PREFERENCE: &[(i32, u32, u32)] = &[")
+for net, corrupt, crimson, ln in sorted(world_evil_wraps):
+    w(f"    ({net}, {tag_id[corrupt]}, {tag_id[crimson]}), // :{ln}")
+w("];")
+w("")
 w("/// `TryGivingEntryFlavorTextIfItIsMissing` (`:685-714`, run at `:549`):")
 w("/// the entries whose factory found no `Bestiary_FlavorText.npc_<Const>`")
 w("/// row get a `Bestiary_BiomeText.biome_<Tail>` flavor element from their")
@@ -539,43 +573,71 @@ w("/// the world-evil wrap class excepted), else the plain tag with the")
 w("/// highest `DisplayTextPriority` (`>=`, ties to the later row, `:700-704`).")
 w("/// The element is added WITHOUT an Exists check (`:712`) — the runtime")
 w("/// `Language.GetText` shows the key itself when the row is missing.")
+w("///")
+w("/// NOTE: C# `ApplyPass` (`:549`) visits only the registered `_entries`, and")
+w("/// every one of the 546 roster entries already carries a")
+w("/// `Bestiary_FlavorText.npc_<Const>` row (`:687-690` returns early), so this")
+w("/// scan is dead for visible entries. The rows below are the hidden")
+w("/// (never-registered) ids only; `flavor_fallback_key` returns `None` outside")
+w("/// `bestiary_roster::ENTRIES`.")
 w("pub static FLAVOR_FALLBACK: &[(i32, &str)] = &[")
 for net in sorted(flavor_fallback):
     w(f'    ({net}, "{flavor_fallback[net]}"),')
 w("];")
 w("")
 w("/// The entry's biome-flavor fallback key (`FLAVOR_FALLBACK`), `None` when")
-w("/// the factory's per-NPC row exists or no spawn-condition tag matched.")
+w("/// the factory's per-NPC row exists, no spawn-condition tag matched, or the")
+w("/// id is not a registered bestiary entry (C# `ApplyPass` only walks `_entries`).")
 w("pub fn flavor_fallback_key(net_id: i32) -> Option<&'static str> {")
+w("    if crate::bestiary_roster::ENTRIES")
+w("        .binary_search_by_key(&net_id, |e| e.net_id)")
+w("        .is_err()")
+w("    {")
+w("        return None;")
+w("    }")
 w("    FLAVOR_FALLBACK")
 w("        .binary_search_by_key(&net_id, |&(id, _)| id)")
 w("        .map(|i| FLAVOR_FALLBACK[i].1)")
 w("        .ok()")
 w("}")
 w("")
+PRIORITY_CS_NAME = {
+    "TOWN_NPC_BESTIARY_PRIORITY": "TownNPCBestiaryPriority",
+    "NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY": "NormalGoldCritterBestiaryPriority",
+    "BOSS_BESTIARY_PRIORITY": "BossBestiaryPriority",
+}
 for name, ids, ln in [
     ("TOWN_NPC_BESTIARY_PRIORITY", town, town_ln),
     ("NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY", gold, gold_ln),
     ("BOSS_BESTIARY_PRIORITY", boss, boss_ln),
 ]:
-    w(f"/// `NPCID.Sets.{name.title().replace('_','')}` (`NPCID.cs:{ln}`) —")
+    w(f"/// `NPCID.Sets.{PRIORITY_CS_NAME[name]}` (`NPCID.cs:{ln}`) —")
     w("/// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to")
-    w("/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)")
-    w("/// but stays -1 for the boss list (`:822-825`).")
+    w("/// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:788-806`)")
+    w("/// but stays -1 for the boss list (`:808-811`).")
     w(f"pub const {name}: &[i32] = &[")
     for i in range(0, len(ids), 10):
         w("    " + ", ".join(str(x) for x in ids[i : i + 10]) + ",")
     w("];")
     w("")
-w("/// The entry's tag list (empty when the populator adds none).")
+w("/// The entry's tag list (empty when the populator adds none). Ids outside")
+w("/// the registered `bestiary_roster::ENTRIES` set (the `Hide` rows C# never")
+w("/// registers) return empty: `FindEntryByNPCID` gives them the shared,")
+w("/// cleared `_trashEntry` (`BestiaryDatabase.cs:52-60`).")
 w("pub fn entry_tags(net_id: i32) -> &'static [EntryTag] {")
+w("    if crate::bestiary_roster::ENTRIES")
+w("        .binary_search_by_key(&net_id, |e| e.net_id)")
+w("        .is_err()")
+w("    {")
+w("        return &[];")
+w("    }")
 w("    ENTRY_TAGS")
 w("        .binary_search_by_key(&net_id, |&(id, _)| id)")
 w("        .map(|i| ENTRY_TAGS[i].1)")
 w("        .unwrap_or(&[])")
 w("}")
 w("")
-w("/// `GetLowestBiomeGroupIndex` (`ContentSamples.cs:775-786`): scan the")
+w("/// `GetLowestBiomeGroupIndex` (`ContentSamples.cs:761-772`): scan the")
 w("/// common-filter list BACKWARD, return the first index whose tag the")
 w("/// entry carries; `int.MaxValue` when none matches. Only ids below")
 w("/// `COMMON_FILTER_COUNT` count (the non-filter catalog tags never match);")
@@ -600,7 +662,7 @@ w("        .any(|t| t.tag == tag && !t.preferred)")
 w("}")
 w("")
 w("/// The `IndexOf`-or-`int.MaxValue` rank of the town/critter priority")
-w("/// lists (`ContentSamples.cs:802-820`).")
+w("/// lists (`ContentSamples.cs:788-806`).")
 w("fn priority_or_max(list: &[i32], net_id: i32) -> i32 {")
 w("    list.iter()")
 w("        .position(|&x| x == net_id)")
@@ -608,18 +670,19 @@ w("        .map(|i| i as i32)")
 w("        .unwrap_or(i32::MAX)")
 w("}")
 w("")
-w("/// `GetBestiaryTownPriority` (`ContentSamples.cs:802-810`).")
+w("/// `GetBestiaryTownPriority` (`ContentSamples.cs:788-796`).")
 w("pub fn town_priority(net_id: i32) -> i32 {")
 w("    priority_or_max(TOWN_NPC_BESTIARY_PRIORITY, net_id)")
 w("}")
 w("")
-w("/// `GetBestiaryNormalGoldCritterPriority` (`ContentSamples.cs:812-820`).")
+w("/// `GetBestiaryNormalGoldCritterPriority` (`ContentSamples.cs:798-806`).")
 w("pub fn gold_critter_priority(net_id: i32) -> i32 {")
 w("    priority_or_max(NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY, net_id)")
 w("}")
 w("")
-w("/// `GetBestiaryBossPriority` (`ContentSamples.cs:822-825`): the raw")
-w("/// `IndexOf` — -1 stays -1 (bosses sort before everything else).")
+w("/// `GetBestiaryBossPriority` (`ContentSamples.cs:808-811`): the raw")
+w("/// `IndexOf` — non-bosses return -1 and therefore sort before the listed")
+w("/// bosses (0..61) in the ascending `orderby`; do not remap to `int.MaxValue`.")
 w("pub fn boss_priority(net_id: i32) -> i32 {")
 w("    BOSS_BESTIARY_PRIORITY")
 w("        .iter()")

@@ -685,6 +685,49 @@ mod tests {
         assert_eq!(s.update(0, true, &inv, None), Some((3, true)));
     }
 
+    #[test]
+    fn c26596_cursor_item_arm_short_circuits_and_restores() {
+        // `Player.cs:17513-17517`: a non-empty mouse item forces slot 58
+        // before SmartSelectLookup/afk; `:448-468` stores the old slot.
+        let inv = [EMPTY_SLOT; INV];
+        let mut s = SelectionState::new();
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, Some(7), true),
+            Some((0, false)),
+            "cursor arm skips the smart-select slot"
+        );
+        assert!(s.cursor_selected);
+        assert_eq!(s.overridden, 0);
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, None, true),
+            None,
+            "slot 58 -> 58 is not an OnSelectionChanged tick"
+        );
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, None, false),
+            Some((0, false)),
+            "empty cursor restores the stored slot"
+        );
+        assert!(!s.cursor_selected);
+        assert_eq!(s.overridden, -1);
+        // A buffered switch while the cursor is live lands on restore.
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, None, true),
+            Some((0, false))
+        );
+        s.select(0, 3, false);
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, Some(7), true),
+            None
+        );
+        assert!(s.cursor_selected);
+        assert_eq!(
+            s.update_with_mouse_item(0, true, &inv, None, false),
+            Some((3, false)),
+            "cursor release restores the buffered slot"
+        );
+    }
+
     // ---------------- smart-select ----------------
 
     fn ctx<'a>(

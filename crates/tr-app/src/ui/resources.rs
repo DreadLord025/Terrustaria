@@ -12,7 +12,7 @@ use tr_render::SpriteRenderer;
 use super::UiPulse;
 use super::text::{hud_item_text, hud_text, hud_text_width};
 use crate::assets;
-use crate::player::{BREATH_MAX, Player, WIDTH as PLAYER_WIDTH};
+use crate::player::{BREATH_MAX, Player};
 
 /// `ClassicPlayerResourcesDisplaySet.UIDisplay_ManaPerStar` (line 10): one star per 20 mana.
 const MANA_PER_STAR: i32 = 20;
@@ -125,7 +125,6 @@ pub fn draw(
 /// `ClassicPlayerResourcesDisplaySet.TryToHover`'s hit result (`:184-205`):
 /// the hovered resource bar whose `CommonResourceBarMethods.Draw*MouseOver`
 /// prints `stat/max`.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResourceHover {
     Life,
@@ -138,10 +137,6 @@ pub(crate) enum ResourceHover {
 /// `num = 260, num2 = 26` when `statLifeMax2 > 200`) then the mana star box
 /// (`X 762+anchor .. 786+anchor`, `Y 30 .. 30+28*statManaMax2/20`), both
 /// strict on every edge. `anchor = screenWidth - 800` (`:28`).
-///
-/// Not wired: `ui/mod.rs`'s `DrawMouseOver` tail is outside this file's
-/// ownership (F229 c2569 cross-file).
-#[allow(dead_code)]
 pub(crate) fn resource_hover_at(
     mouse: Vec2,
     screen_w: f32,
@@ -189,7 +184,6 @@ pub(crate) fn resource_hover_at(
 /// `DrawManaMouseOver` (`:23`): `statLife/statLifeMax2` or
 /// `statMana/statManaMax2`. The port's `draw_mana` reads `(p.mana, p.mana_max)`
 /// as `statMana/statManaMax2` (`player_mana`, `Player.cs:1930-1932`).
-#[allow(dead_code)]
 pub(crate) fn resource_hover_text(p: &Player, which: ResourceHover) -> String {
     match which {
         ResourceHover::Life => format!("{}/{}", p.hp, p.stat_life_max2),
@@ -205,11 +199,8 @@ pub(crate) fn resource_hover_text(p: &Player, which: ResourceHover) -> String {
 /// `MouseTextHackZoom` and raises `Main.mouseText`. The caller must apply the
 /// `!LocalPlayer.ghost && LocalPlayer.spectating < 0` gate
 /// (`Main.cs:44010`) and fold the returned `true` into the port's mouse-text /
-/// cursor-icon suppression bookkeeping.
-///
-/// Not wired: `ui/mod.rs`'s `DrawMouseOver` tail is outside this file's
-/// ownership (F229 c2569 cross-file).
-#[allow(dead_code)]
+/// cursor-icon suppression bookkeeping (`ui::draw_hud`'s `DrawMouseOver` pass,
+/// which passes `hover_text_claimed` as `mouse_text`).
 pub(crate) fn try_to_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -389,7 +380,7 @@ fn draw_life(
 }
 
 /// `Main.DrawInterface_Resources_Breath`'s per-bubble visual
-/// (`Main.cs:43446-43465`): a full bubble (value >= i*per) is grey 255 /
+/// (`Main.cs:44591-44610`): a full bubble (value >= i*per) is grey 255 /
 /// scale 1; a partial one ramps `num4 = (value - (i-1)*per)/per`, grey
 /// `(int)(30 + 225*num4)` floored at 30, scale `num4/4 + 0.75` floored at
 /// 0.75. `i` is 1-based. Shared by the breath bubbles (per 20) and the lava
@@ -404,12 +395,12 @@ pub fn breath_bubble_visual(value: i32, i: i32, per: i32) -> (i32, f32) {
     (grey, scale)
 }
 
-/// `Main.DrawInterface_Resources_Breath`'s anchor walk (`Main.cs:43421-43438`):
+/// `Main.DrawInterface_Resources_Breath`'s anchor walk (`Main.cs:44566-44583`):
 /// `player.Top + (0, gfxOffY)`, the open-inventory drop (`height - 20` when
 /// `screenHeight < 1000`), the world→screen zoom transform, the `-100` lift
 /// when the inventory is closed (or the screen is tall), then the
 /// options/fancy-UI re-anchor. Returns the screen-space anchor the bubble
-/// row hangs from. `UIScale`'s `/ Main.UIScale` (`:43431`) cancels the
+/// row hangs from. `UIScale`'s `/ Main.UIScale` (`:44576`) cancels the
 /// `UIScaleMatrix` batch the C# draws in — the port's whole HUD is unscaled
 /// (the S1-H-3 deviation, ANALYSIS "UI scale"), so the anchor stays raw.
 pub fn breath_meter_anchor(
@@ -421,7 +412,9 @@ pub fn breath_meter_anchor(
     options_open: bool,
     fancy_ui: bool,
 ) -> Vec2 {
-    let mut v = Vec2::new(p.x + PLAYER_WIDTH * 0.5, p.y + p.gfx_off_y);
+    // `Entity.Top` (`Entity.cs:86-91`): `position.X + width / 2` — the LIVE
+    // width (transformation mounts shrink it: Rat 14, Pixie 8).
+    let mut v = Vec2::new(p.x + p.width * 0.5, p.y + p.gfx_off_y);
     if inventory_open && screen.y < 1000.0 {
         v.y += p.height - 20.0;
     }
@@ -438,12 +431,12 @@ pub fn breath_meter_anchor(
     v
 }
 
-/// `Main.DrawInterface_Resources_Breath` (`Main.cs:43406-43513`): the breath
+/// `Main.DrawInterface_Resources_Breath` (`Main.cs:44551-44658`): the breath
 /// bubbles above the player's head while submerged, and the lava flames
-/// while the lava budget drains. The dead player draws nothing (`:43409`);
-/// the `flag` suppression (`:43413-43420`) hides the bubbles while the lava
+/// while the lava budget drains. The dead player draws nothing (`:44554`);
+/// the `flag` suppression (`:44558-44565`) hides the bubbles while the lava
 /// budget is below max AND (in lava OR breath full); the ghost gate
-/// (`:43440`/`:43476`) rides the hardcore-ghost lane's `Player.ghost`.
+/// (`:44585`/`:44621`) rides the hardcore-ghost lane's `Player.ghost`.
 fn draw_breath(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -455,17 +448,17 @@ fn draw_breath(
     options_open: bool,
     fancy_ui: bool,
 ) {
-    // `:43409-43412`: the dead early-return.
+    // `:44554-44557`: the dead early-return.
     if p.dead {
         return;
     }
-    // `:43413-43420`: the lava-suppression flag.
+    // `:44558-44565`: the lava-suppression flag.
     let lava_draining = p.lava_time < p.lava_max;
     let flag = lava_draining && (p.lava_wet || p.breath == BREATH_MAX);
     let anchor = breath_meter_anchor(
         p, camera, zoom, screen, inventory_open, options_open, fancy_ui,
     );
-    // `:43440-43475`: the breath bubbles — `breath < breathMax && !ghost &&
+    // `:44585-44620`: the breath bubbles — `breath < breathMax && !ghost &&
     // !flag`, one per 20 breath, the `i > 10` wrap (`-260 x, +26 y`).
     if p.breath < BREATH_MAX && !p.ghost && !flag {
         if let Some(bubble) = lookups.hud_uv(lookups.ui_bubble.as_ref()) {
@@ -478,12 +471,12 @@ fn draw_breath(
                 let x = anchor.x + 26.0 * (i - 1) as f32 + wrap_x - 125.0;
                 let y = anchor.y + 32.0 + (bh - bh * scale) * 0.5 + wrap_y;
                 let t = grey as f32 / 255.0;
-                // `Color(num2, num2, num2, num2)` (`:43473`) — alpha rides grey.
+                // `Color(num2, num2, num2, num2)` (`:44618`) — alpha rides grey.
                 r.push_ui_sprite([x, y], [bw * scale, bh * scale], bubble, [t, t, t, t]);
             }
         }
     }
-    // `:43476-43512`: the lava flames — `(lavaTime < lavaMax && !ghost) & flag`.
+    // `:44621-44657`: the lava flames — `(lavaTime < lavaMax && !ghost) & flag`.
     if !((lava_draining && !p.ghost) & flag) {
         return;
     }
@@ -491,7 +484,7 @@ fn draw_breath(
         return;
     };
     let (fw, fh) = sheet_size(lookups.ui_flame.as_ref());
-    // `num7 = lavaMax / 10` (`:43480`); the gate above guarantees lavaMax > 0.
+    // `num7 = lavaMax / 10` (`:44625`); the gate above guarantees lavaMax > 0.
     let per = p.lava_max / 10;
     if per <= 0 {
         return;
@@ -504,7 +497,7 @@ fn draw_breath(
         let y = anchor.y + 32.0 + (fh - fh * scale) * 0.5 + wrap_y;
         let t = grey as f32 / 255.0;
         // The C# source rect is `Rectangle(0, 0, Bubble.Width(), Bubble.Height())`
-        // (`:43511`) — Flame and Bubble are both 22x22, so the whole flame sheet.
+        // (`:44656`) — Flame and Bubble are both 22x22, so the whole flame sheet.
         r.push_ui_sprite([x, y], [fw * scale, fh * scale], flame, [t, t, t, t]);
     }
 }
@@ -665,7 +658,7 @@ mod tests {
     }
 }
 
-/// `Main.DrawInterface_Resources_Buffs`'s slot layout (`Main.cs:43215-43224`):
+/// `Main.DrawInterface_Resources_Buffs`'s slot layout (`Main.cs:44347-44367`):
 /// 11 icons per row, 38 px pitch, the rows 50 px apart from the 76 px first
 /// row — the occupied slots pack (the empty ones never advance the count).
 pub fn buff_slot_pos(num3: usize) -> [f32; 2] {
@@ -680,7 +673,7 @@ pub fn buff_slot_pos(num3: usize) -> [f32; 2] {
     [x, y]
 }
 
-/// `Lang.LocalizedDuration` (`Lang.cs:1158-1207`) with the call's
+/// `Lang.LocalizedDuration` (`Lang.cs:1191-1282`) with the call's
 /// `(abbreviated: true, showAllAvailableUnits: false)`: the biggest unit
 /// wins and the running remainder ceilings into it (`time > 1 day` →
 /// `days + 1`). The `Misc.Short*` keys ride the localized json.
@@ -688,9 +681,9 @@ pub(crate) fn localized_duration(seconds: i32) -> String {
     localized_duration_full(seconds, true)
 }
 
-/// `Lang.LocalizedDuration` (`Lang.cs:1158-1207`) with
+/// `Lang.LocalizedDuration` (`Lang.cs:1191-1282`) with
 /// `showAllAvailableUnits: false` and the culture-driven abbreviation
-/// (`:1161`: `abbreviated |= !English.IsActive`) — the map's death-marker
+/// (`:1194`: `abbreviated |= !English.IsActive`) — the map's death-marker
 /// hover calls it `(abbreviated: false, showAllAvailableUnits: false)`
 /// (`Main.cs:55986`), so English reads "2 days" and every other culture
 /// the `Misc.Short*` keys. The ceil-into-the-biggest-unit rule is shared
@@ -732,7 +725,7 @@ pub(crate) fn localized_duration_full_frac(secs: i64, subsec: bool, abbreviated:
     unit(t, "Misc.ShortSeconds", "second", "seconds")
 }
 
-/// `Main.TryGetBuffTime` (`Main.cs:43290-43305`): the duration-text gate —
+/// `Main.TryGetBuffTime` (`Main.cs:44436-44450`): the duration-text gate —
 /// the vanity/light pets and `Main.buffNoTimeDisplay` hide it, the honey-48
 /// wet gate, the expert wet-46 gate, and the vampire seed's sub-10 gates for
 /// 23/24/32. Returns the tick count.
@@ -803,15 +796,15 @@ pub(crate) fn buff_text(p: &Player, slot: usize) -> Option<String> {
     (n > 0).then(|| format!("x{n}"))
 }
 
-/// `Main.GetBuffTooltip` (`Main.cs:43254-43289`): the buff description with
+/// `Main.GetBuffTooltip` (`Main.cs:44393-44434`): the buff description with
 /// its per-buff overrides. The three WellFed tiers swap to their `_Expert`
 /// rows under `Main.expertMode`. The `ManaSickness` (94) arm appends
-/// `(int)(manaSickReduction * 100f) + 1` percent (`:43282`) and `ManaHeat`
+/// `(int)(manaSickReduction * 100f) + 1` percent (`:44422`) and `ManaHeat`
 /// (396) appends `(int)(Math.Ceiling(manaHeat * 100f) - 100.0)` percent
-/// (`:43285`) — both fields now exist on the port's Player (i19/i52), so
+/// (`:44428`) — both fields now exist on the port's Player (i19/i52), so
 /// the S1-E-6 documented drops are closed (W4-c26 + the W4-f12 final
 /// census, composed here). The 94 arm's `DebugOptions.ManaPotionDelay`
-/// early-return (`:43278-43281`) is constants-off
+/// early-return (`:44418-44420`) is constants-off
 /// (`Testing/DebugOptions.cs:28`, static ctor `:86` false — the same
 /// ruling as `buff_effects_potions_sets.rs:108`), so the plain arm always
 /// runs.
@@ -824,10 +817,10 @@ pub(crate) fn buff_tooltip(p: &Player, buff: i32) -> String {
         _ => crate::lang::buff_description(buff),
     };
     match buff {
-        // `:43282` — the C# string-concats the int then a literal "%"; the
+        // `:44422` — the C# string-concats the int then a literal "%"; the
         // truncating cast is `as i32`, the `+ 1` rides AFTER it.
         94 => format!("{text}{}%", (p.mana_sick_reduction * 100.0) as i32 + 1),
-        // `:43285` — `manaHeat * 100f` multiplies in f32, `Math.Ceiling`
+        // `:44428` — `manaHeat * 100f` multiplies in f32, `Math.Ceiling`
         // promotes the product to double, minus the double 100.0, then the
         // `(int)` truncation (the ceil of an integral double is exact).
         // `manaHeat` resets to 1 every tick (`Player.cs:18593`), so the
@@ -1738,7 +1731,7 @@ mod s1_e_6_tests {
         let screen = Vec2::new(800.0, 600.0);
         // Closed inventory: Top + gfxOffY, zoomed, then -100.
         let a = breath_meter_anchor(&p, camera, 1.0, screen, false, false, false);
-        assert_eq!(a, Vec2::new(100.0 + PLAYER_WIDTH * 0.5 + 400.0, 203.0 + 300.0 - 100.0));
+        assert_eq!(a, Vec2::new(100.0 + p.width * 0.5 + 400.0, 203.0 + 300.0 - 100.0));
         // Open inventory on a short screen: + (height - 20), no -100 lift.
         let a = breath_meter_anchor(&p, camera, 1.0, screen, true, false, false);
         assert_eq!(a.y, 203.0 + p.height - 20.0 + 300.0);

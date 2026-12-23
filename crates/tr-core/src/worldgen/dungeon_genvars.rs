@@ -332,25 +332,39 @@ mod tests {
         assert_eq!((qc[1].brick_tile, qc[1].brick_wall), (203, 83));
     }
 
-    /// The colour roll consumes one Next(3) (plus a drunk Next(3)); the
-    /// remix pin skips the draw (`DungeonCrawler.cs:56-108`). a == b replay.
+    /// The colour roll always consumes one `Next(3)`; `0/1/2` map to
+    /// Blue/Green/Pink (brick 41/43/44, wall 7/8/9, `DungeonCrawler.cs:56-93`).
+    /// A remix world still draws that `Next(3)` and then pins `crimson ? 2 : 0`
+    /// (`:57-60`); a drunk world draws a second `Next(3)` for the wall 7/8/9
+    /// (`:94-108`). Seed 7 is pinned below (draws 1, 2, … are 1, 2, …).
     #[test]
     fn w4_f24_color_roll_is_deterministic() {
-        let roll = |flags: SeedFlags| {
+        let roll = |flags: SeedFlags, crimson: bool| {
             let mut rng = crate::worldgen::noise::Rng::from_seed(7);
-            roll_dungeon_color(&mut rng, flags, false)
+            roll_dungeon_color(&mut rng, flags, crimson)
         };
-        let a = roll(SeedFlags::default());
-        let b = roll(SeedFlags::default());
-        assert_eq!(a.0 as u8, b.0 as u8);
-        assert_eq!(a.1, b.1);
-        // The drunk re-roll draws a second Next(3) and pins the wall 7/8/9.
-        let drunk = roll(SeedFlags::from(SeedFlags::DRUNK));
-        assert!(matches!(drunk.1, 7 | 8 | 9));
+        // Seed 7 draw 1 = 1 → Green (brick 43, wall 8); a == b replay.
+        let vanilla = roll(SeedFlags::default(), false);
+        assert_eq!(vanilla, (DungeonColor::Green, 8));
+        assert_eq!((vanilla.0.brick_tile(), vanilla.0.brick_wall()), (43, 8));
+        assert_eq!(roll(SeedFlags::default(), false), vanilla);
+        // Drunk: draw 2 = 2 → the wall re-roll pins 9 over the colour's wall.
+        assert_eq!(roll(SeedFlags::from(SeedFlags::DRUNK), false), (DungeonColor::Green, 9));
+        // Remix still draws Next(3) (draw 1 is consumed), then pins Blue
+        // (crimson=false) / Pink (crimson=true); the stream advances by
+        // exactly that one draw, so the next sample matches a control Rng.
+        for (crimson, want) in [(false, DungeonColor::Blue), (true, DungeonColor::Pink)] {
+            let mut rng = crate::worldgen::noise::Rng::from_seed(7);
+            let mut control = crate::worldgen::noise::Rng::from_seed(7);
+            let got = roll_dungeon_color(&mut rng, SeedFlags::from(SeedFlags::REMIX), crimson);
+            assert_eq!(got, (want, want.brick_wall()));
+            let _ = control.range(0, 3);
+            assert_eq!(rng.next(), control.next(), "remix consumes one Next(3)");
+        }
     }
 
     /// `CreatePotentialDungeonBounds` splits the world by side and clamps
-    /// the inner buffer (`DungeonUtils.cs:2067-2087`).
+    /// the inner buffer (`DungeonUtils.cs:2113-2133`).
     #[test]
     fn w4_f24_potential_bounds_split_by_side() {
         let (inner_r, outer_r) =

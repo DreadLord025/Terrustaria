@@ -147,8 +147,8 @@ fn mode_name(status: i32) -> &'static str {
     }
 }
 
-/// The on/off rows' hover key pairs (`Main.cs:47407`/`:47427`/`:47447`/
-/// `:47467`/`:47487`).
+/// The on/off rows' hover key pairs (`Main.cs:48719`/`:48739`/`:48759`/
+/// `:48779`/`:48799`).
 fn on_off_keys(num3: usize) -> (&'static str, &'static str) {
     match num3 {
         8 => ("GameUI.WireModeForced", "GameUI.WireModeNormal"),
@@ -186,11 +186,12 @@ pub fn acc_hover_state(
     state
 }
 
-/// `Main.DrawBuilderAccToggles` (`Main.cs:47353-47590`). Returns
+/// `Main.DrawBuilderAccToggles` (`Main.cs:48665-48916`). Returns
 /// `(hovered, clicked)`: `hovered` is the `Main.mouseInterface` latch the C#
-/// sets in every hover arm (`:47405`, `:47447`, `:47566` and the two side
-/// icons) so the same press cannot also fire the held item; `clicked` is the
-/// per-click `SoundEngine.PlaySound(12)` cue (`:47413` etc.). The click
+/// sets in every hover arm (`:48718`, `:48738`, `:48758`, `:48778`, `:48798`,
+/// `:48836` and the two side icons) so the same press cannot also fire the
+/// held item; `clicked` is the per-click `SoundEngine.PlaySound(12)` cue
+/// (`:48725` etc.). The click
 /// writes ride `p.builder_acc_status` in place.
 ///
 /// Keeps the old call-site shape (a per-call discard latch). The C# end-of-draw
@@ -224,7 +225,7 @@ pub fn draw_builder_acc_toggles_with_latch(
     if !inp.inventory_open {
         return (false, None, false);
     }
-    // `:47361-47364` — the sign gate (the port's sign field stays -1).
+    // `:48673-48676` — the sign gate (the port's sign field stays -1).
     if p.sign >= 0 {
         return (false, None, false);
     }
@@ -250,21 +251,21 @@ pub fn draw_builder_acc_toggles_with_latch(
             pos.y -= 24.0;
         }
         // `Utils.CenteredRectangle(pos, (14,14)).Contains(mouse)` —
-        // the int-truncated rect (`Utils.cs:947-950`).
+        // the int-truncated rect (`Utils.cs:961-964`).
         let rx = (pos.x - 7.0) as i32;
         let ry = (pos.y - 7.0) as i32;
         let mx = inp.mouse.x as i32;
         let my = inp.mouse.y as i32;
         let hover = mx >= rx && mx < rx + 14 && my >= ry && my < ry + 14;
         let status = p.builder_acc_status[num3];
-        // `:47403`/`:47507` - the tint is computed BEFORE the click
+        // `:48715`/`:48819-48833` - the tint is computed BEFORE the click
         // (the C# `color` assignment precedes the `flag3` increment), so
         // the click frame still draws the OLD status's tint.
         let c = row_color(num3, status);
         if hover {
             // `:48895-48898`: `if (flag2) state = num;`.
             hovered_row = Some(num as usize);
-            // `:47405` et al. — every hover arm sets `mouseInterface`.
+            // `:48718` et al. — every hover arm sets `mouseInterface`.
             hovered_any = true;
             let text = if matches!(num3, 4 | 5 | 6 | 7 | 9) {
                 format!(
@@ -278,8 +279,8 @@ pub fn draw_builder_acc_toggles_with_latch(
             };
             hover_text = Some(text);
             if inp.left_press {
-                // `:47549-47557` — the wire rows cycle 0→1→2→0; the
-                // on/off rows flip (`:47412` etc.).
+                // `:48875-48884` — the wire rows cycle 0→1→2→0; the
+                // on/off rows flip (`:48724` etc.).
                 if matches!(num3, 4 | 5 | 6 | 7 | 9) {
                     p.builder_acc_status[num3] += 1;
                     if p.builder_acc_status[num3] >= 3 {
@@ -291,11 +292,11 @@ pub fn draw_builder_acc_toggles_with_latch(
                 clicked = true;
             }
         }
-        // `:47563` - the 14x14 icon at `(num3*16, 16)`, origin Size/2,
+        // `:48889` - the 14x14 icon at `(num3*16, 16)`, origin Size/2,
         // in the PRE-click tint (the `color` local the switch computed).
         push_builder_frame(r, lookups, sheet, pos, (num3 as i32 * 16, 16, 14, 14), color::tint(c));
         if hover {
-            // `:47566` — the InfoIcon[13] hover ring in OurFavoriteColor.
+            // `:48890-48893` — the InfoIcon[13] hover ring in OurFavoriteColor.
             if let Some(ring) = lookups.info_icon_13 {
                 if let Some(uv) = lookups.hud_uv(Some(&ring)) {
                     let w = ring.width as f32;
@@ -311,7 +312,7 @@ pub fn draw_builder_acc_toggles_with_latch(
         }
         num += 1;
     }
-    // `:47575-47587` — the block-replacer + torch-swap side icons. The sprite
+    // `:48901-48913` — the block-replacer + torch-swap side icons. The sprite
     // quad + hover ring draw once, in `chrome`'s `draw_hud` pass; these calls
     // keep the C# hover arm's tooltip + `mouseInterface` (and must not push a
     // second copy — `a12-s20-1`).
@@ -493,7 +494,7 @@ fn torch_biome_icon_hover(
 }
 
 /// One BuilderIcons source-rect quad centred on `pos` (the column's
-/// `origin = rectangle.Size()/2`, scale 1 — `Main.cs:47563`).
+/// `origin = rectangle.Size()/2`, scale 1 — `Main.cs:48889`).
 fn push_builder_frame(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -527,7 +528,7 @@ mod tests {
 
     #[test]
     fn the_row_index_map_matches_the_csharp() {
-        // `Main.cs:47374-47383`.
+        // `Main.cs:48686-48695`.
         assert_eq!(row_status_index(0), 8);
         assert_eq!(row_status_index(1), 9);
         assert_eq!(row_status_index(2), 0);
@@ -537,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_counts_fold_the_grants() {
-        // `Main.cs:47592-47597`: lens 6 + blockReplace 1 = 7 base.
+        // `Main.cs:48918-48923`: lens 6 + blockReplace 1 = 7 base.
         let mut p = player();
         let (br, tg, total) = counts_to_show(&p);
         assert_eq!((br, tg, total), (1, 0, 7));
@@ -549,7 +550,7 @@ mod tests {
 
     #[test]
     fn the_wire_rows_cycle_at_three() {
-        // `Main.cs:47551-47555`: 0→1→2→0 — the Hidden arm unreachable.
+        // `Main.cs:48875-48884`: 0→1→2→0 — the Hidden arm unreachable.
         let mut status = 0;
         for want in [1, 2, 0] {
             status += 1;
@@ -562,7 +563,7 @@ mod tests {
 
     #[test]
     fn the_faded_tint_is_the_multiply_rgba() {
-        // `Main.cs:47507`: `color2.MultiplyRGBA(new Color(0.66f, ...))` -
+        // `Main.cs:48819-48833`: `color2.MultiplyRGBA(new Color(0.66f, ...))` -
         // every channel, alpha included: 255*168/255 = 168. Grey 127*168/255
         // = 83.6 → 83.
         let c = row_color(4, 2);

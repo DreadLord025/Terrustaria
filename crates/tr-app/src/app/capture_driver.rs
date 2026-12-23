@@ -403,12 +403,12 @@ impl App {
     /// (`CaptureCamera.cs:126-133`): the camera already cleared its queue and
     /// output (`CaptureCamera::fail_capture_out_of_memory`); the C#
     /// `FinishCapture()` also calls `CaptureInterface.EndCamera()` (`:394`)
-    /// and disposes the scaled framebuffer (`:395-399`), and the localized
-    /// `Error.CaptureOutOfMemory` line goes out at (255, 0, 0) (`:132`).
+    /// and disposes the scaled framebuffer (`:395-399`) — the persistent
+    /// `_frameBuffer` stays alive (`Dispose` `:415-418` only) — and the
+    /// localized `Error.CaptureOutOfMemory` line goes out at (255, 0, 0) (`:132`).
     fn finish_capture_out_of_memory(&mut self) {
         if self.capture.camera.take_out_of_memory() {
             self.capture.interface.end_camera();
-            self.capture_frame_buffer = None;
             self.capture_scaled_buffer = None;
             self.capture_family = None;
             self.chat.new_text(
@@ -569,6 +569,10 @@ impl App {
             game_paused: self.game_paused,
             latest_filter_strength: self.filter_driver.latest_filter_strength,
             tile_draw_rand: &mut self.tile_draw_rand,
+            // `Main.netMode` / `Main.myPlayer` — the 209 glow portal colour
+            // (`PortalHelper.cs:383-391`).
+            net_mode: crate::bug_net::role_net_mode(&self.net),
+            my_player: self.local_id as i32,
             cloud_field: &self.cloud_field,
             // `Main.cloudBGAlpha` + the active `SkyManager` skies
             // (`DrawSurfaceBG` storm banks / slime / sandstorm / ambience):
@@ -660,9 +664,10 @@ impl App {
             compositor,
             cw,
             entities: Some(entities),
-            // `CaptureCamera.cs:97`/`:155`: the two capture textures live in
-            // the App across the chunks of one capture (one 2048² alloc per
-            // capture, not per chunk); `finish` returns them to `None`.
+            // `CaptureCamera.cs:97`/`:155`/`:395-399`/`:415-418`: the 2048²
+            // `_frameBuffer` lives for the CaptureCamera lifetime (App-owned,
+            // kept alive across captures); the scaled buffer is per capture
+            // and cleared on `finish`.
             frame_buffer: &mut self.capture_frame_buffer,
             scaled_buffer: &mut self.capture_scaled_buffer,
             capture_family: &mut self.capture_family,
@@ -685,10 +690,11 @@ impl App {
         // `world.frame_rng = orb_rand`).
         self.world.frame_rng = capture_orb_rand;
         if finished {
-            // `CaptureCamera.Dispose`/`FinishCapture` (`:395-399`, `:415-418`):
-            // the capture's framebuffers die with the capture; the next one
-            // allocates fresh (one alloc per capture, not per chunk).
-            self.capture_frame_buffer = None;
+            // `CaptureCamera.FinishCapture` (`:395-399`): only the per-capture
+            // `_scaledFrameBuffer` dies with the capture; the 2048²
+            // `_frameBuffer` (`:97`) lives for the CaptureCamera lifetime and is
+            // disposed only in `CaptureCamera.Dispose` (`:415-418`), so the next
+            // capture reuses it.
             self.capture_scaled_buffer = None;
             self.capture_family = None;
             if let Some((data, w, h)) = self.capture.camera.take_output_image() {

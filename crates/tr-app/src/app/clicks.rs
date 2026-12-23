@@ -992,10 +992,20 @@ impl App {
         let (_, sh) = self.hud_screen_size();
         let font = self.lookups.ui_font.as_ref();
         let mut hovered = None;
-        for (row, line) in self.chat.visible_lines(self.chat.open).enumerate() {
-            let y = sh - 30.0 - 28.0 - row as f32 * 22.0;
+        // `Main.DrawPlayerChat`'s input line (`Main.cs:42073-42081`): the live
+        // input snippet list (`chat_input_spans`, `:42060-42071`) is hit-tested
+        // at `(88, screenHeight - 30)` with the same per-span sizes as the log
+        // rows, and the hovered snippet runs its `OnHover`/`OnClick` under the
+        // `IgnoreMouseInterface` gate (`:42074-42080`).
+        if self.chat.open {
+            let y = sh - 30.0;
             let mut x = 88.0;
-            for span in &line.spans {
+            let input = crate::ui::chat_input_spans(
+                &self.chat.text,
+                &self.chat.ime_composition,
+                self.chat.blink_on,
+            );
+            for span in &input {
                 let (w, h) = match span.kind {
                     crate::chat::ChatSnippetKind::Item => (24.0, 24.0),
                     crate::chat::ChatSnippetKind::Glyph { .. } => (26.0, 26.0),
@@ -1015,15 +1025,10 @@ impl App {
                 x += w;
             }
         }
-        // `Main.DrawPlayerChat`'s input-line snippets (`Main.cs:42072-42081`):
-        // `DrawColorCodedStringWithShadow` hit-tests the typed spans at
-        // `(88, screenHeight - 30)` with the same layout (24 px item box,
-        // 26 px glyph, measured text) and routes the hovered snippet to
-        // `OnHover`/`OnClick` (`:42074-42080`).
-        if self.chat.open {
-            let y = sh - 30.0;
+        for (row, line) in self.chat.visible_lines(self.chat.open).enumerate() {
+            let y = sh - 30.0 - 28.0 - row as f32 * 22.0;
             let mut x = 88.0;
-            for span in crate::ui::chat_input_spans(&self.chat.text, "", self.chat.blink_on) {
+            for span in &line.spans {
                 let (w, h) = match span.kind {
                     crate::chat::ChatSnippetKind::Item => (24.0, 24.0),
                     crate::chat::ChatSnippetKind::Glyph { .. } => (26.0, 26.0),
@@ -1102,7 +1107,7 @@ impl App {
     /// all suppress the closed hotbar's mouse claim AND its select arm.
     /// Shared by [`Self::mouse_interface_now`] and the closed-hotbar click path
     /// so the two cannot drift.
-    fn hotbar_claim_suppressed(&self) -> bool {
+    pub(crate) fn hotbar_claim_suppressed(&self) -> bool {
         let hb_locked = self.player.as_ref().is_some_and(|p| p.hb_locked);
         let control_torch = self.player.as_ref().is_some_and(|p| p.control_torch);
         let channel = self.player.as_ref().is_some_and(|p| p.channel);
@@ -1135,6 +1140,13 @@ impl App {
         // latch on a not-live frame, so this claim and the world-use
         // standdowns (`world_sim/editing.rs`, `.../projectiles.rs`) agree.
         if self.minimap_hover.is_some() || self.chat_mouse_interface {
+            return true;
+        }
+        // `InGamePopups.cs:124`: a hovered in-game notification toast sets
+        // `Main.player[Main.myPlayer].mouseInterface = true` (recorded by
+        // `ui::notifications::draw`); the `IgnoreMouseInterface` early return
+        // above already suppresses the claim while an item is in use.
+        if self.notifications.hovered {
             return true;
         }
         if !self.inventory_open {
@@ -1613,7 +1625,7 @@ impl App {
             self.shop_npc.is_some(),
             self.crafting_open,
         );
-        if ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted) {
+        if ui::inventory::trash_slot_at(&self.lookups, self.hud_pointer(), trash_shifted) {
             return true;
         }
         if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
@@ -1623,7 +1635,7 @@ impl App {
             // `ChestOrShopUIVisible`, so the pointer probes must match
             // (a10-s03-1).
             if !self.crafting_open
-                && (ui::inventory::bank_slot_at(self.hud_pointer()).is_some()
+                && (ui::inventory::bank_slot_at(&self.lookups, self.hud_pointer()).is_some()
                     || ui::inventory::bank_button_at(
                         &self.lookups,
                         self.hud_pointer(),
@@ -3133,7 +3145,9 @@ impl App {
                             // whitespace-only query takes the empty arm —
                             // sound 12, no `SetContents`, so no
                             // `OnContentsChanged` -> `ResetRecipes`.
-                            let had = !ui::crafting::search_text().trim().is_empty();
+                            let had = !ui::crafting::search_actual_contents()
+                                .trim()
+                                .is_empty();
                             if had {
                                 ui::crafting::clear_search();
                             }
@@ -4873,6 +4887,11 @@ impl App {
             self.debug_commands_search.clear();
             self.debug_commands_scroll = 0.0;
             self.debug_commands_scroll_drag = None;
+            self.debug_commands_back_sounded = false;
+            self.debug_commands_back_faded = false;
+            self.debug_commands_handle_hover = false;
+            self.debug_commands_search_button_hover = false;
+            self.debug_commands_cancel_hover = false;
         }
         if self.debug_loadouts_open {
             self.debug_loadouts_open = false;
@@ -4911,10 +4930,78 @@ impl App {
         self.debug_commands_search.clear();
         self.debug_commands_scroll = 0.0;
         self.debug_commands_scroll_drag = None;
+        self.debug_commands_back_sounded = false;
+        self.debug_commands_back_faded = false;
+        self.debug_commands_handle_hover = false;
+        self.debug_commands_search_button_hover = false;
+        self.debug_commands_cancel_hover = false;
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
         self.audio.play_menu("Menu_Close"); // `Close`'s sound 11 (`:165-168`)
+    }
+
+    /// `UIDebugCommandsList`'s hover edges: `SoundEngine.PlaySound(12)` fires
+    /// once when the pointer enters the Back panel (`FadedMouseOver`,
+    /// `UIDebugCommandsList.cs:127-131`), the magnifier `UIImageButton`
+    /// (`UIImageButton.cs:58-62`), the cancel `UIImageButton`
+    /// (`UIWrappedSearchBar.cs:149,167-170`) or the scrollbar handle
+    /// (`UIScrollbar.cs:116-121`). The `UISearchBar` text box ignores mouse
+    /// interaction (`UIWrappedSearchBar.cs:134`), so it never sounds. The Back
+    /// latch also keeps the `FadedMouseOut` `*0.8` background after the first
+    /// mouse-out (`UIDebugCommandsList.cs:134-138`).
+    pub(crate) fn debug_commands_hover_tick(&mut self) {
+        if !self.debug_commands_open || self.front.is_some() || self.menu.is_some() {
+            self.debug_commands_back_sounded = false;
+            self.debug_commands_back_faded = false;
+            self.debug_commands_handle_hover = false;
+            self.debug_commands_search_button_hover = false;
+            self.debug_commands_cancel_hover = false;
+            return;
+        }
+        let (screen, pointer) = self.interface_space();
+        let container = ui::debug_commands::container_rect(screen);
+        let panel = ui::debug_commands::panel_rect(&container);
+        let back_hover = ui::in_rect(pointer, ui::debug_commands::back_rect(&container));
+        // `FadedMouseOut` is persistent: once the panel leaves hover it keeps
+        // the `*0.8` restore for the rest of the state's life.
+        if self.debug_commands_back_sounded && !back_hover {
+            self.debug_commands_back_faded = true;
+        }
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            back_hover,
+            &mut self.debug_commands_back_sounded,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIDebugCommandsList.cs:129`
+        }
+        let button_hover = ui::in_rect(pointer, ui::debug_commands::search_button_rect(&panel));
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            button_hover,
+            &mut self.debug_commands_search_button_hover,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIImageButton.cs:61`
+        }
+        let cancel_hover = ui::in_rect(pointer, ui::debug_commands::search_cancel_rect(&panel));
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            cancel_hover,
+            &mut self.debug_commands_cancel_hover,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIWrappedSearchBar.cs:169`
+        }
+        // `UIScrollbar.cs:113-120` — the handle rect at the current view.
+        let rows = ui::debug_commands::visible_commands(&self.debug_commands_search);
+        let (hover, edge) = ui::panel::scrollbar_hover_tick(
+            ui::debug_commands::scrollbar_rect(&panel),
+            ui::debug_commands::list_rect(&panel)[3],
+            ui::debug_commands::content_height(rows.len()),
+            self.debug_commands_scroll,
+            pointer,
+            self.debug_commands_handle_hover,
+        );
+        self.debug_commands_handle_hover = hover;
+        if edge {
+            self.audio.play_menu("Menu_Tick"); // `UIScrollbar.cs:120`
+        }
     }
 
     /// `UIDebugLoadoutsList`'s clicks (W4-d85 row 8) — the commands list's
@@ -5304,6 +5391,19 @@ impl App {
                     "Water is hidden"
                 } else {
                     "Water is shown"
+                };
+                self.chat.new_text(reply, crate::chat::COLOR_COMMAND);
+                true
+            }
+            // `NoDamageVarCommand` (`ToolkitDebugCommands.cs:701-707`): flips
+            // `DebugOptions.NoDamageVar`; `Main.DamageVar` then returns
+            // `(int)dmg` before its first RNG draw (`Main.cs:67961-67964`).
+            "nodamagevar" => {
+                let on = tr_core::damage::toggle_no_damage_var();
+                let reply = if on {
+                    "No Damage Vars: On"
+                } else {
+                    "No Damage Vars: Off"
                 };
                 self.chat.new_text(reply, crate::chat::COLOR_COMMAND);
                 true
@@ -6847,7 +6947,7 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bank_idx) = (crate::bank::bank_for_chest(chest_open)).and_then(|_| {
-                ui::inventory::bank_slot_at(self.hud_pointer())
+                ui::inventory::bank_slot_at(&self.lookups, self.hud_pointer())
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
                 // `ItemSlot.LeftClick`/`RightClick` return on
@@ -7211,6 +7311,7 @@ impl App {
         if self.inventory_open
             && self.open_container() == -1
             && self.shop_npc.is_none()
+            && !self.ignoring_mouse_interface()
             && !local_player_has_pending_inventory_actions(self)
         {
             // `Main.cs:42939`/`:42976` gate on
@@ -7262,7 +7363,7 @@ impl App {
             && self.inventory_open
             && !local_player_has_pending_inventory_actions(self)
             && self.cursor_override == CURSOR_CHAT
-            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+            && ui::inventory::trash_slot_at(&self.lookups, self.hud_pointer(), trash_shifted)
         {
             // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
             // Alt+chat share appends the trash slot's tag and consumes the
@@ -7275,7 +7376,7 @@ impl App {
             && self.inventory_open
             && !local_player_has_pending_inventory_actions(self)
             && self.cursor_override == CURSOR_UNEQUIP
-            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+            && ui::inventory::trash_slot_at(&self.lookups, self.hud_pointer(), trash_shifted)
         {
             // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`) over
             // the ctx-6 trash slot (`Main.cs:43497`, F499 c0075):
@@ -7290,7 +7391,7 @@ impl App {
         if left
             && self.inventory_open
             && !local_player_has_pending_inventory_actions(self)
-            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+            && ui::inventory::trash_slot_at(&self.lookups, self.hud_pointer(), trash_shifted)
         {
             // `LeftClick`'s busy gate (`ItemSlot.cs:895-897`): after
             // `OverrideLeftClick`'s cursor arms above, a left press is refused
@@ -8358,7 +8459,7 @@ impl App {
             // chat-open Alt+hover shares them as well (B7).
             if !self.crafting_open {
                 if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
-                    if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
+                    if let Some(idx) = ui::inventory::bank_slot_at(&self.lookups, self.hud_pointer()) {
                         let stocked = self
                             .player
                             .as_ref()
@@ -8399,7 +8500,7 @@ impl App {
                     self.shop_npc.is_some(),
                     self.crafting_open,
                 );
-                if ui::inventory::trash_slot_at(mouse, trash_shifted)
+                if ui::inventory::trash_slot_at(&self.lookups, mouse, trash_shifted)
                     && !self.equip.trash.is_air()
                     && self.chat.open
                     && chest::can_share_at(6)
@@ -8585,7 +8686,7 @@ impl App {
                 self.shop_npc.is_some(),
                 self.crafting_open,
             );
-            if ui::inventory::trash_slot_at(mouse, trash_shifted) {
+            if ui::inventory::trash_slot_at(&self.lookups, mouse, trash_shifted) {
                 let item = self.equip.trash;
                 if !item.is_air()
                     && chest::inventory_has_room_for_prefixed(self, item.kind, item.prefix)
@@ -8665,7 +8766,7 @@ impl App {
         // the cell probe stands down (the panel does not draw).
         if !self.crafting_open && self.shop_npc.is_none() {
             if let Some(bi) = crate::bank::bank_for_chest(chest) {
-                if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
+                if let Some(idx) = ui::inventory::bank_slot_at(&self.lookups, self.hud_pointer()) {
                     let item = self
                         .player
                         .as_ref()
@@ -8826,7 +8927,7 @@ impl App {
         // must not answer the cursor probe either (a10-s03-1).
         if !self.crafting_open {
             if let Some(bi) = crate::bank::bank_for_chest(chest) {
-                if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
+                if let Some(idx) = ui::inventory::bank_slot_at(&self.lookups, self.hud_pointer()) {
                     let item = self
                         .player
                         .as_ref()
@@ -11119,11 +11220,14 @@ mod tests {
         assert_eq!(rect[1], 426.0, "the chest-open y");
         assert_eq!(scale, 0.755);
         // The hit test follows the drawn rect.
+        let lookups = crate::assets::Lookups::default();
         assert!(crate::ui::inventory::trash_slot_at(
+            &lookups,
             Vec2::new(453.0, 426.0),
             true
         ));
         assert!(!crate::ui::inventory::trash_slot_at(
+            &lookups,
             Vec2::new(448.0, 258.0),
             true
         ));
@@ -14806,7 +14910,7 @@ mod tests {
     fn trash_cell_is_outside_the_inventory_grid() {
         let mut app = inv_app();
         app.mouse_pos = TRASH_CELL;
-        assert!(ui::inventory::trash_slot_at(TRASH_CELL, false));
+        assert!(ui::inventory::trash_slot_at(&app.lookups, TRASH_CELL, false));
         assert_eq!(app.slot_at_mouse(), None, "the grid rows end at y 258");
     }
 

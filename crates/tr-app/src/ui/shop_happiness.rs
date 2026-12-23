@@ -67,6 +67,26 @@ pub(crate) fn icon_pos() -> [f32; 2] {
     [504.0 + ICON_OFFSET[0], INV_BOTTOM + ICON_OFFSET[1]]
 }
 
+/// The atlas uv of `NPCHappiness` band `band` (`0..4`):
+/// `value5.Frame(4, 1, frameX)` (`Main.cs:42889`) through `Utils.Frame`
+/// (`Utils.cs:1381-1386`) — integer `width / 4` columns anchored at the
+/// sheet's atlas rect, full height.
+pub(crate) fn npc_happiness_uv(
+    sheet: &tr_render::SheetRect,
+    atlas_size: (u32, u32),
+    band: usize,
+) -> [f32; 4] {
+    let fw = sheet.width / 4;
+    let x0 = sheet.x + band as u32 * fw;
+    let (aw, ah) = (atlas_size.0 as f32, atlas_size.1 as f32);
+    [
+        x0 as f32 / aw,
+        sheet.y as f32 / ah,
+        (x0 + fw) as f32 / aw,
+        (sheet.y + sheet.height) as f32 / ah,
+    ]
+}
+
 /// The shop block's happiness chrome (`Main.cs:41790-41797`): the "Shop"
 /// label + the savings pile (`:41791`) + the icon + the percent, all
 /// tinted `Color.White * (mouseTextColor / 255f)` — the border passes
@@ -116,19 +136,13 @@ pub(crate) fn draw(
         );
     }
     // `:41792-41796` — the NPCHappiness strip: `Frame(4, 1, band)`
-    // (`Utils.cs:1344-1349`: `width/4` per frame), drawn at scale 1 with
-    // the frame-centre origin — the top-left is `anchor − size/2`.
+    // (`Utils.cs:1381-1386`: integer `width/4` per frame), drawn at scale 1
+    // with the frame-centre origin — the top-left is `anchor − size/2`.
     if let Some(sheet) = lookups.ui_npc_happiness {
-        let fw = sheet.width as f32 / 4.0;
+        let fw = (sheet.width / 4) as f32;
         let fh = sheet.height as f32;
-        let frame = icon_frame(price_adjustment) as f32;
-        let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-        let uv = [
-            (sheet.x as f32 + fw * frame) / aw,
-            sheet.y as f32 / ah,
-            (sheet.x as f32 + fw * (frame + 1.0)) / aw,
-            (sheet.y as f32 + fh) / ah,
-        ];
+        let frame = icon_frame(price_adjustment) as usize;
+        let uv = npc_happiness_uv(&sheet, lookups.atlas_size, frame);
         let [cx, cy] = icon_pos();
         r.push_ui_sprite([cx - fw * 0.5, cy - fh * 0.5], [fw, fh], uv, [1.0; 4]);
     }

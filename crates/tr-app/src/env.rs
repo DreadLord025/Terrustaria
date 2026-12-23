@@ -284,20 +284,23 @@ pin_bool! {
 pin_bool! {
     /// `TR_DEBUG_COMMANDS`: `DebugOptions.enableDebugCommands`
     /// (`Testing/DebugOptions.cs:8`) — the `94 DevCommands` reader's gate
-    /// (`MessageBuffer.cs:3469`) and the `/hh`/`/loadouts` chat commands'
+    /// (`MessageBuffer.cs:3556-3566`, gate `:3562`) and the `/hh`/`/loadouts` chat commands'
     /// registration gate (`DebugCommandProcessor.cs:30-33`, the W4-d85
     /// registry lane's pin, keep-one at the union).
     debug_commands,
     "TR_DEBUG_COMMANDS"
 }
 
-pin_num! {
-    /// `TR_PAN=<tiles/frame>`: the per-frame camera pan step (benchmarks use
-    /// it to measure the moving-camera path, where the static-scene caches
-    /// (D2/G6) mostly miss).
-    pan_step,
-    "TR_PAN",
-    f32
+/// `TR_PAN=<tiles/frame>`: the per-frame camera pan step (benchmarks use it to
+/// measure the moving-camera path, where the static-scene caches (D2/G6)
+/// mostly miss). Non-finite values (`NaN`/`±inf`) are rejected (a13-193).
+pub(crate) fn pan_step() -> Option<f32> {
+    static V: OnceLock<Option<f32>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_PAN")
+            .ok()
+            .and_then(|v| parse_finite_f32(&v))
+    })
 }
 
 /// `TR_PAN` is pinned with a parseable step — the camera pans deterministically
@@ -339,12 +342,16 @@ pin_bool! {
     "TR_HOLD"
 }
 
-pin_num! {
-    /// `TR_ZOOM=<f>`: the pinned in-game zoom (`loop.rs`/`mod.rs`), clamped to
-    /// the vanilla 1.0–2.0 range (S1-B-5, `Main.cs:16801-16815`).
-    zoom_pin,
-    "TR_ZOOM",
-    f32
+/// `TR_ZOOM=<f>`: the pinned in-game zoom (`loop.rs`/`mod.rs`), clamped to the
+/// vanilla 1.0–2.0 range (S1-B-5, `Main.cs:17076-17090` (`:17083`/`:17087`),
+/// draw clamp `Main.cs:63694-63704`). Non-finite values are rejected (a13-193).
+pub(crate) fn zoom_pin() -> Option<f32> {
+    static V: OnceLock<Option<f32>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_ZOOM")
+            .ok()
+            .and_then(|v| parse_finite_f32(&v))
+    })
 }
 
 /// `TR_ZOOM` is pinned — the zoom keys are locked rather than
@@ -475,9 +482,10 @@ pin_str! {
 }
 
 /// Clamp a raw `TR_WINGS` id to the wing-stat table: `ArmorIDs.Wing.Count`
-/// is 52 (`ArmorIDs.cs:2102`), so the valid ids are `0..=51`
-/// (`WingStatsInitializer.cs:11` sizes `ArmorIDs.Wing.Sets.Stats` to `Count`;
-/// `Player.GetWingStats`, `Player.cs:14428`, rejects `<= 0 || >= Length`).
+/// is 52 (`ArmorIDs.cs:2102`), so the valid ids are `1..=51` (0 = no wing;
+/// `Initializers/WingStatsInitializer.cs:10` sizes the array to `Count` and
+/// `:62` assigns `ArmorIDs.Wing.Sets.Stats`; `Player.GetWingStats`,
+/// `Player.cs:14428`, rejects `<= 0 || >= Length`).
 fn clamp_wing_id(id: i32) -> i32 {
     id.clamp(0, 51)
 }
@@ -817,7 +825,7 @@ pin_bool! {
 }
 
 pin_bool! {
-    /// `TR_NOCRAFT=1` turns the crafting panel off (`TR_CRAFT=1` forces it back on).
+    /// `TR_NOCRAFT=1` turns the crafting panel off and overrides `TR_CRAFT=1`.
     no_craft,
     "TR_NOCRAFT"
 }
@@ -836,7 +844,8 @@ pin_bool! {
 
 pin_bool! {
     /// `TR_PVP=1` forces `Main.DrawPVPIcons`'s draw + click gates open
-    /// (`Main.netMode == 1` / `Main.ShouldTeamSelectDraw`, `Main.cs:2909-2919`)
+    /// (`Main.netMode == 1` / `Main.ShouldTeamSelectDraw`, `Main.cs:3121-3133`;
+    /// `DrawPVPIcons` at `Main.cs:43787`, `:43806`)
     /// so a single-player screenshot can capture and exercise the PVP toggle
     /// and the six team cells. A harness pin, not a game rule — the vanilla
     /// shows these icons only inside a multiplayer client.
@@ -1520,15 +1529,15 @@ mod tests {
     #[test]
     fn c0625_wing_ids_clamp_to_the_wing_stats_table() {
         // a13-204: ArmorIDs.Wing.Count = 52 (`ArmorIDs.cs:2102`), so
-        // `WingStatsInitializer.cs:11` sizes `ArmorIDs.Wing.Sets.Stats` to 52
-        // and `Player.GetWingStats` (`Player.cs:14428`) accepts 1..=51.
+        // `Initializers/WingStatsInitializer.cs:10` sizes the `Stats` array to 52
+        // (`:62` assigns it) and `Player.GetWingStats` (`Player.cs:14428`) accepts 1..=51.
         assert_eq!(clamp_wing_id(-1), 0);
         assert_eq!(clamp_wing_id(0), 0);
         assert_eq!(clamp_wing_id(50), 50);
         assert_eq!(clamp_wing_id(51), 51);
         assert_eq!(clamp_wing_id(100), 51);
         // The saturated id lands on a real 150/7 wing
-        // (`WingStatsInitializer.cs:61`: 47..=51 share the 150/7 chain), not
+        // (`Initializers/WingStatsInitializer.cs:61`: 47..=51 share the 150/7 chain), not
         // on `wing_stats`'s zeroed default arm.
         assert_eq!(crate::player::Player::wing_stats(clamp_wing_id(100)).0, 150);
         assert_eq!(crate::player::Player::wing_stats(clamp_wing_id(50)).0, 150);

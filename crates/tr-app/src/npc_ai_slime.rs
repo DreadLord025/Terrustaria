@@ -413,7 +413,7 @@ fn get_random_voice_item(rng: &mut UnifiedRandom) -> i32 {
 fn generate_item_inside_body(
     is_ballooned: bool,
     low_tiles: bool,
-    moon_phase: u8,
+    moon_phase: i32,
     hard_mode: bool,
     rock_layer: bool,
     net_mode: i32,
@@ -980,8 +980,12 @@ pub fn wet_collision(world: &World, x: f32, y: f32, w: i32, h: i32) -> (bool, bo
     let py = y + (h / 2) as f32 - (num2 / 2) as f32;
     let x0 = ((x / 16.0) as i32 - 1).clamp(0, world.width - 1);
     let x1 = (((x + w as f32) / 16.0) as i32 + 2).clamp(0, world.width - 1);
-    let y0 = ((y / 16.0) as i32 - 1).clamp(0, scan_bottom(world.height));
-    let y1 = (((y + h as f32) / 16.0) as i32 + 2).clamp(0, scan_bottom(world.height));
+    // `Collision.cs:1597-1598`: both bounds clamp to `0..maxTilesY - 40`, so a
+    // world of 40 rows or fewer scans zero rows and reads dry (no height-1
+    // fallback like `solid_collision`'s scan_bottom).
+    let bottom = (world.height - 40).max(0);
+    let y0 = ((y / 16.0) as i32 - 1).clamp(0, bottom);
+    let y1 = (((y + h as f32) / 16.0) as i32 + 2).clamp(0, bottom);
     for i in x0..x1 {
         for j in y0..y1 {
             let Some(t) = world.tile(i, j) else { continue };

@@ -18,12 +18,12 @@ use crate::ui::uistate::{self, Style};
 use crate::ui::{color, panel};
 
 /// `new Color(33, 43, 79) * 0.8f` — the cluster's container panel background
-/// (`UIWorkshopHub.cs:62`, `UIResourcePackSelectionMenu.cs:302`, the three
+/// (`UIWorkshopHub.cs:66`, `UIResourcePackSelectionMenu.cs:305`, the three
 /// workshop lists' `:48/:51/:54`); XNA byte truncation `(26, 34, 63, 204)`.
 pub(crate) const CLUSTER_PANEL_BG: [u8; 4] = [26, 34, 63, 204];
 
 /// `new Color(73, 94, 171)` — the cluster's title-panel background
-/// (`UIWorkshopHub.cs:71`, `UIResourcePackSelectionMenu.cs:375`, the workshop
+/// (`UIWorkshopHub.cs:75`, `UIResourcePackSelectionMenu.cs:378`, the workshop
 /// titles' `:68/:65/:71`).
 pub(crate) const TITLE_BG: [u8; 4] = [73, 94, 171, 255];
 
@@ -143,7 +143,7 @@ pub(crate) fn pack_content_height(rows: usize) -> f32 {
     }
 }
 
-/// `UIResourcePack`'s four static colours (`UIResourcePack.cs:135-141`), XNA
+/// `UIResourcePack`'s four static colours (`UIResourcePack.cs:24-30`), XNA
 /// byte truncation applied: rest bg `(26,40,89)*0.8` = `(20,32,71,204)`, rest
 /// border `(13,20,44)*0.8` = `(10,16,35,204)`, hover bg `(46,60,119)`, hover
 /// border `(20,30,56)`.
@@ -239,7 +239,7 @@ pub(crate) fn draw_publish_button(
 ) {
     let (base, opacity) = if hover {
         // `MouseOver` (`:111`): Lerp(InventoryDefaultColor, White, 0.7), 0.7.
-        (lerp_bytes(uistate::INVENTORY_DEFAULT_COLOR, [255; 4], 0.7), 0.7)
+        (color::lerp(uistate::INVENTORY_DEFAULT_COLOR, [255; 4], 0.7), 0.7)
     } else {
         // `SetColor(Lerp(Black, InventoryDefaultColor, 1), 1)` (`:47`).
         (uistate::INVENTORY_DEFAULT_COLOR, 1.0)
@@ -251,7 +251,7 @@ pub(crate) fn draw_publish_button(
     let title = crate::lang::text("Workshop.Publish");
     if let Some(icon) = lookups.workshop_publish_icon {
         // `:98` — Lerp(color, White, 0.7) * opacity, right-anchored, centred.
-        let icon_tint = color::tint(color::mul(lerp_bytes(base, [255; 4], 0.7), opacity));
+        let icon_tint = color::tint(color::mul(color::lerp(base, [255; 4], 0.7), opacity));
         let ix = rect[0] + rect[2] - icon.width as f32 - 5.0;
         let iy = rect[1] + rect[3] * 0.5 - (icon.height / 2) as f32;
         crate::ui::push_whole(
@@ -266,14 +266,6 @@ pub(crate) fn draw_publish_button(
     // `Left 10`, `VAlign 0.5` against the 16 px text height, `TextOriginX 0`.
     let ty = rect[1] + (rect[3] - 16.0) * 0.5 - 2.0;
     text::border_string(r, lookups, rect[0] + 10.0, ty, [1.0; 4], &title);
-}
-
-/// XNA `Color.Lerp` per byte with `(byte)` truncation — the cluster's colour
-/// maths (`Color.Lerp(a, b, amount)`, the `UIIconTextButton`/`GroupOptionButton`
-/// tints). The port's [`crate::ui::world_load::lerp_color_packed`] is the
-/// packed-u32 twin; this is the byte-array form the draw tints read.
-pub(crate) fn lerp_bytes(a: [u8; 4], b: [u8; 4], amount: f32) -> [u8; 4] {
-    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * amount) as u8)
 }
 
 /// `UIText.IsWrapped`'s word wrap (`UIText.cs:178-179`): `ChatManager.
@@ -440,7 +432,7 @@ pub(crate) fn list_scrollbar_attaches(view_h: f32, content_h: f32) -> bool {
 mod tests {
     use super::*;
 
-    /// `UIResourcePack.cs:135-141` — the four static colours' XNA truncation.
+    /// `UIResourcePack.cs:24-30` — the four static colours' XNA truncation.
     #[test]
     fn pack_card_colours_match_the_xna_truncation() {
         assert_eq!(PACK_BG_REST, color::mul([26, 40, 89, 255], 0.8));
@@ -483,13 +475,13 @@ mod tests {
     /// `Color.Lerp` per byte with truncation — the `UIIconTextButton` hover
     /// tint (`:111`): Lerp((63,65,151), White, 0.7) = (197,198,223).
     #[test]
-    fn lerp_bytes_truncates_like_xna() {
+    fn color_lerp_truncates_like_xna() {
         assert_eq!(
-            lerp_bytes([63, 65, 151, 255], [255; 4], 0.7),
+            color::lerp([63, 65, 151, 255], [255; 4], 0.7),
             [197, 198, 223, 255]
         );
-        assert_eq!(lerp_bytes([0; 4], [255; 4], 0.0), [0; 4]);
-        assert_eq!(lerp_bytes([0; 4], [255; 4], 1.0), [255; 4]);
+        assert_eq!(color::lerp([0; 4], [255; 4], 0.0), [0; 4]);
+        assert_eq!(color::lerp([0; 4], [255; 4], 1.0), [255; 4]);
     }
 
     /// A synthetic metrics-only font: every ASCII glyph 8 px wide

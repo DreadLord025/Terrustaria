@@ -197,8 +197,9 @@ pub fn find_frame_kind_extra5(vanilla_type: i16) -> Option<FindFrameExtra5Kind> 
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (`NPC.cs:6499`: `double`; the audit-4 c12104
+    /// precision fix — the float products widen into the double sum).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
 }
@@ -261,8 +262,9 @@ pub fn find_frame_extra5(kind: FindFrameExtra5Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
                 return;
             }
-            // `:77322-77342`.
-            s.counter += i.vx.abs();
+            // `:77322-77342` (`Math.Abs(vx)` is float, widened into the
+            // double `frameCounter` — c12104).
+            s.counter += i.vx.abs() as f64;
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {
@@ -336,8 +338,8 @@ pub fn find_frame_extra5(kind: FindFrameExtra5Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
                 return;
             }
-            // `:77155-77175`.
-            s.counter += i.vx.abs();
+            // `:77155-77175` (float |vx| widened into double `frameCounter`).
+            s.counter += i.vx.abs() as f64;
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {
@@ -388,8 +390,8 @@ pub fn find_frame_extra5(kind: FindFrameExtra5Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                // `:77207-77226`.
-                s.counter += i.vx.abs();
+                // `:77207-77226` (float |vx| widened into double `frameCounter`).
+                s.counter += i.vx.abs() as f64;
                 if s.counter < 8.0 {
                     s.row = 0;
                 } else if s.counter < 16.0 {
@@ -459,8 +461,9 @@ pub fn find_frame_extra5(kind: FindFrameExtra5Kind, s: &mut FrameState, i: &Fram
                 if s.row < 2 {
                     s.row = 2;
                 }
-                // `:76817-76823`.
-                s.counter += i.vx.abs() * 2.0;
+                // `:76817-76823` (the float `|vx| * 2f` widens into the
+                // double `frameCounter` — c12104).
+                s.counter += (i.vx.abs() * 2.0f32) as f64;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;

@@ -1174,7 +1174,9 @@ mod tests {
         assert_eq!(nrng.next(), UnifiedRandom::new(11).next(), "gated cell draws nothing");
         assert_eq!(nmain.next(), UnifiedRandom::new(11).next(), "gated cell Main.rand draws nothing");
 
-        // Small bubble only: `Next(700) == 0` with `Next(350) != 0`.
+        // Small bubble only: `Next(700) == 0` with `Next(350) != 0`. The
+        // spawn's `NewDust` draws spend Main.rand, so on the private `_random`
+        // stream the second draw after `Next(700)` is exactly `Next(350)`.
         let mut small_seed = 0;
         loop {
             let mut p = UnifiedRandom::new(small_seed);
@@ -1196,12 +1198,18 @@ mod tests {
         assert_eq!(smain.next(), msmain.next(), "the small-bubble Main.rand draws");
 
         // Big bubble + the `Next(10) == 0` sub-branch: `Next(700) != 0`,
-        // `Next(350) == 0`, `Next(10) == 0`.
+        // `Next(350) == 0`, then the private `_random.Next(1, 7)` (`:575`)
+        // drawn BEFORE `Next(10)` (`:576`) — the seed search must replay it,
+        // otherwise the probe checks the wrong draw (`Next(10)` on a fresh
+        // stream) and the `Next(2, 5)` arm is never reached.
         let mut big_seed = 0;
         loop {
             let mut p = UnifiedRandom::new(big_seed);
-            if p.next_max(700) != 0 && p.next_max(350) == 0 && p.next_max(10) == 0 {
-                break;
+            if p.next_max(700) != 0 && p.next_max(350) == 0 {
+                let _ = p.next_range(1, 7); // `:575`
+                if p.next_max(10) == 0 {
+                    break;
+                }
             }
             big_seed += 1;
         }

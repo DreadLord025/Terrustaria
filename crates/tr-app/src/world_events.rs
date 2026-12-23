@@ -4,8 +4,8 @@
 //! machine (`GameContent/Events/CultistRitual.cs`). The Sandstorm event
 //! already rides `tr_core::scene::Sandstorm` (the R-11-5 walk). The state
 //! lives on the App's [`WorldEvents`]; the walks wire at the C#'s sites —
-//! `UpdateTime` (:64963-64966), `CheckNight` (:65225-65226), `CheckMorning`
-//! (:65374-65375) — with the draws on the UpdateTime stream (S1-A-10's
+//! `UpdateTime` (`Main.cs:66800-66802`), `CheckNight` (`Main.cs:67066-67067`),
+//! `CheckMorning` (`Main.cs:67215-67216`) — with the draws on the UpdateTime stream (S1-A-10's
 //! contract entry: the stream = `UpdateWorld_Time`'s `Main.rand`).
 //!
 //! Deviations: the party's `BroadcastText` rides the port's death-text
@@ -16,18 +16,16 @@
 //! round-trip verbatim (c3629/c3630). `NPC.freeCake` (the party girl's cake
 //! latch, `BirthdayParty.cs:106`) rides `WorldEvents.free_cake`; its
 //! consumer is the talk's FreeCakeDialogue arm (`world_sim/npcs.rs`).
-//! W4-f38: the `BroadcastText` rows are keyed
-//! now — the start `Game.BirthdayParty_{n}` over `GetGivenOrTypeNetName`
+//! W4-f38: the `BroadcastText` rows are keyed now — the start
+//! `Game.BirthdayParty_{n}` over `GetGivenOrTypeNetName`
 //! (`BirthdayParty.cs:127-139`) and the dusk `Lang.misc[99]` farewell
-//! (`:56`) — in the C# colour (`new Color(255, 0, 160)`); `NPC.freeCake`
-//! rides [`WorldEvents::free_cake`] (the `ConditionalDialogue` consumer is
-//! the chatter layer's).
+//! (`:56`).
 
 use crate::chat::{self, ChatMonitor};
 use crate::npc::{Npc, NpcKind};
 
-/// The three schedulers' state, zeroed per world (`WorldClear`,
-/// `Main.cs:52245-52247`'s family).
+/// The three schedulers' state, zeroed per world (`BirthdayParty.WorldClear` /
+/// `LanternNight.WorldClear`, `Main.cs:53646-53647`).
 #[derive(Debug)]
 pub(crate) struct WorldEvents {
     // --- LanternNight (`LanternNight.cs`) ---
@@ -49,7 +47,7 @@ pub(crate) struct WorldEvents {
     /// `NPC.freeCake` (`BirthdayParty.cs:106`) — the Party Girl's cake
     /// gift latch: a natural party sets it, the FreeCakeDialogue's
     /// `GetChatAndClearCondition` consumes it (`talk_to_npc`), and EVERY
-    /// dusk clears it (`Main.cs:65222`, `world_sim/clock.rs`).
+    /// dusk clears it (`Main.cs:67063`, `world_sim/clock.rs`).
     pub free_cake: bool,
     /// `BirthdayParty.PartyDaysOnCooldown`.
     pub party_days_on_cooldown: i32,
@@ -80,7 +78,7 @@ pub(crate) struct WorldEvents {
 }
 
 impl Default for WorldEvents {
-    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1013`) — a fresh
+    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1029`) — a fresh
     /// world's cultist delay is `CultistRitual.delayStart` (86400), NOT 0:
     /// the 0 would let the ritual window open on the world's first tick
     /// (I9-27). `World::new`/`reset_event_schedulers` carry the same value;
@@ -108,18 +106,18 @@ impl Default for WorldEvents {
     }
 }
 
-/// `LanternNight.LanternsUp` (`LanternNight.cs:20-26`).
+/// `LanternNight.LanternsUp` (`LanternNight.cs:17-27`).
 pub(crate) fn lanterns_up(ev: &WorldEvents) -> bool {
     ev.genuine_lanterns || ev.manual_lanterns
 }
 
-/// `BirthdayParty.PartyIsUp` (`BirthdayParty.cs:25-32`).
+/// `BirthdayParty.PartyIsUp` (`BirthdayParty.cs:23-33`).
 pub(crate) fn party_is_up(ev: &WorldEvents) -> bool {
     ev.genuine_party || ev.manual_party
 }
 
 /// The gate snapshot `LanternNight.LanternsCanStart`'s C# body reads
-/// (`LanternNight.cs:49-56`).
+/// (`LanternNight.cs:58-65`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LanternGates {
     /// `WorldGen.spawnMeteor`.
@@ -134,7 +132,7 @@ pub(crate) struct LanternGates {
     pub invasion_type: i32,
     /// `NPC.MoonLordCountdown`.
     pub moon_lord_countdown: i32,
-    /// `LanternNight.BossIsActive`'s scan (`:59-71`): any active
+    /// `LanternNight.BossIsActive`'s scan (`:67-78`): any active
     /// `npc.boss`-flagged NPC or the Eater's worm segments 13..15.
     pub boss_active: bool,
 }
@@ -150,7 +148,7 @@ impl LanternGates {
             snow_moon: app_world.snow_moon,
             invasion_type: app_world.invasion_type,
             moon_lord_countdown: app_world.moon_lord_countdown,
-            // `BossIsActive` (`NPC.cs:72`): `nPC.boss || (12 < nPC.type &&
+            // `BossIsActive` (`LanternNight.cs:67-78`, `:72`): `nPC.boss || (12 < nPC.type &&
             // nPC.type < 16)` — the live `Npc::boss` flag (seeded from the
             // SetDefaults rows) covers all 21 boss kinds, plus the Eater's
             // worm segments 13..15 that vanilla special-cases.
@@ -168,7 +166,7 @@ impl LanternGates {
     }
 }
 
-/// `LanternNight.LanternsCanStart` (`LanternNight.cs:49-56`).
+/// `LanternNight.LanternsCanStart` (`LanternNight.cs:58-65`).
 pub(crate) fn lanterns_can_start(g: &LanternGates) -> bool {
     !g.spawn_meteor
         && !g.blood_moon
@@ -179,7 +177,7 @@ pub(crate) fn lanterns_can_start(g: &LanternGates) -> bool {
         && !g.boss_active
 }
 
-/// `LanternNight.CheckNight` → `NaturalAttempt` (`LanternNight.cs:110-133`):
+/// `LanternNight.CheckNight` → `NaturalAttempt` (`LanternNight.cs:80-104`):
 /// the cooldown's decrement, the post-Moon-Lord `Next(14) == 0` roll, the
 /// `NextNightIsLanternNight` override, and the `Next(5, 11)` cooldown on a
 /// hit. `rng` mirrors `Main.rand`'s `Next(min, max)` on the UpdateTime
@@ -210,7 +208,7 @@ pub(crate) fn check_night_lanterns(
     }
 }
 
-/// `LanternNight.CheckMorning` (`LanternNight.cs:29-40`): the genuine and
+/// `LanternNight.CheckMorning` (`LanternNight.cs:29-42`): the genuine and
 /// manual lanterns clear at dawn.
 pub(crate) fn check_morning_lanterns(ev: &mut WorldEvents) {
     if ev.genuine_lanterns {
@@ -221,22 +219,38 @@ pub(crate) fn check_morning_lanterns(ev: &mut WorldEvents) {
     }
 }
 
-/// `NPC.OnGameEventClearedForTheFirstTime`'s lantern half (`NPC.cs:78769-
-/// 78793`): a boss/event's FIRST clear arms the next night as a lantern
-/// night. The C# `SetEventFlagCleared(ref flag, id)` (`:78759-78766`) calls
+/// `NPC.OnGameEventClearedForTheFirstTime`'s lantern half (`NPC.cs:79723-
+/// 79747`): a boss/event's FIRST clear arms the next night as a lantern
+/// night. The C# `SetEventFlagCleared(ref flag, id)` (`NPC.cs:79713-79721`) calls
 /// this only on the flag's false→true edge, so the caller passes `first` =
 /// "the downed flag was false before this kill". The switch sets
 /// `NextNightIsLanternNight = true` for the default arm and cases 10
 /// (Moon Lord) / 16/17/18 (the mech trio); ONLY cases 4 (Mourning Wood), 21
-/// (Everscream) and 22 (SantaNK1) skip it. NOTE (c39 research/114 §0.1,
-/// re-read `NPC.cs:79210-79237`): case 4 is Mourning Wood (type 325,
+/// (Everscream) and 22 (SantaNK1) skip it (`NPC.cs:79743-79746`). NOTE (c39 research/114 §0.1,
+/// re-read `NPC.cs:79723-79747`): case 4 is Mourning Wood (type 325,
 /// `downedHalloweenTree`), NOT Pumpking — Pumpking (type 327) is case 5
 /// (`downedHalloweenKing`), the DEFAULT arm, so it ARMS the night; Ice
 /// Queen (345) is case 20 (default, arms). The id table is the C#'s; only
-/// the earlier "Pumpking" label was wrong. The case-10 credits roll and
-/// the case-16/17/18 Plantera-bulb generation are separate systems (the
-/// bulb pass is unported; recorded). The port's `game_event_id` is the C#
+/// the earlier "Pumpking" label was wrong. The case-10 credits roll
+/// (`CreditsRollEvent.TryStartingCreditsRoll`, `NPC.cs:79730-79733`) and
+/// the case-16/17/18 Plantera-bulb pass (`NPC.cs:79734-79742`) are separate
+/// systems: the bulb pass is ported (`world_sim/npcs.rs:103-121`
+/// `try_plantera_bulb_on_mech_clear` → `tr_core::growth::
+/// generate_plantera_bulb_on_all_mechs_defeated`, wired at the three mech-boss
+/// death arms). The port's `game_event_id` is the C#
 /// `gameEventId` the death arms already cite.
+/// `CreditsRollComposer.FillSegments(inGame: true)`'s `_endTime`
+/// (`CreditsRollComposer.cs:61-165`, `:163` `_endTime = num + 10`): the
+/// lead `num5` 630 (`num3*3`; `inGame: false` uses 180 + `num6` 450 = the same
+/// 630), the 18 `PlaySegment_TextRoll` segments (`lines*55 - 55` each, `:339`
+/// → 155 rows across the `CreditsRollCategory_*` tables = 7535), the 33
+/// `num3` 210 transitions (31 × 210 + the `SpecialThanksto` double 420 =
+/// 6930), the 15 animated scenes (11835) and the 10-frame tail:
+/// 630 + 7535 + 6930 + 11835 + 10 = 26940. `CreditsRollSky` is always
+/// registered (`ScreenEffectInitializer.cs:64`), so `TryStartingCreditsRoll`
+/// writes this, not the 28800 fallback (`CreditsRollEvent.cs:16-20`, `:28`).
+pub(crate) const CREDITS_ROLL_FULL_PLAY_TIME: i32 = 26940;
+
 pub(crate) fn on_game_event_cleared(
     world: &mut tr_core::World,
     ev: &mut WorldEvents,
@@ -246,22 +260,24 @@ pub(crate) fn on_game_event_cleared(
     if !first {
         return;
     }
-    // `NPC.cs:78789-78792`: the three skip ids never arm the night — 4
+    // `NPC.cs:79743-79746`: the three skip ids never arm the night — 4
     // Mourning Wood / 21 Everscream / 22 SantaNK1 (NOT Pumpking, which is
     // id 5, the default arm; c39 research/114 §0.1). The dual-dungeons
-    // block below still runs for them (`:78794-78827` is outside the
+    // block below still runs for them (`:79748-79781` is outside the
     // switch).
     if !matches!(game_event_id, 4 | 21 | 22) {
         // The default arm + cases 10/16/17/18 all set the flag.
         ev.next_night_is_lantern_night = true;
     }
-    // `NPC.cs:78776-78779`: case 10 (first Moon Lord) also starts the
-    // credits roll (`CreditsRollEvent.TryStartingCreditsRoll`, 28800 —
-    // the CreditsRollSky override is not ported). I9-29.
+    // `NPC.cs:79730-79733`: case 10 (first Moon Lord) also starts the
+    // credits roll (`CreditsRollEvent.TryStartingCreditsRoll`,
+    // `CreditsRollEvent.cs:14-25`): the 28800 fallback is overridden by
+    // `CreditsRollSky.AmountOfTimeNeededForFullPlay` (`:28`, the composer's
+    // `_endTime` = [`CREDITS_ROLL_FULL_PLAY_TIME`]). I9-29.
     if game_event_id == 10 {
-        world.set_credits_roll_remaining_time(tr_core::World::CREDITS_ROLL_MAX_TIME);
+        world.set_credits_roll_remaining_time(CREDITS_ROLL_FULL_PLAY_TIME);
     }
-    // `NPC.cs:78794-78827`: under `Main.dualDungeonsSeed`, the first clear
+    // `NPC.cs:79748-79781`: under `Main.dualDungeonsSeed`, the first clear
     // of an event repaints the corresponding tier's unbreakable dungeon
     // walls. I9-28.
     if world
@@ -285,7 +301,7 @@ pub(crate) fn on_game_event_cleared(
     }
 }
 
-/// `WorldGen.ClearUnbreakableWallsWithPaintUpTo` (`WorldGen.cs:31744-31771`):
+/// `WorldGen.ClearUnbreakableWallsWithPaintUpTo` (`WorldGen.cs:32054-32081`):
 /// every wall 350 whose paint (low nibble) is at or below `tier` becomes its
 /// tile's `TileID.Sets.MatchingUnsafeWall` row, with the wall paint cleared
 /// (`tile.wallColor(0)`). The C# background-thread transform and the
@@ -313,8 +329,6 @@ fn clear_unbreakable_walls_with_paint_up_to(world: &mut tr_core::World, tier: u8
 /// "Party time's over!" (`Legacy.json`'s `"99"` row; the stale base
 /// literal "Everyone has gone home!" was a bug — research/70 §1i,
 /// research/114 §0.4), `new Color(255, 0, 160)`.
-/// expires, with the `Lang.misc[99]` broadcast ("Party time's over!",
-/// `LegacyMisc.99`) in `new Color(255, 0, 160)`.
 pub(crate) fn check_night_party(ev: &mut WorldEvents, chat: &mut ChatMonitor) {
     let mut cleared = false;
     if ev.genuine_party {
@@ -354,6 +368,27 @@ pub(crate) fn can_npc_party(n: &Npc) -> bool {
         && !n.kind.is_town_pet()
 }
 
+/// The two `Main.rand` draw shapes `BirthdayParty.NaturalAttempt` makes: the
+/// ranged `Next(min, max)` rolls (`UnifiedRandom.cs:121-133`) and the
+/// no-argument `Next()` that keys the celebrant `OrderBy`
+/// (`BirthdayParty.cs:118`, `UnifiedRandom.cs:106-109` = `InternalSample()`
+/// directly). `next_range(0, i32::MAX)` is NOT equivalent: its
+/// `Sample() * 2147483647.0` can round one ulp below the integer, so the
+/// keys diverge on a small fraction of draws (c23759).
+pub(crate) trait PartyRng {
+    fn range(&mut self, min: i32, max: i32) -> i32;
+    fn next(&mut self) -> i32;
+}
+
+impl PartyRng for tr_core::UnifiedRandom {
+    fn range(&mut self, min: i32, max: i32) -> i32 {
+        tr_core::UnifiedRandom::next_range(self, min, max)
+    }
+    fn next(&mut self) -> i32 {
+        tr_core::UnifiedRandom::next(self)
+    }
+}
+
 /// `BirthdayParty.CheckMorning` → `NaturalAttempt` (`BirthdayParty.cs:73-143`):
 /// the party girl must be present (`AnyNPCs(208)`), the cooldown's
 /// decrement, the `Next(10) == 0` roll (`Next(7)` on the tenth-anniversary
@@ -373,7 +408,7 @@ pub(crate) fn check_morning_party(
     party_girl_present: bool,
     partyable: &[usize],
     tenth_anniversary: bool,
-    rng: &mut dyn FnMut(i32, i32) -> i32,
+    rng: &mut dyn PartyRng,
 ) -> bool {
     if !party_girl_present {
         return false;
@@ -384,7 +419,7 @@ pub(crate) fn check_morning_party(
     }
     // `:84-89` — the roll's maxValue is 10, or 7 on the anniversary world.
     let max_value = if tenth_anniversary { 7 } else { 10 };
-    if rng(0, max_value) != 0 {
+    if rng.range(0, max_value) != 0 {
         return false;
     }
     let candidates: Vec<usize> = partyable.to_vec();
@@ -394,7 +429,7 @@ pub(crate) fn check_morning_party(
     ev.genuine_party = true;
     // `BirthdayParty.cs:106` — `NPC.freeCake = true` on the fresh party.
     ev.free_cake = true;
-    ev.party_days_on_cooldown = rng(5, 11);
+    ev.party_days_on_cooldown = rng.range(5, 11);
     // `:106` — `NPC.freeCake = true`.
     // `BirthdayParty.cs:106`: the genuine party arms the Party Girl's
     // free-cake dialogue (`ConditionalDialogue.FreeCakeDialogue`).
@@ -403,25 +438,26 @@ pub(crate) fn check_morning_party(
     // `Main.rand.Next(5) == 0 && list.Count > 12` → 3 celebrants, else the
     // `Next(3) == 0` → 2 arm — both draws consumed in the C#'s order.
     let mut num = 1;
-    if rng(0, 5) == 0 && candidates.len() > 12 {
+    if rng.range(0, 5) == 0 && candidates.len() > 12 {
         num = 3;
-    } else if rng(0, 3) == 0 {
+    } else if rng.range(0, 3) == 0 {
         num = 2;
     }
-    // The `OrderBy(Main.rand.Next())` pick: one `Next()` per candidate, the
-    // stable sort taking the first `num` (the port mirrors it as a
-    // shuffle-by-key over the candidates' stable ids).
+    // The `OrderBy(Main.rand.Next())` pick (`BirthdayParty.cs:118`): one
+    // no-arg `Next()` (= `InternalSample()`) per candidate, the stable sort
+    // taking the first `num` (the port mirrors it as a shuffle-by-key over
+    // the candidates' stable ids).
     let mut order: Vec<(usize, i32)> =
-        candidates.iter().map(|&i| (i, rng(0, i32::MAX))).collect();
+        candidates.iter().map(|&i| (i, rng.next())).collect();
     order.sort_by_key(|&(_, k)| k);
     for &(i, _) in order.iter().take(num) {
         ev.celebrating_npcs.push(i);
     }
-    // `BirthdayParty.cs:142` — `CheckForAchievement` on the fresh party.
+    // `BirthdayParty.cs:141` — `CheckForAchievement` on the fresh party.
     true
 }
 
-/// `LanternNight.UpdateTime` (`LanternNight.cs:150-170`): the genuine
+/// `LanternNight.UpdateTime` (`LanternNight.cs:127-152`): the genuine
 /// lanterns clear when they cannot persist (the `LanternsCanPersist` gate
 /// — `!dayTime && LanternsCanStart()`), and the lanterns-up edge flips
 /// (`SkyManager`'s activate/deactivate — the port's sky layer owns it).
@@ -915,6 +951,36 @@ mod tests {
         on_game_event_cleared(&mut w, ev, id, first);
     }
 
+    /// Scripted [`PartyRng`]: `range` records each `(min, max)` roll and
+    /// consumes the next scripted value (`min` when exhausted); `next` is
+    /// the no-arg `OrderBy` key draw (`BirthdayParty.cs:118`) and consumes
+    /// the next scripted value (`0` when exhausted), counting its calls.
+    #[derive(Default)]
+    struct ScriptPartyRng {
+        seq: std::vec::IntoIter<i32>,
+        ranges: Vec<(i32, i32)>,
+        next_calls: usize,
+    }
+    impl ScriptPartyRng {
+        fn new(seq: impl IntoIterator<Item = i32>) -> Self {
+            Self {
+                seq: seq.into_iter().collect::<Vec<_>>().into_iter(),
+                ranges: Vec::new(),
+                next_calls: 0,
+            }
+        }
+    }
+    impl PartyRng for ScriptPartyRng {
+        fn range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            self.seq.next().unwrap_or(min)
+        }
+        fn next(&mut self) -> i32 {
+            self.next_calls += 1;
+            self.seq.next().unwrap_or(0)
+        }
+    }
+
     /// S1-F-14 - the machine walks: the lantern night's gated roll order,
     /// the party's NaturalAttempt sequence and the cultist delay's decay.
     #[test]
@@ -997,17 +1063,23 @@ mod tests {
     }
 
     /// I9-29 — the first Moon Lord clear (case 10) starts the credits roll
-    /// (`NPC.cs:78776-78779` → `CreditsRollEvent.cs:14-16`).
+    /// with `CreditsRollSky.AmountOfTimeNeededForFullPlay` (`NPC.cs:79730-79733`
+    /// → `CreditsRollEvent.cs:14-25`, `CreditsRollComposer.cs:163`): 26940,
+    /// not the 28800 fallback.
     #[test]
     fn i9_29_the_first_moon_lord_clear_starts_the_credits_roll() {
         let mut w = tr_core::World::new("t".into(), 8, 8);
         let mut ev = WorldEvents::default();
         on_game_event_cleared(&mut w, &mut ev, 10, true);
         assert_eq!(
-            w.credits_roll_remaining_time,
-            tr_core::World::CREDITS_ROLL_MAX_TIME,
-            "TryStartingCreditsRoll writes 28800"
+            w.credits_roll_remaining_time, 26940,
+            "TryStartingCreditsRoll writes CreditsRollSky._endTime (26940), not the 28800 fallback"
         );
+        assert_eq!(CREDITS_ROLL_FULL_PLAY_TIME, 26940);
+        // 28800 stays only as the `SetRemainingTimeDirect` / `UpdateTime` clamp.
+        let mut clamp = tr_core::World::new("t".into(), 8, 8);
+        clamp.set_credits_roll_remaining_time(tr_core::World::CREDITS_ROLL_MAX_TIME);
+        assert_eq!(clamp.credits_roll_remaining_time, 28800, "the 28800 clamp stays");
         // A repeat clear is inert (the C# `SetEventFlagCleared` edge).
         let mut w2 = tr_core::World::new("t".into(), 8, 8);
         on_game_event_cleared(&mut w2, &mut ev, 10, false);
@@ -1016,8 +1088,8 @@ mod tests {
 
     /// I9-28 — under `dualDungeonsSeed`, the first clear repaints the
     /// unbreakable wall 350 to the tile's matching unsafe wall, tier-gated
-    /// by the wall paint's low nibble (`NPC.cs:78794-78827`,
-    /// `WorldGen.cs:31744-31771`).
+    /// by the wall paint's low nibble (`NPC.cs:79748-79781`,
+    /// `WorldGen.cs:32054-32081`).
     #[test]
     fn i9_28_the_dual_dungeons_clear_converts_the_wall_tier() {
         let mut w = tr_core::World::new("t".into(), 8, 8);
@@ -1032,6 +1104,22 @@ mod tests {
         w.tiles[keep].kind = 25;
         w.tiles[keep].wall = 350;
         w.set_wall_paint(2, 1, 3);
+        // High-bit paints (16..31): `(tile.wallColor() & 0xF) <= tierColor`
+        // (`WorldGen.cs:32067`) reads only the low nibble — 16's is 0, so it
+        // converts at tier 1; 24 (8) and 31 (15) stay (and keep the whole
+        // 5-bit value).
+        let p16 = w.index(3, 1);
+        w.tiles[p16].kind = 25;
+        w.tiles[p16].wall = 350;
+        w.set_wall_paint(3, 1, 16);
+        let p24 = w.index(4, 1);
+        w.tiles[p24].kind = 25;
+        w.tiles[p24].wall = 350;
+        w.set_wall_paint(4, 1, 24);
+        let p31 = w.index(5, 1);
+        w.tiles[p31].kind = 25;
+        w.tiles[p31].wall = 350;
+        w.set_wall_paint(5, 1, 31);
         // Id 14 = EvilBoss (tier 1).
         let mut ev = WorldEvents::default();
         on_game_event_cleared(&mut w, &mut ev, 14, true);
@@ -1039,6 +1127,30 @@ mod tests {
         assert_eq!(w.wall_paint(1, 1), 0, "wallColor(0)");
         assert_eq!(w.tiles[keep].wall, 350, "paint 3 > tier 1 stays");
         assert_eq!(w.wall_paint(2, 1), 3);
+        assert_eq!(w.tiles[p16].wall, 3, "paint 16's low nibble 0 <= tier 1 converts");
+        assert_eq!(w.wall_paint(3, 1), 0, "the whole 5-bit wallColor cleared");
+        assert_eq!(w.tiles[p24].wall, 350, "paint 24's low nibble 8 > tier 1 stays");
+        assert_eq!(w.wall_paint(4, 1), 24);
+        assert_eq!(w.tiles[p31].wall, 350, "paint 31's low nibble 15 > tier 1 stays");
+        assert_eq!(w.wall_paint(5, 1), 31);
+        // Tier 0 (id 13, EarlyGame): 16's low nibble 0 still converts; 24/31 stay.
+        let mut w0 = tr_core::World::new("t".into(), 8, 8);
+        w0.micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        for (x, paint) in [(1, 16u8), (2, 24), (3, 31)] {
+            let idx = w0.index(x, 1);
+            w0.tiles[idx].kind = 25;
+            w0.tiles[idx].wall = 350;
+            w0.set_wall_paint(x, 1, paint);
+        }
+        let mut ev0 = WorldEvents::default();
+        on_game_event_cleared(&mut w0, &mut ev0, 13, true);
+        assert_eq!(w0.tiles[w0.index(1, 1)].wall, 3, "tier 0: paint 16 converts");
+        assert_eq!(w0.wall_paint(1, 1), 0);
+        assert_eq!(w0.tiles[w0.index(2, 1)].wall, 350, "tier 0: paint 24 stays");
+        assert_eq!(w0.wall_paint(2, 1), 24);
+        assert_eq!(w0.tiles[w0.index(3, 1)].wall, 350, "tier 0: paint 31 stays");
+        assert_eq!(w0.wall_paint(3, 1), 31);
         // Without the seed the wall is untouched.
         let mut plain = tr_core::World::new("t".into(), 8, 8);
         let i = plain.index(1, 1);
@@ -1107,15 +1219,19 @@ mod tests {
         let mut ev = WorldEvents::default();
         let mut chat = ChatMonitor::default();
         let partyable = [1usize, 2, 3, 4, 5];
-        let mut draws = 0;
-        let mut rng = |_lo: i32, _hi: i32| { draws += 1; 0 };
+        let mut rng = ScriptPartyRng::new([]);
         check_morning_party(&mut ev, false, &partyable, false, &mut rng);
-        assert_eq!(draws, 0);
-        let mut seq = [0i32, 6i32, 1i32, 1i32].into_iter();
+        assert!(rng.ranges.is_empty() && rng.next_calls == 0, "no party girl: no draws");
+        let mut rng = ScriptPartyRng::new([0, 6, 1, 1]);
         // S1-E-18f — the return is `:141`'s `CheckForAchievement` call.
         assert!(
-            check_morning_party(&mut ev, true, &partyable, false, &mut |lo, hi| seq.next().unwrap_or(lo)),
+            check_morning_party(&mut ev, true, &partyable, false, &mut rng),
             "a fresh party credits THROW_A_PARTY"
+        );
+        assert_eq!(rng.next_calls, 5, "OrderBy: one no-arg Next() per candidate (`:118`)");
+        assert!(
+            !rng.ranges.contains(&(0, i32::MAX)),
+            "the OrderBy key is Next(), not next_range(0, i32::MAX)"
         );
         assert!(ev.genuine_party);
         assert!(ev.free_cake, "`:106` — NPC.freeCake = true on a fresh party");
@@ -1136,8 +1252,9 @@ mod tests {
         );
         let mut ev2 = WorldEvents::default();
         let partyable12: Vec<usize> = (1..=13).collect();
-        let mut seq2 = [0i32, 6i32, 0i32].into_iter();
-        check_morning_party(&mut ev2, true, &partyable12, false, &mut |lo, hi| seq2.next().unwrap_or(lo));
+        let mut rng2 = ScriptPartyRng::new([0, 6, 0]);
+        check_morning_party(&mut ev2, true, &partyable12, false, &mut rng2);
+        assert_eq!(rng2.next_calls, 13, "OrderBy: one no-arg Next() per candidate");
         assert_eq!(ev2.celebrating_npcs.len(), 3);
     }
 
