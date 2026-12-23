@@ -9602,7 +9602,7 @@ impl Projectile {
         }
         // F044 c1725 — `HandleMovement`'s aiStyle-14 collision (`:17601-17604`
         // + `:19646-19766`) then `UpdatePosition` (`:20466`).
-        self.spear_move_step(world);
+        self.spear_move_step_rng(world, rng, dust, dust_ctx);
     }
 
     /// F044 c1725 — `HandleMovement`'s tile collision for the aiStyle-14
@@ -9614,34 +9614,98 @@ impl Projectile {
     /// ±3 `HitTiles`/`MakeBoulderOfEarthExplosion` half need the pool and an
     /// exposed ground-explosion helper; every other ported style-14 kind is here
     /// (261's AI arm rides `ai_spear_dust`, F165 c1825).
+    #[cfg(test)]
     fn spear_move_step(&mut self, world: &World) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.spear_move_step_rng(world, &mut rng, &mut dust, &ctx);
+    }
+
+    fn spear_move_step_rng(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         if !self.tile_collide {
             let free_disp = crate::projectile_wet::free_move_velocity(self);
             self.pos += free_disp;
             return;
         }
         let last = self.vel;
-        let (cw, ch, ox, oy) = self.collision_params();
-        // `Collision.TileCollision(position, velocity, colWidth, colHeight,
-        // flag6, flag6)` (`Collision.cs:2299-2460`): the resolved velocity
-        // replaces `velocity`; the C# bounce chain below tests
-        // `velocity.X != lastVelocity.X` / `velocity.Y != lastVelocity.Y`
-        // (`:19676-19764`), i.e. the blocked axes — a clean-face hit resolves
-        // the axis to the distance to the tile face, an already-penetrated box
-        // keeps its velocity (no bounce).
-        let tc = crate::collision::tile_collision(
-            world,
-            [self.pos.x + ox, self.pos.y + oy],
-            [last.x, last.y],
-            cw,
-            ch,
-            true,
-            true,
-        );
-        self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        let style = proj_data(self.kind).map_or(14, |d| d.ai_style);
+        // F470 — `:17626-17713` the wet arm (`TileCollision` over the
+        // `GetCollisionParams` probe box with `flag6`, the 0.5/0.25/0.375 drag
+        // with the blocked-axis restore and the slope pass) returns the
+        // `wetVelocity` displacement `UpdatePosition` (`:20460-20463`)
+        // integrates instead of `velocity`; the bounce chain still runs on the
+        // written-back post-collision velocity.
+        let wet_disp = if self.wet {
+            Some(crate::projectile_wet::wet_velocity_mut(self, world))
+        } else {
+            let (cw, ch, ox, oy) = self.collision_params();
+            // `:17492-17600` `flag6` (378 Spider Egg -> false: solid-top
+            // platforms block it) passed for BOTH fall-through flags
+            // (`:17728`/`:17865`).
+            let fall = crate::projectile_wet::handle_movement_flag6(self, style);
+            // `Collision.TileCollision(position, velocity, colWidth, colHeight,
+            // flag6, flag6)` (`Collision.cs:2299-2460`): the resolved velocity
+            // replaces `velocity`; the C# bounce chain below tests
+            // `velocity.X != lastVelocity.X` / `velocity.Y != lastVelocity.Y`
+            // (`:19676-19764`), i.e. the blocked axes — a clean-face hit resolves
+            // the axis to the distance to the tile face, an already-penetrated box
+            // keeps its velocity (no bounce).
+            let tc = crate::collision::tile_collision(
+                world,
+                [self.pos.x + ox, self.pos.y + oy],
+                [last.x, last.y],
+                cw,
+                ch,
+                fall,
+                fall,
+            );
+            self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            None
+        };
         let hit_x = self.vel.x != last.x;
         let hit_y = self.vel.y != last.y;
         let kind = self.kind;
+        // `:19663-19671` — the 261 BoulderStaffOfEarth fast-impact explosion:
+        // a changed axis whose `lastVelocity` component is beyond ±3 runs ten
+        // `Collision.HitTiles` passes, the id-0 thud at `Center` and
+        // `MakeBoulderOfEarthExplosion` (`:20412-20452`).
+        if kind == 261
+            && ((hit_x && (last.x < -3.0 || last.x > 3.0))
+                || (hit_y && (last.y < -3.0 || last.y > 3.0)))
+        {
+            for _ in 0..10 {
+                let _ = crate::collision::hit_tiles(
+                    world,
+                    [self.pos.x, self.pos.y],
+                    [self.vel.x, self.vel.y],
+                    self.w as i32,
+                    self.h as i32,
+                );
+            }
+            self.wants_sound = Some((
+                0,
+                0,
+                self.pos.x + self.w * 0.5,
+                self.pos.y + self.h * 0.5,
+                0.0,
+                1.0,
+            ));
+            self.make_boulder_of_earth_explosion(world, rng, dust, dust_ctx);
+        }
         // `:19672-19675` — the 326-328 pre-arm (-0.1) is a separate `if`
         // ahead of the chain (the generic `type != 480` arm at `:19745-19764`
         // then overwrites the blocked X to -0.5); kept literally.
@@ -9718,7 +9782,81 @@ impl Projectile {
                 }
             }
         }
-        self.pos += self.vel;
+        // `:20460-20466` — `UpdatePosition`: wet slots integrate the
+        // pre-bounce `wetVelocity`, dry slots the post-bounce `velocity`.
+        self.pos += wet_disp.unwrap_or(self.vel);
+    }
+
+    /// `MakeBoulderOfEarthExplosion` (`Projectile.cs:20412-20452`): the 261
+    /// BoulderStaffOfEarth's fast-impact burst — `localAI[0] = 40f`, the
+    /// speed-tiered `CreateGroundExplosion` (20/10/50/1/6 → 15/7/30/1/4 →
+    /// 15/7/30/0/2; `layerJump = max(num - 2, 1)`) and the 10 type-228
+    /// `Dust.NewDustPerfect` sparks (`Center + NextVector2Circular(w/2, h/2)`,
+    /// velocity `NextVector2Circular(3, 3)`, scale 0.6; `i < 5` → noGravity,
+    /// scale 1.8).
+    fn make_boulder_of_earth_explosion(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        self.local_ai[0] = 40.0;
+        let mut max_spread = 20.0f32;
+        let mut fluff = 10;
+        let mut dist_fluff = 50;
+        let mut layer_start = 1;
+        let mut num = 6;
+        if self.vel.length() < 8.0 || self.vel.y.abs() < 4.0 {
+            max_spread = 15.0;
+            fluff = 7;
+            dist_fluff = 30;
+            num = 4;
+        }
+        if self.vel.length() < 4.0 || self.vel.y.abs() < 2.0 {
+            max_spread = 15.0;
+            fluff = 7;
+            dist_fluff = 30;
+            num = 2;
+            layer_start = 0;
+        }
+        let layer_end = num;
+        let layer_jump = (num - 2).max(1);
+        crate::projectile_ai_misc::create_ground_explosion(
+            self,
+            world,
+            rng,
+            max_spread,
+            fluff,
+            dist_fluff,
+            layer_start,
+            layer_end,
+            layer_jump,
+        );
+        let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        let hw = (self.w as i32 / 2) as f32;
+        let hh = (self.h as i32 / 2) as f32;
+        for i in 0..10 {
+            let jitter = crate::projectile_trail_dust::next_vector2_circular(rng, hw, hh);
+            let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
+            let idx = dust.new_dust_perfect(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                center + jitter,
+                228,
+                Some(vel),
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let d = dust.slot_mut(idx);
+            d.scale = 0.6;
+            if i < 5 {
+                d.no_gravity = true;
+                d.scale = 1.8;
+            }
+        }
     }
 
     /// The legacy 4-arg test entry (no NPC list); the live dispatch calls
@@ -10532,7 +10670,7 @@ impl Projectile {
                     } else {
                         self.wants_sound_extra = Some(thud);
                     }
-                    self.pos += self.vel;
+                    self.pos += if let Some(disp) = wet_disp { disp } else { self.vel };
                     return;
                 }
                 if matches!(self.kind, 33 | LIGHT_DISC | 866) {
@@ -10552,20 +10690,22 @@ impl Projectile {
                         self.wants_light_disc_bounce = Some((hit_point, normal, self.vel));
                     }
                     // `:19550-19560`: the 33/106/866 trio reverses only the
-                    // changed axis and does NOT arm the return вЂ” the Light
-                    // Disc keeps bouncing outbound until its 45-tick timer.
+                    // changed axis (`velocity = 0f - lastVelocity`), NOT the
+                    // world-edge axis, and does NOT arm the return вЂ” the
+                    // Light Disc keeps bouncing outbound until its 45-tick
+                    // timer.
                     if hit_x {
-                        self.vel.x = -self.vel.x;
+                        self.vel.x = -last.x;
                     }
                     if hit_y {
-                        self.vel.y = -self.vel.y;
+                        self.vel.y = -last.y;
                     }
                 } else {
                     // `:19563-19568`: the generic arm reverses BOTH axes
                     // from `lastVelocity` and sets the return state
                     // unconditionally (no `ai[0] == 0` gate here вЂ” that gate
                     // is the NPC arm's, `:13070`).
-                    self.vel = -self.vel;
+                    self.vel = -last;
                     self.ai[0] = 1.0;
                 }
                 // `:19591`: `SoundEngine.PlaySound(0, (int)X, (int)Y)` — the
@@ -10585,16 +10725,16 @@ impl Projectile {
                     self.wants_sound_extra = Some(thud);
                 }
                 // `UpdatePosition` (`:19858` → `:20445`) integrates the
-                // POST-bounce velocity on the bounce tick — the boomerang
-                // steps away from the wall the same tick it reverses.
-                self.pos += self.vel;
+                // POST-bounce velocity dry; wet integrates the pre-bounce
+                // `wetVelocity` (`:20460-20463`, `wet_disp`).
+                self.pos += if let Some(disp) = wet_disp { disp } else { self.vel };
             } else {
                 // `UpdatePosition` (`:20445`): the unblocked step is
                 // `position += velocity`. `nx`/`ny` are the PROBE origin
                 // (`Center - colSize * resizeAnchor` shifted by velocity);
                 // assigning them to `position` added `(ox, oy)` to the slot
                 // every tick (the boomerang drifted off its flight line).
-                self.pos += self.vel;
+                self.pos += if let Some(disp) = wet_disp { disp } else { self.vel };
             }
         } else {
             self.pos += self.vel;
@@ -28431,6 +28571,10 @@ pub struct ProjectilePool {
     /// `(style, x, y)` drained by the world sim into the audio's splash play
     /// on the `UpdateProjectiles` stream.
     pending_splashes: Vec<(i32, f32, f32)>,
+    /// p00726 — `Kill()`'s bobber `PopupText.ClearSonarText()` request
+    /// (`Projectile.cs:73260`): the pool cannot borrow the App's popup pool, so
+    /// the world sim drains it (`drain_sonar_clear`).
+    pending_sonar_clear: bool,
     /// p00725 — the bobber arm's `displayedFishingInfo` row intent
     /// (`Projectile.cs:54737-54740`, `:20641`/`:20648`/`:20676`/`:20698`):
     /// the world-sim pass drains it onto `Player.displayed_fishing_info`.
@@ -29119,6 +29263,7 @@ impl ProjectilePool {
             tiger_gem_counts: (0, 0),
             time_for_visuals: 0.0,
             pending_splashes: Vec::new(),
+            pending_sonar_clear: false,
             pending_fishing_info: None,
             pending_dust_bursts: Vec::new(),
             water_style: 0,
@@ -29427,12 +29572,15 @@ impl ProjectilePool {
         for i in 0..self.slots.len() {
             let p = &self.slots[i];
             if p.active && p.owner == owner && crate::projectile_bobber::handles(p.kind) {
-                if let Some((item, stack)) =
-                    crate::projectile_bobber::kill_hook(&mut self.slots[i], final_level, rng)
-                {
-                    self.pending_catches.push((owner, item, stack));
+                if crate::projectile_bobber::handles(p.kind) {
+                    if let Some((item, stack)) =
+                        crate::projectile_bobber::kill_hook(&mut self.slots[i], final_level, rng)
+                    {
+                        self.pending_catches.push((owner, item, stack));
+                    }
+                    self.pending_sonar_clear = true;
+                    self.kill(i);
                 }
-                self.kill(i);
             }
         }
     }
@@ -31864,15 +32012,19 @@ impl ProjectilePool {
         // `:3076` — `SetDefaults`' `scale = 1 + Next(30) * 0.01`.
         let scale = crate::projectile_ai_style41::petal_spawn_scale(rng);
         // `:6981` — `NewProjectile(..., 221, 36, 0, whoAmI)` centres the
-        // 20×20 petal box (`Projectile.cs:10943-10944`). The port has one
-        // local player, so the C# `base.whoAmI` folds to owner 0.
-        let (hw, hh) = proj_data(crate::projectile_ai_style41::FLOWER_PETAL)
-            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+        // petal box. c17446 — `SetDefaults`' tail (`:10727-10728`) post-scales
+        // the 20×20 arm box and `NewProjectile` centres the SCALED box
+        // (`:10943-10944`): `(int)(20 * scale)`. The port has one local
+        // player, so the C# `base.whoAmI` folds to owner 0.
+        let (bw, bh) = proj_data(crate::projectile_ai_style41::FLOWER_PETAL)
+            .map_or((20.0, 20.0), |d| (d.w, d.h));
+        let side_w = (bw * scale) as i32 as f32;
+        let side_h = (bh * scale) as i32 as f32;
         if let Some(s) = self.spawn_with_data_ai_owned(
             crate::projectile_ai_style41::FLOWER_PETAL,
             0,
-            start_x - hw,
-            start_y - hh,
+            start_x - side_w * 0.5,
+            start_y - side_h * 0.5,
             dx * speed,
             dy * speed,
             36,
@@ -31881,6 +32033,8 @@ impl ProjectilePool {
             0.0,
         ) {
             self.slots[s].scale = scale;
+            self.slots[s].w = side_w;
+            self.slots[s].h = side_h;
         }
     }
 
@@ -44680,17 +44834,8 @@ fn colliding_special_arm(
                     self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
                 }
             }
-            // `:76105-76133` — the 289 confetti: FIFTEEN confetti gores at
-            // the velocity (`:76120-76132`, type Next(276,283) + the
-            // ADD-then-MULTIPLY seven-roll postlude); the 30-dust loop is the
-            // death-dust lane's.
-            289 => {
-                if let Some(g) = self.gore_pool.as_mut() {
-                    crate::projectile_gore_i::kill289_confetti(
-                        &self.slots[slot], g, rng, world,
-                    );
-                }
-            }
+            // (the 289 confetti is the `CANNON_BOMB | 289` inline arm above —
+            // c18889 keep-one: no duplicate 289 arm here)
             // `:77341-77404` — the 281 ExplosiveBunny: gated `ai[0] != -3`,
             // the two head gores 76/77 (`:77346-77351`), then the four corner
             // gores (`:77369-77388`, magnitude 1.0). The 30-dust loops between
@@ -50255,35 +50400,6 @@ fn colliding_special_arm(
                                 let spawn =
                                     self.slots[i]
                                         .ai_last_prism(owner, player.as_deref_mut());
-                                // `AI_075`'s unconditional tail (`:68372-68379`) for
-                                // the 633/445/600 holders: the hand pin at
-                                // `RotatedRelativePoint(MountedCenter) - Size/2`, the
-                                // velocity rotation + PI/2, spriteDirection, timeLeft
-                                // = 2, ChangeDir, heldProj, SetDummyItemTime(2) and
-                                // itemRotation, then UpdatePosition's `position +=
-                                // velocity` (`:20466`). The arms already integrated
-                                // once, so the pin adds the velocity here. (The 460's
-                                // `Center = GetArmPosition() - velocity` override,
-                                // `:68380-68383`, needs the App itemAnimation seam
-                                // and stays folded.)
-                                let dir = self.slots[i].direction;
-                                let vel = self.slots[i].vel;
-                                if let Some(p) = player.as_deref_mut() {
-                                    let (mx, my) = p.mounted_center();
-                                    let hand = p.rotated_relative_point(Vec2::new(mx, my), 0);
-                                    self.slots[i].pos = hand
-                                        - Vec2::new(self.slots[i].w * 0.5, self.slots[i].h * 0.5)
-                                        + vel;
-                                    self.slots[i].rot =
-                                        vel.y.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
-                                    self.slots[i].sprite_direction = dir;
-                                    self.slots[i].time_left = 2;
-                                    p.change_dir(&*world, dir);
-                                    p.held_proj = i as i32;
-                                    p.item_rotation =
-                                        wrap_angle((vel.y * dir as f32).atan2(vel.x * dir as f32));
-                                    self.pending_spear_hold = Some(2);
-                                }
                                 if let Some(s) = spawn {
                                     let owner_id = self.slots[i].owner;
                                     let key = self.key_of(i) as u32;
@@ -53565,6 +53681,26 @@ fn colliding_special_arm(
                                     self.chum_last.get(&(tx, ty)).copied().unwrap_or(0)
                                 },
                             );
+                            // p00726 — `AI_061_FishingBobber_DoASplash`
+                            // (`Projectile.cs:54821-54833`): each splash call
+                            // emits 100 water dusts on the pass stream right at
+                            // the bobber arm (BEFORE `bobber_movement`, the
+                            // C# HandleMovement order).
+                            let splash_dusts = self.slots[i].wants_splash_dusts;
+                            if splash_dusts > 0 {
+                                self.slots[i].wants_splash_dusts = 0;
+                                let ws = self.water_style;
+                                for _ in 0..splash_dusts {
+                                    crate::projectile_bobber::splash_dusts(
+                                        &self.slots[i],
+                                        world,
+                                        rng,
+                                        dust,
+                                        dust_ctx,
+                                        ws,
+                                    );
+                                }
+                            }
                             // `:53712` — `ReduceRemainingChumsInPool`: the
                             // reel head's latch ages every local-owner chum
                             // in the bobber's pond (`:53605-53656`).
@@ -55227,6 +55363,8 @@ fn colliding_special_arm(
                             | CHARGED_BLASTER_ORB
                             | MONK_STAFF_T3_ALT_SHOT_KIND
                             | RAINBOW_BOULDER
+                            | CANNON_BOMB
+                            | 289
                     ) {
                         // c18840-c18844 — `old_vel` is the sub-step-start
                         // `oldVelocity` latch (`Projectile.cs:16776`), the
@@ -55926,6 +56064,8 @@ fn colliding_special_arm(
                 if crate::projectile_bobber::handles(self.slots[i].kind)
                     && self.slots[i].owner == local_owner
                 {
+                    // p00726 — `PopupText.ClearSonarText()` (`:73260`).
+                    self.pending_sonar_clear = true;
                     let level = self.bobber_inputs.map(|b| b.final_level).unwrap_or(0);
                     if let Some((item, stack)) =
                         crate::projectile_bobber::kill_hook(&mut self.slots[i], level, rng)
@@ -77983,7 +78123,20 @@ mod magic_ai_tests {
             assert_eq!(p.ai[1], 0.0, "the retarget flag resets every tick");
             assert_eq!(p.damage, 100, "the re-read: item 100 Г— magicDamage 1.0");
             assert!(p.vel == Vec2::new(30.0, 0.0), "the aim east held east is exact");
-            assert_eq!(p.pos.x, 823.0, "`UpdatePosition` integrates the holder");
+            // `Projectile.cs:68372-68379` — the AI_075 tail pins the holder to
+            // the hand (`RotatedRelativePoint(MountedCenter) - Size/2`) and
+            // UpdatePosition adds the velocity.
+            let (mcx, mcy) = player.mounted_center();
+            let hand = player.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+            let want = hand - Vec2::new(7.0, 9.0) + Vec2::new(30.0, 0.0);
+            assert!(
+                (p.pos - want).length() < 1e-3,
+                "the AI_075 tail pins the holder to the hand + velocity (pos {:?}, want {:?})",
+                p.pos,
+                want
+            );
+            assert_eq!(p.time_left, 2, "the tail's timeLeft = 2 (`:68375`)");
+            assert_eq!(p.sprite_direction, p.direction, "spriteDirection = direction");
             assert!(p.friendly, "the holder's friendly is untouched by the arm");
             assert_eq!(p.frame_counter, 1, "the frame accumulator runs at rate 4");
         }
@@ -78034,8 +78187,8 @@ mod magic_ai_tests {
 
     #[test]
     fn test_dw_4_1_the_holder_kills_on_release_and_cc() {
-        // `:66615-66636`: the gate fails the moment `channel` drops or the
-        // player is CCed (`noItems` has no port field, `:4364`'s fold).
+        // `:66615-66636` + `:67652`: the gate fails the moment `channel` drops,
+        // the player is CCed or `noItems` is set (`p.no_items`).
         let (mut w, mut pool, mut player, holder) = prism_rig();
         step_player(&mut pool, &mut w, &mut player);
         assert!(pool.slots()[holder].active);
@@ -78047,6 +78200,11 @@ mod magic_ai_tests {
         player.frozen = true;
         step_player(&mut pool, &mut w, &mut player);
         assert!(!pool.slots()[holder].active, "CCed kills");
+
+        let (mut w, mut pool, mut player, holder) = prism_rig();
+        player.no_items = true;
+        step_player(&mut pool, &mut w, &mut player);
+        assert!(!pool.slots()[holder].active, "noItems kills (`:67652`)");
 
         let (mut w, mut pool, mut player, holder) = prism_rig();
         player.mana = 11;
@@ -78191,7 +78349,11 @@ mod magic_ai_tests {
         // pins are the m=0/m=3 phase opposition and the hexagon centroid.
         let (mut w, mut pool, mut player, _holder) = prism_rig();
         step_player(&mut pool, &mut w, &mut player);
-        let holder_center = (830.0, 160.0);
+        // The AI_075 tail pins the holder to the hand + velocity (`:68372-68379`).
+        let (mcx, mcy) = player.mounted_center();
+        let hand = player.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let hc = hand + Vec2::new(30.0, 0.0);
+        let holder_center = (hc.x, hc.y);
         let mut sum = Vec2::ZERO;
         for m in 0..6i32 {
             let laser = &pool.slots()[(m + 1) as usize];
@@ -78216,7 +78378,7 @@ mod magic_ai_tests {
         }
         // The opposite-phase pair (hex differs by TAU/2) averages to the
         // envelope centre: `holder.center + dirВ·16 в€’ size/2 + push`.
-        let common = Vec2::new(830.0 + 16.0 - 9.0 + -21.888889, 160.0 - 9.0);
+        let common = Vec2::new(hc.x + 16.0 - 9.0 + -21.888889, hc.y - 9.0);
         assert!(
             ((pool.slots()[1].pos + pool.slots()[4].pos) * 0.5 - common).length() < 1e-3,
             "m=0 and m=3 oppose in phase (`:31464`)"
@@ -78238,7 +78400,11 @@ mod magic_ai_tests {
         pool.slots_mut()[holder].ai[0] = 179.0;
         step_player(&mut pool, &mut w, &mut player);
         assert_eq!(player.mana, 108, "post 180 is an interval tick (5)");
-        let holder_center = (860.0, 160.0);
+        // The AI_075 tail pins the holder to the hand + velocity (`:68372-68379`).
+        let (mcx, mcy) = player.mounted_center();
+        let hand = player.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let hc = hand + Vec2::new(30.0, 0.0);
+        let holder_center = (hc.x, hc.y);
         for m in 0..6i32 {
             let laser = &pool.slots()[(m + 1) as usize];
             let (pos, vel, scale, _wobble, damage, friendly) =
@@ -78257,7 +78423,7 @@ mod magic_ai_tests {
         step_player(&mut pool, &mut w, &mut player);
         let laser = &pool.slots()[1];
         assert!((laser.scale - 0.7).abs() < 1e-6, "charge 90 в†’ fade 0.5");
-        let (pos, _, _, _, _, _) = csharp_laser(90.0, 0, (860.0, 160.0));
+        let (pos, _, _, _, _, _) = csharp_laser(90.0, 0, (hc.x, hc.y));
         assert!((laser.pos - pos).length() < 1e-3, "the mid envelope");
     }
 

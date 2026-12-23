@@ -2588,11 +2588,13 @@ mod tests {
     }
 
     /// a08-po01-1 — `ItemCheck_EmitDrinkParticles` (`Player.cs:44161-44178`):
-    /// the folded press-tick emission spawns ONE type-284 dust near the mouth
+    /// the PRESS tick's emission spawns one type-284 dust near the mouth
     /// (`MouthPosition` + `NextVector2Square(-4, 4)`) with the row's colour
     /// scaled by 0.7 (alpha included), `fadeIn = 0` and the
     /// `(direction*0.1, -0.1)` velocity turned by `-pi/5 * dir` and scaled
-    /// 1.3. Seed 0 picks row index 1 (`Next(3) = 1`).
+    /// 1.3. Seed 0 picks row index 1 (`Next(3) = 1`). `ItemCheck` calls the
+    /// emitter on EVERY animation tick while `itemAnimation >= 1`
+    /// (`:43261`, `:44163`), so the next swing tick adds a second dust.
     #[test]
     fn the_drink_emits_one_type_284_mouth_particle() {
         let mut app = drink_app();
@@ -2638,6 +2640,20 @@ mod tests {
             (speed - 1.3 * (0.02f32).sqrt()).abs() < 1e-4,
             "drink velocity magnitude {speed}"
         );
+        // `:43260-43261` runs every ItemCheck tick while `itemAnimation >= 1`:
+        // the next swing tick (16 -> 15) emits a second type-284 dust.
+        assert_eq!(crate::life_fruit::ticks_of(app.swing), 16);
+        app.swing = (app.swing - 1.0 / 60.0).max(0.0);
+        let def = registry::get(188).unwrap();
+        emit_food_particles(&mut app, def);
+        emit_drink_particles(&mut app, def);
+        let after = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 284)
+            .count();
+        assert_eq!(after, 2, "one more dust on the next animation tick");
     }
 
     /// a08-po01-1 — `ItemCheck_EmitFoodParticles` (`Player.cs:44142-44159`):
@@ -3700,12 +3716,33 @@ mod tests {
             p.buffs.find_buff_index(334).is_none(),
             "no 334: the zeroed slot never reaches the expiry arm"
         );
-        // The gameplay stream twin: pitch draw, the drink particle's 11,
-        // then the heal-text jitter pair — NO draw for the silent reset.
+        // `:43260-43261` / `:44163`: the drink emitter runs on EVERY tick
+        // while `itemAnimation >= 1` — the press tick emitted once inside
+        // `use_potion_item` (swing = 16 ticks), the remaining 15 animation
+        // ticks emit one 11-draw emission each, and the tick that decays the
+        // animation to 0 emits nothing (`:44163` gate).
+        let egg = registry::get(1912).unwrap();
+        assert_eq!(crate::life_fruit::ticks_of(app.swing), 16);
+        for _ in 0..15 {
+            app.swing = (app.swing - 1.0 / 60.0).max(0.0);
+            emit_food_particles(&mut app, egg);
+            emit_drink_particles(&mut app, egg);
+        }
+        assert_eq!(crate::life_fruit::ticks_of(app.swing), 1);
+        app.swing = (app.swing - 1.0 / 60.0).max(0.0);
+        emit_food_particles(&mut app, egg);
+        emit_drink_particles(&mut app, egg);
+        assert_eq!(crate::life_fruit::ticks_of(app.swing), 0);
+        // The gameplay stream twin: pitch draw, the press-tick particle's 11,
+        // the heal-text jitter pair, then the 15 remaining animation ticks'
+        // emissions — NO draw for the silent reset.
         let _ = mirror.next_range(-6, 7); // the Item128 use pitch (default arm)
         replay_mouth_particles(&mut mirror, 0, drink_row_len(1912));
         let _ = mirror.next_range(-10, 11); // the heal text jitter x
         let _ = mirror.next_range(-21, 22); // the heal text jitter y
+        for _ in 0..15 {
+            replay_mouth_particles(&mut mirror, 0, drink_row_len(1912));
+        }
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             mirror,
@@ -3725,9 +3762,17 @@ mod tests {
         let mut mirror2 = app2.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         assert!(use_potion_item(&mut app2, held2));
         assert_eq!(app2.audio.played_count(), before2, "silent: no plays");
+        for _ in 0..15 {
+            app2.swing = (app2.swing - 1.0 / 60.0).max(0.0);
+            emit_food_particles(&mut app2, egg);
+            emit_drink_particles(&mut app2, egg);
+        }
         replay_mouth_particles(&mut mirror2, 0, drink_row_len(1912));
         let _ = mirror2.next_range(-10, 11);
         let _ = mirror2.next_range(-21, 22);
+        for _ in 0..15 {
+            replay_mouth_particles(&mut mirror2, 0, drink_row_len(1912));
+        }
         assert_eq!(
             *app2.rngs.stream(crate::app::RngKey::UpdatePlayers),
             mirror2

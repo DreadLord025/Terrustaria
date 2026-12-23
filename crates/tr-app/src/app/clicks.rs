@@ -290,7 +290,10 @@ fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
 
 /// `ScenarioTestLoadout.Serialize` (`ScenarioTestLoadout.cs:205-208`) — the
 /// Newtonsoft contract with `DefaultValueHandling.Ignore`: PascalCase fields,
-/// defaults omitted, the lists kept in their record order.
+/// default scalars/bools omitted. The six list fields are initialised to
+/// non-null `new List<...>()` (`ScenarioTestLoadout.cs:56-66`), so
+/// `DefaultValueHandling.Ignore` (which omits only `default(T)` = `null` for
+/// a reference type) writes every list — empty ones as `[]` — in record order.
 fn loadout_to_json(loadout: &crate::loadout::ScenarioTestLoadout) -> serde_json::Value {
     use serde_json::{Map, Value};
     fn items(records: &[crate::loadout::ItemRecord]) -> Value {
@@ -336,61 +339,49 @@ fn loadout_to_json(loadout: &crate::loadout::ScenarioTestLoadout) -> serde_json:
     if loadout.mana_max != 0 {
         o.insert("ManaMax".into(), Value::from(loadout.mana_max));
     }
-    if !loadout.minions.is_empty() {
-        o.insert(
-            "Minions".into(),
-            Value::Array(
-                loadout
-                    .minions
-                    .iter()
-                    .map(|m| {
-                        let mut r = Map::new();
-                        if m.item_type != 0 {
-                            r.insert("ItemType".into(), Value::from(u64::from(m.item_type)));
-                        }
-                        if m.item_prefix != 0 {
-                            r.insert("ItemPrefix".into(), Value::from(u64::from(m.item_prefix)));
-                        }
-                        Value::Object(r)
-                    })
-                    .collect(),
-            ),
-        );
-    }
-    if !loadout.items_inventory.is_empty() {
-        o.insert("Items_Inventory".into(), items(&loadout.items_inventory));
-    }
-    if !loadout.items_ammo.is_empty() {
-        o.insert("Items_Ammo".into(), items(&loadout.items_ammo));
-    }
-    if !loadout.items_armor.is_empty() {
-        o.insert("Items_Armor".into(), items(&loadout.items_armor));
-    }
-    if !loadout.items_equipment.is_empty() {
-        o.insert("Items_Equipment".into(), items(&loadout.items_equipment));
-    }
-    if !loadout.buffs.is_empty() {
-        o.insert(
-            "Buffs".into(),
-            Value::Array(
-                loadout
-                    .buffs
-                    .iter()
-                    .map(|b| {
-                        let mut r = Map::new();
-                        if b.index != 0 {
-                            r.insert("Index".into(), Value::from(b.index as u64));
-                        }
-                        r.insert("Type".into(), Value::from(b.kind_name.as_str()));
-                        if b.time != 0 {
-                            r.insert("Time".into(), Value::from(b.time));
-                        }
-                        Value::Object(r)
-                    })
-                    .collect(),
-            ),
-        );
-    }
+    o.insert(
+        "Minions".into(),
+        Value::Array(
+            loadout
+                .minions
+                .iter()
+                .map(|m| {
+                    let mut r = Map::new();
+                    if m.item_type != 0 {
+                        r.insert("ItemType".into(), Value::from(u64::from(m.item_type)));
+                    }
+                    if m.item_prefix != 0 {
+                        r.insert("ItemPrefix".into(), Value::from(u64::from(m.item_prefix)));
+                    }
+                    Value::Object(r)
+                })
+                .collect(),
+        ),
+    );
+    o.insert("Items_Inventory".into(), items(&loadout.items_inventory));
+    o.insert("Items_Ammo".into(), items(&loadout.items_ammo));
+    o.insert("Items_Armor".into(), items(&loadout.items_armor));
+    o.insert("Items_Equipment".into(), items(&loadout.items_equipment));
+    o.insert(
+        "Buffs".into(),
+        Value::Array(
+            loadout
+                .buffs
+                .iter()
+                .map(|b| {
+                    let mut r = Map::new();
+                    if b.index != 0 {
+                        r.insert("Index".into(), Value::from(b.index as u64));
+                    }
+                    r.insert("Type".into(), Value::from(b.kind_name.as_str()));
+                    if b.time != 0 {
+                        r.insert("Time".into(), Value::from(b.time));
+                    }
+                    Value::Object(r)
+                })
+                .collect(),
+        ),
+    );
     Value::Object(o)
 }
 
@@ -1613,8 +1604,8 @@ impl App {
             }
             return;
         }
-        // `OverrideLeftClick`'s cursor-6/10 arms (`ItemSlot.cs:759-775` /
-        // `:851-869`) over a ctx-1/ctx-2 cell: the Shift quick-trash / sell.
+        // `OverrideLeftClick`'s cursor-6/10 arms (`ItemSlot.cs:731-748` /
+        // `:823-841`) over a ctx-1/ctx-2 cell: the Shift quick-trash / sell.
         // The rows live outside the grid's `slot_at_mouse` probe, so without
         // this arm the shift-click fell through to the plain stack move.
         if left && (self.cursor_override == CURSOR_TRASH || self.cursor_override == CURSOR_SELL) {
@@ -1738,12 +1729,13 @@ impl App {
             }
             self.mouse_item = held;
         } else if can_take {
-            // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`): the paced
+            // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`): the paced
             // one-per-transfer `PickupItemIntoMouse` split (held-repeat
-            // included). Otherwise `RightClick` returns on `Main.stackSplit >
-            // 1 || inv[slot].IsAir` (`:1678-1681`) — there is NO place-one /
+            // included). `right_click_split` itself returns on `Main.stackSplit
+            // > 1 || inv[slot].IsAir` (`:1678-1681`) — there is NO place-one /
             // merge-one branch (the old right-edge carry was an invention,
-            // research/20 §5).
+            // research/20 §5) — and fires `CoinSlot.ForceSlotState` only per
+            // performed pickup (`:1725`), never on a refused click.
             target = self.right_click_split(target, context, vs);
         }
         if context == 1 {
@@ -1751,11 +1743,15 @@ impl App {
         } else {
             self.equip.ammo[k] = target;
         }
-        // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the transfer
-        // tails' rank reset (`ItemSlot.cs:1016`, S1-H-9); the row's vanilla
-        // index rides `coin_slot_index`/`ammo_slot_index`.
-        self.coin_slot
-            .force_slot_state(vs, context, target.kind, target.count);
+        if left {
+            // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the
+            // `LeftClick` case-0 tail (`ItemSlot.cs:988`, S1-H-9); the row's
+            // vanilla index rides `coin_slot_index`/`ammo_slot_index`. The
+            // right-click path reaches ForceSlotState only inside
+            // `PickupItemIntoMouse` (`:1725`), which `right_click_split` ran.
+            self.coin_slot
+                .force_slot_state(vs, context, target.kind, target.count);
+        }
     }
 
     /// The equipment cell `(context, index)`'s item, through the split arrays
@@ -1825,13 +1821,13 @@ impl App {
             self.toggle_loadout_share(context, idx);
             return;
         }
-        // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:777-799`): the
+        // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`): the
         // worn cell quick-transfers into the backpack —
         // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)` —
         // the leftover stays in the cell, and the transfer closes with sound
         // 12. `LeftClick` consults `OverrideLeftClick` before the busy gate
         // (`:923`), so the arm sits above it too. `CoinSlot.ForceSlotState`
-        // (`:796`) has no equip-row state to force (the rows are the coin and
+        // (`:768`) has no equip-row state to force (the rows are the coin and
         // ammo arrays only).
         if left && self.cursor_override == CURSOR_UNEQUIP {
             let mut item = self.equip_cell(context, idx);
@@ -6539,7 +6535,7 @@ impl App {
             self.mouse_item = held;
             self.inventory[slot] = target;
             // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the
-            // case-0 tail (`ItemSlot.cs:1016`, S1-H-9).
+            // case-0 tail (`ItemSlot.cs:1091`, S1-H-9).
             self.coin_slot.force_slot_state(
                 slot as i32,
                 0,
@@ -7325,10 +7321,10 @@ impl App {
             }
         }
         let chest = self.open_container();
-        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:636-643`):
+        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:608-615`):
         // `flag = Options.DisableLeftShiftTrashCan && !UsingGamepad`. With the
         // option on (the static default, `:36`) the quick trash/sell rides
-        // Control, and the Shift arms below are skipped (`:644`'s `else if`).
+        // Control, and the Shift arms below are skipped (`:616`'s `else if`).
         // The contexts `<= 4`, 7 and 32 answer `GetSellOrTrash`; the port's
         // surfaces are the inventory grid (0) and the coin/ammo rows (1/2).
         if self.settings.disable_left_shift_trash
@@ -7341,12 +7337,12 @@ impl App {
         if !shift_in_use(self) {
             return;
         }
-        // `GetAlternateClickAction`'s equip Unequip arm (`ItemSlot.cs:700-715`):
+        // `GetAlternateClickAction`'s equip Unequip arm (`ItemSlot.cs:672-687`):
         // a worn armour/vanity/dye/misc cell (contexts 8-12/16-20/33) lights
         // cursor 7 — the shared `TransferToBackpack` id (`:214-215`) — when
         // `ItemSpace(inv[slot]).CanTakeItemToPersonalInventory`, i.e. the
         // backpack (grid/ammo/void-vault rows) can take the piece; the head
-        // guard's favorite refusal (`:632`) is the port's unported flag. The
+        // guard's favorite refusal (`:604-607`) is the port's unported flag. The
         // C# dispatch is per hovered slot, so the equip columns answer before
         // the research/reforge/chest arms (their rects are disjoint); the
         // probe retires the pointer so no later arm can also claim a hit.
@@ -9186,7 +9182,7 @@ mod tests {
 
     #[test]
     fn a_dead_players_pick_spawns_nothing() {
-        // `MakeLocalPlayerEmote`'s gate (`EmoteBubble.cs:280`):
+        // `MakeLocalPlayerEmote`'s gate (`EmoteBubble.cs:225`):
         // `Main.netMode == 2 || !Main.LocalPlayer.dead`.
         let mut app = inv_app();
         app.inventory_open = false;
@@ -9525,7 +9521,7 @@ mod tests {
 
     #[test]
     fn s1_h_9_the_coin_cell_transfer_resets_the_display_rank() {
-        // `ItemSlot.cs:1016`'s tail: after the coin row's transfer the
+        // `ItemSlot.cs:1091`'s tail: after the coin row's transfer the
         // `CoinSlot.ForceSlotState(slot, context, inv[slot])` reset makes the
         // cell's display rank follow the moved coin — a gold into a copper
         // cell swaps (the case-0 ladder's `IsNotTheSameAs` arm) and the rank
@@ -9561,8 +9557,8 @@ mod tests {
     #[test]
     fn bug20_ctrl_click_moves_the_stack_to_the_trash() {
         // Bug 20: `GetAlternateClickAction`'s Control arm
-        // (`ItemSlot.cs:636-643`) + `OverrideLeftClick`'s cursor-6 arm
-        // (`:759-775`) — with the default options (`DisableLeftShiftTrashCan =
+        // (`ItemSlot.cs:608-615`) + `OverrideLeftClick`'s cursor-6 arm
+        // (`:731-748`) — with the default options (`DisableLeftShiftTrashCan =
         // true`, `DisableQuickTrash = false`, `:36-37`) Ctrl-clicking an
         // inventory slot REPLACES the trash with the stack and leaves the slot
         // empty; the cues fire.
@@ -9624,8 +9620,8 @@ mod tests {
     }
 
     /// clicks_1096 — `GetAlternateClickAction`'s Unequip arm
-    /// (`ItemSlot.cs:700-715`) + `OverrideLeftClick`'s cursor-7 arm
-    /// (`:777-799`): Shift+hover over a worn armour cell lights cursor 7 and
+    /// (`ItemSlot.cs:672-687`) + `OverrideLeftClick`'s cursor-7 arm
+    /// (`:749-771`): Shift+hover over a worn armour cell lights cursor 7 and
     /// the click quick-transfers the piece into the backpack with sound 12.
     #[test]
     fn shift_click_unequips_into_the_backpack() {
@@ -12711,7 +12707,7 @@ mod tests {
     }
 
     /// M7-UI-2d — Alt+left-click favorites a coin/ammo cell in the vanilla key
-    /// space (`canFavoriteAt`'s contexts 1/2, `ItemSlot.cs:386-389`: the coins
+    /// space (`canFavoriteAt`'s contexts 1/2, `ItemSlot.cs:358-361`: the coins
     /// are `Player.inventory[50..53]`, the ammo `54..57`), and the `.plr`
     /// bitfield carries the row (`Player.cs:54820-54824`'s 58 per-slot bools).
     #[test]
@@ -12747,7 +12743,7 @@ mod tests {
     }
 
     /// M7-UI-2d — a favorited coin/ammo cell never lights the shift-transfer
-    /// cursor (`GetAlternateClickAction`'s head guard, `ItemSlot.cs:631-634`).
+    /// cursor (`GetAlternateClickAction`'s head guard, `ItemSlot.cs:604-607`).
     #[test]
     fn ui_2d_the_favorited_rows_refuse_the_shift_transfer() {
         let mut app = chest_app(vec![]);
@@ -12866,7 +12862,7 @@ mod tests {
         assert_eq!(app.mouse_item, EMPTY_SLOT);
     }
 
-    /// DW-4.2 — the `canFavoriteAt` context table holds (`ItemSlot.cs:386-389`)
+    /// DW-4.2 — the `canFavoriteAt` context table holds (`ItemSlot.cs:358-361`)
     /// and the toggle returns `PlaySound(12)`'s legacy id on every flip
     /// (`ToggleFavorited`, `ItemSlot.cs:873-877` — the `toggle_open` pinning
     /// precedent); the coin-row guard refuses with no sound.

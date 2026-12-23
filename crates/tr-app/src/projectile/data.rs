@@ -9117,26 +9117,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     // W4-d21 — the thrown melee weapons (1082/1083,
                     // `:10102`/`:10112`) + the blade slam (1129, `:10593`).
                     | ANTLION_CLAW | STYLIST_SCISSORS | CHLOROPHYTE_CLAYMORE_BLADE_SLAM
-                    // W4-g2 (d5 F6): the Partisan's orb sets `melee = true`
-                    // (`Projectile.cs:3157`). The 228/732 siblings set it too
-                    // (`:3144`/`:7713`) — the W4-g2 reconciliation round closes
-                    // the recorded gap (the spore cloud 228 and the Thunder
-                    // Spear's bolt 732 join the melee census).
-
                     // W4-f48 lane 20 — the Bouncing Shield (866, `:8320`).
                     | BOUNCING_SHIELD
                     // W4-e7 lane 23 — the Snapping Stone melee effect
                     // (1131, `:10620`); the strike's crit-comparison flip
                     // (`:14343-14345`) overwrites the slot flags at spawn.
                     | SNAPPING_STONE_MELEE_EFFECT
-                    // W4-d9 — the InfluxWaver's melee wave (`Projectile.cs:5234`).
-
                 // W4-d10 — the Chlorophyte Claymore's spore cloud (1128,
                 // `:10572`) and the Ichor Flask's splash (524, `:5948`).
                     | SPORE_CLOUD | ICHOR_SPLASH
-                    // W4-e3 coverage phase — the Star Wrath star sets
-                    // `melee = true` (`Projectile.cs:5752`).
-
                     // W4-d12 DOC-SWEEP item 7 — the Volcano explosion's melee
                     // flag (`Projectile.cs:9267`). BATCH-D keep-one: d18's
                     // PROJ-171 retire dropped ITS copy (keep-d12c — the
@@ -9164,9 +9153,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     | FINAL_FRACTAL | TRUE_COPPER_SHORTSWORD
                     | NIGHTS_EDGE | EXCALIBUR | TRUE_EXCALIBUR | TERRA_BLADE_2
                     | HORSEMANS_BLADE | DEAD_CELLS_FLINT_SLASH | CHLOROPHYTE_CLAYMORE_BLADE
-                    // W4-d19 follow-up — the spore cloud's melee
-                    // (`Projectile.cs:10572`).
-
                     // W4-d20 - `Projectile.cs:9841`: the flint spike (1041)
                     // sets melee (the 1043 slash already rides the d19
                     // seven-slash list above - BATCH-D keep-d19 drop-d20).
@@ -9174,11 +9160,19 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     // W4-d20 - `Projectile.cs:9321`/`:9411`: the two
                     // aiStyle-191 sword shots (973/985) set melee.
                     | TRUE_NIGHTS_EDGE | TERRA_BLADE_2_SHOT
-                    // W4-d21 — the thrown melee weapons (1082/1083,
-                    // `:10102`/`:10112`) + the blade slam (1129, `:10593`).
-
-                    // W4-d80 — the Sky Dragon's Fury shot (709, `:7514`).
-
+                    // c17486 — the melee census completion: the 25 kinds whose
+                    // C# `SetDefaults` sets `melee = true` outright (19
+                    // `Projectile.cs:1023-1031`, 118/119 `:2100-2117`, 182
+                    // `:2720-2728`, 301 `:3950-3957`, 306/307 `:4008-4028`, 320
+                    // `:4164-4171`, 333 `:4292-4300`, 383 `:4689-4696`,
+                    // 483/484 `:5625-5639`, 497 `:5742-5749`, 504 `:5794-5800`,
+                    // 595 `:6478-6486`, 611 `:6608-6614`, 684 `:7337-7342`,
+                    // 735 `:7780-7788`, 867 `:8376-8383`, 902 `:8650-8657`,
+                    // 927 `:8835-8843`, 1000 `:9545-9552`, 1012 `:9678-9684`,
+                    // 1052 `:10031-10038`, 1111 `:10409-10416`).
+                    | 19 | 118 | 119 | 182 | 301 | 306 | 307 | 320 | 333 | 383
+                    | 483 | 484 | 497 | 504 | 595 | 611 | 684 | 735 | 867
+                    | 902 | 927 | 1000 | 1012 | 1052 | 1111
             ),
         ranged: matches!(
             kind,
@@ -9260,6 +9254,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 | 207 | 225 | 242 | 267 | 278 | 279 | 282..=287 | 302 | 312
                 | 323 | 357 | 397 | 399..=402 | 442..=444 | 474 | 477..=480
                 | 507 | 517 | 598 | 661 | 710 | 862 | 863 | 955 | 968 | 1006
+                // c17490/c17491 — the ranged census completion: the 17 kinds
+                // whose C# `SetDefaults` sets `ranged = true` outright (21
+                // `Projectile.cs:1046-1053`, 303 `:3977-3984`, 311 `:4067-4076`,
+                // 318 `:4146-4152`, 330 `:4260-4267`, 415-418 `:4977-4984`,
+                // 501 `:5760-5767`, 520 `:5938-5945`, 587 `:6407-6414`,
+                // 588 `:6416-6423`, 599 `:6522-6529`, 616 `:6673-6681`,
+                // 631 `:6820-6827`, 1023 `:9735-9742`).
+                | 21 | 303 | 311 | 318 | 330 | 415..=418 | 501 | 520
+                | 587 | 588 | 599 | 616 | 631 | 1023
         ),
         magic: matches!(
             kind,
@@ -9380,6 +9383,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // Sparkle Guitar note (856, `:8263`).
                 | 22 | 76..=78 | 93 | 96 | 100 | 101 | 150..=152 | 259 | 260
                 | 265 | 280 | 293 | 316 | 336 | 337 | 459..=461 | 856
+                // c17493/c17494 — the magic census completion: the 19 kinds
+                // whose C# `SetDefaults` sets `magic = true` outright (189
+                // `Projectile.cs:2798-2807`, 257 `:3435-3447`, 261 `:3486-3493`,
+                // 288 `:3806-3816`, 424-426 `:5009-5015`, 439 `:5127-5137`,
+                // 440 `:5140-5150`, 510 `:5833-5840`, 619 `:6712-6718`,
+                // 711 `:7580-7587`, 712 `:7593-7601`, 731 `:7738-7744`,
+                // 756 `:7837-7844`, 876 `:8467-8479`, 979 `:9279-9285`,
+                // 1099 `:10306-10318`; 1114 is already listed above).
+                | 189 | 257 | 261 | 288 | 424..=426 | 439 | 440 | 510 | 619
+                | 711 | 712 | 731 | 756 | 876 | 979 | 1099
         ),
         // `appliesImmunityTimeOnSingleHits` (`:732` reset false): the
         // ported setters are the 1134 crystal shard (`:10699`), the
@@ -11717,6 +11730,47 @@ mod tests {
         for kind in 191..=193u16 {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.w, d.h), (18.0, 18.0), "kind {kind}");
+        }
+    }
+
+    /// c17441/c17442 — every hook `SetDefaults` arm sets `netImportant = true`
+    /// (`Projectile.cs:956`/`:1172`/`:1568`/`:2574`/`:3200`/`:3424`/`:4113`/
+    /// `:4185`/`:4271`/`:4282`/`:4588`/`:4805`/`:4873`/`:5215`/`:5676`/
+    /// `:7010`/`:7045`/`:7802`/`:8354`/`:8940`), and the jousting lances
+    /// 877-879 do too (`:8483`).
+    #[test]
+    fn c17441_c17442_hooks_and_jousting_lances_are_net_important() {
+        const HOOKS: &[u16] = &[
+            HOOK, IVY_WHIP, DUAL_HOOK_BLUE, DUAL_HOOK_RED, WEB_SLINGER_HOOK,
+            GEM_HOOK_AMETHYST, GEM_HOOK_TOPAZ, GEM_HOOK_SAPPHIRE, GEM_HOOK_EMERALD,
+            GEM_HOOK_RUBY, GEM_HOOK_DIAMOND, SKELETRON_HAND, BAT_HOOK, WOOD_HOOK,
+            CANDY_CANE_HOOK, CHRISTMAS_HOOK, FISH_HOOK, SLIME_HOOK, TRACK_HOOK,
+            ANTI_GRAVITY_HOOK, TENDON_HOOK, THORN_HOOK, ILLUMINANT_HOOK, WORM_HOOK,
+            LUNAR_HOOK_SOLAR, LUNAR_HOOK_VORTEX, LUNAR_HOOK_NEBULA, LUNAR_HOOK_STARDUST,
+            STATIC_HOOK, AMBER_HOOK, SQUIRREL_HOOK, QUEEN_SLIME_HOOK,
+            JOUSTING_LANCE, SHADOW_JOUSTING_LANCE, HALLOW_JOUSTING_LANCE,
+        ];
+        assert_eq!(HOOKS.len(), 35, "32 hooks + the 3 jousting lances");
+        for &kind in HOOKS {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert!(d.net_important, "kind {kind} net_important");
+        }
+    }
+
+    /// c17443/c17444 — the harp notes 76-78 (`Projectile.cs:1607`,
+    /// `light = 0.3f`), the Mushroom Spore 131 (`:2238`, `0.5f`) and the
+    /// Star Cannon star 955 (`:9075`, `1f`) carry their `SetDefaults` light.
+    #[test]
+    fn c17443_c17444_harp_notes_mushroom_spore_and_star_cannon_light() {
+        for &(kind, want) in &[
+            (QUARTER_NOTE, 0.3f32),
+            (EIGHTH_NOTE, 0.3),
+            (TIED_EIGHTH_NOTE, 0.3),
+            (MUSHROOM_SPORE, 0.5),
+            (STAR_CANNON_STAR, 1.0),
+        ] {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!(d.light, want, "kind {kind} light");
         }
     }
 

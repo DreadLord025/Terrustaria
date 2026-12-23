@@ -168,32 +168,217 @@ pub(crate) fn ai_shadowflame(p: &mut Projectile) {
     // the dust-layer skip; the loop writes no slot state.
 }
 
-/// The 496's `HandleMovement` blocked-move arm (`Projectile.cs:18710-18735`):
+/// One `Dust.NewDust` body's internal `Main.rand` draws (`Dust.cs:160-197`
+/// + the per-type tweak `:221-226`): the box clamps to >= 5, then position X
+/// `Next(w-4)`, Y `Next(h-4)` (`:177-178`), velocity `Next(-20,21)`×2
+/// (`:179-180`), frame Y `Next(3)` (`:182`), scale `Next(-20,21)` (`:197`),
+/// then the 6/228-family tweak's `Next(-10,6)` (type 31 adds none; type 6
+/// does). The same helper as `projectile_ai_201_210.rs::new_dust_direct_draws`
+/// (keep-one at the merge; c17860).
+fn new_dust_direct_draws(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // position X (`Dust.cs:177`)
+    let _ = rng.next_max(h - 4); // position Y (`Dust.cs:178`)
+    let _ = rng.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+    let _ = rng.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+    let _ = rng.next_max(3); // frame Y (`Dust.cs:182`)
+    let _ = rng.next_range(-20, 21); // scale (`Dust.cs:197`)
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158
+            | 293..=298 | 302 | 307 | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // the per-type vy re-roll (`Dust.cs:221-226`)
+    }
+}
+
+/// One `HandleMovement` `SlopeCollision` pass (`Projectile.cs:17706-17710`
+/// / `:17855-17859`; the aiStyle-137 Y-only arm `:17763-17776` does not
+/// apply to the 91/93/96 kinds): the C# takes `vector6 = position - vector`
+/// before the pass and writes `position = slope.XY + vector6`; the port
+/// returns the new probe box / real position / velocity and latches `flag`
+/// when any of them moved (`:17779-17794`). (c17856)
+fn slope_pass(
+    world: &World,
+    cw: f32,
+    ch: f32,
+    vector: Vec2,
+    position: Vec2,
+    velocity: Vec2,
+    flag: &mut bool,
+) -> (Vec2, Vec2, Vec2) {
+    let sc = crate::collision::slope_collision(
+        world,
+        [vector.x, vector.y],
+        [velocity.x, velocity.y],
+        cw,
+        ch,
+        true,
+    );
+    let np = Vec2::new(sc.pos[0], sc.pos[1]);
+    let nv = Vec2::new(sc.vel[0], sc.vel[1]);
+    if vector != np || velocity != nv {
+        *flag = true;
+    }
+    let delta = position - vector;
+    (np, np + delta, nv)
+}
+
+/// `HandleMovement`'s tile-collision core (`Projectile.cs:17490-17915`) for
+/// the 496/514/524 dispatch arms (aiStyles 91/93/96, c17856): the `:17604`
+/// latch gate, the `GetCollisionParams` probe box (`:17602-17603`), the wet
+/// arm (`:17626-17713`: full-velocity `TileCollision` + the `wetVelocity`
+/// drag + the slope pass), the dry hoik sub-step sweep (`:17716-17818`:
+/// `num2 = Clamp(min(colWidth, colHeight), 3, 16)`, steps of at most `num2`
+/// px each a `TileCollision` + `SlopeCollision` pair, the sum snapped to
+/// `last` within 0.0001, then the final slope pass) and the slow `else`
+/// branch (`:17865-17908`). Writes the slope pass's position write-back to
+/// `p.pos` and the resolved velocity (C#'s `velocity`) to `p.vel`. Returns
+/// `(wet_disp, flag)`: `wet_disp` is C#'s `wetVelocity` (`Some` only while
+/// wet — `UpdatePosition` integrates it instead of the arm-modified
+/// `p.vel`), `flag` is the blocked-move gate (`:17912-17915` or a slope
+/// tweak).
+fn handle_movement_core(p: &mut Projectile, world: &World, last: Vec2) -> (Option<Vec2>, bool) {
+    let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
+    let (cw, ch, ox, oy) = crate::projectile_wet::get_collision_params(p);
+    let fall = crate::projectile_wet::handle_movement_flag6(p, style);
+    let slope_on = !crate::projectile_wet::correct_slope_collision(p.kind);
+    let mut flag = false;
+    let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
+    let mut position = p.pos;
+    let mut velocity = last;
+    let mut wet_velocity = p.wet_capture.unwrap_or(last);
+    // `:17604-17606` — the latch gate / aiStyle-10 exemption (none of the
+    // 91/93/96 kinds hit it; kept verbatim).
+    let exempt = style == 10
+        || (matches!(p.kind, 440 | 449 | 606) && p.ai[1] == 1.0)
+        || (p.kind == 466 && p.local_ai[1] == 1.0)
+        || (matches!(p.kind, 580 | 640) && p.local_ai[1] > 0.0);
+    if !exempt {
+        let tc = |pos: Vec2, vel: Vec2| -> Vec2 {
+            let r = crate::collision::tile_collision(
+                world,
+                [pos.x, pos.y],
+                [vel.x, vel.y],
+                cw,
+                ch,
+                fall,
+                fall,
+            );
+            Vec2::new(r.vel[0], r.vel[1])
+        };
+        if p.wet {
+            // `:17626-17713` — the wet arm.
+            let before = velocity;
+            velocity = tc(vector, velocity);
+            let f = crate::projectile_wet::wet_factor(p).unwrap_or(1.0);
+            let mut wv = velocity * f;
+            if velocity.x != before.x {
+                wv.x = velocity.x;
+            }
+            if velocity.y != before.y {
+                wv.y = velocity.y;
+            }
+            wet_velocity = wv;
+            if slope_on {
+                let (_, pos2, vel2) =
+                    slope_pass(world, cw, ch, vector, position, velocity, &mut flag);
+                position = pos2;
+                velocity = vel2;
+            }
+        } else {
+            // `:17716-17724` — the dry step clamp.
+            let num2 = (cw.min(ch) as i32).clamp(3, 16) as f32;
+            if velocity.length() > num2 {
+                // `:17725-17818` — the hoik sub-step sweep.
+                let probe = tc(vector, velocity);
+                let mut num3 = velocity.length();
+                let mut vector8 = crate::projectile::safe_normalize_or(velocity, Vec2::ZERO);
+                if probe.y == 0.0 {
+                    vector8.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut num5 = 0;
+                while num3 > 0.0 {
+                    num5 += 1;
+                    if num5 > 300 {
+                        break;
+                    }
+                    let num6 = num3.min(num2);
+                    num3 -= num6;
+                    let step = vector8 * num6;
+                    let mut v11 = tc(vector, step);
+                    vector += v11;
+                    velocity = v11;
+                    if slope_on {
+                        // `:17759-17801` — the per-step slope pass.
+                        let (v2, pos2, vel2) =
+                            slope_pass(world, cw, ch, vector, position, velocity, &mut flag);
+                        vector = v2;
+                        position = pos2;
+                        velocity = vel2;
+                    }
+                    v11 = velocity;
+                    zero += v11;
+                }
+                velocity = zero;
+                // `:17811-17818` — the 0.0001 velocity snap.
+                if (velocity.x - last.x).abs() < 0.0001 {
+                    velocity.x = last.x;
+                }
+                if (velocity.y - last.y).abs() < 0.0001 {
+                    velocity.y = last.y;
+                }
+                if slope_on {
+                    // `:17819-17861` — the final slope pass.
+                    let (_, pos2, vel2) =
+                        slope_pass(world, cw, ch, vector, position, velocity, &mut flag);
+                    position = pos2;
+                    velocity = vel2;
+                }
+            } else {
+                // `:17863-17909` — the slow arm.
+                velocity = tc(vector, velocity);
+                if slope_on {
+                    let (_, pos2, vel2) =
+                        slope_pass(world, cw, ch, vector, position, velocity, &mut flag);
+                    position = pos2;
+                    velocity = vel2;
+                }
+            }
+        }
+    }
+    // `:17912-17915` — the blocked/slope gate.
+    if last != velocity {
+        flag = true;
+    }
+    p.pos = position;
+    p.vel = velocity;
+    let wet_disp = if p.wet { Some(wet_velocity) } else { None };
+    (wet_disp, flag)
+}
+
+/// The 496's `HandleMovement` blocked-move arm (`Projectile.cs:18727-18751`):
 /// per axis, a blocked move with `|velocity| < 1` reverses off the
 /// pre-collision velocity, a harder one KILLS. The free move and the
-/// post-arm `UpdatePosition` integrate (`:20445` — the 496 is not on the
+/// post-arm `UpdatePosition` integrate (`:20466` — the 496 is not on the
 /// skip list); the collision box is the 10×10 `GetCollisionParams` slice
-/// (`:19957-19961`), centered (`resizeAnchor` 0.5).
+/// (`:19977-19981`), centered (`resizeAnchor` 0.5), and the collision core
+/// is the shared [`handle_movement_core`] (the hoik sub-step sweep + slope
+/// pass, c17856).
 pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
+        // `:17490` gate closed — `UpdatePosition` integrates the wet
+        // capture while wet, else the velocity.
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
+        p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
         return;
     }
     let last = p.vel;
-    // The 10×10 centered collision box (`:19862`'s `Size/2 - col*anchor`).
-    let off = Vec2::new(p.w * 0.5 - 5.0, p.h * 0.5 - 5.0);
-    let tc = crate::collision::tile_collision(
-        world,
-        [p.pos.x + off.x, p.pos.y + off.y],
-        [p.vel.x, p.vel.y],
-        10.0,
-        10.0,
-        true,
-        true,
-    );
-    p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-    // `:18712-18722` — the X axis.
+    let (wet_disp, _flag) = handle_movement_core(p, world, last);
+    // `:18729-18739` — the X axis.
     if p.vel.x != last.x {
         if p.vel.x.abs() < 1.0 {
             p.vel.x = -last.x;
@@ -203,7 +388,7 @@ pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
             p.time_left = 0;
         }
     }
-    // `:18723-18733` — the Y axis (the C# runs it even after the X kill).
+    // `:18740-18750` — the Y axis (the C# runs it even after the X kill).
     if p.vel.y != last.y {
         if p.vel.y.abs() < 1.0 {
             p.vel.y = -last.y;
@@ -213,36 +398,38 @@ pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
             p.time_left = 0;
         }
     }
-    // `UpdatePosition` (`:20445`) + `AutomaticallyChangesDirection`
-    // (`:17016-17026` — aiStyle 91 is not excluded).
-    p.pos += p.vel;
+    // `UpdatePosition` (`:20466`) + `AutomaticallyChangesDirection`
+    // (`:17292-17299`, called at `:17026` — aiStyle 91 is not excluded).
+    let disp = wet_disp.unwrap_or(p.vel);
+    p.pos += disp;
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
-/// `AI()`'s aiStyle-93 arm (`Projectile.cs:32821-32882`) — the Nail Gun's
+/// `AI()`'s aiStyle-93 arm (`Projectile.cs:33367-33429`) — the Nail Gun's
 /// nail (514). The alpha fade (−25, floor 0), the 18 fall cap, the free
 /// state's 20-tick hover then the 0.1 gravity + 0.992 X decay with the
 /// atan2+1.57 tilt; the stuck state (`ai[0] < 0`, the victim index
 /// `-ai[0]-1`) re-anchors to the NPC's center every tick, releases on the
-/// NPC's death with TWO `Next(-100, 101)` draws + the 6-speed normalize,
+/// NPC's death (`:33406` — `!active || life < 0`) with TWO `Next(-100, 101)`
+/// draws + the 6-speed normalize,
 /// and the 90-tick stuck fuse kills. `ai[0] == 2` is the death-blast
-/// state (`Kill()` `:76373`) — it rides the else arm's anchor read with
+/// state (`Kill()` `:78032`) — it rides the else arm's anchor read with
 /// index −3 (the C#'s own out-of-range read; the port guards it to the
 /// release, the documented fold — the blast's Damage() runs in the kill
 /// hook before any AI tick sees the state).
 pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
-    // `:32823-32830` — the alpha fade.
+    // `:33369-33376` — the alpha fade.
     if p.alpha > 0 {
         p.alpha -= 25;
         if p.alpha <= 0 {
             p.alpha = 0;
         }
     }
-    // `:32831-32834` — the fall cap.
+    // `:33377-33380` — the fall cap.
     if p.vel.y > 18.0 {
         p.vel.y = 18.0;
     }
-    // `:32835-32845` — the free flight: the 20-tick hover, then gravity.
+    // `:33381-33390` — the free flight: the 20-tick hover, then gravity.
     if p.ai[0] == 0.0 {
         p.ai[1] += 1.0;
         if p.ai[1] > 20.0 {
@@ -252,13 +439,13 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
         p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
         return;
     }
-    // `:32846` — every non-free state flies through tiles.
+    // `:33392` — every non-free state flies through tiles.
     p.tile_collide = false;
     if p.ai[0] == 1.0 {
-        // `:32847-32851` — the wall-stuck brake.
+        // `:33393-33397` — the wall-stuck brake.
         p.vel *= 0.6;
     } else {
-        // `:32852-32873` — the NPC anchor. The C# reads
+        // `:33398-33419` — the NPC anchor. The C# reads
         // `Main.npc[(int)(0f - ai[0]) - 1]` and anchors FIRST, then tests
         // the death; the port guards the index (the ai[0]==2 blast
         // state's −3 read never reaches the AI — Kill() deactivates at
@@ -266,16 +453,21 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
         let idx = (0.0 - p.ai[0]) as i32 - 1;
         let anchor = npcs.get(idx.max(0) as usize).filter(|_| idx >= 0);
         if let Some(n) = anchor {
-            // `:32856-32858` — the anchor write runs even for a dead NPC
+            // `:33403-33405` — the anchor write runs even for a dead NPC
             // (the C# order: position first, the death test after).
             let (ncx, ncy) = n.center();
             p.pos = Vec2::new(ncx, ncy) - p.vel;
             p.pos.x -= (p.w as i32 / 2) as f32;
             p.pos.y -= (p.h as i32 / 2) as f32;
         }
+        // `:33406` — `!active || life < 0`. The port's Npc has no `active`
+        // flag: the model is `active = hp > 0`, `life = hp`
+        // (`world_sim/npcs.rs` `active: n.hp > 0`), so the C# predicate is
+        // `hp <= 0 || hp < 0` ⇒ `hp <= 0` (c17858: the active-at-life-0
+        // state is not representable in the hp-only model).
         let alive = anchor.is_some_and(|n| n.hp > 0);
         if !alive {
-            // `:32859-32868` — the release: tileCollide back on, the
+            // `:33406-33415` — the release: tileCollide back on, the
             // free state re-armed at the hover boundary, the random
             // 6-speed kick. TWO Next(-100, 101) draws, X then Y.
             p.tile_collide = true;
@@ -287,7 +479,7 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
             p.vel = safe_normalize(v) * 6.0;
             p.net_update = true;
         } else if let Some(n) = anchor {
-            // `:32869-32872` — the (width+height)/3 INT-division
+            // `:33416-33419` — the (width+height)/3 INT-division
             // speed cap's 0.99 decay.
             let (nw, nh) = n.size();
             if p.vel.length() > ((nw as i32 + nh as i32) / 3) as f32 {
@@ -295,7 +487,7 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
             }
         }
     }
-    // `:32874-32881` — the stuck fuse (every non-free state).
+    // `:33421-33428` — the stuck fuse (every non-free state).
     if p.ai[0] != 0.0 {
         p.ai[1] += 1.0;
         if p.ai[1] > 90.0 {
@@ -307,28 +499,26 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
 }
 
 /// The nail's movement: `HandleMovement`'s blocked-move aiStyle-93 arm
-/// (`Projectile.cs:18819-18832`) — a blocked move re-arms the wall-stuck
+/// (`Projectile.cs:18836-18849`) — a blocked move re-arms the wall-stuck
 /// state (`ai[0]=1`, `ai[1]=0`, tileCollide off, the position steps once,
 /// the velocity restores to the pre-collision direction at speed 3). The
-/// collision box is the 4×4 `GetCollisionParams` slice (`:19962-19966`).
-/// `UpdatePosition` (`:20435`) SKIPS the integrate while stuck
+/// collision box is the 4×4 `GetCollisionParams` slice (`:19982-19986`),
+/// and the collision core is the shared [`handle_movement_core`] (the hoik
+/// sub-step sweep + slope pass, c17856).
+/// `UpdatePosition` (`:20456`) SKIPS the integrate while stuck
 /// (`aiStyle == 93 && ai[0] < 0`); the free/wall states integrate.
 pub(crate) fn nail_move(p: &mut Projectile, world: &World) {
+    let last = p.vel;
+    let mut wet_disp: Option<Vec2> = if p.wet {
+        Some(p.wet_capture.unwrap_or(p.vel))
+    } else {
+        None
+    };
     if p.tile_collide {
-        let last = p.vel;
-        let off = Vec2::new(p.w * 0.5 - 2.0, p.h * 0.5 - 2.0);
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x + off.x, p.pos.y + off.y],
-            [p.vel.x, p.vel.y],
-            4.0,
-            4.0,
-            true,
-            true,
-        );
-        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        let (wd, _flag) = handle_movement_core(p, world, last);
+        wet_disp = wd;
         if p.vel != last {
-            // `:18821-18831` — the wall-stuck re-arm.
+            // `:18838-18848` — the wall-stuck re-arm.
             p.ai[1] = 0.0;
             p.ai[0] = 1.0;
             p.net_update = true;
@@ -337,34 +527,49 @@ pub(crate) fn nail_move(p: &mut Projectile, world: &World) {
             p.vel = safe_normalize(last) * 3.0;
         }
     }
-    // `UpdatePosition` (`:20435-20446`): the stuck nail holds position.
+    // `UpdatePosition` (`:20456-20466`): the stuck nail holds position; the
+    // integrate adds `wetVelocity` while wet, else the (arm-modified)
+    // `velocity`.
     if !(p.ai[0] < 0.0) {
-        p.pos += p.vel;
+        let disp = wet_disp.unwrap_or(p.vel);
+        p.pos += disp;
     }
-    // `AutomaticallyChangesDirection` (`:17283` — 93 not excluded).
+    // `AutomaticallyChangesDirection` (`:17292-17299` — 93 not excluded).
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
-/// The nail's `Kill()` blast (`Projectile.cs:76343-76375`): the Item14
-/// cue, the 10×dust-31 + 6×(dust-6 pair + the `Next(2)` third) burst —
-/// the dust bodies are the pool-wide kill-dust skip, the SIX explicit
-/// `Next(2)` draws stay (the empress kill-dust census precedent keeps the
-/// call-site draws). The local-owner arm resizes to 112×112 centred,
-/// `penetrate = -1`, `ai[0] = 2` and runs `Damage()` through the box (the
-/// pool's `damage_pve_boxed` seam — the caller runs it when this returns
-/// true). Returns true when the resize fired.
+/// The nail's `Kill()` blast (`Projectile.cs:77998-78035`): the Item14
+/// cue (`:78000`), the 10×dust-31 loop (`:78001-78006`: 6 NewDust internals
+/// each, type 31 has no tweak), then 6 iterations (`:78007-78022`) of two
+/// type-6 dusts (6 internals + the `Dust.cs:221-226` `Next(-10,6)` tweak =
+/// 7 draws each), the explicit `Main.rand.Next(2)` gate (`:78016`) and, on
+/// `== 0`, the third type-6 dust (7 draws). The dust BODIES stay the
+/// pool-wide kill-dust skip; the internal rolls are replayed via
+/// [`new_dust_direct_draws`] (c17860). The local-owner arm resizes to
+/// 112×112 centred, `penetrate = -1`, `ai[0] = 2` and runs `Damage()`
+/// through the box (the pool's `damage_pve_boxed` seam — the caller runs it
+/// when this returns true). Returns true when the resize fired.
 pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: u8) -> bool {
     if p.kind != 514 {
         return false;
     }
-    // `:76345` — the Item14 cue at base.position.
+    // `:78000` — the Item14 cue at base.position.
     p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
-    // `:76346-76363` — the dust bursts: the bodies skip, the 6 Next(2)
-    // gates draw in order.
-    for _ in 0..6 {
-        let _ = rng.next_range(0, 2);
+    // `:78001-78022` — the 10× dust-31 burst, then the 6×(dust-6 pair +
+    // the Next(2) third) burst, in C# draw order (c17860).
+    let dust_w = p.w as i32;
+    let dust_h = p.h as i32;
+    for _ in 0..10 {
+        new_dust_direct_draws(rng, 31, dust_w, dust_h);
     }
-    // `:76364-76375` — the owner-gated blast resize (the pool simulates
+    for _ in 0..6 {
+        new_dust_direct_draws(rng, 6, dust_w, dust_h);
+        new_dust_direct_draws(rng, 6, dust_w, dust_h);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_direct_draws(rng, 6, dust_w, dust_h);
+        }
+    }
+    // `:78023-78034` — the owner-gated blast resize (the pool simulates
     // local-owned slots; the gate stays explicit for the 255 hostile case).
     if p.owner != local_owner {
         return false;
@@ -972,7 +1177,7 @@ pub(crate) fn ai_cultist_particle(p: &mut Projectile, rng: &mut dyn DropRng) {
 }
 
 /// The counterweight tick's pool-side effect: the magicString ghost
-/// split's dropped twin (`Projectile.cs:67641`, W4-d10) — the same
+/// split's dropped twin (`Projectile.cs:68685`, W4-d10) — the same
 /// `NewProjectile` shape as the yoyo arm's `:68029` (the shared
 /// [`crate::projectile::GhostTwinRequest`]). The local-owner gate + the
 /// `netUpdate` ride the dispatch.
@@ -981,7 +1186,7 @@ pub(crate) struct CounterweightTick {
     pub ghost: Option<crate::projectile::GhostTwinRequest>,
 }
 
-/// `AI_099_1_Counterweights` (`Projectile.cs:67380-67731`) — the yoyo
+/// `AI_099_1_Counterweights` (`Projectile.cs:68423-68775`) — the yoyo
 /// accessory counterweights (556-561/1079), the aiStyle-99 SUB-arm the
 /// C# `AI()` chain gates AHEAD of the yoyo arm (`:33153-33156`). The f19
 /// F1 census finding: the port had only the yoyo half.
@@ -1002,8 +1207,8 @@ pub(crate) struct CounterweightTick {
 /// dropped state −2's gravity fall + the owner-side drift, and the
 /// return state's 18-speed owner seek with the 40/2000 kill gates.
 ///
-/// `flag` is the C# `:67383` constant `true` — the `!flag` held-item
-/// pose block (`:67418-67432`) is DEAD CODE in the source, kept as a
+/// `flag` is the C# `:68426` constant `true` — the `!flag` held-item
+/// pose block (`:68461-68475`) is DEAD CODE in the source, kept as a
 /// comment. ZERO draws — the machine is pure maths.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ai_counterweight(
@@ -1021,7 +1226,7 @@ pub(crate) fn ai_counterweight(
     let mut tick = CounterweightTick::default();
     // `:67382` — the lifetime refresh.
     slots[i].time_left = 6;
-    // `:67383-67391` — the constants (flag = true, the C# literal).
+    // `:68426-68434` — the constants (flag = true, the C# literal).
     let mut num = 250.0f32;
     let num2 = 0.1f32;
     let mut num3 = 15.0f32;
@@ -1066,8 +1271,8 @@ pub(crate) fn ai_counterweight(
         p.time_left = 0;
         return tick;
     }
-    // `:67418-67432` — the `!flag` pose block: DEAD CODE (flag is the
-    // `:67383` literal true).
+    // `:68461-68475` — the `!flag` pose block: DEAD CODE (flag is the
+    // `:68426` literal true).
     let center = owner_center.map(|(x, y)| Vec2::new(x, y));
     // `:67433-67634` — the flight states.
     if slots[i].ai[0] == 0.0 || slots[i].ai[0] == 1.0 {
@@ -1229,7 +1434,7 @@ pub(crate) fn ai_counterweight(
             vx: p.vel.x,
             vy: p.vel.y,
             damage: (p.damage as f64 * 0.75) as i32,
-            // `:67641` — `(int)((double)knockBack * 0.75)`: the C# passes an
+            // `:68685` — `(int)((double)knockBack * 0.75)`: the C# passes an
             // INT (truncated) into NewProjectile's float knockBack, so the
             // fractional part is dropped (W5-PROJ-DEEP COUNTERWEIGHT_GHOST_KB).
             knock_back: ((p.knock_back as f64 * 0.75) as i32) as f32,
@@ -1390,7 +1595,7 @@ pub(crate) struct CounterweightSpawnRequest {
     pub ai0: f32,
 }
 
-/// `Player.Counterweight` (`Player.cs:12356-12415`) — the yoyo-accessory
+/// `Player.Counterweight` (`Player.cs:12432-12491`) — the yoyo-accessory
 /// spawn lane, called from `Damage_PVE_Inner` on every landed yoyo hit
 /// (`Projectile.cs:13272`, the non-dropped aiStyle-99 arm) and every
 /// landed Terrarian-beam hit (`:12826`, type 604). The cadence is
@@ -1532,7 +1737,7 @@ pub(crate) struct MedusaTick {
     pub held: bool,
 }
 
-/// `AI_100_Medusa` (`Projectile.cs:44476-44632`) — the Medusa Head's held
+/// `AI_100_Medusa` (`Projectile.cs:45265-45428`) — the Medusa Head's held
 /// channel marker (535). The `(int)(60 × GetSlowMagicScalar) / 4` fire
 /// cadence (15, or 37 under the mana-sickness slow), the `flag2` frame
 /// machine with the DOUBLE `frameCounter++` quirk (`:44505-44506` — the

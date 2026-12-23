@@ -1876,6 +1876,39 @@ pub(crate) fn spawn_item_drop_centre_prefix(
     );
 }
 
+/// Spawns the explicit-prefix object drops (`ObjectDrop::prefix = Some`) —
+/// the TE `DropItem` arms (`TEItemFrame.cs:64` etc.) and the old weapons rack
+/// 334 (`WorldGen.cs:64264`) — through the carried-prefix centre seam.
+/// `break_drop_events` skips them so every break caller drains them once in
+/// the C# `Item.NewItem(..., prefix)` form.
+pub(crate) fn spawn_prefixed_object_drops(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    drops: &[tr_core::edit::ObjectDrop],
+) {
+    for drop in drops {
+        let Some(prefix) = drop.prefix else {
+            continue;
+        };
+        let Some(id) = drop
+            .item
+            .map(|item| item as u16)
+            .or_else(|| crate::registry::object_drop(drop.tile_kind, drop.style))
+        else {
+            continue;
+        };
+        let (px, py) = drop.spawn_center_px();
+        spawn_item_drop_centre_prefix(
+            items,
+            rng,
+            id,
+            1,
+            Vec2::new(px, py),
+            prefix.clamp(0, i32::from(u16::MAX)) as u16,
+        );
+    }
+}
+
 /// Explicit-slot centre variant for the host's `Item.NewItem` path: the slot
 /// came from `PickAnItemSlotToSpawnItemOn` (`Item.cs:41912`), so the drop is
 /// written there instead of re-picking through `push_world_drop`, and the

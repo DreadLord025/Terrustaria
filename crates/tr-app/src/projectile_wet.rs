@@ -145,7 +145,7 @@ fn wet_drag(post: glam::Vec2, before: glam::Vec2, f: f32) -> glam::Vec2 {
 /// `= true` overrides: 1098 (`:10304`), 1105 (`:10356`), 1123 (`:10568`).
 /// `HandleMovement`'s wet slope post-pass runs only when this is FALSE
 /// (`:17670 if (!correctSlopeCollision)`).
-fn correct_slope_collision(kind: u16) -> bool {
+pub(crate) fn correct_slope_collision(kind: u16) -> bool {
     crate::projectile::proj_pet(kind) || matches!(kind, 1098 | 1105 | 1123)
 }
 
@@ -584,13 +584,16 @@ pub(crate) fn wet_velocity_mut(p: &mut Projectile, world: &World) -> glam::Vec2 
 /// 4/38/84/148, the aiStyle-7 `ai[0] == 2` attached-hook latch, the
 /// 440/449/606 `ai[1] == 1` latch, aiStyle-93 `ai[0] < 0`, the
 /// 540/756/818/856/961/1041/1125/933/1100 kinds and `IsAGolfBall`
-/// (`ProjectileID.cs:428`: 721 + 739-752). In the C# a skipped slot returns
-/// from `UpdatePosition` WITHOUT integrating — the golf engine
-/// (`projectile_ai_golf.rs:228`'s `p.pos = body.position`) and the aiStyle-4
-/// vine fold (`projectile.rs:3038`) keep their own position writers. The
-/// port's stand-ins integrate these kinds dry today (a pre-existing fold);
-/// the gate here EXEMPTS them from the wet drag (they keep full-velocity
-/// movement while wet, no factor) without touching that dry behavior. The
+/// (`ProjectileID.cs:285`: 721 + 739-752). In the C# a skipped slot returns
+/// from `UpdatePosition` BEFORE `position += wetVelocity` (`:20456-20459`) —
+/// `HandleMovement`'s wet arm (`:17626-17713`) still runs first: the
+/// full-velocity `TileCollision`, the drag, the slope pass and the
+/// `velocity` write-back all apply, and only the slope pass moves the
+/// position (the `wet_step` skip branch returns `slope_disp` with
+/// `Some(new_vel)`). The golf engine (`projectile_ai_golf.rs:243`'s
+/// `p.pos = body.position`) and the aiStyle-4 vine fold (`projectile.rs`)
+/// keep their own position writers; the port's stand-ins integrate these
+/// kinds dry today (a pre-existing fold) — untouched here. The
 /// dead `AI_015_HandleMovementCollision_Old` (`:44171`/`:44201`, no caller —
 /// grep finds only the definition) is cited dead, not owed.
 pub(crate) fn update_position_skips(p: &Projectile) -> bool {

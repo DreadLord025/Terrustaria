@@ -572,9 +572,9 @@ pub struct World {
     /// `WorldGen.meteorShowerCount` (`WorldFile.cs:1422` write / `:2490` read,
     /// v291+, via `_tempMeteorShowerCount`): the falling-star shower's remaining
     /// spawns. `StartMeteorShower` (`WorldGen.cs:6239-6244`) rolls
-    /// `Next(650,751)*4`; `SpawnFallingObjects` (`:71744-71761`) decrements it
-    /// per star (the dial fast-forward zeroes it). The star projectiles are
-    /// unported, so the count round-trips + the start arm rolls it (W4-f45).
+    /// `Next(650,751)*4`; `SpawnFallingObjects` (`:72526-72570`) decrements it
+    /// per star (the dial fast-forward zeroes it) and spawns projectile 1078
+    /// (`world_sim/growth.rs` `spawn_falling_objects`, audit c25120-c25122).
     pub meteor_shower_count: i32,
     /// `Main.coinRain` (`WorldFile.cs:1423` write / `:2491` read, v291+, via
     /// `_tempCoinRain`): the coin-rain event's remaining value. `StartRain`

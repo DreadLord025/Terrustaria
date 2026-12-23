@@ -31,7 +31,7 @@
 //! like the other gore siblings.
 
 use crate::app::App;
-use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust, FloorDust, JumpDust, SplashArm, SplashDust, StonedDust, VortexStealthDust, WallDust, WingGlideDust};
+use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust, FloorDust, JumpDust, SplashArm, SplashDust, StardustGuardianDust, StonedDust, VortexStealthDust, WallDust, WingGlideDust};
 use glam::Vec2;
 use tr_core::particles::Color;
 
@@ -1050,6 +1050,29 @@ pub(crate) fn drain_vortex_stealth(app: &mut App, b: VortexStealthDust) {
         d.velocity = crate::bow_launch::rotated_by(vector2, -half_pi) * 2.0;
         d.scale = scale;
         d.fade_in = 0.5;
+    }
+}
+
+/// Drain the Stardust Guardian rest-spot dust ring (`Player.cs:57767-57781`):
+/// `if (stardustGuardian && HasMinionRestTarget)` emits three type-135 dusts
+/// around `MinionRestTargetPoint` at
+/// `(miscCounter/150 * 2π + 2π/3 * i).ToRotationVector2() * 4f`, each with
+/// `noGravity`, zero velocity, `noLight`, alpha 100 and scale 1.5. Each
+/// `Dust.NewDust` rolls the six default draws plus the type-135 extra
+/// `Next(-10, 6)` (`Dust.cs:221-224`) = 7 `UpdatePlayers` draws × 3. The
+/// `cPet` secondary shader is a dropped draw-side field (`particles.rs:125`).
+pub(crate) fn drain_stardust_guardian_dust(app: &mut App, b: StardustGuardianDust) {
+    let point = Vec2::new(b.x, b.y);
+    let num = b.misc_counter as f32 / 150.0;
+    let num2 = std::f32::consts::PI * 2.0 / 3.0;
+    for i in 0..3 {
+        let idx = nd(app, point, 0, 0, 135, 0.0, 0.0, 100, Color::default(), 1.5);
+        let d = app.dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity = Vec2::ZERO;
+        d.no_light = true;
+        let angle = num * (std::f32::consts::PI * 2.0) + num2 * i as f32;
+        d.position = point + Vec2::new(angle.cos(), angle.sin()) * 4.0;
     }
 }
 

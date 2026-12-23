@@ -2100,13 +2100,14 @@ fn draw_slot_flagged(
             } else {
                 None
             };
-            if let Some(slot) = shiny_slot
-                && pulse.highlight_new_items
-                && pulse.new_and_shiny[slot]
-                && item.count > 0
-                && !matches!(item.kind, 71 | 72 | 73 | 74)
-                && !matches!(context, 13 | 21 | 37 | 14 | 22 | 35)
-            {
+            let shiny = shiny_slot.is_some_and(|slot| {
+                pulse.highlight_new_items
+                    && pulse.new_and_shiny[slot]
+                    && item.count > 0
+                    && !matches!(item.kind, 71 | 72 | 73 | 74)
+                    && !matches!(context, 13 | 21 | 37 | 14 | 22 | 35)
+            });
+            if shiny {
                 Some((pulse.text * 255.0).round() as u8)
             } else {
                 None

@@ -1775,6 +1775,26 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             }
         }
     }
+    // c17529 — the pre-pitched id-2 projectile cues: AI_001's
+    // sound-before-dust sites (`Projectile.cs:57598-57606` 299,
+    // `:57041-57050` 270) and `latch_ai1` already drew the case-2
+    // `Main.rand.Next(-6, 7)` pitch inline at the queue point on this
+    // `UpdateProjectiles` stream, BEFORE the site's dust draws. Play them
+    // without a second gameplay draw (the audio-only `GetRandomPitch`
+    // NextFloat + attenuation gate still run inside the façade).
+    for (style, x, y, pitch_offset, volume_scale, pitch_roll) in
+        app.projectiles.drain_proj_sounds_prepitched()
+    {
+        app.audio.play_proj_sound_prepitched(
+            style,
+            x,
+            y,
+            pitch_offset,
+            volume_scale,
+            pitch_roll,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+        );
+    }
     // W4-e7 lane 23 — the Snapping Stone strike family's queued cues
     // (`TryMakingSnappingStoneStrike`'s particle-body + owner-side plays,
     // `Projectile.cs:14355`/`:14363`/`:14383-14394`): the PVE walk queued

@@ -3545,8 +3545,8 @@ pub(crate) fn draw_tiles(
                     // approximation, as for the grass sway); `windCycle = 0`
                     // degenerates to the static draw, exactly like the special
                     // pass with no wind.
-                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`) still runs.
-                    let _ = leaf_rng.next(4);
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`) and its
+                    // vision/override/emit chain ran in `special_chain` above.
                     let sw = sunflower_sway(
                         wind,
                         world,
@@ -3565,29 +3565,34 @@ pub(crate) fn draw_tiles(
                     // pass, so tint with the pre-final override bytes rather
                     // than the ghosted `l` (c2243).
                     let tint = style.shade(
-                        tile_light_floats(raw_light_bytes),
+                        tile_light_floats(special_chain.unwrap_or(raw_light_bytes)),
                         tx,
                         ty,
                         anim_time,
                     );
                     // `vector2 + (0, vector3.Y)` in world pixels — the XNA call
                     // places the pivot `origin` at `vector + (0, vector3.Y)`
-                    // (`:8985-9001`), so the sprite's top-left lands at
+                    // (`:9173-9190`), so the sprite's top-left lands at
                     // `(i*16, j*16 + tileTop + dy)`; type 27 has `tileTop = 0`.
-                    r.push_sprite_origin_rot(
+                    // c20924: `GetTileDrawTexture(tile2, i, j)` (`:9191`) is the
+                    // PAINTED sheet when `PaintColor != 0` and `DrawNature`
+                    // (`:9215`) uses it, so route the paint id.
+                    r.push_sprite_origin_rot_paint(
                         [pos[0], pos[1] + sw.dy],
                         [dw, dh],
                         tf.uv,
                         [tint[0], tint[1], tint[2], 1.0],
                         sw.rot,
                         sw.pivot,
+                        tile.paint(),
                     );
                     stats.quads += 1;
                     // The glowmask: case 27 sets `flag2`/`num2 = 74`
                     // (`:9120-9124`) — the same transform draws the sheet region
                     // 74 px below the cell with `Color.White` (`:9216-9218`),
                     // the face glow (Tiles_27.xnb is 108x148: 74 px of styles +
-                    // 74 px of glow art).
+                    // 74 px of glow art); `texture2D` is the same painted
+                    // `tileDrawTexture` (`:9194-9197`).
                     if let Some(a) = atlas {
                         let glow = lookups.rect_uv(
                             a,
@@ -3598,13 +3603,14 @@ pub(crate) fn draw_tiles(
                             dd.height as u32,
                         );
                         if let Some(glow) = glow {
-                            r.push_sprite_origin_rot(
+                            r.push_sprite_origin_rot_paint(
                                 [pos[0], pos[1] + sw.dy],
                                 [dw, dh],
                                 glow.uv,
                                 [1.0, 1.0, 1.0, 1.0],
                                 sw.rot,
                                 sw.pivot,
+                                tile.paint(),
                             );
                             stats.quads += 1;
                         }
@@ -3657,8 +3663,8 @@ pub(crate) fn draw_tiles(
                     // (`:8983-8987`, `ClimbCatTail :8994-9014`). Only 238
                     // animates a row (`:5548-5551`); 485/490/489/493's
                     // animation rides the landed `drawdata_cases_b` arms.
-                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`).
-                    let _ = leaf_rng.next(4);
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`) and its
+                    // vision/override/emit chain ran in `special_chain` above.
                     let (sw, flip_xor, dx) = if matches!(tile.kind, 530 | 651 | 705) {
                         (
                             crate::render::multi_tile_grass::grass_sway_3x2(
@@ -3719,12 +3725,11 @@ pub(crate) fn draw_tiles(
                     // NO `GetFinalLight` actuation ghost (F537 c2243 follow-up:
                     // the bulb family shares the sunflower's chain, so it takes
                     // the pre-final override bytes, never the ghosted
-                    // `override_bytes`). The port draws this pass inline in the
-                    // row-major cell loop, so it reuses the cell's already
-                    // computed pre-final bytes (`raw_light_bytes`) instead of
-                    // re-running the chain; the extra `Next(4)` gate and its
-                    // dust are a recorded deviation (ANALYSIS "The J1 wire-up").
-                    let bulb_l = tile_light_floats(raw_light_bytes);
+                    // `override_bytes`). c20926: `special_chain` above runs
+                    // that per-cell chain (roll -> vision -> override -> emit)
+                    // and hands the override bytes here; the draw itself is
+                    // still inline (documented z-order approximation).
+                    let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));
                     let tint = style.shade(bulb_l, tx, ty, anim_time);
                     // `DrawNature(vector + (0, vector3.Y), …, tileLight,
                     // windCycle * num * num3, origin, …)` (`:9215`) — the
@@ -3764,17 +3769,14 @@ pub(crate) fn draw_tiles(
                         wind, world, tx, ty, tlx, tly, sx, sy, dd.top,
                         sunflower_wind_counter,
                     );
-                    // `tileLight = Lighting.GetColor(i, j)` (`:9486`) — the
-                    // special pass runs its own vision-changer chain (`:9487`)
-                    // + `DrawTiles_GetLightOverride` (`:9488`), gated by
-                    // `canDoDust = _rand.Next(4) == 0` (`:9485`), and applies
+                    // `tileLight = Lighting.GetColor(i, j)` (`:9685`) — the
+                    // special pass runs its own vision-changer chain (`:9686`)
+                    // + `DrawTiles_GetLightOverride` (`:9687`), gated by
+                    // `canDoDust = _rand.Next(4) == 0` (`:9684`), and applies
                     // no `GetFinalLight` actuation ghost (F537 c2243 follow-up:
                     // the same pre-final chain as the sunflower/bulb arms, so
-                    // never the ghosted `override_bytes`). The port's inline
-                    // special draw reuses the cell's pre-final bytes
-                    // (`raw_light_bytes`); the extra `Next(4)` gate and dust are
-                    // a recorded deviation (ANALYSIS "The J1 wire-up").
-                    // DrawMultiTileVines' `_rand.Next(4)` (`:9485`).
+                    // never the ghosted `override_bytes`). c20926: the roll,
+                    // vision dust and emit battery ran in `special_chain`.
                     let _ = leaf_rng.next(4);
                     // a16-008: C# registers ONE `MultiTileVine` special point
                     // per object at its origin cell (`TileDrawing.cs:549-604`,
@@ -3803,7 +3805,7 @@ pub(crate) fn draw_tiles(
                     if !anchor_ok {
                         continue;
                     }
-                    let vine_l = tile_light_floats(raw_light_bytes);
+                    let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));
                     let tint = style.shade(vine_l, tx, ty, anim_time);
                     // J7-8: the shared flame seed (`:9457`, latch at
                     // `:9793-9798`) is the first VISIBLE cell with a non-zero
@@ -3848,8 +3850,9 @@ pub(crate) fn draw_tiles(
                         shared_seed,
                     });
                 } else if windy_grass {
-                    // DrawGrass' `_rand.Next(4)` (`TileDrawing.cs:8527`).
-                    let _ = leaf_rng.next(4);
+                    // DrawGrass' `_rand.Next(4)` (`TileDrawing.cs:8527`) and
+                    // its vision/override/emit chain (`:8528-8534`) ran in
+                    // `special_chain` above.
                     // `DrawGrass`'s swaying sprite (`TileDrawing.cs:8556`):
                     // shifted by `(cycle, |cycle|)` and rotated `cycle * 0.1`
                     // about `(tileWidth / 2, 16 - halfBrickHeight - tileTop)`

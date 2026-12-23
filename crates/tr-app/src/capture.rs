@@ -1987,6 +1987,19 @@ mod tests {
         input.toggle_camera_mode = true;
         i.update(SelectionContext::World, &input, &info());
         assert!(!i.active, "the held item blocked the toggle");
+        // ... but deactivation with a held item is allowed (`|| Active`).
+        input.mouse_item_empty = true;
+        input.toggle_camera_mode = false;
+        i.update(SelectionContext::World, &input, &info());
+        input.toggle_camera_mode = true;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(i.active, "activated with an empty hand");
+        input.mouse_item_empty = false;
+        input.toggle_camera_mode = false;
+        i.update(SelectionContext::World, &input, &info());
+        input.toggle_camera_mode = true;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(!i.active, "the held item did not block deactivation");
         // Dead player blocks too.
         input.mouse_item_empty = true;
         input.player_dead = true;
@@ -1995,6 +2008,26 @@ mod tests {
         input.toggle_camera_mode = true;
         i.update(SelectionContext::World, &input, &info());
         assert!(!i.active);
+        // Ghost player blocks both directions (`!ghost`, `:998`).
+        input.player_dead = false;
+        input.player_ghost = true;
+        input.toggle_camera_mode = false;
+        i.update(SelectionContext::World, &input, &info());
+        input.toggle_camera_mode = true;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(!i.active, "the ghost gate blocked activation");
+        input.player_ghost = false;
+        input.toggle_camera_mode = false;
+        i.update(SelectionContext::World, &input, &info());
+        input.toggle_camera_mode = true;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(i.active, "a live player activates again");
+        input.player_ghost = true;
+        input.toggle_camera_mode = false;
+        i.update(SelectionContext::World, &input, &info());
+        input.toggle_camera_mode = true;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(i.active, "the ghost gate blocked deactivation");
     }
 
     /// `EdgePlacement` (`:97-131`): left pins A, right pins B at the
@@ -2100,7 +2133,10 @@ mod tests {
             i.settings.transparent_background,
             "row 2 turns the transparent background on"
         );
-        // Row 6 (reset) at y + 20 + 6*20.
+        // Row 6 (reset) at y + 20 + 6*20. Seed the biome choice so the
+        // reset's `Settings.BiomeChoiceIndex = -1` (`CaptureInterface.cs:724`)
+        // is actually exercised.
+        i.settings.biome_choice_index = 3;
         input.mouse_y = (rect.y + 20 + 120 + 5) as f32;
         i.update(SelectionContext::World, &input, &info());
         assert!(i.settings.pack_image);

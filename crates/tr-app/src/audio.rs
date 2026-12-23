@@ -1087,6 +1087,7 @@ pub(crate) const NPC_CUSTOM_CUES: &[&str] = &[
     "dd2_ogre_hurt_0",
     "dd2_skeleton_death_0",
     "dd2_skeleton_hurt_0",
+    "dd2_wither_beast_crystal_impact_0",
     "dd2_wither_beast_death_0",
     "dd2_wither_beast_hurt_0",
     "dd2_wyvern_death_0",
@@ -5281,6 +5282,46 @@ impl Audio {
             .iter()
             .position(|s| s.sound_id == 2 && s.style == style)?;
         self.play_use_sound_scaled(idx as u16, x, y, pitch_offset, volume_scale, rng)
+    }
+
+    /// c17529 — the pre-pitched projectile cue: an id-2 `SoundID.ItemN` style
+    /// whose case-2 default pitch roll `Main.rand.Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) was ALREADY drawn inline at the queue
+    /// site on the `UpdateProjectiles` stream (the C# sound-before-dust
+    /// order, `Projectile.cs:57598-57606` / `:57041-57050`, and the
+    /// `latch_ai1` plays). Runs the same style façade as
+    /// [`Self::play_proj_sound_scaled`] — the audio-only `GetRandomPitch`
+    /// NextFloat and the attenuation gate run here, the item style takes the
+    /// pre-rolled pitch — and consumes NOTHING on `rng`.
+    pub fn play_proj_sound_prepitched(
+        &mut self,
+        style: i32,
+        x: f32,
+        y: f32,
+        pitch_offset: f32,
+        volume_scale: f32,
+        pitch_roll: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let (x, y) = (x.trunc(), y.trunc());
+        let idx = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.sound_id == 2 && s.style == style)?;
+        let style_def = crate::soundid::SOUND_STYLES.get(idx)?;
+        // `SoundEngine.cs:99` — the audio-only GetRandomPitch NextFloat; the
+        // attenuation gate and the playing guard run inside `play_item_style`.
+        let draw = self.sound_style_random.next_float();
+        let offset = pitch_offset + sound::get_random_pitch(style_def.pitch_variance, draw);
+        self.play_item_style(
+            idx as u16,
+            x,
+            y,
+            offset,
+            style_def.volume * volume_scale,
+            Some(pitch_roll),
+            rng,
+        )
     }
 
     /// The case-37 play (`LegacySoundPlayer.cs:1337-1347`): the caller passed

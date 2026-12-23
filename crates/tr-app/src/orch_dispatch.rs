@@ -66,6 +66,9 @@ pub(crate) mod d54_kind {
     pub const TOWN_SLIME_TRANSFORM: u8 = 26;
     pub const LOADOUT_CHANGE: u8 = 27;
     pub const DIGESTION: u8 = 29;
+    /// c20905: the three draw-path particle-only bodies (`ParticleOrchestraType.cs`
+    /// declaration-order bytes, matching `tile_draw_particles.rs:586/602/620`).
+    pub const POO_FLY: u8 = 31;
     pub const SHIMMER_TOWN_NPC: u8 = 32;
     pub const DEAD_CELLS_DOWN_DASH_EXPLOSION: u8 = 35;
     pub const DEAD_CELLS_BARNACLE_SHOT_FIRING: u8 = 36;
@@ -75,8 +78,12 @@ pub(crate) mod d54_kind {
     pub const DEAD_CELLS_BARREL_EXPLOSION: u8 = 42;
     pub const MOON_LORD_WHIP_HIT: u8 = 44;
     pub const RAINBOW_BOULDER1: u8 = 47;
+    /// c20905: `RainbowBoulder2` (48) and `NatureFly` (53) — the other two
+    /// particle-only bodies the tile draw path queues (`tile_draw_particles.rs`).
+    pub const RAINBOW_BOULDER2: u8 = 48;
     pub const RAINBOW_BOULDER3: u8 = 49;
     pub const RAINBOW_BOULDER4: u8 = 50;
+    pub const NATURE_FLY: u8 = 53;
     pub const MAGNET_SPHERE_BOLT: u8 = 56;
     pub const HEAT_RAY: u8 = 57;
     pub const SHADOWBEAM_HOSTILE: u8 = 58;

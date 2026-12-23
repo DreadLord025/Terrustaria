@@ -757,7 +757,7 @@ impl WaterfallManager {
                 k += 1;
             }
         }
-        // `WaterfallManager.cs:960-965`: the water-style then lavafall triple
+        // `WaterfallManager.cs:962-967`: the water-style then lavafall triple
         // stores, verbatim order.
         (
             AmbientScan {

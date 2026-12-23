@@ -2505,7 +2505,7 @@ pub enum ControlsAction {
 mod tests {
     use super::*;
 
-    /// `AssembleBindPanels` (`:295-314`): keyboard modes carry 3 groups,
+    /// `AssembleBindPanels` (`:274-320`): keyboard modes carry 3 groups,
     /// gamepads 5; group 0's list differs by device (LockOn only on the
     /// gamepad list, ToggleCreativeMenu only on the keyboard one).
     #[test]
@@ -2531,7 +2531,7 @@ mod tests {
         assert_eq!(assemble_groups(InputMode::XBoxGamepadUi).len(), 5);
     }
 
-    /// `CreateElementGroup` (`:388-433`): the thin pairs, the half-single
+    /// `CreateElementGroup` (`:394-439`): the thin pairs, the half-single
     /// rows (sp9/sp20 checked BEFORE the full-line list) and the full rows.
     /// The map list pairs its 6 binds into 3 thin lines + sp11 half-single.
     #[test]
@@ -2567,7 +2567,7 @@ mod tests {
         assert_eq!(hb[12].snap, "Wide");
     }
 
-    /// `CreateBindingGroup`'s height (`:382-384` + `UIList.cs:116-128`):
+    /// `CreateBindingGroup`'s height (`:388-390` + `UIList.cs:118-130`):
     /// lines × (30 + 5) + 30 + 16. The map group: 4 lines → 186.
     #[test]
     fn the_group_height_sums_the_list_padding() {
@@ -2577,7 +2577,7 @@ mod tests {
         assert_eq!(groups[2].height(), 7.0 * 35.0 + 46.0);
     }
 
-    /// The group tints (`:337-356`): base (33,43,79)*0.8 = (26,34,63,204),
+    /// The group tints (`:342-359`): base (33,43,79)*0.8 = (26,34,63,204),
     /// lerped 0.18 toward the accent, then MultiplyRGBA(111) for the rows.
     #[test]
     fn the_group_colours_lerp_then_multiply() {
@@ -2595,8 +2595,8 @@ mod tests {
         assert_eq!(group_panel_color(9), base);
     }
 
-    /// The tab flags → `FillList`'s mode (`:722-738`) and the border rule
-    /// (`:828-850`): Silver on the active tab, Black on the inactive,
+    /// The tab flags → `FillList`'s mode (`:733-749`) and the border rule
+    /// (`:839-861`): Silver on the active tab, Black on the inactive,
     /// OurFavoriteColor on the hovered one.
     #[test]
     fn the_tabs_select_the_mode_and_paint_the_borders() {
@@ -2614,7 +2614,7 @@ mod tests {
         let black = [0, 0, 0, 255];
         // Before any hover the borders rest at the ctor colours: Silver for
         // the active keyboard tab and `Color.Transparent` for the inactive
-        // gamepad one (`UIManageControls.cs:166,174`).
+        // gamepad one (`UIManageControls.cs:171,179`).
         assert_eq!(s.keyboard_borders(None), (silver, [0, 0, 0, 0]));
         assert_eq!(
             s.keyboard_borders(Some(false)),
@@ -2625,7 +2625,7 @@ mod tests {
         assert_eq!(s.keyboard_borders(Some(true)), (OUR_FAVORITE_COLOR, silver));
     }
 
-    /// `SnapButtonClick`/`RadialButtonClick` (`:740-810`): the Redigit
+    /// `SnapButtonClick`/`RadialButtonClick` (`:751-821`): the Redigit
     /// seed has Snap bound (sp1 on) — clicking sp1 clears it; clicking sp2
     /// then clears Snap (already empty) and binds Radial in BOTH modes.
     /// AllowEditing=false blocks both (no sound).
@@ -2658,7 +2658,7 @@ mod tests {
         assert!(!s.click_radial_toggle());
     }
 
-    /// The sp18 slider (`:597-617`): the fraction maps through (int)(f*301)
+    /// The sp18 slider (`:603-624`): the fraction maps through (int)(f*301)
     /// truncation; a full 1.0 lands on -1; the getter reads -1 back as 1.
     #[test]
     fn the_radial_hold_slider_truncates_and_wraps_to_off() {
@@ -2674,7 +2674,7 @@ mod tests {
         assert_eq!(s.registry.current().hotbar_radial_hold_time_required, 0);
     }
 
-    /// The sp19 slider (`:618-639`): the mouse set rounds banker's
+    /// The sp19 slider (`:625-650`): the mouse set rounds banker's
     /// (Lerp(4,12,0.5)=8 exact; 0.0625→4.5→4 ties-to-even); the gamepad
     /// step moves ONE tick and re-arms the 8-tick cooldown.
     #[test]
@@ -2723,7 +2723,7 @@ mod tests {
         assert!(!s.step_deadzone_slider("sp99", 1.0));
     }
 
-    /// The reset rows (`:499-548`) route through GetCopyableProfileName;
+    /// The reset rows (`:505-554`) route through GetCopyableProfileName;
     /// the invert toggles gate on AllowEditing while sp20/sp21/sp22 do not.
     #[test]
     fn the_reset_and_toggle_rows_keep_their_gates() {
@@ -3310,12 +3310,13 @@ mod tests {
         assert!(s.scroll > 0.0);
     }
 
-    /// `UIKeybindingSliderItem.cs:48-51`, `:94-105`: a press in the bar only
-    /// latches `rightLock` (`rightHover = _sliderIDInPage`, then
-    /// `rightLock = rightHover` while it was -1). The write
-    /// (`_SlideKeyboardAction(obj)`) sits behind `rightLock == _sliderIDInPage`
-    /// (`:97`), so the press frame does not write; the held frame that follows
-    /// rewrites the value every move.
+    /// `UIKeybindingSliderItem.cs:48-51`, `:94-105`: the hover frame before
+    /// the press latches `rightLock` (`rightHover = _sliderIDInPage`, then
+    /// `rightLock = rightHover` while it was -1), so on the press frame
+    /// `rightLock == _sliderIDInPage` and the write (`_SlideKeyboardAction(obj)`,
+    /// `:97-100`) fires at the clicked x. Held frames keep writing, and a held
+    /// pointer dragged into the bar latches `rightLock` even when the press
+    /// began outside it.
     #[test]
     fn the_slider_row_drags_after_the_press() {
         let mut s = ManageControlsState::new();
@@ -3339,19 +3340,34 @@ mod tests {
             1.0,
         );
         let press = Vec2::new(bar[0] + bar[2] * 0.25, bar[1] + bar[3] * 0.5);
-        let seeded = s.registry.current().triggers_deadzone;
         click_screen(&mut s, screen, press);
+        assert_eq!(s.slider_lock, Some("sp3"));
+        assert!(
+            (s.registry.current().triggers_deadzone - 0.25).abs() < 0.02,
+            "the press frame writes `_SlideKeyboardAction(obj)` (`:97-100`)"
+        );
+        // The next held frame keeps writing from the pointer.
+        s.drag(screen, Vec2::new(bar[0] + bar[2] * 0.8, press.y), true);
+        assert!((s.registry.current().triggers_deadzone - 0.8).abs() < 0.02);
+        s.release_drag();
+        assert_eq!(s.slider_lock, None);
+        // A held pointer dragged into the bar latches `rightLock` even when the
+        // press began outside it (`:102-105`); the latch frame writes nothing
+        // and the next held frame writes (`:97` precedes `:102`).
+        let seeded = s.registry.current().triggers_deadzone;
+        let outside = Vec2::new(bar[0] - 40.0, press.y);
+        assert!(crate::ui::in_rect(outside, row.rect));
+        s.drag(screen, outside, true);
+        assert_eq!(s.slider_lock, None, "outside the bar nothing latches");
+        s.drag(screen, press, true);
         assert_eq!(s.slider_lock, Some("sp3"));
         assert_eq!(
             s.registry.current().triggers_deadzone,
             seeded,
-            "the press frame only latches rightLock (`:97-105`)"
+            "the latch frame writes nothing (`:97` before `:102`)"
         );
-        // The next held frame has `rightLock == _sliderIDInPage` and writes.
         s.drag(screen, press, true);
         assert!((s.registry.current().triggers_deadzone - 0.25).abs() < 0.02);
-        s.drag(screen, Vec2::new(bar[0] + bar[2] * 0.8, press.y), true);
-        assert!((s.registry.current().triggers_deadzone - 0.8).abs() < 0.02);
         s.release_drag();
         assert_eq!(s.slider_lock, None);
     }

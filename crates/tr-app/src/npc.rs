@@ -4675,7 +4675,7 @@ pub struct Npc {
     /// (`:41504`). The death pass must not raise `downed_moon_lord` for
     /// them (the vanilla's flag rides the drama's `checkDead` only).
     pub moon_despawn_kill: bool,
-    /// S1-D-3: `NPC.PrepareForDeathAnimation` (`NPC.cs:78032-78038`) - the
+    /// S1-D-3: `NPC.PrepareForDeathAnimation` (`NPC.cs:78988-78994`) - the
     /// `checkDead` moon arms restore `life = lifeMax` + `dontTakeDamage`
     /// and hand the NPC its death phase (the parts `-2` + a True Eye, the
     /// core `2`). The flag keeps the death pass from re-crediting the
@@ -9991,7 +9991,7 @@ impl Npc {
             112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx),
             // `else if (this.aiStyle == 113)` (`NPC.cs:41537-41540`) — the
             // Windy Balloon (594).
-            113 => self.ai_113_balloon(world, player, rng),
+            113 => self.ai_113_balloon(world, player, rng, gore.as_deref_mut()),
             // `else if (this.aiStyle == 114)` (`NPC.cs:41541-41544`) — the
             // seven dragonflies (595-601).
             114 => self.ai_114_dragonfly(world, player, rng),
@@ -13852,9 +13852,10 @@ impl Npc {
         // eye-pop latch fires at the C#'s write order (`:86531`).
         self.capture_hit_dust(amount, dir);
         // S1-D-3 W-9 fishron wiring — `NPC.checkDead`'s 371 arm
-        // (`NPC.cs:78046-78051`): a struck Detonating Bubble does NOT
-        // die — the strike arms the 4-tick detonation and restores full
-        // life (`PrepareForDeathAnimation`, `:78032-78038`). RNG-free.
+        // (`NPC.cs:79002-79007`): a struck Detonating Bubble joins the 371
+        // arm + `PrepareForDeathAnimation` (`:78988-78994`), but the arm has
+        // NO `return`: the shared tail deactivates the slot on the strike
+        // tick (DeathSound, NPCLoot, `active = false`, `:79181`). RNG-free.
         if self.kind == NpcKind::DetonatingBubble && self.hp <= 0 {
             crate::npc_ai_style70::bubble_check_dead(self);
         }
@@ -13958,7 +13959,7 @@ impl Npc {
         // `StrikeNPC` has no `onGround` write.
         // `StrikeNPC`'s hit-dust tail — the `hurt` twin's capture.
         n.capture_hit_dust(amount, dir);
-        // S1-D-3 W-9: the checkDead 371 re-arm (the `hurt` twin above).
+        // S1-D-3 W-9: the checkDead 371 arm + shared death tail (the `hurt` twin above).
         if n.kind == NpcKind::DetonatingBubble && n.hp <= 0 {
             crate::npc_ai_style70::bubble_check_dead(n);
         }
@@ -14151,10 +14152,10 @@ impl Npc {
         // position), and the 133 eye-pop latch lands here (`:86531`).
         n.capture_hit_dust(amount, dir);
         // S1-D-3 W-9 fishron wiring — `NPC.checkDead`'s 371 arm
-        // (`NPC.cs:78046-78051`, reached from `StrikeNPC`'s `:81561`):
-        // a struck Detonating Bubble does NOT die — the strike arms the
-        // 4-tick detonation and restores full life
-        // (`PrepareForDeathAnimation`, `:78032-78038`). RNG-free.
+        // (`NPC.cs:79002-79007`, reached from `StrikeNPC`'s `:81561`):
+        // the arm has NO `return`, so the shared tail (DeathSound, NPCLoot,
+        // `active = false`, `:79181`) deactivates the struck bubble on the
+        // strike tick (`PrepareForDeathAnimation`, `:78988-78994`). RNG-free.
         if n.kind == NpcKind::DetonatingBubble && n.hp <= 0 {
             crate::npc_ai_style70::bubble_check_dead(n);
         }
@@ -14457,7 +14458,7 @@ impl Npc {
     }
 
     /// The Martian Officer's bubble lifecycle — `AI_003_Fighters`'s
-    /// type-383 block (`NPC.cs:56222-56251`), the small-kinds wiring
+    /// type-383 block (`NPC.cs:56867-56896`), the small-kinds wiring
     /// wave's ForceBubble seam. NOT the bubble's own aiStyle-72 arm
     /// (`npc_ai_style72::ai_style72`, the world-sim host pre-pass): this
     /// is the OFFICER's spawn request + `dontTakeDamage` shield. The
@@ -18257,16 +18258,28 @@ impl Npc {
 
     /// W4-d33 restored — the aiStyle-113 adapter (the Windy Balloon 594).
     /// The slave link rides the sim-stamped `balloon_slave_view`; the
-    /// scratch gore pool keeps the argument + pool draws on the caller's
-    /// stream in C# order (the solo `update_rng` convention).
-    fn ai_113_balloon(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// caller's live gore pool receives the pop burst (`NPC.cs:82792-82819`
+    /// HitEffect puts it into `Main.gore`); a scratch pool is used only when
+    /// no pool is threaded, keeping the argument + pool draws on the
+    /// caller's stream in C# order (the solo `update_rng` convention).
+    fn ai_113_balloon(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
         let cand = crate::npc_target::session_candidate(player);
         let wind = self.wind_speed_target;
         let slave = self.balloon_slave_view;
-        let mut gore = tr_core::gore::GorePool::new();
+        let mut scratch_gore = None;
+        let gore_ref: &mut tr_core::gore::GorePool = match gore {
+            Some(g) => g,
+            None => scratch_gore.insert(tr_core::gore::GorePool::new()),
+        };
         let mut env = crate::npc_ai_style113::Style113Env {
             world,
-            gore: &mut gore,
+            gore: gore_ref,
             rng,
             players: &[cand],
             wind_speed_target: wind,
@@ -18427,7 +18440,10 @@ impl Npc {
                 .push((s.projectile_type as u16, s.x, s.y, s.vx, s.vy, s.damage));
         }
         if let Some((x, y, rgb)) = out.light {
-            self.wants_ai_light.push((x as i32, y as i32, rgb));
+            // `Lighting.AddLight(Vector2, Vector3)` (`NPC.cs:48013`) truncates
+            // the pixel centre to tile cells: `(int)(position.X / 16f)`.
+            self.wants_ai_light
+                .push(((x / TILE_PX) as i32, (y / TILE_PX) as i32, rgb));
         }
         // A04/s059-3 — `NPC.cs:47263`/`:47268`/`:47293`:
         // `PlaySound(SoundID.Item170/172, ...)` (the attack pick + the charge
@@ -19154,7 +19170,7 @@ impl Npc {
             }
             NpcKind::MartianWalker => self.update_skeleton(world, player, dt),
             // The officer: the same aiStyle-3 walker, plus its own
-            // `AI_003_Fighters` bubble block (`NPC.cs:56222-56251`) — the
+            // `AI_003_Fighters` bubble block (`NPC.cs:56867-56896`) — the
             // small-kinds wiring wave's ForceBubble lifecycle seam. The
             // walker runs first (the C#'s fighter movement), then the
             // spawn request + the shield latch.
@@ -37261,7 +37277,11 @@ impl Npc {
             self.local_ai[1] = tr_core::slot::SlotId::INVALID.to_float();
         }
         // `:64170-64238` — the aura arm runs while ai[0] == 1.
+        // `:64170-64175` — the aura tick rewrites the persistent HitSound
+        // (`SoundID.DD2_WitherBeastCrystalImpact`) before incrementing ai[0].
         if self.ai[0] == 1.0 {
+            self.hit_sound_override =
+                Some(NpcHitCue::Kind("dd2_wither_beast_crystal_impact_0"));
             self.ai[0] += 1.0;
             // `:64176-64183` — the type-271 crystal dust gate (the dust body
             // is the visual lane; the gate draw still rides the stream).
@@ -51440,7 +51460,7 @@ mod tests {
     }
 
     /// The small-kinds wiring wave: the Martian Officer's bubble lifecycle
-    /// (`AI_003_Fighters`, `NPC.cs:56222-56251`). The spawn gate raises the
+    /// (`AI_003_Fighters`, `NPC.cs:56867-56896`). The spawn gate raises the
     /// request + the `localAI[0] = -1` latch; a living linked bubble shields
     /// the officer (`dontTakeDamage`); a dropped link starts the 180-tick
     /// re-spawn cooldown. WRITTEN, NOT RUN (code-only mode).
@@ -64809,6 +64829,30 @@ mod w4_d40_deadlysphere_drmanfly_tests {
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::CrimsonPenguin, SlimeVariant::Blue).net_id, 470);
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::ShadowFlameApparition, SlimeVariant::Blue).net_id, 472);
     }
+
+    /// c7521-c7525 witness: the Deadly Sphere (467) now runs the aiStyle-85
+    /// generic machine on the live axis (`NPC.cs:37329-37596`) instead of
+    /// freezing in `update_kind_ai`'s no-op. Open air + sight → phase 0
+    /// latches `ai[0] = 1` and phase 1 steers toward the player.
+    #[test]
+    fn c7521_deadly_sphere_runs_the_ai85_machine() {
+        let w = World::new("t".into(), 200, 200);
+        let mut p = Player::spawn(&w);
+        p.x = 80.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX;
+        let mut n = Npc::new(NpcKind::DeadlySphere, 40.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        let x0 = n.x;
+        let mut rng = UnifiedRandom::new(1);
+        // `Collision.CanHit(Center, player.Center)` in all-air reads true:
+        // phase 0 latches the approach (`NPC.cs:37335-37338`).
+        n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 1.0, "phase 0 latches the approach on sight");
+        for _ in 0..30 {
+            n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        }
+        assert!(n.vx > 0.0, "the approach steers toward the player");
+        assert!(n.x > x0, "the sphere moved toward the player ({} -> {})", x0, n.x);
+    }
 }
 
 /// W4-d40 (NPCID 421-490 roster wave): the BigMimicCorruption, BigMimicCrimson, BigMimicHallow, BigMimicJungle, Mothron
@@ -68186,7 +68230,7 @@ mod w3_arch_wiring_tests {
             "40 => self.axis_style40(world, player, rng, gore.as_deref_mut())",
             "73 => self.axis_style73(world, player, rng, dust, dust_ctx)",
             "112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx)",
-            "113 => self.ai_113_balloon(world, player, rng)",
+            "113 => self.ai_113_balloon(world, player, rng, gore.as_deref_mut())",
             "114 => self.ai_114_dragonfly(world, player, rng)",
         ] {
             assert!(src.contains(arm), "missing axis arm: {arm}");
@@ -70802,7 +70846,7 @@ mod f194_tests {
         balloon.collide_x = true; // the free-drift pop gate
         balloon.balloon_slave_view = None;
         let mut rng = UnifiedRandom::new(9);
-        balloon.ai_113_balloon(&w, &player, &mut rng);
+        balloon.ai_113_balloon(&w, &player, &mut rng, None);
         assert_eq!(balloon.hp, -1, "life = -1 (:48638)");
         assert!(balloon.moon_despawn_kill, "active=false bypass (no checkDead)");
         assert_eq!(balloon.damage_override, Some(0));

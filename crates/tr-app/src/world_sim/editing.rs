@@ -11955,7 +11955,7 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
             );
         }
     }
-    // `:51099-51125` — the useStyle-5 lantern mote (4262): the
+    // `Player.cs:51813-51839` — the useStyle-5 lantern mote (4262): the
     // `DontHoldItems` mount gate (55/56/61) then the Next(20) gate.
     if def.use_style == 5 && held.kind == 4262 {
         let mounted_blocks = p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61);
@@ -12842,6 +12842,9 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     for &(gx, gy) in &kill.ghost_summons {
         tombstone_ghost_summon(app, gx, gy, Some(crate::app::RngKey::UpdatePlayers));
     }
+    // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
+    // (`WorldGen.cs:48831-48850`).
+    drain_super_spawns(app, &kill, Some(crate::app::RngKey::UpdatePlayers));
     // `WorldGen.TileFrame`'s falling check (`WorldGen.cs:81380`): the tile
     // above the break loses its support and the falling kind spawns the
     // sandfall projectile (`SpawnFallingBlockProjectile`, `:86039-86090`).
@@ -13110,6 +13113,10 @@ pub(crate) fn replicated_break(
         for &(gx, gy) in &kill.ghost_summons {
             tombstone_ghost_summon(app, gx, gy, None);
         }
+        // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
+        // (`WorldGen.cs:48831-48850`) — the `Main.netMode != 1` host gate is
+        // this `spawn_drops` arm (a client receives the net messages instead).
+        drain_super_spawns(app, &kill, None);
     }
     // B3-3 / B3-5 — the armour mannequin/womannequin stored piece and the
     // thorn / cracked-brick debris projectiles (`WorldGen.cs:63561-63604`,
@@ -13452,6 +13459,74 @@ fn drain_kill_check_cues(app: &mut App, kill: &edit::TileKill, key: crate::app::
     }
 }
 
+/// `WorldGen.CheckSuper`'s break spawns (`WorldGen.cs:48831-48850`): the dry
+/// 444 Bee Hive spawns projectile 655 at the origin centre (`:48849`), and the
+/// 485 Antlion Eggs spawn up to one Larvae Antlion 582 at the origin bottom
+/// (`:48833-48845`). `key` is the break's `Main.rand` stream (`None` = the net
+/// reader's bare global stream); only the `NPC.NewNPC` getGoodWorld `Next(3)`
+/// draw reads it.
+fn drain_super_spawns(app: &mut App, kill: &edit::TileKill, key: Option<crate::app::RngKey>) {
+    for &(ox, oy, kind) in &kill.super_projectile_spawns {
+        let _ = app.projectiles.spawn_with_data(
+            kind,
+            ox as f32 * TILE_PX + 16.0,
+            oy as f32 * TILE_PX + 16.0,
+            0.0,
+            0.0,
+            0,
+            0.0,
+        );
+    }
+    for &(ox, oy, npc_id) in &kill.super_npc_spawns {
+        // `NPC.GetAvailableAmountOfNPCsToSpawnUpToSlot(1, 100)`
+        // (`NPC.cs:81614-81633`): the port's `npcs` holds only active NPCs,
+        // so one free slot among the first 100 exists iff fewer than 100 live.
+        if app.npcs.len() >= 100 {
+            continue;
+        }
+        // `NPC.NewNPC`'s getGoodWorld `Main.rand.Next(3)` (`NPC.cs:81731`):
+        // one draw per spawn on the break's `Main.rand` stream (582 is not one
+        // of the 46/62 remapped ids).
+        if app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            match key {
+                Some(k) => {
+                    app.rngs.stream(k).next();
+                }
+                None => {
+                    app.rngs.global().next();
+                }
+            }
+        }
+        let Some((kind, _)) = crate::npc::kind_from_net_id(i32::from(npc_id)) else {
+            continue;
+        };
+        let (w, h) = kind.size();
+        // `NPC.NewNPC(..., ox*16, oy*16+32, 582)` sets `Bottom = (X, Y)`
+        // (`NPC.cs:81749`): the top-left is `(X - w/2, Y - h)`.
+        let (x, y) = (ox as f32 * TILE_PX, oy as f32 * TILE_PX + 32.0);
+        let ai_style = kind.ai_style() as i32;
+        let mut npc = Npc::new(kind, x - w * 0.5, y - h, 0, 0.0);
+        npc.hp = npc.max_hp;
+        // `Main.npc[num15].TargetClosest()` (`WorldGen.cs:48837`) — the
+        // RNG-free scan over the session player (sets target + direction).
+        if let Some(p) = app.player.as_ref() {
+            let cand = crate::npc_target::session_candidate_for(p, kind);
+            crate::npc_target::target_closest(&mut npc, &app.world, &[cand], true, ai_style, 0);
+        }
+        // `velocity = new Vector2(direction * 1.5f, -5f)` (`:48838`).
+        npc.vx = npc.facing as f32 * 1.5;
+        npc.vy = -5.0;
+        // `CanBeReplacedByOtherNPCs = true` (`:48839`) has no port field.
+        // `GetImmuneTime(-1, 20)` (`:48843`): fromWho -1 fills every slot.
+        npc.immune = [20; 256];
+        app.npcs.push(npc);
+    }
+}
+
 /// Drains the coordinate-bearing non-drop `TileKill` channels of one record
 /// after its drops: the armour/mannequin pieces, the thorn/cracked-brick
 /// debris projectiles, the 419 logic-lamp poke and the palm/mushroom canopy
@@ -13472,6 +13547,9 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     for &(gx, gy) in &kill.ghost_summons {
         tombstone_ghost_summon(app, gx, gy, Some(key));
     }
+    // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
+    // (`WorldGen.cs:48831-48850`).
+    drain_super_spawns(app, kill, Some(key));
     for (bx, by, ptype) in &kill.brick_debris {
         let damage = if *ptype == 40 { 15 } else { 20 };
         let _ = app.projectiles.spawn_with_data(
@@ -13888,6 +13966,12 @@ fn push_object_drop_event(
     events: &mut Vec<(u16, u32, f32, f32)>,
     main_rng: &mut UnifiedRandom,
 ) {
+    // Explicit-prefix object drops (TE stored items / rack 334) are spawned by
+    // the caller through `items::spawn_prefixed_object_drops` so the carried
+    // `item.prefix` survives; they never ride the prefix-less event lane.
+    if drop.prefix.is_some() {
+        return;
+    }
     let id = drop
         .item
         .map(|item| item as u16)
@@ -32928,10 +33012,14 @@ mod loot_summon_tests {
         assert_eq!(app.inventory[app.selected].count, 1, "the refusal is free");
         app.scene_metrics.zone_jungle = true;
         assert!(use_boss_summon_item(&mut app));
-        assert!(
-            app.npcs
-                .iter()
-                .any(|n| n.kind == NpcKind::QueenBee && n.hp > 0)
+        // `Player.cs:44294-44297` routes the Abeemination through
+        // `NPC.SpawnOnPlayer(plr, 222)`; its 500×50 scan needs solid ground
+        // and the 8×8 `flow_app` world has none, so the use is accepted and
+        // paid but no Queen Bee lands (the scan/stamp witness is
+        // `npcs.rs::c25544_spawn_queen_bee_on_player_stamps_the_spawn`).
+        assert_eq!(
+            app.inventory[app.selected].count, 0,
+            "the Abeemination use paid one"
         );
     }
 
@@ -33472,10 +33560,14 @@ mod loot_summon_tests {
         let before = app.audio.played_count();
         assert!(use_boss_summon_item(&mut app));
         assert_eq!(app.audio.played_count(), before + 1, "the Item173 chime");
-        assert_eq!(
+        // The case-2 pitch roll is no longer the ONLY draw: the Abeemination
+        // then runs `NPC.SpawnOnPlayer(plr, 222)` whose 500×50 candidate scan
+        // draws `Main.rand.Next(spawnArea)` per candidate on the same
+        // `UpdatePlayers` stream (`NPC.cs:81564-81565`).
+        assert_ne!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             mirror,
-            "the Item173 case-2 pitch is the only draw"
+            "the Item173 pitch + the SpawnOnPlayer scan draws advance the stream"
         );
         // W4-e10 — the Deer Thing 5120 (`Player.cs:43906-43918`): the
         // ZoneSnow gate refuses off-biome (no cue, stack intact); in the
@@ -38297,8 +38389,8 @@ mod wall_placement_tests {
         set_wall(&mut w, 10, 10, 2); // unsafe dirt wall
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 93, 5); // Wood Wall → 4
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4, "converted to wood");
         // The unsafe dirt wall (2) drops NOTHING (`kill_wall_drop(2) == 0`).
@@ -38316,8 +38408,8 @@ mod wall_placement_tests {
         w.downed_skeletron = true; // the progression gate opens
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 135, 5); // Blue Brick Wall → 17
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 17);
         assert!(
@@ -38339,8 +38431,8 @@ mod wall_placement_tests {
         }
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 93, 5);
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         // The hole (10,10) is filled by the main placement.
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4);
@@ -38366,14 +38458,34 @@ mod wall_placement_tests {
         set_wall(&mut w, 10, 11, 4);
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 93, 5);
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         // Main placement fills (10,10); the fill then sees (11,10) enclosed
         // on all four sides (10,10 / 12,10 / 11,9 / 11,11) and fills it too.
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4);
         assert_eq!(app.world.tile(11, 10).unwrap().wall, 4, "the fill closed the hole");
         assert_eq!(app.inventory[app.selected].count, 3, "two items consumed");
+    }
+
+    /// The fill guard reads the PRE-placement stack (`Player.cs:40028`,
+    /// consumed later in `ItemCheck`, `:43691-43730`): with exactly 2 walls
+    /// the guard still sees 2, so the enclosed hole fills.
+    #[test]
+    fn s1_p_i33_fill_empty_space_reads_the_pre_decrement_stack() {
+        let mut w = empty_world();
+        set_wall(&mut w, 12, 10, 4);
+        set_wall(&mut w, 11, 9, 4);
+        set_wall(&mut w, 11, 11, 4);
+        set_wall(&mut w, 10, 11, 4);
+        let mut app = wall_app(w, 10, 10);
+        hold_wall(&mut app, 93, 2); // exactly 2: the guard sees stack 2, not 1
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, 1.0 / 60.0, SCREEN);
+        assert_eq!(app.world.tile(10, 10).unwrap().wall, 4);
+        assert_eq!(app.world.tile(11, 10).unwrap().wall, 4, "the fill closed the hole");
+        assert_eq!(app.inventory[app.selected].count, 0, "both walls consumed");
     }
 
     /// The last item never fills (`Player.cs:39638`): with `stack == 1` the
@@ -38389,8 +38501,8 @@ mod wall_placement_tests {
         set_wall(&mut w, 10, 11, 4);
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 93, 1); // the last item
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4);
         assert_eq!(app.world.tile(11, 10).unwrap().wall, 0, "no fill on the last item");
@@ -38413,14 +38525,18 @@ mod wall_placement_tests {
         hold_wall(&mut app, 93, 5); // Wood Wall → 4
         // Toggle OFF: `builderAccStatus[10] = 1` (`Main.cs:42545`).
         app.player.as_mut().unwrap().builder_acc_status[10] = 1;
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 2, "no conversion while OFF");
         assert_eq!(app.inventory[app.selected].count, 5, "no item consumed");
-        // Toggle back ON: the conversion lands (the i33 route).
+        // Toggle back ON: the conversion lands (the i33 route). Release and
+        // re-press the left button (the fresh use edge the place gate needs).
         app.player.as_mut().unwrap().builder_acc_status[10] = 0;
-        app.place_prev_down = false;
+        app.mine_down = false;
+        update_editing(&mut app, 1.0 / 60.0, SCREEN);
+        app.mine_down = true;
+        app.mine_prev_down = false;
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4, "converted while ON");
         assert_eq!(app.inventory[app.selected].count, 4, "one item consumed");
@@ -39468,17 +39584,14 @@ mod extractinator_use_gate_tests {
     /// trader arm fires (Shadow Scale → Tissue Sample), the swing starts and
     /// the stack decrements. C# `PlaceThing_ItemInExtractinator`
     /// (`Player.cs:42068`) requires `controlUseItem` = the LEFT button
-    /// (`TriggersSet.cs:837-842`); the port routes the whole `PlaceThing`
-    /// family through `place_down` (the documented RMB family deviation,
-    /// `editing.rs:8623`/`loop.rs`), so this witness pins the DEVIATED RMB
-    /// path. The C# left-button witness is
-    /// `c2753_the_consumable_trades_on_lmb_over_the_chlorophyte_extractinator`
-    /// below.
+    /// (`TriggersSet.cs:837-842`), which the port maps to `mine_down`
+    /// (c24172 — the old RMB `place_down` deviation is gone); the c2753
+    /// witness below pins the same left-button path.
     #[test]
     fn w4_f47_the_consumable_uses_over_the_extractinator() {
         let mut app = gate_app(86, Some(642)); // Shadow Scale over 642
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.mine_down = true;
+        app.mine_prev_down = false;
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(app.swing > 0.0, "the swing started over the extractinator");
         assert_eq!(app.inventory[app.selected].count, 4, "one traded");

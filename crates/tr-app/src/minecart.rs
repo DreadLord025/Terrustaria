@@ -2084,7 +2084,7 @@ pub(crate) fn wheel_sparks_with(
 pub(crate) fn rolling_wheel_sparks(
     sounds: &mut Vec<CartCue>,
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut u64,
+    rng: &mut tr_core::UnifiedRandom,
     position: Vec2,
     width: i32,
     height: i32,
@@ -4082,10 +4082,11 @@ mod tests {
     /// `want` sparks — the gate rolls interleave with the per-spark request
     /// rolls (side + the two speed args), so the wanted gate outcomes sit at
     /// strided stream positions only the real roll order knows.
-    fn seed_with_spark_count(vel_x: f32, want: usize) -> u64 {
+    fn seed_with_spark_count(vel_x: f32, want: usize) -> tr_core::UnifiedRandom {
         for s in 1u64.. {
+            let seed = tr_core::UnifiedRandom::new(s as i32);
+            let mut rng = seed.clone();
             let mut sparks = Vec::new();
-            let mut rng = s;
             rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut sparks,
@@ -4099,7 +4100,7 @@ mod tests {
                 SparkVariant::Sparks,
             );
             if sparks.len() == want {
-                return s;
+                return seed;
             }
         }
         unreachable!()
@@ -4153,20 +4154,14 @@ mod tests {
     /// share one stream state, exactly like the tick → drain handoff.
     fn spawn_one(at: Vec2, rot: f32, seed: u64) -> (tr_core::particles::DustPool, usize) {
         let mut queue = Vec::new();
-        let mut rng = seed;
+        let mut rng = tr_core::UnifiedRandom::new(seed as i32);
         wheel_sparks(&mut queue, &mut rng, at, 20, 52, 1, rot, SparkVariant::Sparks);
         let mut pool = tr_core::particles::DustPool::new();
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
         let mut idx = tr_core::particles::DUST_SENTINEL;
         for s in &queue {
-            idx = spawn_spark(
-                &mut pool,
-                &mut crate::app::SplitmixRand(&mut rng),
-                &ctx,
-                &world,
-                *s,
-            );
+            idx = spawn_spark(&mut pool, &mut rng, &ctx, &world, *s);
         }
         (pool, idx)
     }
@@ -4251,7 +4246,7 @@ mod tests {
     #[test]
     fn wheel_sparks_lands_on_the_magnet_point_with_the_requested_count() {
         let mut queue = Vec::new();
-        let mut rng = 7u64;
+        let mut rng = tr_core::UnifiedRandom::new(7);
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 10, 0.0, SparkVariant::Sparks);
         assert_eq!(queue.len(), 10, "the landing burst's count");
         let at = magnet_position(SPARK_POS, 20, 52);
@@ -4407,10 +4402,10 @@ mod tests {
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
         let mut pool = tr_core::particles::DustPool::new();
-        let mut rng = 42u64;
+        let mut rng = tr_core::UnifiedRandom::new(42);
         let idx = spawn_spark(
             &mut pool,
-            &mut crate::app::SplitmixRand(&mut rng),
+            &mut rng,
             &ctx,
             &world,
             SparkSpawn {
@@ -4432,7 +4427,7 @@ mod tests {
         let pos0 = pool.slot(idx).position;
         tick(
             &mut pool,
-            &mut crate::app::SplitmixRand(&mut rng),
+            &mut rng,
             6000,
             Vec2::ZERO,
             Vec2::new(1600.0, 900.0),
@@ -4459,7 +4454,7 @@ mod tests {
         }
         tick(
             &mut pool,
-            &mut crate::app::SplitmixRand(&mut rng),
+            &mut rng,
             6000,
             Vec2::ZERO,
             Vec2::new(1600.0, 900.0),
@@ -4524,10 +4519,10 @@ mod tests {
                 ..spark_ctx()
             };
             let mut pool = tr_core::particles::DustPool::new();
-            let mut rng = 42u64;
+            let mut rng = tr_core::UnifiedRandom::new(42);
             let idx = spawn_spark(
                 &mut pool,
-                &mut crate::app::SplitmixRand(&mut rng),
+                &mut rng,
                 &ctx,
                 &world,
                 SparkSpawn {

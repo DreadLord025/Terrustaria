@@ -704,4 +704,19 @@ mod tests {
             drain(&mut dust);
         }
     }
+
+    /// c20905 — `Spawn_RainbowBoulder2` (`:1562-1587`): four `NextFloat`
+    /// draws (hue1, rotation, scale, hue2), no dust.
+    #[test]
+    fn c20905_rainbow_boulder2_draws_match_the_oracle() {
+        let mut rng = UnifiedRandom::new(54);
+        let mut probe = UnifiedRandom::new(54);
+        for i in 0..100 {
+            rainbow_boulder2(&mut rng, Vec2::new(1600.0, 1600.0), Vec2::new(2.0, 1.0));
+            for _ in 0..4 {
+                probe.next_float();
+            }
+            assert_eq!(rng.peek(), probe.peek(), "rainbow_boulder2 stream @{i}");
+        }
+    }
 }

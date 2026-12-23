@@ -1194,6 +1194,17 @@ pub(crate) struct VortexStealthDust {
     pub(crate) cy: f32,
 }
 
+/// One queued Stardust Guardian rest-spot dust ring (`Player.cs:57767-57781`):
+/// the rest target point + `Player.miscCounter` at the `UpdateMinionTarget`
+/// read. The drain (`player_dust::drain_stardust_guardian_dust`) emits the
+/// three type-135 dusts on the `UpdatePlayers` stream.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StardustGuardianDust {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) misc_counter: u32,
+}
+
 /// One queued petrify-transition dust burst (`Player.cs:25226-25233`): the
 /// tick snapshots the box at the stoned-edge moment; the drain
 /// (`player_dust::drain_stoned_dust`) replays the 20 type-1 puffs + the per-puff
@@ -28608,13 +28619,13 @@ impl Player {
     /// `Player.TryBouncingBlocks` (`Player.cs:35158-35221`): a fast vertical
     /// move touching a bouncy tile (`Main.tileBouncy`: 371/448/446/447) flips
     /// and damps Y, snaps the body above/below the cell and re-arms the fall
-    /// origin (F1-18). `FloorVisuals` is the caller's draw seam.
+    /// origin (F1-18). `FloorVisuals(Falling)` runs after the snap (`:35190`).
     fn try_bouncing_blocks_at(
         &mut self,
         world: &World,
         pos: &mut [f32; 2],
         vel: &mut [f32; 2],
-        _falling: bool,
+        falling: bool,
     ) {
         // `:35160` — dry, not shimmering, and moving at least 5 px/tick.
         if self.wet || self.shimmering || !(vel[1] >= 5.0 || vel[1] <= -5.0) {
@@ -28636,7 +28647,8 @@ impl Player {
             vel[1] = vel[1].clamp(-13.0, 13.0);
         }
         pos[1] = num3 as f32 * 16.0 - (if vel[1] < 0.0 { self.body_height() } else { -16.0 });
-        // `:35190` `FloorVisuals(Falling)` is the draw seam.
+        // `:35190` — `FloorVisuals(Falling)` runs on the bounce.
+        self.floor_visuals(world, falling);
         // `:35216-35220`.
         vel[1] = vel[1].clamp(-20.0, 20.0);
         if vel[1] < 0.0 {
@@ -35059,11 +35071,12 @@ mod tests {
         assert!(p.y > rest_y + 16.0, "the down pull drops through the platform: {} vs {rest_y}", p.y);
     }
 
-    /// `Player.cs:20076,20106`: the overspeed continuation is gated on
-    /// `dashDelay >= 0` — no input acceleration while dashing (the decay
-    /// runs instead).
+    /// `Player.cs:27525-27531` (the wings glide cap: `velocity.Y =
+    /// maxFallSpeed / 3f` on the rebased `maxFallSpeed`), `:24616` (the
+    /// every-tick `maxFallSpeed += 0.01f`) and `:27220-27223` (holding jump
+    /// airborne refreshes `fallStart`).
     #[test]
-    fn no_input_acceleration_while_dashing() {
+    fn wings_glide_cap_and_fall_start_refresh() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.equipped[3] = 492; // Demon Wings
@@ -35085,6 +35098,49 @@ mod tests {
         assert_eq!(p.fall_start, (p.y / TILE_PX) as i32, "the origin refreshes");
     }
 
+    /// `Player.cs:20076,20106`: the overspeed continuation (above
+    /// `maxRunSpeed`, below `accRunSpeed`) is gated on `dashDelay >= 0` — no
+    /// input acceleration while dashing (`dashDelay < 0`), the grounded decay
+    /// runs instead.
+    #[test]
+    fn no_input_acceleration_while_dashing() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..120 {
+            p.update(&w, PlayerInput::default());
+        }
+        p.equipped[3] = 54; // Hermes Boots: accRunSpeed = 6 (`:15105-15108`)
+        p.update(&w, PlayerInput::default());
+        let acc_run = p.acc_run_speed_value();
+        let max_run = p.max_run_speed_value();
+        let slow = p.run_slowdown_value();
+        assert!(acc_run > max_run && slow > 0.0, "{acc_run} > {max_run}");
+        let v0 = max_run + 1.0;
+        p.vy = 0.0;
+        p.control_left = false;
+        p.control_right = true;
+        // dashDelay < 0: the `:20106` arm is skipped, the grounded friction
+        // (`:20172-20186`) decays vx by runSlowdown.
+        p.dash_delay = -1;
+        p.vx = v0;
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
+        assert!(
+            (p.vx - (v0 - slow)).abs() < 1e-4,
+            "dashing decays by runSlowdown: {} vs {}",
+            p.vx,
+            v0 - slow
+        );
+        // dashDelay >= 0: the arm runs and adds runAcceleration * 0.2.
+        p.dash_delay = 0;
+        p.vx = v0;
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
+        assert!(
+            p.vx > v0,
+            "the open gate accelerates toward accRunSpeed: {} vs {v0}",
+            p.vx
+        );
+    }
+
     /// `Player.cs:25541`: `!hasWings` gates the fall damage — any equipped
     /// wings nullify it (PHYS-2's field, armed here).
     #[test]
@@ -35103,13 +35159,14 @@ mod tests {
         assert!(p.on_ground && p.hp == 100, "no fall damage with wings");
     }
 
-    /// `Player.cs:27591-27611`: the hover wings holding down dampen vy
-    /// toward the float.
+    /// `Player.cs:27591-27603`: the hover-down wings holding down dampen vy
+    /// toward the float (wing 22 = Hoverboard, `Item.cs:17227-17231`).
     #[test]
     fn hover_wings_dampen_the_descent() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        // Bee Wings (1866 → `ArmorIDs.Wing` 22, the `HasDownHoverStats` row).
+        // Hoverboard (1866 → `ArmorIDs.Wing.Hoverboard` 22, the hover/0.9 arm
+        // at `Player.cs:27591`; Bee Wings is item 1515 / wing id 15).
         p.equipped[3] = 1866;
         p.wing_time = 170.0;
         p.vy = 3.0;

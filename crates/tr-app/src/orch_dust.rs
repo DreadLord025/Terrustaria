@@ -641,4 +641,39 @@ mod tests {
             drain(&mut dust);
         }
     }
+
+    /// c20905 — `Spawn_PooFly` (`:2326-2335`) and `Spawn_NatureFly`
+    /// (`:1323-1334`): the particle renderer is skipped and
+    /// `CountParticlesInUse()` is 0 in the port, so only the argument draws
+    /// run (PooFly: Prepare's Next(8)/Next(5)/2×circular/2×circular/Next(6);
+    /// NatureFly: 3 hsl NextFloat + Next(180, 301) then the same Prepare).
+    #[test]
+    fn c20905_poo_fly_and_nature_fly_draws_match_the_oracle() {
+        let mut rng = UnifiedRandom::new(54);
+        let mut probe = UnifiedRandom::new(54);
+        for i in 0..100 {
+            poo_fly(&mut rng, Vec2::new(1600.0, 1600.0));
+            probe.next_max(8);
+            probe.next_max(5);
+            circular(&mut probe);
+            circular(&mut probe);
+            probe.next_max(6);
+            assert_eq!(rng.peek(), probe.peek(), "poo_fly stream @{i}");
+        }
+        let mut rng = UnifiedRandom::new(54);
+        let mut probe = UnifiedRandom::new(54);
+        for i in 0..100 {
+            nature_fly(&mut rng, Vec2::new(1600.0, 1600.0));
+            probe.next_float();
+            probe.next_float();
+            probe.next_float();
+            probe.next_range(180, 301);
+            probe.next_max(8);
+            probe.next_max(5);
+            circular(&mut probe);
+            circular(&mut probe);
+            probe.next_max(6);
+            assert_eq!(rng.peek(), probe.peek(), "nature_fly stream @{i}");
+        }
+    }
 }

@@ -120,6 +120,15 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[275]` (`Images/Extra_275`): the legs-60 companion
     /// on body 71's front shoulder (`PlayerDrawLayers.cs:3754-3761`).
     pub(crate) extra_275: Option<BgTex>,
+    /// `TextureAssets.Extra[64]` (`Images/Extra_64`): the Nebula Arcanum
+    /// (3476) 9-frame held-item strip (`PlayerDrawLayers.cs:3340-3349`).
+    pub(crate) extra_64: Option<BgTex>,
+    /// `TextureAssets.Extra[92]` (`Images/Extra_92`): the Lawn Mower (4049)
+    /// 4-frame held-item strip (`PlayerDrawLayers.cs:3353-3360`).
+    pub(crate) extra_92: Option<BgTex>,
+    /// `TextureAssets.Extra[174]` (`Images/Extra_174`): the 5462 charged-shot
+    /// muzzle bursts (`PlayerDrawLayers.cs:3531-3537`).
+    pub(crate) extra_174: Option<BgTex>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
     /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
     /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
@@ -278,6 +287,9 @@ impl Default for PlayerAssets {
             extra_105: None,
             extra_277: None,
             extra_275: None,
+            extra_64: None,
+            extra_92: None,
+            extra_174: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_body_legacy: Vec::new(),
@@ -420,6 +432,9 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         extra_105: sky_tex(atlas, "Extra_105", None),
         extra_277: sky_tex(atlas, "Extra_277", None),
         extra_275: sky_tex(atlas, "Extra_275", None),
+        extra_64: sky_tex(atlas, "Extra_64", None),
+        extra_92: sky_tex(atlas, "Extra_92", None),
+        extra_174: sky_tex(atlas, "Extra_174", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
         // 163-186` indexes by the armor slot: file number == slot).
@@ -5264,6 +5279,10 @@ fn player_draw_layers_with_shadow(
         ess_scale: 1.0,
         disco: [1.0, 0.0, 0.0],
         stealth: player.stealth,
+        shroomite_stealth: player.shroomite_stealth,
+        set_vortex: player.set_vortex,
+        is_display_doll_or_inanimate: player.is_display_doll_or_inanimate,
+        selected_drawn_projectile: selected_drawn_projectile,
         head_armor,
         invis: player.invis,
         body_armor,
@@ -5374,6 +5393,20 @@ fn player_draw_layers_with_shadow(
         // live copy; the ghost copies pass the `DrawPlayer` shadow value.
         shadow,
         misc_counter: player.misc_counter,
+        rabbit_order_frame: 0,
+        baby_bird: player.baby_bird,
+        hat_stacks_4955: {
+            let n = (player.equipped[0] == 4955) as i32 + (player.equipped[10] == 4955) as i32;
+            n.min(2)
+        },
+        hat_stacks_205: {
+            let n = (player.equipped[0] == 205) as i32 + (player.equipped[10] == 205) as i32;
+            n.min(2)
+        },
+        hat_stacks_5004: {
+            let n = (player.equipped[0] == 5004) as i32 + (player.equipped[10] == 5004) as i32;
+            n.min(2)
+        },
         velocity_y: player.vy,
         carpet_frame: player.carpet_frame,
         portable_stool: player.portable_stool_in_use,
@@ -5394,6 +5427,8 @@ fn player_draw_layers_with_shadow(
         c_face_mask: acc.c_face_mask,
         coat: acc.coat,
         c_coat: acc.c_coat,
+        c_carpet: acc.c_carpet,
+        c_portable_stool: acc.c_portable_stool,
         c_shield: acc.c_shield,
         skin_variant: player.skin_variant as i32,
         owned_large_gems: player.owned_large_gems,
@@ -7477,10 +7512,12 @@ fn bound_town_slime_old_draw(n: &Npc, anchor: [f32; 2]) -> ([f32; 2], f32, [f32;
 }
 
 /// F533 c2110 (a16-099) — `Main.cs:26026-26039`: when the 685 is grounded
-/// the C# floors the screen-space `vector61` and snaps X onto the 16-px
-/// grid when within 2 px (`num245 = vector61.X % 16f`, the C# remainder).
-/// Returns the world-space anchor whose screen projection is the snapped
-/// one; `snap_to_screen`'s flooring twin.
+/// the C# floors `vector61` and snaps X onto the 16-px grid when within
+/// 2 px (`num245 = vector61.X % 16f`, the C# remainder). `vector61` is in
+/// PRE-zoom screen units (camera-relative world px: `position - screenPos`
+/// where `screenPos = camera - screen / (2 * zoom)`; the SpriteBatch zoom
+/// transform is applied only at Draw), so the floor and `% 16` snap run on
+/// `anchor - camera + screen / (2 * zoom)` and the camera is added back.
 fn bound_town_slime_old_snap(
     anchor: [f32; 2],
     vy: f32,
@@ -7491,10 +7528,10 @@ fn bound_town_slime_old_snap(
     if vy != 0.0 {
         return anchor;
     }
-    let sx = (anchor[0] - camera.x) * zoom + screen.x * 0.5;
-    let sy = (anchor[1] - camera.y) * zoom + screen.y * 0.5;
-    let mut fx = sx.floor();
-    let fy = sy.floor();
+    let hx = screen.x * 0.5 / zoom;
+    let hy = screen.y * 0.5 / zoom;
+    let mut fx = (anchor[0] - camera.x + hx).floor();
+    let fy = (anchor[1] - camera.y + hy).floor();
     let num245 = fx % 16.0;
     if num245 < 2.0 {
         fx -= num245;
@@ -7502,10 +7539,7 @@ fn bound_town_slime_old_snap(
     if num245 > 14.0 {
         fx += 16.0 - num245;
     }
-    [
-        camera.x + (fx - screen.x * 0.5) / zoom,
-        camera.y + (fy - screen.y * 0.5) / zoom,
-    ]
+    [camera.x + fx - hx, camera.y + fy - hy]
 }
 
 /// F533 c2111 (a16-100) — `Main.cs:23262-23295`: the Librarian Skeleton's
@@ -7570,16 +7604,14 @@ fn foxparks_ghost_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
 }
 
 /// F533 c2111 (a16-102) — `Main.cs:24323-24331`: the two Foxparks ghost
-/// offsets. The C# consumes two `Utils.RandomInt(ref TileFrameSeed, -1, 2)`
-/// draws per copy and then zeroes copy 0's offset (the draws still
-/// happen); the port pins the seed from `(uid, frame)` (the Pumpking-face
-/// convention) because `Main.TileFrameSeed` is a global stream the port
-/// cannot share across passes.
-fn foxparks_ghost_offsets(n: &Npc) -> [[f32; 2]; 2] {
-    let mut seed = ((n.uid as i32)
-        .wrapping_mul(0x9E37)
-        .wrapping_add(n.frame() as i32) as u64)
-        ^ 0x9E37_79B9_7F4A_7C15;
+/// offsets. The C# copies the shared static `Main.TileFrameSeed` into a
+/// local `seed`, consumes two `Utils.RandomInt(ref seed, -1, 2)` draws per
+/// copy and zeroes copy 0's offset (the draws still happen); the local seed
+/// is never written back, so every 696 in a frame gets the same 3rd/4th
+/// draws of the frame's `TileFrameSeed`. `tr_core::flame::tile_frame_seed_at`
+/// reproduces that shared stream.
+fn foxparks_ghost_offsets(anim_time: f32) -> [[f32; 2]; 2] {
+    let mut seed = tr_core::flame::tile_frame_seed_at(anim_time);
     let mut out = [[0.0f32; 2]; 2];
     for slot in out.iter_mut() {
         let jx = tr_core::flame::random_int(&mut seed, -1, 2) as f32;
@@ -8310,10 +8342,174 @@ pub(crate) fn draw_npcs(
                         r.push_sprite_rot(top_left, [16.0, 16.0], frame.uv, statue_tint, n.rotation);
                         quads += 1;
                     }
+                        r.push_sprite_rot(top_left, [16.0, 16.0], frame.uv, statue_tint, n.rotation);
+                        quads += 1;
+                    }
                 }
                 continue;
             }
         }
+        // c19901/c19903/c19904/c19905 — `Main.cs:24590-24666` (`case 549`,
+        // DD2LanePortal): draws its OWN sheet NPC_549 at `Centre` with
+        // `origin = (70, 135)`, the `localAI[0]` grow-in scale/alpha, the
+        // >=120 second copy, the three `DrawElderEye` draws (`Extra[78]`) and
+        // the <120 three-copy ring. The portal is NOT one of the four Lunar
+        // pillars (`Main.cs:24677-24681`).
+        if n.kind == NpcKind::DD2LanePortal {
+            if let Some(tex) = assets.npc_sheet(549) {
+                let pd_fade = 1.0 - n.alpha as f32 / 255.0;
+                let fh = vanilla_row_h(tex, npc_rows(549));
+                let flip = n.sprite_dir > 0;
+                let (cx, cy) = n.center();
+                let center = [cx, cy];
+                let num360 = n.local_ai[0];
+                let alpha9 = npc_get_alpha_f461(NpcKind::DD2LanePortal, c, pd_fade);
+                let mut scale10 = n.scale;
+                if num360 < 120.0 {
+                    scale10 *= num360 / 240.0 + 0.5;
+                }
+                let lerp3 = (num360 / 120.0).clamp(0.0, 1.0);
+                let mut num361 = 32.0 + (0.0 - 32.0) * lerp3;
+                let mut color48 = alpha9;
+                color48[3] = alpha9[3] + (0.0 - alpha9[3]) * lerp3;
+                for ch in color48.iter_mut() {
+                    *ch *= lerp3;
+                }
+                if num360 >= 120.0 {
+                    color48 = alpha9;
+                }
+                let psize = [tex.w * scale10, fh * scale10];
+                let porigin = [70.0 * scale10, 135.0 * scale10];
+                let puv = flip_uv(npc_frame_uv(tex, fh, n.frame()), flip);
+                push_centered(
+                    r, center, psize, porigin, puv, color48, n.rotation, camera, zoom, screen,
+                );
+                quads += 1;
+                //</think>
+
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="edit">
+<｜DSML｜ parameter name="newString" string="true">                // `y4 = (((ai[0] + 54f) % 180f - 120f) / 180f * 2f * TAU)`
+                // `.ToRotationVector2().Y`.
+                let rem = (n.ai[0] + 54.0) % 180.0;
+                let y4 = (((rem - 120.0) / 180.0) * 2.0 * std::f32::consts::TAU).sin();
+                if num360 >= 120.0 {
+                    num361 = y4 * 0.0;
+                    color48[3] *= 0.5;
+                    let f = y4 / 2.0 + 0.5;
+                    for ch in color48.iter_mut() {
+                        *ch *= f;
+                    }
+                    // `num362 = 1`: one copy (offset `* 0`).
+                    push_centered(
+                        r, center, psize, porigin, puv, color48, n.rotation, camera, zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+                // Elder-eye cadence (`:24626-24655`).
+                let mut num364 = n.ai[0] / 180.0 - 0.76;
+                if num364 < 0.0 {
+                    num364 += 1.0;
+                }
+                let mut num365 = 0.0f32;
+                let mut num366 = 0.0f32;
+                if (0.6..=0.8).contains(&num364) {
+                    num365 = ((num364 - 0.6) / 0.2).clamp(0.0, 1.0);
+                    num366 = 0.75 + (0.85 - 0.75) * num365;
+                }
+                if (0.8..=0.93).contains(&num364) {
+                    num365 = 1.0 - ((num364 - 0.8) / 0.13);
+                    num366 = 1.3 + (0.85 - 1.3) * num365;
+                }
+                let num369 = ((num360 - 100.0) / 40.0).clamp(0.0, 1.0);
+                if let Some((euv, ew, eh)) = lookups.and_then(|l| l.glow_frame_uv("Extra_78")) {
+                    let rows = 8.0f32;
+                    let row_h = eh / rows;
+                    let row = n.frame().min(7) as f32;
+                    let dv = (euv[3] - euv[1]) / rows;
+                    let ruv = [
+                        euv[0],
+                        euv[1] + dv * row,
+                        euv[2],
+                        euv[1] + dv * (row + 1.0),
+                    ];
+                    let eye_pos = [center[0], center[1] - 150.0];
+                    let mut draw_eye =
+                        |r: &mut SpriteRenderer, quads: &mut u32, op: f32, sc: f32, col: [f32; 4]| {
+                            push_centered(
+                                r,
+                                eye_pos,
+                                [ew * sc, row_h * sc],
+                                [68.0 * sc, 94.0 * sc],
+                                ruv,
+                                [
+                                    col[0] * op,
+                                    col[1] * op,
+                                    col[2] * op,
+                                    col[3] * op,
+                                ],
+                                0.0,
+                                camera,
+                                zoom,
+                                screen,
+                            );
+                            *quads += 1;
+                        };
+                    let op1 = 0.75 * num369;
+                    draw_eye(r, &mut quads, op1, 0.75, [1.0, 1.0, 1.0, 1.0]);
+                    let k = y4 / 2.0 + 0.5;
+                    draw_eye(r, &mut quads, op1, 0.75, [k, k, k, 127.0 / 255.0 * k]);
+                    if num365 > 0.0 && num366 > 0.0 {
+                        draw_eye(
+                            r,
+                            &mut quads,
+                            num365 * 0.5,
+                            num366,
+                            [1.0, 1.0, 1.0, 127.0 / 255.0],
+                        );
+                    }
+                }
+                if num360 < 120.0 {
+                    let num370 =
+                        std::f32::consts::TAU * lerp3 * lerp3.powi(2) * 2.0 + lerp3;
+                    let mut c2 = color48;
+                    c2[3] = alpha9[3] * lerp3.powi(2) * 0.5;
+                    for j in 0..3u32 {
+                        let a = num370 + std::f32::consts::TAU / 3.0 * j as f32;
+                        let (s, co) = a.sin_cos();
+                        push_centered(
+                            r,
+                            [center[0] + co * num361, center[1] + s * num361],
+                            psize,
+                            porigin,
+                            puv,
+                            c2,
+                            n.rotation,
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                        quads += 1;
+                    }
+                }
+            }
+            continue;
+        }
+        // c19907 — the SolarDrakomireRider (416) snaps to its mount, the
+        // SolarDrakomire (415) at `ai[0]` (`Main.cs:25613-25645`); `None`
+        // keeps the rider's own Bottom.
+        let rider_mount: Option<&Npc> = if n.kind == NpcKind::SolarDrakomireRider {
+            let slot = n.ai[0] as i32;
+            if slot >= 0 {
+                npcs.get(slot as usize)
+                    .filter(|m| m.kind == NpcKind::SolarDrakomire && m.hp > 0)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let (tex, frame_h, size, pos) = match n.kind {
             NpcKind::Slime => (
                 assets.slime.as_ref(),
@@ -11022,9 +11218,21 @@ pub(crate) fn draw_npcs(
                 let a = n.alpha as f32 / 255.0;
                 [a, a, a, a]
             }
-            // Solar Goop (519): Lerp(c, White, 0.4), no fade
-            // (`NPC.cs:93533-93537`).
-            NpcKind::SolarGoop => [
+            // Burning Sphere (25) / Lava Slime (59) / Hellbat (60) /
+            // Dungeon Spirit (288): the literal additive (200, 200, 200, 0)
+            // (`NPC.cs:94837-94840`, `:94891-94894`) — no light, no fade.
+            NpcKind::BurningSphere
+            | NpcKind::LavaSlime
+            | NpcKind::Hellbat
+            | NpcKind::DungeonSpirit => [
+                200.0 / 255.0,
+                200.0 / 255.0,
+                200.0 / 255.0,
+                0.0,
+            ],
+            // Solar Goop (519) + Martian Saucer Core (395): Lerp(c, White,
+            // 0.4), no fade (`NPC.cs:94819-94823`).
+            NpcKind::MartianSaucerCore | NpcKind::SolarGoop => [
                 c[0] + (1.0 - c[0]) * 0.4,
                 c[1] + (1.0 - c[1]) * 0.4,
                 c[2] + (1.0 - c[2]) * 0.4,
@@ -11140,7 +11348,78 @@ pub(crate) fn draw_npcs(
             NpcKind::Flocko | NpcKind::DD2LanePortal => {
                 npc_get_alpha_f461(n.kind, c, fade)
             }
+            // Queen Slime (657): `Main.cs:24111` builds `color19 =
+            // Lerp(White, npcColor, 0.5)` and draws the body with
+            // `GetAlpha(color19)` (`:24204`); `NPC.GetAlpha` has no 657 arm,
+            // so the default `(255-alpha)/255` fade rides it.
+            NpcKind::QueenSlimeBoss => {
+                let c19 = queen_slime_color19(c);
+                [c19[0] * fade, c19[1] * fade, c19[2] * fade, fade]
+            }
             _ => base,
+        };
+        // `NPC.cs:94951-94957`: the `GetAlpha` tail multiplies all four
+        // channels by `(1 - shimmerTransparency)` when
+        // `CurrentlyShimmerTransparent()` (`shimmerTransparency > 0`,
+        // `:92253-92264`). Types that early-return before the tail
+        // (`:94700-94930`) and draws that bypass `GetAlpha` are exempt.
+        let shimmer_fade = (1.0 - n.shimmer_transparency).max(0.0);
+        let shimmer_exempt = if n.kind == NpcKind::Slime {
+            slime_returns_own_color(n)
+        } else if matches!(n.kind, NpcKind::IceSlime | NpcKind::SpikedIceSlime) {
+            n.ai[1] == 1103.0 || n.ai[1] == 593.0
+        } else {
+            matches!(
+                n.kind,
+                NpcKind::StardustWormHead
+                    | NpcKind::EnchantedNightcrawler
+                    | NpcKind::CultistDragonHead
+                    | NpcKind::CultistDragonBody1
+                    | NpcKind::CultistDragonBody2
+                    | NpcKind::CultistDragonBody3
+                    | NpcKind::CultistDragonBody4
+                    | NpcKind::CultistDragonTail
+                    | NpcKind::AncientCultistSquidhead
+                    | NpcKind::FairyCritterPink
+                    | NpcKind::FairyCritterGreen
+                    | NpcKind::FairyCritterBlue
+                    | NpcKind::GiantCursedSkull
+                    | NpcKind::WaterBoltMimic
+                    | NpcKind::ChaosBall
+                    | NpcKind::ChaosBallTim
+                    | NpcKind::GlowingSnail
+                    | NpcKind::MagmaSnail
+                    | NpcKind::PirateGhost
+                    | NpcKind::CultistBossClone
+                    | NpcKind::SolarFlare
+                    | NpcKind::SolarGoop
+                    | NpcKind::MartianSaucerCore
+                    | NpcKind::AncientLight
+                    | NpcKind::AncientDoom
+                    | NpcKind::QueenSlimeMinionBlue
+                    | NpcKind::QueenSlimeMinionPink
+                    | NpcKind::QueenSlimeMinionPurple
+                    | NpcKind::TownSlimeYellow
+                    | NpcKind::BoundTownSlimeYellow
+                    // 681 early-returns `Lerp(newColor, White, 0.4) * Opacity`
+                    // (`:94756-94759`); 676 (ShimmerSlime) reaches the tail.
+                    | NpcKind::TownSlimeRainbow
+                    | NpcKind::CursedHammer
+                    | NpcKind::EnchantedSword
+                    | NpcKind::CrimsonAxe
+                    | NpcKind::Flocko
+                    | NpcKind::DD2LanePortal
+            )
+        };
+        let base = if shimmer_exempt || n.shimmer_transparency <= 0.0 {
+            base
+        } else {
+            [
+                base[0] * shimmer_fade,
+                base[1] * shimmer_fade,
+                base[2] * shimmer_fade,
+                base[3] * shimmer_fade,
+            ]
         };
         // c2117 (a16-074): the C# `NPC.GetAlpha` (`NPC.cs:94689-94967`) and
         // `GetNPCColorTintedByBuffs` (`:92282-92401`, called at `Main.cs:23379`)
@@ -11705,7 +11984,7 @@ pub(crate) fn draw_npcs(
             let base_anchor = [n.x + w * 0.5, n.y + h];
             let ghost_uv = flip_uv(foxparks_ghost_uv(tex, n.frame()), flip_dir > 0);
             let ghost_tint = [fade, fade, fade, 127.0 / 255.0 * fade];
-            let offs = foxparks_ghost_offsets(n);
+            let offs = foxparks_ghost_offsets(anim_time);
             let copies = [
                 ([0.0f32, 0.0f32], uv, tint),
                 (offs[0], ghost_uv, ghost_tint),
@@ -12102,8 +12381,9 @@ pub(crate) fn draw_npcs(
             quads += 1;
         }
         // W4-c39 — the birthday-party hat (`Main.DrawNPCExtras`'s
-        // `!beforeDraw && n.UsesPartyHat()` block, `Main.cs:26914-27188`):
-        // drawn right after the body, in the same light tint, at the
+        // `!beforeDraw && n.UsesPartyHat()` block, `Main.cs:27599-27851`,
+        // UsesPartyHat check `:27601`, `Frame(20, 1, num2 % 20)` `:27626`):
+        // drawn right after the body, in the raw npcColor tint, at the
         // per-type anchor off `n.Bottom`. The colour is the name/slot/moon
         // hash; the strip is Extra_72's 20-column row.
         if let Some((party_up, moon_phase, day_time, lookups)) = party {
@@ -12148,9 +12428,12 @@ pub(crate) fn draw_npcs(
                         hat_uv[3] - 2.0 * dv,
                     ];
                     let huv = flip_uv(trimmed, hd.flip);
-                    // `npcColor * n.Opacity * (1 - shimmerTransparency)`.
-                    let fade = (1.0 - n.shimmer_transparency).max(0.0);
-                    let htint = [tint[0] * fade, tint[1] * fade, tint[2] * fade, tint[3] * fade];
+                    // `npcColor * n.Opacity * (1 - shimmerTransparency)`
+                    // (`Main.cs:27876`) — the RAW light `c` (no GetAlpha
+                    // override), faded by Opacity = 1 - alpha/255 and shimmer.
+                    let shimmer_fade = (1.0 - n.shimmer_transparency).max(0.0);
+                    let k = fade * shimmer_fade;
+                    let htint = [c[0] * k, c[1] * k, c[2] * k, k];
                     r.push_sprite(
                         snap_to_screen(top_left, camera, zoom, screen),
                         draw_size,
@@ -12186,10 +12469,13 @@ pub(crate) fn draw_npcs(
                 let guv = flip_uv(npc_frame_uv(gtex, frame_h, n.frame()), flip_dir > 0);
                 let gtint = pillar_ghost_tint(fade);
                 let origin = npc_rotation_origin(n, frame_h, size);
-                // The C# derives the offset from `npcColor`:
-                // `4 + |light − 0.5| · 4` (the Solar's `2 + ·9`).
-                let light_len =
-                    (c[0] - 0.5).hypot(c[1] - 0.5).hypot(c[2] - 0.5);
+                // `Main.cs:24693`/`:24703`/`:24713`/`:24723`: the radius is
+                // `4 + |GetAlpha(npcColor) − 0.5| · 4` (Solar `2 + ·9`), i.e.
+                // the byte-truncated faded light RGB (`NPC.cs:94695-94698`).
+                let ga = |v: f32| (((v * 255.0) as u8 as f32) * fade) as u8 as f32 / 255.0;
+                let light_len = (ga(c[0]) - 0.5)
+                    .hypot(ga(c[1]) - 0.5)
+                    .hypot(ga(c[2]) - 0.5);
                 let base_off = if n.kind == NpcKind::SolarTower {
                     2.0 + light_len * 9.0
                 } else {
@@ -12198,7 +12484,7 @@ pub(crate) fn draw_npcs(
                 for i in 0..4u32 {
                     let a = i as f32 * std::f32::consts::FRAC_PI_2;
                     let (sx, sy) = a.sin_cos();
-                    // `Main.cs:24218-24222`: the Solar's extra `Vector2.UnitX
+                    // `Main.cs:24720-24726`: the Solar's extra `Vector2.UnitX
                     // * 2f` is an X-only shift — the port had it on Y.
                     let ghost = [
                         pos[0] + (n.vx * sy - n.vy * sx) * base_off

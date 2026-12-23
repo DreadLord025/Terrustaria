@@ -71,18 +71,11 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
         // `Main.waterStyle` (`Main.cs:57475`) - the frame-type selector; the
         // fountain head arm included (`Main.cs:57390-57393`, the g73 KEEP).
         water_style: app.water_style() as u32,
-        // `NPC.AnyDanger(quickBossNPCCheck: true)` (`NPC.cs:80243-80288`):
-        // the countdown/invasion/moon/DD2 flags plus the boss scan (the port
-        // folds `AnyActiveBossNPC` to its boss-flagged kinds walk).
-        any_danger: app.world.moon_lord_countdown > 0
-            || app.world.invasion_type > 0
-            || app.world.snow_moon
-            || app.world.pumpkin_moon
-            || app.world.dd2_event_ongoing
-            || app
-                .npcs
-                .iter()
-                .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind)),
+        // `NPC.AnyDanger(quickBossNPCCheck: true)` (`NPC.cs:81218-81263`):
+        // the countdown/invasion/moon/DD2 flags plus the boss/danger scan
+        // (`NPC.ActiveBoss || DangerThatPreventsOtherDangers`) via the shared
+        // `world_sim::npcs::any_danger` helper.
+        any_danger: crate::world_sim::npcs::any_danger(app),
         gfx_quality: app.gfx_quality.quality,
         remix_world: app.wind.remix_world,
         // `Main.gameMenu` (g67b fold): the frame gates the weather cluster
@@ -295,7 +288,8 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
 /// (F-06a); the `Main.UpdateTime` half lives in [`update_world_time`].
 pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
     let weather = thunder_inputs(app);
-    let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120);
+    let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120)
+        || app.remote_players.values().any(|p| p.max_hp >= 120);
     app.wind.any_player_120_life = any_player_120;
     app.wind.frozen = app.creative_powers.freeze_wind();
     app.wind.lanterns_up = crate::world_events::lanterns_up(&app.world_events);
@@ -520,7 +514,10 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // E3-1 remainder: the post-add clock (`Main.cs:64960-64962`) for every
     // post-add gate below (travelling merchant / homeless bounds/crossings).
     let post = post_tick_time(app, dt);
-    let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120);
+    // `Main.cs:66734-66741`: every active slot with `statLifeMax >= 120`
+    // counts — the local slot plus the connected peers' synced `max_hp`.
+    let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120)
+        || app.remote_players.values().any(|p| p.max_hp >= 120);
     let night_pre = app.world.time < 16200.0;
     let mut night_raining = false;
     let mut old_max_raining = app.rain.max_raining();
@@ -541,6 +538,11 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // start/stop, the maxRaining change, the party farewell, the LanternNight
     // edge) — emitted after the destructured field borrows end.
     let mut world_repushes = 0u32;
+    // The `CultistRitual` recheck window's `NPC.AnyDanger()` arm
+    // (`NPC.cs:81218-81263`): the full boss/danger scan (`npc.boss ||
+    // DangerThatPreventsOtherDangers`). Read before the destructured field
+    // borrows below (`any_danger` takes `&App`).
+    let any_danger = crate::world_sim::npcs::any_danger(app);
     {
         let App {
             world,
@@ -672,19 +674,9 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // phase-1 glue doc). S1-F-14.
         // The cultist delay's decay: the `recheck` window's `AnyDanger()`
         // arm (`CultistRitual.cs:37-47` → `NPC.AnyDanger()`,
-        // `NPC.cs:80243-80288`) — the Moon-Lord countdown, an invasion, the
-        // snow/pumpkin moons, DD2, and the danger/boss NPC scan. The port
-        // folds the per-type `DangerThatPreventsOtherDangers` check to the
-        // boss-flagged kinds walk (the same fold `any_danger` uses).
-        let any_danger = world.moon_lord_countdown > 0
-            || world.invasion_type > 0
-            || world.snow_moon
-            || world.pumpkin_moon
-            || world.dd2_event_ongoing
-            || app
-                .npcs
-                .iter()
-                .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind));
+        // `NPC.cs:81218-81263`) — the Moon-Lord countdown, an invasion, the
+        // snow/pumpkin moons, DD2, and the danger/boss NPC scan (precomputed
+        // above through `world_sim::npcs::any_danger`).
         // `CultistRitual.UpdateTime` (`CultistRitual.cs:21-49`): the head
         // `if (Main.netMode == 1) return;` (`:23-26`) skips the whole decay and
         // recheck window on a client.

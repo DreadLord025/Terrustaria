@@ -771,45 +771,39 @@ fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> boo
 pub(crate) fn draw_shimmer_fall(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    anim_time: f32,
+    time_for_visuals: f64,
     d: &tr_core::waterfall::WaterfallDraw,
 ) -> u32 {
-    // `Main.timeForVisualEffects` — the same wrapped tick clock the liquid
-    // shimmer pass reads. The product runs in f64 exactly as `draw_shimmer`
-    // does (W4-g76): the old f32 product quantised the phase by up to one ULP
-    // at 216000, so the fall sparkle desynced from the surface at large ticks.
-    let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+    // `Main.timeForVisualEffects` — the same exact wrapped tick clock the
+    // liquid shimmer pass reads (`c20084`), not the f32 `anim_time * 60`
+    // product (which drifted at large tick counts).
+    let tve = (time_for_visuals % 216000.0) as f32;
     let [x, y] = d.cell;
     let corners: [[i32; 2]; 4] = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
     let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
         return 0;
     };
-    // The base corners: `Color.White * opacity` then `* GetShimmerBaseColor`.
+    // The base corners: `SetShimmerVertexColors` — `Color.White * opacity`,
+    // then `new Color(ToVector4() * GetShimmerBaseColor)` (`c20092`).
+    let mut alpha_q = d.opacity;
     let base: [[f32; 3]; 4] = corners.map(|[cx, cy]| {
         let b = tr_core::tile_light::shimmer_base_color(cx, cy, tve);
-        [b[0] * d.opacity, b[1] * d.opacity, b[2] * d.opacity]
+        let q = shimmer_base_corner_byte(b, d.opacity);
+        alpha_q = q[3] as f32 / 255.0;
+        [q[0] as f32 / 255.0, q[1] as f32 / 255.0, q[2] as f32 / 255.0]
     });
-    let mut quads = push_waterfall_split(r, uv, d, &base, d.opacity);
+    let mut quads = push_waterfall_split(r, uv, d, &base, alpha_q);
     // The sparkle strip: `sourceRect.Y += 42` (`WaterfallManager.cs:979`).
     let mut spark_src = d.source;
     spark_src[1] += 42;
     let Some(suv) = lookups.waterfall_uv(d.texture as usize, spark_src) else {
         return quads;
     };
-    // `GetShimmerGlitterColor(top: true, cx, cy)` × opacity: the glitter
-    // opacity is the flat 0.5 of the `top` arm, and the hue rides the same
-    // diagonal as the liquid surface — the `x + y/6` sum is f32, widened to
-    // double for `+ tve/30` and `/6` (`LiquidRenderer.cs:769`), so it uses the
-    // surface path's helper rather than an all-f32 add.
-    let glitter: [[f32; 3]; 4] = corners.map(|[cx, cy]| {
-        let g = tr_core::tile_light::hsl_to_rgb(
-            shimmer_glitter_hue(cx as f32, cy as f32, tve),
-            1.0,
-            0.5,
-        );
-        let o = 0.5 * d.opacity;
-        [g[0] * o, g[1] * o, g[2] * o]
-    });
+    // `SetShimmerVertexColors_Sparkle(top: true, cx, cy)` × opacity: the
+    // glitter opacity is the flat 0.5 of the `top` arm, and the hue rides the
+    // same diagonal as the liquid surface (`shimmer_glitter_corner`).
+    let glitter: [[f32; 3]; 4] =
+        corners.map(|[cx, cy]| shimmer_glitter_corner(true, cx, cy, tve, d.opacity));
     // The glitter colour carries alpha 0 (`LiquidRenderer.cs:770`): the raw
     // rgb with a zero quad alpha is the exact additive term under the
     // premultiplied `One, OneMinusSrcAlpha` pipeline (`a16-lq1-2`).
@@ -934,6 +928,9 @@ pub(crate) fn draw_tile_liquid_behind(
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
+    // `Main.timeForVisualEffects` (`Main.cs:1280`): the exact tick counter for
+    // `SetShimmerVertexColors` (`c20084`), not `anim_time * 60`.
+    time_for_visuals: f64,
     tx: i32,
     ty: i32,
     tile: &tr_core::tile::Tile,
@@ -1224,11 +1221,24 @@ pub(crate) fn draw_tile_liquid_behind(
                     light_tint
                 };
                 // The C# scales all four vertex channels by `num15`/`num16`
-                // (`TileDrawing.cs:4149-4152`, `:4173-4176`), i.e. the rgb
-                // rides the premultiplied pipeline already scaled by alpha
-                // (`a16-lq1-1`). The per-corner alpha carries the `*0f` top
-                // zeroing (`a16-lq1-3`).
+                // (`TileDrawing.cs:4149-4152`, `:4173-4176`) and zeroes the two
+                // HALF-BRICK top vertices once (`:4153-4157`); the GPU then
+                // interpolates RGB and alpha independently. The premultiplied
+                // rgb is therefore `tint * alpha` (NOT `tint * corner_a *
+                // alpha`) and the per-corner `corner_a` carries only the A
+                // channel (`c20091`), byte-truncated like XNA Color (`c20083`).
                 let a = bilerp_scalar(corner_a, u, v) * alpha;
+                let color = if shade {
+                    let mut c = pass_vertex_color(tint, alpha);
+                    c[3] = a;
+                    quantize_vertex(c)
+                } else {
+                    // `SetShimmerVertexColors` overwrote every channel; its
+                    // rgb bytes already ride `val`, so push them as-is.
+                    let mut c = pass_vertex_color(tint, 1.0);
+                    c[3] = alpha;
+                    c
+                };
                 r.push_sprite(
                     [px + xs[i] as f32, py + ys[j] as f32],
                     [cw as f32, ch as f32],
@@ -1241,7 +1251,7 @@ pub(crate) fn draw_tile_liquid_behind(
                         src_w as f32,
                         src_h as f32,
                     ),
-                    pass_vertex_color(tint, a),
+                    color,
                 );
                 quads += 1;
             }
@@ -1268,17 +1278,17 @@ pub(crate) fn draw_tile_liquid_behind(
     let mut shimmer_alpha: Option<f32> = None;
     if tex == 14 {
         let val = if solid_layer { 0.75 } else { 1.0 };
-        let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+        let tve = (time_for_visuals % 216000.0) as f32;
         // `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`): White × `val`
-        // then × `GetShimmerBaseColor` per corner gives vertex RGB = base ×
-        // `val` and A = `val`. The overwrite also discards the half-brick
-        // top-vertex zeroing above, so all four corners stay lit
-        // (`a16-lq1-3` covers only the cross-fade / non-shimmer passes). The
-        // base rides `alpha = val` un-premultiplied: `push_pass` multiplies
-        // rgb by `a`, yielding base × `val`, not × `val²`.
-        corners = shimmer_vertex_corners(tx, ty, tve);
+        // byte-truncated, then × `GetShimmerBaseColor` per corner byte-truncated
+        // again (c20092). The overwrite also discards the half-brick top-vertex
+        // zeroing above, so all four corners stay lit (`a16-lq1-3` covers only
+        // the cross-fade / non-shimmer passes). `shimmer_alpha` carries the
+        // quantised alpha byte (`c20084` exact tick counter).
+        let (c, a) = shimmer_vertex_corners(tx, ty, tve, val);
+        corners = c;
         corner_a = [1.0; 4];
-        shimmer_alpha = Some(val);
+        shimmer_alpha = Some(a);
     }
     // `:4171-4181`: the main quad. `num16 = flag7 ? liquidAlpha[num10] : 1`;
     // shimmer replaces the tint and ignores the cross-fade multiplier.

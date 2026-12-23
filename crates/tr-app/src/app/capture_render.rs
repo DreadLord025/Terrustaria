@@ -1221,7 +1221,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
     }
 
     fn save_chunk(&mut self, chunk: &CaptureChunk, settings: &CaptureSettings, rgba: &[u8]) {
-        save_capture_chunk_png(rgba, FB as i32, chunk, &settings.output_name);
+        if !save_capture_chunk_png(rgba, FB as i32, chunk, &settings.output_name) {
+            eprintln!("{}", crate::lang::text("Error.CaptureError"));
+        }
     }
 }
 

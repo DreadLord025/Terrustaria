@@ -1746,13 +1746,13 @@ mod tests {
             ai_monk_staff_t2_ghast(&mut p, &mut rng);
         }
         assert_eq!(p.ai[0], 9.0);
-        assert_eq!(p.alpha, 100, ":69996-70000");
+        assert_eq!(p.alpha, 100, ":71078-71085");
         assert_eq!(rng.floats, 0, "the window opens at 10");
-        assert!((p.vel.x - 10.0 * 0.98f32.powi(9)).abs() < 1e-3, ":70002");
-        assert_eq!(p.direction, 1, ":70015");
+        assert!((p.vel.x - 10.0 * 0.98f32.powi(9)).abs() < 1e-3, ":71086");
+        assert_eq!(p.direction, 1, ":71099");
         // Tick 10 opens the window: 2 floats per tick through 33.
         ai_monk_staff_t2_ghast(&mut p, &mut rng);
-        assert_eq!(rng.floats, 2, ":70021-70034");
+        assert_eq!(rng.floats, 2, ":71105-71119");
         for _ in 0..23 {
             ai_monk_staff_t2_ghast(&mut p, &mut rng);
         }
@@ -1765,13 +1765,13 @@ mod tests {
             ai_monk_staff_t2_ghast(&mut p, &mut rng);
         }
         assert_eq!(p.ai[0], 51.0);
-        assert_eq!(p.alpha, 125, ":69988 — one +25 step past 50");
+        assert_eq!(p.alpha, 125, ":71070-71072 — one +25 step past 50");
         // The 60-tick kill; the facing/rotation still run on the kill
         // tick (no early return in the C#).
         for _ in 0..9 {
             ai_monk_staff_t2_ghast(&mut p, &mut rng);
         }
-        assert!(!p.active, ":70011-70013");
+        assert!(!p.active, ":71095-71098");
         assert_eq!(p.time_left, 0);
         assert_eq!(rng.floats, 48, "the kill tick is past the window");
     }
@@ -1835,8 +1835,8 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(UPBEAT_STAR), 1, "no override");
     }
 
-    /// The dead owner kills ahead of everything (`:70050-70054`); the
-    /// pet flag re-pins timeLeft = 2 (`:70060` etc.).
+    /// The dead owner kills ahead of everything (`:71134-71138`); the
+    /// pet flag re-pins timeLeft = 2 (`:71144` etc.).
     #[test]
     fn the_pet_dead_kill_and_the_flag_repin() {
         let w = world();
@@ -1845,20 +1845,20 @@ mod tests {
         let mut p = proj(DD2_PET_DRAGON);
         let mut rng = census();
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
-        assert!(!p.active, ":70052");
+        assert!(!p.active, ":71136");
         assert_eq!(rng.ranges.len(), 0);
         let mut o = owner(0, 0);
         o.pet_flag_dd2_dragon = true;
         let mut p = proj(DD2_PET_DRAGON);
         p.pos = o.mounted_center + Vec2::new(30.0, -20.0) - Vec2::new(10.0, 10.0);
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
-        assert_eq!(p.time_left, 2, ":70108");
+        assert_eq!(p.time_left, 2, ":71190-71192");
         assert!(p.active);
     }
 
     /// The hover leash: at the hover point the velocity snaps to the
     /// (bob-shifted) delta; far away it lerps ×0.1; past 1000 px the pet
-    /// teleports onto player.Center + vector (`:70248-70266`).
+    /// teleports onto player.Center + vector (`:71330-71350`).
     #[test]
     fn the_pet_leash_and_the_teleport() {
         let w = world();
@@ -1872,13 +1872,13 @@ mod tests {
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
         // num12 = 0 < 4 → ×0.25 first, then vector5 = 0 → no rewrite.
         assert_eq!(p.vel, Vec2::ZERO);
-        assert_eq!(p.local_ai[0], 1.0, ":70318");
+        assert_eq!(p.local_ai[0], 1.0, ":71402");
         // Far but under 1000: the ×0.1 lerp toward the hover point.
         let mut p = proj(DD2_PET_DRAGON);
         p.pos = o.mounted_center + Vec2::new(500.0, 0.0) - Vec2::new(10.0, 10.0);
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
         let want = (hover - (o.mounted_center + Vec2::new(500.0, 0.0))) * 0.1;
-        assert!((p.vel - want).length() < 1e-3, ":70265");
+        assert!((p.vel - want).length() < 1e-3, ":71349");
         // Past 1000: the teleport onto player.Center + vector, THEN the
         // leash reads the post-teleport centre.
         let mut p = proj(DD2_PET_DRAGON);
@@ -1886,7 +1886,7 @@ mod tests {
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
         let c = Vec2::new(p.pos.x + 10.0, p.pos.y + 10.0);
         let want_c = o.center + Vec2::new(30.0, -20.0);
-        assert!((c - want_c).length() < 1e-3, ":70250");
+        assert!((c - want_c).length() < 1e-3, ":71334");
     }
 
     /// The 702 sparkle census: the min-return census takes Next(24) == 0,
@@ -1920,8 +1920,8 @@ mod tests {
             ":71154-71163 + :71156 internals"
         );
         assert_eq!(rng.floats, 1, ":71169");
-        // The dragon WITH the ghost flag shifts −64 X (`:70241-70243`);
-        // the ghost itself never does (flag2 = false, `:70067`).
+        // The dragon WITH the ghost flag shifts −64 X (`:71325-71327`);
+        // the ghost itself never does (flag2 = false, `:71151`).
         let mut d = proj(DD2_PET_DRAGON);
         d.pos = o.mounted_center + Vec2::new(-34.0, -20.0) - Vec2::new(10.0, 10.0);
         let mut rng2 = census();
@@ -1944,9 +1944,9 @@ mod tests {
         p.vel = Vec2::new(1.0, 0.0);
         let mut rng = census();
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
-        assert_eq!(p.local_ai[0], 1.0, ":70116 — once, not twice");
+        assert_eq!(p.local_ai[0], 1.0, ":71200 — once, not twice");
         let phase = 1.0 * 0.01 + 1.0 / 120.0;
-        assert!((p.local_ai[1] - phase * 0.9).abs() < 1e-5, ":70121-70133");
+        assert!((p.local_ai[1] - phase * 0.9).abs() < 1e-5, ":71205-71217");
         assert_eq!(
             rng.ranges,
             vec![(0, 30), (0, 16), (0, 16), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
@@ -1957,7 +1957,7 @@ mod tests {
         p2.pos = p.pos;
         let mut rng2 = census();
         ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
-        assert!(rng2.ranges.is_empty(), ":70134 — the 0.1 floor");
+        assert!(rng2.ranges.is_empty(), ":71218 — the 0.1 floor");
     }
 
     /// The 1050 tree scan: a shakeable tree 12 steps ahead re-aims the
@@ -1993,20 +1993,20 @@ mod tests {
         assert_eq!((shakes[0].x, shakes[0].y), (105, 50), "the scanned cell");
         assert_eq!(shakes[0].ai2, 101.0, "the drain's localAI[2] >= num10 gate (:71309)");
         // The hover re-aim: vector = tree(105*16+8, 50*16+8) + (−30, 0)
-        // − mounted, THEN the π/30 bob adds cos(0)*2 = +2 Y (`:70238`).
+        // − mounted, THEN the π/30 bob adds cos(0)*2 = +2 Y (`:71322`).
         // The pet is far → the ×0.1 lerp toward it.
         let hover = Vec2::new(105.0 * 16.0 + 8.0 - 30.0, 50.0 * 16.0 + 8.0 + 2.0);
         let center = Vec2::new(p.pos.x + 10.0, p.pos.y + 10.0);
         let want = (hover - center) * 0.1;
-        assert!((p.vel - want).length() < 1e-2, ":70211 + :70238 + :70265");
+        assert!((p.vel - want).length() < 1e-2, ":71322 + :71349");
         // Out of range: the −300 cooldown, no scan draws.
         let mut p2 = proj(AXE_FAIRY_PET);
         p2.pos = o.mounted_center + Vec2::new(400.0, 0.0) - Vec2::new(10.0, 10.0);
         let mut rng2 = census();
         ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
-        assert_eq!(p2.local_ai[1], -300.0, ":70235");
+        assert_eq!(p2.local_ai[1], -300.0, ":71319");
         assert!(rng2.ranges.is_empty());
-        // The cooldown counts back up one per tick (`:70173-70176`).
+        // The cooldown counts back up one per tick (`:71257-71260`).
         ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
         assert_eq!(p2.local_ai[1], -299.0);
     }

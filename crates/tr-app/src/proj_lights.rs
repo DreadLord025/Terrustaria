@@ -71,9 +71,9 @@
 //! * The harp notes 76/77/78 (`:16523-16528`: `num *= 1f; num2 *= 0.3f;
 //!   num3 *= 0.6f;`) and the Mushroom Spear spore 131 (`:16593-16597`:
 //!   `num *= 0.1f; num2 *= 0.4f;`) are rowed kinds whose `SetDefaults`
-//!   lights (`0.3f` at `Projectile.cs:1607`, `0.5f` at `:2238`) are not yet
-//!   in `set_defaults_light` (`projectile/data.rs`, cross-file): the chain
-//!   arms are ported here, the amounts land with that table.
+//!   lights (`0.3f` at `Projectile.cs:1607`, `0.5f` at `:2238`) landed in
+//!   `set_defaults_light` (`projectile/data.rs`, c17443/c17444), along with
+//!   the 955 Star Cannon star (`1f` at `:9075`).
 //! * The 259 Golem eye beam's `Main.getGoodWorld` blackout (`:16234-16243`)
 //!   is ported: the feed passes the world's For-the-Worthy flag.
 //! * The per-tick `light` writers outside `ProjLight`: the aiStyle-24 shard

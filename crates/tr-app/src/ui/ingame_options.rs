@@ -4527,6 +4527,11 @@ mod tests {
             "the zoom bar is the 1.0..2.0 range"
         );
         assert!((bar_value(&s, Bar::Zoom) - 0.5).abs() < 1e-6);
+        // Hand-edited raw zoom outside 1..2 stays unclamped (`:540`): C# feeds
+        // `GameZoomTarget - 1f` straight into `DrawValueBar`.
+        s.zoom = 9.0;
+        assert_eq!(bar_value(&s, Bar::Zoom), 8.0, "raw like `DrawValueBar`");
+        s.zoom = 1.5;
         // S1-H-3: the UI-scale row rides the C# slider's 0.5..2.0 range
         // (`Main.temporaryGUIScaleSlider = num14 * 1.5f + 0.5f`, `:577`; the
         // track is `(slider - 0.5f) / 1.5f`, `:571`). The verify row probes
@@ -5278,6 +5283,22 @@ mod tests {
         // The border alpha truncates `(byte)(x * 255f)`.
         set_color_bar_value(&mut s, ColorBar::BorderAlpha, 0.5);
         assert_eq!(s.mouse_border_color[3], 127);
+        // A Hue write over a dark loaded colour still lands on the 0.15 floor,
+        // like the per-frame `SetHSL` + `GetColor` (`:1215-1220`).
+        s.mouse_color = [1, 0, 0, 255];
+        s.reseed_color_sliders();
+        set_color_bar_value(&mut s, ColorBar::MouseHue, 0.3);
+        assert!(
+            s.color_slider_value(false, ColorSliderChannel::Luminance) >= 0.15,
+            "Hue write keeps the luminance floor"
+        );
+        // The unconditional per-frame floor (Controls page, `update`) lifts a
+        // loaded dark colour even without any bar write.
+        s.mouse_color = [1, 0, 0, 255];
+        s.reseed_color_sliders();
+        enforce_cursor_luminance_floor(&mut s);
+        assert!(s.color_slider_value(false, ColorSliderChannel::Luminance) >= 0.15);
+        assert_eq!(s.mouse_color[3], 255, "cursor alpha stays 255");
     }
 
     /// A gradual drag keeps its float channel: the bars read the

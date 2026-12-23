@@ -18216,8 +18216,9 @@ The handshake and the wire frame are 1:1 ports; the deliberate deviations
   the ore tiers, the dungeon point, the spawn-point list and `lobbyId`
   (0 without a social API). The port-sourced fields are time/day flags,
   the moon phase/type, the world size, the spawn, the surface/rock layer,
-  the dial cooldowns and the hell back style; `generator_version` carries
-  `save::VERSION` (the closest marker) pending the generator-version home.
+  the dial cooldowns and the hell back style; `generator_version` is sent
+  verbatim from `World.generator_version` (`NetMessage.cs:245`, a zero stays
+  zero; `wld/mod.rs` stamps the value at world creation).
 - **The clock rides the internal `205 Time` broadcast** (host → clients at
   10 Hz). The C# sends `7 WorldInfo` only at join
   (`MessageBuffer.cs:469`/`:670`) and syncs the clock through the world

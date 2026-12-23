@@ -1457,13 +1457,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
             }
         }
-        // W4-d16 residual 8 — `Player.Update`'s afk-counter tail
-        // (`Player.cs:25678-25691`): AFTER the `:25397` selection update
-        // (the override gate read the pre-increment counter) and BEFORE
-        // the movement block — the standing-still read is the PREVIOUS
-        // tick's velocity, exactly the C# order. The counters are not
-        // ResetEffects fields, so the later `update_with_grapple` clear
-        // block does not touch them.
+        // `Player.Update`'s afk counter (`:25678-25695`) runs in
+        // `Player::update_with_grapple_pooled` after the controls land and
+        // `ResetEffects`, not here.
         // a4 p00992 c26602/c26603 — the afk counter's ONE tick lives in
         // `Player::update_with_grapple_pooled` (the C# `:25678` slot, after
         // the controls land and after `ResetEffects`); this pre-borrow
@@ -4112,26 +4108,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             }
             // W4-f6 wiring — the mount dust drain (`Mount.DoSpawnDust`
             // `Mount.cs:6374`/`6448` + `DoFailedDismountDust`
-            // `Player.cs:6043`/`Mount.cs:6394`): the tick queued snapshots in C# call order
-            // (the `pending_sticky_dust` convention); the emitters draw on
-            // the same `UpdatePlayers` stream AFTER the tink's case-0 draws
-            // above (`:6042` precedes `:6043`). `mount_dust` was taken at the
-            // FloorVisuals slot above (wave 7, c0648 B4) so the basilisk run
-            // half could precede the sandwich's floor burst; the remainder
-            // (Spawn/FailedDismount and the non-basilisk effects) drains here.
-            if !mount_dust.is_empty() {
-                crate::mount_dust::drain_mount_dust(
-                    mount_dust,
-                    &app.player_name,
-                    p,
-                    &mut app.gore,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                );
-            }
-            // W4-g11 — the `Player.Teleport` effect pair (`Player.cs:37791`/
+            // `Player.cs:6043`/`Mount.cs:6394`): drained at the FloorVisuals
+            // slot above (audit-4 c6924) in C# order — the tick prefix
+            // (FailedDismount/Spawn/UpdateEffects) before the normal floor
+            // burst, the PlayerFrame extras after it.
+            // W4-g11 - the `Player.Teleport` effect pair (`Player.cs:37791`/
             // `:37836`): the movement core queued it (the no-space teleport
             // above, the Shellphone fallback). The replay needs `&mut App`
             // (the pool + the player), which this closure's `p` borrow cannot

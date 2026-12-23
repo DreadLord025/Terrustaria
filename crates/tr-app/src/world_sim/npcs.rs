@@ -136,7 +136,7 @@ fn style83_movement_tail(npc: &mut Npc, world: &World) {
         npc.vx = 0.0;
     }
     if npc.kind.cs_id() == 437 {
-        // `:90496-90498` — the stamps + the raw integration.
+        // `:91735-91737` — the stamps + the raw integration.
         npc.old_x = npc.x;
         npc.old_y = npc.y;
         npc.old_direction = npc.facing;
@@ -5240,7 +5240,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
 /// the snapped aim, the dig arm approaches the num45-scaled aim by
 /// num46 with the two cross-axis ×2 kicks and the dominant-axis ×1.1
 /// else arms (the pre-fix stand-in snapped vx/vy to the aim). The 375
-/// FLEE inversion (`:51861-51865`) sits at the C# position — AFTER the
+/// FLEE inversion (`:52472-52476`) sits at the C# position — AFTER the
 /// tile snap, BEFORE the length and BOTH branches (the air stumble's
 /// num48 target is inverted for the digger too). Returns `true` when
 /// the corruption escape deactivates the whole chain (`:52638-52657`'s
@@ -5269,13 +5269,13 @@ fn worm_head_step(
     // The surface gate (`NPC.cs:51717-51755`): `flag = true` for types
     // 10/39/95/117/510 — the ported kinds GiantWorm (10), Leech (117) and
     // the Dune Splicer head (510). The Tomb Crawler head (513) carries
-    // `flag = !ZoneUndergroundDesert` with num10 = 0.1 (`:51114-51117`).
+    // `flag = !ZoneUndergroundDesert` with num10 = 0.1 (`:51721-51724`).
     // Target dead OR (flag && player above `worldSurface * 16`) →
     // `EncourageDespawn(300)` and `velocity.Y += num10` while gated. The
     // `TargetClosest()` retarget has no seam in the single-player port
     // (the target IS the one player) — documented.
     // The Bone Serpent head (vanilla 39) is in the surface-gate list
-    // (`NPC.cs:51118-51124`: types 10/39/95/117/510). The earlier comment
+    // (`NPC.cs:51725-51731`: types 10/39/95/117/510). The earlier comment
     // claimed it had joined, but the arm omitted it until this fix.
     let tomb_crawler = npc.kind == NpcKind::TombCrawlerHead;
     let surface_flag = matches!(
@@ -5289,7 +5289,7 @@ fn worm_head_step(
     if ctx.dead || (surface_flag && (ctx.py as f64) < world.world_surface * 16.0) {
         npc.encourage_despawn_post_tick(300);
         if surface_flag {
-            // `num10` (`:51111`): 0.2 default, the 513's 0.1.
+            // `num10` (`:51718`): 0.2 default, the 513's 0.1 (`:51723`).
             npc.vy += if tomb_crawler { 0.1 } else { 0.2 };
         }
     }
@@ -5471,8 +5471,8 @@ fn worm_head_step(
         num45 = 16.0;
         num46 = 0.35;
     }
-    // W4-f4 — the Crawltipede head's twin type-6 trail (`NPC.cs:51651-51669`,
-    // sites 51656/51662): EVERY tick, ahead of the tunables/steer. The
+    // W4-f4 — the Crawltipede head's twin type-6 trail (`NPC.cs:52262-52280`,
+    // sites 52267/52273): EVERY tick, ahead of the tunables/steer. The
     // netOffset round trip (`:51653`/`:51668`) is zero single-player —
     // dropped. `vector3` = centre + (rotation − π/2).ToRotationVector2()*8,
     // `vector4` = rotation.ToRotationVector2()*16; each dust spawns at
@@ -5508,7 +5508,7 @@ fn worm_head_step(
     }
     // W4-d127 — the leech head's WoF-hp speed ladder (`NPC.cs:52356-52374`).
     // `type == 117 && Main.wofNPCIndex >= 0`: the FLOAT ratio
-    // `(float)life / (float)lifeMax` (`:51747`) gates three cumulative
+    // `(float)life / (float)lifeMax` (`:52358`) gates three cumulative
     // bumps — <0.5 → +1 speed/+0.1 accel, <0.25 → +1/+0.1, <0.1 → +2/+0.1.
     // The base 8/0.07 (`:51670-51671`) rides `worm_tunables`' default row;
     // the presence gate is `world.wof_npc_index >= 0` (the sim's
@@ -5624,9 +5624,9 @@ fn worm_head_step(
         as f32;
     let mut num49 = (((aim_py / TILE_PX) as i32 - ((npc.y + h * 0.5) / TILE_PX) as i32) * 16)
         as f32;
-    // W4-c8 — `NPC.cs:51861-51865`: the TruffleWormDigger (375) FLEES —
+    // W4-c8 — `NPC.cs:52472-52476`: the TruffleWormDigger (375) FLEES —
     // the tile-snapped aim is inverted HERE, after the snap and before
-    // the length (`:51866`), so BOTH the air stumble's num48 steer and
+    // the length (`:52477`), so BOTH the air stumble's num48 steer and
     // the dig branch read the away-aim (the d22 compose moved the flip
     // from the dig branch to the C# position). The sign flip leaves the
     // length unchanged.
@@ -5635,7 +5635,7 @@ fn worm_head_step(
         num49 *= -1.0;
     }
     if !flag3 {
-        // `:51927` — `TargetClosest()` faces the target (the solo fold: the
+        // `:52538` — `TargetClosest()` faces the target (the solo fold: the
         // one player; the retarget itself has no seam, documented).
         npc.facing = if ctx.pcx >= npc.x + w * 0.5 { 1 } else { -1 };
         // The air stumble (`NPC.cs:52536-52584`): the gravity +0.11 capped
@@ -5648,7 +5648,7 @@ fn worm_head_step(
         // delta). W4-d22: the pre-fix stand-in used `facing`/`signum()`/the
         // raw aim — the faithful arms restore the C# sign tests (vx == 0
         // takes the `else` +branch, vy > 4 decelerates toward zero).
-        // `:51928-51938` — the Bone Serpent head's rising arm adds 0.08
+        // `:52539-52550` — the Bone Serpent head's rising arm adds 0.08
         // instead of the 0.11 every other worm head takes; the terminal cap
         // follows.
         if npc.kind == NpcKind::BoneSerpentHead && npc.vy < 0.0 {
@@ -5658,21 +5658,21 @@ fn worm_head_step(
         }
         npc.vy = npc.vy.min(num45);
         if (npc.vx.abs() + npc.vy.abs()) < num45 * 0.4 {
-            // `:51940-51950` — the low-speed kick along the velocity sign.
+            // `:52551-52561` — the low-speed kick along the velocity sign.
             if npc.vx < 0.0 {
                 npc.vx -= num46 * 1.1;
             } else {
                 npc.vx += num46 * 1.1;
             }
         } else if npc.vy == num45 {
-            // `:51951-51961` — at terminal fall, steer toward the snapped aim.
+            // `:52562-52572` — at terminal fall, steer toward the snapped aim.
             if npc.vx < num48 {
                 npc.vx += num46;
             } else if npc.vx > num48 {
                 npc.vx -= num46;
             }
         } else if npc.vy > 4.0 {
-            // `:51962-51972` — the falling decel toward zero.
+            // `:52573-52583` — the falling decel toward zero.
             if npc.vx < 0.0 {
                 npc.vx += num46 * 0.9;
             } else {
@@ -5690,18 +5690,18 @@ fn worm_head_step(
         // snap (W4-d22: the pre-fix stand-in set vx/vy = the scaled aim
         // directly; the C# approaches it by num46 per tick, audit T1b).
         let len = (num48 * num48 + num49 * num49).sqrt().max(0.001);
-        // S1-E-21g — `NPC.cs:51976-51995`: the dig rumble on the
+        // S1-E-21g — `NPC.cs:52587-52607`: the dig rumble on the
         // `soundDelay == 0` cadence — the distance/40 clamp (10..20)
-        // re-arms the delay BEFORE the play (`:51987`), then the EoW
-        // heads (13..15) play the `EOWDiggin` trackable (`:51990`) and
+        // re-arms the delay BEFORE the play (`:52598`), then the EoW
+        // heads (13..15) play the `EOWDiggin` trackable (`:52601`) and
         // every other head the case-15 roar at the DEFAULT Style 1
-        // (`:51994` — the int overload's `Style = 1`, `SoundEngine.cs:102`).
+        // (`:52605` — the int overload's `Style = 1`, `SoundEngine.cs:102`).
         // The type exclusions (621/87/117/454/412) map to the leech and
         // the crawltipede; the Skyblock `lowTiles` term is constant-false
         // in the port (no skyblock), so the 13..15 arm always passes.
         // `num64` is the C#'s `num62` — the pre-scale tile-snapped
-        // distance (`:51866`), NOT the aim length after the `(d-w)/d`
-        // rescale (`:51905` overwrites num62 for the followers only).
+        // distance (`:52477`), NOT the aim length after the `(d-w)/d`
+        // rescale (`:52516` overwrites num62 for the followers only).
         // The Destroyer's own `AI_037` roar (`:50676-50688`) shares this
         // shape — the port's worm pass stands for it (ANALYSIS, wave G).
         let silent_kind = matches!(
@@ -8622,6 +8622,17 @@ pub(crate) fn spawn_shimmer_release(app: &mut App, npc_type: u16, x: f32, y: f32
 /// truncated `(int)Center.X + 4, (int)Center.Y`, `shimmerTransparency = 1f`.
 /// Returns whether a kind spawned (the roster gap returns false).
 pub(crate) fn spawn_shimmer_new_npc(app: &mut App, npc_type: u16, x: i32, y: i32) -> bool {
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`): one
+    // `Main.rand.Next(3)` per NewNPC when `Main.getGoodWorld` (the 46/62
+    // substitution does not touch 681, but the draw still happens); the
+    // item 4986 arm runs under the `UpdateItems` swap (`Main.cs:17779`).
+    ftw_new_npc_draw(
+        app.rngs.stream(RngKey::UpdateItems),
+        app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+    );
     let Some((kind, slime)) = crate::npc::kind_from_net_id(npc_type as i32) else {
         return false;
     };

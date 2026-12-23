@@ -3541,8 +3541,8 @@ mod underground_bg_tests {
     }
 
     /// W4-g72 final: the latch/decay rides the draw — a style change arms the
-    /// fade at 1 then decays 0.25 per draw (`Main.cs:52823-52841`), and full
-    /// shimmer skips the pass outright (`:52800-52805`).
+    /// fade at 1 then decays 0.25 per draw (`Main.cs:54286-54303`), and full
+    /// shimmer skips the pass outright (`:54260-54265`).
     #[test]
     fn w4_g72_the_ug_back_latch_steps_with_the_draw() {
         let mut s = super::super::bg_styles::UgBackState {
@@ -3573,7 +3573,8 @@ mod underground_bg_tests {
     fn w4_g72_the_crossfade_old_table_resolves_and_degrades() {
         let w = world();
         // Style 0 (classic) vs style 8 (per-biome): the old table's ids are
-        // the second switch run's output (`Main.cs:55266-55272`).
+        // the `i == 1` old-style pass's output (`Main.cs:55266-55272`,
+        // `:55485-55491`).
         let old_back = draw_background_update_background_styles(0, &w);
         assert_eq!(old_back, [1, 2, 4, 3, 6, 125, 185]);
         let new_back = draw_background_update_background_styles(8, &w);

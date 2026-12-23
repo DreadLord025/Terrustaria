@@ -1,58 +1,53 @@
 //! W4-g64 (the d13 314fa6cd machine port, dust-wired) — `AI()`'s
-//! `else if (this.aiStyle == 124)` arm (`Projectile.cs:34970-35696`): the
+//! `else if (this.aiStyle == 124)` arm (`Projectile.cs:35560-36290`): the
 //! seven pet rows — the Suspicious Looking Tentacle light pet (650) and the
 //! six flying pets (882 Eye of Cthulhu, 888 Twins, 895 Fairy Queen, 896
 //! Pumpking, 898 Ice Queen, 957 Glommer). This branch rows 895/898/957 (the
 //! trail-dust lane's kinds); the other four rows + the buff-spawn seam stay
 //! d13's (the machine covers all seven so the merge keeps one).
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 124)` arm
-//! (`Projectile.cs:34970-35696`): the seven pet rows — the Suspicious Looking
+//! (`Projectile.cs:35560-36290`): the seven pet rows — the Suspicious Looking
 //! Tentacle light pet (650) and the six flying pets (882 Eye of Cthulhu, 888
 //! Twins, 895 Fairy Queen, 896 Pumpking, 898 Ice Queen, 957 Glommer). The
-//! `SetDefaults` rows are `:6977-6989`/`:8461-8473`/`:8508-8520`/
-//! `:8553-8565`/`:8576-8588`/`:9034-9046` (the `STYLE124_PETS` data rows).
+//! `SetDefaults` rows are `:7019-7031` (650), `:8512-8524` (882),
+//! `:8559-8571` (888), `:8604-8616` (895/896), `:8627-8639` (898),
+//! `:9088-9100` (957) (the `STYLE124_PETS` data rows).
 //!
 //! **RNG census (by construction).** The arm-level `Main.rand` draws, in the
 //! C#'s order:
-//! * 896 idle frame wrap (`:35431`): `Next(15)` — only when the wrap fires.
-//! * 957 ground-bounce cycle end (`:35519`): `Next(150)` (the 200+ rest pin).
-//! * 650 ore scan (`:35571`): the `Next(15)` gate; on a 0 and the pet within
+//! * 896 idle frame wrap (`:36022`): `Next(15)` — only when the wrap fires.
+//! * 957 ground-bounce cycle end (`:36110`): `Next(150)` (the 200+ rest pin).
+//! * 650 ore scan (`:36162`): the `Next(15)` gate; on a 0 and the pet within
 //!   `Main.screenWidth` of the owner, ONE `Next(8)` per tile of the 35×35
-//!   window (`:35587`, unconditional inside the loop — the `< 4` test reads
+//!   window (`:36178`, unconditional inside the loop — the `< 4` test reads
 //!   the drawn value).
-//! * 650 point-at-ore branch (`:35679`): `Next(10)` — only when `ai[0] > 0`
+//! * 650 point-at-ore branch (`:36271`): `Next(10)` — only when `ai[0] > 0`
 //!   and no NPC/velocity target won.
 //! W4-g64 dust wiring (d13 skipped the bodies whole): the 895/898 flight
-//! sparkles (`:35231`/`:35295`, `trail_895`/`trail_898` — zero explicit
+//! sparkles (`:35822`/`:35886`, `trail_895`/`trail_898` — zero explicit
 //! draws, the pool internals ride the stream on the spawn), the 650 scan's
-//! <2 sparkle (`:35601`, `trail_650_scan_sparkle`) and the point-at-ore 204
-//! (`:35681`, `trail_650_point_sparkle`). The 957 arm draws NO dust — its
+//! <2 sparkle (`:36190`, `trail_650_scan_sparkle`) and the point-at-ore 204
+//! (`:36273`, `trail_650_point_sparkle`). The 957 arm draws NO dust — its
 //! behaviour-coupled half is the `SolidTileAllowBottomSlope` column scan
-//! (`:35483-35497`) gating the bounce cycle's `Next(150)` rest roll.
+//! (`:36068-36088`) gating the bounce cycle's `Next(150)` rest roll.
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the 650/895/896
-//! `Utils.PlotTileLine` open-light casts (`:35602-35634`) are WIRED — the
-//! arm accumulates their `CastLightOpen` writes on `wants_ai_lights`, which
-//! the pool forwards into `pending_ai_lights` each tick; the 957's
-//! `SoundID.GlommerBounce` (`:36113-36116`) queues its `(42, 263)` cue at
-//! `Bottom` on the `wants_sound` seam;
-//! `Main.screenWidth` rides the pool's `set_screen_width` seam (the
-//! `set_disco` pattern). The pet flags ride `Player.pet_flags[kind]` (the
-//! `buff_effects_accessory` granters: buff 190 → 650, the `PET_FLAG_ARMS`
-//! table → the six flyers). `customData` is the pool's dropped field.
-//! The `Dust.NewDust` internal rolls belong to the dust pool and are SKIPPED
-//! (the S1-D-4b-7 precedent, `projectile_ai067_b`'s module doc); the 242/80/
-//! 204 dust bodies (`:35231`/`:35295`/`:35601`/`:35681`) carry no explicit
-//! arm-level draw and are skipped whole.
-//!
-//! Deviations (the standing pool precedents, ANALYSIS): the 895/896
-//! `!Lighting.NotRetro` `*0.8` never applies — the stock light mode is Color
-//! (`not_retro = true`) and the fixed step cannot read the render mode (the
-//! recorded fold); the 882/888/898/957 cast nothing — dark in the C# too.
-//! `Main.screenWidth` rides the pool's `set_screen_width` seam (the
-//! `set_disco` pattern). The pet flags ride `Player.pet_flags[kind]` (the
-//! `buff_effects_accessory` granters: buff 190 → 650, the `PET_FLAG_ARMS`
-//! table → the six flyers).
+//! `Utils.PlotTileLine` open-light casts (`:35598-35634`) are delivered once
+//! draw-side through `draw.rs::pet_light_casts` (which also applies the
+//! 895/896 `!Lighting.NotRetro` `*0.8` dim, `:35612`/`:35626`); the sim arm
+//! queues NO `wants_ai_lights` for them (single delivery — no duplicate
+//! `EntityLights` series). The 892/888/898/957 cast nothing — dark in the C#
+//! too. The 957's `SoundID.GlommerBounce` (`:36113-36116`) queues its
+//! `(42, 263)` cue at `Bottom` on the `wants_sound` seam; `Main.screenWidth`
+//! rides the pool's `set_screen_width` seam (the `set_disco` pattern). The
+//! pet flags ride `Player.pet_flags[kind]` (the `buff_effects_accessory`
+//! granters: buff 190 → 650, the `PET_FLAG_ARMS` table → the six flyers).
+//! `customData` is the pool's dropped field. The `Dust.NewDust` internal
+//! rolls belong to the dust pool and are SKIPPED (the S1-D-4b-7 precedent,
+//! `projectile_ai067_b`'s module doc); the 242/80/204 dust bodies
+//! (`:35822`/`:35886`/`:36192`/`:36273`) ride the W4-g64 dust wiring
+//! (`trail_895`/`trail_898`/`trail_650_scan_sparkle`/
+//! `trail_650_point_sparkle`).
 
 use glam::Vec2;
 use tr_core::World;

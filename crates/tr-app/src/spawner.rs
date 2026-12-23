@@ -3962,6 +3962,26 @@ fn spawn_npc_at_raw(
         // vanilla's remaining water arms — the sand-crab/beach chains —
         // map to the port's closest kinds there).
     }
+    // `NPC.cs:1935-1938` — the dry-beach Sleeping Angler rescue: a sibling
+    // else-if between the ocean arm (`:1805-1934`) and the Piranha arm
+    // (`:1939`): `!waterTile && !savedAngler && !AnyNPCs(376) && (x <
+    // beachDistance || x > maxTilesX - beachDistance) && tileSand[tileType] &&
+    // (spawnTileY < worldSurface || remixWorld)` → 376 at the spawn tile.
+    if !water_tile_now
+        && !ctx.world.saved_angler
+        && !ctx
+            .moon_npc_counts
+            .contains(&NpcKind::SleepingAngler.cs_id())
+        && (x < 380 || x > ctx.world.width - 380)
+        && matches!(tile_kind, 53 | 112 | 116 | 234)
+        && (((y / 16) as f64) < ctx.world.world_surface
+            || ctx
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::REMIX))
+    {
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SleepingAngler);
+    }
     // ---- the bound-NPC rolls (`NPC.cs:2094-2105`) ---- the C# `else if`
     // siblings AFTER the water ladder (`:2093`) and BEFORE the
     // `spawnFriendly` block (`:2106`), the ZoneDungeon arm (`:2636`) and
@@ -3981,7 +4001,7 @@ fn spawn_npc_at_raw(
             && !ctx.world.saved_goblin
             && ctx.bound_goblin_ok
             && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && deeper_than_rock_layer
             && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
             && !(water_tile_probe())
         {
@@ -3996,7 +4016,7 @@ fn spawn_npc_at_raw(
             && !ctx.world.saved_wizard
             && ctx.bound_wizard_ok
             && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && deeper_than_rock_layer
             && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
             && !(water_tile_probe())
         {
@@ -4013,7 +4033,7 @@ fn spawn_npc_at_raw(
         let slime_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
         if slime_hit
             && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && deeper_than_rock_layer
             && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
             && !(water_tile_probe())
             && !ctx.world.unlocked_slime_old_spawn
@@ -4550,9 +4570,9 @@ fn spawn_npc_at_raw(
             // `:4563-4567`: hardmode takes the Wandering Eye 133 1/3 of the
             // time — a FRESH kind spawn (C# `SpawnNPC(..., 133)` →
             // `SetDefaults(133)`: 30×32, lifeMax 300, not the DemonEye's
-            // 60): `spawn_eye_variant`, never a kind mutation.
+            // 60): `spawn_caster`, never a kind mutation.
             if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-                return Npc::spawn_eye_variant(ctx.world, x, NpcKind::WanderingEye);
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::WanderingEye);
             }
             // `:4568-4572`: the Halloween arm — `Main.halloween &&
             // Next(2) == 0` → `Next(317, 319)` = DemonEyeOwl (317) /
@@ -4563,20 +4583,28 @@ fn spawn_npc_at_raw(
                 } else {
                     NpcKind::DemonEyeSpaceship
                 };
-                return Npc::spawn_eye_variant(ctx.world, x, kind);
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
             }
             if rng.next_max(2) == 0 {
-                // `:4573-4584`: -43 on the 1/4 roll, else type 2 — both the
-                // port's demon eye.
+                // `:4573-4584`: -43 (1.15x size variant of the DemonEye) on
+                // the 1/4 roll, else type 2 — both fold onto the DemonEye
+                // kind; SpawnNPC places Bottom at (x*16+8, spawnTileY*16).
                 let _ = rng.next_max(4);
-                return Npc::spawn_eye(ctx.world, x);
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::DemonEye);
             }
-            // `:4585-4623`: the five 19X pairs with their 1/3 size-variant
-            // roll; the C# spawns BOTH — the port draws the roll and spawns
-            // the base (the multi-spawn deviation).
-            let _ = rng.next_max(5);
+            // `:4585-4623`: `switch (Next(5))` → 190..194 (CataractEye /
+            // SleepyEye / DialatedEye / GreenEye / PurpleEye); each case's
+            // `Next(3)==0` spawns the -38..-42 size variant as a SECOND NPC
+            // (folded — the port returns one NPC and spawns the base).
+            let kind = match rng.next_max(5) {
+                0 => NpcKind::CataractEye,
+                1 => NpcKind::SleepyEye,
+                2 => NpcKind::DialatedEye,
+                3 => NpcKind::GreenEye,
+                _ => NpcKind::PurpleEye,
+            };
             let _ = rng.next_max(3);
-            return Npc::spawn_eye(ctx.world, x);
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
         // `:4625-4629`: `hardMode && Next(50) == 0 && bloodMoon &&
         // !AnyNPCs(109)` → the Clown (109). The `Next(50)` fires whenever
@@ -4588,20 +4616,20 @@ fn spawn_npc_at_raw(
             && ctx.flags.blood_moon
             && !ctx.moon_npc_counts.contains(&109)
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Clown);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Clown);
         }
         // `:4630-4634`: `RollOnlyBadLuck(300) == 0 && (bloodMoon ||
         // ZoneGraveyard)` → The Groom (53) — the draw is unconditional.
         if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
             && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::TheGroom);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::TheGroom);
         }
         // `:4635-4639`: the same roll → The Bride (536).
         if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
             && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::TheBride);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::TheBride);
         }
         // `:4640-4644`: `!dayTime && moonPhase == 0 && hardMode &&
         // Next(3) != 0` → the Werewolf (104).
@@ -4610,27 +4638,22 @@ fn spawn_npc_at_raw(
             && ctx.flags.hard_mode
             && rng.next_max(3) != 0
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Werewolf);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Werewolf);
         }
         // `:4645-4649`: `!dayTime && hardMode && Next(3) == 0` → Possessed
         // Armor (140).
         if !day_time && ctx.flags.hard_mode && rng.next_max(3) == 0 {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::PossessedArmor);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PossessedArmor);
         }
         // `:4650-4661`: blood moon 2/5 → 489/490 (the `Next(2)` picks).
         // S1-D-3z: the pick spawns the matching kind — 0 → the Blood Zombie
         // (489, the aiStyle-3 walker), 1 → the Drippler (490, the
-        // aiStyle-22 flyer).
+        // aiStyle-22 flyer). Both via SpawnNPC's Bottom=(x*16+8, spawnTileY*16).
         if ctx.flags.blood_moon && rng.next_max(5) < 2 {
             if rng.next_max(2) == 0 {
-                return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::BloodZombie);
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BloodZombie);
             }
-            // The Drippler's `SpawnNPC` bottom placement (`NPC.cs:4646`):
-            // the hover ctor at the surface column's top row (the
-            // noGravity flyer's feet-on-surface stand-in — the machine
-            // takes over on the first tick).
-            let top = ctx.world.surface_of(x);
-            return Npc::spawn_hover(ctx.world, x, top - 2, NpcKind::Drippler);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Drippler);
         }
         // `:4662-4681`: the ice/snow tile arm — the C# `else if` chain:
         //   `!ZoneGraveyard && hardMode && Next(4) == 0` → IceElemental (169)
@@ -4644,19 +4667,19 @@ fn spawn_npc_at_raw(
         if is_ices_snow(tile_kind) || tile_kind == 162 {
             if !ctx.flags.zone_graveyard && ctx.flags.hard_mode {
                 if rng.next_max(4) == 0 {
-                    return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::IceElemental);
+                    return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceElemental);
                 }
                 if rng.next_max(3) == 0 {
-                    return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Wolf);
+                    return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Wolf);
                 }
             }
             if spawn_armed_zombies(ctx)
                 && crate::npc::npc_expert_mode(ctx.world)
                 && rng.next_max(2) == 0
             {
-                return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ArmedZombieEskimo);
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ArmedZombieEskimo);
             }
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieEskimo);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ZombieEskimo);
         }
         // `:4682-4697`: the rain arm — `raining && Next(2) == 0`; on the hit
         // `Next(3) != 0` → ZombieRaincoat (223), else `Next(2)` picks the
@@ -4664,10 +4687,10 @@ fn spawn_npc_at_raw(
         // (`NPCID.FromNetId(-54/-55)` = 223), folded onto 223.
         if raining && rng.next_max(2) == 0 {
             if rng.next_max(3) != 0 {
-                return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieRaincoat);
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ZombieRaincoat);
             }
             let _ = rng.next_max(2); // -54 SmallRainZombie / -55 BigRainZombie
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieRaincoat);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ZombieRaincoat);
         }
         // `:4698-4718`: the skyblock low-tiles arm — `!ZoneGraveyard &&
         // !waterTile && WorldGen.Skyblock.lowTiles &&
@@ -4690,7 +4713,7 @@ fn spawn_npc_at_raw(
                 } else {
                     NpcKind::TorchZombie
                 };
-                return Npc::spawn_zombie_variant(ctx.world, x, kind);
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
             }
             return spawn_basic_slime_tile(ctx, rng, x, y / 16, true, tile_kind);
         }
@@ -4700,13 +4723,13 @@ fn spawn_npc_at_raw(
         if ctx.flags.zone_graveyard
             && tr_core::loot::roll_only_bad_luck_extreme(rng, ctx.luck, 30) == 0
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::MossZombie);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::MossZombie);
         }
         // `:4724-4728`: `ZoneGraveyard && Next(maggotZombieChance) == 0` →
         // Maggot Zombie (632); `GetZombieSettings` keeps the 20 default
         // (`NPC.cs:5607`).
         if ctx.flags.zone_graveyard && rng.next_max(20) == 0 {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::MaggotZombie);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::MaggotZombie);
         }
         // `:4729-4740`: the torch zombie arm — `Next(torchZombieChance) == 0`
         // → 590 TorchZombie (591 ArmedTorchZombie under the armed-expert
@@ -4720,7 +4743,7 @@ fn spawn_npc_at_raw(
             } else {
                 NpcKind::TorchZombie
             };
-            return Npc::spawn_zombie_variant(ctx.world, x, kind);
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
         // W4-f39: `:4741-4745`'s halloween arm — `Main.halloween &&
         // Main.rand.Next(2) == 0` → `Next(319, 322)` = the ZombieDoctor/
@@ -4741,7 +4764,7 @@ fn spawn_npc_at_raw(
                 1 => NpcKind::ZombieSuperman,
                 _ => NpcKind::ZombiePixie,
             };
-            return Npc::spawn_zombie_variant(ctx.world, x, kind);
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
         // `:4746-4750`'s xmas arm — `Main.xMas && Next(2) == 0` →
         // `Next(331, 333)` = ZombieXmas/ZombieSweater (331/332), the resolved
@@ -4837,14 +4860,45 @@ fn spawn_npc_at_raw(
         if ctx.flags.hard_mode && rng.next_max(2) == 0 {
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ToxicSludge);
         }
-        // `:4863-4867`: the snow-tile arm returns the Ice Slime (147) with
-        // no draw.
+        // `NPC.cs:4853-4867` — the remix-world arm: the snow/ice tile set
+        // (147/161/162/163/164 or ZoneSnow) returns the Ice Slime (147) with
+        // no draw; otherwise ONE `Next(3)` picks Yellow Slime (net -9) or
+        // Red Slime (net -8). It is terminal: neither the classic snow arm
+        // nor `GetBasicSlimeToSpawn` runs on remix worlds.
+        if remix_world {
+            if matches!(tile_kind, 147 | 161 | 162 | 163 | 164) || ctx.flags.zone_snow {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime); // 147
+            }
+            // `SpawnNPC`'s promotion (`NPC.cs:5255-5265`): `FromNetId(-9)` /
+            // `FromNetId(-8)` are both 1, so `RollLuck(180)` → Pinky (-4)
+            // and the tenth-anniversary `RollLuck(180)` (667, unported) run.
+            let variant = if rng.next_max(3) == 0 {
+                SlimeVariant::Yellow // -9
+            } else {
+                SlimeVariant::Red // -8
+            };
+            let variant = if tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0 {
+                SlimeVariant::Pinky
+            } else {
+                variant
+            };
+            if ctx
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+                && tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0
+            {
+                // 667 has no SlimeVariant — the roll is consumed, the pick stands.
+            }
+            return slime_at_tile(Npc::spawn_slime_variant(ctx.world, x, variant), y / 16);
+        }
+        // `:4868-4871`: the classic snow-tile arm returns the Ice Slime (147)
+        // with no draw (non-remix worlds only).
         if tile_kind == 147 || tile_kind == 161 || ctx.flags.zone_snow {
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime);
         }
-        // `NPC.cs:4872-4876` — the band's TERMINAL `else`:
-        // `GetBasicSlimeToSpawn(surface: false, tileType, -1)`; it belongs
-        // to the arm and runs in both the classic and remix depth bands.
+        // `NPC.cs:4872-4876` — the band's TERMINAL `else` (non-remix only):
+        // `GetBasicSlimeToSpawn(surface: false, tileType, -1)`.
         return spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind);
     }
     // ---- the underworld / deep-cavern arms (`NPC.cs:4878-5249`) ----
@@ -6760,6 +6814,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            chum_rects: &[],
         }
     }
 
@@ -6778,7 +6833,8 @@ mod tests {
     ) {
         let _ = set_spawn_marble_granite_flags(c, x, y_tile, rng);
         let _ = set_spawn_spider_flag(c, x, y_tile, rng);
-        let _ = set_spawn_flags_chosen_tile_tail(c, x, y_tile, rng);
+        let ground_y = find_ground_tile(c.world, x, y_tile);
+        let _ = set_spawn_flags_chosen_tile_tail(c, x, y_tile, ground_y, rng);
     }
 
     fn ground() -> World {
@@ -9284,6 +9340,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            chum_rects: &[],
         }
     }
 
@@ -9771,6 +9828,7 @@ mod tests {
                     moon_boss_cap_count: 0.0,
                     downed_boss1: false,
                     sandstorm_happening: false,
+                    chum_rects: &[],
                 };
                 let (spawned, _) = spawn_npc_call(Some(ctx), &mut rng, false);
                 decisions.push(spawned.map(|n| (n.kind as u8, n.x.to_bits())));
@@ -10198,6 +10256,7 @@ mod tests {
             moon_boss_cap_count: 0.0,
             downed_boss1: false,
             sandstorm_happening: false,
+            chum_rects: &[],
         }
     }
 

@@ -1625,30 +1625,25 @@ pub(crate) fn ocean_caves_gate_closed(opts: &GenOptions) -> bool {
         || opts.micro_flags.contains(M::NO_SURFACE)
 }
 
-/// The conditional-registration gate (`WorldGen.cs:14823-14826`): the
-/// `DitherSnakePass` is only `AddGenerationPass`ed when
-/// `!Skyblock.denyAllGeneration && SecretSeed.dualDungeons.Enabled`. A
-/// classic world never registers the pass: no tiles, no draws, no progress
-/// weight. `denyAllGeneration => skyblockWorldGen` (`WorldGen.cs:3084`), so a
-/// skyblock world with the dual-dungeons secret registers nothing either.
-pub(crate) fn pass_registration_gate_closed(
-    vanilla: &str,
-    flags: crate::seeds::MicroSeedFlags,
-) -> bool {
-    pass_registration_gate_closed_for(
-        vanilla,
-        flags,
-        crate::seeds::SeedFlags::none(),
-    )
-}
-
-/// The same gate with the classic `SeedFlags` in scope (a01-s16-3): a
-/// skyblock world never registers the dither snake (`WorldGen.cs:3084`).
+/// The conditional-registration gate. Two passes are only
+/// `AddGenerationPass`ed for some worlds:
+/// - `Skyblock` (`WorldGen.cs:11539-11550`): registered only inside
+///   `if (skyblockWorldGen)` (`skyblockWorldGen` == `SeedFlags::SKYBLOCK`).
+/// - `Dual Dungeons Dither Snake` (`WorldGen.cs:14823-14826`): registered only
+///   when `!Skyblock.denyAllGeneration && SecretSeed.dualDungeons.Enabled`. A
+///   classic world never registers the pass. `denyAllGeneration =>
+///   skyblockWorldGen` (`WorldGen.cs:3084`), so a skyblock world with the
+///   dual-dungeons secret registers nothing either.
+/// A closed gate means the pass does not exist in the C# loop: no tiles, no
+/// draws, no progress weight, no `RunPass` bookends.
 pub fn pass_registration_gate_closed_for(
     vanilla: &str,
     flags: crate::seeds::MicroSeedFlags,
     classic: crate::seeds::SeedFlags,
 ) -> bool {
+    if vanilla == "Skyblock" {
+        return !classic.contains(crate::seeds::SeedFlags::SKYBLOCK);
+    }
     vanilla == "Dual Dungeons Dither Snake"
         && (!flags.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
             || classic.contains(crate::seeds::SeedFlags::SKYBLOCK))
@@ -1717,7 +1712,9 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // registration (`:11543`) is dead — `denyAllGeneration` is always true
     // under skyblock (`:3084`), so the `!denyAllGeneration` guard never adds
     // it; the classic "jungle" step below is pruned by the denyAll table.
-    // A classic world's step is a no-op (the generator is flag-gated).
+    // A classic world never registers the step: it is `AddGenerationPass`ed
+    // only inside `if (skyblockWorldGen)` (`WorldGen.cs:11539-11550`), so the
+    // registration gate closes it (no weight, no bookends).
     step!("skyblock", "Skyblock", step_skyblock),
     // The vanilla Dunes slot (`WorldGen.cs:11551`, pass #3 after TerrainPass):
     // right after the spans planner, before Ocean Sand (`:11614`). Vanilla
@@ -1725,31 +1722,31 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // terrain model used to flatten the desert inside the terrain step).
     step!("dunes", "Dunes", step_dunes),
     // The vanilla Ocean Sand slot (`WorldGen.cs:11614`): right after the
-    // spans planner, before Sand Patches (`:11689`). Vanilla runs it third
+    // spans planner, before Sand Patches (`:11723`). Vanilla runs it third
     // (after TerrainPass and Dunes, both compact-model steps here) — the
     // M5-OCEAN phase-2 insertion.
     step!("ocean sand", "Ocean Sand", step_ocean_sand),
-    // The vanilla Sand Patches slot (`WorldGen.cs:11689`): immediately after
+    // The vanilla Sand Patches slot (`WorldGen.cs:11723`): immediately after
     // Ocean Sand (`:11614`) and before Tunnels (`:11754`) — the pipeline-1563
     // move placed it at its chain neighbour (it used to sit just before
     // `cave fields`). W4-d101 pass 1: its own `pass_rng()`
     // stream shifts no other step's ledger.
     step!("sand patches", "Sand Patches", step_sand_patches),
-    // The vanilla Full Desert slot (`WorldGen.cs:12500`): between Mud Caves
-    // To Grass (`:12468`) and Mushroom Patches (`:12544`). The port keeps its
+    // The vanilla Full Desert slot (`WorldGen.cs:12543`): between Mud Caves
+    // To Grass (`:12510`) and Mushroom Patches (`:12592`). The port keeps its
     // pre-scaffold head slot here (before the cave family and the moved
     // `micro grass` block) — a separate ordering deviation left by
-    // pipeline-1563's scope — while Mushroom Patches (`:12544`) follows it.
+    // pipeline-1563's scope — while Mushroom Patches (`:12592`) follows it.
     step!("full desert", "Full Desert", step_full_desert),
     step!("mushroom patches", "Mushroom Patches", step_mushroom),
     step!("cave fields", "Tunnels", step_cave_fields),
-    // The vanilla Mount Caves slot (`WorldGen.cs:11784`): after Tunnels
+    // The vanilla Mount Caves slot (`WorldGen.cs:11820`): after Tunnels
     // (`:11754`) and before Rocks In Dirt (`:11933`) — W4-d101 pass 2. The
     // mountain anchors (`GenVars.numMCaves/mCaveX/mCaveY`) feed d102's
     // Mountain Caves (`:14873`) and Webs (`:13607`).
     step!("mount caves", "Mount Caves", step_mount_caves),
-    // The vanilla Dirt Wall Backgrounds slot (`WorldGen.cs:11858`): after
-    // Mount Caves (`:11784`) and before Rocks In Dirt (`:11933`) — W4-d101
+    // The vanilla Dirt Wall Backgrounds slot (`WorldGen.cs:11894`): after
+    // Mount Caves (`:11820`) and before Rocks In Dirt (`:11933`) — W4-d101
     // pass 3. The port's `fill_terrain` pre-walls every solid row; this
     // sweep re-paints the surface band with the C#'s snow-40 arm and its
     // per-column stop walk (the tile_runner wall-arm doc, `:165-173`).
@@ -4297,11 +4294,15 @@ fn step_granite(
     // feeds `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:177`).
     let lava_line = gv.lava_line;
     // `WorldGen.cs:12926`: `(int)GenVars.rockLayer` is the RAW running rock
-    // line (`world.rock_raw`), not the snapped `Main.rockLayer` (`c3343`).
+    // line (`world.rock_raw`), not the snapped `Main.rockLayer` (`c3343`), and
+    // `(int)GenVars.worldSurface + 100` (remixWorldGen band,
+    // `c30010/c30013-16`) is the running `gv.world_surface_running`.
     let rock_layer = world.rock_raw;
+    let world_surface = gv.world_surface_running as i32;
     biomes::pass_granite(
         world,
         rock_layer,
+        world_surface,
         lava_line,
         &mut streams.pass_rng(),
     );
@@ -9864,8 +9865,6 @@ mod tests {
                 "cave fields",
                 "mount caves",
                 "dirt wall backgrounds",
-                "marble",
-                "granite",
                 "stone-in-dirt blobs",
                 "dirt-in-stone blobs",
                 "clay",
@@ -9878,6 +9877,8 @@ mod tests {
                 "micro grass",
                 "jungle",
                 "mud caves to grass",
+                "marble",
+                "granite",
                 "floating islands",
                 "dirt to mud",
                 "silt",
@@ -9898,31 +9899,22 @@ mod tests {
                 "shimmer",
                 "clean up dirt",
                 "pyramids",
-                "underground jungle trees",
-                "exposed gems",
-                "jungle shrines",
-                "chests",
-                "spider caves",
-                "gem caves",
-                "moss",
                 "dirt rock wall runner",
                 "living trees",
                 "wood tree walls",
                 "altars",
                 "wet jungle",
-                "pots",
-                "beehives",
-                "hell forts",
                 "lihzahrd temple",
-                "temple part 2",
-                "cave houses",
+                "beehives",
+                "jungle shrines",
+                "hell forts",
                 "spike pits",
-                "webs and honey",
                 "mushroom and jungle plants",
                 "jungle plants",
                 "vines",
                 "flowers",
                 "mushrooms",
+                "exposed gems",
                 "random gems",
                 "moss grass",
                 "muds walls in jungle",
@@ -9937,11 +9929,19 @@ mod tests {
                 "wall variety",
                 "life crystals",
                 "statues",
+                "cave houses",
                 "surface chests",
+                "chests",
                 "water chests",
+                "spider caves",
+                "gem caves",
+                "moss",
+                "temple part 2",
                 "cave walls",
+                "underground jungle trees",
                 "floating island houses",
                 "quick cleanup",
+                "pots",
                 "hellforge",
                 "spreading grass",
                 "surface ore and stone",
@@ -9955,6 +9955,7 @@ mod tests {
                 "trees",
                 "herbs",
                 "dye plants",
+                "webs and honey",
                 "surface flora",
                 "dead man's chests",
                 "thin ice",
@@ -10031,8 +10032,8 @@ mod tests {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("dirt wall backgrounds"), pos("mount caves") + 1);
-        assert_eq!(names[pos("dirt wall backgrounds") + 1], "marble");
-        assert_eq!(names[pos("granite") + 1], "stone-in-dirt blobs");
+        assert_eq!(names[pos("dirt wall backgrounds") + 1], "stone-in-dirt blobs");
+        assert_eq!(names[pos("granite") + 1], "floating islands");
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
             .filter(|p| p.gate.is_empty())
@@ -10152,7 +10153,11 @@ mod tests {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("granite"), pos("marble") + 1);
-        assert_eq!(pos("marble"), pos("cave fields") + 3); // + mount caves + dirt wall backgrounds
+        // audit 4 c31182/c31183: the Marble/Granite pair sits after the whole
+        // cave family and the ice/grass/jungle block, directly before
+        // Floating Islands (AddPasses `:12811` → `:12895` → `:12987`).
+        assert_eq!(pos("marble"), pos("mud caves to grass") + 1);
+        assert_eq!(names[pos("granite") + 1], "floating islands");
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
             .filter(|p| p.gate.is_empty())
@@ -10186,9 +10191,10 @@ mod tests {
         // + surface caves (WORLDGEN-CAVES, the vanilla SurfaceCaves slot
         // `WorldGen.cs:12162`) + wavy caves (M5-SEED-1) + the pipeline-1563
         // `micro grass`/`jungle`/`mud caves to grass` block after Generate
-        // Ice Biome + floating islands (a19-155, its AddPasses slot before
-        // Dirt To Mud).
-        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 12);
+        // Ice Biome + marble + granite (audit 4 c31182/c31183, their AddPasses
+        // slots before Floating Islands) + floating islands (a19-155, its
+        // AddPasses slot before Dirt To Mud).
+        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 14);
         assert!(pos("granite") < pos("floating islands"));
         assert!(pos("floating islands") < pos("dirt to mud"));
         assert_eq!(names[pos("dirt to mud") + 1], "silt");
@@ -10353,16 +10359,34 @@ mod tests {
         assert_eq!(names[pos("fragile ice") + 1], "wall variety");
         assert_eq!(names[pos("wall variety") + 1], "life crystals");
         assert_eq!(names[pos("life crystals") + 1], "statues");
-        assert_eq!(names[pos("statues") + 1], "surface chests");
-        assert_eq!(names[pos("surface chests") + 1], "water chests");
-        assert_eq!(names[pos("water chests") + 1], "cave walls");
+        assert_eq!(names[pos("statues") + 1], "cave houses");
+        // audit 4 c31184: the buried chests (`cave houses`, `:17080`) sit
+        // after Statues and before Surface Chests; `chests` (Jungle Chests
+        // Placement, `:17322`) sits after Surface Chests and before Water
+        // Chests (`:17357`).
+        assert_eq!(names[pos("cave houses") + 1], "surface chests");
+        assert_eq!(names[pos("surface chests") + 1], "chests");
+        assert_eq!(names[pos("chests") + 1], "water chests");
+        // audit 4 c31184-c31189: Spider Caves / Gem Caves / Moss
+        // (`:17469`/`:17542`/`:17587`) sit after Water Chests, before
+        // Temple Part 2 (`:17823`) and Cave Walls (`:17833`); Jungle Trees
+        // (`:17966`) sits after Cave Walls, before Floating Island Houses.
+        assert_eq!(names[pos("water chests") + 1], "spider caves");
+        assert_eq!(names[pos("spider caves") + 1], "gem caves");
+        assert_eq!(names[pos("gem caves") + 1], "moss");
+        assert_eq!(names[pos("moss") + 1], "temple part 2");
+        assert_eq!(names[pos("temple part 2") + 1], "cave walls");
         // W4-d103 pass 27 keep-one (research/87): the executed houses slot
         // stays g44's (over the islands ledger, the adjacency witness pins
         // it); d103's after-cave-walls duplicate dropped тАФ the chain goes
         // straight to the Grass Wall + planting family here (d106 R1).
-        assert_eq!(names[pos("cave walls") + 1], "floating island houses");
+        assert_eq!(names[pos("cave walls") + 1], "underground jungle trees");
+        assert_eq!(names[pos("underground jungle trees") + 1], "floating island houses");
         assert_eq!(names[pos("floating island houses") + 1], "quick cleanup");
-        assert_eq!(names[pos("quick cleanup") + 1], "hellforge");
+        // audit 4 c31184/c31188: Pots (`:18122`) sits between Quick Cleanup
+        // (`:18001`) and Hellforge (`:18187`).
+        assert_eq!(names[pos("quick cleanup") + 1], "pots");
+        assert_eq!(names[pos("pots") + 1], "hellforge");
         assert_eq!(names[pos("hellforge") + 1], "spreading grass");
         assert_eq!(names[pos("spreading grass") + 1], "surface ore and stone");
         assert_eq!(names[pos("surface ore and stone") + 1], "place fallen log");

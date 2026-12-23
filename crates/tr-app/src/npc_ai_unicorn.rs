@@ -654,83 +654,33 @@ pub(crate) fn unicorn_step_with_dust(
         npc.rotation += npc.vx * 0.05;
         npc.sprite_dir = -npc.facing;
     }
-    //
-    // The shared movement after the AI (`NPC.UpdateNPC`, `:90465-90493`):
-    // gravity + the fall cap, then the axis-separated tile collision
-    // (`UpdateCollision`). The port's family convention (walker_step /
-    // update_frost_legion) integrates here with the port's GRAVITY/
-    // MAX_FALL pair — the C#'s depth-scaled 0.3/10 gravity ride the
-    // port-wide gravity seam (ANALYSIS).
-    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:90926-
-    // 90955`) replaces the flat surface pair.
-    npc.apply_depth_gravity(world);
-    // `NPC.cs:91712-91715` — the ±0.005 X deadband between the gravity add
-    // and `UpdateCollision()` (the house tails carry it too, `npc_ai.rs:251`
-    // and `npc.rs:7514`).
-    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
-        npc.vx = 0.0;
-    }
-    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
-    npc.old_x = npc.x;
-    npc.old_y = npc.y;
-    npc.old_direction = npc.facing;
-    // `base.oldPosition = base.position` (`NPC.cs:92605`) — latched BEFORE
-    // the collision move, so next tick's stuck check reads the position the
-    // body started this tick at (not the end-of-tick value, which would make
-    // the frozen-x gate always true).
+    // The shared movement after the AI (`NPC.UpdateNPC` `:91704-91732` ->
+    // `UpdateCollision` `:93805-93863`): the depth-scaled gravity
+    // (`UpdateNPC_UpdateGravity` `:91704-91711`), the ±0.005 X deadband
+    // (`:91712-91715`), `Collision_WalkDownSlopes` (`:93807`),
+    // `Collision_DecideFallThroughPlatforms`'s aiStyle-26 arm
+    // (`:94267-94270`), `Collision.TileCollision` on the FULL velocity
+    // (`Collision_MoveNormal` `:94008`) and the dry/wet move
+    // (`Collision_MoveWhileDry` `:93874-93891` /
+    // `Collision_MoveWhileWet` `:94068-94088`: the slowdown applies only
+    // to the unclipped axes, a clipped axis moves at its full clipped
+    // speed), then `Collision_MoveSlopesAndStairFall` (`:93857`,
+    // `:93917-93985`). The shared town tail is that port (the same call
+    // the 86/155 `gallop_move_tail` makes, `npc.rs`).
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:93888-93890`):
+    // `unicorn_stuck_x` carries the C#'s `oldPosition` for the stuck
+    // check (`:63189`) across the tail's gate and move.
     npc.unicorn_stuck_x = npc.x;
-    // `NPC.cs:93808-93814` — `Collision_WaterCollision` re-probes at the
-    // pre-move position and latches honey/shimmer while wet (`:94347-
-    // 94358`), clearing both only when dry; the gravity above read the
-    // previous tick's latch (the `integrate_flyer_collision` re-probe,
-    // `npc.rs:7739-7743`).
-    let (wet, honey_wet, shimmer_wet) =
-        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
-    npc.wet = wet;
-    if wet {
-        npc.honey_wet = npc.honey_wet || honey_wet;
-        npc.shimmer_wet = npc.shimmer_wet || shimmer_wet;
+    // `Main.player[target]` resolves through the module's `target_of`
+    // convention (the session player is slot 0, any other slot is the
+    // inactive `NO_TARGET` dummy; `npc.rs::gallop_move_tail`).
+    let target = if npc.target == 0 {
+        crate::npc_target::session_candidate(player)
     } else {
-        npc.honey_wet = false;
-        npc.shimmer_wet = false;
-    }
-    // `NPC.cs:93828-93845` + `Collision_MoveWhileWet` (`:94068-94088`):
-    // a wet body integrates `velocity * Slowdown` — shimmer 0.375,
-    // honey 0.25, water/lava 0.5 (`:6029-6035`) — with the velocity
-    // itself unchanged; the dry path integrates at full speed.
-    let wet_slow = if npc.wet {
-        if npc.shimmer_wet {
-            0.375
-        } else if npc.honey_wet {
-            0.25
-        } else {
-            0.5
-        }
-    } else {
-        1.0
+        crate::npc_target::NO_TARGET
     };
-    let nx = npc.x + npc.vx * wet_slow;
-    if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
-    } else {
-        npc.vx = 0.0;
-    }
-    let ny = npc.y + npc.vy * wet_slow;
-    if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
-        npc.on_ground = false;
-    } else if npc.vy > 0.0 {
-        let ty = ((ny + h) / TILE_PX).floor() as i32;
-        npc.y = ty as f32 * TILE_PX - h;
-        npc.vy = 0.0;
-        npc.on_ground = true;
-    } else if npc.vy < 0.0 {
-        let ty = (ny / TILE_PX).floor() as i32;
-        npc.y = (ty + 1) as f32 * TILE_PX;
-        npc.vy = 0.0;
-    }
-    // (The `unicorn_stuck_x` latch now rides the pre-move oldPosition block
-    // above — the C# `:92605` position, not the end-of-tick one.)
+    let player_bottom_y = Some(target.y + target.height as f32);
+    npc.integrate_town_collision(world, true, player_bottom_y);
 }
 
 #[cfg(test)]

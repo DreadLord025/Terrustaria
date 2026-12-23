@@ -2226,8 +2226,9 @@ fn death_bursts(
         // Crimson×0.5 noLight + DirectionTo×8); 20× dust-62 alpha 0 scale
         // 2.7 X-scatter noGravity noLight vel×3 + DirectionTo×2; 70×
         // dust-240 alpha 0 scale 1.5 X-scatter noGravity vel×3 +
-        // DirectionTo×3. DirectionTo = Normalize(dest − Center)
-        // (`Entity.cs:207`), zero-safe.
+        // DirectionTo×3. DirectionTo = Normalize(dest − Center) (`Entity.cs:205-
+        // 208`), XNA's UNGUARDED divide (NaN when a scattered dust sits exactly
+        // on Center: the radius NextDouble() rolled 0.0).
         661 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let pos = center - Vec2::splat(20.0);
@@ -2241,7 +2242,7 @@ fn death_bursts(
                 d.no_gravity = true;
                 d.no_light = true;
                 d.velocity *= 3.0;
-                let dir = safe_normalize(d.position - center);
+                let dir = xna_normalize(d.position - center);
                 d.velocity += dir * (2.0 + rng.next_float() * 4.0);
                 let idx = scatter_y_dust(dust, rng, ctx, world, pos, 40, center, 62, 100, 1.5, 2.0);
                 let d = dust.slot_mut(idx);
@@ -2250,7 +2251,7 @@ fn death_bursts(
                 d.fade_in = 1.0;
                 d.color = crimson_half();
                 d.no_light = true;
-                let dir = safe_normalize(d.position - center);
+                let dir = xna_normalize(d.position - center);
                 d.velocity += dir * 8.0;
             }
             for _ in 0..20 {
@@ -2259,7 +2260,7 @@ fn death_bursts(
                 d.no_gravity = true;
                 d.no_light = true;
                 d.velocity *= 3.0;
-                let dir = safe_normalize(d.position - center);
+                let dir = xna_normalize(d.position - center);
                 d.velocity += dir * 2.0;
             }
             for _ in 0..70 {
@@ -2267,7 +2268,7 @@ fn death_bursts(
                 let d = dust.slot_mut(idx);
                 d.no_gravity = true;
                 d.velocity *= 3.0;
-                let dir = safe_normalize(d.position - center);
+                let dir = xna_normalize(d.position - center);
                 d.velocity += dir * 3.0;
             }
         }

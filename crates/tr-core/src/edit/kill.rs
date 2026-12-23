@@ -80,7 +80,7 @@ pub struct MannequinDropEvent {
     pub part: i32,
 }
 
-impl ObjectDrop { prefix: None,
+impl ObjectDrop {
     /// The `Item.NewItem` spawn CENTRE in pixels — the rect top-left
     /// `(x*16, y*16)` plus half the rect (`Item.cs:49649-49651`). The rect is
     /// the C# check's own: 32x32 for the furniture/cage/object checks (every
@@ -4949,7 +4949,8 @@ fn type_at(world: &World, x: i32, y: i32) -> i32 {
 
 // The recursion cap of the tree cascade: `CheckTree`'s `KillTile` chain walks
 // up the trunk column, so the depth is the tree's height (the vanilla's trees
-// are ≤ 30 tall). The cap only guards the port's pathological nests.
+// are ≤ 30 tall). The C# has no cap; the port keeps a high guard only against
+// pathological nests (c27623).
 thread_local! {
     static TREE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -5210,8 +5211,10 @@ fn tree_ring(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    // The guard restores the depth on drop (panic included — B9).
-    let Some(_depth) = enter_depth(&TREE_DEPTH, 64) else {
+    // The guard restores the depth on drop (panic included — B9). c27623: the
+    // C# has no depth cap; 128 covers every edited/deep tree chain (vanilla
+    // trunks are ≤ 30 tall, the old 64 silently truncated pathological walks).
+    let Some(_depth) = enter_depth(&TREE_DEPTH, 128) else {
         return;
     };
     let _ = no_item;
@@ -5958,8 +5961,9 @@ fn plant_check_try_get_new_type(
 /// The integrity scan pins the frame-decoded origin; a broken/detached sign
 /// kills the whole 2x2, removes the `Sign` record and spawns its one object
 /// item. The tombstone arm (`case 85`) is the reported one-hit grave fix.
-/// The ghost roll (`:43711-43742`, NPC 316) is a core-NPC seam the app owns;
-/// the port records the drop only (ANALYSIS).
+/// The tombstone's ghost tail (`WorldGen.cs:44146-44181`, NPC 316) is handled
+/// in `check_object` (`:44173` `genRand.Next(num13)` → the `kill.ghost_summons`
+/// request the app drains into `NPC.SpawnOnPlayer(plr, 316)`).
 fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
     if !matches!(kind, 55 | 85 | 395 | 425 | 510 | 511 | 573) {
@@ -7948,15 +7952,15 @@ fn killable_cells(world: &World, region: &[(i32, i32)], kind: u16) -> Vec<(i32, 
         .collect()
 }
 
-/// `WorldGen.CheckDoorClosed` (`WorldGen.cs:86432-86511`): the 3-tall closed
+/// `WorldGen.CheckDoorClosed` (`WorldGen.cs:88027-88108`): the 3-tall closed
 /// door needs `SolidTile` above and below its column and all three cells
-/// active type-10. The drop is `DropDoorItem(i, j)` (:86508) — 16x16 at the
+/// active type-10. The drop is `DropDoorItem(i, j)` (:88104) — 16x16 at the
 /// trigger cell; the style-0 door item is 25 (`GetDoorItem`, :69200-69204,
-/// `doorStyle = frameY / 54 + frameX / 54 * 36` :86438 — the port's registry
-/// slice is style 0).
+/// `doorStyle = frameY / 54 + frameX / 54 * 36` :88036-88037 — the port's
+/// registry slice is style 0).
 fn check_door_closed(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
-    let oy = y - (t.frame_y as i32 % 54) / 18; // :86439
+    let oy = y - (t.frame_y as i32 % 54) / 18; // :88038
     let broken = !solid_tile(world, x, oy - 1)
         || !solid_tile(world, x, oy + 3)
         || (0..3).any(|dy| {
@@ -7970,7 +7974,7 @@ fn check_door_closed(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let region: Vec<(i32, i32)> = (0..3).map(|dy| (x, oy + dy)).collect();
     Some(CheckPlan {
         drop: Some(ObjectDrop { prefix: None,
-            // `doorStyle = frameY / 54 + frameX / 54 * 36` (:86438).
+            // `doorStyle = frameY / 54 + frameX / 54 * 36` (:88036-88037).
             style: t.frame_y as i32 / 54 + t.frame_x as i32 / 54 * 36,
             tile_kind: 10,
             x,
@@ -7990,18 +7994,18 @@ fn check_door_closed(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.CheckDoorOpen` (`WorldGen.cs:86339-86430`): the open door is a
+/// `WorldGen.CheckDoorOpen` (`WorldGen.cs:87933-88025`): the open door is a
 /// 2x3 region; the hinge column follows the `frameX % 72` switch
-/// (:86355-86368), solidity is checked above/below the hinge
-/// (:86376-86387), and all six cells must be active type-11 (:86396-86412).
-/// Drop = `DropDoorItem(i, j)` (:86415), 16x16 at the trigger cell.
+/// (:87948-87966), solidity is checked above/below the hinge
+/// (:87979-87982), and all six cells must be active type-11 (:87988-88006).
+/// Drop = `DropDoorItem(i, j)` (:88010), 16x16 at the trigger cell.
 /// c2999 — in 1.4.6.2 the drop runs BEFORE the kill loop
 /// (`WorldGen.cs:88009-88021`: `destroyObject = true; DropDoorItem(i, j,
 /// num4);` then `KillTile`), so the plan's drop is emitted through
 /// [`drop_precedes_cells`].
 fn check_door_open(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
-    let oy = y - (t.frame_y as i32 % 54) / 18; // :86349
+    let oy = y - (t.frame_y as i32 % 54) / 18; // :87946
     let (hinge, leftmost) = match t.frame_x as i32 % 72 {
         0 => (x, x),
         18 => (x - 1, x - 1),
@@ -8030,7 +8034,7 @@ fn check_door_open(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     Some(CheckPlan {
         drop: Some(ObjectDrop { prefix: None,
-            // `doorStyle = frameY / 54 + frameX / 72 * 36` (:86347).
+            // `doorStyle = frameY / 54 + frameX / 72 * 36` (:87944-87945).
             style: t.frame_y as i32 / 54 + t.frame_x as i32 / 72 * 36,
             tile_kind: 11,
             x,
@@ -13565,7 +13569,7 @@ mod tests {
 
     #[test]
     fn the_orb_break_sets_the_world_flag_and_count() {
-        // `WorldGen.CheckOrb` (`:54169-54344`): the 2x2 integrity scan,
+        // `WorldGen.CheckOrb` (`:54713-54898`): the 2x2 integrity scan,
         // the smash flag + the shared counter. The third break rides the
         // app's summon edge.
         use crate::worldgen::evil::{TILE_SHADOW_ORB, add_shadow_orb};

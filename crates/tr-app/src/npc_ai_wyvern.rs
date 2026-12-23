@@ -447,13 +447,17 @@ fn wyvern_fly_machine(
             // `:52639-52658` — the `netMode != 1` deep-underground chain
             // kill. `(double)(position.Y / 16f)` is an f32 divide then
             // an f64 compare; `Main.maxTilesY` is the world height. The
-            // head deactivates (`hp = 0`, the port's `active = false`
-            // stand-in); the followers' orphan-leader switch cascades
-            // the same pass (the C#'s `ai[0]` while loop).
+            // C# silently deactivates the head (`active = false`, `life = 0`)
+            // and walks `ai[0]` deactivating every downstream link in the
+            // same block — NO HitEffect/checkDead/loot/RNG. The port's
+            // `hp = 0` + `moon_despawn_kill` is the silent `active = false`
+            // bypass; the driver (`wyvern_family_step`) cascades it over the
+            // rest of the chain before the next slot runs.
             if ctx.net_mode != 1
                 && (npc.y / 16.0) as f64 > (world.rock_layer + world.height as f64) / 2.0
             {
                 npc.hp = 0;
+                npc.moon_despawn_kill = true;
             }
             // `:52659-52660` — the snapped aim is replaced with straight
             // down. The type-87 climb gate below also fires on
@@ -516,7 +520,7 @@ fn wyvern_fly_machine(
     npc.rotation = npc.vy.atan2(npc.vx) + std::f32::consts::FRAC_PI_2;
 }
 
-/// The shared three-arm accel steer (`NPC.cs:52112-52198`), verbatim —
+/// The shared three-arm accel steer (`NPC.cs:52723-52810`), verbatim —
 /// the same-sign arm with the two cross-brakes, the |num48| > |num49|
 /// arm and its mirror. `num65`/`num66` are the PRE-scale |aim| halves
 /// (`:51998-51999`), captured before the ×num67 scale.
@@ -529,13 +533,13 @@ fn steer_toward_aim(
     num45: f32,
     num46: f32,
 ) {
-    // `:52114-52153` — any axis already agrees with the aim.
+    // `:52725-52765` — any axis already agrees with the aim.
     if (npc.vx > 0.0 && num48 > 0.0)
         || (npc.vx < 0.0 && num48 < 0.0)
         || (npc.vy > 0.0 && num49 > 0.0)
         || (npc.vy < 0.0 && num49 < 0.0)
     {
-        // `:52116-52131` — ±num46 per axis toward the aim.
+        // `:52727-52742` — ±num46 per axis toward the aim.
         if npc.vx < num48 {
             npc.vx += num46;
         } else if npc.vx > num48 {
@@ -546,7 +550,7 @@ fn steer_toward_aim(
         } else if npc.vy > num49 {
             npc.vy -= num46;
         }
-        // `:52132-52142` — the Y cross-brake: the aim is nearly
+        // `:52743-52753` — the Y cross-brake: the aim is nearly
         // horizontal (|num49| < num45*0.2) and X opposes it → vy ±num46*2
         // along its own sign.
         if num49.abs() < num45 * 0.2
@@ -558,7 +562,7 @@ fn steer_toward_aim(
                 npc.vy -= num46 * 2.0;
             }
         }
-        // `:52143-52153` — the X mirror.
+        // `:52754-52764` — the X mirror.
         if num48.abs() < num45 * 0.2
             && ((npc.vy > 0.0 && num49 < 0.0) || (npc.vy < 0.0 && num49 > 0.0))
         {
@@ -569,7 +573,7 @@ fn steer_toward_aim(
             }
         }
     }
-    // `:52155-52176` — the X-dominant arm: ±num46*1.1 on X, and below
+    // `:52766-52787` — the X-dominant arm: ±num46*1.1 on X, and below
     // half speed the Y sign-assist ±num46.
     else if num65 > num66 {
         if npc.vx < num48 {
@@ -585,7 +589,7 @@ fn steer_toward_aim(
             }
         }
     }
-    // `:52177-52198` — the Y mirror.
+    // `:52788-52810` — the Y mirror.
     else {
         if npc.vy < num49 {
             npc.vy += num46 * 1.1;

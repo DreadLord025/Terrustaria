@@ -282,6 +282,28 @@ pub(crate) fn try_create_chest(chests: &mut Vec<WorldChest>, x: i32, y: i32) -> 
     Some(idx)
 }
 
+/// `Chest.FindEmptyChest` as the `HookCheckIfCanPlace` gate for tile 21/88/467
+/// (`TileObjectData.cs:3202/:3465/:3475`, `bad_return -1`, `processedCoordinates
+/// true`): resolve the style's origin to the object's top-left and report
+/// whether the store has a free slot at those coords. The `World`-only hook
+/// signature cannot see `App.world_chests`; the app placement seams call this
+/// before writing any tile so a full/taken store refuses like C# `CanPlace`.
+pub(crate) fn placement_free(
+    chests: &[WorldChest],
+    kind: u16,
+    style: i32,
+    x: i32,
+    y: i32,
+) -> bool {
+    let Some(def) = tr_core::tileobject::def_for_tile(kind) else {
+        return true;
+    };
+    let Some(def) = tr_core::tileobject::get_tile_data(def, style, 0) else {
+        return true;
+    };
+    find_empty_chest(chests, x - def.origin.x, y - def.origin.y).is_some()
+}
+
 /// `WorldGen.GetItemDrop_Chests(style, secondType)` (`WorldGen.cs:41554-41838`):
 /// the item a refused chest placement drops back. `secondType` selects the
 /// 467 family (the `3884` base), else the 21 family (the `48` base). The
@@ -3205,6 +3227,23 @@ mod tests {
         assert_eq!(try_create_chest(&mut chests, 10, 18), None);
         // A fresh coord claims the next slot.
         assert_eq!(try_create_chest(&mut chests, 30, 40), Some(1));
+    }
+
+    /// c29295 — the `Chest.FindEmptyChest` can-place hook (`TileObjectData.cs:
+    /// 3202/:3465/:3475`, `processedCoordinates: true`) resolves the target
+    /// cell through the style's origin to the top-left before asking the store.
+    #[test]
+    fn c29295_placement_free_resolves_origin_and_refuses_taken_coords() {
+        let mut chests: Vec<WorldChest> = Vec::new();
+        // Chest 21 origin (0,1): clicked (10,19) -> top-left (10,18).
+        assert!(placement_free(&chests, 21, 0, 10, 19));
+        create_chest(&mut chests, 10, 18);
+        assert!(!placement_free(&chests, 21, 0, 10, 19));
+        assert!(placement_free(&chests, 21, 0, 30, 20));
+        // Dresser 88 origin (1,1): clicked (20,20) -> top-left (19,19).
+        create_chest(&mut chests, 19, 19);
+        assert!(!placement_free(&chests, 88, 0, 20, 20));
+        assert!(placement_free(&chests, 88, 0, 20, 19));
     }
 
     /// DW-1.1 — `CreateChest`/`FindChest`/`FindEmptyChest`/`RemoveChest`

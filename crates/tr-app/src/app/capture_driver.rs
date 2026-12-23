@@ -658,7 +658,24 @@ impl App {
             self.capture_scaled_buffer = None;
             if let Some((data, w, h)) = self.capture.camera.take_output_image() {
                 if !data.is_empty() && w > 0 && h > 0 {
-                    crate::app::capture_render::save_capture_png(&data, w, h, &pending_name);
+                    // `FinishCapture`'s save + retry loop (`CaptureCamera.cs:377-389`):
+                    // up to 6 retries 5 ms apart, logging `Error.CaptureError`
+                    // each time and `Error.UnableToCapture` on final failure.
+                    let mut attempts = 0;
+                    while !crate::app::capture_render::save_capture_png(
+                        &data,
+                        w,
+                        h,
+                        &pending_name,
+                    ) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        attempts += 1;
+                        eprintln!("{}", crate::lang::text("Error.CaptureError"));
+                        if attempts > 5 {
+                            eprintln!("{}", crate::lang::text("Error.UnableToCapture"));
+                            break;
+                        }
+                    }
                 }
             }
         }

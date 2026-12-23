@@ -1858,6 +1858,22 @@ mod tests {
         // ordinal one-code-unit fold.
         assert_eq!(ordinal_ignore_case_units("ß"), ordinal_ignore_case_units("ß"));
         assert_ne!(ordinal_ignore_case_units("ß"), ordinal_ignore_case_units("ss"));
+        // .NET's invariant table folds 1:1 what `char::to_uppercase` expands:
+        // U+1F80 -> U+1F88 (so the pair compares equal, as
+        // `[string]::Compare(.., OrdinalIgnoreCase)` does), while a non-BMP
+        // pair (Deseret U+10428 / U+10400) is surrogate code units and is not
+        // folded.
+        assert_eq!(
+            ordinal_ignore_case_units("\u{1F80}"),
+            ordinal_ignore_case_units("\u{1F88}")
+        );
+        assert_ne!(
+            ordinal_ignore_case_units("\u{10428}"),
+            ordinal_ignore_case_units("\u{10400}")
+        );
+        // Windows invariant leaves dotless i and final sigma unfolded.
+        assert_ne!(ordinal_ignore_case_units("ı"), ordinal_ignore_case_units("I"));
+        assert_ne!(ordinal_ignore_case_units("ς"), ordinal_ignore_case_units("σ"));
     }
 
     /// `SortCoins` bails when the occupied coin slots are fewer than the
@@ -1984,5 +2000,41 @@ mod tests {
         inv2[0] = slot(2, 10);
         inv2[1] = slot(24, 1);
         assert!(sort(&mut inv2, &[], false, [1.0; 4]).is_empty());
+    }
+
+    /// `SetupWhiteLists` keys `_layerIndexForItemType` on the post-`netDefaults`
+    /// type (`ItemSorting.cs:1332-1349`): the 1803-1807 key moulds rewrite to
+    /// 1533-1537 (`Item.cs:41107-41110`) and the `Deprecated` set goes to air
+    /// (`:41112-41115`), so `GetSortingLayerIndex` answers the `int[]` default
+    /// 0 for them while the canonical 1533 still lands in Tools - Keys (15).
+    #[test]
+    fn sorting_layer_index_skips_redirected_and_deprecated_ids() {
+        assert_eq!(sorting_layer_index(1533), 15);
+        assert_eq!(sorting_layer_index(1803), 0);
+        assert_eq!(sorting_layer_index(1807), 0);
+        assert_eq!(sorting_layer_index(2773), 0); // Deprecated (ItemID.cs:1098)
+        assert_eq!(sorting_layer_index(6160), 0);
+    }
+
+    /// `Player.DoCoins` (`Player.cs:39635-39651`): a 100-coin slot upgrades to
+    /// one of the next tier and merges into the first roomy slot of that tier
+    /// below 54 (recursing when that slot hits 100), and the source turns air.
+    /// The C# no-break tail (stack++ on later type-0 slots) stays unmirrored,
+    /// as in `item::do_coins`.
+    #[test]
+    fn do_coins_upgrades_and_chains_the_merge_into_the_next_tier() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        grid[3] = slot(71, 100); // 100 copper -> 1 silver
+        grid[5] = slot(72, 99); // fills to 100 silver -> 1 gold
+        grid[7] = slot(73, 10); // 11 gold
+        let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+        do_coins(&mut inv, 3);
+        assert!(is_empty(inv.get(3)), "the upgraded source turned air");
+        assert!(is_empty(inv.get(5)), "the filled silver slot rolled over to air");
+        assert_eq!(inv.get(7).kind, 73);
+        assert_eq!(inv.get(7).count, 11, "the rolled-over gold merged into the gold stack");
+        assert!(is_empty(inv.get(4)) && is_empty(inv.get(6)), "untouched air stays air");
     }
 }

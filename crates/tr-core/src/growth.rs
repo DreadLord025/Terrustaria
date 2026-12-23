@@ -216,7 +216,7 @@ pub fn kill_queue_sink(queue: &mut Vec<crate::edit::TileKill>) -> &mut dyn Growt
 /// Reborrow an optional trait-object sink for a nested call (the
 /// `Option<&mut dyn GrowthSink>` analogue of `Option<&mut Vec<_>>::as_deref_mut`).
 fn reborrow_sink<'a>(sink: &'a mut Option<&mut dyn GrowthSink>) -> Option<&'a mut dyn GrowthSink> {
-    sink.as_mut().map(|s| &mut **s)
+    sink.as_deref_mut()
 }
 
 /// [`try_spawning_town_npc`] with the inline sink: when the gate fires, the
@@ -773,7 +773,7 @@ fn can_hit_cell_blocks(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Collision.CanHitLine` (`Collision.cs:588-778`) for the two 1×1 boxes the
-/// vine walker passes (`:45586-45620`): the box centres are the tile coords
+/// vine walker passes (`:46024-46058`): the box centres are the tile coords
 /// (`:590-593`). This is the C# DDA — a 3-cell perpendicular band per step
 /// (`:691-694` vertical moves, `:735-738` horizontal) — not a single-cell
 /// walk, and it ignores actuated tiles (B12).
@@ -897,7 +897,7 @@ fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
     }
 }
 
-/// `WorldGen.GrowMoreVines` (`:45586-45621`): the vine-density cap around
+/// `WorldGen.GrowMoreVines` (`:46024-46058`): the vine-density cap around
 /// `(x, y)` — the ±4/±6/±10 box's vine count, the LOS-weighted accumulation
 /// below the source and the 60 budget (÷5 on the mushroom vine 528).
 /// W4-g83d vine-retire keep-one: `pub(crate)` for `vine_growth`'s delegate
@@ -1833,7 +1833,7 @@ pub fn update_world_overground_tile_ts(
                 }
             }
         } else if matches!(kind_now, 147 | 161 | 163 | 164 | 200) {
-            // `:72300-72335`: the tight ice/snow plants.
+            // `:73105-73140`: the tight ice/snow plants.
             if rng.next_max(10) == 0
                 && !world.tile(x, y + 1).is_some_and(|t| t.active())
                 && !world.tile(x, y + 2).is_some_and(|t| t.active())
@@ -1947,12 +1947,12 @@ pub fn update_world_overground_tile_ts(
             rng,
         );
     }
-    // `:72499-72503`: the infection wall arms run for EVERY pick (C2-6).
+    // `:73305-73309`: the infection wall arms run for EVERY pick (C2-6).
     if world.allowed_to_spread_infections {
         spread_grass_walls(world, 3, x, y, rng);
         spread_desert_walls(world, 3, x, y, rng);
     }
-    // `:72504-72802`: the overground vine chain — `nactive`-only, on the live
+    // `:73310-73610`: the overground vine chain — `nactive`-only, on the live
     // cell (a prior arm may have killed or replaced it).
     if world.tile(x, y).is_some_and(|t| t.active() && !t.inactive()) {
         crate::vine_growth::grow_overground_vines(world, x, y, rng);
@@ -3881,7 +3881,7 @@ pub(super) mod tests {
             "the dirt converted to grass"
         );
         // The spike: the THORN tile itself is the updated cell (the C#
-        // `:73164-73170` arm triggers on 32/352, not on the grass) — the
+        // `:74104-74114` arm triggers on 32/352, not on the grass) — the
         // diamond needs the land grass with a standing thorn above it.
         let mut w = world();
         w.world_surface = 250.0; // the surface below the cells
@@ -4249,7 +4249,7 @@ pub(super) mod tests {
         assert!(bloom113, "the tile-110 arm bloomed into 113");
     }
 
-    /// C2-6 (`WorldGen.cs:73809-73813` / `:72499-72503`): the infection wall
+    /// C2-6 (`WorldGen.cs:74630-74634` / `:73305-73309`): the infection wall
     /// arms run for EVERY pick, including an AIR cell with an evil wall. The
     /// old port reached them only on the nactive/actuated paths, so an air
     /// pick never spread.
@@ -4403,7 +4403,7 @@ pub(super) mod tests {
         );
     }
 
-    /// The underground 147 twin (`WorldGen.cs:73662-73696`): the five tight
+    /// The underground 147 twin (`WorldGen.cs:74482-74518`): the five tight
     /// ice/snow plant kinds place `PlaceTight(i, j+1)` at `Next(10)`.
     #[test]
     fn c2_5_the_underground_147_twin_places_the_tight_plant() {
@@ -5458,7 +5458,7 @@ pub fn update_world_underground_tile_ts(
         );
     } else if actuated {
         // `:74072`'s `nactive()` gate: an ACTUATED tile skips the growth
-        // chain — the else arm (`:73801-73808`) runs the web AND the town-NPC
+        // chain — the else arm (`:74622-74629`) runs the web AND the town-NPC
         // walker (C2-17: the C# calls it for every non-nactive pick).
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
@@ -5492,7 +5492,7 @@ pub fn update_world_underground_tile_ts(
             try_discover_dungeon_origin(world, i, j);
         }
     }
-    // C2-6 / `:73809-73813`: the infection wall arms sit OUTSIDE the whole
+    // C2-6 / `:74630-74634`: the infection wall arms sit OUTSIDE the whole
     // alch/nactive if-else and run for EVERY pick (alch, air, actuated and
     // active alike). `SpreadGrassWalls` gates on the pick cell's own wall, so
     // an AIR cell with an ebonstone/pearlstone wall spreads.
@@ -5571,18 +5571,18 @@ fn underground_nactive_arms(
     {
         grow_check_seaweed(world, i, j, rng);
     }
-    // The moss arm (`:73699-73755`): the `else if (tileMoss || tileMossBrick)`
+    // The moss arm (`:74519-74576`): the `else if (tileMoss || tileMossBrick)`
     // branch — NO `NextDouble` gate (unlike the overground twin), the box
     // conversion + the 184 spray. The C# does NOT return here (the wall arms
-    // `:73809` run after the chain), so the port falls through too; the moss
+    // `:74630` run after the chain), so the port falls through too; the moss
     // kinds match none of the later return-guards (the grass family, the lily,
     // the vine arm). The 444/396 arms follow the spread chain below.
     if crate::tiledata::TILE_MOSS.has(kind) || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind) {
         grow_moss_arm_underground(world, i, j, min_i, max_i, min_j, max_j, rng);
     }
-    // The grass family + the spikes (`:73280-73295`). The C# `else if`
+    // The grass family + the spikes (`:74104-74114`). The C# `else if`
     // chain does NOT return — the walk continues to the sapling arms
-    // (`:73756-73780`) and the wall arms (`:73809-73813`) below (W4-g42
+    // (`:74577-74601`) and the wall arms (`:74630-74634`) below (W4-g42
     // dispatcher follow-up D4: the old `return` here skipped them).
     if SPREAD_UNDERGROUND.contains(&kind) {
         update_world_grass_growth(
@@ -5665,8 +5665,8 @@ fn underground_nactive_arms(
     // 69 is disjoint from every earlier arm's kind set and the fn self-gates
     // on `kind == 69`. Same caller stream (UpdateWorldGen).
     crate::vine_growth::grow_underground_jungle_thorn(world, i, j, rng);
-    // The tight ice/snow plants (`:73662-73696`) — the UNDERGROUND twin of
-    // the overground 147 arm (`:72300-72335`). C# quote:
+    // The tight ice/snow plants (`:74482-74518`) — the UNDERGROUND twin of
+    // the overground 147 arm (`:73105-73140`). C# quote:
     // `else if (type == 147 || 161 || 163 || 164 || 200) { if (Main.rand.Next(10)
     // == 0 && !tile[i,j+1].active() && !tile[i,j+2].active()) { count 165 over
     // i-3..i+3 × j..j+3; if (num29 < 2) { PlaceTight(i, j+1); SquareTileFrame(i, j+1); } } }`.
@@ -5693,7 +5693,7 @@ fn underground_nactive_arms(
             crate::edit::square_tile_frame_default(world, i, j + 1, rng);
         }
     }
-    // The underground sapling arms (`:73756-73780`): the 20/590/595/615
+    // The underground sapling arms (`:74577-74601`): the 20/590/595/615
     // saplings at `Next(5)`, `AttemptToGrowTreeFromSapling(underground:
     // true)` — the gem sapling 590's runtime growth the port lacked
     // (W4-g42 dispatcher follow-up D5). The C# arms are else-ifs of the

@@ -208,7 +208,7 @@ mod tests {
         HoverTarget { center_x: x, center_y: y, top_y: y - 20.0, valid: true }
     }
 
-    /// `NPC.cs:16934-16949` — the SetDefaults row through the port's
+    /// `NPC.cs:16977-16992` — the SetDefaults row through the port's
     /// tables: 44x44, aiStyle 5, dmg 60, def 16, 750 HP, kb 0, value 500,
     /// alpha 255, noGravity, NPCHit1/NPCDeath1, Confused-immune.
     #[test]

@@ -1446,11 +1446,13 @@ mod tests {
         assert_eq!(pool.slots().iter().filter(|q| q.active).count(), 11);
     }
 
-    /// F416 c1935 — `Projectile.cs:53342-53345`: the tee request fires only
-    /// when the 500×500 nearby-ball scan finds no active local-owned golf
-    /// ball, the helper is local-owned and `ai[0] == 0`. The placement
-    /// itself is queued (`wants_tee_place`) and drained after the pass, so
-    /// the fresh tee ball is not seen by this tick's release scan.
+    /// `Projectile.cs:53342-53345`: the tee gate fires only when the 500×500
+    /// nearby-ball scan finds no active local-owned golf ball, the helper is
+    /// local-owned and `ai[0] == 0`. The aiStyle-150 dispatch performs the
+    /// placement synchronously BEFORE the release scan and clones the scan
+    /// view after it (so a fresh tee ball is visible to that same-tick scan);
+    /// the helper's `wants_tee_place` is the gate's result as seen from the
+    /// `slots` it was handed (driven directly here).
     #[test]
     fn the_tee_request_fires_only_without_a_nearby_owned_ball() {
         let player = GolfClubPlayer {

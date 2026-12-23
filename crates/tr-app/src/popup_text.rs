@@ -127,6 +127,8 @@ impl Default for PopupText {
             coin_value: 0,
             expert: false,
             master: false,
+            sonar: false,
+            npc_net_id: 0,
             context: Context::RegularItemPickup, // C# enum zero (`:60`)
         }
     }
@@ -135,10 +137,24 @@ impl Default for PopupText {
 /// The 20-slot pool + `PopupText.numActive` (`PopupText.cs:44`) — the count
 /// is refreshed AFTER the update loop (`UpdateItemText`, `:752-764`), so an
 /// `Update` reads the previous tick's count (`:689`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Pool {
     pub texts: Vec<PopupText>,
     pub num_active: usize,
+    /// `PopupText.sonarText` (`PopupText.cs:52`) — the tracked sonar popup
+    /// slot, -1 when none (`AssignAsSonarText` / `ClearSonarText` / the
+    /// `Update` deactivation arm).
+    pub sonar_text: i32,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self {
+            texts: Vec::new(),
+            num_active: 0,
+            sonar_text: -1, // `PopupText.cs:52`
+        }
+    }
 }
 
 /// `PopupText.PrepareDisplayText` (`PopupText.cs:414-420`): the name plus
@@ -186,6 +202,8 @@ fn reset_text(t: &mut PopupText) {
     t.coin_value = 0; // `:103`
     t.expert = false; // `:106`
     t.master = false; // `:107`
+    t.sonar = false; // `:104`
+    t.npc_net_id = 0; // `:105`
     t.scale = 0.0; // `:109`
     t.rotation = 0.0; // `:110`
     t.alpha = 1.0; // `:111`
@@ -386,11 +404,10 @@ pub fn spawn_item_pickup(
             continue;
         };
         // `:212` — skip inactive slots, other names (unless both are coins)
-        // and any `NoStack` popup or `noStack` call. (`notActuallyAnItem`
-        // is always false for the ported spawns: no SonarAlert/Advanced
-        // context exists yet.)
+        // and any `NoStack` popup or `noStack` call; `notActuallyAnItem`
+        // (`:76-86`) is `npc_net_id != 0` for the SonarAlert NPC popups.
         let same_name = t.name == item.affix_name;
-        if !t.active || (!same_name && (!flag || !t.coin_text)) || t.no_stack || no_stack {
+        if !t.active || t.npc_net_id != 0 || (!same_name && (!flag || !t.coin_text)) || t.no_stack || no_stack {
             continue;
         }
         // `:216-223` — the merged text; the C# measures `text2` and throws

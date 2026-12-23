@@ -1657,6 +1657,84 @@ pub(crate) fn create_ground_explosion(
     }
 }
 
+/// `Projectile.MakeBoulderOfEarthExplosion` (`Projectile.cs:20412-20452`):
+/// the 261 BoulderStaffOfEarth's fast-hit burst — `localAI[0] = 40`, the
+/// velocity-gated `CreateGroundExplosion` tiers (20/10/50/1/6 -> 15/7/30/1/4
+/// -> 15/7/30/0/2, `layerJump = max(num - 2, 1)`), then the 10 type-228
+/// `Dust.NewDustPerfect` draws (`Center + NextVector2Circular(width/2,
+/// height/2)`, velocity `NextVector2Circular(3, 3)`, scale 0.6, the first 5
+/// noGravity + scale 1.8).
+pub(crate) fn make_boulder_of_earth_explosion(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    p.local_ai[0] = 40.0; // `:20414`
+    let mut max_spread = 20.0f32;
+    let mut fluff = 10;
+    let mut dist_fluff = 50;
+    let mut layer_start = 1;
+    let mut num = 6;
+    if p.vel.length() < 8.0 || p.vel.y.abs() < 4.0 {
+        max_spread = 15.0;
+        fluff = 7;
+        dist_fluff = 30;
+        num = 4;
+    }
+    if p.vel.length() < 4.0 || p.vel.y.abs() < 2.0 {
+        max_spread = 15.0;
+        fluff = 7;
+        dist_fluff = 30;
+        num = 2;
+        layer_start = 0;
+    }
+    let layer_end = num;
+    let layer_jump = (num - 2).max(1);
+    create_ground_explosion(
+        p, world, rng, max_spread, fluff, dist_fluff, layer_start, layer_end, layer_jump,
+    );
+    let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    // `width / 2`, `height / 2` are C# INT halves (`:20444`).
+    let hw = (p.w as i32 / 2) as f32;
+    let hh = (p.h as i32 / 2) as f32;
+    for i in 0..10 {
+        // `Main.rand.NextVector2Circular(width / 2, height / 2)` (two NextFloats:
+        // the unit-angle then the radius).
+        let angle = std::f32::consts::TAU * rng.next_float();
+        let r = rng.next_float();
+        let pos = Vec2::new(
+            cx + (angle as f64).cos() as f32 * hw * r,
+            cy + (angle as f64).sin() as f32 * hh * r,
+        );
+        // `Main.rand.NextVector2Circular(3f, 3f)` (two NextFloats).
+        let angle2 = std::f32::consts::TAU * rng.next_float();
+        let r2 = rng.next_float();
+        let vel = Vec2::new(
+            (angle2 as f64).cos() as f32 * 3.0,
+            (angle2 as f64).sin() as f32 * 3.0,
+        ) * r2;
+        let idx = dust.new_dust_perfect(
+            &mut crate::proj_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            pos,
+            228,
+            Some(vel),
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.scale = 0.6;
+        if i < 5 {
+            d.no_gravity = true;
+            d.scale = 1.8;
+        }
+    }
+}
+
 /// `AI_148_StarSpawner` (`Projectile.cs:54010-54044`) - the invisible
 /// starfall spawner (720, W4-g70 lane 8). The day kill (`:54012-54016`),
 /// the `ai[0] += dayRate` age, the one-shot `localAI[0]` latch that calls
@@ -6628,6 +6706,8 @@ mod tests {
             mouse_right: false,
             mouse_right_release: false,
             player: flint_player(false),
+            tee_reach: (0, 0, 0, 0),
+            tee_preferred: 721,
             player_name: String::new(),
             golfer_score: 0,
         };
@@ -6667,8 +6747,8 @@ mod tests {
 
     // ---- W4-d20 aiStyle 191 (TrueNightsEdge) тАФ WRITTEN NOT RUN ----
 
-    /// The two rows carry the census slice (`Projectile.cs:9315-9329` /
-    /// `:9405-9421`): aiStyle 191, melee, alpha 255, timeLeft 90, ignoreWater;
+    /// The two rows carry the census slice (`Projectile.cs:9369-9383` /
+    /// `:9459-9475`): aiStyle 191, melee, alpha 255, timeLeft 90, ignoreWater;
     /// the 973 30x30 pen3 LOCAL10 tileCollide-false, the 985 8x8 pen-1
     /// LOCAL-1 stock tileCollide-true.
     #[test]
@@ -6690,7 +6770,7 @@ mod tests {
         assert!(b.melee);
     }
 
-    /// The 973 first-tick Item8 cue (`:41654-41657`) and the age counter.
+    /// The 973 first-tick Item8 cue (`:42355-42358`) and the age counter.
     #[test]
     fn w4_d20_the_true_nights_edge_first_tick_cue() {
         let w = world();
@@ -6698,7 +6778,7 @@ mod tests {
         p.ai[1] = 30.0; // lifetime
         p.ai[2] = 1.0; // scale
         // A live slash carries damage; at damage == 0 the C#'s fast-forward
-        // (`:41663-41666`) adds 6 to localAI[0] below the median.
+        // (`:42364-42367`) adds 6 to localAI[0] below the median.
         p.damage = 50;
         p.vel = Vec2::new(6.0, 0.0);
         let mut rng = census();
@@ -6707,7 +6787,7 @@ mod tests {
         assert_eq!(p.local_ai[0], 1.0, "the age counter");
     }
 
-    /// The num4 kill (`:41668-41673`): at localAI[0] >= ai[1] + 65 the 973
+    /// The num4 kill (`:42369-42374`): at localAI[0] >= ai[1] + 65 the 973
     /// kills and sets localAI[1] = 1.
     #[test]
     fn w4_d20_the_true_nights_edge_kills_at_num4() {
@@ -6720,8 +6800,8 @@ mod tests {
         assert_eq!(p.local_ai[1], 1.0, "the death latch");
     }
 
-    /// The 985 ownerHitCheck window (`:41730`): localAI[0] <= 6 sets the flag,
-    /// past it clears. The damage-zero at the 0.65 lerp (`:41731-41734`).
+    /// The 985 ownerHitCheck window (`:42432`): localAI[0] <= 6 sets the flag,
+    /// past it clears. The damage-zero at the 0.65 lerp (`:42433-42436`).
     #[test]
     fn w4_d20_the_terra_blade_owner_hit_check_window() {
         let w = world();
@@ -6744,7 +6824,7 @@ mod tests {
         assert!(!q.owner_hit_check, "past the window clears it");
     }
 
-    /// The 985 damage-zero (`:41731-41734`): at localAI[0] >= lerp(num3, num4,
+    /// The 985 damage-zero (`:42433-42436`): at localAI[0] >= lerp(num3, num4,
     /// 0.65) the damage zeroes (num3=30, num4=55 тЖТ 46.25).
     #[test]
     fn w4_d20_the_terra_blade_damage_zeroes_late() {
@@ -6759,7 +6839,7 @@ mod tests {
         assert_eq!(p.damage, 0, "the late damage-zero");
     }
 
-    /// The 985 retract move (`:18104-18110`): a blocked move steps once,
+    /// The 985 retract move (`:18120-18126`): a blocked move steps once,
     /// restores lastVelocity * 0.01 and sets localAI[1] = 1.
     #[test]
     fn w4_d20_the_terra_blade_retract_move() {
@@ -6791,11 +6871,12 @@ mod tests {
         let mut rng = census();
         ai_true_nights_edge(&mut p, &w, None, &mut rng);
         assert_eq!(rng.floats, 4, "the angle + three 75/27 type picks");
-        // dust 14 (6) + 3 x type-75 (6 + Next(-10,6) = 7) = 27 ranges.
-        assert_eq!(rng.ranges.len(), 27);
-        assert_eq!(rng.ranges[0], (0, 1));
-        assert_eq!(rng.ranges[6], (0, 1), "the first dust-75 NewDust starts here");
-        assert_eq!(rng.ranges[12], (-10, 6), "the type-75 tweak");
+        // gate (0,5) + dust 14 (6) + 3 x type-75 (6 + Next(-10,6) = 7) = 28 ranges.
+        assert_eq!(rng.ranges.len(), 28);
+        assert_eq!(rng.ranges[0], (0, 5), "the 1-in-5 dust-14 gate");
+        assert_eq!(rng.ranges[1], (0, 1), "the dust-14 NewDust internals start here");
+        assert_eq!(rng.ranges[7], (0, 1), "the first dust-75 NewDust starts here");
+        assert_eq!(rng.ranges[13], (-10, 6), "the type-75 tweak");
     }
 
     /// 985 dust-107 sites: the 3-gate loop and the 4-iteration retract
@@ -8175,8 +8256,8 @@ mod w4_d16_159_tests {
     }
 
     /// The recovery-drop ITEM rows census (residual 4): 4343/4344
-    /// (`Item.cs:37117-37129`) ╤В╨Р╨д 22x16, sellPrice(0,0,10) = 5000,
-    /// `DefaultToThrownWeapon(761/762, 17, 5f)` (`:48455-48466`:
+    /// (`Item.cs:31387-31396`) ╤В╨Р╨д 22x16, sellPrice(0,0,10) = 5000,
+    /// `DefaultToThrownWeapon(761/762, 17, 5f)` (`:40669-40680`:
     /// useStyle 1, useTime/useAnimation 17, shoot, shootSpeed 5,
     /// noMelee, ranged, consumable, autoReuse false) +
     /// `SetWeaponValues(4, 2f)` (damage 4, knockback 2). The generated
@@ -8199,7 +8280,7 @@ mod w4_d16_159_tests {
         }
     }
 
-    /// The recovery-drop gates (`Projectile.cs:76086`): a FOREIGN
+    /// The recovery-drop gates (`Projectile.cs:77716`): a FOREIGN
     /// owner's plane queues the cue but NO drop; the local owner's
     /// `noDropItem` flag refuses it too.
     #[test]
@@ -8210,7 +8291,7 @@ mod w4_d16_159_tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut npcs: Vec<Npc> = Vec::new();
         // The foreign owner. C#'s gate is `owner == Main.myPlayer`
-        // (`:76086`); 255 is never a player index, so a 255-owned plane is
+        // (`:77716`); 255 is never a player index, so a 255-owned plane is
         // foreign on every client. It is also the only foreign owner the
         // pool's documented simulation gate runs on the host/single-player
         // (`owner == 255 && hostile_local`, `projectile.rs:33516-33517`) —
@@ -8258,7 +8339,7 @@ mod w4_d16_159_tests {
 #[cfg(test)]
 mod w4_d18_172_tests {
     //! W4-d18 ╤В╨Р╨д aiStyle 172 (`AI_172_HallowBossRainbowPelletStorm`,
-    //! `Projectile.cs:46385-46420`, the dispatch `:36651-36654`). WRITTEN
+    //! `Projectile.cs:46385-46420`, the dispatch `:37264-37267`). WRITTEN
     //! NOT RUN (code-only mode). The row, the 91-tick grow-in ladder, the
     //! storm-phase pins, the 210-tick kill and the fan maths.
     use super::*;
@@ -8303,7 +8384,7 @@ mod w4_d18_172_tests {
         p
     }
 
-    /// The row (`Projectile.cs:8380-8392`): 30x30, aiStyle 172, alpha 255,
+    /// The row (`Projectile.cs:8431-8443`): 30x30, aiStyle 172, alpha 255,
     /// penetrate -1, timeLeft 240, tileCollide false, ignoreWater.
     #[test]
     fn w4_d18_172_the_row_matches_set_defaults() {
@@ -8318,7 +8399,7 @@ mod w4_d18_172_tests {
         assert!(!crate::projectile_ai_empress::handles(HALLOW_BOSS_SPLIT_SHOT_CORE));
     }
 
-    /// The grow-in (`:45571-45580`): tick 1 ╤В╨Ц╨в localAI[1] = 1, scale
+    /// The grow-in (`:46387-46396`): tick 1 ╤В╨Ц╨в localAI[1] = 1, scale
     /// Lerp(5,1,1/90), opacity (1/90)тФмтЦУ; the alpha rides the Opacity
     /// setter. Zero draws.
     #[test]
@@ -8338,13 +8419,13 @@ mod w4_d18_172_tests {
         p2.local_ai[1] = 90.0;
         ai_pellet_storm(&mut p2);
         assert_eq!(p2.local_ai[1], 91.0);
-        // `:45576-45577` — GetLerpValue is unclamped: tick 91 gives 91/90,
+        // `:46392-46394` — GetLerpValue is unclamped: tick 91 gives 91/90,
         // so scale = Lerp(5, 1, 91/90) = 0.9556, not 1.0.
         assert_eq!(p2.scale, 5.0 + (1.0 - 5.0) * (91.0 / 90.0));
         assert_eq!(p2.alpha, 0, "opacity t^2 > 1 -> alpha clamps to 0");
     }
 
-    /// The storm phase (`:45581-45591`): scale/opacity pin 1, the counter
+    /// The storm phase (`:46397-46407`): scale/opacity pin 1, the counter
     /// climbs, velocity zeroes, rotation pins 0 ╤В╨Р╨д even with a spawn drift.
     #[test]
     fn w4_d18_172_the_storm_phase_pins() {
@@ -8363,7 +8444,7 @@ mod w4_d18_172_tests {
         assert!(rng.ranges.is_empty() && rng.floats == 0);
     }
 
-    /// The kill (`:45585-45589`): localAI[0] reaches 210 ╤В╨Ц╨в dead, the
+    /// The kill (`:46400-46404`): localAI[0] reaches 210 ╤В╨Ц╨в dead, the
     /// velocity/rotation tail skips. 209 is the last live tick.
     #[test]
     fn w4_d18_172_the_210_tick_kill() {
@@ -8384,7 +8465,7 @@ mod w4_d18_172_tests {
         assert_eq!(p2.local_ai[0], 209.0);
     }
 
-    /// The fan maths (`:46427-46441` + `:213-231`): storm 0's start angle
+    /// The fan maths (`:46427-46441` + `:216-239`): storm 0's start angle
     /// ╤В╨Ш╨втХз╨Р/2, the 2тХз╨Р/3 spread, the progress ramp and the 500-px ray.
     #[test]
     fn w4_d18_172_the_fan_geometry() {
@@ -8402,7 +8483,7 @@ mod w4_d18_172_tests {
         assert!((pos.x - 100.0).abs() < 1e-3);
         assert!((pos.y - (100.0 - 250.0)).abs() < 1e-3);
         // Storm 5's window is [50, 140]: at age 45 the unclamped progress is
-        // -5/90 `:45620`, so IsValid rejects it (`:218-226`).
+        // -5/90 `:46436`, so IsValid rejects it (`:221-229`).
         let s5 = pellet_storm_info(5, 45.0);
         assert_eq!(s5.progress_start, -5.0 / 90.0);
         assert!(!s5.is_valid(0), "progress below 0 is invalid");
@@ -8895,8 +8976,6 @@ pub(crate) fn ai_ice_whip_slicer(
             }
         }
         if p.time_left % 3 == 0 {
-            // `:46048` — the first dust's six NewDust internals before its pair.
-            new_dust_draws_typed(rng, p.w as i32, p.h as i32, 16);
             // `:46048` — the first dust's NewDust internals (`Dust.cs:177-182`,
             // `:197`), then its NextVector2Circular(2,2) pair (`:46051`).
             new_dust_draws(rng, p.w as i32, p.h as i32);
@@ -9787,12 +9866,17 @@ mod w4_d18_177_tests {
         p.vel = Vec2::new(10.0, 0.0);
         ai_ice_whip_slicer(&mut p, &w, &npcs, &immune, Some(&mut pl), 0, &mut rng);
         assert!((p.vel.x - 9.2).abs() < 1e-4, "the 0.92 decay");
-        // CensusRng returns min 0 ╤В╨Ц╨в the 1-in-3 gate TAKEN ╤В╨Ц╨в one pair.
-        assert_eq!(rng.ranges, vec![(0, 3)]);
+        // CensusRng returns min 0 × the 1-in-3 gate TAKEN → NewDustDirect's
+        // six internals ((0,1)×2, (-20,21)×2, (0,3), (-20,21)) then one pair.
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 3), (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)]
+        );
         assert_eq!(rng.floats, 2, "the taken branch's circular pair");
         assert!((p.rot - (0.020943953 + 9.2 * 0.2)).abs() < 1e-5, "the spin");
-        // The 969 self-lerp: velocity (8,0) lerps 0.075 toward (8,0) ╤В╨Р╨д
-        // unchanged; the %3 dust gate rolls 3 pairs at timeLeft 3600.
+        // The 969 self-lerp: velocity (8,0) lerps 0.075 toward (8,0) —
+        // unchanged; the %3 dust gate at timeLeft 3600 runs 3 NewDust
+        // internal blocks (56x64 box) + 3 circular pairs.
         let mut p2 = slicer(WEATHER_PAIN_SHOT, 1600.0, 800.0);
         p2.vel = Vec2::new(8.0, 0.0);
         let mut rng2 = census();
@@ -9800,7 +9884,9 @@ mod w4_d18_177_tests {
         assert!((p2.vel.x - 8.0).abs() < 1e-4);
         assert_eq!(p2.rot, 8.0 * 0.0125, "the X-scaled rotation");
         assert_eq!(rng2.floats, 6, "the %3 gate's three circular pairs");
-        assert!(rng2.ranges.is_empty(), "the 969 rolls no ranges");
+        let dust_block = [(0, 52), (0, 60), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        assert_eq!(rng2.ranges.len(), 18, "3 × 6 NewDust internals");
+        assert!(rng2.ranges.chunks(6).all(|c| c == dust_block), "the NewDust order");
     }
 
     /// The dispatch wiring: a 917 with a buffed owner pins through the

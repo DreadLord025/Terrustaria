@@ -185,6 +185,10 @@ pub(crate) struct AccessorySlots {
     pub c_face_mask: u32,
     pub c_coat: u32,
     pub c_shield: u32,
+    /// `Player.cCarpet` / `cPortableStool` (`Player.cs:9794-9805`): the
+    /// Flying Carpet (934) and Portable Stool (4341/5126) dye caches.
+    pub c_carpet: u32,
+    pub c_portable_stool: u32,
 }
 
 impl Default for AccessorySlots {
@@ -220,6 +224,8 @@ impl Default for AccessorySlots {
             c_floating_tube: 0,
             c_unicorn_horn: 0,
             c_angel_halo: 0,
+            c_carpet: 0,
+            c_portable_stool: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -228,6 +234,8 @@ impl Default for AccessorySlots {
             c_face_mask: 0,
             c_coat: 0,
             c_shield: 0,
+            c_carpet: 0,
+            c_portable_stool: 0,
         }
     }
 }
@@ -295,6 +303,14 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         // `Player.cs:9800-9803`: item 4404 folds `cFloatingTube`.
         if kind == 4404 {
             out.c_floating_tube = c;
+        }
+        // `Player.cs:9794-9805`: item 934 folds `cCarpet`, items 4341/5126
+        // fold `cPortableStool`.
+        if kind == 934 {
+            out.c_carpet = c;
+        }
+        if matches!(kind, 4341 | 5126) {
+            out.c_portable_stool = c;
         }
         // `Player.cs:9806-9813`: items 4563/1987 fold `cUnicornHorn`/`cAngelHalo`.
         if kind == 4563 {
@@ -1321,6 +1337,16 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.miscCounter` (`Player.cs`): the per-tick animation clock the
     /// electrified/forbidden/CTG/eyebrella layers read.
     pub(crate) misc_counter: u32,
+    /// `Player.rabbitOrderFrame.DisplayFrame`: the rabbit-order egg frame for
+    /// heads 259/265 (`PlayerDrawLayers.cs:2238/2280`).
+    pub(crate) rabbit_order_frame: i32,
+    /// `Player.babyBird` (`PlayerDrawLayers.cs:2240`, `:2487-2513`).
+    pub(crate) baby_bird: bool,
+    /// `GetHatStacks` (`PlayerDrawLayers.cs:2541-2559`): the 0..2 stack count
+    /// of the stackable vanity hats 4955 (259), 205 (13), 5004 (265).
+    pub(crate) hat_stacks_4955: i32,
+    pub(crate) hat_stacks_205: i32,
+    pub(crate) hat_stacks_5004: i32,
     /// `Player.velocity.Y`: the webbed-back/-front split (`:380`, `:3887`).
     pub(crate) velocity_y: f32,
     /// `Player.carpetFrame` (`Player.cs:1094`): −1 = not gliding.
@@ -1357,6 +1383,10 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) c_coat: u32,
     /// `Player.cShield` (`Player.cs:2936`): the shield layer's dye.
     pub(crate) c_shield: u32,
+    /// `Player.cCarpet` / `cPortableStool` (`Player.cs:9794-9805`): the
+    /// Flying Carpet and Portable Stool dye shaders (`apply_dye`).
+    pub(crate) c_carpet: u32,
+    pub(crate) c_portable_stool: u32,
     /// `Player.skinVariant` (`Player.cs`): the `15_SkinLongCoat` gate and the
     /// `Player_{variant}_14` sheet.
     pub(crate) skin_variant: i32,
@@ -1791,9 +1821,10 @@ pub(crate) const WING_GLOW_IDS: [u16; 7] = [92, 181, 183, 213, 251, 272, 366];
 /// pass reads: 5/10/36/38/93/98/129/178/194/196/197/198/218/227/234/238/244/
 /// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`). The atlas
 /// packer and `make_player_assets` both walk this list.
-pub(crate) const PLAYER_GLOW_IDS: [u16; 38] = [
-    5, 10, 17, 36, 38, 93, 98, 129, 178, 187, 194, 195, 196, 197, 198, 199, 212, 218, 220, 227, 234,
-    238, 240, 244, 249, 250, 274, 303, 306, 307, 328, 331, 355, 363, 364, 372, 373, 376,
+pub(crate) const PLAYER_GLOW_IDS: [u16; 57] = [
+    5, 10, 15, 16, 17, 36, 38, 41, 93, 96, 98, 129, 178, 184, 187, 194, 195, 196, 197, 198, 199,
+    208, 209, 212, 218, 220, 227, 234, 238, 240, 242, 244, 245, 249, 250, 256, 273, 274, 301, 302,
+    303, 304, 305, 306, 307, 328, 331, 355, 357, 363, 364, 367, 372, 373, 375, 376, 378,
 ];
 
 /// Look up a `GlowMask[id]` sheet from [`PlayerAssets::player_glow`].
@@ -3615,10 +3646,17 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // back-shoulder cell and the torso cell (`:2024-2027`) — the pre-fix port
     // collapsed them into a single shirt sprite at the torso cell.
     let torso_pos = part_pos(s, shift, [0.0, 0.0], 0.0);
+    // `PlayerDrawSet.cs:1920-1926`: `usesCompositeTorso` is
+    // `body > 0 && body < ArmorIDs.Body.Count && ArmorIDs.Body.Sets.UsesNewFramingCode[body]`
+    // (`body < 1` forces it true). A non-composite body (107..=164) takes the
+    // legacy `DrawPlayer_17_Torso` arm (`PlayerDrawLayers.cs:1928-1946`).
+    let uses_composite_torso = s.body_armor < 1
+        || ((s.body_armor as i32) < crate::id_tables::ARMOR_BODY_COUNT
+            && crate::id_tables::body_uses_new_framing(s.body_armor));
     // `PlayerDrawLayers.cs:2005`: the composite torso piece is gated on
     // `!invis || IsArmorDrawnWhenInvisible(body)`; bodies 21/22 disappear
     // with the invisible player.
-    if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
+    if s.body_armor > 0 && uses_composite_torso && armor_drawn_when_invisible(s.body_armor, s.invis) {
         push_composite_armor_piece(
             &mut out,
             s,
@@ -3641,6 +3679,29 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::Body71Extra,
                 a.extra_277,
                 |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
+                torso_pos,
+                0.0,
+                tint(s.light, ARMOR_WHITE),
+            );
+        }
+    } else if s.body_armor > 0 && !uses_composite_torso {
+        // `PlayerDrawLayers.cs:1928-1946`: the non-composite torso draws the
+        // legacy `ArmorBody[body]` (male) / `FemaleBody[body]` (female) sheet
+        // at the plain body frame (`bodyFrame`), tinted `colorArmorBody`;
+        // the `armorAdjust` X shift is 0 unless a front accessory (1..4) is
+        // worn (`PlayerDrawLayers.cs:593-619`). Body 21/22 stay hidden while
+        // invisible.
+        if !s.invis || (s.body_armor != 21 && s.body_armor != 22) {
+            let legacy = if s.female {
+                a.female_body.get(s.body_armor as usize).copied().flatten()
+            } else {
+                a.armor_body_legacy.get(s.body_armor as usize).copied().flatten()
+            };
+            push_part(
+                &mut out,
+                PlayerPart::ArmorTorso,
+                legacy,
+                |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
                 torso_pos,
                 0.0,
                 tint(s.light, ARMOR_WHITE),
@@ -6927,7 +6988,7 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         // front passes (2/3) only; drawType 0/1 are outside it.
         + if draw_type >= 2 { seat_drop(s) } else { 0.0 })
         .trunc();
-    let pos = [cx - tex.w / 2.0, cy - frame_h / 2.0];
+    let origin = [tex.w / 2.0, frame_h / 2.0];
     // `Mount.cs:5791-5824`: the per-type `drawColor` overrides; type 61's
     // `drawType 3` reads the local player's `whoAmI` name.
     let base = [s.light[0], s.light[1], s.light[2], 1.0];
@@ -6989,13 +7050,34 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         8 => dir > 0.0 && draw_type == 2,
         _ => dir < 0.0,
     };
+    // `Mount.cs:5870-5890`: the `num9` rotation switch — type 7 rides
+    // `drawPlayer.fullRotation`; the Drill (8) drawType 0 the outer-ring
+    // rotation and drawType 3 `diodeRotation - fullRotation`.
+    let rotation = match (m.id, draw_type) {
+        (8, 0) => m.drill_outer_ring_rotation,
+        (8, 3) => m.drill_diode_rotation - s.full_rotation,
+        (7, _) => s.full_rotation,
+        _ => 0.0,
+    };
+    // `Mount.cs:5891`: `Origin` = `(textureWidth / 2, textureHeight / (2 *
+    // totalFrames))`; the layer's top-left is the anchor minus
+    // `R(rotation) * origin` (the rotated-sprite contract of `push_layers`).
+    let pos = if rotation == 0.0 {
+        [cx - origin[0], cy - origin[1]]
+    } else {
+        let (sin_r, cos_r) = rotation.sin_cos();
+        [
+            cx - (origin[0] * cos_r - origin[1] * sin_r),
+            cy - (origin[0] * sin_r + origin[1] * cos_r),
+        ]
+    };
     Some(LayerSprite {
         part: PlayerPart::Mount,
         pos,
         size: [tex.w, band_h],
         uv: flip_uv(uv, flip),
         color,
-        rotation: 0.0,
+        rotation,
         dye: 0,
     })
 }
@@ -7156,6 +7238,10 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::Balloon => s.c_balloon,
             PlayerPart::BalloonFront => s.c_balloon_front,
             PlayerPart::FloatingTube => s.c_floating_tube,
+            // `PlayerDrawLayers.cs:241`/`:255`: the Flying Carpet and Portable
+            // Stool carry `cCarpet` / `cPortableStool`.
+            PlayerPart::Carpet => s.c_carpet,
+            PlayerPart::PortableStool => s.c_portable_stool,
             PlayerPart::Body71Extra => 0,
             PlayerPart::Body71LegsExtra => s.c_legs,
             PlayerPart::AccShoes => s.c_shoe,
@@ -9900,6 +9986,8 @@ mod tests {
             c_floating_tube: 0,
             c_unicorn_horn: 0,
             c_angel_halo: 0,
+            c_carpet: 0,
+            c_portable_stool: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -9957,6 +10045,11 @@ mod tests {
             held_create_tile: -1,
             shadow: 0.0,
             misc_counter: 0,
+            rabbit_order_frame: 0,
+            baby_bird: false,
+            hat_stacks_4955: 0,
+            hat_stacks_205: 0,
+            hat_stacks_5004: 0,
             velocity_y: 0.0,
             carpet_frame: -1,
             portable_stool: false,
@@ -12057,6 +12150,8 @@ mod player_draw_tests {
             c_floating_tube: 0,
             c_unicorn_horn: 0,
             c_angel_halo: 0,
+            c_carpet: 0,
+            c_portable_stool: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -12114,6 +12209,11 @@ mod player_draw_tests {
             held_create_tile: -1,
             shadow: 0.0,
             misc_counter: 0,
+            rabbit_order_frame: 0,
+            baby_bird: false,
+            hat_stacks_4955: 0,
+            hat_stacks_205: 0,
+            hat_stacks_5004: 0,
             velocity_y: 0.0,
             carpet_frame: -1,
             portable_stool: false,
@@ -13397,6 +13497,8 @@ mod w5_player_visual_tests {
             c_floating_tube: 0,
             c_unicorn_horn: 0,
             c_angel_halo: 0,
+            c_carpet: 0,
+            c_portable_stool: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -13454,6 +13556,11 @@ mod w5_player_visual_tests {
             held_create_tile: -1,
             shadow: 0.0,
             misc_counter: 0,
+            rabbit_order_frame: 0,
+            baby_bird: false,
+            hat_stacks_4955: 0,
+            hat_stacks_205: 0,
+            hat_stacks_5004: 0,
             velocity_y: 0.0,
             carpet_frame: -1,
             portable_stool: false,

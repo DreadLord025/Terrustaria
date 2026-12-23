@@ -4487,9 +4487,9 @@ impl App {
         let Some(front) = self.front.clone() else {
             return;
         };
-        // `Main.statusText` (the port's `front_hint`) is only replaced by the
-        // next rejection or cleared at the boot resets (`Main.cs:66819`/
-        // `:67217`); an idle click on empty space must not dismiss it (F5).
+        // `Main.statusText` (the port's `front_hint`) has no clearing
+        // assignment in `Main.cs` (only set on rejections/progress); an idle
+        // click on empty space must not dismiss it (F5).
         let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let mouse = self.front_pointer();
@@ -4585,7 +4585,7 @@ impl App {
     /// The click tables' shared flow-apply tail: one [`next_flow_state`]
     /// hop lands on the App state. Review Focus 1: the table result IS the
     /// App's state — `front` is written on every hop, so the page arms below
-    /// (`menuMode = 5` / `= 0`) clear the 888 side (`Main.cs:51066-51069`'s
+    /// (`menuMode = 5` / `= 0`) clear the 888 side (`Main.cs:52438-52448`'s
     /// else branch) and the legacy page goes live instead of hiding under the
     /// front screen.
     pub(crate) fn apply_front_flow(&mut self, front: FrontScreen, click: FlowClick) {
@@ -4641,16 +4641,19 @@ impl App {
                 }
             }
         }
-        // `UIWorldListItem.PlayGame` (`:360-375`): the single-player arm calls
-        // `WorldGen.playWorld()` immediately; the Host-&-Play arm opens
-        // `menuMode = 30` (the password page) and does NOT load yet. The
+        // `UIWorldListItem.PlayGame` (`:361-377`): the single-player arm calls
+        // `WorldGen.playWorld()` immediately; the multiplayer arm calls
+        // `Main.OpenMPHost()` (`Main.cs:53767-53773`: `menuMode = 888`,
+        // `MenuUI.SetState(_multiplayerHost)`) and does NOT load yet. The
         // port mirrors that split exactly — a selecting page must never swap
         // the background or spawn the character before the password submit.
         if let FlowClick::WorldPlay(i) = click {
             if let Some(path) = self.worlds.get(i).and_then(|w| w.path.clone()) {
                 if self.menu_server {
-                    // `:368-375`: only `_data.SetAsActive()` + `menuMode = 30`;
-                    // `Main.HostAndPlay` (`Main.cs:51972-52018`) is the load.
+                    // `:369-373`: only `_data.SetAsActive()` +
+                    // `Main.OpenMPHost()`; `Main.HostAndPlay`
+                    // (`Main.cs:53359-53417`) is the load after the password
+                    // state (`menuMode = 30`, `Main.cs:50146`).
                     self.host_world = Some(path);
                     self.host_pending = true;
                     self.play_world = None;
@@ -4664,7 +4667,7 @@ impl App {
             }
         }
         // `UICharacterListItem.PlayGame` (`:256-261`) → `Main.SelectPlayer`
-        // (`Main.cs:66208-66216`): the played card's file becomes the
+        // (`Main.cs:68049-68100`): the played card's file becomes the
         // active player. The port parks the `.plr` path; the world swap's
         // fresh `App::new` re-reads it and hydrates the live Player
         // (research/132 §2c — character-load FIRST, sidecar second).

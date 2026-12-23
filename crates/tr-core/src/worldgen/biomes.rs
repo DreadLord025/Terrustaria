@@ -1463,6 +1463,15 @@ fn halve_for_dual_dungeons(world: &World, caves: i32) -> i32 {
     }
 }
 
+/// `(double)origin.X > (double)Main.maxTilesX * 0.45 && (double)origin.X <
+/// (double)Main.maxTilesX * 0.55` (`WorldGen.cs:12873` / `:12958`): the
+/// marble/granite centre-band re-roll test, compared in f64 (truncating the
+/// 0.55 bound to i32 skips the reroll of x == 3520 on a 6400-wide world,
+/// where 0.55 * 6400 = 3520.0000000000005).
+fn in_centre_band(x: i32, width: i32) -> bool {
+    (x as f64) > width as f64 * 0.45 && (x as f64) < width as f64 * 0.55
+}
+
 /// The marble cave pass (`Marble`, `WorldGen.cs:12811-12894` +
 /// `MarbleBiome.cs`): `Count` (4..8 scaled by world area, halved under the
 /// dual-dungeons micro seed) slab caves in the cavern band, each centered on a
@@ -1543,11 +1552,8 @@ pub(crate) fn pass_marble(
                     &[(origin_x - 40, origin_y - 40, 80, 80)],
                 );
             } else {
-                // The centre-band re-roll (`WorldGen.cs:12873-12876`), f64
-                // compare: `0.55 * 6400 = 3520.0000000000005` rerolls 3520.
-                while (origin_x as f64) > w as f64 * 0.45
-                    && (origin_x as f64) < w as f64 * 0.55
-                {
+                // The centre-band re-roll (`WorldGen.cs:12873-12876`).
+                while in_centre_band(origin_x, w) {
                     origin_x = rng.range(BEACH_DISTANCE, w - BEACH_DISTANCE);
                 }
                 flag = true;
@@ -2004,9 +2010,8 @@ pub(crate) fn pass_granite(
                     &[(x - 40, y - 40, 80, 80)],
                 );
             } else {
-                // The centre-band re-roll (`WorldGen.cs:12958-12962`), f64
-                // compare: `0.55 * 6400 = 3520.0000000000005` rerolls 3520.
-                while (x as f64) > w as f64 * 0.45 && (x as f64) < w as f64 * 0.55 {
+                // The centre-band re-roll (`WorldGen.cs:12958-12962`).
+                while in_centre_band(x, w) {
                     x = rng.range(BEACH_DISTANCE, w - BEACH_DISTANCE);
                 }
                 flag = true;

@@ -8106,8 +8106,8 @@ impl App {
                     );
                 }
             }
-            // `case 37` тАФ the server wants the password; auto-pass is on for
-            // the join the user started (`MessageBuffer.cs:2203-2216`).
+            // `case 37` — the server wants the password
+            // (`MessageBuffer.cs:2278-2289`; `autoPass` / mode 31, below).
             S2c::PasswordRequest => {
                 let pw = self
                     .join_target
@@ -13248,8 +13248,8 @@ impl App {
     /// `projectile_sync_plan`'s 10 Hz diff. Runs once per fixed step (the C#
     /// `Projectile.Update` tail, `Projectile.cs:17210-17244`), owner-gated, and
     /// fills `net_proj_outbox` through the faithful `ProjSync` budget. Spawn /
-    /// kill are event-driven at their sites (`Projectile.cs:11096` /
-    /// `:77254-77257`); the interim change-detect producer arms `mark_dirty`
+    /// kill are event-driven at their sites (`Projectile.cs:11033` /
+    /// `:71767-71785`); the interim change-detect producer arms `mark_dirty`
     /// until the 337 AI `netUpdate` sites land (recorded in ANALYSIS).
     fn proj_sync_cadence(&mut self) {
         let net_mode = self.net_mode();
@@ -13301,7 +13301,7 @@ impl App {
             };
             current.push((slot, key, st));
         }
-        // Spawn site: a key not seen before gets ONE `27` (`Projectile.cs:11096`).
+        // Spawn site: a key not seen before gets ONE `27` (`Projectile.cs:11033`).
         // The change-detect producer below skips first-sight so the spawn is not
         // double-sent through the budget (the no-double-send witness pins this).
         let mut fresh: std::collections::HashSet<i32> = std::collections::HashSet::new();
@@ -13397,7 +13397,7 @@ impl App {
         // budget block, every ACTIVE projectile re-runs the skipped-flag
         // recheck (`RecheckSectionsForSkippedUpdates`, `:17258-17268`): an
         // active player whose section is now active gets one targeted `27`
-        // and the flag clears (`NetMessage.cs:1821-1823`). The C# runs it
+        // and the flag clears (`NetMessage.cs:1926-1928`). The C# runs it
         // inside each projectile's `Update`, so the per-slot walk here is the
         // same slot order; the sends land in the outbox (the drain owns the
         // wire), like the budget's own sends. a14-g23-2.
@@ -13899,21 +13899,19 @@ impl App {
                 // above) owns the `23` fan-out + section culling + despawns
                 // (`NPC.cs:90583-90631`, `NetMessage.cs:1719-1749`); drain it.
                 self.flush_npc_outbox(server, npc_outbox, npc_despawns);
-                // `Main.UpdateServer` (`Main.cs:64557-64580`): the server
+                // `Main.UpdateServer` (`Main.cs:66374-66400`): the server
                 // counter advances once per 60 Hz tick (the port batches it
                 // on the 10 Hz cadence tick тАФ 6 per batch), and every 60th
-                // tick one round-robin slot gets an unconditional `21`
-                // heartbeat. The C# walks 400 fixed slots; the port walks
-                // its live list (M6-NET-5), wrapping at its length. The
-                // unreserved-only condition (`playerIndexTheItemIsReservedFor
-                // == 255`) holds for every port drop тАФ reservations are
-                // unported тАФ and the heartbeat re-sends even an unchanged
-                // slot (the diff below skips it as already recorded).
+                // tick walks the fixed 400-slot `lastItemUpdate` ring with the
+                // `timeItemSlotCannotBeReusedFor` + reserved-for-255 gate
+                // below (`Main.cs:66389-66399`). The port's `items` pool keeps
+                // the C# slot ids (`items.rs`); a slot past its length is the
+                // C# air slot.
                 self.net_play_counter = self.net_play_counter.wrapping_add(6);
                 if self.net_play_counter % 3600 == 0 {
                     self.net_play_counter = 0;
                     // W4-g52 audit тАФ `Main.UpdateServer`'s 3600-tick header
-                    // re-push (`Main.cs:64557-64561`): the LIVE `7 WorldInfo`
+                    // re-push (`Main.cs:66377-66381`): the LIVE `7 WorldInfo`
                     // (the flags/events the 205 Time pair does not carry).
                     // `NetMessage.cs:282-285`: the writer zeroes `Main.maxRaining`
                     // when `!raining` (a18-279); field-split so the `&self.net`
@@ -13924,21 +13922,55 @@ impl App {
                     let info = self.world_info();
                     server.broadcast(&S2c::WorldInfo(Box::new(info)));
                 }
-                if self.net_play_counter % 60 == 0 && !self.items.is_empty() {
+                if self.net_play_counter % 60 == 0 {
+                    // `Main.cs:66389-66400`: pre-increment the fixed
+                    // 400-slot cursor, read `item[slot]` (a slot past the
+                    // compact pool's length is the C# air slot), gate on
+                    // `timeItemSlotCannotBeReusedFor[slot] == 0` (the table's
+                    // only raiser, `WorldItem.MakeInstanced`, is unported so
+                    // it reads 0) and `!active || reserved_for == 255`, then
+                    // `SyncItem()` — an air slot still sends, rewritten to
+                    // `151` (`NetMessage.cs:96-99`).
                     self.last_item_update += 1;
-                    if self.last_item_update >= self.items.len() {
+                    if self.last_item_update >= 400 {
                         self.last_item_update = 0;
                     }
                     let slot = self.last_item_update as i16;
-                    let st = Self::item_state_of(slot, &self.items[self.last_item_update]);
-                    self.net_item_last.insert(slot, st);
-                    // W4-g52 — the `SendData(21)` pre-switch
-                    // (`NetMessage.cs:89-100`): instanced never syncs, air
-                    // rewrites to `151`.
-                    if let Some(msg) =
-                        Self::item_send_gate(slot, &self.items[self.last_item_update])
-                    {
-                        server.broadcast(&msg);
+                    let item = self.items.get(self.last_item_update);
+                    let active = item.is_some_and(|it| !it.is_air());
+                    // The port's `playerIndexTheItemIsReservedFor`: the
+                    // host's `net_reserved` table, else the player drop's
+                    // named-player grab-delay pair (`WorldItem.cs:315-318`),
+                    // else 255 = unreserved.
+                    let reserved_for = self
+                        .net_reserved
+                        .get(&slot)
+                        .map(|(who, _)| *who)
+                        .unwrap_or_else(|| {
+                            item.filter(|it| it.grab_delay_time > 0 && it.grab_delay_player != 255)
+                                .map_or(255, |it| it.grab_delay_player)
+                        });
+                    if !active || reserved_for == 255 {
+                        if active {
+                            if let Some(it) = item {
+                                let st = Self::item_state_of(slot, it);
+                                self.net_item_last.insert(slot, st);
+                                // W4-g52 — the `SendData(21)` pre-switch
+                                // (`NetMessage.cs:89-100`): instanced never
+                                // syncs, air rewrites to `151`.
+                                if let Some(msg) = Self::item_send_gate(slot, it) {
+                                    server.broadcast(&msg);
+                                }
+                            }
+                        } else {
+                            // `WorldItem.SyncItem()` on an inactive slot:
+                            // `SendData(21)` rewrites `IsAir` to `151`
+                            // (`NetMessage.cs:96-99`).
+                            let air = item::ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                            if let Some(msg) = Self::item_send_gate(slot, &air) {
+                                server.broadcast(&msg);
+                            }
+                        }
                     }
                 }
                 // `21 ItemDrop` тАФ only the slots whose state changed since the

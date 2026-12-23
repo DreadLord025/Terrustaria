@@ -1051,4 +1051,61 @@ mod tests {
         }
         assert_eq!(rng.0, replay.0, "4 loops x 100 failed attempts + ocean redraws");
     }
+
+    /// c30067/c30068: the desert (`:36459-36463`) and ice (`:36491-36503`)
+    /// family mains draw INSIDE the placement loop at their C# position and
+    /// return in `main_item`; the later `num10 == 0` gates (the hell arm
+    /// `:36531`) see that non-zero value.
+    #[test]
+    fn c30067_desert_and_ice_mains_draw_in_core() {
+        // Desert arm: a main-0 underground-desert pocket (shallow: flag20
+        // false for floor 64 with the reset hive bounds (500, 0) → 214).
+        let mut world = pocket_world();
+        for y in 60..64 {
+            for x in 397..404 {
+                let i = world.index(x, y);
+                world.tiles[i].flags &= !FLAG_ACTIVE;
+            }
+        }
+        let w = world.index(402, 66);
+        world.tiles[w].wall = 187;
+        let mut hell = 0usize;
+        let mut rng = Rng(42);
+        let p = add_buried_chest(
+            &mut world, 400, 60, 0, false, -1, false, 0,
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut rng,
+        )
+        .expect("the desert pocket places");
+        assert_eq!((p.kind, p.style), (467, 10));
+        let mut rep = Rng(42);
+        let pick = DESERT_CHEST_SHALLOW[rep.range(0, 4) as usize];
+        assert_eq!(p.main_item, pick, "the desert arm drew the shallow SelectRandom");
+        assert_eq!(rng.0, rep.0, "the desert arm draws exactly one Next(4)");
+
+        // Ice arm: a kind-21 style-11 chest below the hell line (floor 304 >
+        // 500 - 205) takes the ice arm, which sets num10 — so the later hell
+        // `num10 == 0` disjunct does NOT fire (C# `:36491`, `:36531`).
+        let mut world = pocket_world();
+        for y in 300..304 {
+            for x in 47..54 {
+                let i = world.index(x, y);
+                world.tiles[i].flags &= !FLAG_ACTIVE;
+            }
+        }
+        let mut hell = 0usize;
+        let mut rng = Rng(42);
+        let p = add_buried_chest(
+            &mut world, 50, 300, 0, false, 11, false, 0,
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut rng,
+        )
+        .expect("the style-11 chest places");
+        assert_eq!((p.kind, p.style, p.hell), (21, 11, false), "the ice num10 keeps the hell arm off");
+        let mut rep = Rng(42);
+        let mut item = ICE_CHEST[rep.range(0, 7) as usize];
+        if rep.range(0, 20) == 0 {
+            item = 997;
+        }
+        assert_eq!(p.main_item, item, "the ice arm drew SelectRandom + the 1/20 override");
+        assert_eq!(rng.0, rep.0, "the ice arm draws Next(7) then Next(20)");
+    }
 }

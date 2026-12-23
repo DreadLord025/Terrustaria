@@ -16,15 +16,23 @@
 //! lane reproduces that plumbing byte-compatibly (the keep-one-at-merge
 //! precedent, the d51/e2 co-lanes) and owns the aiStyle-11/12/14/18/20/21/
 //! 22/23/24/25/27 emitter set, disjoint from e3's 2/4/5/6/8/152.
-//! WIRING STATUS (code-only audit v2, a07-dust3-01/02): only
+//! WIRING STATUS (audit 4 wiring pass): LIVE callers in the sim:
 //! `style14_flame_480` (`projectile_ai_darts.rs::flame_drop_dust`),
-//! `style14_greek_fire` and `style14_fire_dust`
-//! (`projectile.rs::ai_spear_dust`) and `style24_shard_burst`
-//! (`projectile.rs::ai_crystal_storm_dust`) are reached from a live
-//! arm; the current live arms are otherwise gate-only stubs, so the
-//! 11/12/18/20/21/22/23/24-puff/27 emitters below stay latent until their
-//! `projectile.rs` arms are wired (that edit is outside this file). The
-//! g63/g64/g65 trail/death lanes are reserved (no pushed claims) and
+//! `style14_greek_fire` + `style14_fire_dust` (`projectile.rs::ai_spear_dust`),
+//! `style24_shard_burst` (`projectile.rs::ai_crystal_storm_dust`),
+//! `style12_golden_trail` (`projectile.rs::ai_golden_shower`),
+//! `style12_lava_burst` / `style12_bounced_puff` / `style12_aqua_trail`
+//! (`projectile.rs::ai_aqua_scepter`), `style18_scythe_trail`
+//! (`projectile.rs::ai_demon_scythe`), `style21_note_puff`
+//! (`projectile.rs::ai_music_note`) and `style23_eye_fire`
+//! (`projectile.rs::ai_eye_fire`). The remaining emitters are covered by the
+//! live `proj_trail_dust` twins instead: `style20_drill_spark` (trail_509,
+//! `ai_drill_tail`), `style22_*` (ice_block_*, `ai_ice_block_wired`),
+//! `style24_storm_puff` (delegates to trail_94) and `style27_*`
+//! (`trident_trail` / `enchanted_beam_sparkle` / `terra_beam_pulse` /
+//! `trident_hostile_latch_trail` / `trident_pulse_dust` in
+//! `ai_unholy_trident`); `style14_saucer_450` is covered by trail_450.
+//! The g63/g64/g65 trail/death lanes are reserved (no pushed claims) and
 //! untouched.
 //!
 //! The seam is LOCAL (the d50 dust-type-table lane has not landed): the pool
