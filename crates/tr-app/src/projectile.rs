@@ -1695,6 +1695,15 @@ pub struct Projectile {
     /// the `wants_mark_spawn` intent pattern. `None` for every slot that
     /// played nothing this sub-step.
     pub(crate) wants_sound: Option<(u16, i32, f32, f32, f32, f32)>,
+    /// c17529 — the pre-rolled case-2 pitch (`Main.rand.Next(-6, 7) * 0.01`,
+    /// `LegacySoundPlayer.cs:632`) for the cue parked in [`Self::wants_sound`]:
+    /// the AI_001 sound-before-dust sites (299 `:57598-57606`, 270
+    /// `:57041-57050`) and `latch_ai1` draw the pitch inline on the
+    /// `UpdateProjectiles` stream at the C# PlaySound position, BEFORE the
+    /// arm's dust draws; the forwarder moves the pair into
+    /// `pending_proj_sounds_prepitched` and the drain replays that roll
+    /// without a second draw. `None` for every other slot arm.
+    pub(crate) wants_sound_prepitch: Option<i32>,
     /// The second same-tick cue (the aiStyle-197 barnacle's Dig thud followed
     /// by `SoundID.Item167`, `Projectile.cs:40924`/`:40931`): the single
     /// `wants_sound` slot folds the pair, so this one parks the follow-up.
@@ -1827,6 +1836,16 @@ pub struct Projectile {
     /// 53905`): `(style, x, y)` the pool drains into the audio's splash play
     /// on the `UpdateProjectiles` stream (the `wants_sound` pattern).
     pub(crate) wants_splash: Option<(i32, f32, f32)>,
+    /// p00726 — `AI_061_FishingBobber_DoASplash`'s 100-dust batch count
+    /// (`Projectile.cs:54823-54831`): each `do_a_splash` call increments it; the
+    /// aiStyle-61 dispatch emits the batches right after `bobber_step` on the
+    /// pass stream (`projectile_bobber::splash_dusts`) and clears it.
+    pub(crate) wants_splash_dusts: u16,
+    /// p00726 — the sonar potion popup intents (`Projectile.cs:20773-20777`
+    /// item arm / `:20789-20791` enemy arm): the rolled item id and enemy net
+    /// id; the world sim drains them into `popup_text::Context::SonarAlert`.
+    pub(crate) wants_sonar_item: u16,
+    pub(crate) wants_sonar_enemy: i32,
     /// W4-d53 — the stationary Vortex-bolt trail intent (`Projectile.cs:
     /// 17117-17125`): `(oldest-ring-entry, rotation)` captured inside
     /// `shift_trailing_history` when the mode-1 bolt sits at zero velocity;
@@ -2025,6 +2044,7 @@ impl Default for Projectile {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_sound_prepitch: None,
             wants_portal_place: None,
             wants_sound_extra: None,
             wants_ai_light: None,
@@ -2048,6 +2068,9 @@ impl Default for Projectile {
             wet_count: 0,
             wants_wet_splash: None,
             wants_splash: None,
+            wants_splash_dusts: 0,
+            wants_sonar_item: 0,
+            wants_sonar_enemy: 0,
             wants_stationary_trail: None,
             wants_meowmere_ring: None,
             wants_light_disc_bounce: None,
@@ -8346,7 +8369,8 @@ impl Projectile {
                         }
                         None => true,
                     };
-                if p.channel && mana_ok && !p.cced() {
+                // `:67652` — `(channel & flag10) && !noItems && !CCed`.
+                if p.channel && mana_ok && !p.no_items && !p.cced() {
                     if self.ai[0] == 1.0 {
                         // `:66617-66620` вЂ” the beam direction, NaN-guarded.
                         let mut dir = safe_normalize(self.vel);
@@ -8461,15 +8485,25 @@ impl Projectile {
                     // hand (`RotatedRelativePoint(MountedCenter)` вЂ” the port's
                     // owner centre), normalized to `shootSpeed * scale`.
                     let h = owner.unwrap_or_else(|| p.center());
-                    let item = crate::registry::item(p.channel_item);
+                    // `:25789` — the PREFIXED `inventory[selectedItem].shootSpeed`.
+                    let item = crate::prefix::prefixed_stats(p.channel_item, p.channel_prefix);
                     let shoot_speed = item.map_or(0.0, |it| it.shoot_speed);
                     if let Some(aim) = aim {
                         let dir = Vec2::new(aim.0 - h.0, aim.1 - h.1);
                         let len = dir.length();
-                        if len > 0.0 {
-                            let v = dir / len * (shoot_speed * self.scale);
-                            self.vel = v;
+                        // `:25797-25807` — the UNGUARDED `shootSpeed / length`
+                        // divide (length 0 -> 0 * Inf = NaN, like the C#; the
+                        // old `len > 0.0` guard kept the stale velocity).
+                        let v = if len > 0.0 {
+                            dir * ((shoot_speed * self.scale) / len)
+                        } else {
+                            Vec2::new(f32::NAN, f32::NAN)
+                        };
+                        // `:25802-25805` — the netUpdate compare.
+                        if v.x != self.vel.x || v.y != self.vel.y {
+                            self.net_update = true;
                         }
+                        self.vel = v;
                     }
                 } else {
                     // `:25809-25812` вЂ” `this.Kill()` (no return: the tail
@@ -9740,8 +9774,9 @@ impl Projectile {
         );
     }
 
-    /// `AI_003_Boomerang`'s generic arms (`Projectile.cs:39024-39341` the
-    /// outbound, `:39365-39555` the return, `:39556-39638` the rotation tail)
+    /// `AI_003_Boomerang`'s generic arms (`Projectile.cs:39520-40306` 1.4.6.2;
+    /// the cited `:39024-39341` outbound / `:39365-39555` return /
+    /// `:39556-39638` rotation-tail ranges are 1.4.4 offsets)
     /// for the ported kinds 6/52/113 + the Light Disc 106 (S1-P-i08). The OUT
     /// state flies straight (`ai[1]++`; at `>= 30f` вЂ” the Light Disc 106 at
     /// `>= 45f` вЂ” the return state sets); there is NO outbound decel for
@@ -10290,18 +10325,38 @@ impl Projectile {
             let (cw, ch, ox, oy) = self.collision_params();
             let cx = self.pos.x + ox;
             let cy = self.pos.y + oy;
-            let nx = cx + self.vel.x;
-            let ny = cy + self.vel.y;
-            let mut hit_x = crate::player::collides_rect(world, nx, cy, cw, ch);
-            let mut hit_y = crate::player::collides_rect(world, cx, ny, cw, ch);
-            // `:17900-17903`: the world-edge flag feeds the same response
-            // (the bounds are `WorldGen.cs:6553-6554`, the out-of-world
-            // guard's own reading). The edge rides the matching axis of the
-            // probe (the port's stand-in вЂ” the C# flag is axis-less but the
-            // per-axis reversal below reads the collision axes).
-            hit_x |= self.pos.x <= 0.0 || self.pos.x + self.w >= world.width as f32 * 16.0;
-            hit_y |= self.pos.y <= 0.0 || self.pos.y + self.h >= world.height as f32 * 16.0;
-            if hit_x || hit_y {
+            // c14605 — `:17626-17713`: in liquid `HandleMovement`'s wet arm
+            // replaces the dry probe with the full-velocity `TileCollision` +
+            // drag (`wet_velocity_mut`: ×0.5 water/lava, ×0.25 honey, ×0.375
+            // shimmer, blocked axes restored) and `UpdatePosition`
+            // (`:20460-20463`) integrates THAT wet vector, not `velocity`.
+            // `None` = dry (the `collides_rect` stand-in below).
+            let wet_disp = if self.wet {
+                Some(crate::projectile_wet::wet_velocity_mut(self, world))
+            } else {
+                None
+            };
+            let (hit_x, hit_y) = if wet_disp.is_some() {
+                // `lastVelocity != velocity` (`:17912`): the axes the wet
+                // `TileCollision` actually clipped.
+                (self.vel.x != last.x, self.vel.y != last.y)
+            } else {
+                let nx = cx + self.vel.x;
+                let ny = cy + self.vel.y;
+                (
+                    crate::player::collides_rect(world, nx, cy, cw, ch),
+                    crate::player::collides_rect(world, cx, ny, cw, ch),
+                )
+            };
+            // `:17916-17919`: the world-edge test raises the axis-less `flag`
+            // only (it does NOT change `velocity`), so it stays apart from
+            // `hit_x`/`hit_y`: the 33/106/866 reversal and the Light Disc
+            // normal read only the collision axes.
+            let edge = self.pos.x <= 0.0
+                || self.pos.x + self.w >= world.width as f32 * 16.0
+                || self.pos.y <= 0.0
+                || self.pos.y + self.h >= world.height as f32 * 16.0;
+            if hit_x || hit_y || edge {
                 if is_a_phaseblade(self.kind) {
                     // S1-E-21h d75 part 6 — the phaseblade wall arm
                     // (`Projectile.cs:19375-19511`, the else-if AHEAD of the
@@ -10315,7 +10370,123 @@ impl Projectile {
                         self.vel.y = 0.0;
                     }
                     self.ai[0] = 2.0;
-                    self.pos += self.vel;
+                    // c14611/c14612 — `Projectile.cs:19397-19529`: the wall-stick
+                    // dust burst (and its RNG draws). The C# gate
+                    // `lastVelocity.X == velocity.X && lastVelocity.Y > 0f`
+                    // is `!hit_x && last.y > 0.0` here (`hit_x` is exactly the
+                    // post-collision X change).
+                    if !hit_x && last.y > 0.0 {
+                        let center =
+                            Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                        if self.kind == 1074 {
+                            // `:19399-19443` — the 1074: 15 iterations.
+                            for _ in 0..15 {
+                                let num66 = if rng.next_range(0, 2) == 0 { 43 } else { 57 };
+                                let special = rng.next_range(0, 10) == 0;
+                                let idx = dust.new_dust_perfect(
+                                    &mut crate::proj_trail_dust::DustDraw(rng),
+                                    dust_ctx,
+                                    world,
+                                    center,
+                                    num66,
+                                    None,
+                                    255,
+                                    tr_core::particles::Color::default(),
+                                    1.0,
+                                );
+                                let d = dust.slot_mut(idx);
+                                if special {
+                                    d.color = tr_core::particles::Color::new(255, 255, 255, 0);
+                                    d.scale *= 0.5;
+                                    d.velocity *= 0.7;
+                                    d.velocity.y -= 3.0;
+                                    d.position.x += rng.next_range(-4, 6) as f32;
+                                } else {
+                                    d.color = tr_core::particles::Color::new(200, 200, 200, 0);
+                                    if rng.next_range(0, 4) == 0 {
+                                        d.no_gravity = true;
+                                    }
+                                    d.scale *= 0.5;
+                                    d.velocity.y *= 0.15;
+                                    d.velocity.y -= 0.6;
+                                    d.velocity.x *= 0.6;
+                                    d.position.x += rng.next_range(-4, 6) as f32;
+                                    if d.position.x < center.x {
+                                        d.velocity.x = -(d.velocity.x.abs());
+                                    } else {
+                                        d.velocity.x = d.velocity.x.abs();
+                                    }
+                                }
+                                d.position.y += 6.0;
+                                d.position.y += rng.next_range(0, 300) as f32 * 0.1;
+                            }
+                        } else {
+                            // `:19446-19528` — the per-type dust id + 5 iterations.
+                            let mut num67: i32 = 0;
+                            let mut color = tr_core::particles::Color::new(0, 0, 0, 255);
+                            match self.kind {
+                                1059 | 1065 => num67 = 88,
+                                1060 | 1066 => num67 = 90,
+                                1061 | 1067 => num67 = 89,
+                                1062 | 1068 => num67 = 86,
+                                1064 | 1070 => num67 = 87,
+                                1063 | 1069 => num67 = 91,
+                                1071 | 1072 => num67 = 138,
+                                1075 | 1076 => num67 = 325,
+                                1101 | 1102 => {
+                                    num67 = 267;
+                                    // `Item.GetPhaseColor(type)` (`Item.cs:41243-41300`);
+                                    // the rainbow miscCounter is not threaded into
+                                    // this arm, so the ramp starts at 0 (the
+                                    // `:34921` draw precedent).
+                                    let c = crate::proj_lights_a::phase_blade_color(self.kind, 0);
+                                    color =
+                                        tr_core::particles::Color::new(c[0], c[1], c[2], 255);
+                                }
+                                _ => {}
+                            }
+                            let white = tr_core::particles::Color::new(255, 255, 255, 255);
+                            for _ in 0..5 {
+                                let idx = dust.new_dust_perfect(
+                                    &mut crate::proj_trail_dust::DustDraw(rng),
+                                    dust_ctx,
+                                    world,
+                                    center,
+                                    num67,
+                                    None,
+                                    0,
+                                    tr_core::particles::Color::default(),
+                                    1.0,
+                                );
+                                let special = rng.next_range(0, 10) == 0;
+                                let d = dust.slot_mut(idx);
+                                d.color = if num67 == 267 { color } else { white };
+                                if special {
+                                    d.scale *= 0.45;
+                                    d.velocity *= 0.7;
+                                    d.velocity.x *= 1.2;
+                                    d.velocity.y -= 3.5;
+                                    if num67 == 267 {
+                                        d.velocity *= 2.0;
+                                        d.no_gravity = true;
+                                    }
+                                } else {
+                                    d.velocity *= 0.3;
+                                    d.scale *= 0.7;
+                                    d.no_gravity = true;
+                                    d.velocity.y -= 0.5;
+                                }
+                                d.position.x += rng.next_range(-2, 4) as f32;
+                                if num67 != 138 {
+                                    d.position.x += 1.0;
+                                }
+                                d.position.y += 6.0;
+                                let range = if self.h < 42.0 { 240 } else { 320 };
+                                d.position.y += rng.next_range(0, range) as f32 * 0.1;
+                            }
+                        }
+                    }
+                    self.pos += if let Some(disp) = wet_disp { disp } else { self.vel };
                     return;
                 }
                 if self.kind == 383 {
@@ -10333,16 +10504,22 @@ impl Projectile {
                         self.local_ai[0] = 300.0;
                         self.wants_sound = Some((2, 14, self.pos.x, self.pos.y, 0.0, 1.0));
                     }
-                    let tc = crate::collision::tile_collision(
-                        world,
-                        [cx, cy],
-                        [self.vel.x, self.vel.y],
-                        cw,
-                        ch,
-                        true,
-                        true,
-                    );
-                    self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                    if wet_disp.is_none() {
+                        // Dry stand-in: `collides_rect` did not clip `velocity`
+                        // the way `Collision.TileCollision` does, so the 383 arm
+                        // re-probes. The wet arm already clipped `self.vel`
+                        // through `wet_velocity_mut` (`:17659`).
+                        let tc = crate::collision::tile_collision(
+                            world,
+                            [cx, cy],
+                            [self.vel.x, self.vel.y],
+                            cw,
+                            ch,
+                            true,
+                            true,
+                        );
+                        self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                    }
                     self.ai[0] = 1.0;
                     self.net_update = true; // `:19590`
                     // `Projectile.cs:19591`: the tail Dig thud still plays on
@@ -10431,7 +10608,8 @@ impl Projectile {
         }
     }
 
-    /// `AI_165_Whip()` (`Projectile.cs:47667-48270`) вЂ” the whip swing machine's
+    /// `AI_165_Whip()` (`Projectile.cs:48516-49125` 1.4.6.2; the cited
+    /// `47667-48270` is the 1.4.4 offset) вЂ” the whip swing machine's
     /// state half: the arm-budget roll, the rotation, the sub-step counter, the
     /// position from the arm anchor along the velocity, the `spriteDirection`
     /// and the `timeToFlyOut` kill. The curve and the sweep are
@@ -17335,10 +17513,25 @@ impl Projectile {
     /// family) at `Center - colSize * 0.5` (`:17603`).
     pub(crate) fn syringe_move(&mut self, world: &World) {
         if !self.tile_collide {
-            self.pos += self.vel;
+            // `:17490` — no tile pass: `UpdatePosition` integrates the
+            // captured wetVelocity (`:16775`; dry `p.vel`).
+            let free_disp = crate::projectile_wet::free_move_velocity(self);
+            self.pos += free_disp;
             return;
         }
         let last = self.vel;
+        if self.wet {
+            // `:17626-17713` — the wet `TileCollision` + drag + slope pass;
+            // `UpdatePosition` (`:20460-20463`) integrates the wetVelocity
+            // (the pre-bounce value), the post-collision `self.vel` feeds the
+            // arm.
+            let disp = crate::projectile_wet::wet_velocity_mut(self, world);
+            if self.vel.x != last.x || self.vel.y != last.y {
+                self.syringe_bounce(last);
+            }
+            self.pos += disp;
+            return;
+        }
         let (cw, ch, ox, oy) = self.collision_params();
         let tc = crate::collision::tile_collision(
             world,
@@ -17351,26 +17544,32 @@ impl Projectile {
         );
         self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         if self.vel.x != last.x || self.vel.y != last.y {
-            // `:18142-18162` — the 584 arm.
-            let mut flag9 = false;
-            if self.vel.x != last.x {
-                self.vel.x = last.x * -0.75;
-                flag9 = true;
-            }
-            if (self.vel.y != last.y && last.y > 2.0) || self.vel.y == 0.0 {
-                self.vel.y = last.y * -0.75;
-                flag9 = true;
-            }
-            if flag9 {
-                let mut num17 = last.length() / self.vel.length();
-                if num17 == 0.0 {
-                    num17 = 1.0;
-                }
-                self.vel /= num17;
-                self.penetrate -= 1;
-            }
+            self.syringe_bounce(last);
         }
+        // `:19878` — the dry `UpdatePosition` integrate.
         self.pos += self.vel;
+    }
+
+    /// `:18142-18162` — the type-584 blocked arm, on the post-`TileCollision`
+    /// `self.vel` against `last`.
+    fn syringe_bounce(&mut self, last: Vec2) {
+        let mut flag9 = false;
+        if self.vel.x != last.x {
+            self.vel.x = last.x * -0.75;
+            flag9 = true;
+        }
+        if (self.vel.y != last.y && last.y > 2.0) || self.vel.y == 0.0 {
+            self.vel.y = last.y * -0.75;
+            flag9 = true;
+        }
+        if flag9 {
+            let mut num17 = last.length() / self.vel.length();
+            if num17 == 0.0 {
+                num17 = 1.0;
+            }
+            self.vel /= num17;
+            self.penetrate -= 1;
+        }
     }
 
     /// `HandleMovement`'s type-281 arm (`Projectile.cs:18850-18879`): the
@@ -17590,6 +17789,10 @@ impl Projectile {
             // `:19951-19955` - the Frost Hydra 308's 26-px wide strip
             // (colWidth 26, colHeight = height; centred, resizeAnchor 0.5).
             (26.0, self.h, (self.w - 26.0) / 2.0, 0.0)
+        } else if matches!(self.kind, 261 | 277) {
+            // `:19972-19976` — BoulderStaffOfEarth 261 / Thorn Ball 277 probe
+            // a centred 26×26 box (resizeAnchor 0.5).
+            (26.0, 26.0, (self.w - 26.0) / 2.0, (self.h - 26.0) / 2.0)
         } else if is_a_phaseblade(self.kind)
             || matches!(
                 self.kind,
@@ -28104,6 +28307,12 @@ pub struct ProjectilePool {
     /// S1-E-21c queue→drain convention (`Main.cs:17775-17777` wraps the
     /// whole `UpdateProjectiles` walk).
     pending_proj_sounds: Vec<(u16, i32, f32, f32, f32, f32)>,
+    /// c17529 — pre-pitched id-2 style cues `(style, x, y, pitch_offset,
+    /// volume_scale, pitch_roll)`: the case-2 `Next(-6, 7)` roll already
+    /// drawn inline on the `UpdateProjectiles` stream at the queue point
+    /// (the sound-before-dust C# order). Drained by the world-sim pass via
+    /// `Audio::play_proj_sound_prepitched` (no gameplay RNG draw).
+    pending_proj_sounds_prepitched: Vec<(i32, f32, f32, f32, f32, i32)>,
     /// W4-e7 lane 23 — the Snapping Stone strike family's cue intents
     /// (`TryMakingSnappingStoneStrike`'s particle-body + owner-side plays,
     /// `Projectile.cs:14355`/`:14363`/`:14383-14394`): the pool cannot
@@ -28431,6 +28640,10 @@ pub struct ProjectilePool {
     /// ExplosiveBunny's hit flag true. Synced from the world at the head of
     /// `update_dust` (the `anniversary` precedent); `false` in pool-only tests.
     good_world: bool,
+    /// `Main.remixWorld` (`SeedFlags::REMIX`): `SetDefaults` gives the Bubble
+    /// 410 `armorPenetration = 20` (`Projectile.cs:4963-4966`). Synced from
+    /// the world at the head of `update_dust` (the `good_world` precedent).
+    remix_world: bool,
     /// W4-g16 — the onto-screen trail bounds for the death gore.
     trail_screen: Option<(Vec2, Vec2)>,
     /// F089 c1664/c1665 — `Damage_TryUsingPowders` side intents drained in
@@ -28884,6 +29097,7 @@ impl ProjectilePool {
             pending_npc_hit_sounds: Vec::new(),
             pending_lucky_coin_drops: Vec::new(),
             pending_proj_sounds: Vec::new(),
+            pending_proj_sounds_prepitched: Vec::new(),
             pending_striking_sounds: Vec::new(),
             pending_npc_damage_texts: Vec::new(),
             pending_probe_rolls: Vec::new(),
@@ -28939,6 +29153,7 @@ impl ProjectilePool {
             player_dev_name: None,
             anniversary: false,
             good_world: false,
+            remix_world: false,
             trail_screen: None,
             pending_poofs: Vec::new(),
             pending_slime_yellow_unlock: false,
@@ -29129,6 +29344,35 @@ impl ProjectilePool {
     /// the world sim plays each on the `UpdateProjectiles` stream.
     pub fn drain_splashes(&mut self) -> Vec<(i32, f32, f32)> {
         std::mem::take(&mut self.pending_splashes)
+    }
+
+    /// p00726 — the sonar potion popup intents (`Projectile.cs:20773-20777` /
+    /// `:20789-20791`): per slot, the item arm's popup first then the enemy
+    /// arm's (the C# order), each at the bobber's `Center`.
+    pub fn drain_sonar_popups(&mut self) -> Vec<crate::projectile_bobber::SonarPopup> {
+        let mut out = Vec::new();
+        for p in self.slots.iter_mut() {
+            if p.wants_sonar_item != 0 || p.wants_sonar_enemy != 0 {
+                let (cx, cy) = p.center();
+                if p.wants_sonar_item != 0 {
+                    let id = p.wants_sonar_item;
+                    p.wants_sonar_item = 0;
+                    out.push(crate::projectile_bobber::SonarPopup::Item { id, x: cx, y: cy });
+                }
+                if p.wants_sonar_enemy != 0 {
+                    let id = p.wants_sonar_enemy;
+                    p.wants_sonar_enemy = 0;
+                    out.push(crate::projectile_bobber::SonarPopup::Enemy { id, x: cx, y: cy });
+                }
+            }
+        }
+        out
+    }
+
+    /// p00726 — `Kill()`'s `PopupText.ClearSonarText()` (`Projectile.cs:73260`):
+    /// true when a local-owner bobber died this pass.
+    pub fn drain_sonar_clear(&mut self) -> bool {
+        std::mem::take(&mut self.pending_sonar_clear)
     }
 
     /// p00725 — the bobber's `displayedFishingInfo` row intent
@@ -30810,8 +31054,16 @@ impl ProjectilePool {
             // `:4686-4696`) must ride `spawn_hostile_ai_owned`, which flips
             // both flags after the spawn - the damage/spend routing is
             // otherwise untouched.
-            friendly: !crate::projectile_rope_coil::is_coil(kind)
+            friendly: set_defaults_friendly(kind)
+                && !crate::projectile_rope_coil::is_coil(kind)
                 && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM),
+            // `Projectile.cs:4963-4966` — the Bubble 410's remix-world
+            // `armorPenetration = 20` (c17358); the stock reset is 0.
+            armor_penetration: if kind == BUBBLE && self.remix_world {
+                20
+            } else {
+                0
+            },
             // The friendly+hostile trap rows (`Projectile.cs:1854-1863`/
             // `:2741-2750`/`:2751-2761`/`:9991-10005`: `friendly = true;
             // hostile = true`; the 654 Geyser Trap at `:7066-7079` sets the
@@ -31120,6 +31372,30 @@ impl ProjectilePool {
     /// first вЂ” the wave-C drain convention.
     pub fn drain_proj_sounds(&mut self) -> Vec<(u16, i32, f32, f32, f32, f32)> {
         std::mem::take(&mut self.pending_proj_sounds)
+    }
+
+    /// c17529 — the pre-pitched id-2 style cues: `(style, x, y, pitch_offset,
+    /// volume_scale, pitch_roll)` (see [`Self::pending_proj_sounds_prepitched`]).
+    /// The roll was drawn inline at the queue point; the world-sim pass plays
+    /// them through `Audio::play_proj_sound_prepitched` (draw-free on the game
+    /// stream).
+    pub fn drain_proj_sounds_prepitched(&mut self) -> Vec<(i32, f32, f32, f32, f32, i32)> {
+        std::mem::take(&mut self.pending_proj_sounds_prepitched)
+    }
+
+    /// c17529 — forward one slot's parked `wants_sound` intent into the
+    /// pool's sound queues: a pre-rolled case-2 pitch (the AI_001
+    /// sound-before-dust sites) rides `pending_proj_sounds_prepitched`,
+    /// every other cue rides `pending_proj_sounds` as before.
+    fn forward_wants_sound(&mut self, i: usize) {
+        if let Some(req) = self.slots[i].wants_sound.take() {
+            if let Some(roll) = self.slots[i].wants_sound_prepitch.take() {
+                self.pending_proj_sounds_prepitched
+                    .push((req.1, req.2, req.3, req.4, req.5, roll));
+            } else {
+                self.pending_proj_sounds.push(req);
+            }
+        }
     }
 
     /// `NewProjectile`'s `TryUpdateChannel` intents (`Projectile.cs:11097-
@@ -32957,6 +33233,38 @@ impl ProjectilePool {
     // `spawn_electrosphere` copy was dropped: keeping both would double-
     // spawn the 443. The named ELECTROSPHERE_MISSILE/ELECTROSPHERE consts
     // stay live for the witnesses.)
+
+    /// `AI_075`'s unconditional tail (`Projectile.cs:68372-68379`): every
+    /// aiStyle-75 holder (Last Prism 633, Laser Drill 445, Portal Gun 600,
+    /// Charged Blaster Cannon 460) is pinned to
+    /// `RotatedRelativePoint(MountedCenter) - Size/2`, faces its heading,
+    /// refreshes `timeLeft = 2` and writes the owner's `ChangeDir` /
+    /// `heldProj` / `SetDummyItemTime(2)` / `itemRotation`; `UpdatePosition`
+    /// (`:20466`) then adds the velocity.
+    fn ai_075_tail(
+        &mut self,
+        slot: usize,
+        world: &World,
+        player: Option<&mut crate::player::Player>,
+    ) {
+        let dir = self.slots[slot].direction;
+        let vel = self.slots[slot].vel;
+        self.slots[slot].rot = vel.y.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
+        self.slots[slot].sprite_direction = dir;
+        self.slots[slot].time_left = 2;
+        if let Some(p) = player {
+            let (mcx, mcy) = p.mounted_center();
+            let hand = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+            let (w, h) = (self.slots[slot].w, self.slots[slot].h);
+            self.slots[slot].pos = hand - Vec2::new(w * 0.5, h * 0.5);
+            p.change_dir(world, dir);
+            p.held_proj = slot as i32;
+            // `SetDummyItemTime(num2)` = 2 (`Player.cs:4420-4429`).
+            self.pending_spear_hold = Some(2);
+            p.item_rotation = wrap_angle((vel.y * dir as f32).atan2(vel.x * dir as f32));
+        }
+        self.slots[slot].pos += vel;
+    }
 
     /// S1-P-i22 вЂ” `AI_075`'s Charged Blaster Cannon holder 460 arm
     /// (`Projectile.cs:66360-66538`): the channel charge machine. `ai[0]`
@@ -43999,15 +44307,39 @@ fn colliding_special_arm(
                 }
                 self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
             }
-            // `:74565-74588` — the 178 confetti cannon: the 85-dust loop
-            // (the dust lane's skip), then FORTY confetti gores at the
-            // velocity (`confetti_gores`, the wave-H row — type Next(276,283)
-            // + the ADD-then-MULTIPLY seven-roll postlude). No resize, no
-            // Damage. The 289 twin (`:74605`, ×15) is deferred — no row.
-            CANNON_BOMB => {
+            // `:76076-76133` — the 178 confetti cannon / the 289 ConfettiMelee:
+            // the 85/30-dust confetti loop FIRST (`:76078-76090` /
+            // `:76107-76119`), then the 40/15 confetti gores at the velocity
+            // (`confetti_gores`, the wave-H row — type Next(276,283) + the
+            // ADD-then-MULTIPLY seven-roll postlude). No resize, no Damage.
+            // c18927/c18928/c18929: both dust loops are emitted INLINE here
+            // ahead of the gores at the C# stream order; the deferred
+            // death-dust `178 | 289` arms are skipped at the snapshot gate.
+            CANNON_BOMB | 289 => {
+                let (count, gores) = if kind == 289 { (30, 15) } else { (85, 40) };
+                {
+                    let p = &self.slots[slot];
+                    let (pos, w, h, vel) = (p.pos, p.w as i32, p.h as i32, p.vel);
+                    let mut dr = DynDustRng(rng);
+                    for _ in 0..count {
+                        let dust_type = dr.0.next_range(139, 143);
+                        let idx = dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, dust_type, vel.x, vel.y, 0,
+                            tr_core::particles::Color::default(), 1.2,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.velocity.x += dr.0.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.y += dr.0.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.x *= 1.0 + dr.0.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.y *= 1.0 + dr.0.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.x += dr.0.next_range(-50, 51) as f32 * 0.05;
+                        d.velocity.y += dr.0.next_range(-50, 51) as f32 * 0.05;
+                        d.scale *= 1.0 + dr.0.next_range(-30, 31) as f32 * 0.01;
+                    }
+                }
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_h::confetti_gores(
-                        &self.slots[slot], 40, g, rng, world,
+                        &self.slots[slot], gores, g, rng, world,
                     );
                 }
             }
@@ -45822,7 +46154,7 @@ fn colliding_special_arm(
                 // The snapshot also covers the state the C# reads at the
                 // `Kill_Inner` head (position/width/height/velocity).
                 let snap =
-                    crate::projectile_death_dust::DeathSnapshot::of(&self.slots[j], self.slots[j].vel);
+                    crate::projectile_death_dust::DeathSnapshot::of(&self.slots[j], self.slots[j].old_velocity);
                 self.death_dust.push(snap);
                 // `:72398` — the `ai[0] = 86` latch stays inline.
                 self.slots[j].ai[0] = 86.0;
@@ -46402,6 +46734,12 @@ fn colliding_special_arm(
     /// `set_disco` precedent); the pool only reads it.
     pub fn set_infected_seed(&mut self, infected_seed: bool) {
         self.infected_seed = infected_seed;
+    }
+
+    /// `Main.remixWorld` for the Bubble 410's `armorPenetration = 20`
+    /// (`Projectile.cs:4963-4966`); `update_dust` also syncs it per pass.
+    pub fn set_remix_world(&mut self, remix_world: bool) {
+        self.remix_world = remix_world;
     }
 
     /// W4-d9 — the aiStyle-90 lantern's owner snapshot
@@ -47048,29 +47386,6 @@ fn colliding_special_arm(
         }
     }
 
-    /// W4-g78 — the HELD Spelunker Glowstick 3002 tick
-    /// (`Player.cs:50765-50770`, `ItemCheck_EmitHeldItemLight`): the shared
-    /// pool helper's counter + `AddSpotToCheck(Center)` scan on the caller's
-    /// `UpdatePlayers` stream; the dust requests spawn with no further RNG
-    /// (`spawn_spelunker_dust`). The caller gates `held.kind == 3002 &&
-    /// !p.pulley && !p.just_dropped_an_item && held_items_allowed(p)`
-    /// (`world_sim/player.rs`'s ItemCheck block).
-    pub fn held_spelunker_tick(
-        &mut self,
-        world: &World,
-        center: Vec2,
-        spelunker_timer: &mut u8,
-        rng: &mut dyn tr_core::loot::DropRng,
-        dust: &mut tr_core::particles::DustPool,
-    ) {
-        let mut out = Vec::new();
-        self.spelunker_helper
-            .held_3002_tick(world, center, spelunker_timer, rng, &mut out);
-        for req in &out {
-            crate::spelunker_helper::spawn_spelunker_dust(dust, req);
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[deny(unreachable_patterns)]
     pub fn update_dust(
@@ -47100,6 +47415,11 @@ fn colliding_special_arm(
         self.good_world = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        // `Main.remixWorld` for the Bubble 410's `armorPenetration = 20`
+        // (`Projectile.cs:4963-4966`), synced per pass like `good_world`.
+        self.remix_world = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::REMIX);
         self.update_count += 1;
         // `Main.PreUpdateAllProjectiles` (`Main.cs:17535-17539`, called from
         // `UpdateWorld_Projectiles` `:18001` BEFORE the 1000-slot walk): the
@@ -49872,6 +50192,15 @@ fn colliding_special_arm(
                         // back out (the 118 shape) with `ai0 = m` and `ai1 =
                         // this.key`'s raw bits (`:66622-66626`).
                         75 => {
+                            // `:67164-67165` — `vector = player.RotatedRelativePoint(player.MountedCenter)`:
+                            // every AI_075 arm aims and pins from that rotated
+                            // anchor, not the context's `owner` (`player.Center`).
+                            let hand75 = player.as_deref().map(|p| {
+                                let (mx, my) = p.mounted_center();
+                                let h = p.rotated_relative_point(Vec2::new(mx, my), 0);
+                                (h.x, h.y)
+                            });
+                            let owner = hand75.or(owner);
                             // S1-P-i22 — the Charged Blaster Cannon holder 460
                             // (`:66360-66538`) shares the style with the Last
                             // Prism 633; its charge machine spawns the orb 459
@@ -49926,6 +50255,35 @@ fn colliding_special_arm(
                                 let spawn =
                                     self.slots[i]
                                         .ai_last_prism(owner, player.as_deref_mut());
+                                // `AI_075`'s unconditional tail (`:68372-68379`) for
+                                // the 633/445/600 holders: the hand pin at
+                                // `RotatedRelativePoint(MountedCenter) - Size/2`, the
+                                // velocity rotation + PI/2, spriteDirection, timeLeft
+                                // = 2, ChangeDir, heldProj, SetDummyItemTime(2) and
+                                // itemRotation, then UpdatePosition's `position +=
+                                // velocity` (`:20466`). The arms already integrated
+                                // once, so the pin adds the velocity here. (The 460's
+                                // `Center = GetArmPosition() - velocity` override,
+                                // `:68380-68383`, needs the App itemAnimation seam
+                                // and stays folded.)
+                                let dir = self.slots[i].direction;
+                                let vel = self.slots[i].vel;
+                                if let Some(p) = player.as_deref_mut() {
+                                    let (mx, my) = p.mounted_center();
+                                    let hand = p.rotated_relative_point(Vec2::new(mx, my), 0);
+                                    self.slots[i].pos = hand
+                                        - Vec2::new(self.slots[i].w * 0.5, self.slots[i].h * 0.5)
+                                        + vel;
+                                    self.slots[i].rot =
+                                        vel.y.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
+                                    self.slots[i].sprite_direction = dir;
+                                    self.slots[i].time_left = 2;
+                                    p.change_dir(&*world, dir);
+                                    p.held_proj = i as i32;
+                                    p.item_rotation =
+                                        wrap_angle((vel.y * dir as f32).atan2(vel.x * dir as f32));
+                                    self.pending_spear_hold = Some(2);
+                                }
                                 if let Some(s) = spawn {
                                     let owner_id = self.slots[i].owner;
                                     let key = self.key_of(i) as u32;
@@ -49950,8 +50308,15 @@ fn colliding_special_arm(
                                             f32::from_bits(key),
                                         );
                                     }
+                                    // `:67667` — netUpdate after the 6-laser spawn.
+                                    self.slots[i].net_update = true;
                                 }
                             }
+                            // `Projectile.cs:68372-68379` — AI_075's unconditional
+                            // tail (633/445/600/460): the hand pin, rotation,
+                            // spriteDirection, timeLeft = 2 and the owner writes;
+                            // `UpdatePosition` then adds the velocity.
+                            self.ai_075_tail(i, &*world, player.as_deref_mut());
                         }
                         // The aiStyle-29 gem bolts (`Projectile.cs:37643-38001`):
                         // the owner-aware arm of the family signature — its
@@ -53481,13 +53846,47 @@ fn colliding_special_arm(
                                         ..ctx.player
                                     }
                                 };
+                                // `Projectile.cs:53342-53345` — the tee
+                                // placement runs synchronously BEFORE the
+                                // release scan (`:53346-53379`), so a ball
+                                // placed on the tee is already in the pool
+                                // (and in the scan clone below) for this
+                                // tick's ValidateShot/HitGolfBall loop.
+                                let tee_attempted =
+                                    crate::projectile_ai_golf::golf_tee_should_place(
+                                        &self.slots[i],
+                                        &self.slots,
+                                        &player,
+                                        local_owner,
+                                    );
+                                if tee_attempted {
+                                    let placed =
+                                        crate::projectile_ai_golf::try_place_golf_ball_near_tee(
+                                            &mut self.slots,
+                                            world,
+                                            player.center,
+                                            ctx.mouse_world,
+                                            ctx.tee_reach,
+                                            local_owner,
+                                            ctx.tee_preferred,
+                                        );
+                                    if placed {
+                                        crate::projectile_ai_golf::cull_extra_golf_balls(
+                                            &mut self.slots,
+                                            local_owner,
+                                            ctx.tee_preferred,
+                                            0,
+                                        );
+                                    }
+                                }
                                 // The C# reads the live `Main.projectile`
                                 // array while mutating the helper slot; the
-                                // port clones the scan view (the helper's
-                                // own entry is never read by either scan —
-                                // 722 is not a golf ball — so the clone is
-                                // byte-identical for every read the arm
-                                // makes).
+                                // port clones the scan view AFTER the tee
+                                // placement (the fresh tee ball is visible
+                                // to the scan). The helper's own entry is
+                                // never read by either scan — 722 is not a
+                                // golf ball — so the clone is byte-identical
+                                // for every read the arm makes.
                                 let scan_slots = self.slots.clone();
                                 let tick = crate::projectile_ai_golf::ai_golf_club_helper(
                                     &mut self.slots[i],
@@ -53499,7 +53898,7 @@ fn colliding_special_arm(
                                     local_owner,
                                     rng,
                                 );
-                                if tick.wants_tee_place {
+                                if tick.wants_tee_place && !tee_attempted {
                                     self.golf_effects.push(
                                         crate::projectile_ai_golf::GolfEffect::TeePlace {
                                             place_position: player.center,
@@ -54278,11 +54677,19 @@ fn colliding_special_arm(
                         }
                         // W4-d21 -- aiStyle 208: the Glacier Fang shot (1115).
                         208 => {
-                            let (dummy_item_time, release_damage) =
-                                crate::projectile_ai_201_210::ai_glacier_fang_shot(
+                            // c17775/c17776 — the C# runs the release-state
+                            // `Damage()` (`:37594`) inline, BEFORE the CanHit
+                            // kill and the 15-dust burst / trail draws, so the
+                            // boxed walk's crit/DamageVar rolls stay ahead of
+                            // them on the UpdateProjectiles stream. Split the
+                            // AI around that point: pre (charge state + release
+                            // scaling) → boxed damage → post (can-hit kill,
+                            // burst, flight, tail, trail).
+                            let pre_ai0 = self.slots[i].ai[0];
+                            let (dummy_item_time, release_damage, just_released, release_branch) =
+                                crate::projectile_ai_201_210::ai_glacier_fang_shot_pre(
                                     &mut self.slots[i],
                                     i,
-                                    world,
                                     owner,
                                     player.as_deref_mut(),
                                     rng,
@@ -54300,6 +54707,22 @@ fn colliding_special_arm(
                                     i, npcs, dolls, rng, luck, player.as_deref_mut(),
                                 );
                             }
+                            let player_center = player
+                                .as_deref()
+                                .map(|pl| {
+                                    let (x, y) = pl.center();
+                                    Vec2::new(x, y)
+                                })
+                                .unwrap_or(Vec2::ZERO);
+                            crate::projectile_ai_201_210::ai_glacier_fang_shot_post(
+                                &mut self.slots[i],
+                                world,
+                                rng,
+                                pre_ai0,
+                                just_released,
+                                release_branch,
+                                player_center,
+                            );
                             // `:36948` — `SetDummyItemTime(slowMagicUseTime)`:
                             // the charge re-arms the use animation every tick
                             // through the App's swing/item timers (the golf
@@ -54335,9 +54758,7 @@ fn colliding_special_arm(
                     // the C# plays inline mid-walk; the port drains at the
                     // pass tail on the same `UpdateProjectiles` stream
                     // (the S1-E-21c batch convention, ANALYSIS).
-                    if let Some(req) = self.slots[i].wants_sound.take() {
-                        self.pending_proj_sounds.push(req);
-                    }
+                    self.forward_wants_sound(i);
                     // The second same-tick cue (the aiStyle-197 barnacle pair,
                     // `:40924`/`:40931`) rides beside the primary one.
                     if let Some(req) = self.slots[i].wants_sound_extra.take() {
@@ -55194,9 +55615,7 @@ fn colliding_special_arm(
                 // into the pool queue here (the golf strike-cue pattern).
                 if matches!(self.slots[i].kind, FLAIRON_BUBBLE | BUBBLE) {
                     crate::projectile_ai_misc::bubble_pop_kill(&mut self.slots[i], rng);
-                    if let Some(req) = self.slots[i].wants_sound.take() {
-                        self.pending_proj_sounds.push(req);
-                    }
+                    self.forward_wants_sound(i);
                 }
                 // W4-d10 — `Kill()`'s 523 arm (`Projectile.cs:73257-73269`):
                 // the bubble's Item54 cue + the 25×3 explicit dust-velocity
@@ -55349,9 +55768,7 @@ fn colliding_special_arm(
                 // Item54 cue (`:73259`, parked above by `toxic_bubble_kill`).
                 let resized =
                     crate::projectile_ai_91_100::nail_kill(&mut self.slots[i], rng, local_owner);
-                if let Some(req) = self.slots[i].wants_sound.take() {
-                    self.pending_proj_sounds.push(req);
-                }
+                self.forward_wants_sound(i);
                 if resized {
                     let dolls = doll_flags(player.as_deref());
                     self.damage_pve_boxed_player(i, npcs, dolls, rng, luck, player.as_deref_mut());
@@ -56808,6 +57225,8 @@ mod s1_e_21h_sound_tests {
     #[test]
     fn s1_e_21h_d75_the_demon_sickle_latch_carries_item8() {
         let w = air();
+        let mut dust = tr_core::particles::DustPool::new();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
         for (kind, style) in [(DEMON_SICKLE, Some(8i32)), (DEMON_SCYTHE, None)] {
             let mut p = Projectile {
                 active: true,
@@ -56817,10 +57236,11 @@ mod s1_e_21h_sound_tests {
                 tile_collide: false,
                 ..Default::default()
             };
-            p.ai_demon_scythe(&w);
+            let mut rng = tr_core::UnifiedRandom::new(0);
+            p.ai_demon_scythe(&w, &mut rng, &mut dust, &dc);
             assert_eq!(p.wants_sound, style.map(|s| (2, s, 64.0, 64.0, 0.0, 1.0)), "kind {kind}");
             p.wants_sound = None;
-            p.ai_demon_scythe(&w);
+            p.ai_demon_scythe(&w, &mut rng, &mut dust, &dc);
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per life");
         }
     }
@@ -71614,6 +72034,7 @@ mod phasmal_projectile_tests {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_sound_prepitch: None,
             wants_portal_place: None,
             melee: false,
             ranged: false,
@@ -72218,6 +72639,8 @@ mod phasmal_projectile_tests {
         assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock timeLeft");
         assert!(d.scale == 1.0 && d.local_hit_cooldown == -2 && d.id_static_hit_cooldown == -1);
         let mut pool = ProjectilePool::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
         let slot = pool
             .spawn_hostile_ai(288, Vec2::new(300.0, 150.0), Vec2::ZERO, 40, 0.0, 0.0, 0.0)
             .expect("the hostile 288 spawns through the row");
@@ -72232,7 +72655,7 @@ mod phasmal_projectile_tests {
             );
             assert!(p.ignore_water && p.magic && p.tile_collide);
         }
-        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng);
+        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng, &mut dust, &dc);
         let p = &pool.slots()[slot];
         assert_eq!(
             p.wants_sound,
@@ -72247,7 +72670,7 @@ mod phasmal_projectile_tests {
         );
         // Tick 2: the latch spent — no second cue, the arc keeps falling.
         pool.slots_mut()[slot].wants_sound = None;
-        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng);
+        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng, &mut dust, &dc);
         let p = &pool.slots()[slot];
         assert_eq!(p.wants_sound, None, "one cue per life");
         assert!((p.vel.y - 0.15).abs() < 1e-6);
@@ -72256,7 +72679,7 @@ mod phasmal_projectile_tests {
         let qslot = pool2
             .spawn_with_data(GOLDEN_SHOWER, 300.0, 150.0, 0.0, 0.0, 30, 0.0)
             .expect("the 280 row");
-        pool2.slots_mut()[qslot].ai_aqua_scepter(&w, &mut rng);
+        pool2.slots_mut()[qslot].ai_aqua_scepter(&w, &mut rng, &mut dust, &dc);
         let q = &pool2.slots()[qslot];
         assert_eq!(q.wants_sound, None, "the 280 plays nothing at the head");
         assert_eq!(q.ai[0], 1.0, "the friendly counter counts");
@@ -72452,6 +72875,7 @@ mod ritual_projectile_tests {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_sound_prepitch: None,
             wants_portal_place: None,
             melee: false,
             ranged: false,
@@ -86471,7 +86895,9 @@ mod s1_d_4b_5c_tests {
         p.ai[0] = 0.0;
         let w = world();
         let mut rng = tr_core::UnifiedRandom::new(0);
-        p.ai_eye_fire(&w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
+        p.ai_eye_fire(&w, &mut rng, &mut dust, &dc);
         assert_eq!(p.ai[0], 9.0, ":25865-25868 floors 0 to 8, :25890 adds one");
         assert_eq!(p.local_ai[0], 1.0, ":25869 counts the launch");
         assert_eq!(p.time_left, 60, ":25871-25874 caps the life at 60");
@@ -86488,7 +86914,9 @@ mod s1_d_4b_5c_tests {
         p.direction = -1;
         let w = world();
         let mut rng = tr_core::UnifiedRandom::new(0);
-        p.ai_eye_fire(&w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
+        p.ai_eye_fire(&w, &mut rng, &mut dust, &dc);
         assert_eq!(p.ai[0], 1.0, ":25932 вЂ” the below-7 arm just counts");
         assert_eq!(p.local_ai[0], 0.0, "the Eye Fire does not count launches");
         assert!((p.rot + 0.3).abs() < 1e-6, ":25934 mirrors with direction");

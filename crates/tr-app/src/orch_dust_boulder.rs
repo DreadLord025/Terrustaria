@@ -484,6 +484,21 @@ pub(crate) fn shadow_orb_explosion(
     }
 }
 
+/// `Spawn_RainbowBoulder2`
+/// (`GameContent/Drawing/ParticleOrchestrator.cs:1562-1587`, site 1574/1586):
+/// two Star[0] FadingParticles added to `ParticleSystem_World_OverPlayers`.
+/// The particle renderer is the documented skip (research/15); the four
+/// `Main.rand.NextFloat()` argument draws are consumed in C# order:
+/// particle 1 `ColorTint` hue (`:1569`), `Rotation` (`:1572`), `Scale`
+/// (`:1573`), particle 2 `ColorTint` hue (`:1580`; its rotation/scale copy
+/// particle 1). No dust is spawned.
+pub(crate) fn rainbow_boulder2(rng: &mut UnifiedRandom, _position: Vec2, _movement: Vec2) {
+    let _hue1 = rng.next_float();
+    let _rotation = rng.next_float() * (std::f32::consts::PI * 2.0);
+    let _scale = 0.5 + 0.5 * rng.next_float();
+    let _hue2 = rng.next_float();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

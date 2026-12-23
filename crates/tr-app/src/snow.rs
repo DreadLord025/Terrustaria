@@ -39,20 +39,16 @@
 //!   (`Main.cs:40005-40085`) with the 8×8 frame at `(4,4)` origin.
 
 use glam::Vec2;
-use tr_core::World;
-use tr_core::particles::{Color, DUST_SENTINEL, Dust, DustPool, SpawnCtx};
-use tr_core::scene::SceneMetrics;
-use tr_core::UnifiedRandom;
+use tr_core::particles::{Color, DUST_SENTINEL, DustPool};
 use tr_render::sprite::SpriteRenderer;
 
 use crate::assets;
 use crate::rain::light_at;
 use tr_core::lighting::LightMap;
 
-/// `Main.maxScreenW` — the HiDef pin (see the module doc).
-const MAX_SCREEN_W: f32 = 4096.0;
-/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:932`).
-const SNOW_TILE_MAX: i32 = 6000;
+/// The snowfall's per-call inputs — the `Main` statics `snowing()` reads.
+/// (`Main.snowing()` itself lives in `crate::main_dust`; the dead `snow.rs`
+/// copy was removed by audit 4 c21305-c21308.)
 
 /// The snowfall's per-call inputs — the `Main` statics `snowing()` reads.
 #[derive(Clone, Copy, Debug)]

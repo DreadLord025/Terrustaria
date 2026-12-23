@@ -2210,25 +2210,17 @@ mod tests {
         assert_eq!(Menu::parent(Page::Keybindings), Some(Page::Settings));
         assert_eq!(Menu::parent(Page::MapKeys), Some(Page::Settings));
         assert_eq!(Menu::parent(Page::JoinIp), Some(Page::Multiplayer));
-        assert_eq!(Menu::parent(Page::JoinPort), Some(Page::JoinIp));
-        assert_eq!(Menu::parent(Page::HostPassword), Some(Page::Multiplayer));
-        // DEVIATION (AUDIT 3 c0762): C# 1.4.6.2's HostPassword Back is
-        // `ExitServerPasswordMenu` (`Main.cs:50061-50065` -> `:53419-53430`)
-        // -> menuMode 889 when `SocialAPI.Network != null` (retail Steam),
-        // else menuMode 6; JoinPassword Back is
-        // `CanceledGivingServerPassword` (`Main.cs:49938-49942` ->
-        // `:53337-53343`) -> menuMode 0. The port keeps Multiplayer/JoinIp
-        // until `actions.rs::parent` and the `pages.rs` Back rows are
-        // retargeted (cross-file residual).
-        //
-        // The password screen's visible Back row targets `Page::JoinIp`
-        // (`pages.rs` `join_password_items`), and the Escape walk must land on
-        // the page that row names (a11-mact-01-2). So both targets are the
-        // port's documented deviation; only their agreement is pinned here.
-        // (The anchor `Main.cs:53337-53343` is the 1.4.6.2
-        // `CanceledGivingServerPassword` body.)
-        assert_eq!(Menu::parent(Page::JoinPassword), Some(Page::JoinIp));
-        assert_eq!(Menu::parent(Page::ServerSettings), Some(Page::Multiplayer));
+        // 1.4.6.2's other Back targets are explicit actions in `Menu::key`
+        // (not page parents): 131 Back -> menuMode 1 (`Main.cs:52333-52338`,
+        // `Action::CharSelect`); 30 Back -> `ExitServerPasswordMenu`
+        // (`:50061-50065` -> `:53419-53430`, `Action::ExitServerPassword`);
+        // 31 Back -> `CanceledGivingServerPassword` (`:49938-49942` ->
+        // `:53337-53343`, `Action::CancelGivingPassword`); 889 Back ->
+        // menuMode 6 (`:50149-50152`, `Action::OpenWorldSelect`).
+        assert_eq!(Menu::parent(Page::JoinPort), None);
+        assert_eq!(Menu::parent(Page::HostPassword), None);
+        assert_eq!(Menu::parent(Page::JoinPassword), None);
+        assert_eq!(Menu::parent(Page::ServerSettings), None);
     }
 
     #[test]
@@ -3698,10 +3690,11 @@ mod tests {
     #[test]
     fn the_join_chain_collects_ip_port_and_password() {
         // JoinIp Accept → 131 (`OnSubmitServerIP`, `Main.cs:52056-52062`);
-        // the port screen's Accept → the password screen (the plan deviation
-        // — vanilla connects immediately, `:52047-52054`); the password
-        // screen's Accept emits the join action against the collected
-        // address.
+        // the port screen's Accept connects at once (`OnSubmitServerPort`,
+        // `Main.cs:52339-52342` -> `:53446-53455`) with the parsed port and no
+        // password (autoPass = false); the server's 37 demand
+        // (`MessageBuffer.cs:2278-2289`) opens the password screen (31), whose
+        // Accept answers on the same connection (`:53331-53335`).
         let mut m = menu(Page::JoinIp);
         for ch in "127.0.0.1".chars() {
             m.character(ch);
@@ -3785,12 +3778,23 @@ mod tests {
         m.key(winit::keyboard::KeyCode::Enter);
         assert_eq!(m.page, Page::JoinPort, "the blank-IP quirk submits too");
         let mut m = menu(Page::JoinPort);
+        m.get_ip = "127.0.0.1".into();
         m.get_port = "abc".into();
         m.key(winit::keyboard::KeyCode::Enter);
         assert_eq!(m.page, Page::JoinPort, "an invalid port gate blocks Enter");
-        m.get_port = "27015".into();
-        m.key(winit::keyboard::KeyCode::Enter);
-        assert_eq!(m.page, Page::JoinPassword);
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Enter), Action::None));
+        m.get_port = " 27015 ".into();
+        // `OnSubmitServerPort` (`Main.cs:52339-52342` -> `:53446-53455`):
+        // Enter connects at once on the parsed port, no password screen.
+        match m.key(winit::keyboard::KeyCode::Enter) {
+            Action::Join { addr, password } => {
+                assert_eq!(addr, "127.0.0.1:27015");
+                assert_eq!(password, "");
+            }
+            _ => panic!("expected Action::Join"),
+        }
+        assert_eq!(m.page, Page::JoinPort);
+        assert_eq!(m.take_cue(), None);
         let mut m = menu(Page::HostPassword);
         m.selected = 3;
         match m.key(winit::keyboard::KeyCode::Enter) {
@@ -3809,41 +3813,40 @@ mod tests {
 
     #[test]
     fn escape_from_the_input_screens_walks_the_parents() {
-        // The documented deviation: vanilla's Back rows run
-        // `CanceledGivingServerPassword` -> menuMode 0 (mode 31,
-        // `Main.cs:49938-49942` -> `:53337-53343`) and
-        // `ExitServerPasswordMenu` -> menuMode 889 on the retail Steam build
-        // (mode 30, `Main.cs:50061-50065` -> `:53419-53430`; else menuMode 6);
-        // the port walks its own page chain, pinned here (AUDIT 3 c0762 — the
-        // cross-file fix in `actions.rs`/`pages.rs` is pending).
+        // 1.4.6.2 Back/Escape targets (`flag5` ORs into each Back row):
+        // mode 13 -> OpenMPLobbyUI (the lobby stand-in `Page::Multiplayer`),
+        // mode 131 -> menuMode 1 (`Action::CharSelect`), mode 30 ->
+        // `ExitServerPasswordMenu` (silent, 889/6 -> `Action::ExitServerPassword`),
+        // mode 31 -> `CanceledGivingServerPassword` (11 + menuMode 0 +
+        // disconnect + clear -> `Action::CancelGivingPassword`), mode 889 ->
+        // 11 + menuMode 6 (`Action::OpenWorldSelect`).
         let mut m = menu(Page::JoinIp);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
         let mut m = menu(Page::JoinPort);
-        m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::JoinIp);
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::CharSelect));
+        assert_eq!(m.page, Page::JoinPort);
+        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:52336` sound 11");
         let mut m = menu(Page::HostPassword);
-        m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::Multiplayer);
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::ExitServerPassword));
+        assert_eq!(m.page, Page::HostPassword);
         // `ExitServerPasswordMenu` (`Main.cs:50061-50065` ->
-        // `:53419-53430`) has NO `PlaySound`: Escape is silent here, like
-        // the click Back row (AUDIT 3 c0752).
+        // `:53419-53430`) has NO `PlaySound`.
         assert_eq!(m.take_cue(), None, "ExitServerPasswordMenu is silent");
-        // The password screen's Back row targets the IP screen (`pages.rs`),
-        // so Escape lands there too (a11-mact-01-2). Vanilla's
-        // `CanceledGivingServerPassword` goes to `menuMode = 0`
-        // (`Main.cs:53337-53343`) — the target is the port's deviation, the
-        // row/parent agreement is what the test pins.
         let mut m = menu(Page::JoinPassword);
-        m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::JoinIp);
-        // `CanceledGivingServerPassword`'s `:51952` plays 11, so this Escape
-        // is NOT silenced by the HostPassword exception.
+        m.join_password = "typed".into();
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Escape),
+            Action::CancelGivingPassword
+        ));
+        assert_eq!(m.page, Page::JoinPassword);
+        assert!(m.join_password.is_empty(), "`Netplay.ServerPassword = \"\"`");
+        // `CanceledGivingServerPassword`'s `:53339` plays 11.
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         let mut m = menu(Page::ServerSettings);
-        m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::Multiplayer);
-        assert_eq!(m.take_cue(), Some("Menu_Close"));
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::OpenWorldSelect));
+        assert_eq!(m.page, Page::ServerSettings);
+        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:50151` sound 11");
     }
 
     #[test]
@@ -3928,15 +3931,16 @@ mod tests {
         assert_eq!(items[2].label, crate::lang::menu(138));
         assert_eq!(items[3].label, crate::lang::menu(141));
         // Start clears the password and opens the host password screen
-        // (`Main.cs:50141-50148`); Back returns to the multiplayer menu
-        // (vanilla sets menuMode 6, `:50149-50152` — plan deviation).
+        // (`Main.cs:50141-50148`); Back plays 11 and sets menuMode 6
+        // (`:50149-50152`, GoToWorldSelect -> Action::OpenWorldSelect).
         m.server_password = "leak".into();
         m.activate(4);
         assert_eq!(m.page, Page::HostPassword);
         assert!(m.server_password.is_empty());
         let mut m = menu(Page::ServerSettings);
-        m.activate(5);
-        assert_eq!(m.page, Page::Multiplayer);
+        assert!(matches!(m.activate(5), Action::OpenWorldSelect));
+        assert_eq!(m.page, Page::ServerSettings);
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:50151`
     }
 
     #[test]
@@ -4343,17 +4347,21 @@ mod tests {
     #[test]
     fn w4_g23_the_password_cancel_back_row_ticks_11() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        // `CanceledGivingServerPassword` (`Main.cs:53337-53343`): the Back
+        // row plays 11 (`:53339`), sets menuMode 0, disconnects and clears the
+        // password -> `Action::CancelGivingPassword`.
         let mut m = menu(Page::JoinPassword);
-        m.activate(3); // the Back row
-        assert_eq!(m.page, Page::JoinIp);
+        m.join_password = "typed".into();
+        assert!(matches!(m.activate(3), Action::CancelGivingPassword));
+        assert_eq!(m.page, Page::JoinPassword, "the App runs the mode-0 hop");
+        assert!(m.join_password.is_empty());
         assert_eq!(m.take_cue(), Some("Menu_Close"), "`:53339`");
-        // Escape (g22's parent walk) queues the flag5 arm's 11.
-        // `CanceledGivingServerPassword` (`Main.cs:53337-53343`) plays 11; the
-        // mode 31 Back arm is `Main.cs:49938-49942`. The port's JoinIp target
-        // is the AUDIT 3 c0762 deviation; only the cue is pinned here.
+        // Escape (`flag5` OR, `Main.cs:49938-49942`) queues the same 11.
         let mut m = menu(Page::JoinPassword);
-        m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::JoinIp);
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Escape),
+            Action::CancelGivingPassword
+        ));
         assert_eq!(m.take_cue(), Some("Menu_Close"), "`:49938`'s flag5 OR");
     }
 
@@ -4406,27 +4414,27 @@ mod tests {
         m.activate(accept);
         assert_eq!(m.page, Page::JoinPort);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        // JoinPort Accept -> JoinPassword: `OnSubmitServerPort`
-        // (`:52047-52054`) has no PlaySound — silent.
+        // JoinPort Accept: `OnSubmitServerPort` (`:52339-52342` ->
+        // `:53446-53455`) has no PlaySound — silent; emits the Join at once.
         let mut m = menu(Page::JoinPort);
         m.get_port = "7777".into();
         let accept = m.items().iter().position(|i| !i.header && i.label == crate::lang::menu(4)).unwrap();
-        m.activate(accept);
-        assert_eq!(m.page, Page::JoinPassword);
+        assert!(matches!(m.activate(accept), Action::Join { .. }));
+        assert_eq!(m.page, Page::JoinPort);
         assert_eq!(m.take_cue(), None);
-        // HostPassword Back -> Multiplayer: `ExitServerPasswordMenu`
-        // (`Main.cs:50061-50065` -> `:53419-53430`) is SILENT. (The port's
-        // target is the AUDIT 3 c0762 deviation.)
+        // HostPassword Back: `ExitServerPasswordMenu` (`Main.cs:50061-50065`
+        // -> `:53419-53430`) is SILENT; clears the password; opens the world
+        // select (mode 6; the port has no Steam network).
         let mut m = menu(Page::HostPassword);
-        m.activate(3);
+        m.server_password = "x".into();
+        assert!(matches!(m.activate(3), Action::ExitServerPassword));
+        assert!(m.server_password.is_empty());
         assert_eq!(m.take_cue(), None);
-        // JoinPassword Back -> JoinIp: `CanceledGivingServerPassword`
-        // (`Main.cs:49938-49942` -> `:53337-53343`) plays 11 despite the
-        // deviated target (the union fix — g22's tuple named JoinPort, which
-        // no row produces).
+        // JoinPassword Back: `CanceledGivingServerPassword`
+        // (`Main.cs:49938-49942` -> `:53337-53343`) plays 11, returns to
+        // menuMode 0 and disconnects.
         let mut m = menu(Page::JoinPassword);
-        m.activate(3);
-        assert_eq!(m.page, Page::JoinIp);
+        assert!(matches!(m.activate(3), Action::CancelGivingPassword));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
 

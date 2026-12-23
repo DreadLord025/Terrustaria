@@ -298,7 +298,7 @@ fn get_collision_params(p: &Projectile) -> (f32, f32, f32, f32) {
 /// `Main.player[owner]` (`pet_fall_through`, `projectile_ai067_b.rs:102`;
 /// the port's carrier, `projectile.rs:20431`) — this helper has no
 /// player argument. Every other arm is the verbatim C# order.
-fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
+pub(crate) fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
     let mut flag6 = true;
     if crate::projectile::proj_pet(p.kind) {
         // `:17494-17501` — `flag6 = false; if (playerBottom - 12 > bottom)`.

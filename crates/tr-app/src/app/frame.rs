@@ -448,16 +448,17 @@ impl App {
         // `Main.DrawInterface_29_SettingsButton` (`Main.cs:46750-46765`): the
         // Settings button's position, its `exitScale` hover animation and the
         // `_settingsButtonIsPushedToSide` latch. Runs every frame the button is
-        // visible (`playerInventory || dead`) because the inventory's
-        // accessory column reads the latch. The C# draws it on the death
-        // screen too (`Main.cs:46753`'s `|| LocalPlayer.dead`).
-        // The `ingameOptionsWindow` leg never draws it: layer 11
-        // (`DrawInterface_11_IngameOptionsMenu`, `Main.cs:47391-47404`) returns
-        // false and aborts `DrawInterface`, so the scale/hover flags freeze at
-        // the values the press arm left (`Main.cs:46831-46836`). Gate on the
-        // closed panel to mirror that.
-        if !self.ingame_options.open
-            && (self.inventory_open || self.player.as_ref().is_some_and(|p| p.dead))
+        // live (`playerInventory || ingameOptionsWindow || dead`,
+        // `Main.cs:46753`) because the inventory's accessory column reads the
+        // latch. While the options window is open the layer-11 draw aborts
+        // `DrawInterface`, but `IngameOptions.Draw`'s tail calls
+        // `Main.DrawInterface_29_SettingsButton()` itself
+        // (`IngameOptions.cs:1458`), with `ingameOptionsWindow = true` so the
+        // column-avoidance branch is skipped (`Main.cs:46730`) and
+        // `clickAction = IngameOptions.Close`.
+        if self.ingame_options.open
+            || self.inventory_open
+            || self.player.as_ref().is_some_and(|p| p.dead)
         {
             // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
             // (`Main.cs:62403` -> `DrawInterface`): the button layout and
@@ -466,6 +467,16 @@ impl App {
             let (sw, sh) = self.hud_screen_size();
             let (m_h, mouse) = (self.main_m_h(), self.hud_pointer());
             let dead = self.player.as_ref().is_some_and(|p| p.dead);
+            // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`: the options
+            // panel's `_GUIHover` rect (`IngameOptions.cs:143-148`) and the
+            // port's HUD hover claims (`App::mouse_interface_now`) suppress
+            // the button's hover latch.
+            let mouse_claimed = self.mouse_interface_now()
+                || (self.ingame_options.open
+                    && crate::ui::ingame_options::contains(
+                        mouse,
+                        crate::ui::ingame_options::panel_rect(Vec2::new(sw, sh)),
+                    ));
             // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
             // `ref mouseOver` reads last frame's value at `:45599`.
             let was_over = self.ingame_options.button_mouse_over;
@@ -480,16 +491,17 @@ impl App {
                 // Heart's slot-8 row shifts the Settings-button avoidance.
                 crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count(),
                 false,
+                mouse_claimed,
             );
             // W4-g22 — `Main.DrawSettingButton`'s hover-enter cue
-            // (`Main.cs:45599-45603`): ONE sound 12 on the `!mouseOver` edge.
-            // The `IgnoreMouseInterface`/`mouseInterface` gates (`:45595`/
-            // `:45597`) are not modelled by the port's HUD hover (the pointer
-            // lockout covers the 888 side only) — constants-on here.
+            // (`Main.cs:46825-46828`): ONE sound 12 on the `!mouseOver` edge.
+            // The `IgnoreMouseInterface` gate (`:46823`) is the port's
+            // `ignore_mouse_interface()`; `mouseInterface` already cleared the
+            // latch above.
             if let Some(cue) = crate::main_sounds::settings_button_tick(
                 self.ingame_options.button_mouse_over,
                 was_over,
-                true,
+                !self.ignore_mouse_interface(),
             ) {
                 // c0114/a13-106: `SoundEngine.PlaySound(12)` (`Main.cs:46827`)
                 // is the single-voice `Menu_Tick` slot (case 12,
@@ -1406,7 +1418,7 @@ mod tests {
     /// - `WorldGen.UpdateWorld` (`WorldGen.cs:72263`): wiring → tile
     ///   entities → lunar → liquid → growth (`:72277-72299`, growth from
     ///   `:72318`)
-    /// - then the environment cluster (weather / rain / windy day / ambience /
+    /// - then the environment cluster (rain / weather / windy day / ambience /
     ///   event skies), the tile-edit pass, the net pass (`:18088`), the ambient
     ///   wind system (`:18091`), the step-gated `SceneState.Update` tail
     ///   (`:18096`) and — last of the
@@ -2993,8 +3005,8 @@ mod tests {
             "animate_tiles",
             "windy_day",
             "ambience",
-            "weather",
             "rain",
+            "weather",
             "chat",
             "map",
         ] {
@@ -3346,6 +3358,44 @@ mod tests {
             app.audio.played_count(),
             before + 1,
             "the Menu_Tick focus gate refuses the play (play_menu, not raw play)"
+        );
+    }
+
+    /// c22557/c22559/c22564/c22565 — `Main.DrawInterface_29_SettingsButton`
+    /// runs from `IngameOptions.Draw`'s tail every frame while the options
+    /// window is open (`IngameOptions.cs:1458`, `Main.cs:46753`): the layout,
+    /// scale and hover latch must refresh with the open-state position
+    /// (`ingameOptionsWindow` skips the accessory-column push, `Main.cs:46730`).
+    #[test]
+    fn c22557_settings_button_refreshes_while_the_options_window_is_open() {
+        let mut app = in_world_app();
+        app.inventory_open = false;
+        app.ingame_options.open = true;
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        let (sw, sh) = app.hud_screen_size();
+        app.frame_draw_side_state();
+        assert_eq!(
+            app.ingame_options.button_layout.pos,
+            [sw - 110.0, sh - 20.0],
+            "open window: `pos = screen - (110, 20)` (`Main.cs:46721-46722`)"
+        );
+        assert!(!app.ingame_options.button_layout.pushed_to_side);
+        assert_eq!(
+            app.ingame_options.button_scale,
+            crate::ui::ingame_options::BUTTON_SCALE_MIN
+        );
+        // The hover latch animates the scale while the panel is up.
+        let layout = app.ingame_options.button_layout;
+        app.mouse_pos = Vec2::new(layout.pos[0], layout.pos[1] - 5.0);
+        app.frame_draw_side_state();
+        assert!(
+            app.ingame_options.button_mouse_over,
+            "the hover latch runs while the options window is open"
+        );
+        app.frame_draw_side_state();
+        assert!(
+            app.ingame_options.button_scale > crate::ui::ingame_options::BUTTON_SCALE_MIN,
+            "the scale steps up while the options window is open"
         );
     }
 

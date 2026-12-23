@@ -1238,11 +1238,11 @@ pub enum NpcKind {
     /// `npc_ai_fishron::fishron_ai_step` machine claims the aiStyle-69
     /// axis arm (`AI_069_DukeFishron`, `NPC.cs:48774-49754`).
     DukeFishron,
-    /// `NPCID.DetonatingBubble` (371, `NPCID.cs:11419`) — Fishron's
-    /// hazard (`NPC.cs:13719-13733`): 36x36, aiStyle 70, dmg 100, def 0,
+    /// `NPCID.DetonatingBubble` (371, `NPCID.cs:11813`) — Fishron's
+    /// hazard (`NPC.cs:13759-13773`): 36x36, aiStyle 70, dmg 100, def 0,
     /// 1 HP, kb 0, noGravity + noTileCollide, alpha 255. The faithful
     /// `npc_ai_style70::ai_style70` arm claims aiStyle 70
-    /// (`NPC.cs:34884-34957`).
+    /// (`NPC.cs:35247-35320`).
     DetonatingBubble,
     /// `NPCID.Sharkron` (372, `NPCID.cs:11421`) — the Sharknado bolt's
     /// shark (`NPC.cs:13734-13747`): 120x24, aiStyle 71, dmg 100,
@@ -6673,8 +6673,8 @@ fn attack_damage_lerp_skeletron(difficulty: f32, normal: f32, expert: f32) -> i3
 /// carries aiStyle 5 routes through it. The Corruptor (94) joined the Hover
 /// arm with `HoverParams::CORRUPTOR` (audit c9684; its hover rows are
 /// `NPC.cs:50915-50919`, `:51044`, `:51072`, `:51245`, `:51258`, `:51297`,
-/// `:51316`, `:51512`; its 180-tick VileSpit spawn `:51464-51479` is still
-/// the unported 94 wave remainder).
+/// `:51316`, `:51512`; its 180-tick VileSpit spawn `:51464-51479` rides
+/// `Npc::corruptor_vile_spit` in `update_hover`).
 /// `Unhandled` exists only so the coverage test
 /// (`the_style_axis_family_guards_cover_every_kind`) can pin every future
 /// style-5 kind — the dispatch routes it to a no-op instead of panicking.
@@ -15627,8 +15627,6 @@ impl Npc {
         // `:81090-81091` — the PRE-defaults life pair.
         let num = self.hp;
         let num2 = self.max_hp;
-        // `:81068` — `flag = value == 0f` (restored to 0 after the defaults).
-        let zero_value = self.value() == 0.0;
         // `:81092-81095` — `withReposition`: the bottom edge held across
         // the defaults swap (`position.Y += height` BEFORE, `-= height`
         // AFTER, `:81097-81100`).
@@ -15701,7 +15699,6 @@ impl Npc {
         self.kb_resist_override = None;
         self.damage_override = None;
         self.defense_override = None;
-        self.value_override = None;
         self.difficulty_damage = None;
         self.difficulty_kb = None;
         self.difficulty_scaled = false;
@@ -15720,10 +15717,6 @@ impl Npc {
             .map(|v| v + if ftw { 1.0 } else { 0.0 });
         self.apply_scale_stats(world, scale_strength, &[]);
         self.difficulty_scaled = true;
-        // `NPC.cs:82082-82085` — a zero pre-transform value stays zero.
-        if zero_value {
-            self.value_override = Some(0.0);
-        }
         let (_, new_h) = self.size();
         self.y -= new_h;
         // `:81101` — Transform re-picks the target after the defaults.
@@ -16409,7 +16402,7 @@ impl Npc {
     }
 
     /// S1-D-3 W-9 wiring — the aiStyle-70 adapter: the Detonating Bubble's
-    /// faithful arm (`npc_ai_style70::ai_style70`, `NPC.cs:34884-34957`).
+    /// faithful arm (`npc_ai_style70::ai_style70`, `NPC.cs:35247-35320`).
     /// RNG census (the module's, preserved): the `target == 255` init draws
     /// FOUR (`Next(80,121)`, `Next(165,265)`, two `Next(-100,101)` —
     /// `:34889-34891`) and EVERY tick draws TWO wind jitters
@@ -17248,8 +17241,8 @@ impl Npc {
                 [self.vx, self.vy],
                 w,
                 h,
-                false,
-                false,
+                true,
+                true,
                 1,
             );
             self.vx = c.vel[0];
@@ -20015,11 +20008,13 @@ impl Npc {
             | NpcKind::GoldDragonfly => {
                 unreachable!("aiStyle 114 rides the style axis (W5 npc-wire)")
             }
-            // STYLE-85 GAP (verifier B): `DeadlySphere` (467) has NO
-            // ported machine (`npc_ai_style85.rs` does not exist). It is
-            // explicitly a no-op here and is recorded as an unported
-            // remainder in the task report — NOT wired.
-            NpcKind::DeadlySphere => {}
+            // `DeadlySphere` (467, aiStyle 85) now rides the style axis
+            // (`axis_style85` -> `update_deadly_sphere`, the
+            // `NPC.cs:37329-37596` generic arm); this arm is the W3-style
+            // unreachable marker for direct `update_kind_ai` callers.
+            NpcKind::DeadlySphere => {
+                unreachable!("aiStyle 85 rides the style axis (c7521)")
+            }
             // The 688-roster tail: kinds whose AI rides the style axis or
             // ships unwired in the kind match take no extra step here.
             _ => {}
@@ -29565,6 +29560,10 @@ impl Npc {
         if self.kind == NpcKind::BloodSquid {
             self.blood_squid_attack(world, player, rng);
         }
+        // `:51464-51479` — the Corruptor (94) 180-tick VileSpit spawn.
+        if self.kind == NpcKind::Corruptor {
+            self.corruptor_vile_spit(world, player);
+        }
         crate::npc_ai::hover_flee(self, world, target, params);
         // `NPC.cs:90490-90498` — the integration tail.
         if params.no_tile_collide {
@@ -29572,6 +29571,61 @@ impl Npc {
         } else {
             self.integrate_flyer_collision(world);
         }
+    }
+
+    /// `AI_005_EaterOfSouls`'s Corruptor (94) VileSpit spawn
+    /// (`NPC.cs:51464-51479`): inside `Main.netMode != 1`, `!flag` is
+    /// unreachable-false (the `:50893` local is `player.dead` only when
+    /// `targetData.Type == Player`, and a dead player reports `Type None` —
+    /// the `blood_squid_attack` note); `justHit` resets `localAI[0]`, it
+    /// increments each tick, and at exactly 180 the
+    /// `(targetData.Type != None) & flag2` + `Collision.CanHit` gate spawns
+    /// one VileSpit (112) at `(int)(position.X + width/2 + velocity.X),
+    /// (int)(position.Y + height/2 + velocity.Y)` (`NewNPC`'s Bottom pair);
+    /// `localAI[0]` resets to 0 either way. RNG-free.
+    fn corruptor_vile_spit(&mut self, world: &World, player: &Player) {
+        if self.just_hit {
+            self.local_ai[0] = 0.0;
+        }
+        self.local_ai[0] += 1.0;
+        if self.local_ai[0] != 180.0 {
+            return;
+        }
+        let target_is_player =
+            self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
+        let (w, h) = self.size();
+        let (cx, cy) = self.center();
+        let flag2 = crate::npc_ai_bat::global_firing_distance_check(
+            (cx, cy),
+            player.center(),
+        );
+        let can_hit = crate::projectile::can_hit(
+            world,
+            self.x,
+            self.y,
+            w,
+            h,
+            player.x,
+            player.y,
+            crate::player::WIDTH,
+            crate::player::HEIGHT,
+        );
+        if target_is_player && flag2 && can_hit {
+            self.wants_npc_spawn.push(NpcSpawnRequest {
+                kind: NpcKind::VileSpit,
+                x: (self.x + (w as i32 / 2) as f32 + self.vx) as i32 as f32,
+                y: (self.y + (h as i32 / 2) as f32 + self.vy) as i32 as f32,
+                vx: 0.0,
+                vy: 0.0,
+                ai0: 0.0,
+                ai1: 0.0,
+                ai2: 0.0,
+                ai3: 0.0,
+                producer_uid: self.uid,
+                backref_slot: None,
+            });
+        }
+        self.local_ai[0] = 0.0;
     }
 
     /// `AI_005_EaterOfSouls`'s BloodSquid localAI volley
@@ -40557,53 +40611,11 @@ impl Npc {
             && player.y + crate::player::HEIGHT > npc_rect.1
         {
             let (cx, _) = self.center();
-            // `Player.Update_NPCCollision`'s EoC shield hit
-            // (`Player.cs:21049-21116`): while `dash == 2 && eocDash > 0` the
-            // dash deals 30 x meleeDamage with knockback 9, ends itself
-            // (`dashDelay = 30`), bounces the player back, and grants the
-            // 4-tick collision immunity. The vanilla hitbox is expanded by 8
-            // and offset by half the velocity (the plain overlap stands in);
-            // the crit roll is the vanilla `Main.rand.Next(100) < meleeCrit`
-            // (`:21085`), the strike folds defense at the call site.
-            if player.dash == 2 && player.eoc_dash > 0 {
-                let crit = (rng.next_max(100) as i32) < player.melee_crit;
-                // `Player.cs:20584-20592` — ApplyDamageToNPC scales by the
-                // banner's DamageDealt, adds the melee penetration and folds
-                // defense/crit in StrikeNPC.
-                let raw = self.apply_banner_damage_dealt(
-                    player,
-                    (30.0 * player.melee_damage) as i32,
-                ) + self.armor_penetration_bonus(player);
-                let dmg = tr_core::damage::strike_npc_damage(raw, self.defense(), crit);
-                let kb = 9.0
-                    * (if player.kb_glove { 2.0 } else { 1.0 })
-                    * (if player.kb_buff { 1.5 } else { 1.0 });
-                // `Player.cs:21250` — `num3 = velocity.X != 0 ? Math.Sign(
-                // velocity.X) : direction`, handed to `ApplyDamageToNPC` as
-                // the explicit `hitDirection` (`:21253`).
-                let dir = if player.vx != 0.0 {
-                    player.vx.signum() as i32
-                } else {
-                    player.facing
-                };
-                // `hurt_cd` is the port's melee stand-in, not a C# gate on
-                // `ApplyDamageToNPC`/`StrikeNPC` (`Player.cs:21253` ->
-                // `:20592` -> `NPC.cs:82218-82370` has no NPC immunity
-                // gate): never let a previous hit swallow the dash strike.
-                self.hurt_cd = 0.0;
-                // `whoAmI == Main.myPlayer` (`Player.cs:21251`) — the
-                // single session player slot 0.
-                self.hurt_with_hit_direction(dmg, kb, crit, player.buffs.expert_mode, dir, Some(0));
-                player.eoc_dash = 10;
-                player.dash_delay = 30;
-                player.vx = -(dir as f32) * 9.0;
-                player.vy = -4.0;
-                player.on_ground = false;
-                // `Player.cs:21262` — GiveImmuneTimeForCollisionAttack(4):
-                // immune/immuneTime/immuneNoBlink + the strike counter.
-                player.give_immune_time_for_collision_attack(4);
-                return;
-            }
+            // `Player.Update_NPCCollision` has no EoC-dash damage arm: the
+            // Shield of Cthulhu hit lives in `Player::dash_movement`
+            // (`Player.cs:21209-21263`), queued for the world-sim drain
+            // (`DashNpcStrike`). Only the `:31644` contact skip remains (the
+            // `eoc_dash_contact_gate` early return at the top of `contact`).
             // `Player.cs:31654-31659` — the bonus blue slime
             // (`type == 1 && ai[1] == 1125f`) grants Slimed (48, 1800) and
             // skips the contact arms (`continue` in the NPC loop). The
@@ -44329,6 +44341,40 @@ mod tests {
         }
         let dist = ((npc.center().0 - 60.0 * 16.0) / 16.0).abs();
         assert!(dist < 20.0, "the hover homed (dist {dist} tiles)");
+    }
+
+    /// audit c9693/c9694 — a dead player yields `GetTargetData` default
+    /// (`NPCTargetType.None`): the hover aims at the snapped world origin and
+    /// never takes the C#-unreachable dead-flee vector or `EncourageDespawn(10)`
+    /// (`flag = player.dead` only runs when `targetData.Type == Player`).
+    #[test]
+    fn audit_c9693_dead_player_hover_uses_default_target_and_no_despawn() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        player.dead = true;
+        player.hp = 0;
+        let mut npc = Npc::new(NpcKind::EaterOfSouls, 100.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        npc.target = 0;
+        npc.facing = 1;
+        let mut rng = UnifiedRandom::new(3);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        npc.update_hover(
+            &w,
+            &player,
+            crate::npc_ai::HoverParams::EATER_OF_SOULS,
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(npc.despawn_timer, -1, "no dead EncourageDespawn(10)");
+        // The dead-flee vector would aim right (+facing * max/2); the default
+        // target (0,0) aims left/up from (100,60) tiles.
+        assert!(
+            npc.vx < 0.0,
+            "the dead player must aim at the default origin, not flee (vx {})",
+            npc.vx
+        );
     }
 
     #[test]
@@ -48694,7 +48740,7 @@ mod tests {
     /// position every tick, not only rewrite the velocity. `SetDefaults`
     /// sets `noGravity` + `noTileCollide` (`NPC.cs:13729-13730`), so the
     /// `NPC.UpdateNPC` tail (`:90494-90503`) is the raw `position +=
-    /// velocity`. The arm (`:34884-34957`) only steers; the old port froze
+    /// velocity`. The arm (`:35247-35320`) only steers; the old port froze
     /// the bubble in place. WRITTEN NOT RUN (code-only mode).
     #[test]
     fn fix_i3_bubble_integrates_its_position() {
@@ -55295,9 +55341,11 @@ mod tests {
 
     // ---- F082 (AUDIT 3) — the npc.rs MED cluster fixes ----
 
-    /// c0986 — `Player.cs:21262`: the EoC shield hit grants the 4-tick
-    /// collision immunity through `GiveImmuneTimeForCollisionAttack(4)`
-    /// (`Player.cs:20639-20656`), not merely the `hurt_cd` mirror.
+    /// c0986 / c13312 — `Player.cs:31644`: the EoC dash hit moved out of the
+    /// contact pass into `Player::dash_movement` (`:21209-21263`, queued as a
+    /// `DashNpcStrike`); `contact()` now only carries the `dash == 2 &&
+    /// eoc_hit >= 0 && eoc_dash > 0` contact skip, and never deals the shield
+    /// hit itself.
     #[test]
     fn f082_eoc_shield_hit_grants_four_tick_collision_immunity() {
         let w = ground_air();
@@ -55309,17 +55357,24 @@ mod tests {
         player.y = bat.y;
         player.dash = 2;
         player.eoc_dash = 5;
+        player.eoc_hit = -1;
         player.melee_damage = 20.0;
         player.immune = false;
         player.immune_time = 0;
         player.hurt_cd = 0.0;
         let mut rng = UnifiedRandom::new(7);
         bat.contact(&mut player, &mut rng);
-        assert!(player.immune, "the collision immunity is armed");
-        assert_eq!(player.immune_time, 4, "GiveImmuneTimeForCollisionAttack(4)");
-        assert!(player.immune_no_blink, "immuneNoBlink = true");
-        assert_eq!(player.eoc_dash, 10, "eocDash = 10 (:21255)");
-        assert!(bat.hp < 100, "the 30 x meleeDamage shield hit landed");
+        assert_eq!(bat.hp, 100, "contact no longer deals the EoC shield hit");
+        assert_eq!(player.eoc_dash, 5, "the dash window state is not written by contact");
+        // `:31644`: once the dash latched its target (`eocHit >= 0`) while
+        // `eocDash > 0`, the contact pass is skipped entirely.
+        player.eoc_hit = 0;
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        bat.contact(&mut player, &mut rng);
+        assert!(!player.immune, "the latched EoC target skips contact damage");
+        assert_eq!(bat.hp, 100, "still no shield hit from contact");
     }
 
     /// c0987 (10/a10-114) — `Player.cs:31682-31685`: the placed banner's
@@ -68264,9 +68319,9 @@ mod w3_arch_wiring_tests {
                 "{kind} still has no arm in update_kind_ai"
             );
         }
-        // The DeadlySphere (style 85) machine is NOT ported: it is recorded
-        // as an explicit no-op, not left implicit in the wildcard.
-        assert!(body.contains("NpcKind::DeadlySphere => {}"));
+        // The DeadlySphere (style 85) now rides the style axis: the kind arm
+        // is the W3-style `unreachable!` marker, not a silent no-op.
+        assert!(body.contains("unreachable!(\"aiStyle 85 rides the style axis"));
     }
 
     /// F6 — `ai_style()` carries `#[deny(unreachable_patterns)]` and every

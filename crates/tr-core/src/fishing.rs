@@ -53,7 +53,20 @@
 
 use crate::loot::DropRng;
 use crate::tile::{FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
+use crate::unified_random::UnifiedRandom;
 use crate::world::World;
+use std::sync::{Mutex, OnceLock};
+
+/// `Projectile._context.Random` (`FishingContext.cs:8`, `Projectile.cs:507`):
+/// the fish-drop rule walk's own `UnifiedRandom`, distinct from `Main.rand` so
+/// its rule draws never advance the caller's stream. One stream per process
+/// (the C# `static FishingContext _context`); the C# ctor seeds it from
+/// `Environment.TickCount` (unobservable), the port seeds a fixed 1 (the
+/// `audio.rs` `SoundStyle._random` precedent, recorded in ANALYSIS).
+fn rule_random() -> &'static Mutex<UnifiedRandom> {
+    static RULE_RANDOM: OnceLock<Mutex<UnifiedRandom>> = OnceLock::new();
+    RULE_RANDOM.get_or_init(|| Mutex::new(UnifiedRandom::new(1)))
+}
 
 /// `Fishing_GetPowerMultiplier` (`Player.cs:42233-42263`): the weather/time/
 /// moon multiplier. `time` is `Main.time` (the day runs 0..54000, the night
@@ -1460,9 +1473,9 @@ mod tests {
         assert!((-340.0..=-190.0).contains(&r.ai1), "ai1 {}", r.ai1);
         // The both-arms overwrite quirk with a scripted stream: the enemy
         // roll draws Next(6)==0 (hits), the slime gate Next(5)!=0 (skips),
-        // the pre-hardmode pool Next(2) picks 587; the item rule draws
-        // Next(1) then Next(1); then the item arm's Next(-240,-90) = -200
-        // and the enemy arm's = -150 OVERWRITES it.
+        // the pre-hardmode pool Next(2) picks 587; the item rule draws on its
+        // own `rule_random()` stream (NOT this one); then the item arm's
+        // Next(-240,-90) = -200 and the enemy arm's = -150 OVERWRITES it.
         struct Script(Vec<i32>, usize);
         impl DropRng for Script {
             fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
@@ -1474,7 +1487,7 @@ mod tests {
                 0.0
             }
         }
-        let mut s = Script(vec![0, 1, 1, 0, 0, -200, -150], 0);
+        let mut s = Script(vec![0, 1, 1, -200, -150], 0);
         let r = set_fishing_check_results(
             &attempt, &z, &rules, 2674, 2289, true, false, false, false, false, false, &mut s,
         );
@@ -1482,7 +1495,7 @@ mod tests {
         assert_eq!(r.rolled_item, 2300);
         assert_eq!(r.local_ai1, -587.0, "the enemy arm overwrites the item");
         assert_eq!(r.ai1, -250.0, "the SECOND delay draw wins (-150 - 100)");
-        assert_eq!(s.1, 7, "exactly seven draws");
+        assert_eq!(s.1, 5, "five caller draws; the rule walk stayed off it");
         // The lava fallback fires only when NEITHER arm landed.
         let mut attempt_lava = attempt;
         attempt_lava.in_lava = true;
@@ -2287,14 +2300,19 @@ pub fn set_fishing_check_results(
         rng,
     );
     // `:20742` — the item roll (the AnyEnemies stopper reads the enemy).
-    // C# runs the rule walk on `FishingContext.Random`, a separate
-    // TickCount-seeded `UnifiedRandom` (`FishingContext.cs:8`,
-    // `UnifiedRandom.cs:18-20`), so its rule draws never advance
-    // `Main.rand`; the port feeds the caller's stream (`DropRng`) instead —
-    // a declared deviation, so post-bite caller draws are shifted.
+    // C# runs the rule walk on `FishingContext.Random` (`FishingContext.cs:8`,
+    // the static `Projectile._context`, `Projectile.cs:507`), a separate
+    // `UnifiedRandom` whose draws never advance `Main.rand`; the caller's
+    // `rng` stays reserved for the explicit Main.rand draws (the enemy roll
+    // above, the `Next(-240,-90)` arms below).
     let mut ctx = zones.clone();
     ctx.rolled_enemy_spawn = rolled_enemy;
-    let rolled_item = rules.try_get_item_drop(&ctx, rng).unwrap_or(0);
+    let rolled_item = {
+        let mut rule_rng = rule_random()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rules.try_get_item_drop(&ctx, &mut *rule_rng).unwrap_or(0)
+    };
     let mut out = FishingResults {
         rolled_item,
         rolled_enemy,

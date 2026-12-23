@@ -6511,7 +6511,7 @@ mod tests {
             mirror.next_range(-10, 11) as f32,
         ));
         let idx = mpool.new_dust(
-            &mut mirror, &c, &w, p.pos, 14, 14, 228,
+            &mut mirror, &c, &w, p.pos, p.w as i32, p.h as i32, 228,
             0.0, 0.0, 100, Color::default(), 2.0,
         );
         let md = mpool.slot_mut(idx);
@@ -6593,7 +6593,7 @@ mod tests {
     /// W4-e3 AI-inline window — `:33011-33026` (the 524's two Next(3)!=0
     /// puffs, i=1's +vel/2, the (800−ai[0])/800+0.1 scale) +
     /// `:33145-33151` (the 526's two Centre 228s, +(4,4), NextFloat scale)
-    /// + `:34118-34127` (the 836's 3×31 White alpha-50 ×0.3 burst).
+    /// + `:34682-34695` (the 836's 3×31 White alpha-50 ×0.3 burst).
     /// Mirrored. WRITTEN NOT RUN.
     #[test]
     fn w4_e3_style96_puffs524_style98_pair526_style112_burst836_mirror() {
@@ -6656,7 +6656,10 @@ mod tests {
         }
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
         // The 836 burst.
-        let r = proj(836);
+        let mut r = proj(836);
+        // `:8112-8113` type 836 is width=height=4 (NewDust clamps to 5).
+        r.w = 4.0;
+        r.h = 4.0;
         let mut pool3 = DustPool::new();
         let mut rng3 = UnifiedRandom::new(73);
         let mut mpool3 = DustPool::new();
@@ -6665,7 +6668,7 @@ mod tests {
         style112_dandelion_burst_836(&r, &w, &mut d3);
         for _ in 0..3 {
             let idx = mpool3.new_dust(
-                &mut mirror3, &c, &w, r.pos, 10, 10, 31,
+                &mut mirror3, &c, &w, r.pos, r.w as i32, r.h as i32, 31,
                 0.0, 0.0, 50, Color::WHITE, 1.2,
             );
             let md = mpool3.slot_mut(idx);
@@ -6680,7 +6683,7 @@ mod tests {
         assert_eq!(rng3.next_range(0, 1000), mirror3.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:33984-34016`: the 578/579 dissolve twin
+    /// W4-e3 AI-inline window — `:34518-34583`: the 578/579 dissolve twin
     /// switch. TWO Next(3) draws per tick regardless of outcome; case 0 =
     /// 229 + Next(10,21) re-roll + rot(+π/2)·6, case 1 = 240 at ×30 +
     /// rot(−π/2)·3, case 2 = nothing; each taken dust: the spin's TWO
@@ -6738,7 +6741,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:34505-34535`: the flag58 explosion's
+    /// W4-e3 AI-inline window — `:35079-35116`: the flag58 explosion's
     /// 4+20+5+10 = 39 dusts; the UnitY loops draw RotatedByRandom(π)'s TWO
     /// NextDoubles + ONE NextDouble radius, the UnitX loops rotate by the
     /// velocity and take the full width/2 (no radius draw). Mirrored.
@@ -6812,7 +6815,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:34540-34627`: the flag59 explosion's
+    /// W4-e3 AI-inline window — `:35118-35214`: the flag59 explosion's
     /// 20+15+200 = 235 dusts; the six pre-loop draws (3 angles + 3 radii +
     /// the max banding), the 200-ring's captured-velocity normalize, the
     /// i-banded axis-half/rotation, the NextFloat·2 + Next(4) fadeIn pair,
@@ -6856,7 +6859,7 @@ mod tests {
             md.no_gravity = true;
             md.velocity *= 3.0;
         }
-        // The C# widens from FLOAT (`:34557-34562`): `(float)NextDouble() *
+        // The C# widens from FLOAT (`:35140-35145`): `(float)NextDouble() *
         // ((float)Math.PI * 2f)` and `7f + (float)NextDouble() * 7f`.
         let two_pi = (std::f32::consts::PI * 2.0) as f64;
         let a1 = (mirror.next_double() as f32 * two_pi as f32) as f64;
@@ -6907,11 +6910,14 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:35852-35944`: the rise's 3×31 (the TWO
-    /// Next(5) post-writes, the integer-half rotated pin) + the 60-burst /
-    /// 9-plume SelectRandom(6,259,158) shape (pick FIRST, alpha 200, the
-    /// (0.3,2) mul + 2·sign, NextFloat scale, the edge pin, the sign==−1
-    /// Next(4) kick). Mirrored both signs. WRITTEN NOT RUN.
+    /// W4-e3 AI-inline window — `:36428-36544`: the rise's 3×31
+    /// (`:36446-36453`, the TWO Next(5) post-writes, the integer-half rotated
+    /// pin at the SetDefaults height 30 → offset (0,−15)) + the 60-burst
+    /// (`:36506-36524`) / 9-plume (`:36525-36544`, guarded by `num973 == 1`)
+    /// SelectRandom(6,259,158) shape (pick FIRST, alpha 200, the (0.3,2) mul
+    /// + 2·sign, NextFloat scale, the edge pin, the sign==−1 Next(4) kick).
+    /// Mirrored both signs: 63 dusts for sign=−1 (no plume), 72 for sign=1.
+    /// WRITTEN NOT RUN.
     #[test]
     fn w4_e3_style126_rise_burst_plume_mirror() {
         let w = world();
@@ -6919,7 +6925,9 @@ mod tests {
         for sign in [1i32, -1] {
             let mut p = proj(654);
             p.w = 30.0;
-            p.h = 96.0;
+            // `:7068-7069` SetDefaults height is 30; the `:36460-36480`
+            // resize runs only after the rise (`:36446-36453`).
+            p.h = 30.0;
             p.rot = 0.3;
             let mut pool = DustPool::new();
             let mut rng = UnifiedRandom::new(97);
@@ -6928,21 +6936,32 @@ mod tests {
             {
                 let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
                 style126_column_rise(&p, &w, &mut d);
-                style126_column_burst(&p, &w, &mut d, sign);
-                style126_column_plume(&p, &w, &mut d, sign);
             }
-            let (cx, cy) = p.center();
-            let at = Vec2::new(cx, cy)
-                + crate::bow_launch::rotated_by(Vec2::new(0.0, -48.0), 0.3f64) * 1.1;
+            let (rx, ry) = p.center();
+            let at = Vec2::new(rx, ry)
+                + crate::bow_launch::rotated_by(Vec2::new(0.0, -15.0), 0.3f64) * 1.1;
             for _ in 0..3 {
-                let idx = mpool.new_dust(&mut mirror, &c, &w, p.pos, 30, 96, 31, 0.0, 0.0, 100, Color::default(), 1.0);
+                let idx = mpool.new_dust(&mut mirror, &c, &w, p.pos, 30, 30, 31, 0.0, 0.0, 100, Color::default(), 1.0);
                 let md = mpool.slot_mut(idx);
                 md.scale = 0.1 + mirror.next_range(0, 5) as f32 * 0.1;
                 md.fade_in = 1.5 + mirror.next_range(0, 5) as f32 * 0.1;
                 md.no_gravity = true;
                 md.position = at;
             }
-            for _ in 0..69 {
+            // The post-resize fixture height (the C# sets height = num977):
+            // the burst/plume spawn box and the edge pin read it.
+            p.h = 96.0;
+            let plume = if sign == 1 { 9 } else { 0 };
+            {
+                let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
+                style126_column_burst(&p, &w, &mut d, sign);
+                // `:36525` — the plume loop only runs when num973 == 1.
+                if sign == 1 {
+                    style126_column_plume(&p, &w, &mut d, sign);
+                }
+            }
+            let (cx, cy) = p.center();
+            for _ in 0..(60 + plume) {
                 let ty = [6, 259, 158][mirror.next_range(0, 3) as usize];
                 let idx = mpool.new_dust(
                     &mut mirror, &c, &w, p.pos, 30, 96, ty,
@@ -6958,8 +6977,9 @@ mod tests {
                     md.velocity.y -= 0.2;
                 }
             }
-            assert_eq!(active(&pool).len(), 72, "3 + 60 + 9");
-            for j in 0..72 {
+            let total = 3 + 60 + plume;
+            assert_eq!(active(&pool).len(), total, "3 + 60 + (9 iff sign == 1)");
+            for j in 0..total {
                 assert_eq!(pool.slot(j).position, mpool.slot(j).position);
                 assert_eq!(pool.slot(j).velocity, mpool.slot(j).velocity);
                 assert_eq!(pool.slot(j).scale, mpool.slot(j).scale);
@@ -6969,7 +6989,7 @@ mod tests {
         }
     }
 
-    /// W4-e3 AI-inline window — `:35945-35996`: the column body's six
+    /// W4-e3 AI-inline window — `:36552-36601`: the column body's six
     /// Next(3)<2 gates + the Next(6)<3 lerp/pull split (the pull's
     /// UNGUARDED DirectionFrom normalize, the −sign Y flip) + the tail's
     /// six NextFloat()<0.5 gates with the (0.6,1.5) mul and NO pin.

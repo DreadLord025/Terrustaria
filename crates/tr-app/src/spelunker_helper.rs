@@ -11,7 +11,7 @@
 //! `Main.cs:2415`); `update_dust` calls `on_pre_update_all_projectiles` once
 //! per pass, passes `Some(SpelunkerSpot)` to the aiStyle-14/33 arms and
 //! drains the dust requests inline; the held-3002 caller
-//! (`world_sim/player.rs`'s ItemCheck port, `ProjectilePool::held_spelunker_tick`)
+//! (`world_sim/editing.rs`'s ItemCheck port, `ProjectilePool::held_spelunker_tick`)
 //! ticks `held_3002_tick` on the `UpdatePlayers` stream. Call sites:
 //! * `Main.PreUpdateAllProjectiles` (`Main.cs:17815-17819`, called from
 //!   `UpdateWorld_Projectiles` `:18281` BEFORE the 1000-slot walk) →
@@ -27,7 +27,7 @@
 //!   `spelunkerTimer` 10-tick counter inside `ItemCheck_EmitHeldItemLight`,
 //!   NO distance gate, `!pulley`-gated) — the THIRD C# caller research/76
 //!   missed; the counter+scan half is [`SpelunkerProjectileHelper::held_3002_tick`]
-//!   (called from `world_sim/player.rs`'s ItemCheck block).
+//!   (called from `world_sim/editing.rs`'s ItemCheck block).
 //! The helper's `Main.rand` is the caller's stage stream (the `DropRng`
 //! seam, the d60 particles convention): `UpdateProjectiles` for the two
 //! projectile callers, `UpdatePlayers` for the held 3002. The dust spawns
@@ -195,7 +195,7 @@ impl SpelunkerProjectileHelper {
     /// from `ItemCheck` `:43257-43259` behind `!JustDroppedAnItem &&
     /// IsAllowedToHoldItems`). The whole 3002 block sits behind
     /// `sItem.type == 3002 && !this.pulley` (`:50748`) — the caller gates
-    /// kind + pulley + the `:42847` pair; this fn ticks ONLY the counter +
+    /// kind + pulley + the `:43257` pair; this fn ticks ONLY the counter +
     /// scan half (the light half stays `player_lights.rs`'s pure 3002 arm).
     /// `spelunker_timer` is the C# `byte spelunkerTimer` (`Player.cs:796`)
     /// passed by the caller — its ONLY writer is this counter (`:50765-50768`),
@@ -756,5 +756,24 @@ mod tests {
         assert_eq!(d0.frame_y, 10 * 1 + 60);
         assert_eq!(d0.scale, (1.0 + 20.0 * 0.01) * 0.3);
         assert_eq!((d0.frame_w, d0.frame_h), (8, 8));
+    }
+
+    /// `SpelunkerProjectileHelper.cs:8`/`:29` — `_positionsChecked` is a
+    /// `HashSet<Vector2>`: `Vector2.Equals` compares with float `==`, so
+    /// `-0.0` and `+0.0` are the SAME spot (one scan), while a NaN coordinate
+    /// never equals itself (every NaN spot scans; the key is never stored).
+    #[test]
+    fn w4_g78_the_position_key_follows_vector2_float_equality() {
+        let w = world_with_ore();
+        let mut h = SpelunkerProjectileHelper::default();
+        let mut rng = Scripted::new(&[]);
+        let mut out = Vec::new();
+        h.add_spot_to_check(&w, Vec2::new(0.0, 0.0), &mut rng, &mut out);
+        h.add_spot_to_check(&w, Vec2::new(-0.0, -0.0), &mut rng, &mut out);
+        assert_eq!(h.positions_checked.len(), 1, "-0.0 dedupes against +0.0");
+        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut out);
+        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut out);
+        assert_eq!(h.positions_checked.len(), 1, "a NaN spot is never stored");
+        assert!(out.is_empty(), "no ore near tile (0,0): nothing spawned");
     }
 }

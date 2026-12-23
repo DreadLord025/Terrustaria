@@ -4347,7 +4347,7 @@ pub(crate) fn pass_sword_shrines_protected(
 /// maxTilesY` when `SpecialSeedFeatures.DungeonEntranceIsUnderground` (drunk
 /// or noSurface, `SpecialSeedFeatures.cs:65-75`), else
 /// `(Main.worldSurface + 10.0) / maxTilesY` (`DungeonUtils.cs:2115-2118`).
-fn intersects_any_potential_dungeon_bounds(
+pub(crate) fn intersects_any_potential_dungeon_bounds(
     world: &World,
     rects: &[(i32, i32, i32, i32)],
 ) -> bool {

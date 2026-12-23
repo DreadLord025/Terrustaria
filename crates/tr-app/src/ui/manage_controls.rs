@@ -816,7 +816,8 @@ impl ManageControlsState {
     /// slider row's `:94-100` write: while the left button is held, the latched
     /// handle/bar value re-derives from the pointer every frame. A slider row's
     /// `_SlideKeyboardAction` runs only once `rightLock == _sliderIDInPage`
-    /// (`:97`), i.e. the held frame after the press that latched it.
+    /// (`:97`), i.e. the held frame after the frame that latched it (the press
+    /// inside the bar, or a held frame whose pointer enters the bar).
     pub fn drag(&mut self, screen: Vec2, mouse: Vec2, mouse_left: bool) {
         if !mouse_left {
             self.release_drag();
@@ -836,13 +837,38 @@ impl ManageControlsState {
             );
             return;
         }
-        let Some(bind) = self.slider_lock else { return };
         // `UIKeybindingSliderItem.cs:97`: the held-pointer write requires
         // `MouseLeft` (the caller's `mouse_left`), `AllowEditing` and
         // `rightLock == _sliderIDInPage` (the lock latched by the press).
         if !self.registry.current().allow_editing {
             return;
         }
+        let Some(bind) = self.slider_lock else {
+            // `UIKeybindingSliderItem.cs:94-105`: DrawSelf runs every held frame
+            // and latches `rightHover = _sliderIDInPage` → `rightLock =
+            // rightHover` whenever the pointer is inside the bar (`inBar`), even
+            // when the press began outside it. Latch only: the write requires
+            // `rightLock == _sliderIDInPage`, so it starts on the next held
+            // frame (the `:97` test precedes the `:102` latch).
+            self.slider_lock = content
+                .rows
+                .iter()
+                .filter(|r| {
+                    row_action(r.bind) == RowAction::Slider
+                        && r.rect[1] + r.rect[3] > l.list[1]
+                        && r.rect[1] < l.list[1] + l.list[3]
+                })
+                .find(|r| {
+                    let (_, hit) = crate::ui::sliders::value_bar_rects_at(
+                        r.rect[0] + r.rect[2] - 10.0,
+                        r.rect[1] + 10.0 + 6.0,
+                        1.0,
+                    );
+                    crate::ui::in_rect(mouse, hit)
+                })
+                .map(|r| r.bind);
+            return;
+        };
         let Some(row) = content.rows.iter().find(|r| r.bind == bind) else {
             return;
         };
@@ -854,6 +880,12 @@ impl ManageControlsState {
             1.0,
         );
         let value = crate::ui::sliders::value_bar_value(rect, mouse.x);
+        self.apply_slider_value(bind, value);
+    }
+
+    /// `UIKeybindingSliderItem.cs:97-100`'s `_SlideKeyboardAction(obj)`: the
+    /// mouse setter behind each slider row's bind id.
+    fn apply_slider_value(&mut self, bind: &str, value: f32) {
         match bind {
             "sp18" => self.set_radial_hold_fraction(value),
             "sp19" => self.set_inventory_move_fraction(value),
@@ -2425,7 +2457,7 @@ pub fn click_screen(
             RowAction::Slider => {
                 // `UIKeybindingSliderItem.cs:91`: the value bar's centre is
                 // `(X + W - 10, Y + 10 + 6)`; `DrawValueBar` centres it.
-                let (_, hit) = crate::ui::sliders::value_bar_rects_at(
+                let (rect, hit) = crate::ui::sliders::value_bar_rects_at(
                     row.rect[0] + row.rect[2] - 10.0,
                     row.rect[1] + 10.0 + 6.0,
                     1.0,
@@ -2436,13 +2468,19 @@ pub fn click_screen(
                 if !crate::ui::in_rect(mouse, hit) {
                     return None;
                 }
-                // `UIKeybindingSliderItem.cs:94-105`: the press frame only
-                // arms `rightLock` (`rightHover = _sliderIDInPage`, then
-                // `rightLock = rightHover` while it was -1); the value write
-                // (`_SlideKeyboardAction(obj)`, `:97-100`) requires
-                // `rightLock == _sliderIDInPage`, so it starts on the next
-                // held frame (`Self::drag`).
+                // `UIKeybindingSliderItem.cs:94-105`: the hover frame before
+                // the press already latched `rightLock` (`rightHover =
+                // _sliderIDInPage`, then `rightLock = rightHover` while it was
+                // -1), so on the press frame `rightLock == _sliderIDInPage` and
+                // `_SlideKeyboardAction(obj)` (`:97-100`) writes the clicked
+                // value at once, gated on `AllowEditing` and `!UsingGamepad`
+                // (mouse-only port: `using_gamepad` is false). Held frames keep
+                // writing through `Self::drag`.
                 state.slider_lock = Some(row.bind);
+                if state.registry.current().allow_editing {
+                    let value = crate::ui::sliders::value_bar_value(rect, mouse.x);
+                    state.apply_slider_value(row.bind, value);
+                }
             }
             // `UIKeybindingListItem.OnClickMethod` (`:28-41`) arms
             // `PlayerInput.ListenFor`; the next key press assigns the bind.

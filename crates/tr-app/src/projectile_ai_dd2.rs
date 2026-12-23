@@ -1395,7 +1395,7 @@ mod tests {
     impl DropRng for CensusRng {
         fn next_range(&mut self, min: i32, max: i32) -> i32 {
             self.ranges.push((min, max));
-            // The 708 dust gates (`:69944`) take the branch on a NON-zero
+            // The 708 dust gates (`:71018`) take the branch on a NON-zero
             // `Next(6)`; the plain census folds every gate shut (min = 0),
             // so `gate_census` flips this one arm open while the ranges
             // record the C# argument pair either way.
@@ -1416,7 +1416,7 @@ mod tests {
     fn census() -> CensusRng {
         CensusRng { ranges: Vec::new(), floats: 0, doubles: 0, six_nonzero: false }
     }
-    /// The `Next(6) != 0` taken-branch census (`:69944`).
+    /// The `Next(6) != 0` taken-branch census (`:71018`).
     fn gate_census() -> CensusRng {
         CensusRng { ranges: Vec::new(), floats: 0, doubles: 0, six_nonzero: true }
     }

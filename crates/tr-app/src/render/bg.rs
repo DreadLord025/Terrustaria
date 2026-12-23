@@ -2845,11 +2845,11 @@ pub(crate) fn draw_bg_layer(
 /// (`Main.cs:61562-61566`), and every Step2 row draws from that `bgStartX`
 /// (`:61413`).
 ///
-/// Step2 shares `bgWidthScaled` from Step1 (2048) or the near-forest gate
-/// (`backgroundWidth[treeMntBGSet1[1]] * bgScale`, `Main.cs:61165-61184`,
-/// `:61411-61414`); the caller still passes `None`, so each row derives its
-/// stride from its own `tex.w` — a c2073 residual that needs the `sky.rs`
-/// call sites to pass the shared width.
+/// Step2 shares the static `bgWidthScaled` from Step1 (1024 * 2 = 2048) or
+/// the near-forest gate (`backgroundWidth[treeMntBGSet1[1]] * bgScale`,
+/// `Main.cs:61165-61184`, `:61411-61414`): the caller passes the shared
+/// static's unscaled sheet width as `phase_width`, so every Step2 row uses
+/// the shared stride/phase instead of its own `tex.w`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bg_layer_x(
     r: &mut SpriteRenderer,
@@ -2864,9 +2864,26 @@ pub(crate) fn draw_bg_layer_x(
     tint: [f32; 3],
     alpha: f32,
     x_shift: f32,
+    // Unscaled sheet width behind the shared C# `bgWidthScaled` (`scale` is
+    // multiplied in by `tiled_stride`): `1024.0` for Step1's basis
+    // (`Main.cs:61490`) or the near-forest gate's `treeMntBGSet1[1]` sheet
+    // (`:61171-61176`).
+    phase_width: f32,
 ) {
     draw_bg_layer_impl(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, None,
+        r,
+        camera,
+        zoom,
+        screen,
+        tex,
+        scale,
+        parallax,
+        top,
+        flip,
+        tint,
+        alpha,
+        x_shift,
+        Some(phase_width),
     );
 }
 
@@ -2956,9 +2973,17 @@ pub(crate) fn draw_bg_layer_shifted(
     // (`* zoom`) only at `push_screen` (the C# matrix scales device = logical *
     // `ForcedMinimumZoom`).
     let logical_left = camera.x - screen.x * 0.5 / zoom;
-    let logical_w = screen.x / zoom;
-    let mut x = cloud_bg_start_f64(logical_left as f64 * parallax as f64, num10, x_shift);
-    while x < logical_w {
+    // C# `screenWidth` (`PlayerInput.cs:2579-2586`: `(int)(orig * (1f / zoom))`).
+    let logical_w = (screen.x * (1.0 / zoom)) as i32;
+    let num10_i = num10 as i32;
+    if num10_i <= 0 {
+        return;
+    }
+    let start = cloud_bg_start_f64(logical_left as f64 * parallax as f64, num10, x_shift);
+    // `bgLoops = screenWidth / (int)num10 + 2 + 2` (`Main.cs:61074`/`:61109`)
+    // — a fixed count, not a scan to the right edge.
+    for i in 0..(logical_w / num10_i + 4) {
+        let x = start + num10 * i as f32;
         push_screen(
             r,
             camera,
@@ -2971,7 +2996,6 @@ pub(crate) fn draw_bg_layer_shifted(
             // (`Main.cs:61075`/`:61079`) premultiplies rgb by the same alpha.
             [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha, alpha],
         );
-        x += num10;
     }
 }
 
@@ -3038,33 +3062,30 @@ fn draw_tiled(
     // `PlayerInput.SetZoom_Background`, `Main.cs:63736`; `PlayerInput.cs:2542-2545`,
     // `:2579-2587`), i.e. `camera.x - (screen.x / zoom) / 2`, not the camera centre
     // or a physical half-width. `bgLoops = screenWidth / bgWidthScaled + 2` uses
-    // the logical screen width too (`while x < screen.x / zoom`). The
+    // the logical `screenWidth` (`(int)(screen.x / zoom)`), not a scan to the
+    // right edge. The
     // `IEEERemainder` runs in double (`Main.cs:61492`, `:62713`) and the `(int)`
     // truncates toward zero over the whole sum (C#); the halving is integer
     // division on `bgWidthScaled`, the desert row halves the float.
     let logical_left = camera.x - screen.x * 0.5 / zoom;
-    let logical_w = screen.x / zoom;
+    // C# `screenWidth` (`PlayerInput.cs:2579-2586`: `(int)(orig * (1f / zoom))`).
+    let logical_w = (screen.x * (1.0 / zoom)) as i32;
     let half = if float_stride {
         (sw * 0.5) as f64
     } else {
         (stride as i32 / 2) as f64
     };
     let start = tiled_start_x(logical_left, parallax, stride, half, x_shift);
-    let mut x = start;
-    while x < logical_w {
-        push_screen(
-            r,
-            camera,
-            zoom,
-            screen,
-            [x * zoom, top * zoom],
-            [sw * zoom, sh * zoom],
-            uv,
-            [tint[0], tint[1], tint[2], alpha],
-        );
-        x += stride;
+    // `bgLoops = screenWidth / (int)bgWidthScaled + 2` (+ `extra` for the
+    // `bgLoops++` rows, `Main.cs:60291`), a fixed count:
+    // `new Vector2(bgStartX + bgWidthScaled * i, bgTopY)`
+    // (`Main.cs:61411-61414`, `:61740-61743`, `:62721-62724`).
+    let stride_i = stride as i32;
+    if stride_i <= 0 {
+        return;
     }
-    for _ in 0..extra {
+    for i in 0..(logical_w / stride_i + 2 + i32::from(extra)) {
+        let x = start + stride * i as f32;
         push_screen(
             r,
             camera,
@@ -3075,7 +3096,6 @@ fn draw_tiled(
             uv,
             [tint[0], tint[1], tint[2], alpha],
         );
-        x += stride;
     }
 }
 
@@ -3390,9 +3410,9 @@ mod underground_bg_tests {
 
     #[test]
     fn rock_transition_point_truncates_each_row_first() {
-        // `Main.cs:53090`: `(int)rockLayer - (int)worldSurface` truncates both rows
+        // `Main.cs:54552`: `(int)rockLayer - (int)worldSurface` truncates both rows
         // before the difference, so a fractional layer line must not leak into the
-        // span; the base is `(int)worldSurface * 16` (`Main.cs:53097`).
+        // span; the base is `(int)worldSurface * 16` (`Main.cs:54559`).
         let mut w = world();
         w.world_surface = 356.4;
         w.rock_layer = 516.9;
@@ -3405,7 +3425,7 @@ mod underground_bg_tests {
 
     #[test]
     fn magma_layer_truncates_the_span_to_six_row_blocks() {
-        // `Main.cs:52812-52813`: ((1200 - 330) - 356) / 6 = 85.67 -> 85 blocks.
+        // `Main.cs:54274-54276`: ((1200 - 330) - 356) / 6 = 85.67 -> 85 blocks.
         let w = world();
         assert_eq!(magma_layer_of(&w), 356.0 + 85.0 * 6.0 - 5.0);
     }
@@ -3429,7 +3449,7 @@ mod underground_bg_tests {
 
     #[test]
     fn background_styles_follow_hell_back_style() {
-        // `Main.cs:53817-53824` + `:54000-54008`: the classic set with the animated
+        // `Main.cs:55276-55283` + `:55458-55470`: the classic set with the animated
         // magma sheet `125 + hellBackStyle` and the hell floor `185 + hellBackStyle`.
         // W4-g72 final: the table now routes through the full 22-case
         // `background_style_sheets`; style 0 + a fresh World reproduces the
@@ -3480,7 +3500,7 @@ mod underground_bg_tests {
         );
         let picked = super::super::bg_styles::pick_underground_background_style(&input);
         assert_eq!(picked, 8);
-        // Style 8's table (Main.cs:53895-53901): 83/84/85/86 + 137+hell.
+        // Style 8's table (Main.cs:55357-55363): 83/84/85/86 + 137+hell.
         assert_eq!(
             draw_background_update_background_styles(picked, &w),
             [83, 84, 85, 86, 138, 126, 186]
@@ -3513,7 +3533,7 @@ mod underground_bg_tests {
             super::super::bg_styles::pick_underground_background_style(&input),
             2
         );
-        // Style 2 (Main.cs:53853-53859): 62/63/64/65 + 143+hell.
+        // Style 2 (Main.cs:55315-55321): 62/63/64/65 + 143+hell.
         assert_eq!(
             draw_background_update_background_styles(2, &w),
             [62, 63, 64, 65, 144, 126, 186]

@@ -630,8 +630,16 @@ pub(crate) fn next_flow_state(
         // form's data object is that row's display name
         // (`GetPublishedObjectDisplayName`, subclasses `:18-25`). K9-6.
         FlowClick::WorkshopPublishInfo(kind, row) => {
-            let (name, parked) = match &front {
-                Some(FrontScreen::WorkshopPublishPacks(state)) => (
+            // `SetState(new WorkshopPublishInfoStateFor*<T>(this, data))`
+            // (`UIWorkshopPublishResourcePackListItem.cs:125-131` /
+            // `UIWorkshopPublishWorldListItem.cs:73-79`): the form is built
+            // only over the live list screen (it is the `_ownerState`); from
+            // any other front the click is a no-op like `PackInfo`/`HubOpen*`.
+            let Some(current) = front.clone() else {
+                return (front, backup, page);
+            };
+            let (name, parked) = match &current {
+                FrontScreen::WorkshopPublishPacks(state) => (
                     state
                         .rows()
                         .get(row)
@@ -639,7 +647,7 @@ pub(crate) fn next_flow_state(
                         .unwrap_or_default(),
                     front.clone(),
                 ),
-                Some(FrontScreen::WorkshopPublishWorlds(state)) => (
+                FrontScreen::WorkshopPublishWorlds(state) => (
                     state
                         .worlds
                         .get(row)
@@ -647,7 +655,7 @@ pub(crate) fn next_flow_state(
                         .unwrap_or_default(),
                     front.clone(),
                 ),
-                _ => (String::new(), None),
+                _ => return (front, backup, page),
             };
             let tags = ui::workshop_publish_info::supported_tags(kind);
             let form = ui::workshop_publish_info::WorkshopPublishInfoState::new(
@@ -736,6 +744,16 @@ pub(crate) enum TrUiPreset {
     SecretSeeds,
     /// W4-d84 row 5's pack-selection screen (`UIResourcePackSelectionMenu`).
     Packs,
+    /// W4-d84 row 6's pack-info screen (`UIResourcePackInfoMenu`).
+    PackInfo,
+    /// W4-d84 row 2's pack-publish list (`UIWorkshopSelectResourcePackToPublish`).
+    WsPublishPacks,
+    /// W4-d84 row 3's world-publish list (`UIWorkshopSelectWorldToPublish`).
+    WsPublishWorlds,
+    /// W4-d84 row 4's world-import list (`UIWorkshopWorldImport`).
+    WsImportWorlds,
+    /// W4-d86's publish-info form (`AWorkshopPublishInfoState<T>`).
+    WsPublishInfo,
     /// W4-d84 row 1's workshop hub (`UIWorkshopHub`) — the no-Steam port's
     /// screenshot entry (the menu row needs Steam, `Main.cs:48937`).
     WsHub,
@@ -764,6 +782,11 @@ pub(crate) fn tr_ui_preset(name: &str) -> Option<TrUiPreset> {
         "worldadvanced" => TrUiPreset::WorldAdvanced,
         "secretseeds" => TrUiPreset::SecretSeeds,
         "packs" => TrUiPreset::Packs,
+        "packinfo" => TrUiPreset::PackInfo,
+        "wspublishpacks" => TrUiPreset::WsPublishPacks,
+        "wspublishworlds" => TrUiPreset::WsPublishWorlds,
+        "wsimportworlds" => TrUiPreset::WsImportWorlds,
+        "wspublishinfo" => TrUiPreset::WsPublishInfo,
         "wshub" => TrUiPreset::WsHub,
         "credits" => TrUiPreset::Credits,
         "delplayer" => TrUiPreset::DelPlayer,
@@ -848,7 +871,7 @@ pub(crate) struct FrontDraw<'a> {
     pub(crate) tile_color: [f32; 3],
 }
 
-/// The five front screens' behaviour surface — the C# `UIState` shape: the
+/// Every [`FrontScreen`] variant's behaviour surface — the C# `UIState` shape: the
 /// header, `DrawSelf`, the `Click_*` handler table and the physical-key path
 /// per screen, instead of App-sized match arms. The [`FrontScreen`] enum
 /// stays the state carrier (`App.front` — each variant is one screen), so
@@ -900,13 +923,34 @@ pub(crate) trait FrontScreenBehaviours {
 }
 
 /// `KeyConfiguration.Processkey`'s `UsedMovementKey` gate
-/// (`KeyConfiguration.cs:41-44`): a movement key press counts. The port's
-/// arrow keys are the movement conveniences the in-world controls accept
-/// beside the rebindable rows (`world_sim/player.rs`'s `held`), so the
-/// loading screen takes both — the default rows are `W/S/A/D`
-/// (`Main.cs:67163-67166`).
+/// (`KeyConfiguration.cs:41-44`): `Up || Down || Left || Right ||
+/// HotbarPlus || HotbarMinus || ((Main.gameMenu || Main.ingameOptionsWindow)
+/// && (MenuUp || MenuDown || MenuLeft || MenuRight))`. The port's arrow keys
+/// are the movement conveniences the in-world controls accept beside the
+/// rebindable rows (`world_sim/player.rs`'s `held`), so the loading screen
+/// takes both — the default rows are `W/S/A/D` (`Main.cs:67163-67166`).
+/// The hotbar and Menu* triggers are not in the 14-row [`Action`] table; they
+/// are read from the controls-profile registry (`input_profiles`) like
+/// `App::creative_menu_bound`. The loading screen is a front-end screen, so
+/// `Main.gameMenu` is true (`Main.cs:1969`, cleared only on world entry) and
+/// the Menu* branch applies.
+///
+/// DEVIATION (documented, keyboard stand-in): in C# the loading-screen cursor
+/// and the link point 3000 are armed only in gamepad mode (`UIWorldLoad.cs:
+/// 37-44` `PlayerInput.UsingGamepadUI`; cursor draw `Main.cs:49337`
+/// `ShowGamepadCursor`). The port never reports a gamepad, so keyboard
+/// movement keys drive that cursor instead (see docs/ANALYSIS.md).
 fn world_load_movement_key(app: &App, code: KeyCode) -> bool {
     use crate::input_map::Action;
+    let registry_bound = |trigger: &str| {
+        app.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::Keyboard, trigger)
+            .iter()
+            .any(|k| crate::input_map::parse_key(k) == Some(code))
+    };
     matches!(
         code,
         KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
@@ -914,6 +958,12 @@ fn world_load_movement_key(app: &App, code: KeyCode) -> bool {
         || app.is_bound(Action::Down, code)
         || app.is_bound(Action::Left, code)
         || app.is_bound(Action::Right, code)
+        || registry_bound("HotbarPlus")
+        || registry_bound("HotbarMinus")
+        || registry_bound("MenuUp")
+        || registry_bound("MenuDown")
+        || registry_bound("MenuLeft")
+        || registry_bound("MenuRight")
 }
 
 /// The key arm's half (`KeyConfiguration.cs:41-44` -> `UsedMovementKey`):
@@ -4367,6 +4417,15 @@ impl App {
                         {
                             return false;
                         }
+                        // The seed button (`UIWorldListItem.cs:126-136`) is a
+                        // `UIImageButton` whose `MouseOver` plays sound 12
+                        // (`UIImageButton.cs:58-62`). Its block
+                        // (`seed_button_id`) follows the status icons and must
+                        // not fall into the card-part `% PARTS` rule.
+                        let seed_base = ui::world_select::seed_button_id(0, cards);
+                        if cards > 0 && hit >= seed_base && hit < seed_base + cards as u32 {
+                            return true;
+                        }
                     }
                     let part = (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS;
                     return part != ui::select_hit::PART_BODY;
@@ -6851,6 +6910,7 @@ pub(crate) mod front_flow_tests {
             npc_no_spawn_cycle: false,
             next_worm_id: 1,
             next_npc_uid: 1,
+            plant_boss_uid: 0,
             shop_npc: None,
             shop_stock: Vec::new(),
             shop_sellback: crate::shop::SellbackHelper::default(),
@@ -7190,7 +7250,6 @@ pub(crate) mod front_flow_tests {
             tile_anim: tr_core::drawdata_anim::TileAnimator::new(),
             tile_anim_step: FixedStepper::new(1.0 / 60.0, 8),
             temporary_animations: crate::drawdata_cases_b::TemporaryAnimations::new(),
-            cage_anim: tr_core::critter_cage_anim::CritterCageAnimator::new(),
             cages: tr_core::drawdata_cages::CritterCageAnimator::new(1),
             critter_cage: false,
             wiring: tr_core::wiring::Wiring::new(),
@@ -7283,10 +7342,6 @@ pub(crate) mod front_flow_tests {
         };
         app.achievements_order =
             crate::ui::achievements::sorted_row_snapshot(&app.achievements);
-        // W4-g34 union (research/197 §4): the ctor warm-up twin — the same
-        // fresh-clone form as `App::new` (seed 1, this harness's stand-in
-        // seed; the live `rngs` stream stays untouched).
-        app.cage_anim.warm_up(&mut tr_core::UnifiedRandom::new(1));
         app
     }
 

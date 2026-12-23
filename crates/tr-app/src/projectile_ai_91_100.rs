@@ -39,60 +39,65 @@
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
 //! order; the dust BODIES are skipped (no draw layer wired here) and the
 //! `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS "Dust &
-//! gore", the `projectile_ai_misc` precedent). `RotatedByRandom`
+//! gore", the `projectile_ai_misc` precedent) — except the type-514 nail
+//! `Kill()` arm, whose `Dust.NewDust` internals are replayed in `nail_kill`
+//! (`:77998-78022`; c17860). `RotatedByRandom`
 //! (`Utils.cs:1777-1780`) is TWO `NextDouble` draws — mapped onto
 //! `next_float` (one Sample() per draw either way, the ai067_b convention),
 //! except the aiStyle-94 angles (`Projectile.cs:33480`, `:33504`), which
 //! keep the f64 draws (`next_double`) and the double cos/sin spin cast to
 //! f32 (`Utils.cs:1744-1753`).
 //! Per style:
-//! - 91: ZERO draws — the dust loop (`:32546-32555`) rolls only NewDust
+//! - 91: ZERO draws — the dust loop (`:33068-33083`) rolls only NewDust
 //!   internals.
 //! - 92: the 1128 first-tick `Next(projFrames[type])` frame roll
-//!   (`:32565`); the GasTrap particle broadcast (`:32574-32578`) is the
+//!   (`:33092`); the GasTrap particle broadcast (`:33101-33105`) is the
 //!   particle-layer skip — `Spawn_GasTrap`'s internals
 //!   (`ParticleOrchestrator.cs:2911-2953`) go with the unported particle
 //!   pool, the `Dust.NewDust` body convention.
-//! - 93: the NPC-death release's TWO `Next(-100, 101)` draws (`:32864`).
-//!   The `Kill()` visuals (`:76343-76365`: Item14 + the dust bursts + the
-//!   6×`Next(2)`) are the pool-wide kill-dust skip (the empress precedent).
-//! - 94: the tick-40 `Next(3)` cadence pick (`:32905`); the coin drop's
-//!   `RotatedByRandom(2π)` pair + the `NextFloat` speed (`:32933`) — the
+//! - 93: the NPC-death release's TWO `Next(-100, 101)` draws (`:33411`).
+//!   The `Kill()` type-514 arm (`:77998-78035`) replays its `Dust.NewDust`
+//!   internals in `nail_kill` (10× dust 31 = 6 draws each, then 6×: two
+//!   dust 6 = 7 draws each [`Dust.cs:221-226`], the explicit `Next(2)`
+//!   gate and the taken branch's third dust 6); the dust bodies stay the
+//!   kill-dust skip (the Item14 cue queues via `wants_sound`).
+//! - 94: the tick-40 `Next(3)` cadence pick (`:33452`); the coin drop's
+//!   `RotatedByRandom(2π)` pair + the `NextFloat` speed (`:33480`) — the
 //!   explicit velocity skips `Item.NewItem`'s scatter pair
 //!   (`Item.cs:49738-49741`) and `prefix: 0` rolls nothing, so the drop
 //!   request is stream-neutral at the drain; the tail dust gate's
-//!   `Next(3)` (`:32953`) + the taken branch's `RotatedByRandom(2π)` pair
-//!   (`:32957`).
-//! - 95: ZERO draws in the AI; the `Kill()` burst (`:73257-73269`) is the
+//!   `Next(3)` (`:33500`) + the taken branch's `RotatedByRandom(2π)` pair
+//!   (`:33504`).
+//! - 95: ZERO draws in the AI; the `Kill()` burst (`:74640-74654`) is the
 //!   pool-wide kill-dust skip.
-//! - 96: the 2-iteration dust gate's `Next(3)` per iteration (`:33013`).
+//! - 96: the 2-iteration dust gate's `Next(3)` per iteration (`:33563`).
 //! - 97: ZERO draws.
-//! - 98: the 2-dust loop's `NextFloat` scale per dust (`:33150`).
+//! - 98: the 2-dust loop's `NextFloat` scale per dust (`:33706`).
 //! - 99 counterweight: ZERO draws (the machine is pure maths; the
-//!   magicString clone spawn `:67641` is a `NewProjectile` — stream-neutral
+//!   magicString clone spawn `:68685` is a `NewProjectile` — stream-neutral
 //!   like every spawn, the ghost twin's ai0 = −2 seeds no roll).
 //! - 100: ZERO draws in the AI body; the fire window's per-scatter-ray
-//!   `Next(4)` + `RotatedByRandom` pair + `NextFloat` (`:44603`) are rolled
+//!   `Next(4)` + `RotatedByRandom` pair + `NextFloat` (`:45399`) are rolled
 //!   by the pool AFTER the top-3 strike rays' `Damage()` walks — the C#
-//!   order (`:44584-44598` strikes, then `:44600-44605` scatter).
+//!   order (`:45373-45387` strikes, then `:45396-45401` scatter).
 //!
 //! Documented deviations (the module-wide folds, ANALYSIS "W4-d10"):
-//! - `Lighting.AddLight` (`:32962`, `:44612`) — no per-tick AI light layer
+//! - `Lighting.AddLight` (`:33512`, `:45408`) — no per-tick AI light layer
 //!   (the `proj_lights.rs` frame feed is the SetDefaults `light` slice).
 //! - the yoyoString/magicString accessory grants are LIVE (W4-d10 — the
 //!   M3-EQUIP-3 yoyo lane: `Player.yoyo_string`/`magic_string` ride
-//!   `YoyoInputs`; the counterweight radius +25%+10 `:67408-67411` and the
-//!   ghost split `:67635-67643` read them). The `counterWeight`/`yoyoGlove`
+//!   `YoyoInputs`; the counterweight radius +25%+10 `:68451-68454` and the
+//!   ghost split `:68679-68687` read them). The `counterWeight`/`yoyoGlove`
 //!   equip-gate SPAWN lane is LIVE too (W4-d10 — `Player.Counterweight`
 //!   `Player.cs:12356-12415` as `counterweight_spawn`, called from the
 //!   PVE walk's `:13272` yoyo arm + the `:12826` 604-beam arm; the bag's
 //!   kind roll `:14716-14726`/`:14740-14750` rides the `UpdatePlayers`
 //!   stage stream in `player.rs::apply_equip_functional`, the ResetEffects
 //!   clears re-roll it per tick — the spawn lane itself draws ZERO).
-//! - `Main.player[owner].deadMansSweater` (`ApplyBuffTo` `:12393-12396`) is
+//! - `Main.player[owner].deadMansSweater` (`ApplyBuffTo` `:12337-12344`) is
 //!   wired (F4-13): the gas trap's player buff time halves under the sweater.
-//! - `CurrentFrameFlags.HadAnActiveInteractableProjectile` (`:33070`) and
-//!   the piggy bank's container UI (`TryGetContainerIndex` `:78815`) have
+//! - `CurrentFrameFlags.HadAnActiveInteractableProjectile` (`:33623`) and
+//!   the piggy bank's container UI (`TryGetContainerIndex` `:80567`) have
 //!   no port consumer.
 //! - the 535's rays are the aiStyle-101 kind 536 — d11's claim (`6aca9b7f`
 //!   landed the row + arm); until the merge the ray spawns decline
@@ -118,355 +123,18 @@ use crate::npc::Npc;
 // one style per commit, so the early commits carry the unused seams.
 #[allow(unused_imports)]
 use crate::projectile::{
-    Projectile, can_hit, chaseable, npc_center, proj_frames, remap, safe_normalize,
+    Projectile, can_hit, chaseable, npc_center, proj_frames, safe_normalize,
 };
 
-/// `Collision.IsWorldPointSolid(pos, treatPlatformsAsNonSolid)`
-/// (`Collision.cs:1434-1491`) — the aiStyle-92 clouds' forward probe. The
-/// tile must be in-world (fluff 1), active, not actuated and solid; the
-/// platform exclusion reads `TileID.Sets.Platforms` + the 380; the
-/// `blockType()` ladder (`Tile.cs:202-214`: halfBrick → 1, slope>0 →
-/// slope+1) tests the point against the tile's shape. The case-2..5 head
-/// guard (`pos.X < left && pos.X > right && …`, `:1470`) is the C#'s own
-/// always-false conjunction — kept verbatim (it never fires; the inner
-/// slope switch decides).
-fn world_point_solid(world: &World, pos: Vec2, platforms_non_solid: bool) -> bool {
-    let tx = (pos.x / 16.0) as i32;
-    let ty = (pos.y / 16.0) as i32;
-    // `WorldGen.InWorld(x, y, 1)`.
-    if tx < 1 || tx >= world.width - 1 || ty < 1 || ty >= world.height - 1 {
-        return false;
-    }
-    let Some(t) = world.tile(tx, ty) else { return false };
-    if !t.active() || t.inactive() || !tr_core::tiledata::TILE_SOLID.has(t.kind) {
-        return false;
-    }
-    if platforms_non_solid
-        && t.kind > 0
-        && (tr_core::tiledata::SET_PLATFORMS.has(t.kind) || t.kind == 380)
-    {
-        return false;
-    }
-    let (l, t_) = (tx as f32 * 16.0, ty as f32 * 16.0);
-    let block = if t.half_brick() {
-        1
-    } else if t.slope() > 0 {
-        t.slope() + 1
-    } else {
-        0
-    };
-    match block {
-        0 => pos.x >= l && pos.x <= l + 16.0 && pos.y >= t_ && pos.y <= t_ + 16.0,
-        1 => pos.x >= l && pos.x <= l + 16.0 && pos.y >= t_ + 8.0 && pos.y <= t_ + 16.0,
-        2..=5 => {
-            // `:1470` — the always-false head guard, verbatim.
-            if pos.x < l && pos.x > l + 16.0 && pos.y < t_ && pos.y > t_ + 16.0 {
-                return false;
-            }
-            let num2 = pos.x % 16.0;
-            let num3 = pos.y % 16.0;
-            match block {
-                3 => num2 + num3 >= 16.0,
-                2 => num3 >= num2,
-                5 => num3 <= num2,
-                4 => num2 + num3 <= 16.0,
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-/// `Projectile.Opacity`'s setter (`Projectile.cs:546-549`):
-/// `alpha = (int)MathHelper.Clamp((1f - value) * 255f, 0f, 255f)`.
-fn set_opacity(p: &mut Projectile, value: f32) {
-    p.alpha = ((1.0 - value) * 255.0).clamp(0.0, 255.0) as i32;
-}
-
-/// `AI()`'s aiStyle-92 arm (`Projectile.cs:32558-32820`) — the Toxic Cloud
-/// trio 511-513 (`flag45`), the Gas Trap 1007 (`flag44`) and the
-/// Chlorophyte Claymore's spore cloud 1128 (`flag46`). Pool-side: the
-/// separation scans write the SIBLING slots' velocities (`:32641-32704`),
-/// the gas tail buffs the local player + the NPC vec (`:32800-32819`).
-///
-/// RNG: the 1128 first-tick `Next(projFrames[type])` frame roll (`:32565`)
-/// is the arm's only AI draw. The GasTrap particle broadcast
-/// (`:32574-32578`) rides the UNPORTED particle pool — its
-/// `Spawn_GasTrap` body (`ParticleOrchestrator.cs:2911-2953`, the 12+10
-/// particles' NextFloat/RotatedByRandom/Next draws) is the particle-layer
-/// skip (the dust-body convention); its `SoundID.Item16` cue queues
-/// through `wants_sound` (the S1-E-21h seam).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn ai_clouds(
-    slots: &mut [Projectile],
-    i: usize,
-    world: &World,
-    npcs: &mut [Npc],
-    mut player: Option<&mut crate::player::Player>,
-    _local_owner: u8,
-    rng: &mut dyn DropRng,
-) {
-    let kind = slots[i].kind;
-    let flag44 = kind == 1007;
-    let flag45 = (511..=513).contains(&kind);
-    let flag46 = kind == 1128;
-    // `:32563-32566` — the spore cloud's first-tick frame roll.
-    if flag46 && slots[i].ai[0] == 0.0 {
-        slots[i].frame = rng.next_range(0, proj_frames(kind) as i32);
-    }
-    // `:32567` — the whole family flies through tiles.
-    slots[i].tile_collide = false;
-    // `:32568-32579` — the gas trap's one-shot particle broadcast (the
-    // `netMode != 1` arm folds open in single-player). The direction fix
-    // stays; the broadcast is the particle-layer skip, its Item16 cue
-    // queues (module doc).
-    if flag44 && slots[i].local_ai[0] == 0.0 {
-        if slots[i].direction == 0 {
-            slots[i].direction = 1;
-        }
-        // `PositionInWorld = base.Center` — the cue rides the centre (the
-        // SoundEngine vector overload, `ParticleOrchestrator.cs:2913`).
-        let (cx, cy) = slots[i].center();
-        slots[i].wants_sound = Some((2, 16, cx, cy, 0.0, 1.0));
-    }
-    // `:32580-32584` — the age counter (the hit-counter `ai[1] >= 1`
-    // doubles the aging — `Damage_PVE_Inner` `:13218-13221` bumps it).
-    slots[i].ai[0] += 1.0;
-    if slots[i].ai[1] >= 1.0 {
-        slots[i].ai[0] += 2.0;
-    }
-    // `:32585-32593` — the per-kind lifetime.
-    let mut num763 = 260.0f32;
-    if flag44 {
-        num763 = 80.0;
-    }
-    if flag46 {
-        num763 = if slots[i].ai[1] == 0.0 { 220.0 } else { slots[i].ai[1] };
-    }
-    // `:32594-32599` — the kill (the ai[0] pin lands AFTER, verbatim).
-    if slots[i].ai[0] > num763 {
-        slots[i].kill_time_left = slots[i].time_left;
-        slots[i].active = false;
-        slots[i].time_left = 0;
-        slots[i].ai[0] = num763;
-        return;
-    }
-    let from_value = slots[i].ai[0] / num763;
-    // `:32601-32623` — the per-kind scale/box/opacity ramps.
-    if flag44 {
-        slots[i].scale = remap(from_value, 0.0, 0.95, 1.0, 6.0);
-        let center = Vec2::from(slots[i].center());
-        slots[i].w = (50.0 * slots[i].scale) as i32 as f32;
-        slots[i].h = (50.0 * slots[i].scale) as i32 as f32;
-        // `base.Center = center17` — the Entity.Center SETTER (`Entity.cs:
-        // 56-59`): float halves, no int truncation.
-        slots[i].pos = center - Vec2::new(slots[i].w / 2.0, slots[i].h / 2.0);
-        let o = (remap(from_value, 0.0, 0.25, 0.0, 1.0)
-            * remap(from_value, 0.75, 1.0, 1.0, 0.0))
-        .clamp(0.0, 1.0)
-            * 0.85;
-        set_opacity(&mut slots[i], o);
-    } else if flag46 {
-        slots[i].scale = remap(from_value, 0.0, 0.1, 0.25, 1.1);
-        let center = Vec2::from(slots[i].center());
-        slots[i].w = (30.0 * slots[i].scale / 1.1) as i32 as f32;
-        slots[i].h = slots[i].w;
-        slots[i].pos = center - Vec2::new(slots[i].w / 2.0, slots[i].h / 2.0);
-        let o = remap(from_value, 0.0, 0.25, 0.0, 1.0)
-            * remap(from_value, 0.5, 1.0, 1.0, 0.0)
-            * 0.75;
-        set_opacity(&mut slots[i], o);
-        slots[i].vel.y -= 0.01;
-    } else {
-        let o = remap(from_value, 0.0, 0.3, 0.0, 1.0)
-            * remap(from_value, 0.3, 1.0, 1.0, 0.0)
-            * 0.7;
-        set_opacity(&mut slots[i], o);
-    }
-    // `:32624-32625` — the spin accumulator + the whoAmI-seeded rotation.
-    slots[i].local_ai[0] += slots[i].direction as f32;
-    slots[i].rot = i as f32 * 0.4002029
-        + slots[i].local_ai[0] * (std::f32::consts::PI * 2.0) / 480.0;
-    // `:32626-32637` — the per-kind velocity decay.
-    if flag44 {
-        slots[i].vel = Vec2::ZERO;
-    } else if flag46 {
-        slots[i].vel *= 0.97;
-    } else {
-        slots[i].vel *= 0.96;
-    }
-    // `:32638-32670` — the toxic clouds' same-family separation: the
-    // truncated-box intersect scan, the zero-delta index tie-break, the
-    // 0.005 SafeNormalize(UnitX) push and the 0.6 Lerp on BOTH slots.
-    if flag45 {
-        let (px, py, pw, ph) = {
-            let p = &slots[i];
-            (p.pos.x as i32, p.pos.y as i32, p.w as i32, p.h as i32)
-        };
-        let center = Vec2::from(slots[i].center());
-        for j in 0..slots.len() {
-            if j == i {
-                continue;
-            }
-            let o = &slots[j];
-            if !o.active || !(511..=513).contains(&o.kind) {
-                continue;
-            }
-            let (ox, oy, ow, oh) = (o.pos.x as i32, o.pos.y as i32, o.w as i32, o.h as i32);
-            if !(px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) {
-                continue;
-            }
-            let mut v = Vec2::from(o.center()) - center;
-            if v == Vec2::ZERO {
-                v = if j < i { Vec2::new(-1.0, 1.0) } else { Vec2::new(1.0, -1.0) };
-            }
-            let push = crate::projectile::safe_normalize_or(v, Vec2::X) * 0.005;
-            let vel = slots[i].vel;
-            slots[i].vel = vel.lerp(vel - push, 0.6);
-            let ov = slots[j].vel;
-            slots[j].vel = ov.lerp(ov + push, 0.6);
-        }
-    }
-    // `:32671-32705` — the spore clouds' same-type separation: the
-    // width-falloff push (`max(width - dist, 0) / width * 0.005`), the
-    // plain Normalize (the zero case is the tie-break above).
-    if flag46 {
-        let (px, py, pw, ph) = {
-            let p = &slots[i];
-            (p.pos.x as i32, p.pos.y as i32, p.w as i32, p.h as i32)
-        };
-        let center = Vec2::from(slots[i].center());
-        let width = slots[i].w;
-        for j in 0..slots.len() {
-            if j == i {
-                continue;
-            }
-            let o = &slots[j];
-            if !o.active || o.kind != 1128 {
-                continue;
-            }
-            let (ox, oy, ow, oh) = (o.pos.x as i32, o.pos.y as i32, o.w as i32, o.h as i32);
-            if !(px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) {
-                continue;
-            }
-            let mut v = Vec2::from(o.center()) - center;
-            if v == Vec2::ZERO {
-                v = if j < i { Vec2::new(-1.0, 1.0) } else { Vec2::new(1.0, -1.0) };
-            }
-            let dist = v.length();
-            v = v.normalize();
-            let push = v * ((width - dist).max(0.0) / width) * 0.005;
-            slots[i].vel -= push;
-            slots[j].vel += push;
-        }
-    }
-    // `:32706-32783` — the forward solid probe (16 px along the velocity
-    // direction); the gas trap never probes. The spore cloud runs the
-    // reflection ladder, the toxic clouds the plain 0.5 Lerp brake.
-    let dir = safe_normalize(slots[i].vel);
-    let probe = Vec2::from(slots[i].center()) + dir * 16.0;
-    if !flag44 && world_point_solid(world, probe, true) {
-        if flag46 {
-            let mut flag47 = false;
-            let speed = slots[i].vel.length();
-            let center = Vec2::from(slots[i].center());
-            if dir.x.abs() > dir.y.abs() {
-                let mut v110 = Vec2::new(dir.x, -dir.y);
-                if !world_point_solid(world, center + v110 * 16.0, true) {
-                    slots[i].vel = v110 * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe - Vec2::new(0.0, 16.0), true) {
-                    v110 = probe - Vec2::new(0.0, 16.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe + Vec2::new(0.0, 16.0), true) {
-                    v110 = probe + Vec2::new(0.0, 16.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe - Vec2::new(0.0, 32.0), true) {
-                    v110 = probe - Vec2::new(0.0, 32.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe + Vec2::new(0.0, 32.0), true) {
-                    v110 = probe + Vec2::new(0.0, 32.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                }
-            }
-            if !flag47 {
-                let mut v110 = Vec2::new(-dir.x, dir.y);
-                let probe2 = center + v110 * 16.0;
-                if !world_point_solid(world, probe2, true) {
-                    slots[i].vel = v110 * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe2 - Vec2::new(16.0, 0.0), true) {
-                    v110 = probe2 - Vec2::new(16.0, 0.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                } else if !world_point_solid(world, probe2 + Vec2::new(16.0, 0.0), true) {
-                    v110 = probe2 + Vec2::new(16.0, 0.0) - center;
-                    slots[i].vel = v110.normalize() * speed;
-                    flag47 = true;
-                }
-                if !flag47 {
-                    let vel = slots[i].vel;
-                    slots[i].vel = vel.lerp(vel - dir * 1.0, 0.5);
-                }
-            }
-        } else {
-            let vel = slots[i].vel;
-            slots[i].vel = vel.lerp(vel - dir * 1.0, 0.5);
-        }
-    }
-    // `:32784-32787` — only the gas trap runs the buff tail.
-    if !flag44 {
-        return;
-    }
-    // `:32788-32799` — the Poisoned (20) cloud: the 180-px radius ramp,
-    // the 15-tick cadence (`localAI[1]`).
-    let num769 = remap(from_value, 0.0, 0.2, 0.0, 1.0).clamp(0.0, 1.0) * 180.0;
-    if slots[i].local_ai[1] > 0.0 {
-        slots[i].local_ai[1] -= 1.0;
-    }
-    if slots[i].local_ai[1] > 0.0 {
-        return;
-    }
-    slots[i].local_ai[1] = 15.0;
-    let center = Vec2::from(slots[i].center());
-    // `:32800-32807` — the local player's buff (`netMode != 2` folds
-    // open). `ApplyBuffTo` (`:12391-12398`): a TRAP source's time halves
-    // under the Dead Man's Sweater (the 1007 gas trap is a trap).
-    if let Some(pl) = player.as_deref_mut() {
-        if !pl.dead && Vec2::from(pl.center()).distance(center) <= num769 {
-            let time = if slots[i].trap && pl.dead_mans_sweater {
-                2940 / 2
-            } else {
-                2940
-            };
-            pl.buffs.add_buff(20, time);
-        }
-    }
-    // `:32808-32811` — the `netMode == 1` client bail folds out (SP).
-    // `:32812-32819` — the NPC buff scan.
-    for n in npcs.iter_mut() {
-        if n.hp > 0 && !n.buffs.buff_immune[20] {
-            if Vec2::from(n.center()).distance(center) <= num769 {
-                n.buffs.add_buff(20, 2940);
-            }
-        }
-    }
-}
-
-
-/// `AI()`'s aiStyle-91 arm (`Projectile.cs:32515-32557`) — the Shadowflame
+/// `AI()`'s aiStyle-91 arm (`Projectile.cs:33039-33084`) — the Shadowflame
 /// Hex Doll's flame (496). The center-preserving scale shrink (the box is
 /// `(int)(20·scale)` square), the localAI[0] fade ramp (0.01 below 0.1,
 /// 0.025 above — the DOUBLE comparison `(double)localAI[0] < 0.1`), the
 /// 0.95 kill, the ai-driven 1.5 accel with the 16 cap and the 1.05 ai
-/// growth. The dust loop (`:32544-32556`) feeds only skipped NewDust
+/// growth. The dust loop (`:33068-33083`) feeds only skipped NewDust
 /// bodies — ZERO draws by construction.
 pub(crate) fn ai_shadowflame(p: &mut Projectile) {
-    // `:32517-32522` — the center latch, the scale, the int-truncated box,
+    // `:33041-33046` — the center latch, the scale, the int-truncated box,
     // the position re-anchor (`width / 2` is the C# INT division).
     let center = Vec2::from(p.center());
     p.scale = 1.0 - p.local_ai[0];
@@ -474,28 +142,28 @@ pub(crate) fn ai_shadowflame(p: &mut Projectile) {
     p.h = p.w;
     p.pos.x = center.x - (p.w as i32 / 2) as f32;
     p.pos.y = center.y - (p.h as i32 / 2) as f32;
-    // `:32523-32530` — the fade ramp.
+    // `:33047-33054` — the fade ramp.
     if p.local_ai[0] < 0.1 {
         p.local_ai[0] += 0.01;
     } else {
         p.local_ai[0] += 0.025;
     }
-    // `:32531-32534` — the 0.95 kill.
+    // `:33055-33058` — the 0.95 kill.
     if p.local_ai[0] >= 0.95 {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
     }
-    // `:32535-32541` — the ai accel + the 16 cap.
+    // `:33059-33065` — the ai accel + the 16 cap.
     p.vel.x += p.ai[0] * 1.5;
     p.vel.y += p.ai[1] * 1.5;
     if p.vel.length() > 16.0 {
         p.vel = p.vel.normalize() * 16.0;
     }
-    // `:32542-32543` — the ai growth.
+    // `:33066-33067` — the ai growth.
     p.ai[0] *= 1.05;
     p.ai[1] *= 1.05;
-    // `:32544-32556` — the scale<1 dust loop: `(float)num < scale * 10f`
+    // `:33068-33083` — the scale<1 dust loop: `(float)num < scale * 10f`
     // iterations of NewDust 27 — the bodies and their internal rolls are
     // the dust-layer skip; the loop writes no slot state.
 }
@@ -878,94 +546,280 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
     }
 }
 
+/// `HandleMovement`'s collision slice (`Projectile.cs:17483-17915`) for the
+/// non-pet, `!correctSlopeCollision` kinds here (523, 524, 556-561/1079):
+/// the wet arm (`:17626-17713`) or the dry `TileCollision` + hoik sub-step
+/// loop (`:17716-17862`) / single pass (`:17863-17910`), the slope passes
+/// (`:17759-17801`, `:17819-17861`, `:17866-17909`), the `:17811-17818`
+/// last-velocity snap and the `:17912-17915` `flag` (velocity change OR any
+/// slope position/velocity shift). `p.vel` holds the post-collision
+/// velocity, `p.pos` the slope-adjusted position; returns `(flag, wet_vel)`
+/// for the caller's blocked-move arm and `UpdatePosition` integrate
+/// (`wet ? wetVelocity : velocity`, `:20454-20467`).
+fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bool) -> (bool, Option<Vec2>) {
+    let last = p.vel;
+    let (w, h, ox, oy) = p.collision_params();
+    let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
+    let mut velocity = p.vel;
+    let mut flag = false;
+    let mut wet_vel: Option<Vec2> = None;
+    if p.wet {
+        // `:17626-17713` — the wet arm: one full-velocity `TileCollision`
+        // pass, the `wetVelocity` drag with the changed-axis restore, then
+        // the `!correctSlopeCollision` slope pass (both axes; no aiStyle 137).
+        let before = velocity;
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            flag6,
+            flag6,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let f = crate::projectile_wet::wet_factor(p).unwrap_or(0.5);
+        let mut wv = velocity * f;
+        if velocity.x != before.x {
+            wv.x = velocity.x;
+        }
+        if velocity.y != before.y {
+            wv.y = velocity.y;
+        }
+        wet_vel = Some(wv);
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        if vector.x != sc.pos[0]
+            || vector.y != sc.pos[1]
+            || velocity.x != sc.vel[0]
+            || velocity.y != sc.vel[1]
+        {
+            flag = true;
+        }
+        let delta = p.pos - vector;
+        vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        p.pos = vector + delta;
+        velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+    } else {
+        // `:17716-17724` — `num2 = Clamp(Min(colWidth, colHeight), 3, 16)`.
+        let num2 = (w.min(h) as i32).clamp(3, 16) as f32;
+        if velocity.length() > num2 {
+            // `:17725-17862` — the hoik sub-step loop + per-step slope pass.
+            let probe = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                flag6,
+                flag6,
+            );
+            let mut num3 = velocity.length();
+            let mut dir = crate::projectile::safe_normalize(velocity);
+            if probe.vel[1] == 0.0 {
+                dir.y = 0.0;
+            }
+            let mut zero = Vec2::ZERO;
+            let mut steps = 0;
+            while num3 > 0.0 {
+                steps += 1;
+                if steps > 300 {
+                    break;
+                }
+                let num6 = num3.min(num2);
+                num3 -= num6;
+                let chunk = dir * num6;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [chunk.x, chunk.y],
+                    w,
+                    h,
+                    flag6,
+                    flag6,
+                );
+                let v11 = Vec2::new(tc.vel[0], tc.vel[1]);
+                vector += v11;
+                velocity = v11;
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    w,
+                    h,
+                    true,
+                );
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || velocity.x != sc.vel[0]
+                    || velocity.y != sc.vel[1]
+                {
+                    flag = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+                zero += velocity;
+            }
+            velocity = zero;
+            // `:17811-17818` — the last-velocity snap.
+            if (velocity.x - last.x).abs() < 0.0001 {
+                velocity.x = last.x;
+            }
+            if (velocity.y - last.y).abs() < 0.0001 {
+                velocity.y = last.y;
+            }
+            // `:17819-17861` — the post-loop slope pass.
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || velocity.x != sc.vel[0]
+                || velocity.y != sc.vel[1]
+            {
+                flag = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17863-17910` — the single collision + slope pass.
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                flag6,
+                flag6,
+            );
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || velocity.x != sc.vel[0]
+                || velocity.y != sc.vel[1]
+            {
+                flag = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+        }
+    }
+    // `:17912-17915` — `lastVelocity != velocity` flags the move.
+    if last != velocity {
+        flag = true;
+    }
+    p.vel = velocity;
+    (flag, wet_vel)
+}
+
 /// The bubble's movement: no per-type `HandleMovement` arm exists for the
-/// 523 — the generic blocked-move default (`Projectile.cs:19849-19853`:
+/// 523 — the generic blocked-move default (`Projectile.cs:19869-19873`:
 /// `position += velocity; Kill()`) serves it, over the 10×10 centered
-/// `GetCollisionParams` box (`:19957-19961`). The port's blocked test is
-/// the destination-box probe (the `kill_step` convention — the swept
-/// `TileCollision`'s exact death pixel is the recorded stand-in). The
-/// free move integrates (`UpdatePosition` `:20445` — the 523 is not on
-/// the skip list).
+/// `GetCollisionParams` box (`:19977-19981`), with the swept `TileCollision`
+/// + `SlopeCollision` movement slice above. The free move integrates
+/// (`UpdatePosition` `:20454-20467` — the 523 is not on the skip list).
 pub(crate) fn toxic_bubble_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
         return;
     }
-    let off = Vec2::new(p.w * 0.5 - 5.0, p.h * 0.5 - 5.0);
-    let nx = p.pos.x + off.x + p.vel.x;
-    let ny = p.pos.y + off.y + p.vel.y;
-    let hit_x = crate::player::collides_rect(world, nx, p.pos.y + off.y, 10.0, 10.0);
-    let hit_y = crate::player::collides_rect(world, p.pos.x + off.x, ny, 10.0, 10.0);
-    p.pos += p.vel;
-    if hit_x || hit_y {
+    let (flag, wet_vel) = handle_movement_slice(p, world, true);
+    // `:19869-19873` — the blocked-move chain's default arm.
+    if flag {
+        p.pos += p.vel;
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
     }
+    // `UpdatePosition` (`:20454-20467`) — wet integrates `wetVelocity`, dry
+    // the post-arm `velocity`.
+    p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
-/// The bubble's `Kill()` arm (`Projectile.cs:73257-73269`): the Item54
-/// cue + the 25-dust burst — each dust's velocity is TWO explicit
-/// `Next(-100, 101)` draws + ONE `Next(1, 30)` speed (the call-site draws
-/// stay, the dust bodies skip — the fairy-queen/celeb2 kill precedent).
-/// 75 draws per death, in the C#'s per-dust X-Y-speed order.
+/// The bubble's `Kill()` arm (`Projectile.cs:74640-74654`): the Item54
+/// cue + the 25-dust burst — each dust's `Dust.NewDust(position, width,
+/// height, 256)` spends its six internal draws (`Dust.cs:177-182`, `:197`;
+/// type 256 has no tweak), then TWO explicit `Next(-100, 101)` draws + ONE
+/// `Next(1, 30)` speed (the dust bodies skip). 225 draws per death, in the
+/// C#'s per-dust dust-then-X-Y-speed order.
 pub(crate) fn toxic_bubble_kill(p: &mut Projectile, rng: &mut dyn DropRng) {
     if p.kind != 523 {
         return;
     }
     p.wants_sound = Some((2, 54, p.pos.x, p.pos.y, 0.0, 1.0));
     for _ in 0..25 {
+        new_dust_draws_typed(rng, 256, p.w as i32, p.h as i32);
         let _ = rng.next_range(-100, 101); // velocity.X
         let _ = rng.next_range(-100, 101); // velocity.Y
         let _ = rng.next_range(1, 30); // the speed
     }
 }
 
-/// `AI()`'s aiStyle-96 arm (`Projectile.cs:33004-33028`) — the Ichor
+/// `AI()`'s aiStyle-96 arm (`Projectile.cs:33554-33581`) — the Ichor
 /// Flask's splash (524). The 0.6 age counter with the 500 kill, the
 /// 2-iteration dust gate (each `Next(3) != 0` — the draw ALWAYS runs, the
-/// taken branch's dust body skips), the 0.008 gravity. The dust's
-/// `(800 - ai[0]) / 800 + 0.1` scale feeds only the skipped body.
+/// taken branch's `Dust.NewDust(..., 170)` spends six internal draws, the
+/// body skips), the 0.008 gravity. The dust's `(800 - ai[0]) / 800 + 0.1`
+/// scale feeds only the skipped body.
 pub(crate) fn ai_ichor_splash(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:33006-33010` — the age + kill.
+    // `:33556-33560` — the age + kill.
     p.ai[0] += 0.6;
     if p.ai[0] > 500.0 {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
     }
-    // `:33011-33026` — the 2-iteration dust gate.
+    // `:33561-33579` — the 2-iteration dust gate.
     for _ in 0..2 {
         if rng.next_range(0, 3) != 0 {
-            // The dust body (position/velocity/scale writes) is the
-            // dust-layer skip; no call-site draws inside.
+            // `:33565` — `Dust.NewDust(position, width, height, 170)`: six
+            // internal draws (170 is not in the `Dust.cs:221` list); the
+            // dust body (position/velocity/scale writes) is the skip.
+            new_dust_draws_typed(rng, 170, p.w as i32, p.h as i32);
         }
     }
-    // `:33027` — the gravity.
+    // `:33580` — the gravity.
     p.vel.y += 0.008;
 }
 
 /// The splash's `HandleMovement` blocked-move arm
-/// (`Projectile.cs:18807-18818`): a blocked move ages `ai[0] += 100` and
-/// reverses BOTH axes off the pre-collision velocity. The free move
+/// (`Projectile.cs:18824-18835`): a `flag` move ages `ai[0] += 100`
+/// (including slope-only position/velocity adjustments) and reverses each
+/// axis whose velocity changed off the pre-collision velocity. The free move
 /// integrates; the collision box is the slot's own 10×10 (no
 /// `GetCollisionParams` override for 524).
 pub(crate) fn ichor_splash_move(p: &mut Projectile, world: &World) {
     if p.tile_collide {
         let last = p.vel;
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x, p.pos.y],
-            [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
-            true,
-            true,
-        );
-        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-        if p.vel != last {
+        let (flag, wet_vel) = handle_movement_slice(p, world, true);
+        if flag {
             p.ai[0] += 100.0;
             if p.vel.x != last.x {
                 p.vel.x = -last.x;
@@ -974,19 +828,22 @@ pub(crate) fn ichor_splash_move(p: &mut Projectile, world: &World) {
                 p.vel.y = -last.y;
             }
         }
+        p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+    } else {
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
     }
-    p.pos += p.vel;
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
-/// `AI()`'s aiStyle-97 arm (`Projectile.cs:33029-33133`) — the Money
+/// `AI()`'s aiStyle-97 arm (`Projectile.cs:33582-33686`) — the Money
 /// Trough's flying piggy bank (525). The 4-tick frame ladder
 /// (0,1,2,3,4,3,2,1 then the reset), the local-owner same-type dedup
 /// (the higher-timeLeft twin kills the other — the C# `>=` keeps the
 /// NEWER on a tie), the throw decay (0.94, the velocity-sign facing) then
 /// the rest state's owner-facing hover with the ±0.005 bob and the 90
-/// flip. `CurrentFrameFlags.HadAnActiveInteractableProjectile` (`:33070`)
-/// and the container UI (`TryGetContainerIndex` `:78815`) have no port
+/// flip. `CurrentFrameFlags.HadAnActiveInteractableProjectile` (`:33623`)
+/// and the container UI (`TryGetContainerIndex` `:80567`) have no port
 /// consumer. ZERO draws. Pool-side: the dedup kills sibling slots.
 pub(crate) fn ai_flying_piggy(
     slots: &mut [Projectile],
@@ -995,7 +852,7 @@ pub(crate) fn ai_flying_piggy(
     local_owner: u8,
 ) {
     let p = &mut slots[i];
-    // `:33031-33069` — the frame ladder.
+    // `:33584-33622` — the frame ladder.
     p.frame_counter += 1;
     let fc = p.frame_counter as f32;
     let num777 = 4.0f32;
@@ -1019,7 +876,7 @@ pub(crate) fn ai_flying_piggy(
         p.frame_counter = 0;
         p.frame = 0;
     }
-    // `:33071-33087` — the local-owner same-type dedup. The C# kills
+    // `:33624-33640` — the local-owner same-type dedup. The C# kills
     // INLINE mid-scan: a self-kill zeroes `this.timeLeft`, so every later
     // comparison reads 0 (no further sibling dies — the `>=` fails
     // against a live sibling's positive timeLeft). The port keeps that
@@ -1040,7 +897,7 @@ pub(crate) fn ai_flying_piggy(
                     slots[j].active = false;
                     slots[j].time_left = 0;
                 } else if slots[i].active {
-                    // `Kill()`'s `!active` head (`:70644`): a second
+                    // `Kill()`'s `!active` head (`:71769-71772`): a second
                     // self-kill is a no-op (the first zeroed timeLeft).
                     let p = &mut slots[i];
                     p.kill_time_left = p.time_left;
@@ -1051,7 +908,7 @@ pub(crate) fn ai_flying_piggy(
         }
     }
     let p = &mut slots[i];
-    // `:33088-33109` — the throw state: the 0.94 decay until the velocity
+    // `:33641-33662` — the throw state: the 0.94 decay until the velocity
     // dies below 0.1, then the rest latch (ai[0]=1, ai[1]=45).
     if p.ai[0] == 0.0 {
         if p.vel.length() < 0.1 {
@@ -1065,13 +922,13 @@ pub(crate) fn ai_flying_piggy(
         p.sprite_direction = p.direction;
         return;
     }
-    // `:33110-33118` — the rest state faces the owner.
+    // `:33663-33671` — the rest state faces the owner.
     let (bcx, _) = p.center();
     if let Some((ox, _)) = owner_center {
         p.direction = if ox < bcx { -1 } else { 1 };
     }
     p.sprite_direction = p.direction;
-    // `:33119-33132` — the bob: ai[1] counts up, the sign picks the
+    // `:33672-33685` — the bob: ai[1] counts up, the sign picks the
     // ±0.005 drift, the 90 boundary flips the counter negative.
     p.ai[1] += 1.0;
     if p.ai[1] > 0.0 {
@@ -1084,15 +941,17 @@ pub(crate) fn ai_flying_piggy(
     }
 }
 
-/// `AI()`'s aiStyle-98 arm (`Projectile.cs:33134-33152`) — the Lunatic
+/// `AI()`'s aiStyle-98 arm (`Projectile.cs:33687-33708`) — the Lunatic
 /// Cultist's homing particle (526). The `(ai[0], ai[1])` target point: if
 /// the distance is shorter than the current speed the particle KILLS
 /// (the arrival), else the velocity lerps 10% toward the 15-speed seek.
-/// The 2-dust trail: each dust's scale draws ONE `NextFloat` (`:33150`)
-/// — the bodies skip. The spawner (`NPC.cs:36863`/`:36874`/`:36885`)
-/// packs the target into ai0/ai1.
+/// The 2-dust trail: each dust's `Dust.NewDust(Center, 0, 0, 228)` spends
+/// six internals + the type-228 `Next(-10,6)` tweak (`Dust.cs:221-223`),
+/// then each dust's scale draws ONE `NextFloat` (`:33706`) — the bodies
+/// skip. The spawner (`NPC.cs:36863`/`:36874`/`:36885`) packs the target
+/// into ai0/ai1.
 pub(crate) fn ai_cultist_particle(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:33136-33141` — the arrival kill.
+    // `:33689-33694` — the arrival kill.
     let center = Vec2::from(p.center());
     let mut value7 = Vec2::new(p.ai[0], p.ai[1]) - center;
     if value7.length() < p.vel.length() {
@@ -1101,11 +960,13 @@ pub(crate) fn ai_cultist_particle(p: &mut Projectile, rng: &mut dyn DropRng) {
         p.time_left = 0;
         return;
     }
-    // `:33142-33144` — the 15-speed seek, the 0.1 lerp.
+    // `:33696-33698` — the 15-speed seek, the 0.1 lerp.
     value7 = safe_normalize(value7) * 15.0;
     p.vel = p.vel.lerp(value7, 0.1);
-    // `:33145-33151` — the 2-dust trail: ONE NextFloat scale per dust.
+    // `:33699-33707` — the 2-dust trail: `Dust.NewDust`'s internals (with
+    // the type-228 tweak), then ONE NextFloat scale per dust.
     for _ in 0..2 {
+        new_dust_draws_typed(rng, 228, 0, 0);
         let _ = rng.next_float();
     }
 }
@@ -1441,11 +1302,13 @@ pub(crate) fn ai_counterweight(
 }
 
 /// The counterweight's `HandleMovement` blocked-move arm
-/// (`Projectile.cs:18415-18440`): a blocked move reverses the blocked
-/// axes off the pre-collision velocity, then blends 25% of the
+/// (`Projectile.cs:18416-18456`, aiStyle 99): a `flag` move reverses the
+/// blocked axes off the pre-collision velocity, then blends 25% of the
 /// owner-direction (SafeNormalize(UnitY)) at the current speed; over 6
-/// the whole velocity halves. The free move slides via TileCollision
-/// (the yoyo family's `:17596` path — no kill).
+/// the whole velocity halves. The collision slice is the shared swept
+/// `TileCollision` + hoik sub-step + `SlopeCollision` path above; the
+/// dropped magic-string twin (`ai[0] == -2`) is the `:18418-18430` arm and
+/// passes `flag6 = false` (`:17566-17569`).
 pub(crate) fn counterweight_move(
     p: &mut Projectile,
     world: &World,
@@ -1457,56 +1320,56 @@ pub(crate) fn counterweight_move(
         // the dropped twin's TileCollision calls pass `flag6, flag6`, so
         // solid-top tiles (platforms) collide for the twin only.
         let fall_through = p.ai[0] != -2.0;
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x, p.pos.y],
-            [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
-            fall_through,
-            fall_through,
-        );
-        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-        // `:18402-18413` — the magic-string dropped twin (`ai[0] == -2`):
+        let (flag, wet_vel) = handle_movement_slice(p, world, fall_through);
+        let tail = if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+        // `:18418-18430` — the magic-string dropped twin (`ai[0] == -2`):
         // a fast downward bounce keeps 60% of its pre-collision Y; an X block
         // plays the Dig thud and kills instead of the orbit steer.
         if p.ai[0] == -2.0 {
-            if p.vel.y != last.y && last.y > 4.0 {
-                p.vel.y = -last.y * 0.6;
+            if flag {
+                if p.vel.y != last.y && last.y > 4.0 {
+                    p.vel.y = -last.y * 0.6;
+                }
+                if p.vel.x != last.x {
+                    p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
+                    p.kill_now();
+                }
             }
-            if p.vel.x != last.x {
-                p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
-                p.kill_now();
-            }
-            p.pos += p.vel;
+            p.pos += if p.wet { tail } else { p.vel };
             return;
         }
-        let mut flag12 = false;
-        if p.vel.x != last.x {
-            flag12 = true;
-            p.vel.x = -last.x;
-        }
-        if p.vel.y != last.y {
-            flag12 = true;
-            p.vel.y = -last.y;
-        }
-        if flag12 {
-            if let Some((ox, oy)) = owner_center {
-                let mut vector18 = crate::projectile::safe_normalize_or(
-                    Vec2::new(ox, oy) - Vec2::from(p.center()),
-                    Vec2::Y,
-                );
-                vector18 *= p.vel.length();
-                vector18 *= 0.25;
-                p.vel *= 0.75;
-                p.vel += vector18;
-                if p.vel.length() > 6.0 {
-                    p.vel *= 0.5;
+        // `:18431-18456` — the live counterweight's bounce arm (inside the
+        // `if (flag)` chain).
+        if flag {
+            let mut flag12 = false;
+            if p.vel.x != last.x {
+                flag12 = true;
+                p.vel.x = -last.x;
+            }
+            if p.vel.y != last.y {
+                flag12 = true;
+                p.vel.y = -last.y;
+            }
+            if flag12 {
+                if let Some((ox, oy)) = owner_center {
+                    let mut vector18 = crate::projectile::safe_normalize_or(
+                        Vec2::new(ox, oy) - Vec2::from(p.center()),
+                        Vec2::Y,
+                    );
+                    vector18 *= p.vel.length();
+                    vector18 *= 0.25;
+                    p.vel *= 0.75;
+                    p.vel += vector18;
+                    if p.vel.length() > 6.0 {
+                        p.vel *= 0.5;
+                    }
                 }
             }
         }
+        p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+    } else {
+        p.pos += crate::projectile_wet::free_move_velocity(p);
     }
-    p.pos += p.vel;
 }
 
 /// One `Player.Counterweight` spawn request (`Player.cs:12391`/`:12408`/

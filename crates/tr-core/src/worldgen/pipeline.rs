@@ -1754,22 +1754,6 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // sweep re-paints the surface band with the C#'s snow-40 arm and its
     // per-column stop walk (the tile_runner wall-arm doc, `:165-173`).
     step!("dirt wall backgrounds", "Dirt Wall Backgrounds", step_dirt_wall_backgrounds),
-    // Pinned ordering deviation (a01-s17-3/a01-s17-4): the executed chain
-    // runs Marble (:12757) / Granite (:12839) BEFORE Clay (:11959), Small
-    // Holes (:12008), Dirt Layer Caves (:12067), Rock Layer Caves (:12107)
-    // and Surface Caves (:12162) — the reverse of the AddPasses order, where
-    // Marble/Granite follow the whole cave family. The old rationale ("the
-    // granite caves recruit into pre-carved caves") is wrong for this slot:
-    // the caves it would recruit into have not run yet. Both passes draw from
-    // their own isolated streams, so the deviation is RNG-neutral for every
-    // other step; it is recorded in docs/ANALYSIS.md.
-    // W4-d101 pass 9: the combined step splits into its two vanilla rows —
-    // Marble (`:12757`) then Granite (`:12839`), the same call order and
-    // the same per-pass streams (`pass_rng()`/`pass_rng()`),
-    // so no draw shifts; the census's "Granite folded into Marble" note
-    // closes.
-    step!("marble", "Marble", step_marble),
-    step!("granite", "Granite", step_granite),
     step!("stone-in-dirt blobs", "Rocks In Dirt", step_stone_in_dirt),
     step!("dirt-in-stone blobs", "Dirt In Rocks", step_dirt_in_stone),
     // The vanilla Clay slot (`WorldGen.cs:11959`): after Dirt In Rocks
@@ -1818,11 +1802,15 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
         "Mud Caves To Grass",
         step_mud_caves_to_jungle_grass
     ),
+    // The vanilla Marble (`:12811`) / Granite (`:12895`) slots: after the
+    // whole cave family and the ice/grass/jungle block, immediately before
+    // Floating Islands (`:12987`) — audit 4 c31182/c31183 moved them off the
+    // old pre-cave slot (the AddPasses order; both draw their own streams).
+    step!("marble", "Marble", step_marble),
+    step!("granite", "Granite", step_granite),
     // The vanilla Floating Islands slot (`WorldGen.cs:12987`, right after
     // Granite `:12895` and before Dirt To Mud `:13183`) — a19-155. Runs on
-    // its own `pass_rng()` stream; the port's pinned Marble/Granite slot
-    // (`pipeline-1563`) sits earlier, so the AddPasses relative order with
-    // its immediate executed neighbour (`dirt to mud`) is kept here.
+    // its own `pass_rng()` stream.
     step!(
         "floating islands",
         "Floating Islands",
@@ -1917,30 +1905,9 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // pass, `WorldGen.cs:16667`) out of this early slot to its AddPasses
     // position after `waterfalls` — it reads live liquid, so it must run
     // after Settle Liquids/Remove Water/Smooth World/Waterfalls.
-    // Pinned deviation (a01-s17-6): Jungle Trees is AddPasses `:17966`, after
-    // the cave-walls/temple family; the port runs it here. Own stream.
-    step!(
-        "underground jungle trees",
-        "Jungle Trees",
-        step_underground_jungle_trees
-    ),
-    // Pinned deviation (a01-s17-6): Gems In Ice Biome is AddPasses `:20859`
-    // (the `:20761`/"ExposedGemsInIceBiome" slot after Mushrooms); the port
-    // runs it here. Own stream.
-    step!("exposed gems", "Gems In Ice Biome", step_exposed_gems),
-    step!("jungle shrines", "Jungle Chests", step_jungle_shrines),
-    step!("chests", "Jungle Chests Placement", step_chests),
-    // W4-g37 B2/B3 + W4-c33 KEEP-ONE (matrix-88 §2.8/§2.9): Surface Chests +
-    // Water Chests are d103-owned (buried_chest.rs / water_chests.rs) —
-    // g37's passes_b copies AND c33's pass_underwater_chests copy dropped;
-    // the d103 slots sit after `statues` below.
-    // The vanilla slots (`WorldGen.cs:17469`, `:17542`, `:17587`): after the
-    // chest family and before the temple (`:15922`) — the M5-STRUCT-5
-    // insertion. Everything these three passes key on (the cave pockets of
-    // `Tunnels`, the gem veins of `Shinies`, the hive walls) already exists.
-    step!("spider caves", "Spider Caves", step_spider_caves),
-    step!("gem caves", "Gem Caves", step_gem_caves),
-    step!("moss", "Moss", step_moss),
+    // (audit 4 c31184-c31189: the underground jungle trees / exposed gems /
+    // jungle shrines / chests / spider caves / gem caves / moss steps moved
+    // out of this early slot to their AddPasses slots below.)
     // The vanilla Dirt Rock Wall Runner slot (`WorldGen.cs:15547`): after
     // Pyramids (`:15437`) and before Living Trees (`:15562`) — W4-d102
     // pass 8. Own `pass_rng()` stream; moved here with the living-tree block
@@ -1969,32 +1936,33 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // (`:15836`), before the temple (`:15922`) — the M5-BIOME phase-5
     // insertion.
     step!("wet jungle", "Wet Jungle", step_wet_jungle),
-    step!("pots", "Pots", step_pots),
+    // The vanilla Jungle Temple slot (`WorldGen.cs:15922`): after Wet Jungle
+    // (`:15898`) and before Hives (`:16016`).
+    step!("lihzahrd temple", "Jungle Temple", step_temple),
+    // The vanilla Hives slot (`WorldGen.cs:16016`): after Jungle Temple
+    // (`:15922`) and before Jungle Chests (`:16070`).
+    step!("beehives", "Hives", step_beehives),
+    // The vanilla Jungle Chests slot (`WorldGen.cs:16070`, JungleShrines):
+    // after Hives (`:16016`) — audit 4 c31187/c31188 moved it off the old
+    // `pyramids` neighbour slot so its 30-radius temple/hive veto scan sees
+    // the carved temple and hive walls.
+    step!("jungle shrines", "Jungle Chests", step_jungle_shrines),
+    step!("hell forts", "", step_hell_forts),
     // W4-g37 B7/B8/B9 KEEP-ONE (matrix-88 §2.13/§2.14/§2.15): Hellforge +
     // Spreading Grass + Surface Ore and Stone are d104-owned (unmerged at
     // this gate) — g37's passes_b copies dropped; the slots re-land with d104.
-    step!("beehives", "Hives", step_beehives),
-    step!("hell forts", "", step_hell_forts),
-    step!("lihzahrd temple", "Jungle Temple", step_temple),
-    step!("temple part 2", "Temple", step_temple_part2),
     // W4-g37 B4/B1 KEEP-ONE (matrix-88 §2.10/§2.7): Cave Walls + Statues are
     // d103-owned (cave_walls.rs / statues.rs) — g37's passes_b copies dropped;
     // the d103 slots sit after `waterfalls`/`life crystals` below.
-    step!("cave houses", "Buried Chests", step_cave_houses),
     // The vanilla `ShellPilesMarblePilesAndSpikePits` pass (`WorldGen.cs:16266`)
     // carries the `SpikePitBiome` block; the port splits the pass into this
     // step and `shell piles` below. Both run before the Micro Biomes family
     // (`:20901`). PINNED DEVIATION (a01-s19-4): AddPasses runs the pass after
     // `oasis` (`:16338`) and before Buried Chests (`:16971`) / Spider Caves
-    // (`:17469`), while the executed chain runs the spike half after `cave
-    // houses` and the shell half after `oasis`; both halves share ONE
+    // (`:17469`), while the executed chain runs the spike half after `jungle
+    // shrines` and the shell half after `oasis`; both halves share ONE
     // pass stream via `gv.shell_piles_rng`, so the move shifts no draw.
     step!("spike pits", "Shell Piles", step_spike_pits),
-    // The vanilla slot (`WorldGen.cs:19995`): the M5-STRUCT-5
-    // webs/speleothems pass, which runs over whatever walls the spider and
-    // hive passes left. It precedes the Micro Biomes family (`:20901`), whose
-    // six steps sit at their vanilla slot below.
-    step!("webs and honey", "Webs And Honey", step_webs_and_honey),
     step!(
         "mushroom and jungle plants",
         "Glowing Mushrooms and Jungle Plants",
@@ -2010,14 +1978,17 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // rolls + the PlaceTile-3 style draws ride `pass_rng()`.
     step!("flowers", "Flowers", step_flowers),
     // The vanilla Mushrooms slot (`WorldGen.cs:20599`): after Flowers
-    // (`:20447`), before Gems In Ice Biome (`:20697`, the port's `exposed
-    // gems` sits earlier) / Muds Walls In Jungle (`:20813`) — W4-d105
+    // (`:20447`), before Gems In Ice Biome (`:20859`, the `exposed gems`
+    // step follows) / Muds Walls In Jungle (`:20813`) — W4-d105
     // lane 5. The patch rolls ride `pass_rng()` (the cell
     // writes draw nothing).
     step!("mushrooms", "Mushrooms", step_mushrooms),
+    // The vanilla Gems In Ice Biome slot (`WorldGen.cs:20859`): after
+    // Mushrooms (`:20761`) and before Random Gems (`:20891`) — audit 4
+    // c31184-c31189 moved it off the old post-Pyramids slot.
+    step!("exposed gems", "Gems In Ice Biome", step_exposed_gems),
     // The vanilla Random Gems slot (`WorldGen.cs:20729`): after Mushrooms
-    // (`:20599`) / Gems In Ice Biome (`:20697`, the port's `exposed gems`
-    // sits earlier), before Moss Grass (`:20769`) / Muds Walls In Jungle
+    // (`:20599`) / Gems In Ice Biome (`:20859`), before Moss Grass (`:20769`) / Muds Walls In Jungle
     // (`:20813`) — W4-d105 lane 5. The scatter + patch rolls ride
     // `pass_rng()`.
     step!("random gems", "Random Gems", step_random_gems),
@@ -2082,21 +2053,47 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // The vanilla Statues slot (`WorldGen.cs:16853`): after Life Crystals
     // (`:16755`), before the buried chests (`:16971`) — W4-d103 pass 23.
     step!("statues", "Statues", step_statues),
+    // The vanilla Buried Chests slot (`WorldGen.cs:17080`): after Statues
+    // (`:16961`) and before Surface Chests (`:17240`) — audit 4 c31184
+    // moved it off the old post-temple slot.
+    step!("cave houses", "Buried Chests", step_cave_houses),
     // The vanilla Surface Chests slot (`WorldGen.cs:17130`): after Statues
-    // (`:16853`) and the buried chests (`:16971` — the port's grouped
-    // `cave houses` sits earlier), before the jungle chests (`:17211`) —
+    // (`:16853`) and the buried chests (`:16971` — the port's `cave houses`
+    // now sits directly before it), before the jungle chests (`:17211`) —
     // W4-d103 pass 24.
     step!("surface chests", "Surface Chests", step_surface_chests),
+    // The vanilla Jungle Chests Placement slot (`WorldGen.cs:17322`):
+    // after Surface Chests (`:17240`) and before Water Chests (`:17357`) —
+    // audit 4 c31185/c31187/c31188 moved it off the old `jungle shrines`
+    // neighbour slot (the pre-scaffold order).
+    step!("chests", "Jungle Chests Placement", step_chests),
     // The vanilla Water Chests slot (`WorldGen.cs:17245`): after Surface
     // Chests (`:17130`) and the jungle chests (`:17211`), before Spider
-    // Caves (`:17469`) — W4-d103 pass 25. The executed chain's `chests`
-    // step covers the jungle-chest slot earlier (the pre-scaffold order).
+    // Caves (`:17469`) — W4-d103 pass 25.
     step!("water chests", "Water Chests", step_water_chests),
+    // The vanilla Spider Caves / Gem Caves / Moss slots (`WorldGen.cs:17469`,
+    // `:17542`, `:17587`): after the chest family (Water Chests `:17357`)
+    // and before Temple Part 2 (`:17823`) / Cave Walls (`:17833`) — audit 4
+    // c31184-c31189 moved them off the old post-`chests` slot so the hive
+    // walls, temple and chests all exist first.
+    step!("spider caves", "Spider Caves", step_spider_caves),
+    step!("gem caves", "Gem Caves", step_gem_caves),
+    step!("moss", "Moss", step_moss),
+    // The vanilla LihzahrdTemplePart2 slot (`WorldGen.cs:17823`): after Moss
+    // (`:17587`) and before Cave Walls (`:17833`).
+    step!("temple part 2", "Temple", step_temple_part2),
     // The vanilla Cave Walls slot (`WorldGen.cs:17711`): after Water
     // Chests (`:17245`) and the temple (`:17701`), before the underground
-    // jungle trees (`:17840`) — W4-d103 pass 26. The executed chain's
-    // temple + jungle-trees steps sit earlier (the pre-scaffold order).
+    // jungle trees (`:17840`) — W4-d103 pass 26.
     step!("cave walls", "Cave Walls", step_cave_walls),
+    // The vanilla Jungle Trees slot (`WorldGen.cs:17966`): after Cave Walls
+    // (`:17833`) and before Floating Island Houses (`:17985`) — audit 4
+    // c31184/c31185/c31186 moved it off the old post-Pyramids slot.
+    step!(
+        "underground jungle trees",
+        "Jungle Trees",
+        step_underground_jungle_trees
+    ),
     // W4-d103 pass 27 keep-one (research/87 KEEP-1): the vanilla Floating
     // Island Houses slot (`WorldGen.cs:17859`) stays at g44's registration
     // over the islands ledger (the `w4_g44_the_island_houses_step_follows_
@@ -2114,11 +2111,14 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
         step_floating_island_houses
     ),
     // The vanilla Quick Cleanup slot (`WorldGen.cs:17875`): right after
-    // Floating Island Houses, before Pots (`:17996`, the port's earlier
-    // `pots` step — a pre-scaffold deviation) — W4-d104 pass 29. The
+    // Floating Island Houses, before Pots (`:18122`) — W4-d104 pass 29. The
     // sweep's only draws are the beach sand drip's per-check `Next(4, 7)`
     // on the fresh `pass_rng()` stream.
     step!("quick cleanup", "Quick Cleanup", step_quick_cleanup),
+    // The vanilla Pots slot (`WorldGen.cs:18122`): after Quick Cleanup
+    // (`:18001`) and before Hellforge (`:18315`) — audit 4 c31184/c31188
+    // moved it off the old post-`wet jungle` slot.
+    step!("pots", "Pots", step_pots),
     // The vanilla Hellforge slot (`WorldGen.cs:18187`): after Quick
     // Cleanup (`:17875`), before Spreading Grass (`:18237`) — W4-d104
     // pass 30. The retry draws ride the fresh `pass_rng()`
@@ -2183,6 +2183,11 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // The plantDye picks + the three tails' draws ride
     // `pass_rng()`.
     step!("dye plants", "Dye Plants", step_dye_plants),
+    // The vanilla Webs And Honey slot (`WorldGen.cs:20157`): after Dye
+    // Plants (`:20143`) and before Weeds (`:20226`) — audit 4 c31184 moved
+    // it off the old post-`spike pits` slot, so the spider/hive walls it
+    // sweeps are the final carved ones.
+    step!("webs and honey", "Webs And Honey", step_webs_and_honey),
     step!("surface flora", "Weeds", step_surface_flora),
     // The Micro Biomes slot (`WorldGen.cs:20901-21421`): the six
     // micro-biome blocks — plus the pass's post-mahogany tail (the long /
@@ -4259,7 +4264,7 @@ fn step_mushroom(
 /// its two vanilla rows — the call order and streams are unchanged.
 fn step_marble(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
@@ -4269,9 +4274,12 @@ fn step_marble(
     // line (`world.rock_raw`, `TerrainPass.cs:232`: `GenVars.rockLayer = num4`),
     // NOT the /6-snapped `Main.rockLayer` (`gv.layers().rock_layer`,
     // `TerrainPass.cs:211-213`). The old argument passed the snapped value
-    // (c3343).
+    // (c3343). `(int)GenVars.worldSurface` is the running `num3` the terrain
+    // step publishes as `gv.world_surface_running` (`TerrainPass.cs:232`); the
+    // marble pass reads it for the remixWorldGen band (`c30010/c30013-16`).
     let rock_layer = world.rock_raw;
-    biomes::pass_marble(world, rock_layer, &mut streams.pass_rng());
+    let world_surface = gv.world_surface_running as i32;
+    biomes::pass_marble(world, rock_layer, world_surface, &mut streams.pass_rng());
 }
 
 /// The vanilla Granite slot (`WorldGen.cs:12839-12926`): the pressure-sim

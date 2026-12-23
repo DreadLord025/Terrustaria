@@ -660,10 +660,11 @@ mod projectile_ai_chain;
 // The death spawn (DropTombstone's launch draws) is wired in death.rs.
 // Code-only mode.
 mod projectile_ai_tombstone;
-// W4-g78 DOC-SWEEP lane 4: the SpelunkerProjectileHelper ore-spot dust
-// helper (SpelunkerProjectileHelper.cs:6-67) - PORTED-UNWIRED, the 473
-// glowstick head's AddSpotToCheck call + the PreUpdateAllProjectiles
-// cadence are the wiring lane's merge step (research/76).
+// W4-g78: the SpelunkerProjectileHelper ore-spot dust helper
+// (SpelunkerProjectileHelper.cs:6-67) - WIRED: the ProjectilePool owns the
+// shared helper, update_dust runs the PreUpdateAllProjectiles cadence and
+// passes SpelunkerSpot to the 473/1008 arms, and the ItemCheck held-3002
+// path (world_sim/editing.rs) calls held_spelunker_tick.
 mod spelunker_helper;
 // S1-P-i55 golf: the two golf projectile AIs (721/739-752 aiStyle 149,
 // 722 aiStyle 150) + the club strike / tee placement / cup scoring,

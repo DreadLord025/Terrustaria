@@ -2821,12 +2821,11 @@ pub(crate) struct PlayerTeleportReq {
 /// NEW box (`otherPosition` = the OLD position, `:37489`), then the
 /// grants (`:37490-37491` — the C#-position write; the inline path's
 /// duplicate grant is retired, gap 6). The `:37792`/`:37829`
-/// `PressurePlateHelper.UpdatePlayerPosition` pair and the `:37811`
-/// `UpdateBiomesIfMovedEnoughForBlackFade` rescan are here; the map-refresh
-/// block (`mapTime`/`maxQ`/`renderNow`, `:37812-37820`) still needs
-/// map.rs/gfx_quality.rs/App hooks (cross-file), and the style-4
-/// portalPhysicsFlag/gravity writes (`:37826-37827`) are the portal
-/// physics lane's (player.rs).
+/// `PressurePlateHelper.UpdatePlayerPosition` pair, the `:37811`
+/// `UpdateBiomesIfMovedEnoughForBlackFade` rescan and the `:37812-37820`
+/// map-refresh block (`mapTime` floor 5 / `maxQ` / `renderNow`) are here;
+/// the style-4 `portalPhysicsFlag` write (`:37826`) rides
+/// `Player::teleport_move_core` (`gravity = 0f` has no port field).
 pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     let Some(p) = app.player.as_ref() else {
         return;

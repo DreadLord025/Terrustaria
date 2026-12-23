@@ -41,7 +41,7 @@ const GATE_WHITELIST: [u8; 9] = [93, 16, 42, 50, 38, 68, 147, 161, 164];
 /// it.
 const SMOOTHING_RANGE: f32 = 300.0;
 
-/// `Main.teamColor[0..6]` (`Main.cs:6657-6662`): the six team chat colours тАФ
+/// `Main.teamColor[0..6]` (`Main.cs:6942-6947`): the six team chat colours тАФ
 /// white (no team), red, green, blue, yellow, pink. The `45 TeamChange`
 /// announcement reads them (`MessageBuffer.cs:2337`). W4-g49.
 const TEAM_COLORS: [[u8; 3]; 6] = [
@@ -1497,7 +1497,7 @@ impl App {
                     self.send_npc_state_broadcast(server, slot);
                 }
                 let dead = self.npcs[slot].hp <= 0;
-                // The `case 28` relay (`NetMessage.cs:1751-1762`): the
+                // The `case 28` relay (`NetMessage.cs:1856-1865`): the
                 // validated values to everyone else, section-culled unless
                 // the NPC died (`IsSectionActive`, the check-time grid).
                 let section = (
@@ -8381,6 +8381,37 @@ impl App {
                         // `MessageBuffer.cs:320-347`: the peer's identity
                         // (appearance + flags) is kept on `Main.player[peer]`,
                         // not just the name/difficulty.
+                        // `MessageBuffer.cs:322-380`: the appearance block +
+                        // bitsByte24 bit 2 / bitsByte25 bits 0..4 /
+                        // bitsByte26 bits 0..6 onto the explicit peer fields
+                        // (c2950/c2951).
+                        p.skin_variant = pi.skin_variant;
+                        p.voice_variant = pi.voice_variant;
+                        p.voice_pitch_offset = pi.voice_pitch_offset;
+                        p.hair = pi.hair;
+                        p.hair_dye = pi.hair_dye;
+                        p.hide_visible_accessory = pi.hide_visible_accessory;
+                        p.hide_misc = pi.hide_misc;
+                        p.hair_color = pi.hair_color;
+                        p.skin_color = pi.skin_color;
+                        p.eye_color = pi.eye_color;
+                        p.shirt_color = pi.shirt_color;
+                        p.under_shirt_color = pi.under_shirt_color;
+                        p.pants_color = pi.pants_color;
+                        p.shoe_color = pi.shoe_color;
+                        p.extra_accessory = pi.flags1.get(2);
+                        p.using_biome_torches = pi.flags2.get(0);
+                        p.happy_fun_torch_time = pi.flags2.get(1);
+                        p.unlocked_biome_torches = pi.flags2.get(2);
+                        p.unlocked_super_cart = pi.flags2.get(3);
+                        p.enabled_super_cart = pi.flags2.get(4);
+                        p.used_aegis_crystal = pi.flags3.get(0);
+                        p.used_aegis_fruit = pi.flags3.get(1);
+                        p.used_arcane_crystal = pi.flags3.get(2);
+                        p.used_galaxy_pearl = pi.flags3.get(3);
+                        p.used_gummy_worm = pi.flags3.get(4);
+                        p.used_ambrosia = pi.flags3.get(5);
+                        p.ate_artisan_bread = pi.flags3.get(6);
                         p.info = Some(pi.clone());
                     }
                 }
@@ -12575,6 +12606,36 @@ impl App {
         }
     }
 
+    /// `WorldGen.clearWorld`'s client half (`WorldGen.cs:7134-7142`): drop
+    /// every client-side net store from the previous session so a stale
+    /// `net_npcs`/`net_items`/`net_reserved`/`net_proj_prev` cannot reappear
+    /// on the next `23`/`21` dirty rebuild or block the next host's item
+    /// slots. Called on session teardown (`net_disconnect`); the `7
+    /// WorldInfo` arm also clears the stores before a join burst lands.
+    fn clear_client_session_state(&mut self) {
+        self.npcs.clear();
+        self.items.clear();
+        self.net_npcs.clear();
+        self.net_npcs_dirty = false;
+        self.net_npc_slots.clear();
+        self.net_items.clear();
+        self.net_items_dirty = false;
+        self.net_item_last.clear();
+        self.net_reserved.clear();
+        self.net_proj_prev.clear();
+        self.proj_sync.reset();
+        self.net_proj_outbox.clear();
+        self.net_npc_states.clear();
+        self.net_npc_gen.clear();
+        self.net_npc_uid_slot.clear();
+        self.net_npc_last_info.clear();
+        self.net_npc_outbox.clear();
+        self.net_npc_despawns.clear();
+        self.net_pending_damages.clear();
+        self.net_pending_sections.clear();
+        self.world_chests.clear();
+    }
+
     /// Drops the client role and reopens the menu with the reason. Only the
     /// client paths call this; the role is `Off` during the dispatch (the
     /// `mem::replace` borrow dance), so this flags the drop and `poll_net`
@@ -12592,6 +12653,9 @@ impl App {
         self.net_state = net::client_state::NOT_CONNECTED;
         self.remote_players.clear();
         self.local_id = 0;
+        // Drop the old session's client stores (the C# state-4
+        // `WorldGen.clearWorld`, `Netplay.cs:753`).
+        self.clear_client_session_state();
         if self.menu.is_none() {
             let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
             m.error = Some(format!("Disconnected: {reason}"));
@@ -12786,12 +12850,12 @@ impl App {
     /// `realLife` is not on the `23` wire; the C# links resolve as:
     /// - the WoF eye → the Wall of Flesh (`NPC.cs:26235`: `realLife =
     ///   Main.wofNPCIndex`), by kind like `Npc::carrier_index`;
-    /// - a sharing chain segment → its head. The C# reads `(int)ai[3]`
-    ///   (`NPC.cs:50374`/`:51740-51743`), which the `23` body copies as `ai`
-    ///   (`MessageBuffer.cs:1672-1675`); when that link is absent (the port's
-    ///   host tracks chains by `worm_id`/`seg_index`, not `ai[3]`) fall back
-    ///   to the first live head of the same family. Only an unresolvable
-    ///   carrier keeps the struck slot (`d.npc`).
+    /// - a sharing chain segment → its exact head through `(int)ai[3]`
+    ///   (`NPC.cs:51740-51743`), which the `23` body copies as `ai`
+    ///   (`MessageBuffer.cs:1672-1675`). The host stamps the head's slot
+    ///   into `ai[3]` on every AI_006 chain spawn (`world_sim/npcs.rs`,
+    ///   `NPC.cs:51914`/`:51969`). When `ai[3] <= 0` (`realLife = -1`)
+    ///   C# damages the struck NPC itself — no same-family fallback scan.
     fn npc_debuff_target(&self, slot: u32) -> u32 {
         use crate::npc::NpcKind;
         let Some(struck) = self.net_npcs.get(&slot) else {
@@ -12832,18 +12896,20 @@ impl App {
             _ => return slot,
         };
         // `NPC.cs:51740-51743`: `realLife = (int)ai[3]` when the wire carried
-        // the head's slot.
+        // the head's slot; `GetHurtByDebuff` (`NPC.cs:93132-93136`) drains
+        // that exact carrier, and `ai[3] <= 0` keeps the struck slot.
         if struck.ai[3] > 0.0 {
             let carrier = struck.ai[3] as u32;
-            if carrier != slot && self.net_npcs.contains_key(&carrier) {
+            if carrier != slot
+                && self
+                    .net_npcs
+                    .get(&carrier)
+                    .is_some_and(|m| m.kind == head && m.hp > 0)
+            {
                 return carrier;
             }
         }
-        self.net_npcs
-            .iter()
-            .find(|(_, m)| m.kind == head && m.hp > 0)
-            .map(|(s, _)| *s)
-            .unwrap_or(slot)
+        slot
     }
 
     /// `NPC.netAlways` (`NPC.cs:6161`): the `SetDefaults` rows that set it
@@ -12917,8 +12983,8 @@ impl App {
             vy: npc.vy,
             center: Vec2::new(cx, cy),
             section: (
-                net::section_x(npc.x as i32 / TILE_PX as i32),
-                net::section_y(npc.y as i32 / TILE_PX as i32),
+                net::section_x((npc.x as i32) >> 4),
+                net::section_y((npc.y as i32) >> 4),
             ),
             // `NPC.UpdateNetworkCode` gates the `60` on
             // `townNPC && TypeToDefaultHeadIndex(type) > 0` (`NPC.cs:91860`);
@@ -13485,10 +13551,10 @@ impl App {
 
     /// S1-I-4d: drain the projectile outbox through the existing `27`/`29`
     /// wires, in the direction the role dictates. W4-g52: the host's `27`
-    /// broadcast rides the `case 27` fan-out (`NetMessage.cs:1774-1800` тАФ
+    /// broadcast rides the `case 27` fan-out (`NetMessage.cs:1879-1905` тАФ
     /// flag3 or section-active) and runs the skipped-flag motion at the
     /// same site; a targeted `SyncTo` clears that player's flag
-    /// (`:1821-1823`). The `29` kill rides the default arm (`:1801-1811`).
+    /// (`:1926-1928`). The `29` kill rides the default arm (`:1906-1917`).
     fn drain_proj_outbox(&mut self) {
         use crate::app::net_proj_sync::ProjSend;
         let outbox = std::mem::take(&mut self.net_proj_outbox);
@@ -13505,20 +13571,40 @@ impl App {
                                 continue;
                             }
                             // F080 c0323: `st` was snapshotted at the 60 Hz
-                            // decision tick; the 10 Hz drain may run after the
-                            // slot was killed and reused. The C# `case 27`
-                            // read `Main.projectile[number]` synchronously in
-                            // the same `Update` (`MessageBuffer.cs:1881-1902`),
-                            // so derive the fan-out context (flag3, section)
-                            // from the SNAPSHOT body, never the live slot, and
-                            // run the skipped-flag motion only on the occupant
-                            // whose key still matches `st.key` (`spawn_sync`
-                            // resets `SlotNet`, `net_proj_sync.rs:189`).
+                            // decision tick; the drain now runs on that SAME
+                            // 60 Hz step (c3134), but the slot may still have
+                            // been killed and reused inside it. The C#
+                            // `case 27` fan-out read the live
+                            // `Main.projectile[number]` synchronously in the
+                            // same tick (`NetMessage.cs:1881-1904`), so the
+                            // fan-out context (flag3, section) reads the LIVE
+                            // occupant only while its key still matches
+                            // `st.key` and falls back to the SNAPSHOT body
+                            // otherwise; the skipped-flag motion runs only on
+                            // the original occupant (`spawn_sync` resets
+                            // `SlotNet`, `net_proj_sync.rs:189`).
                             let kind = st.kind.max(0) as u16;
-                            let ai_style =
-                                crate::projectile::proj_data(kind).map_or(255, |d| d.ai_style);
-                            let net_important = crate::projectile::proj_data(kind)
-                                .is_some_and(|d| d.net_important);
+                            // `NetMessage.cs:1882`: `flag3` reads the LIVE
+                            // `Main.projectile[number]` fields (`aiStyle`,
+                            // `netImportant`). Runtime setters flip
+                            // `net_important` on kinds with no `proj_data` row
+                            // (861, accessory pets), so the live occupant feeds
+                            // the fan-out context; the static table is only the
+                            // stale-snapshot fallback (c3136).
+                            let same_occupant = self.projectiles.key_of(slot) == st.key;
+                            let (ai_style, net_important) = if same_occupant {
+                                let p = &self.projectiles.slots()[slot];
+                                (
+                                    crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style),
+                                    p.net_important,
+                                )
+                            } else {
+                                (
+                                    crate::projectile::proj_data(kind).map_or(255, |d| d.ai_style),
+                                    crate::projectile::proj_data(kind)
+                                        .is_some_and(|d| d.net_important),
+                                )
+                            };
                             let ignores_sections = crate::app::net_proj_sync::sync_ignores_sections(
                                 kind,
                                 crate::projectile::proj_pet(kind),
@@ -13533,13 +13619,12 @@ impl App {
                                 ignores_sections,
                                 section,
                             };
-                            // The flag motion (`:1779-1795`): flag3 clears
-                            // every flag; otherwise each broadcast-open
-                            // client's flag = !section_active. The host's
-                            // own sends have no ignoreClient, and the
-                            // not-connected legs never write — snapshot
+                            // The flag motion (`NetMessage.cs:1883-1901`):
+                            // flag3 clears every flag; otherwise each
+                            // broadcast-open client's flag = !section_active.
+                            // The host's own sends have no ignoreClient, and
+                            // the not-connected legs never write — snapshot
                             // the closed slots' flags around the motion.
-                            let same_occupant = self.projectiles.key_of(slot) == st.key;
                             let flag3 = ignores_sections;
                             let closed: Vec<(u8, bool)> = if flag3 || !same_occupant {
                                 Vec::new()
@@ -13566,10 +13651,11 @@ impl App {
                             );
                         }
                         ProjSend::SyncTo { state, client } => {
-                            // The targeted arm (`:1821-1823`): the player's
-                            // skipped flag clears, the send always lands. The
-                            // clear only touches the occupant that still holds
-                            // the snapshot's key (c0323).
+                            // The targeted arm (`NetMessage.cs:1926-1928`):
+                            // the player's skipped flag clears, the send
+                            // always lands. The clear only touches the
+                            // occupant that still holds the snapshot's key
+                            // (c0323).
                             let (_, slot, _) = net::projectile_key_parts(state.key);
                             if slot < crate::projectile::MAX_PROJECTILES
                                 && self.projectiles.key_of(slot) == state.key
@@ -13592,8 +13678,8 @@ impl App {
                             client.send(&C2s::Projectile(Box::new(state)))
                         }
                         ProjSend::Kill { key, x, y } => {
-                            // `NetMessage.cs:852-855` тАФ the entry position
-                            // rides verbatim (`Projectile.cs:77256`).
+                            // `NetMessage.cs:860-863` — the entry position
+                            // rides verbatim (`Projectile.cs:71782`).
                             client.send(&C2s::ProjectileDead { key, x, y })
                         }
                     }
@@ -13677,8 +13763,8 @@ impl App {
             // W4-c28: the catch-all NPC buff send drain — the AI/timer lane
             // (`update_npcs`, which runs in the npcs phase before this net
             // phase) mutates buffs without a sim-pass drain; the C# sends
-            // inline at each `NPC.AddBuff` (`NPC.cs:89932-89935` client `53`
-            // / `:89979-89982` host `54`). The sim-pass drains already took
+            // inline at each `NPC.AddBuff` (`NPC.cs:91190-91198` client `53`
+            // / `:91243-91245` host `54`). The sim-pass drains already took
             // the player-hit queues; this catches the rest, once per step.
             self.drain_npc_buff_sends();
             steps += 1;
@@ -13846,7 +13932,7 @@ impl App {
                     let slot = self.last_item_update as i16;
                     let st = Self::item_state_of(slot, &self.items[self.last_item_update]);
                     self.net_item_last.insert(slot, st);
-                    // W4-g52 тАФ the `SendData(21)` pre-switch
+                    // W4-g52 — the `SendData(21)` pre-switch
                     // (`NetMessage.cs:89-100`): instanced never syncs, air
                     // rewrites to `151`.
                     if let Some(msg) =
@@ -15225,13 +15311,13 @@ impl App {
     }
 
     /// W4-c28: the PVP-toggle click's `30 TogglePVP` send
-    /// (`Main.cs:42694`, `NetMessage.SendData(30, -1, -1, null, myPlayer)`).
+    /// (`Main.cs:43827`, `NetMessage.SendData(30, -1, -1, null, myPlayer)`).
     /// The site has NO netMode guard of its own тАФ `SendData`'s own
     /// `netMode == 0` return (`NetMessage.cs:83-86`) drops it in SP, so the
     /// port's role match is the whole gate. Client: one `30` to the host
     /// (the writer reads `Main.player[number].hostile` at send time,
-    /// `NetMessage.cs:856-859` тАФ the flip already landed). Host: the
-    /// broadcast fan-out (`NetMessage.cs:1801-1811`'s default arm); the host
+    /// `NetMessage.cs:864-867` тАФ the flip already landed). Host: the
+    /// broadcast fan-out (`NetMessage.cs:1906-1916`'s default arm); the host
     /// is player slot 0 (`Main.myPlayer`), so the body's id is 0 тАФ the port's
     /// `local_id` is 0 while hosting (the client's assigned id is its own).
     /// The host apply/relay + the team-coloured chat fan-out are W4-g48's
@@ -15338,11 +15424,11 @@ impl App {
         }
     }
 
-    /// W4-c28: a client-side `NPC.AddBuff` (`NPC.cs:89932-89935`): the `53`
+    /// W4-c28: a client-side `NPC.AddBuff` (`NPC.cs:91190-91198`): the `53`
     /// body addressed by the host's slot (`NetMessage.cs:1019-1022` тАФ
     /// `(short)number, (ushort)number2, (short)number3`). Client-only: the
     /// host's own AddBuff fan-out is the `54` full list
-    /// (`NPC.cs:89979-89982`, the same drain's host arm).
+    /// (`NPC.cs:91243-91245`, the same drain's host arm).
     pub(crate) fn send_npc_add_buff(&self, idx: usize, buff_type: u16, time: i32) {
         let NetRole::Client(client) = &self.net else {
             return;
@@ -15363,8 +15449,8 @@ impl App {
     /// W4-c28: drain the per-NPC buff send queue the buff engine fills
     /// (`NpcBuffs::net_sends`). The C# has two role-gated branches at the
     /// same `NPC.AddBuff` site: the client's `53` BEFORE the apply
-    /// (`NPC.cs:89932-89935`) and the host's `54` full list AFTER it
-    /// (`:89979-89982`). The port keeps two queues: `client_sends` lands
+    /// (`NPC.cs:91190-91198`) and the host's `54` full list AFTER it
+    /// (`:91243-91245`). The port keeps two queues: `client_sends` lands
     /// right after the immune guard (so the same-id and 20-debuff reject
     /// paths still report) and `net_sends` at the accepted write. The drain
     /// picks the wire by role: the client sends one `53` per queued pair
@@ -15372,7 +15458,7 @@ impl App {
     /// sends per AddBuff call, but the list body is identical within a
     /// pass тАФ the last write wins, the same bytes). SP: the queue drops.
     /// W4-c28: the expiry-sweep latch (`NpcBuffs::expired_send`,
-    /// `NPC.cs:91896-91908`) rides the same host arm тАФ the decision layer
+    /// `NPC.cs:93158-93169`) rides the same host arm тАФ the decision layer
     /// (`net_npc_sync::expired_buff_sweep`) gates it, one `54` per expired
     /// sweep, coalesced with an AddBuff in the same pass.
     /// Runs at the sim-pass tails that mutate NPC buffs (the melee hit,
@@ -15382,7 +15468,7 @@ impl App {
             1 => {
                 for idx in 0..self.npcs.len() {
                     // The client's sweep returns before the send
-                    // (`NPC.cs:91892-91895`) тАФ the latch drops, no wire.
+                    // (`NPC.cs:93154-93157`) тАФ the latch drops, no wire.
                     self.npcs[idx].buffs.expired_send = false;
                     // W4 B7: a client sends `53`, never `54`; the host intent
                     // (`net_sends`, queued at the accepted write) drops here.
@@ -15403,7 +15489,7 @@ impl App {
                     self.npcs[idx].buffs.client_sends.clear();
                     let added = !self.npcs[idx].buffs.take_net_sends().is_empty();
                     // W4-c28: the expired-sweep's `flag` latch
-                    // (`NPC.cs:91896-91908`). The decision layer owns the
+                    // (`NPC.cs:93158-93169`). The decision layer owns the
                     // host-only gate; the sweep ran inside `update_buffs_tick`
                     // with no netMode, so the latch rides here.
                     let expired = std::mem::take(&mut self.npcs[idx].buffs.expired_send);
@@ -15415,7 +15501,7 @@ impl App {
                         &mut sweep,
                     );
                     // One `54` full list per touched NPC per pass тАФ the AddBuff
-                    // fan-out (`:89979-89982`) and the expiry sweep
+                    // fan-out (`:91243-91245`) and the expiry sweep
                     // (`:91905-91908`) both write the SAME current list, so a
                     // pass that did both coalesces to one (last write wins,
                     // the same bytes тАФ the recorded deviation).
@@ -15455,7 +15541,7 @@ impl App {
         }
     }
 
-    /// `Player.PlayGuitarChord` (`Player.cs:46671-46703`): the chord ladder
+    /// `Player.PlayGuitarChord` (`Player.cs:47162-47195`): the chord ladder
     /// over `range` (the `58` pitch), six `1/6` bands picking int types
     /// 49/48/47/51/52/50. The bad-luck roll (`RollOnlyBadLuckExtreme(10)`,
     /// `Luck.cs:53-60`) draws on `Main.rand` тАФ the net replay's bare stream
@@ -15486,7 +15572,7 @@ impl App {
         self.audio.play_instrument_int(sound_type, cx, cy, pitch_offset);
     }
 
-    /// `Player.PlayDrums` (`Player.cs:46705-46748`): the drum ladder over
+    /// `Player.PlayDrums` (`Player.cs:47197-47245`): the drum ladder over
     /// `range`, ten `1/10` bands picking int types 59/58/53/57/62/61/54/56/
     /// 55/60. No luck roll, no pitch offset (the default 0). W4-g49.
     fn play_drums(&mut self, cx: f32, cy: f32, range: f32) {
@@ -15544,7 +15630,7 @@ impl App {
     }
 
     /// `WorldGen.CheckAchievement_RealEstateAndTownSlimes`
-    /// (`WorldGen.cs:5659-5677`): the housed-NPC census тАФ every active,
+    /// (`WorldGen.cs:5568-5586`): the housed-NPC census тАФ every active,
     /// non-homeless NPC marks its `type`; the 25-type real-estate set fires
     /// progression 17, the 8-town-slime set fires 26. The port's `cs_id` is
     /// the C# `NPC.type`; the town slimes (670/678-684) have no ported kind,
@@ -15572,7 +15658,7 @@ impl App {
         }
     }
 
-    /// `Main.teamColor` (`Main.cs:6657-6662`): the six team colours, index 0
+    /// `Main.teamColor` (`Main.cs:6942-6947`): the six team colours, index 0
     /// white (no team) through 5 pink.
     fn team_color(team: u8) -> net::Rgb {
         const COLORS: [(u8, u8, u8); 6] = [
@@ -15697,10 +15783,10 @@ impl App {
 
     /// A client-side catch on a networked NPC: the `70` body addressed by
     /// the host's slot (`NPC.CatchNPC`'s `netMode == 1` send,
-    /// `NPC.cs:79901-79905`). The local npcs Vec is the slot-keyed store
+    /// `NPC.cs:80873-80877`). The local npcs Vec is the slot-keyed store
     /// rebuilt in slot order, so the index maps through `net_npc_slots`
     /// (the `send_npc_strike` convention). The C# also deactivates the
-    /// slot LOCALLY (`:79903`) тАФ the store entry leaves with it so a
+    /// slot LOCALLY (`:80875`) тАФ the store entry leaves with it so a
     /// rebuild cannot resurrect the caught NPC before the host's
     /// despawn `23` lands.
     pub(crate) fn send_catch_npc(&mut self, idx: usize) {
@@ -15719,7 +15805,7 @@ impl App {
     }
 
     /// A client-side critter release: the `71` body (`NPC.ReleaseNPC`'s
-    /// `netMode == 1` send, `NPC.cs:80109-80112`,
+    /// `netMode == 1` send, `NPC.cs:81081-81084`,
     /// `NetMessage.cs:1128-1133`).
     pub(crate) fn send_release_npc(&self, x: i32, y: i32, npc_type: i32, style: i32) {
         let NetRole::Client(client) = &self.net else {
@@ -15737,7 +15823,7 @@ impl App {
     /// `fromNet: false` send, `NPC.cs:82201`). On a CLIENT the body is
     /// addressed by the host's slot and the generation the `23` push
     /// delivered; on the HOST the same site sends `SendData(28, -1, -1, ...)`
-    /// and `NetMessage.cs:1751-1762` fans it out to the connected clients
+    /// and `NetMessage.cs:1856-1865` fans it out to the connected clients
     /// (a14-c01-2).
     /// W4-g51 id-162: the client send also PUSHES the pending-damage entry
     /// (`NPC.PushPendingDamage`, `NPC.cs:81221` тЖТ `:90672-90685`) and folds
@@ -15754,7 +15840,7 @@ impl App {
         landed_damage: i32,
     ) {
         // `NPC.cs:82201` runs on the SERVER too: `SendData(28, -1, -1, ...)`
-        // reaches `NetMessage.cs:1751-1762`'s fan-out, which relays the
+        // reaches `NetMessage.cs:1856-1865`'s fan-out, which relays the
         // validated body to every broadcast-open client whose section holds
         // the NPC (`life <= 0` bypasses the section filter). The port had
         // only the client leg here, so the host's own hits never reached its
@@ -15917,7 +16003,7 @@ impl App {
     }
 
     /// `NPC.TransformCopperSlime` / `TransformElderSlime`'s client sends
-    /// (`NPC.cs:19164`/`:19140`): on a client the transform request goes
+    /// (`NPC.cs:19212`/`:19188`): on a client the transform request goes
     /// to the host as `140` kind 1/2 with the NPC slot; the host applies
     /// (`MessageBuffer.cs:4250-4260`). The local unlock/Transform half is
     /// the host's answer (the `7` re-push + the `23` transform update).
@@ -16001,7 +16087,7 @@ impl App {
         }
     }
 
-    /// `Player.TrySwitchingLoadout`'s `147` send (`Player.cs:5674` тЖТ
+    /// `Player.TrySwitchingLoadout`'s `147` send (`Player.cs:5671` тЖТ
     /// `NetMessage.cs:1624-1628`): `(byte)whoAmI + (byte)loadoutIndex` + the
     /// `hideVisibleAccessory` ushort (`WriteAccessoryVisibility`,
     /// `NetMessage.cs:1882-1893`, bit i per slot). On a client it goes to the
@@ -16045,7 +16131,7 @@ impl App {
 /// `PlayerItemSlotID`'s M6-NET-1 subset (`Terraria/ID/PlayerItemSlotID.cs`) тАФ
 /// the slot arithmetic the C# inventory messages use.
 /// `NetMessage.WriteAccessoryVisibility` (`NetMessage.cs:1882-1893`): the
-/// `hideVisibleAccessory` `bool[10]` (`Player.cs:1708`) packed into one
+/// `hideVisibleAccessory` `bool[10]` (`Player.cs:1692`) packed into one
 /// `ushort` тАФ bit `i` set when slot `i` is hidden. The reader unpacks it
 /// (`MessageBuffer.ReadAccessoryVisibility`, `:4494-4501`).
 fn accessory_visibility_mask(hide: &[bool; 10]) -> u16 {
@@ -21000,7 +21086,7 @@ mod handshake_tests {
     }
 
     /// W4-g55 `147 SyncLoadout` тАФ a local `TrySwitchingLoadout` sends the `147`
-    /// (`Player.cs:5674`); the host forces the subject to the sender
+    /// (`Player.cs:5671`); the host forces the subject to the sender
     /// (`MessageBuffer.cs:4332`) and stores the peer's loadout
     /// (stored-not-simulated тАФ no per-peer equipment arrays).
     #[test]
@@ -26841,7 +26927,7 @@ mod message_family_tests {
         );
     }
 
-    /// The `53` client send (`NPC.cs:89932-89935`): a melee on-hit debuff on
+    /// The `53` client send (`NPC.cs:91190-91198`): a melee on-hit debuff on
     /// a joined client queues one `AddNpcBuff` per accepted pair, addressed
     /// by the HOST slot; the host applies it and pushes the `54` back.
     #[test]
@@ -26878,7 +26964,7 @@ mod message_family_tests {
         assert!(host_bar.find_buff_index(395).is_some(), "PotentAcid landed on the host");
     }
 
-    /// The host's `54` fan-out (`NPC.cs:89979-89982`): an AddBuff on the
+    /// The host's `54` fan-out (`NPC.cs:91243-91245`): an AddBuff on the
     /// host's own NPC queues the list; the drain broadcasts it the same
     /// pass (the C# sends inline at the AddBuff site).
     #[test]
@@ -26902,7 +26988,7 @@ mod message_family_tests {
 
     /// The catch-all buff drain: an AI-side buff mutation (no sim-pass drain)
     /// still rides one `54` on the next 60 Hz net step тАФ the C# sends inline
-    /// at `NPC.AddBuff` (`NPC.cs:89979-89982`); the port's net-phase drain
+    /// at `NPC.AddBuff` (`NPC.cs:91243-91245`); the port's net-phase drain
     /// picks up the queue the npcs phase left. One send per touched NPC, not
     /// per tick (the queue is taken, so an unchanged bar sends nothing).
     #[test]
@@ -26964,7 +27050,7 @@ mod message_family_tests {
     }
 
     /// W4-c28: the client's expiry latch drops with no wire тАФ the C# sweep
-    /// returns before the flag on `netMode == 1` (`NPC.cs:91892-91895`), so
+    /// returns before the flag on `netMode == 1` (`NPC.cs:93154-93157`), so
     /// the port's drain clears the latch instead of sending.
     #[test]
     fn the_client_expiry_latch_drops_without_a_wire() {

@@ -19,7 +19,7 @@ fn blocks_water_drawing_behind_self(kind: u16) -> bool {
 impl WaterfallManager {
     /// `WaterfallManager.DrawWaterfall`. Returns the pass's
     /// `Main.ambientWaterfallX/Y/Strength` + `Main.ambientLavafallX/Y/Strength`
-    /// stores (`WaterfallManager.cs:960-965`), in that order.
+    /// stores (`WaterfallManager.cs:962-967`), in that order.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_waterfall(
         &mut self,
@@ -406,7 +406,7 @@ impl WaterfallManager {
                 // Every quad the geometry arms push this step belongs to the
                 // walked cell `(num13, num14)` at `GetAlpha`'s opacity — the
                 // `DrawWaterfall(int, ...)` overload's `(x, y, opacity)`
-                // arguments (`WaterfallManager.cs:969`), which the shimmer
+                // arguments (`WaterfallManager.cs:971`), which the shimmer
                 // consumer needs for its vertex colours. Filled below,
                 // before the cell advances.
                 let quad_mark = out.len();
@@ -867,7 +867,7 @@ fn stylize_color(
     ]
 }
 
-/// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1030-1044`).
+/// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1032-1046`).
 #[allow(clippy::too_many_arguments)]
 fn get_alpha(
     alpha: f32,
@@ -884,7 +884,7 @@ fn get_alpha(
         1 => 1.0,
         14 => 0.8,
         25 => 0.75,
-        // `:1037`: `(wall != 0 && (showInvisible || (wall != 318 &&
+        // `:1039`: `(wall != 0 && (showInvisible || (wall != 318 &&
         // !invisibleWall()))) || !(y < worldSurface)` — the Echo-coated wall
         // (or the glass wall 318) skips the damp unless the invisible-view
         // latch is on.
@@ -905,7 +905,7 @@ fn get_alpha(
     num
 }
 
-/// `WaterfallManager.AddLight` (`WaterfallManager.cs:1067-1116`): the per-cell
+/// `WaterfallManager.AddLight` (`WaterfallManager.cs:1069-1163`): the per-cell
 /// glow of a waterfall. Only the lava fall, the disco fall, the gemspark falls
 /// (15-21), the shimmer fall (25) and the fountain (26) emit light; every other
 /// waterfall type returns black.
@@ -938,7 +938,7 @@ fn add_light(kind: i32, mouse_text: u8, disco: [u8; 3]) -> [f32; 3] {
     }
 }
 
-/// `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1046-1065`): where the
+/// `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1048-1067`): where the
 /// fall is lit, a 1-in-20000 draw scaled by the brightest channel over 30 spawns
 /// a `Dust` 43 sparkle beside the stream. `Dust.NewDust` re-draws the point
 /// inside its 10x8 request box (`Dust.cs:170-171`), so the sparkle lands at a
@@ -1002,7 +1002,7 @@ fn try_sparkling(
             let offset_y = rng.next_range(0, 4) + 4;
             // `Dust.NewDust` keeps drawing after the position: the velocity
             // pair (`:172-173`, discarded because TrySparkling zeroes it at
-            // `WaterfallManager.cs:1062`), the frame row (`:175`) and the
+            // `WaterfallManager.cs:1064`), the frame row (`:175`) and the
             // scale (`:190-191`, `Scale` 0.5). Consuming them keeps the
             // substituted stream aligned with the C# draw order.
             let _vel_x = rng.next_range(-20, 21);
@@ -1124,7 +1124,7 @@ mod tests {
         assert!(!solid_tile(&t));
     }
 
-    /// `WaterfallManager.StylizeColor` (`WaterfallManager.cs:993-1025`) has no
+    /// `WaterfallManager.StylizeColor` (`WaterfallManager.cs:989-1030`) has no
     /// case 14: the honey fall rides the raw byte multiply at its flat 0.8
     /// opacity. With a 0.5 grey light the output is hand-derivable —
     /// `(int)(0.5 * 255 * 0.8) = 102 -> 0.4`, alpha `(int)(255 * 0.8) = 204`.
@@ -1136,11 +1136,11 @@ mod tests {
         );
     }
 
-    /// `WaterfallManager.GetAlpha`'s wall gate (`WaterfallManager.cs:1037`):
+    /// `WaterfallManager.GetAlpha`'s wall gate (`WaterfallManager.cs:1039`):
     /// `wall != 0 && (showInvisible || (wall != 318 && !invisibleWall()))`,
     /// OR'd with the below-`worldSurface` dim — both dim to `0.6 * Alpha`.
     /// (g73's union witness; the latch form feeds `show_invisible` from
-    /// `WaterfallManager::set_show_invisible`, the `:1120` head latch.)
+    /// `WaterfallManager::set_show_invisible`, the `:1167` head latch.)
     #[test]
     fn get_alpha_wall_gate_matches_the_csharp() {
         let mut w = World::new("test".into(), 40, 40);
@@ -1166,14 +1166,14 @@ mod tests {
         assert_eq!(get_alpha(1.0, 100, 1, 30, 0, &t, &w, 5, false), 1.0);
         assert_eq!(get_alpha(1.0, 100, 14, 30, 0, &t, &w, 5, false), 0.8);
         assert_eq!(get_alpha(1.0, 100, 25, 30, 0, &t, &w, 5, false), 0.75);
-        // The last-10-steps fade multiplies after the gate (`:1039-1042`):
+        // The last-10-steps fade multiplies after the gate (`:1041-1044`):
         // wall-dimmed 0.6 x the k=99 fade 0.1.
         assert!((get_alpha(1.0, 100, 0, 10, 99, &t, &w, 5, true) - 0.06).abs() < 1e-6);
     }
 
     /// `TrySparkling` is the only randomness in the waterfall walk: one
     /// 1-in-20000 roll per lit fall per frame, keyed on the frame-derived
-    /// seed (`WaterfallManager.cs:1046-1065`). The grant must be a pure
+    /// seed (`WaterfallManager.cs:1048-1067`). The grant must be a pure
     /// function of (seed, position, direction, light colour) — two managers
     /// on the same frame must grant the exact same spawn point or none.
     #[test]
@@ -1236,7 +1236,7 @@ mod tests {
             &mut second,
         );
         assert_eq!(first, second);
-        // A dark fall never rolls (`r/g/b` gate, `WaterfallManager.cs:1052`).
+        // A dark fall never rolls (`r/g/b` gate, `WaterfallManager.cs:1050`).
         let mut dark = Vec::new();
         try_sparkling(
             &mut UnifiedRandom::new(seed as i32),

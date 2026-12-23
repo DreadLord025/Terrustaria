@@ -3304,8 +3304,9 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // (`:719-722`) and `Flames[8]` (`Images/Flame_8`) the style-23 wing
     // overlay (`:1010-1017`).
     for name in [
-        "Extra_73", "Extra_143", "Extra_278", "Extra_105", "Extra_277", "Extra_275", "Extra_38",
-        "Flame_8",
+        "Extra_73", "Extra_143", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
+        "Extra_276", "Extra_100", "JackHat", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
+        "Extra_38", "Flame_8",
     ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
@@ -3339,6 +3340,23 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         let name = format!("Armor/Armor_{slot}");
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
             images.push(img);
+        }
+    }
+    // `AssetInitializer.cs:470-477`: the legacy (non-composite) torso arrays
+    // `TextureAssets.ArmorBody` / `FemaleBody` (`Images/Armor_Body_{n}` /
+    // `Images/Female_Body_{n}`) — only the `UsesNewFramingCode`-false body
+    // slots (107..=164) draw them (`PlayerDrawLayers.cs:1928-1946`). Retail
+    // 1.4.6.2 ships no files for those slots, so the loads miss and the
+    // slots stay the null asset (the same no-draw as the C#).
+    for slot in 1..crate::id_tables::ARMOR_BODY_COUNT {
+        if crate::id_tables::body_uses_new_framing(slot as i16) {
+            continue;
+        }
+        for prefix in ["Armor_Body", "Female_Body"] {
+            let name = format!("{prefix}_{slot}");
+            if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+                images.push(img);
+            }
         }
     }
     // W4-g58 retire: the chat-portrait sheets (`NPCID.Sets.NPCPortraits`,
@@ -3984,12 +4002,17 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_153", // VortexHornetQueen 426 (:23412)
     "Glow_154", // SolarSolenian 419 (:25152/:26193)
     "Glow_155", // SolarDrakomire 415 (:26184)
+    "Glow_156", // SolarDrakomireRider 416 (:25638)
     "Glow_157", // SolarCrawltipedeHead 412 (:26176, 157+type-412)
     "Glow_158", // SolarCrawltipedeBody 413
     "Glow_159", // SolarCrawltipedeTail 414
     "Glow_160", // SolarSroller 417 (:26213)
     "Glow_161", // SolarCorite 418 (:26152)
     "Glow_163", // SolarSpearman 518 (:26234)
+    "Glow_164", // MartianWalker 520 body (:26523)
+    "Glow_165", // MartianWalker 520 cannon (:26542)
+    "Extra_56", // MartianWalker 520 cannon (:26541)
+    "Extra_78", // DrawElderEye (:22731; DD2LanePortal 549 :24650)
     "Glow_172", // DesertDjinn 533 (:26275)
     "Glow_175", // StardustChainsaw item 3463 (Item.cs:31064)
     "Glow_176", // StardustDrill item 3464

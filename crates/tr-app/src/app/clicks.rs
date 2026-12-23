@@ -3556,8 +3556,9 @@ impl App {
         self.npc_chat_text.clear(); // `:40685`
         crate::chest::play_menu_sound(self, 11); // `:40688`
         self.npc_chat_last_hovered = -1;
-        // W4-f30 — the Joja latches clear on the close (`NPC.cs:93772`).
-        crate::dryad_stardew::reset_joja_latches(self);
+        // `Main.CloseNPCChatOrSign` (`Main.cs:41760-41772`) does not touch the
+        // Joja latches; they clear only at the `NPC.GetChat` head
+        // (`NPC.cs:95052-95059`).
     }
 
     /// `FillInfoForEntry(null)` (`UIBestiaryEntryInfoPage.cs:111-119`) empties
@@ -3852,6 +3853,7 @@ impl App {
                 return;
             }
         } else if (self.inventory_open || self.player.as_ref().is_some_and(|p| p.dead))
+            && !self.mouse_interface_now()
             && self.ingame_options.button_layout.hit(self.hud_pointer())
         {
             // `IngameOptions.Open` (`IngameOptions.cs:56-82`): close the chat,
@@ -11798,10 +11800,10 @@ mod tests {
         );
     }
 
-    /// W4-g55 — `ToggleLoadoutShare` (`ItemSlot.cs:879-912`): the toggle flips
+    /// W4-g55 — `ToggleLoadoutShare` (`ItemSlot.cs:851-861`): the toggle flips
     /// the live share flag, and turning it ON clears the same slot's share in
     /// every stored loadout AND disables the share hint
-    /// (`DisableLoadoutShareHint`, `:886` → `Player.cs:394-401`); a non-share
+    /// (`DisableLoadoutShareHint`, `:858` → `Player.cs:390-397`); a non-share
     /// context refuses.
     #[test]
     fn w4_g55_toggle_loadout_share_flips_and_clears_the_stored_sets() {
@@ -11812,7 +11814,7 @@ mod tests {
         // The hint starts on (the static-ctor default, `Player.cs:412`).
         assert!(app.settings.show_loadout_share_hint);
         // Toggle ON: the live flag sets, the stored share clears, the hint
-        // disables (`ItemSlot.cs:886`).
+        // disables (`ItemSlot.cs:858`).
         assert!(app.toggle_loadout_share(8, 0));
         assert!(app.equip_slot_shared(8, 0));
         assert!(!app.player.as_ref().unwrap().loadouts[1].is_shared(0));
@@ -11853,8 +11855,9 @@ mod tests {
     /// M7-UI-2b — the coin (ctx 1) and ammo (ctx 2) rows became click
     /// surfaces. `Main.cs:41752-41782` draws them through `ItemSlot.Handle`,
     /// so a left click runs the shared action-0 move behind
-    /// `PickItemMovementAction`'s gate (`:1369-1371` coins, `:1372-1374` via
-    /// `FitsAmmoSlot`) and a right click the `:1700-1772` split.
+    /// `PickItemMovementAction`'s gate (`:1468-1473` coins, `:1474-1479` via
+    /// `FitsAmmoSlot`) and a right click the `:1682-1691` / `:1695-1750`
+    /// `PickupItemIntoMouse` pickup.
     const COIN_SLOT_0: Vec2 = Vec2::new(505.0, 110.0);
     const AMMO_SLOT_0: Vec2 = Vec2::new(540.0, 110.0);
 
@@ -12371,8 +12374,8 @@ mod tests {
             "exactly one sound: SoundEngine.PlaySound(7)"
         );
         assert_eq!(
-            app.audio.played_cues()[cues_before..],
-            ["Grab".to_string()],
+            app.audio.played_cues()[cues_before..].to_vec(),
+            vec!["Grab".to_string()],
             "the bank move chimes the case-7 Grab cue (SoundEngine.PlaySound(7))"
         );
     }
@@ -12463,8 +12466,8 @@ mod tests {
     }
 
     /// W4-g56 — Alt+left-click on a vault cell toggles its favorite
-    /// (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`; the cursor-3 arm
-    /// `:611-620` + `ToggleFavorited` `:873-877`, sound 12). The held item
+    /// (`canFavoriteAt[32]`, `ItemSlot.cs:361`; the cursor-3 arm
+    /// `:717-728` + `ToggleFavorited` `:845-849`, sound 12). The held item
     /// neither swaps nor merges — the override eats the press.
     #[test]
     fn w4_g56_alt_click_toggles_the_vault_favorite() {
@@ -12580,11 +12583,11 @@ mod tests {
         assert_eq!(
             app.player.as_ref().unwrap().banks[3][0].kind,
             5325,
-            "the 4131 → 5325 cycle (:1906-1910)"
+            "the 4131 → 5325 cycle (:1884-1888)"
         );
         assert_eq!(app.mouse_item.count, 0, "the pickup split never ran");
-        assert_eq!(app.stack_split, 30, ":2007");
-        assert!(!app.ui_right_press, ":2008");
+        assert_eq!(app.stack_split, 30, ":1985");
+        assert!(!app.ui_right_press, ":1986");
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `SwapEquip` ladder

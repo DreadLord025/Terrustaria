@@ -124,19 +124,19 @@ pub struct Settings {
     /// applies the live value when the world save writes its backups.
     pub world_rollbacks_to_keep: i32,
     /// `Main.graphics.IsFullScreen`, persisted as `"Fullscreen"` (`Put`
-    /// `Main.cs:4111`) and read back into `Main.startFullscreen` (`Get`
-    /// `:4292`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
-    /// The static default is **false** (`Main.cs:2149`, a plain static bool).
+    /// `Main.cs:4383`) and read back into `Main.startFullscreen` (`Get`
+    /// `:4548`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
+    /// The static default is **false** (`Main.cs:2331`, a plain static bool).
     pub fullscreen: bool,
     /// `Main.screenMaximized`, persisted as `"WindowMaximized"` (`Put`
-    /// `Main.cs:4112`, `Get` `:4293`). Static default **true**
-    /// (`Main.cs:67004`); applied only when neither borderless nor fullscreen
-    /// (`:4305-4309`).
+    /// `Main.cs:4384`, `Get` `:4549`). Static default **true**
+    /// (`Main.cs:1756`); applied only when neither borderless nor fullscreen
+    /// (`:4554-4569`).
     pub window_maximized: bool,
     /// `Main.screenBorderless`, persisted as `"WindowBorderless"` (`Put`
-    /// `Main.cs:4113`, `Get` `:4294`, mirrored into
-    /// `Main.PendingBorderlessState` at `:4296`). Static default **true**
-    /// (`Main.cs:67005`): vanilla's first run is a borderless window covering
+    /// `Main.cs:4385`, `Get` `:4550`, mirrored into
+    /// `Main.PendingBorderlessState` at `:4552`). Static default **true**
+    /// (`Main.cs:1758`): vanilla's first run is a borderless window covering
     /// the monitor (`SetDisplayModeAsBorderless`, `:52315-52338`).
     pub window_borderless: bool,
     /// `Main.graphics.PreferredBackBufferWidth`, persisted as `"DisplayWidth"`
@@ -520,13 +520,14 @@ impl Default for Settings {
             // `Main.WorldRollingBackupsCountToKeep = 2` (`Main.cs:1206`).
             world_rollbacks_to_keep: 2,
             // The display statics: `Main.startFullscreen` is a plain bool
-            // (default false, `Main.cs:2149`), `screenMaximized`/`screenBorderless`
-            // are true (`Main.cs:67004-67005`). C# seeds the pending resolution
-            // from the live `graphics.PreferredBackBufferWidth/Height`
+            // (default false, `Main.cs:2331`), `screenMaximized`/`screenBorderless`
+            // are true (`Main.cs:1756`/`:1758`). C# initialises the pending
+            // resolution to 800x600 (`Main.cs:2009-2011`), seeds it from the
+            // live `graphics.PreferredBackBufferWidth/Height`
             // (`Main.cs:4572-4575`) and, on the default borderless boot,
             // `SetDisplayModeAsBorderless` replaces it with the monitor bounds
             // (`Main.cs:53722-53724`). The port has no live backbuffer before
-            // the window exists, so 1600x900 is only its boot-window
+            // the window exists, so 1600x900 is only its headless boot-window
             // placeholder (`app/loop.rs`); c2279 (PARTIAL): the borderless boot
             // must still write the monitor bounds into this pair from
             // `app/loop.rs` / `ui/ingame_options.rs`.
@@ -2518,9 +2519,10 @@ mod tests {
     /// static defaults and `Preferences.Get`'s keep-the-default parse failure.
     #[test]
     fn the_display_block_reads_the_vanilla_keys() {
-        // `screenMaximized`/`screenBorderless` are true (`Main.cs:67004-67005`),
-        // `startFullscreen` is a plain false bool (`:2149`); the pending size is
-        // the boot backbuffer (the port's 1600x900, `app/loop.rs`).
+        // `screenMaximized`/`screenBorderless` are true (`Main.cs:1756`/`:1758`),
+        // `startFullscreen` is a plain false bool (`:2331`); C#'s static
+        // `PendingResolutionWidth/Height` are 800x600 (`:2009-2011`), while the
+        // port's 1600x900 is its headless boot-window placeholder (`app/loop.rs`).
         let d = Settings::default();
         assert!(!d.fullscreen);
         assert!(d.window_maximized);

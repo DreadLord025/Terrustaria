@@ -121,6 +121,9 @@
 //!    `:37272`) — the gate draw is consumed even when it rejects.
 //! 3. the dissolve trickle (`:37278-37285`): the same 3-draw shape,
 //!    ONE particle per `ai[3] % 10 == 1 && ai[3] > 120` tick.
+//! 4. the `NewNPC` getGoodWorld rolls (`NPC.cs:81731-81741`): ONE
+//!    `Next(3)` per spawn request (four in the latch, one for the boss)
+//!    when the world seed carries `FOR_THE_WORTHY`.
 //!
 //! The 438 devotee block draws NOTHING. `TargetClosest` is the
 //! deterministic Manhattan scan (`npc_target.rs`, S1-D-3p) — no draws.
@@ -128,7 +131,7 @@
 //! `Lighting.AddLight` draw nothing — except `NewNPC`'s getGoodWorld
 //! roll (`Main.rand.Next(3)` under `Main.getGoodWorld`,
 //! `NPC.cs:81731-81741`), burned in-step at each spawn request when the
-//! world carries `FOR_THE_WORTHY` (item 4 below). `HitEffect()`'s
+//! world carries `FOR_THE_WORTHY` (item 4 above). `HitEffect()`'s
 //! dust/gore is the
 //! cosmetic skip (the style73 precedent): the 437/9999 lane's 24
 //! ARGUMENT draws are burned in `style83_step` at the C# position (item
@@ -138,10 +141,6 @@
 //! (`death_hit_effect_dispatch`). The 438 orphan's own
 //! `HitEffect()` burst (30 × dust-5 + gores 900/901/901) rides the death
 //! pass unchanged.
-//!
-//! 4. the `NewNPC` getGoodWorld rolls (`NPC.cs:81731-81741`): ONE
-//!    `Next(3)` per spawn request (four in the latch, one for the boss)
-//!    when the world seed carries `FOR_THE_WORTHY`.
 //!
 //! The tablet dies with `ai[3] == 301` as in C#: `:37248` increments
 //! BEFORE the `:37249` `> 300f` test and the field is never reset (the

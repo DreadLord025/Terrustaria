@@ -226,8 +226,9 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
 /// `AI_202_TorchGodHelper` (`Projectile.cs:40581-40622`) — the Torch God's
 /// favour helper (1084): flies to the torch tile `ai[1]`/`ai[2]`, snaps the
 /// torch's frame to the favour style `ai[0]` on arrival and dies. The
-/// 4-dust trail's per-dust `Next(3)` noGravity pick stays on the stream
-/// (`:39938`); the dust bodies + the Item8 cue are the layer skips.
+/// 4-dust trail's `Dust.NewDust` internals + per-dust `Next(3)` noGravity pick
+/// stay on the stream (`:40604-40610`, c17770); the dust bodies are the layer
+/// skip and the Item8 cue queues through `wants_sound` (c17769).
 /// The torch reframe also sends `NetMessage.SendTileSquare(owner, num, num2,
 /// 1)` (`:40593`); the pool has no tile-square queue, so only the local
 /// `frameY` write runs and `net_update` stays untouched (no false `27` sync).
@@ -263,17 +264,20 @@ pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &m
         p.active = false;
         p.time_left = 0;
     }
-    // `:39928-39932` — the one-shot Item8 cue latch (the sound body is the
-    // skip; the localAI[0] latch state stays).
+    // `:39928-39932` (`:40597-40601`) — the one-shot Item8 cue latch.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
+        let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        p.wants_sound = Some((2, 8, c.x, c.y, 0.0, 1.0));
     }
-    // `:39933-39951` — the 4-dust trail: `TorchID.Dust[ai[0]]` picks the
-    // dust type (the body is the skip), each dust rolls one `Next(3)`
-    // noGravity pick (`:39938`). The `num3 == 66` disco arm writes only the
+    // `:39933-39951` (`:40602-40620`) — the 4-dust trail: `TorchID.Dust[ai[0]]`
+    // picks the dust type, each `Dust.NewDust(..., 4, 4, num3, ...)` spends its
+    // six internals + the per-type tweak before the `Next(3)` noGravity pick
+    // (`:40607`, c17770/c17772). The `num3 == 66` disco arm writes only the
     // skipped dust colour.
-    let _dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
+    let dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
     for _ in 0..4 {
+        new_dust_direct_draws(rng, dust_type, 4, 4);
         let _ = rng.next_range(0, 3); // the noGravity pick (`:39938`)
     }
 }
@@ -307,20 +311,18 @@ pub(crate) fn ai_snapping_stone(_p: &mut Projectile) {
 /// trail's per-tick `Next(num11)` gate + taken-branch
 /// `NextVector2Circular(4,2)` pair (`:37030-37048`). The dust bodies are the
 /// skip; the explicit gates stay.
-pub(crate) fn ai_glacier_fang_shot(
+pub(crate) fn ai_glacier_fang_shot_pre(
     p: &mut Projectile,
     who_am_i: usize,
-    world: &World,
     owner: Option<(f32, f32)>,
     mut player: Option<&mut crate::player::Player>,
     rng: &mut dyn DropRng,
-) -> (Option<i32>, bool) {
-    // `:36906` — the pre-increment charge snapshot (the trail gate reads it).
-    let num = p.ai[0];
+) -> (Option<i32>, bool, bool, bool) {
     // `:37594` — the release-state `Damage()`: C# calls it inside the
     // `ai[1] != 1` transition, ahead of `Update`'s per-sub-step `Damage()`
-    // (`:17089`). The pool arm runs it through `damage_pve_boxed` (the AI
-    // cannot reach the NPC slice).
+    // (`:17089`). It runs between this pre-phase and
+    // [`ai_glacier_fang_shot_post`] (the dispatch owns the NPC slice), ahead
+    // of the CanHit kill and the release burst/trail dust draws (c17775).
     let mut release_damage = false;
     // `:36948` — `SetDummyItemTime(slowMagicUseTime)` every charge tick. The
     // pool cannot write the App's swing/item timers from here, so the value
@@ -328,8 +330,11 @@ pub(crate) fn ai_glacier_fang_shot(
     // `PlayerWrites` queue); `None` outside the charge state.
     let mut dummy_item_time: Option<i32> = None;
     let channel = player.as_deref().is_some_and(|pl| pl.channel);
+    let mut just_released = false;
+    let release_branch;
     // `:36907-36955` — the charge state.
     if channel && p.ai[1] == 0.0 {
+        release_branch = false;
         let num2 = std::f32::consts::FRAC_PI_2;
         // `:36910-36914` — the hand anchor + the position snap.
         let vector = match player.as_deref() {
@@ -386,9 +391,12 @@ pub(crate) fn ai_glacier_fang_shot(
         };
         p.pos += -p.vel + heading * (34.0 + p.ai[0] / 10.0);
         // `:36937-36945` — the every-20-tick charge cue + the mana pay
-        // (<=60). The sound body is the skip; the pay rides check_mana.
+        // (<=60). The GlacierFang_Charging cue queues through `wants_sound`
+        // (`:37555`, c17773); the pay rides check_mana.
         if (p.ai[0] as i32) % 20 == 0 && p.sound_delay == 0 && p.ai[0] != 0.0 {
             p.sound_delay = 2;
+            let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            p.wants_sound = Some((2, 210, c.x, c.y, 0.0, 1.0));
             if (p.ai[0] as i32) <= 60 {
                 if let Some(pl) = player.as_deref_mut() {
                     let mana = crate::registry::item(pl.channel_item).map_or(0, |it| it.mana);
@@ -429,9 +437,17 @@ pub(crate) fn ai_glacier_fang_shot(
             }
         }
     } else {
-        // `:36956-37008` — the release state.
+        // `:36956-37008` — the release state: the transition up to the
+        // `Damage()` point (`:37594`); the CanHit kill, the 15-dust burst and
+        // the flight updates follow in [`ai_glacier_fang_shot_post`].
+        release_branch = true;
         if p.ai[1] != 1.0 {
+            just_released = true;
             p.ai[1] = 1.0;
+            let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            // `:37576` — `PlaySound(SoundID.GlacierFang_Muzzle, Center, 0.2f)`:
+            // 0.2 is the pitch offset (`SoundEngine.cs:88`), volume 1 (c17773).
+            p.wants_sound = Some((2, 201, c.x, c.y, 0.2, 1.0));
             p.net_update = true;
             // `:36963-36968` — the charge fraction + the release jitter.
             let mut num5 = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
@@ -454,14 +470,28 @@ pub(crate) fn ai_glacier_fang_shot(
                 p.penetrate = num6;
                 release_damage = true;
             }
-            // `:36980-36983` — the blocked line to the owner kills the shot.
-            let player_center = player
-                .as_deref()
-                .map(|pl| {
-                    let (x, y) = pl.center();
-                    Vec2::new(x, y)
-                })
-                .unwrap_or(Vec2::ZERO);
+        }
+    }
+    (dummy_item_time, release_damage, just_released, release_branch)
+}
+/// The post-`Damage()` half of `AI_208_GlacierFangShot`
+/// (`Projectile.cs:37596-37666`), run after the dispatch's boxed `Damage()`
+/// call so the damage walk's crit/DamageVar draws stay ahead of the burst and
+/// trail dust draws (c17775/c17776). `num` is the pre-increment `ai[0]`
+/// snapshot the charge-tick trail gate reads (`:37641`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ai_glacier_fang_shot_post(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    num: f32,
+    just_released: bool,
+    release_branch: bool,
+    player_center: Vec2,
+) {
+    if release_branch {
+        if just_released {
+            // `:37596-37599` — the blocked line to the owner kills the shot.
             let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             if !crate::projectile::can_hit(
                 world,
@@ -478,17 +508,20 @@ pub(crate) fn ai_glacier_fang_shot(
                 p.active = false;
                 p.time_left = 0;
             }
-            // `:36984-36994` — the 15-dust release burst: each rolls
-            // `Next(2)`; the taken branch rolls the `NextVector2Circular(4,2)`
-            // pair + one `NextFloat` (the velocity blend).
+            // `:37600-37610` — the 15-dust release burst: each rolls
+            // `Next(2)`; the taken branch spawns a type-197
+            // `Dust.NewDust(position, width, height, 197)` (six internals,
+            // c17772) then rolls the `NextVector2Circular(4,2)` pair + one
+            // `NextFloat` (the velocity blend).
             for _ in 0..15 {
                 if rng.next_range(0, 2) == 0 {
+                    new_dust_direct_draws(rng, 197, p.w as i32, p.h as i32);
                     let _ = next_vector2_circular(rng, 4.0, 2.0);
                     let _ = rng.next_float();
                 }
             }
         }
-        // `:36996-37007` — the flight: extraUpdates 1 (2 past full charge),
+        // `:37612-37623` — the flight: extraUpdates 1 (2 past full charge),
         // tileCollide on, the charge-scaled gravity + the 16 clamp.
         p.extra_updates = 1;
         if p.ai[0] >= 60.0 {
@@ -501,7 +534,7 @@ pub(crate) fn ai_glacier_fang_shot(
             p.vel.y = 16.0;
         }
     }
-    // `:37009-37021` — the frame ladder + the scale/rotation tail.
+    // `:37009-37021` (`:37625-37638`) — the frame ladder + the scale/rotation tail.
     if p.ai[0] >= 20.0 {
         p.frame = 1;
     }
@@ -510,10 +543,12 @@ pub(crate) fn ai_glacier_fang_shot(
     }
     p.scale = 1.0;
     p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
-    // `:37022` — the light cast is the skip.
-    // `:37023-37048` — the trail dust: the charge-tick gate widens the
-    // count to 20 / the odds to 1; each dust rolls `Next(num11)` and the
-    // taken branch rolls the `NextVector2Circular(4,2)` pair.
+    // `:37022` (`:37638`) — the light cast is the skip.
+    // `:37023-37048` (`:37639-37664`) — the trail dust: the charge-tick gate
+    // widens the count to 20 / the odds to 1; each dust rolls `Next(num11)`;
+    // the taken branch spawns a type-197 `Dust.NewDust(position, width,
+    // height, 197)` (six internals, c17772) and then, while charging, rolls
+    // the `NextVector2Circular(4,2)` pair.
     let (mut num10, mut num11) = (1, 3);
     if (num as i32) != (p.ai[0] as i32)
         && (p.ai[0] as i32) % 20 == 0
@@ -527,11 +562,11 @@ pub(crate) fn ai_glacier_fang_shot(
         if rng.next_range(0, num11) != 0 {
             continue;
         }
+        new_dust_direct_draws(rng, 197, p.w as i32, p.h as i32);
         if p.ai[1] == 0.0 {
             let _ = next_vector2_circular(rng, 4.0, 2.0);
         }
     }
-    (dummy_item_time, release_damage)
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1293-1296`):
@@ -764,41 +799,56 @@ pub(crate) fn ai_storm_lightning(
     // `:39780-39783` — the light ramp (the skip). num7/num8 feed the gates.
     let num7 = p.ai[1] / num;
     let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
-    // `:39784-39796` — the windup sound + 5 particles at the 15% tick (the
-    // sound/particle bodies are the skip; no explicit rand draws).
+    // `:39784-39796` (`:40452-40465`) — the 15% windup tick: the NPCHit34 cue
+    // (queued via `wants_sound`, c17769) + 5 windup particles (the particle
+    // body is the skip; no explicit rand draws). The C# volumeScale is
+    // `Lerp(0.4, 1, outsideWeatherEffectIntensity)` for the non-1117 kinds (1
+    // for 1117); the pool AI has no SceneState, so the clear-weather value 1.0
+    // rides the queue.
+    if p.ai[1] == (num * 0.15) as i32 as f32 {
+        p.wants_sound = Some((3, 34, new_center.x, new_center.y, 0.0, 1.0));
+    }
     // `:39797-39805` — the per-tick windup particle gate: ONE NextFloat.
     if rng.next_float() <= num7 * 0.2 {
         // the particle body is the skip.
     }
-    // `:39806-39820` — the 3-dust windup loop: each rolls Next(4); the taken
-    // branch rolls NextFloat (the num8² gate), then the dust's
+    // `:39806-39820` (`:40475-40489`) — the 3-dust windup loop: each rolls
+    // Next(4); the taken branch spawns a type-306 `Dust.NewDustDirect(position,
+    // width, height, 306, ...)` (six internals, c17772), then rolls the dust's
     // RotatedByRandom pair + NextFloatDirection + Next(3) noGravity pick.
     for _ in 0..3 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= num8 * num8 * 0.13 {
+            new_dust_direct_draws(rng, 306, p.w as i32, p.h as i32);
             let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
             let _ = rng.next_float(); // NextFloatDirection
             let _ = rng.next_range(0, 3); // noGravity pick
         }
     }
-    // `:39821-39836` — the 2-dust release loop: each rolls Next(4) +
-    // NextFloat (the num10 gate); the taken branch rolls Next(3).
+    // `:39821-39836` (`:40491-40505`) — the 2-dust release loop: each rolls
+    // Next(4) + NextFloat (the num10 gate); the taken branch spawns a type-306
+    // `Dust.NewDustPerfect(Center, 306, ...)` (six internals, c17772) then
+    // rolls Next(3).
     let num10 = remap(num7, 0.7, 1.0, 0.0, 1.0);
     for _ in 0..2 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= num10 * 0.2 {
+            new_dust_direct_draws(rng, 306, 0, 0);
             let _ = rng.next_range(0, 3); // noGravity pick
         }
     }
-    // `:39837-39854` — the 2-dust spark loop: each rolls Next(4) + NextFloat
-    // (the 0.2 gate); the taken branch rolls NextFloat (the velocity scale)
-    // + the NextVector2Circular(3,2) pair.
+    // `:39837-39854` (`:40506-40523`) — the 2-dust spark loop: each rolls
+    // Next(4) + NextFloat (the 0.2 gate); the taken branch spawns a type-226
+    // `Dust.NewDustPerfect(Center, 226)` (six internals, c17772), then rolls
+    // NextFloat (the velocity scale) + NextFloat (the scale) + the
+    // NextVector2Circular(3,2) pair.
     for _ in 0..2 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= 0.2 {
-            let _ = rng.next_float(); // the velocity scale (`:39841`)
-            // `:39844` — the body's OWN `NextFloat` scale draw
+            new_dust_direct_draws(rng, 226, 0, 0);
+            let _ = rng.next_float(); // the velocity scale (`:40514`)
+            // `:40517` — the body's OWN `NextFloat` scale draw
             // (`scale = 0.4f + NextFloat() * 0.5f`); the first pass omitted it.
-            let _ = rng.next_float(); // the scale (`:39844`)
+            let _ = rng.next_float(); // the scale (`:40517`)
             // W5-PROJ-DEEP storm spark scale draw: the missing `NextFloat`
-            // above; C# `:39837-39854` spends FOUR draws here.
+            // above; C# `:40506-40523` spends FOUR draws here.
             let _ = next_vector2_circular(rng, 3.0, 2.0);
         }
     }
@@ -2528,8 +2578,25 @@ mod tests {
         pl.x = p.pos.x + p.w * 0.5 - crate::player::WIDTH * 0.5;
         pl.y = p.pos.y + p.h * 0.5 - pl.height * 0.5;
         let mut rng = FastRandom::new(7);
-        // No channel → the release state. The owner-0 scale fires.
-        let _ = ai_glacier_fang_shot(&mut p, 0, &w, Some((160.0, 160.0)), Some(&mut pl), &mut rng);
+        // No channel → the release state. The owner-0 scale fires; the boxed
+        // Damage() sits between the pre and post phases (c17775).
+        let pre_ai0 = p.ai[0];
+        let (dummy, release_damage, just_released, release_branch) =
+            ai_glacier_fang_shot_pre(&mut p, 0, Some((160.0, 160.0)), Some(&mut pl), &mut rng);
+        assert!(dummy.is_none());
+        assert!(release_damage, ":37594");
+        assert!(just_released && release_branch, ":37573");
+        assert_eq!(p.wants_sound, Some((2, 201, 165.0, 165.0, 0.2, 1.0)), ":37576");
+        let (px, py) = pl.center();
+        ai_glacier_fang_shot_post(
+            &mut p,
+            &w,
+            &mut rng,
+            pre_ai0,
+            just_released,
+            release_branch,
+            Vec2::new(px, py),
+        );
         assert_eq!(p.ai[1], 1.0, ":36960");
         // num5 = Remap(60, 0, 60, 0, 1) = 1 → damage ×4, kb ×4, penetrate 3.
         assert_eq!(p.damage, 40, ":36974");

@@ -1119,7 +1119,7 @@ pub(crate) fn proj_lights_a_ctx(
 /// NOTE: `ui/slot.rs::PHASE_COLORS` still carries the old truncated bytes
 /// for the item-glow path (cross-file, not F205's file); the light keeps
 /// its own exact table here so the projectile colour matches C# 1.4.6.2.
-fn phase_blade_color(kind: u16, misc_counter: u32) -> [u8; 3] {
+pub(crate) fn phase_blade_color(kind: u16, misc_counter: u32) -> [u8; 3] {
     const PALETTE: [[u8; 3]; 9] = [
         [26, 128, 255],  // 1059: (0.1, 0.5, 1.2)
         [255, 51, 26],   // 1060: (1, 0.2, 0.1)

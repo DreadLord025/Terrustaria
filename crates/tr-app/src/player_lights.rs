@@ -588,7 +588,7 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     }
 
     // `:50570-50712` — the candle else-if chain's dust halves.
-    if (kind == 105 || kind == 713) && !wet {
+    if (kind == 105 || kind == 713) && !wet && !pulley {
         let max_value = if swinging { 7 } else { 20 };
         if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
             let dust_pos = Vec2::new(
@@ -615,7 +615,7 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.velocity.y -= 1.5;
             }
         }
-    } else if kind == 148 {
+    } else if kind == 148 && !pulley {
         let max_value = if swinging { 7 } else { 10 };
         if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
             let dust_pos = Vec2::new(
@@ -642,7 +642,7 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.velocity.y -= 1.5;
             }
         }
-    } else if kind == 3117 && !wet {
+    } else if kind == 3117 && !wet && !pulley {
         let max_value = if swinging { 7 } else { 10 };
         if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
             let x = loc.x - dir * 4.0; // `:50668` itemLocation.X -= direction * 4
@@ -700,7 +700,7 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     }
 
     // `:50869-50888` — the Fairy Queen's magic item 4952 dust half.
-    if kind == 4952 && !petting && flag && app.rngs.stream(UpdatePlayers).next_max(40) == 0 {
+    if kind == 4952 && !petting && !pulley && flag && app.rngs.stream(UpdatePlayers).next_max(40) == 0 {
         let vector5 = next_vec_circular(app.rngs.stream(UpdatePlayers), 4.0, 4.0);
         let ctx = app.spawn_ctx();
         let idx = app.dust.new_dust_perfect(
@@ -981,12 +981,11 @@ pub(crate) fn held_item_lights(
     if kind == 3002 {
         // `:50750-50752` / `:50757` / `:50763` — the Spelunker Glowstick:
         // (1.05, .95, .55). The `spelunkerTimer` half (`:50765-50770`)
-        // is the ore-spot helper, NOT a light: the ported
-        // `SpelunkerProjectileHelper::held_3002_tick`
-        // (`spelunker_helper.rs:218`) is ATTACH-READY but UNWIRED — the
-        // `spelunker_timer` field and its ItemCheck call site live in
-        // `world_sim/player.rs` (cross-file), so this arm emits only the
-        // light.
+        // is the ore-spot helper, NOT a light: it is wired in
+        // `world_sim/editing.rs::update_editing` (the ItemCheck held-item
+        // path calls `ProjectilePool::held_spelunker_tick` ->
+        // `SpelunkerProjectileHelper::held_3002_tick` on the UpdatePlayers
+        // stream), so this arm emits only the light.
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -1837,5 +1836,31 @@ mod tests {
         assert_eq!(torch_id_for_hold_style(8), 0);
         // The clamp (`:50511`): an out-of-range tail id clamps to 23.
         assert_eq!(torch_id_for_hold_style(4389), 23);
+    }
+
+    /// c13983/c13984/c13985 — the 1 → 0 expiry tick still lights: C# checks
+    /// `buffTime[j] <= 0` BEFORE the decrement (`Player.cs:9942-9948`) and
+    /// then runs the arm (`:10290`/`:10391`/`:10541`), so a post-tick slot at
+    /// `buff_time == 0` must emit. (The live tick also purges the slot after
+    /// `UpdateBuffs`; that path rides `Player::holding` / `held_before_purge`.)
+    #[test]
+    fn c13983_the_buff_expiry_tick_still_lights() {
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.hp = 100;
+        p.max_hp = 200;
+        p.stat_life_max2 = 200;
+        p.buffs.buff_type[0] = 116;
+        p.buffs.buff_time[0] = 0;
+        p.buffs.buff_type[1] = 144;
+        p.buffs.buff_time[1] = 0;
+        p.buffs.buff_type[2] = 62;
+        p.buffs.buff_time[2] = 0;
+        let lights = player_buff_lights(&p);
+        assert_eq!(lights.len(), 3);
+        assert_eq!(lights[0], (10, 12, [0.65, 0.4, 0.1]));
+        assert_eq!(lights[1], (10, 12, [0.3, 0.8, 1.1]));
+        assert_eq!(lights[2], (10, 12, [0.1, 0.2, 0.45]));
     }
 }

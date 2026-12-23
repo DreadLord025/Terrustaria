@@ -831,6 +831,10 @@ pub struct SpawnContext<'a> {
     /// W4-f42 — `Sandstorm.Happening`: the sandstorm spawn arm's event gate
     /// (`NPC.cs:3949`).
     pub sandstorm_happening: bool,
+    /// Active type-820 (Chum Bucket) projectile rects `(x, y, w, h)` — the
+    /// `NPC.SharkSpawnChance` scan (`NPC.cs:5565-5583`) tests them with
+    /// `Collision.CanHit` and drops the denominator 10 → 2.
+    pub chum_rects: &'a [(f32, f32, f32, f32)],
 }
 
 /// Result of `GetSpawnRate`: frames between spawn rolls and the concurrent cap,
@@ -3629,7 +3633,7 @@ fn spawn_npc_at_raw(
             .world
             .seeds
             .contains(tr_core::seeds::SeedFlags::REMIX);
-        if is_ocean
+        if chosen.is_ocean
             && (!spawn_friendly
                 || (!ctx.world.saved_angler
                     && !ctx
@@ -3778,13 +3782,13 @@ fn spawn_npc_at_raw(
         // `waterTile` gate is the enclosing water ladder; the town block's
         // `spawnFriendly` carry-out short-circuits before the draw.
         if !spawn_friendly
-            && (((y as f64 / 16.0) > ctx.world.rock_layer && rng.next_max(2) == 0) || tile_kind == 60)
+            && ((deeper_than_rock_layer && rng.next_max(2) == 0) || tile_kind == 60)
         {
             // The mud-critter post-gate (`:1942-1979`): the tile-60 surface
             // day hit opens the air-pocket scan and its own spawn ladder; when
             // that ladder's gate passes (`flag9`) the jellyfish/piranha tail
             // below is skipped.
-            if tile_kind == 60 && surface && y / 16 > 50 && rng.next_max(3) == 0 && ctx.day_time {
+            if tile_kind == 60 && surface && y / 16 > 50 && rng.next_max(3) == 0 && day_time {
                 let spawn_ty = y / 16;
                 let solid = |ty: i32| {
                     ctx.world.tile(x, ty).is_some_and(|t| {
@@ -3820,7 +3824,7 @@ fn spawn_npc_at_raw(
                     // striders at `num22 * 16 - 16`. The port's single-`Npc`
                     // return cannot place the 1..3 critters, so only the
                     // exact draw order is kept here (recorded deviation).
-                    if !wind_flag(ctx.world) && !ctx.world.raining {
+                    if !wind_flag(ctx.world) && !raining {
                         let num24 = rng.next_max(3) + 1; // `Next(1, 4)`
                         for _ in 0..num24 {
                             let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
@@ -3878,7 +3882,7 @@ fn spawn_npc_at_raw(
             if (spawn_ty as f64) < ctx.world.world_surface
                 && spawn_ty > 50
                 && rng.next_max(3) != 0
-                && ctx.day_time
+                && day_time
             {
                 let solid = |ty: i32| {
                     ctx.world.tile(x, ty).is_some_and(|t| {
@@ -3919,7 +3923,7 @@ fn spawn_npc_at_raw(
                         // deviation, the `:1965-1979` precedent).
                         if rng.next_max(2) == 0
                             && !wind_flag(ctx.world)
-                            && !ctx.world.raining
+                            && !raining
                         {
                             let num27 = rng.next_max(3) + 1; // `Next(1, 4)`
                             for _ in 0..num27 {
@@ -4059,8 +4063,7 @@ fn spawn_npc_at_raw(
         // `isBeach` = `spawnTileY <= worldSurface && (x < beachDistance ||
         // x > maxTilesX - beachDistance)`, `beachDistance` = 380
         // (`WorldGen.cs:86914`).
-        let is_beach = (spawn_ty as f64) <= ctx.world.world_surface
-            && (x < 380 || x > ctx.world.width - 380);
+        let is_beach = chosen.is_beach;
         if !x_range && is_beach {
             if !water_tile {
                 return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Seagull); // 602
@@ -4123,8 +4126,8 @@ fn spawn_npc_at_raw(
         // extra gates (plus their `RollDragonflyType` picks) in order.
         let cattail = if matches!(tile_kind, 2 | 477 | 53)
             && !too_windy_for_butterflies(ctx.world)
-            && ctx.world.raining
-            && ctx.day_time
+            && raining
+            && day_time
             && rng.next_max(2) == 0
             && ((spawn_ty as f64) <= ctx.world.world_surface || remix)
         {
@@ -4151,7 +4154,7 @@ fn spawn_npc_at_raw(
         // Next(3) != 0 && dayTime` then the air pocket, else the tile-53 /
         // gold-critter / Goldfish fallback).
         if water_tile {
-            if surface && spawn_ty > 50 && rng.next_max(3) != 0 && ctx.day_time {
+            if surface && spawn_ty > 50 && rng.next_max(3) != 0 && day_time {
                 // `:2231-2243`: the first air pocket within 50 tiles above.
                 let mut num34 = -1;
                 let mut num35 = spawn_ty - 1;
@@ -4169,7 +4172,7 @@ fn spawn_npc_at_raw(
                 if num34 > 0 && !x_range {
                     match tile_kind {
                         60 => {
-                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !ctx.world.raining {
+                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !raining {
                                 // `:2249-2262`: 1..3 striders (Gold 613 /
                                 // Water 612) — the single-`Npc` return keeps
                                 // the exact draw order and spawns none
@@ -4185,7 +4188,7 @@ fn spawn_npc_at_raw(
                             return Npc::spawn_caster(ctx.world, x, num34, NpcKind::TurtleJungle); // 617
                         }
                         53 => {
-                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !ctx.world.raining {
+                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !raining {
                                 // `:2270-2283`: the sand striders loop, the
                                 // same consume-only deviation.
                                 let num36 = rng.next_max(3) + 1; // Next(1, 4)
@@ -4263,7 +4266,7 @@ fn spawn_npc_at_raw(
         // `Main.remixWorld`'s surface-band alternative has no port counterpart
         // — the `(double)spawnTileY <= Main.worldSurface` twin is the
         // reduction, and the enclosing `if surface` IS that band.
-        if !ctx.day_time && (ctx.world.snow_moon || ctx.world.pumpkin_moon) {
+        if !day_time && (ctx.world.snow_moon || ctx.world.pumpkin_moon) {
             let pick = if ctx.world.snow_moon {
                 frost_moon_ladder(ctx, rng)
             } else {
@@ -4454,7 +4457,7 @@ fn spawn_npc_at_raw(
                 return spawn_martian_probe(x, y);
             }
         }
-        if ctx.day_time && !ctx.flags.zone_graveyard {
+        if day_time && !ctx.flags.zone_graveyard {
             // `NPC.cs:4209-4515` — the `!ZoneGraveyard && Main.dayTime`
             // critter block: its arms (stinkbug/butterfly/wind critters,
             // `:4202-4497`) are unmodelled, but the two OUTER gate rolls
@@ -4502,16 +4505,15 @@ fn spawn_npc_at_raw(
         // !raining && Next(fireFlyChance) == 0 && spawnTileY <= worldSurface`.
         // A hit spawns the Firefly (355) or, on tile 109, the LightningBug
         // (358) plus four `Next(fireFlyMultiple)` extras. The per-dusk
-        // chances have no `World` slot (see `FIREFLY_CHANCE`): the C#
-        // 999999 "no firefly night" values stand in, so the draw lands at
-        // the vanilla stream position and the four extras consume-and-drop
-        // (the striders multi-spawn deviation). Note the worldSurface test
-        // comes AFTER the draw (the `&&` order).
+        // chances ride `World::firefly_chance`/`firefly_multiple` (written by
+        // `clock::set_firefly_chances`, `NPC.cs:94641-94681`); the four extras
+        // consume-and-drop (the striders multi-spawn deviation). Note the
+        // worldSurface test comes AFTER the draw (the `&&` order).
         if !ctx.flags.zone_graveyard
             && !too_windy_for_butterflies(ctx.world)
             && matches!(tile_kind, 2 | 477 | 109 | 492)
-            && !ctx.world.raining
-            && rng.next_max(FIREFLY_CHANCE) == 0
+            && !raining
+            && rng.next_max(ctx.world.firefly_chance) == 0
             && (y / 16) as f64 <= ctx.world.world_surface
         {
             let kind = if tile_kind == 109 {
@@ -4520,18 +4522,18 @@ fn spawn_npc_at_raw(
                 NpcKind::Firefly
             };
             for _ in 0..4 {
-                let _ = rng.next_max(FIREFLY_MULTIPLE);
+                let _ = rng.next_max(ctx.world.firefly_multiple);
             }
             return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
         // `:4546-4550`: `(halloween || ZoneGraveyard) && Next(12) == 0` →
         // the Raven (301).
         if (ctx.flags.halloween || ctx.flags.zone_graveyard) && rng.next_max(12) == 0 {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Raven);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Raven);
         }
         // `:4551-4555`: `ZoneGraveyard && Next(30) == 0` → the Ghost (316).
         if ctx.flags.zone_graveyard && rng.next_max(30) == 0 {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Ghost);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Ghost);
         }
         // `:4556-4560`: `(halloween || ZoneGraveyard) && hardMode &&
         // Next(10) == 0` → Hoppin' Jack (304).
@@ -4539,7 +4541,7 @@ fn spawn_npc_at_raw(
             && ctx.flags.hard_mode
             && rng.next_max(10) == 0
         {
-            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::HoppinJack);
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::HoppinJack);
         }
         // `:4561`: `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` — the
         // short-circuit leaves the second roll unconsumed on a first hit.
@@ -4603,7 +4605,7 @@ fn spawn_npc_at_raw(
         }
         // `:4640-4644`: `!dayTime && moonPhase == 0 && hardMode &&
         // Next(3) != 0` → the Werewolf (104).
-        if !ctx.day_time
+        if !day_time
             && ctx.world.moon_phase == 0
             && ctx.flags.hard_mode
             && rng.next_max(3) != 0
@@ -4612,7 +4614,7 @@ fn spawn_npc_at_raw(
         }
         // `:4645-4649`: `!dayTime && hardMode && Next(3) == 0` → Possessed
         // Armor (140).
-        if !ctx.day_time && ctx.flags.hard_mode && rng.next_max(3) == 0 {
+        if !day_time && ctx.flags.hard_mode && rng.next_max(3) == 0 {
             return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::PossessedArmor);
         }
         // `:4650-4661`: blood moon 2/5 → 489/490 (the `Next(2)` picks).
@@ -4660,7 +4662,7 @@ fn spawn_npc_at_raw(
         // `Next(3) != 0` → ZombieRaincoat (223), else `Next(2)` picks the
         // -54 SmallRainZombie / -55 BigRainZombie size variants
         // (`NPCID.FromNetId(-54/-55)` = 223), folded onto 223.
-        if ctx.world.raining && rng.next_max(2) == 0 {
+        if raining && rng.next_max(2) == 0 {
             if rng.next_max(3) != 0 {
                 return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieRaincoat);
             }
@@ -4879,7 +4881,7 @@ fn spawn_npc_at_raw(
         // extras; `Next(3) == 0` → MagmaSnail (655).
         if rng.next_max(8) == 0 {
             let kind = if rng.next_max(3) != 0 {
-                if ctx.day_time {
+                if day_time {
                     NpcKind::HellButterfly
                 } else {
                     for _ in 0..4 {

@@ -378,6 +378,49 @@ pub(crate) fn paladins_hammer_shockwave(
     }
 }
 
+/// `Spawn_PooFly` (`GameContent/Drawing/ParticleOrchestrator.cs:2326-2335`,
+/// site 2331): `_poolFlies.CountParticlesInUse()` is 0 in the port (the
+/// particle renderer is the documented skip, research/15 — no
+/// `LittleFlyingCritterParticle` pool exists), so the `num <= 50`
+/// short-circuit enters the spawn arm with no extra `NextFloat`. The
+/// `LittleFlyingCritterParticle.Prepare(FlyType.RegularFly, pos, 300)`
+/// argument draws are consumed in order
+/// (`Graphics/Renderers/LittleFlyingCritterParticle.cs:44-61`): Next(8)
+/// row, Next(5) column, `NextVector2Circular(4f, 8f)` (unit + radius =
+/// 2 NextFloat), `RandomizeVelocity`'s `NextVector2Circular(1f, 1f)`
+/// (2 NextFloat), Next(6) lifetime. The 300 duration is the literal
+/// argument (no draw). No dust is spawned.
+pub(crate) fn poo_fly(rng: &mut UnifiedRandom, _position: Vec2) {
+    let _row = rng.next_max(8);
+    let _col = rng.next_max(5);
+    let _local = next_vector2_circular(rng, 4.0, 8.0);
+    let _vel = next_vector2_circular(rng, 1.0, 1.0);
+    let _life_roll = rng.next_max(6);
+}
+
+/// `Spawn_NatureFly` (`GameContent/Drawing/ParticleOrchestrator.cs:1323-1334`,
+/// site 1329): `_natureFlies.CountParticlesInUse()` is 0 in the port (the
+/// particle renderer is the documented skip, research/15), so the
+/// `num <= 50` short-circuit enters the spawn arm with no extra
+/// `NextFloat`. Draw order: the three `Main.hslToRgb` argument
+/// `NextFloat` draws (`:1329` — hue `*0.14`, `0.1 + 0.6 *`, `0.3 + 0.3 *`),
+/// then `Main.rand.Next(180, 301)` (`:1331`), then the
+/// `LittleFlyingCritterParticle.Prepare` draws
+/// (`LittleFlyingCritterParticle.cs:44-61`): Next(8), Next(5), two
+/// `NextVector2Circular(4f, 8f)` draws, two `NextVector2Circular(1f, 1f)`
+/// draws, Next(6). No dust is spawned.
+pub(crate) fn nature_fly(rng: &mut UnifiedRandom, _position: Vec2) {
+    let _hue = rng.next_float() * 0.14;
+    let _sat = 0.1 + 0.6 * rng.next_float();
+    let _lum = 0.3 + 0.3 * rng.next_float();
+    let _duration = rng.next_range(180, 301);
+    let _row = rng.next_max(8);
+    let _col = rng.next_max(5);
+    let _local = next_vector2_circular(rng, 4.0, 8.0);
+    let _vel = next_vector2_circular(rng, 1.0, 1.0);
+    let _life_roll = rng.next_max(6);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

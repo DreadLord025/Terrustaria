@@ -3772,7 +3772,7 @@ mod tests {
 
         let mut quiet = Rain::with_forced(9, None, true);
         quiet.lady_bug_rain_boost = 100;
-        let state = quiet.rng;
+        let state = quiet.rng.clone();
         quiet.update_time(60, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert_eq!(
             quiet.lady_bug_rain_boost, 100,
@@ -3794,8 +3794,7 @@ mod tests {
         // — the coin arm fires ONLY on the anniversary world.
         let seed = (1..100_000u64)
             .find(|&s| {
-                let mut r = StreamReplay::new(s);
-                let d = r.next(0, 5);
+                let d = StreamReplay::new(s).next(0, 5);
                 let q = StreamReplay::new(s).next(0, 25);
                 d == 0 && q != 0
             })
@@ -3914,8 +3913,8 @@ mod tests {
     // through `RainInputs` instead of the `Rain.gfx_quality` field) per
     // docs/research/83 §3. Derived by hand from the C# (`Rain.cs:99-136`,
     // `Dust.cs:75-256`'s default block, `Dust.cs:1909-1949`) over the port's
-    // splitmix seam (`app/frame.rs`'s `SplitmixRand`): one `next_rand` step
-    // per draw, the 53-bit sample, the C# `Next` conversions.
+    // `UnifiedRandom` dust seam (`DustRng for tr_core::UnifiedRandom`): the
+    // C# `Next`/`NextFloat` conversions on the 56-int subtractive generator.
 
     /// A TALL ground world: `Collision.SolidCollision`/`WetCollision` clamp
     /// their scan at `maxTilesY - 40` (`Collision.cs:2721-2722`/`:1597-1598`), so the
@@ -3941,7 +3940,7 @@ mod tests {
     /// g67 witness — `Rain.cs:120-135`'s solid-kill splash: the gate roll,
     /// the `NewDust(position - velocity, 2, 2, 33)` defaults and the eight
     /// recipe writes. Hand-derived on seed 7's stream: the gate is
-    /// `next_rand % 100`; the default block's six draws are
+    /// `Next(100)`; the default block's six draws are
     /// `Next(1)`×2 (the min-5 box), `Next(-20,21)`×2 (velocity), `Next(3)`
     /// (frame row), `Next(-20,21)` (scale). Every expected value below is
     /// pinned through the SAME seam the spawn uses, so the test replays the
@@ -3964,17 +3963,14 @@ mod tests {
         // This draw is the stream advance the twin below must match; at quality
         // 1 the comparison is unconditionally true, so asserting the sample is
         // tautological (`x % 100` is always < 100) — a20-s22-1.
-        let _gate = crate::app::next_rand(&mut twin);
-        // The default block, `Dust.cs:153-193` through SplitmixRand.
-        let mut sr = crate::app::SplitmixRand(&mut twin);
-        use tr_core::particles::DustRng;
-        let jx = sr.next_max(1); // width 2 → min-5 box → Next(1) = 0
-        let jy = sr.next_max(1);
-        let vx = sr.next_range(-20, 21) as f32 * 0.1;
-        let vy = sr.next_range(-20, 21) as f32 * 0.1;
-        let row = sr.next_max(3);
-        let sc = 1.0 + sr.next_range(-20, 21) as f32 * 0.01;
-        drop(sr);
+        let _gate = twin.next_max(100);
+        // The default block, `Dust.cs:153-193`, over the same UnifiedRandom.
+        let jx = twin.next_max(1); // width 2 → min-5 box → Next(1) = 0
+        let jy = twin.next_max(1);
+        let vx = twin.next_range(-20, 21) as f32 * 0.1;
+        let vy = twin.next_range(-20, 21) as f32 * 0.1;
+        let row = twin.next_max(3);
+        let sc = 1.0 + twin.next_range(-20, 21) as f32 * 0.01;
         // Type 33's spawn tweak (`Dust.cs:237-242`): alpha 170, vel ×0.5,
         // vel.Y += 1 — BEFORE the recipe writes.
         let tweak_v = Vec2::new(vx, vy) * 0.5 + Vec2::new(0.0, 1.0);
@@ -4019,7 +4015,7 @@ mod tests {
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
         let mut twin = rain.rng.clone();
-        let _gate = crate::app::next_rand(&mut twin) % 100;
+        let _gate = twin.next_max(100);
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert_eq!(rain.rng, twin, "exactly ONE draw: the gate");
         assert_eq!(splash_count(&pool), 0, "quality 0: no splash");
@@ -4032,7 +4028,7 @@ mod tests {
             ..splash_ctx()
         };
         let mut twin = rain.rng.clone();
-        let _gate = crate::app::next_rand(&mut twin) % 100;
+        let _gate = twin.next_max(100);
         rain.update_drops(&w, &inputs(), Some((&mut pool, &paused)));
         assert_eq!(rain.rng, twin, "the guard precedes every default draw");
         assert_eq!(splash_count(&pool), 0, "the paused guard refused");
@@ -4069,7 +4065,7 @@ mod tests {
         pin_drop(&mut rain, 0, Vec2::new(500.0, 1205.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
         let mut twin = rain.rng.clone();
-        let _gate = crate::app::next_rand(&mut twin) % 100;
+        let _gate = twin.next_max(100);
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert_eq!(rain.rng, twin, "the cull precedes the default draws");
         assert_eq!(splash_count(&pool), 0, "off-screen dust culled");
@@ -4328,7 +4324,7 @@ mod tests {
         // The census: 5 kills × 7 draws from the seed state.
         let mut twin = Rain::with_forced(7, Some(1.0), false).rng;
         for _ in 0..(5 * 7) {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
         assert_eq!(a.rng, twin, "5 × (gate + 6 defaults), no extra draws");
     }

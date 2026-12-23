@@ -318,6 +318,13 @@ pub struct PlayerInput {
     /// (`:22717`) and `GetGrapplingForces`' steering (`:22775`/`:22792`) read
     /// it separately, so the port carries it.
     pub up: bool,
+    /// `Player.controlArmorSetAbility` (`Player.cs:1736`): the Armor Set
+    /// Ability trigger (`TriggersSet.cs:259-268`, `ArmorSetAbility` in the
+    /// active input profile's `Keyboard` KeyStatus). The C# copies it at
+    /// `:24948` (`controlArmorSetAbility = ArmorSetAbility`) and clears it on
+    /// the map-fullscreen arm (`:24985`); `update_minion_rest_command` reads
+    /// the `JustBecameTrue` edge (`:25196-25199`).
+    pub armor_set_ability: bool,
     /// `Player.controlHook` (the quick-grapple key).
     pub hook: bool,
     /// `PlayerInput.Triggers.Current.Dash` (the dedicated `Dash` bind row,
@@ -1572,6 +1579,29 @@ pub struct Player {
     /// gate (`KeyDoubleTap` `Player.cs:57530-57537`). Re-derived every tick
     /// by the armor-set pass (`ResetEffects` clears it, `:18663`-adjacent).
     pub set_forbidden: bool,
+    /// `Player.setForbiddenCooldownLocked` (`Player.cs:2812`): set by
+    /// `UpdateForbiddenSetLock` (`:57540-57552`) when more than one owned 656
+    /// Sandnado is alive — the `KeyDoubleTap` gate (`:57533`) refuses the
+    /// storm command while locked. Cleared by `ResetEffects` (`:18855`) and
+    /// `UpdateDead` (`:17078`).
+    pub set_forbidden_cooldown_locked: bool,
+    /// The deferred `CommandForbiddenStorm` request queued by
+    /// `key_double_tap_down` (`:57533-57536`): the player tick cannot borrow
+    /// the projectile pool / dust pool / RNG, so the world-sim drain runs the
+    /// command on the same tick (`world_sim::player::drain_forbidden_storm`).
+    pub forbidden_storm_request: bool,
+    /// The queued Stardust Guardian rest-spot dust ring
+    /// (`UpdateMinionTarget`, `Player.cs:57767-57781`): the tick snapshots
+    /// the rest point + `miscCounter`; the post-step drain replays the three
+    /// type-135 dusts on the `UpdatePlayers` stream
+    /// (`player_dust::drain_stardust_guardian_dust`).
+    pub(crate) pending_stardust_guardian_dust: Option<StardustGuardianDust>,
+    /// The post-Confused, pre-`CCed` `controlDown`/`controlUp` snapshot
+    /// (`Player.cs:25196-25251` runs BEFORE the `:25416-25427` CCed zeroing):
+    /// `update_minion_rest_command` reads these so the cardinal double-tap /
+    /// hold edges still fire on CCed (frozen/webbed/stoned) ticks.
+    pre_cced_control_down: bool,
+    pre_cced_control_up: bool,
     /// `Player.setStardust` (`Player.cs:16341`, `ApplySetBonus_Stardust`) —
     /// the Stardust armor set bonus flag; the down-hold rest-target clear
     /// gate (`KeyHoldDown` `:57661-57664`).
@@ -3816,7 +3846,7 @@ pub struct Player {
     /// `Player.eocDash` / `eocHit` (`Player.cs:1040,1042`): the Shield of Cthulhu
     /// post-hit grace (the struck-NPC exclusion + the drain on cooldown).
     pub eoc_dash: i32,
-    eoc_hit: i32,
+    pub(crate) eoc_hit: i32,
     /// The previous-tick direction keys — the press edges the double-tap
     /// reads (`Player.cs:27618-27635` recomputes the release flags at the
     /// end of the tick).
@@ -4683,6 +4713,12 @@ pub struct Player {
     /// `:35228-35235`; `world_sim/items.rs`). Cleared in `ResetEffects`
     /// (`:18880`), granted at `:12904-12907`.
     pub prevent_all_item_pickups: bool,
+    /// `Player.isDisplayDollOrInanimate` (`Player.cs:1550`): set by
+    /// `TEDisplayDoll.cs:360` / `TEHatRack.cs:174` on the synthetic doll
+    /// player; the draw reads it for the 1827/3352 held-item and
+    /// bladed-glove `(W-6|6, H-6)` grip override
+    /// (`PlayerDrawLayers.cs:3204-3210`, `:3877-3880`).
+    pub is_display_doll_or_inanimate: bool,
     /// `Player.oldStyleParkour` (`Player.cs:2034`): the Old-Style Parkour Book
     /// (6190) alters the parkour jump/movement/bounce gates (`:6146`,
     /// `:19886`, `:21257`/`:21266`, `:22891`, `:26191`). Cleared in
@@ -5970,6 +6006,11 @@ impl Player {
             minion_attack_target_npc: -1,
             minion_rest_target_point: Vec2::ZERO,
             set_forbidden: false,
+            set_forbidden_cooldown_locked: false,
+            forbidden_storm_request: false,
+            pending_stardust_guardian_dust: None,
+            pre_cced_control_down: false,
+            pre_cced_control_up: false,
             set_stardust: false,
             set_chlorophyte: false,
             angler_set_spawn_reduction: false,
@@ -6662,6 +6703,7 @@ impl Player {
             dont_hurt_nature: false,
             has_lucy_the_axe: false,
             prevent_all_item_pickups: false,
+            is_display_doll_or_inanimate: false,
             old_style_parkour: false,
             stoned: false,
             ichor: false,
@@ -8940,9 +8982,36 @@ impl Player {
     /// `ResetEffects`/`ResetVisibleAccessories` are the per-tick clears the
     /// living tick already runs — the port's dead branch does not re-derive
     /// equipment, so the flight needs no stat state (the immune flag clears).
+    /// `Player.Ghost`'s `ResetEffects(); ResetVisibleAccessories();`
+    /// (`Player.cs:6710-6711`): the per-tick flag clears the live
+    /// `Player.Update` runs later (`:25672`/`:25805`) but the ghost early
+    /// return (`:24922-24926`) skips. The dead-tick clear carries the ported
+    /// `ResetVisibleAccessories` fields + the status flags; the ResetEffects
+    /// clears it omits are added here. No live power grants
+    /// (`creativeGodMode`/`farPlacementRange`) are re-applied.
+    fn reset_ghost_effects(&mut self) {
+        self.clear_dead_tick_flags();
+        // `Player.cs:18533` selectedKite = -1, `:18788` noItems = false,
+        // `:18688` cursed = false.
+        self.selected_kite = -1;
+        self.no_items = false;
+        self.cursed = false;
+        // `Player.cs:18355`/`:18367-18381`/`:18650`/`:18694-18695` per-tick
+        // effect flags.
+        self.slow = false;
+        self.chilled = false;
+        self.frozen = false;
+        self.webbed = false;
+        self.mana_sick = false;
+        self.mana_heat = 1.0;
+        self.aggro = 0;
+        self.stat_life_max2 = self.max_hp;
+    }
+
     pub fn ghost_tick(&mut self, world: &World, input: PlayerInput) {
         self.immune = false;
         self.immune_alpha = 0;
+        self.reset_ghost_effects();
         self.control_up = input.up;
         self.control_left = input.left;
         self.control_down = input.down;
@@ -14536,8 +14605,15 @@ impl Player {
             && !self.control_torch
         {
             self.afk_counter += 1;
+            self.afk_counter_for_kiting += 1;
         } else {
             self.afk_counter = 0;
+            self.afk_counter_for_kiting = 0;
+        }
+        // a4 p00992 c26602 — `Player.cs:25692-25695`: sitting/sleeping (and
+        // petting, unported) zero the kiting counter AFTER the increment.
+        if self.sitting || self.sleeping {
+            self.afk_counter_for_kiting = 0;
         }
         // `Player.UpdatePettingAnimal` (`Player.cs:26308`, W4-d21 fold 2,
         // W4-g10 FINAL): the ONE per-tick call, before the sit/sleep updates
@@ -18815,15 +18891,21 @@ impl Player {
                     &mut self.basilisk_charge,
                 );
                 // Wave 7, c0648 B4 — the drain splits the basilisk request
-                // around the floor burst (run -> floor -> trail).
-                self.pending_basilisk_floor_split = sandwich.is_some();
+                // around the floor burst (run -> floor -> trail). The marker
+                // is set only when the sandwich FloorVisuals actually queued a
+                // burst (the last element of the floor queue), so the drain
+                // never mistakes the normal `:28481` burst for it.
+                self.pending_basilisk_floor_split = false;
                 if let Some(shift) = sandwich {
                     // `Mount.cs:4140-4145` — the FloorVisuals sandwich: shift
                     // ±24, sample the floor, shift back. The C# passes
                     // `Falling: true` (the basilisk charge's landing burst).
                     self.x += shift.x;
                     self.y += shift.y;
+                    let before = self.pending_floor_dust.len();
                     self.floor_visuals(world, true);
+                    self.pending_basilisk_floor_split =
+                        self.pending_floor_dust.len() > before;
                     self.x -= shift.x;
                     self.y -= shift.y;
                 }
@@ -23410,6 +23492,12 @@ impl Player {
         if self.mount.kind() == 16 {
             self.ignore_water = true;
         }
+        // `Mount.cs:5233-5242` (`UpdateEffects` cases 57-60): the roller-skate
+        // mounts override the per-tick `MinecartSettings` (magnet Y 26→21,
+        // texture width 50→4, magnet X 2, wheel X 4). `MinecartSettings::for_mount`
+        // derives that for the track physics/sparks. The door helper
+        // (`doorHelper.AllowOpeningDoorsByVelocityAloneForATime(60)`) has no
+        // runtime port (`DoorOpeningHelper.Update` is unported).
         // W4-f6 wiring — the `UpdateEffects` dust arms (the switch at
         // `Mount.cs:4866`), queued at their case positions: the gem carts
         // (:4922-4942) run BEFORE the stat arms below, the steam/exhaust/
@@ -25135,9 +25223,10 @@ impl Player {
     /// wings-30/34/39 counters advance here exactly as the source (their
     /// `WingFrame` arms are separate).
     fn wing_glide_frames(&mut self) {
-        // a08-p47-2 — the glide block keys its arms on `wings` (the drawn
-        // slot, `:27226-27523`), `wingsLogic` only for `noLightEmittance`.
-        match self.visible_wings() {
+        // a08-p47-2 — the glide block keys its arms on `wings` (the mid-Update
+        // value, `update_wings()`: zeroed on a `!CanUseWings` mount, `:26818`),
+        // `wingsLogic` only for `noLightEmittance`.
+        match self.update_wings() {
             // `:27335-27377`: the glide flame's Item13 cadence (gap-fill)
             // then counter > 4 → frame++ wrap at 3.
             4 => {
@@ -28130,13 +28219,10 @@ impl Player {
                     let mut v4 = tc.vel;
                     // `Player.cs:23720-23728` — the water-walkers' feet snap
                     // after `TileCollision` (`waterWalk || waterWalk2`; the
-                    // C# `lavaWalk` arg is `waterWalk` alone). The C# saves
-                    // `velocity`, rewrites `vector4` via `WaterCollision` and
-                    // resets `fallStart` when the check differs; here the
-                    // pre-snap `v4` is the compared value so a real snap
-                    // resets the fall origin.
+                    // C# `lavaWalk` arg is `waterWalk` alone). C# compares
+                    // `vector5 = velocity` (the unchanged field) with
+                    // `velocity`, so its `fallStart` reset is dead (c13500).
                     if self.water_walk || self.water_walk2 {
-                        let before = v4;
                         v4 = water_collision(
                             world,
                             pos,
@@ -28146,13 +28232,12 @@ impl Player {
                             fall_through,
                             self.water_walk,
                         );
-                        if before != v4 {
-                            self.fall_start = (pos[1] / TILE_PX) as i32;
-                        }
                     }
                     pos[0] += v4[0];
                     pos[1] += v4[1];
                     vel = v4;
+                    // `:23730-23738` — per-sub-step `falling` from the resolved vector.
+                    let falling = v4[1] > gravity || v4[1] < -gravity;
                     // `:23740-23742` — the per-sub-step contact / bounce /
                     // detonator pass (F1-18/F1-23).
                     self.update_touching_tiles_at(world, pos, vel, body_w, body_h);
@@ -28198,17 +28283,15 @@ impl Player {
                 pos[1] += vel[1];
             }
             // `Player.cs:28409-28422` — the slime-mount (and mount 43 Pogo)
-            // vertical re-resolution with `velocity.X = 0` (N1). The third
-            // DownDash arm (`:28424-28430`) is dead in the port (the
-            // `isPerformingJump_DownDash` flag is always false).
+            // vertical re-resolution with `velocity.X = 0` (N1). The slime
+            // arm is gated on `!SlimeDontHyperJump` (`Player.cs:4111-4121`);
+            // the DownDash arm (`:28424-28430`) sits after this dry block.
             if dry
                 && self.mount.is_active()
                 && self.mount.is_considered_a_slime_mount()
                 && vel[1] != 0.0
+                && (self.wet_slime == 0 || self.control_jump)
             {
-                // `SlimeDontHyperJump` is not gated on this collision arm;
-                // `wet_slime`/`control_jump` exist on `Player` and the render
-                // shadow row evaluates it.
                 let saved_vx = vel[0];
                 vel[0] = 0.0;
                 self.dry_collision_vertical(
@@ -28246,6 +28329,26 @@ impl Player {
             }
             // The outer slope/belt pass runs after the contact calls below
             // (`Player.cs:28435-28442`), not inside the dry branch.
+        }
+        // `Player.cs:28424-28430` — the Ram Rune down-dash re-resolves the
+        // vertical collision with `velocity.X = 0` after the wet/dry dispatch.
+        if self.is_performing_jump_down_dash && vel[1] != 0.0 {
+            let saved_vx = vel[0];
+            vel[0] = 0.0;
+            self.dry_collision_vertical(
+                world,
+                &mut pos,
+                &mut vel,
+                body_w,
+                body_h,
+                col_h,
+                fall_through,
+                fall2,
+                down,
+                gravity,
+                falling,
+            );
+            vel[0] = saved_vx;
         }
         // `Player.cs:28432-28434`: the outer contact / bounce / detonator
         // pass after both collision arms (F1-18/F1-23), BEFORE the slope/belt.
@@ -28314,7 +28417,7 @@ impl Player {
         fall2: bool,
         down: bool,
         gravity: f32,
-        falling: bool,
+        _falling: bool,
     ) {
         self.liquid_step = 1.0;
         let substep = 16.0f32.min(body_w - 0.5).min(body_h - 0.5);
@@ -28386,8 +28489,9 @@ impl Player {
                 let mut v4 = tc.vel;
                 // `Player.cs:23720-23728` — the vertical re-resolution
                 // re-runs the whole DryCollision, WaterCollision included.
+                // The C# `fallStart` reset compares `velocity` with itself and
+                // is dead (c13500); the short path keeps its reset.
                 if self.water_walk || self.water_walk2 {
-                    let before = v4;
                     v4 = water_collision(
                         world,
                         *pos,
@@ -28397,13 +28501,12 @@ impl Player {
                         fall_through,
                         self.water_walk,
                     );
-                    if before != v4 {
-                        self.fall_start = (pos[1] / TILE_PX) as i32;
-                    }
                 }
                 pos[0] += v4[0];
                 pos[1] += v4[1];
                 *vel = v4;
+                // `:23730-23738` — per-sub-step `falling` from the resolved vector.
+                let falling = v4[1] > gravity || v4[1] < -gravity;
                 self.update_touching_tiles_at(world, *pos, *vel, body_w, body_h);
                 self.try_bouncing_blocks_at(world, pos, vel, falling);
                 self.try_landing_on_detonator_at(world, *pos, *vel, body_w, body_h);
@@ -29682,6 +29785,27 @@ mod w4_g55_loadout_tests {
         let (item, from) = p.get_effective_armor(0);
         assert_eq!(item, EMPTY_SLOT);
         assert_eq!(from, None);
+    }
+
+    /// c13343 — `Player.cs:5689-5706`: the LIVE `armor[slot]` is tested BEFORE
+    /// the loadout scan. In the seam (`armor_items_live == false`) the live
+    /// row is the `equipped` cache, so a worn item beats a shared loadout one.
+    #[test]
+    fn c13343_equipped_live_slot_beats_a_shared_loadout_item() {
+        let (mut p, _armor, _dye, _fav) = rig();
+        assert!(!p.armor_items_live, "seam: snapshot never filled");
+        p.equipped[0] = 954;
+        p.armor_items[0] = EMPTY_SLOT;
+        p.loadouts[1].armor[0] = slot(90);
+        p.loadouts[1].set_shared(0, true);
+        let (item, from) = p.get_effective_armor(0);
+        assert_eq!(item.kind, 954, "the worn equipped head wins over the shared one");
+        assert_eq!(from, None);
+        // With the snapshot filled and the slot air, the shared item supplies.
+        p.armor_items_live = true;
+        let (item, from) = p.get_effective_armor(0);
+        assert_eq!(item.kind, 90);
+        assert_eq!(from, Some(1));
     }
 
     /// W4-g55 — `GetEffectiveDye` (`Player.cs:5745-5761`): an air live dye slot
@@ -43723,6 +43847,70 @@ mod tests {
         assert_eq!(p.mount.kind(), 3);
     }
 
+    /// c13349/c13350/c13351 — `QuickMinecart` (`Player.cs:6098-6129`) scans the
+    /// Simple reach for an active tile 314 and queues `LaunchMinecartHook`;
+    /// `QuickMinecartSnap` (`:6131-6163`) scans hitbox±24, queues the hook and
+    /// suppresses `SetMount` (`flag = !QuickMinecartSnap()`).
+    #[test]
+    fn c13349_quick_minecart_and_snap_queue_the_track_hook() {
+        let mut w = World::new("track".into(), 128, 128);
+        let mut p = Player::spawn(&w);
+        p.x = 64.0 * TILE_PX;
+        p.y = 64.0 * TILE_PX - p.height;
+        // Fallback: no saddle, an active track two tiles right, same row.
+        let i = w.index(68, 64);
+        w.tiles[i] = Tile { kind: 314, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let none = [EMPTY_ITEM_SLOT];
+        assert_eq!(p.quick_mount(&w, &none, &[], false), None);
+        assert_eq!(p.take_minecart_hook(), Some((68, 64)), "QuickMinecart hooks tile 314");
+        assert!(p.take_minecart_hook().is_none(), "the queue drains once");
+        // Snap: a saddle is picked but the track inside hitbox±24 wins.
+        let j = w.index(66, 64);
+        w.tiles[j] = Tile { kind: 314, ..Default::default() };
+        w.tiles[j].flags |= FLAG_ACTIVE;
+        let inv = [saddle(2430)];
+        assert_eq!(p.quick_mount(&w, &inv, &[], false), None, "snap suppresses SetMount");
+        assert!(!p.mount.is_active());
+        assert_eq!(p.take_minecart_hook(), Some((66, 64)));
+        // No track in reach: the saddle mounts normally, no hook queued.
+        w.tiles[i] = Tile::default();
+        w.tiles[j] = Tile::default();
+        assert_eq!(p.quick_mount(&w, &inv, &[], false), Some(2430));
+        assert!(p.mount.is_active());
+        assert!(p.take_minecart_hook().is_none());
+    }
+
+    /// c13353/c13354 — `Player.Yoraiz0rEye` (`Player.cs:12535-12542`): the eye
+    /// origin shifts `-5` Y for face 19 and `+2.5*direction` X for head 276.
+    #[test]
+    fn c13353_yoraiz0r_eye_applies_the_face19_and_head276_nudges() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.body_frame = 0;
+        p.full_rotation = 0.0;
+        p.gfx_off_y = 0.0;
+        p.shadow_direction_1 = 1;
+        p.yoraiz0r_eye = 7; // scale 1.1 (not the case-1 early return)
+        p.face = -1;
+        p.equipped[0] = 0;
+        p.equipped[10] = 0;
+        p.yoraiz0r_eye();
+        let base = p.take_yoraiz_eye_dust().expect("base eye dust");
+        p.face = 19;
+        p.yoraiz0r_eye();
+        let face19 = p.take_yoraiz_eye_dust().expect("face 19 eye dust");
+        assert_eq!(face19.new_pt.x, base.new_pt.x);
+        assert_eq!(face19.new_pt.y, base.new_pt.y - 5.0);
+        p.face = -1;
+        // Deerclops Mask (5109) has head_slot 276 in the functional head slot.
+        p.equipped[0] = 5109;
+        p.yoraiz0r_eye();
+        let head276 = p.take_yoraiz_eye_dust().expect("head 276 eye dust");
+        assert_eq!(head276.new_pt.x, base.new_pt.x + 2.5 * p.facing as f32);
+        assert_eq!(head276.new_pt.y, base.new_pt.y);
+    }
+
     #[test]
     fn s1_p_i41_quick_mount_refuses_a_dismounts_on_use_mount_mid_use() {
         // `Player.QuickMount` (`Player.cs:6067-6070`): a dismounts-on-item-use
@@ -47856,7 +48044,7 @@ mod w4_e1b_witness_tests {
         p.vy = 5.0;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.vy, 0.0, "the landing tick rests");
-        let b = p.take_floor_dust().expect("FloorVisuals queues on the landing tick");
+        let b = p.take_floor_dust().into_iter().next().expect("FloorVisuals queues on the landing tick");
         assert!(b.falling, "the head capture reaches FloorVisuals with falling=true");
     }
 
@@ -49341,7 +49529,7 @@ mod w4_f3_carpet_tests {
         p.vx = 0.0;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.vy, 0.0, "the landing tick rests");
-        let b = p.take_floor_dust().expect("FloorVisuals queues on the landing tick");
+        let b = p.take_floor_dust().into_iter().next().expect("FloorVisuals queues on the landing tick");
         assert!(b.falling, "the head capture survives the collision (the 20-dust burst)");
         assert_eq!(b.kind, 147, "the snow floor");
     }

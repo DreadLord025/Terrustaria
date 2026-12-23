@@ -2870,6 +2870,54 @@ impl TrapSeeds {
             no_spiders: opts.micro_flags.no_spiders(),
         }
     }
+
+    /// The same bundle from the world's own seed flags — the dungeon trap pass
+    /// reaches `placeTrap` from `DungeonGlobalTraps` with no `GenOptions`.
+    fn from_world(world: &World) -> Self {
+        let f = world.seeds;
+        TrapSeeds {
+            no_traps: f.contains(SeedFlags::NO_TRAPS),
+            get_good: f.contains(SeedFlags::FOR_THE_WORTHY),
+            bees: f.contains(SeedFlags::NOT_THE_BEES),
+            remix: f.contains(SeedFlags::REMIX),
+            drunk: f.contains(SeedFlags::DRUNK),
+            tenth: f.contains(SeedFlags::TENTH_ANNIVERSARY),
+            dont_starve: f.contains(SeedFlags::DONT_STARVE),
+            skyblock: f.contains(SeedFlags::SKYBLOCK),
+            poo: world.micro_seeds.contains(MicroSeedFlags::POO_EVERYWHERE),
+            no_spiders: world.micro_seeds.no_spiders(),
+        }
+    }
+}
+
+/// `placeTrap` case 1 (`WorldGen.cs:9156-9356`) for the dungeon trap pass:
+/// `DungeonGlobalTraps.Traps` calls `WorldGen.placeTrap(x, y, 0)`
+/// (`DungeonGlobalTraps.cs:46`) and the No-Traps + Tenth-Anniversary roll
+/// (`WorldGen.cs:8959-8962`) is NOT gated on `type == -1`, so it promotes the
+/// call to the boulder trap. The seed flags come from the world, the dungeon
+/// side from `Main.dungeonX` and the pet counter starts empty (only boulder
+/// traps on the same seed-family advance it; the dungeon pass runs after the
+/// cave passes, `WorldGen.cs:14757`).
+pub(crate) fn place_trap_boulder_dungeon(
+    world: &mut World,
+    x2: i32,
+    num: i32,
+    rng: &mut super::Rng,
+) -> bool {
+    let seeds = TrapSeeds::from_world(world);
+    let world_surface = world.world_surface;
+    let dungeon_side = if world.dungeon_x > world.width / 2 { 1 } else { -1 };
+    let mut boulder_pets = 0i32;
+    place_trap_boulder(
+        world,
+        x2,
+        num,
+        rng,
+        &seeds,
+        world_surface,
+        dungeon_side,
+        &mut boulder_pets,
+    )
 }
 
 /// `WorldGen.placeTrap(x2, y2, type)` (`WorldGen.cs:8870-9465`): the

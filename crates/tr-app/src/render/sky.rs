@@ -2999,6 +2999,14 @@ pub(crate) fn draw_surface_bg(
     // 2-4 (10/11/12) — the C# walks 0..6 first and the three extra forest
     // slots last (`Main.cs:59895-59962`).
     let near_hill_set1 = forest_hills[0][1] > -1;
+    // `Main.cs:61171-61178` / `:61490`: Step2 reads the static `bgWidthScaled`
+    // the near-forest gate computed from `backgroundWidth[treeMntBGSet1[1]]`
+    // (at `1.15f * num4` == `step2_scale`), else Step1's `(int)(1024f * 2)`.
+    let step2_phase_width = if near_hill_set1 {
+        forest_hill_tex(sky, 0, 1, forest_hills).map_or(1024.0, |t| t.w)
+    } else {
+        1024.0
+    };
     let (step2_scale, step2_parallax, step2_top) = if game_menu && background_enabled {
         // `Main.cs:59883-59887`: Step2 overwrites `bgTopY` with
         // `230 + pushBGTopHack` in the front end; the scale/parallax keep the
@@ -3040,6 +3048,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     far_forest,
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3060,6 +3069,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     far_desert,
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3081,6 +3091,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     bg_alpha_far[2],
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3104,6 +3115,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     far_ocean,
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3123,6 +3135,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     far_snow,
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3145,6 +3158,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     bg_alpha_far[5],
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3164,6 +3178,7 @@ pub(crate) fn draw_surface_bg(
                     tint,
                     bg_alpha_far[6],
                     step2_x_shift,
+                    step2_phase_width,
                 );
             }
         }
@@ -3187,6 +3202,7 @@ pub(crate) fn draw_surface_bg(
                         tint,
                         alpha,
                         step2_x_shift,
+                        step2_phase_width,
                     );
                 }
             }
@@ -4706,13 +4722,13 @@ mod j5_sky_fix_tests {
         let tiled = body(&bg_src, "fn draw_tiled(");
         assert_eq!(
             tiled.matches("push_screen(").count(),
-            2,
-            "draw_tiled has the tile loop + the extra-tiles push"
+            1,
+            "draw_tiled has one fixed-count bgLoops push_screen loop"
         );
         assert!(
-            tiled.matches("top * zoom").count() >= 2
-                && tiled.matches("sw * zoom").count() >= 2
-                && tiled.matches("sh * zoom").count() >= 2,
+            tiled.matches("top * zoom").count() >= 1
+                && tiled.matches("sw * zoom").count() >= 1
+                && tiled.matches("sh * zoom").count() >= 1,
             "a17-022: draw_tiled must lift top/width/height by bg_zoom"
         );
         assert!(

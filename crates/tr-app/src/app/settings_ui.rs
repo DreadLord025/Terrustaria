@@ -113,6 +113,51 @@ impl App {
                     ui::resource_packs::PackSelectionState::new(),
                 )));
             }
+            TrUiPreset::PackInfo => {
+                // The pack-info screenshot (`TR_UI=packinfo`): the default
+                // state (`_pack` None, Back closing the front-end like the
+                // null `_resourceMenu`).
+                self.enter_front(FrontScreen::ResourcePackInfo(Box::new(
+                    ui::resource_pack_info::PackInfoState::default(),
+                )));
+            }
+            TrUiPreset::WsPublishPacks => {
+                // `UIWorkshopSelectResourcePackToPublish` over the null back
+                // target; `enter_front` re-lists (`PopulateEntries`).
+                self.enter_front(FrontScreen::WorkshopPublishPacks(Box::new(
+                    ui::workshop_publish::PublishPacksState::default(),
+                )));
+            }
+            TrUiPreset::WsPublishWorlds => {
+                // `UIWorkshopSelectWorldToPublish`; `enter_front` re-lists the
+                // valid worlds (`PopulateEntries`).
+                self.enter_front(FrontScreen::WorkshopPublishWorlds(Box::new(
+                    ui::workshop_publish::PublishWorldsState::default(),
+                )));
+            }
+            TrUiPreset::WsImportWorlds => {
+                // `UIWorkshopWorldImport`; without Steam the re-list is empty
+                // (`UpdateWorkshopWorldList` returns early).
+                self.enter_front(FrontScreen::WorkshopImportWorlds(Box::new(
+                    ui::workshop_publish::ImportWorldsState::default(),
+                )));
+            }
+            TrUiPreset::WsPublishInfo => {
+                // `AWorkshopPublishInfoState<T>`'s world twin with a null data
+                // object and no `_previousUIState` (Back closes, menuMode 0).
+                let kind = ui::workshop_publish_info::PublishedObjectKind::World;
+                let state = ui::workshop_publish_info::WorkshopPublishInfoState::new(
+                    kind,
+                    None,
+                    false,
+                    ui::workshop_publish_info::supported_tags(kind),
+                    None,
+                );
+                self.enter_front(FrontScreen::WorkshopPublishInfo {
+                    state: Box::new(state),
+                    back: None,
+                });
+            }
             TrUiPreset::WsHub => {
                 // The workshop-hub screenshot (`TR_UI=wshub`): the menu row
                 // constructs `new UIWorkshopHub(null)` (`Main.cs:48944`) —

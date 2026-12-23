@@ -2646,13 +2646,21 @@ pub(crate) fn draw_tiles(
                     // because `tile_frame_anim` is `Main.tileFrame[type]`; the
                     // `shop`-style record falls back to 0 luck with no player
                     // (the C# `Main.player[Main.myPlayer]` always exists).
+                    // Let's guard the animator row below (c20904).
                     let emit_ctx = crate::tile_draw_particles::EmitCtx {
                         wind: wind.speed_current,
                         time_for_visual_effects: params.time_for_visuals,
                         leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
                         luck: player.map_or(0.0, |p| p.luck()),
                         shimmer_alpha,
-                        tile_frame_anim: tile_anim.animation_row(tile.kind),
+                        // c20904: `Main.tileFrame[type]` is a `[TileID.Count]`
+                        // array; an out-of-range kind keeps 0 like the guarded
+                        // `anim_row` above.
+                        tile_frame_anim: if (tile.kind as usize) < td::TILE_COUNT {
+                            tile_anim.animation_row(tile.kind)
+                        } else {
+                            0
+                        },
                         disco: params.disco,
                         should_show_invisible_blocks: show_invisible_blocks,
                         weather: tr_core::growth::WeatherCtx {
@@ -2835,7 +2843,12 @@ pub(crate) fn draw_tiles(
                     tile.kind,
                     tile.frame_y,
                     tile.wall,
-                    override_bytes,
+                    // c20900: C#'s `flag` test (`TileDrawing.cs:979-987`)
+                    // reads `tileLight` AFTER `DrawTiles_GetLightOverride`
+                    // (`:978`) and BEFORE `GetFinalLight` (`:1028`) — the
+                    // pre-final override bytes, not the ghosted/shined final
+                    // colour (`override_bytes`).
+                    raw_light_bytes,
                     glow.is_some(),
                     glow_mask_id,
                     world.fullbright_wall(tx, ty),
@@ -3050,7 +3063,13 @@ pub(crate) fn draw_tiles(
                             leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
                             luck: player.map_or(0.0, |p| p.luck()),
                             shimmer_alpha,
-                            tile_frame_anim: tile_anim.animation_row(tile.kind),
+                            // c20904: out-of-range kind keeps the t=0 row (0),
+                            // as in the guarded `anim_row` above.
+                            tile_frame_anim: if (tile.kind as usize) < td::TILE_COUNT {
+                                tile_anim.animation_row(tile.kind)
+                            } else {
+                                0
+                            },
                             disco: params.disco,
                             should_show_invisible_blocks: show_invisible_blocks,
                             weather: tr_core::growth::WeatherCtx {
@@ -3170,8 +3189,13 @@ pub(crate) fn draw_tiles(
                     // `DrawNature(..., tileLight, ...)` (`:8655`): the
                     // post-`GetLightOverride` light, no `GetFinalLight`.
                     let c = style.shade(tile_light_floats(override_184), tx, ty, anim_time);
+                    // c20918: `push_sprite_origin_rot_paint` takes the
+                    // pre-rotation TOP-LEFT; XNA `DrawNature(..., position,
+                    // ..., origin, ...)` (`:8655`/`:8658`) draws about
+                    // `position` = `p`, so the top-left is `p - origin`.
+                    let tl_184 = [p[0] - origin[0], p[1] - origin[1]];
                     r.push_sprite_origin_rot_paint(
-                        p,
+                        tl_184,
                         [dw, dh],
                         tf.uv,
                         [c[0], c[1], c[2], 1.0],
@@ -3201,7 +3225,7 @@ pub(crate) fn draw_tiles(
                                     g.color[3] as f32 / 255.0,
                                 ];
                                 r.push_sprite_origin_rot_paint(
-                                    p,
+                                    tl_184,
                                     [g.src[2] as f32, g.src[3] as f32],
                                     flip_uv(guv, dd.flip),
                                     tint,
@@ -3215,6 +3239,220 @@ pub(crate) fn draw_tiles(
                     }
                     continue;
                 }
+                // c20917/c20926/c20928: C# registers 27 / MultiTileGrass /
+                // MultiTileVines / WindyGrass cells as special points and
+                // `continue`s before `DrawSingleTile`; the special passes each
+                // run their own per-cell chain (`TileDrawing.cs:8527-8534`,
+                // `:9165-9172`, `:9684-9691`): `flag = _rand.Next(4) == 0`
+                // FIRST, then `Lighting.GetColor` -> vision changers with
+                // `canDoDust = flag` (`:8680`/`:8699`/`:8726`) ->
+                // `DrawTiles_GetLightOverride` -> `DrawTiles_EmitParticles`
+                // only when `_isActiveAndNotPaused & flag`. The cell still
+                // draws inline below (documented z-order approximation), but
+                // this owns the roll order, the vision dust and the battery so
+                // the DrawSingleTile `emit_entry_gate`/vision chain (already
+                // skipped via `skip_single`) is replaced 1:1.
+                let special_chain: Option<[u8; 4]> = if tile.kind == 27
+                    || (matches!(
+                        tile.kind,
+                        236 | 238 | 702 | 485 | 490 | 652 | 521..=527 | 530 | 651 | 705
+                            | 489 | 493 | 233 | 519
+                    ) && crate::render::multi_tile_grass::in_multi_tile_grass_window(
+                        tile.kind,
+                        tile.frame_x,
+                    ))
+                    || crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind)
+                    || windy_grass
+                {
+                    if tile.kind == 519
+                        && !crate::render::multi_tile_grass::cattail_should_draw(world, tx, ty)
+                    {
+                        // No registered object -> no `_rand.Next(4)` roll.
+                        None
+                    } else {
+                        let hit_s = leaf_rng.next(4) == 0;
+                        let danger_s = player.is_some_and(|p| p.danger_sense)
+                            && tr_render::animated_tiles::is_tile_dangerous(
+                                tile.kind,
+                                tile.frame_x,
+                                tile.slope(),
+                                inactive,
+                                player.is_some_and(|p| p.ice_skates()),
+                                player.is_some_and(|p| p.fire_walk),
+                                world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                                world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                            );
+                        let sight_s = if player.is_some_and(|p| p.biome_sight) {
+                            tr_render::animated_tiles::is_tile_biome_sightable(
+                                tile.kind,
+                                remix_world,
+                            )
+                        } else {
+                            None
+                        };
+                        let danger_hit_s = danger_s
+                            && emit_effects
+                            && hit_s
+                            && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+                        // `:8699`: the spelunker roll runs whenever active; the
+                        // spawn is gated by `canDoDust = flag_s`.
+                        let spelunker_hit_s = spelunk
+                            && emit_effects
+                            && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+                        let biome_hit_s = sight_s.is_some()
+                            && emit_effects
+                            && hit_s
+                            && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+                        let vision_in_s =
+                            tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
+                        let vision_s = tr_render::animated_tiles::vision_changer_light(
+                            [vision_in_s[0], vision_in_s[1], vision_in_s[2], 255],
+                            danger_s,
+                            spelunk,
+                            sight_s,
+                            emit_effects,
+                            hit_s,
+                            danger_hit_s,
+                            spelunker_hit_s,
+                            biome_hit_s,
+                        );
+                        for d in vision_s.dust.into_iter().flatten() {
+                            let dpos = Vec2::new((tx * 16) as f32, (ty * 16) as f32);
+                            let dcolor = match d.color {
+                                Some(c) => tr_core::particles::Color::new(c[0], c[1], c[2], 255),
+                                None => tr_core::particles::Color::default(),
+                            };
+                            let n = dust.new_dust(
+                                orb_main_rand,
+                                orb_ctx,
+                                world,
+                                dpos,
+                                16,
+                                16,
+                                d.dust_type,
+                                0.0,
+                                0.0,
+                                d.alpha,
+                                dcolor,
+                                d.scale,
+                            );
+                            let slot = dust.slot_mut(n);
+                            slot.fade_in = if d.fade_in { 1.0 } else { 0.0 };
+                            slot.velocity *= d.velocity_scale;
+                            slot.no_light = d.no_light;
+                            slot.no_gravity = d.no_gravity;
+                            slot.no_light_emittance = d.no_light_emittance;
+                        }
+                        let back_s = |v: u8| (v as f32 / br).round().min(255.0) as u8;
+                        let cell_in_s = [
+                            back_s(vision_s.light[0]),
+                            back_s(vision_s.light[1]),
+                            back_s(vision_s.light[2]),
+                            255,
+                        ];
+                        let (_, raw_s, _) = cell_light(
+                            tile.kind,
+                            eff_frame_x,
+                            eff_frame_y,
+                            tile.fullbright_block(),
+                            cell_in_s,
+                            params.mouse_text_color,
+                            params.global_time,
+                            herb_harvestable,
+                            inactive,
+                            shimmer_alpha,
+                            style.brightness,
+                        );
+                        if emit_effects && hit_s {
+                            let emit_ctx = crate::tile_draw_particles::EmitCtx {
+                                wind: wind.speed_current,
+                                time_for_visual_effects: params.time_for_visuals,
+                                leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
+                                luck: player.map_or(0.0, |p| p.luck()),
+                                shimmer_alpha,
+                                tile_frame_anim: if (tile.kind as usize) < td::TILE_COUNT {
+                                    tile_anim.animation_row(tile.kind)
+                                } else {
+                                    0
+                                },
+                                disco: params.disco,
+                                should_show_invisible_blocks: show_invisible_blocks,
+                                weather: tr_core::growth::WeatherCtx {
+                                    raining: params.raining,
+                                    cloud_alpha: rain_cloud_alpha,
+                                    remix_world,
+                                },
+                            };
+                            let mut emit_out = crate::tile_draw_particles::EmitOut::default();
+                            crate::tile_draw_particles::draw_tiles_emit_particles(
+                                world,
+                                tx,
+                                ty,
+                                tile,
+                                eff_frame_x as i32,
+                                eff_frame_y as i32,
+                                tr_core::particles::Color::new(
+                                    raw_s[0], raw_s[1], raw_s[2], 255,
+                                ),
+                                &emit_ctx,
+                                &mut leaf_rng,
+                                orb_main_rand,
+                                dust,
+                                orb_ctx,
+                                gore,
+                                &wind.wind_grid,
+                                &mut emit_out,
+                            );
+                            let players = [player];
+                            let mut gen_rng = world.frame_rng.clone();
+                            for req in emit_out.particles.drain(..) {
+                                let settings = crate::orchestrator_dust::OrchestraSettings {
+                                    position: req.position,
+                                    movement: req.movement,
+                                    info: 0,
+                                    invoker: 0,
+                                };
+                                crate::orchestrator_dust::spawn_orchestra(
+                                    req.kind,
+                                    &settings,
+                                    orb_main_rand,
+                                    &mut gen_rng,
+                                    params.disco,
+                                    dust,
+                                    orb_ctx,
+                                    world,
+                                    &players[..],
+                                    true,
+                                    shimmer_alpha,
+                                );
+                            }
+                            if let Some(plan) = emit_out.rubble_dust {
+                                for _ in 0..plan.count {
+                                    let idx =
+                                        tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
+                                            tx,
+                                            ty,
+                                            tile,
+                                            (params.disco[0], params.disco[1], params.disco[2]),
+                                            orb_main_rand,
+                                            dust,
+                                            orb_ctx,
+                                            world,
+                                        );
+                                    let d = dust.slot_mut(idx);
+                                    d.position.y += 8.0;
+                                    d.velocity *= 0.1;
+                                    if plan.small {
+                                        d.scale -= 0.3;
+                                    }
+                                }
+                            }
+                        }
+                        Some(raw_s)
+                    }
+                } else {
+                    None
+                };
                 // S1-G-1f: `DrawTile_BackRope` (`TileDrawing.cs:3798-3816`),
                 // wired at the two C# dispatch sites: `DrawBasicTile`'s
                 // planter/platform gate (`:1531-1534`, BEFORE the cell's own
@@ -3419,7 +3657,7 @@ pub(crate) fn draw_tiles(
                     // (`:8983-8987`, `ClimbCatTail :8994-9014`). Only 238
                     // animates a row (`:5548-5551`); 485/490/489/493's
                     // animation rides the landed `drawdata_cases_b` arms.
-                    // DrawMultiTileGrass' `_rand.Next(4)` (`:8974`).
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`).
                     let _ = leaf_rng.next(4);
                     let (sw, flip_xor, dx) = if matches!(tile.kind, 530 | 651 | 705) {
                         (
@@ -3473,11 +3711,11 @@ pub(crate) fn draw_tiles(
                         )
                     };
                     let (dw, dh) = (dd.width as f32, dd.height as f32);
-                    // `tileLight = Lighting.GetColor(i, j)` (`:8975`) — the
+                    // `tileLight = Lighting.GetColor(i, j)` (`:9166`) — the
                     // special pass runs its own
-                    // `DrawAnimatedTile_AdjustForVisionChangers` (`:8976`) +
-                    // `DrawTiles_GetLightOverride` (`:8977`) chain, gated by
-                    // `canDoDust = _rand.Next(4) == 0` (`:8974`), and applies
+                    // `DrawAnimatedTile_AdjustForVisionChangers` (`:9167`) +
+                    // `DrawTiles_GetLightOverride` (`:9168`) chain, gated by
+                    // `canDoDust = _rand.Next(4) == 0` (`:9165`), and applies
                     // NO `GetFinalLight` actuation ghost (F537 c2243 follow-up:
                     // the bulb family shares the sunflower's chain, so it takes
                     // the pre-final override bytes, never the ghosted
@@ -3489,11 +3727,11 @@ pub(crate) fn draw_tiles(
                     let bulb_l = tile_light_floats(raw_light_bytes);
                     let tint = style.shade(bulb_l, tx, ty, anim_time);
                     // `DrawNature(vector + (0, vector3.Y), …, tileLight,
-                    // windCycle * num * num3, origin, …)` (`:9024`) — the
-                    // painted texture (`GetTileDrawTexture`, `:9000`), the
-                    // cell's `vector2 = (i*16, j*16 + tileTop)` (`:8982`);
+                    // windCycle * num * num3, origin, …)` (`:9215`) — the
+                    // painted texture (`GetTileDrawTexture`, `:9191`), the
+                    // cell's `vector2 = (i*16, j*16 + tileTop)` (`:9173`);
                     // the 493 golf flag's ∓6 px shift rides `vector2.X`
-                    // (`:8991-8995`) and its flip toggles `tileSpriteEffect`.
+                    // (`:9180-9187`) and its flip toggles `tileSpriteEffect`.
                     r.push_sprite_origin_rot_paint(
                         [pos[0] + dx, pos[1] + dd.top as f32 + sw.dy],
                         [dw, dh],
@@ -3508,9 +3746,9 @@ pub(crate) fn draw_tiles(
                     // W4-g84 follow-up: the hanging-object bucket never draws
                     // through `DrawSingleTile` — C# registers the object's
                     // top-left as a MultiTileVine special
-                    // (`TileDrawing.cs:549-599`) and
+                    // (`TileDrawing.cs:554-604`) and
                     // `DrawMultiTileVines`/`DrawMultiTileVinesInWind`
-                    // (`:8829-8888`, `:9238-9603`) draw it about the
+                    // (`:9016-9075`, `:9434-9807`) draw it about the
                     // TOP-centre anchor with the platform lift, the style
                     // tables, the jar glow / lid / item-icon specials and the
                     // shared-seed flame tail. a16-mv1-1: C# defers the whole

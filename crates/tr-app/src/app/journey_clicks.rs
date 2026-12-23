@@ -1484,9 +1484,12 @@ impl App {
         // `CreativeUI.Update` (`CreativeUI.cs:84-90`) is gated only by
         // `Enabled && Main.playerInventory`; `Blocked` gates `Draw` only
         // (`:102`), while `UserInterface.Update` routes the wheel
-        // (`UserInterface.cs:223-226`).
+        // (`UserInterface.cs:223-226`). That wheel arm goes to `uIElement`,
+        // which is null while `PlayerInput.IgnoreMouseInterface` (`:200-206`),
+        // so an item in use swallows the notch.
         if !self.journey.enabled
             || !self.inventory_open
+            || self.ignoring_mouse_interface()
             || self.journey.category != j::CATEGORY_DUPLICATION
         {
             return false;

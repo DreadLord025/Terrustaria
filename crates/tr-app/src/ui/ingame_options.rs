@@ -1424,8 +1424,9 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
         // `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`, called at
         // `:68155-68158` when `!fullscreen && !flag3`): the armed borderless
         // resize takes the current monitor's bounds and picks the default UI
-        // scale from their height (`:53725`).
-        if !exclusive && !flag3 && borderless_resize && d.borderless {
+        // scale from their height (`:53725`). c22503 — the call sits inside
+        // `if (Platform.IsWindows)` (`:68152-68158`).
+        if cfg!(windows) && !exclusive && !flag3 && borderless_resize && d.borderless {
             if let Some(m) = monitor.as_ref() {
                 let size = m.size();
                 w = size.width.min(i32::MAX as u32) as i32;
@@ -2051,15 +2052,16 @@ pub fn row_draw_scale(category: u8, i: usize) -> f32 {
     }
 }
 
-/// `IngameOptions.valuePosition.X = vector3.X + vector2.X - num3 / 2 - 20`
-/// (`:416`): the value bar's track right edge.
+/// `IngameOptions.valuePosition.X = vector3.X + vector2.X - num4 / 2 - 20f`
+/// (`:427`; `num4 = 20` is the padding, `num3` is the wrap width): the value
+/// bar's track right edge.
 pub fn bar_right_x(screen: Vec2) -> f32 {
     panel_origin(screen)[0] + PANEL_W - PAD * 0.5 - 20.0
 }
 
 /// The bar's vertical centre: `DrawRightSide` leaves
 /// `valuePosition = anchor + offset * (1 + i) + size * (0.5, 0)` (`:1491`),
-/// the caller then does `valuePosition.Y -= 3f` (`:417`) before
+/// the caller then does `valuePosition.Y -= 3f` (`:428`) before
 /// `DrawValueBar` centres the track on it. The X half is overwritten by
 /// [`bar_right_x`] before every bar, so only the row's Y matters.
 pub fn bar_center_y(screen: Vec2, category: u8, i: usize) -> f32 {
@@ -2108,8 +2110,10 @@ pub fn bar_value(settings: &Settings, bar: Bar) -> f32 {
         Bar::Music => settings.music_volume,
         Bar::Sound => settings.sound_volume,
         Bar::Ambient => settings.ambient_volume,
-        // `Main.GameZoomTarget - 1f` (`:530`): the track spans the 1.0..2.0 range.
-        Bar::Zoom => (settings.zoom - 1.0).clamp(0.0, 1.0),
+        // `Main.GameZoomTarget - 1f` (`:540`) passed raw to `DrawValueBar`
+        // (no clamp, like `DrawValueBar`'s `perc`, `:1594`): the track spans
+        // the 1.0..2.0 range.
+        Bar::Zoom => settings.zoom - 1.0,
         // `Main.temporaryGUIScaleSlider` tracks 0.5..2.0
         // (`num14 * 1.5f + 0.5f`, `:577`) and the bar fraction is
         // `(slider - 0.5f) / 1.5f` clamped 0..1 (`:571`); the port's stored
@@ -2202,6 +2206,22 @@ pub fn set_color_bar_value(settings: &mut Settings, bar: ColorBar, v: f32) {
         _ => v,
     };
     settings.set_color_slider_value(border, channel, v);
+    if !border {
+        // `IngameOptions.cs:1215-1220`: the cursor slider's luminance is
+        // floored at 0.15 and `mouseColor` re-derived through `SetHSL` +
+        // `GetColor` every Controls frame, so a Hue/Sat write cannot leave a
+        // loaded dark luminance below the floor.
+        enforce_cursor_luminance_floor(settings);
+    }
+}
+
+/// `IngameOptions.cs:1215-1220`: `if (hSLVector.Z < 0.15f) { hSLVector.Z =
+/// 0.15f; } Main.mouseColorSlider.SetHSL(hSLVector); Main.mouseColor =
+/// Main.mouseColorSlider.GetColor();` — applied every Controls frame.
+fn enforce_cursor_luminance_floor(settings: &mut Settings) {
+    let l = settings.color_slider_value(false, ColorSliderChannel::Luminance);
+    let l = if l < 0.15 { 0.15 } else { l };
+    settings.set_color_slider_value(false, ColorSliderChannel::Luminance, l);
 }
 
 /// A toggle's current state.
@@ -2962,6 +2982,13 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
                 _ => {}
             }
         }
+    }
+    // `IngameOptions.cs:1215-1220`: the cursor colour's luminance floor and
+    // `SetHSL` + `GetColor` commit run every frame the Controls page is up,
+    // independent of the drag above (a dark loaded colour or a Hue/Sat edit
+    // also lands on L >= 0.15).
+    if category == 3 {
+        enforce_cursor_luminance_floor(&mut app.settings);
     }
     // `:163-170` sounds the left and right hover ticks independently;
     // `tick_hover` returns at most one, so re-read the pair and play the
@@ -3935,6 +3962,7 @@ mod tests {
             Vec2::new(1490.0, 875.0),
             0,
             false,
+            false,
         );
         assert_eq!(
             st.button_scale, BUTTON_SCALE_MIN,
@@ -3952,6 +3980,7 @@ mod tests {
             Vec2::new(1490.0, 875.0),
             0,
             false,
+            false,
         );
         assert_eq!(st.button_scale, 0.82);
         // Off the label the scale steps *up* one more frame (the latch still
@@ -3965,6 +3994,7 @@ mod tests {
             false,
             Vec2::new(400.0, 400.0),
             0,
+            false,
             false,
         );
         assert_eq!(
@@ -3981,11 +4011,42 @@ mod tests {
                 Vec2::new(400.0, 400.0),
                 0,
                 false,
+                false,
             );
         }
-        assert_eq!(st.button_scale, BUTTON_SCALE_MIN);
+        assert!(
+            (st.button_scale - 0.78).abs() < 0.001,
+            "the f32 descent settles one step below 0.8f (got {})",
+            st.button_scale
+        );
         assert!(!st.button_mouse_over);
         assert!(!st.button_pushed_to_side);
+        // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`: a claimed pointer
+        // clears the hover latch even inside the box (`:46839-46842`).
+        refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(1490.0, 875.0),
+            0,
+            false,
+            true,
+        );
+        assert!(!st.button_mouse_over, "mouseInterface clears mouseOver");
+        refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(1490.0, 875.0),
+            0,
+            false,
+            false,
+        );
+        assert!(st.button_mouse_over, "the unclaimed pointer re-latches");
     }
 
     /// `vector3 = vector / 2f - vector2 / 2f` (`:125-126`) and the 20 px `num3`

@@ -80,7 +80,7 @@ pub struct MannequinDropEvent {
     pub part: i32,
 }
 
-impl ObjectDrop {
+impl ObjectDrop { prefix: None,
     /// The `Item.NewItem` spawn CENTRE in pixels — the rect top-left
     /// `(x*16, y*16)` plus half the rect (`Item.cs:49649-49651`). The rect is
     /// the C# check's own: 32x32 for the furniture/cage/object checks (every
@@ -611,7 +611,7 @@ pub fn actuation_square_frame(
     // must not be lost. The `TorchKill`s ride back as `ObjectDrop`s (the app
     // resolves `registry::object_drop(4, frame_y / 22)` -> the style torch).
     for tk in after_edit_3x3(world, x, y) {
-        kill.object_drops.push(ObjectDrop {
+        kill.object_drops.push(ObjectDrop { prefix: None,
             tile_kind: tk.kind,
             x: tk.x,
             y: tk.y,
@@ -721,7 +721,7 @@ pub fn actuation_square_frame_3x3(
     // (the app resolves `registry::object_drop(4, frame_y / 22)` -> the style
     // torch).
     for tk in after_edit_3x3(world, x, y) {
-        kill.object_drops.push(ObjectDrop {
+        kill.object_drops.push(ObjectDrop { prefix: None,
             tile_kind: tk.kind,
             x: tk.x,
             y: tk.y,
@@ -1434,7 +1434,7 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 (TeKind::KiteAnchor | TeKind::CritterAnchor, TeData::Anchor(item_type))
                     if item_type > 0 =>
                 {
-                    Some(ObjectDrop {
+                    Some(ObjectDrop { prefix: None,
                         style: 0, tile_kind: te_kind.tile(),
                         x,
                         y,
@@ -1480,7 +1480,7 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 }
             }
             let item = if kind == 395 { 3270 } else { 2699 };
-            Some(ObjectDrop {
+            Some(ObjectDrop { prefix: None,
                 style: 0, tile_kind: kind,
                 x: ox,
                 y: oy,
@@ -1561,7 +1561,7 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             } else {
                 3977
             };
-            Some(ObjectDrop {
+            Some(ObjectDrop { prefix: None,
                 style: 0, tile_kind: kind,
                 x: ox,
                 y: oy,
@@ -1606,7 +1606,7 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 10 => 5653,
                 _ => 4876,
             };
-            Some(ObjectDrop {
+            Some(ObjectDrop { prefix: None,
                 style, tile_kind: 597,
                 x: ox,
                 y: oy,
@@ -1618,13 +1618,13 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
 }
 
 /// The tree drop record of the cell about to die — `KillTile_GetItemDrops`'s
-/// tree arms (`WorldGen.cs:65214-65266`).
+/// tree arms (`WorldGen.cs:65846-65898`).
 ///
 /// The trunk kinds (5/596/616/634) run `KillTile_GetTreeDrops`
-/// (`:66189-66261`): the family comes from `GetTreeTypeAndTreeBottom` (the
+/// (`:66826-66898`): the family comes from `GetTreeTypeAndTreeBottom` (the
 /// ground under the trunk column), the acorn marker is the canopy cell's
 /// frame. The palm (323) walks down to the first solid ground and takes the
-/// biome wood (`:65243-65261`).
+/// biome wood (`:65881-65893`).
 fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
     let cell = world.tile(x, y)?;
     if !cell.active() {
@@ -1645,8 +1645,8 @@ fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
             })
         }
         323 => {
-            // `case 323` (`:65232-65266`): the palm wood, then the ground
-            // walk down to the first solid tile (`:65243-65261`).
+            // `case 323` (`:65864-65898`): the palm wood, then the ground
+            // walk down to the first solid tile (`:65881-65893`).
             let mut item = 2504u16;
             let mut j = y;
             while j < world.height as i32 - 1 {
@@ -1676,8 +1676,8 @@ fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
             })
         }
         // The gem trees — `case 589/584/583/586/585/587/588`
-        // (`WorldGen.cs:65699-65746`): `SetGemTreeDrops(gemType, seedType, …)`
-        // (`:66094-66108`). The gem/seed pair per kind is the C# call site's.
+        // (`WorldGen.cs:66335-66383`): `SetGemTreeDrops(gemType, seedType, …)`
+        // (`:66730-66744`). The gem/seed pair per kind is the C# call site's.
         583..=589 => {
             let (gem, seed) = match kind {
                 583 => (180, 4851), // Topaz
@@ -1697,14 +1697,14 @@ fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
                 seed,
             })
         }
-        // The mushroom tree AND plant — `case 71: case 72:` (`:65642-65652`).
+        // The mushroom tree AND plant — `case 71: case 72:` (`:66278-66288`).
         // The tree 72 reaches the axe arm (`Main.tileAxe[72]`, `Main.cs:7209`);
         // the glowing-mushroom PLANT 71 dies through its support check / a
         // direct break and shares the SAME drop arm (W4-g42 tail D1: the old
         // port recorded only 72, and `by_tile(71)` is None — item 183 places
         // the potted 190 — so a broken 71 plant dropped nothing).
         71 | 72 => Some(TreeDropEvent::Mushroom { x, y }),
-        // The cactus — `case 80` (`:64717-64719`): the flat Cactus 276.
+        // The cactus — `case 80` (`:65348-65350`): the flat Cactus 276.
         // Recorded per cell (like the trunk kinds) so the `CheckCactus`
         // cascade's kills drop too; the app's `cell_drops` suppresses 80.
         80 => Some(TreeDropEvent::Cactus { x, y }),
@@ -1714,9 +1714,9 @@ fn tree_drop_record(world: &World, x: i32, y: i32) -> Option<TreeDropEvent> {
 
 /// `WorldGen.SquareTileFrame` (`WorldGen.cs:81694-81705`) with the
 /// `TileFrame` guards inline: cells within 5 of the world edge are never
-/// framed (:82839), inactive cells return early (:81348-81351), and
+/// framed (:82839), inactive cells return early (:82847-82852), and
 /// frame-important object kinds reach `TileFrameImportant`'s `Check*`
-/// routines (:81353-81359, dispatch :84962+). Kills found here run their own
+/// routines (:82862-82868, dispatch :86473+). Kills found here run their own
 /// recursive `KillTile` (vanilla's inner `SquareTileFrame` chain).
 ///
 /// `rng` is the ACTIVE `genRand` (`Main.rand`) stream of the caller's context
@@ -1821,7 +1821,7 @@ fn square_tile_frame_ordered(
         let Some(cell) = world.tile(cx, cy).copied() else {
             continue;
         };
-        // B3-23 — `WorldGen.cs:81338-81351`: an INACTIVE cell still runs the
+        // B3-23 — `WorldGen.cs:82847-82860`: an INACTIVE cell still runs the
         // cleanup (`halfBrick(false)`, `ClearBlockPaintAndCoating`, `slope(0)`)
         // BEFORE the `return`; the port used to `continue` first, leaving
         // stale half-brick/slope/paint on every empty cell a break square
@@ -1838,14 +1838,14 @@ fn square_tile_frame_ordered(
             continue;
         }
         // The vanilla's `TileFrameImportant` runs off `Main.tileFrameImportant`
-        // alone (`WorldGen.cs:81353-81359`) — the frame-important kinds
+        // alone (`WorldGen.cs:82862-82868`) — the frame-important kinds
         // (the orbs 12/31/639, the altars 26) need no `TileObject` def.
         let important = world
             .frame_important
             .get(cell.kind as usize)
             .copied()
             .unwrap_or(false);
-        // The 11 `PlantCheck` kinds (`WorldGen.cs:85229-85237`) are
+        // The 11 `PlantCheck` kinds (`WorldGen.cs:86740-86751`) are
         // frame-important in `Main.tileFrameImportant`, but a fixture world
         // may carry an empty flag table - admit the set explicitly so the
         // cascade still runs (the 549 precedent below).
@@ -1859,7 +1859,7 @@ fn square_tile_frame_ordered(
             && !important
             && !plant
             // The cactus rides `TileFrame`'s non-solid arm, not the
-            // frame-important dispatch (`WorldGen.cs:81361-81374`).
+            // frame-important dispatch (`WorldGen.cs:82870-82888`).
             && cell.kind != 80
             // W4-g83: the 8 vine kinds ride the SAME non-solid arm
             // (`IsVine` → `CheckVines`, `:82884-82887`) — none is
@@ -1869,14 +1869,14 @@ fn square_tile_frame_ordered(
             // W4-g83: the seaweed 549 IS frame-important
             // (`Main.cs:7373`) but carries no `TileObjectDef`; a world
             // whose flag table lacks the bit (pre-boot fixtures) still
-            // routes it to `TileFrameImportant`'s case 549 (`:84972`).
+            // routes it to `TileFrameImportant`'s case 549 (`:86483`).
             && cell.kind != 549
         {
             continue;
         }
-        // W4-g83: `TileFrameImportant`'s `case 549` (`WorldGen.cs:84972-84974`)
+        // W4-g83: `TileFrameImportant`'s `case 549` (`WorldGen.cs:86483-86485`)
         // — `CheckUnderwaterPlant` runs BEFORE the non-solid arm (the
-        // frame-important dispatch precedes it, `:81353-81359`) and the C#
+        // frame-important dispatch precedes it, `:82862-82868`) and the C#
         // `return`s after the case. The tip re-rolls draw the caller's ACTIVE
         // `genRand` stream (`:58601`/`:58612`), threaded per contract §2.
         if cell.kind == 549 {
@@ -1891,7 +1891,7 @@ fn square_tile_frame_ordered(
             }
             continue;
         }
-        // `TileFrameImportant`'s tree arms (`WorldGen.cs:85876-85911`):
+        // `TileFrameImportant`'s tree arms (`WorldGen.cs:87470-87505`):
         // `CheckTree` (the forest tree 5), `CheckTreeWithSettings` (the
         // variant kinds 583-589/596/616/634) and `CheckPalmTree` (323). The
         // routines kill the tree cells that lost their support and carry no
@@ -1906,13 +1906,13 @@ fn square_tile_frame_ordered(
             }
             continue;
         }
-        // `TileFrameImportant`'s `case 72` (`WorldGen.cs:85837-85874`): the
+        // `TileFrameImportant`'s `case 72` (`WorldGen.cs:87431-87469`): the
         // mushroom tree's support check + the top-cell canopy re-roll.
         if cell.kind == 72 {
             check_mushroom_tree(world, cx, cy, no_item, destroy_object, kill, rng);
             continue;
         }
-        // `TileFrameImportant`'s `case 518` (`WorldGen.cs:84966-84968`): the
+        // `TileFrameImportant`'s `case 518` (`WorldGen.cs:86477-86479`): the
         // lily pad's settle check (W4-g46's dispatch arm, kept through the
         // g47 base swap — research/252 gate 2). Like the tree arms it carries
         // no `destroyObject` guard and `return`s from `TileFrameImportant` —
@@ -1931,7 +1931,7 @@ fn square_tile_frame_ordered(
             }
             continue;
         }
-        // `TileFrameImportant`'s `case 184` (`WorldGen.cs:85149-85213`,
+        // `TileFrameImportant`'s `case 184` (`WorldGen.cs:86660-86724`,
         // W4-f25 C8 wiring): the loose moss re-picks its colour column from
         // the moss neighbours (`GetTileMossColor`) or dies. Like the tree
         // arms it carries no `destroyObject` guard (a switch arm, not a
@@ -1940,7 +1940,7 @@ fn square_tile_frame_ordered(
             check_long_moss(world, cx, cy, no_item, destroy_object, kill, rng);
             continue;
         }
-        // `TileFrameImportant`'s surface-plant arm (`WorldGen.cs:85229-85237`):
+        // `TileFrameImportant`'s surface-plant arm (`WorldGen.cs:86740-86751`):
         // `case 3: case 24: case 61: case 71: case 73: case 74: case 110:
         // case 113: case 201: case 637: case 703: PlantCheck(i, j)`. The
         // routine kills (or re-flavours) a plant whose ground no longer
@@ -1951,13 +1951,13 @@ fn square_tile_frame_ordered(
             continue;
         }
         // ED-08 — `TileFrameImportant`'s previously-unported arms
-        // (`WorldGen.cs:84962-85255`): without a `Check*` the object floats
+        // (`WorldGen.cs:86473-86766`): without a `Check*` the object floats
         // when its support dies (the 549/184/518 class).
         match cell.kind {
-            // `:84969-84970` — `CheckCatTail` (the routine kills the whole
+            // `:86480-86481` — `CheckCatTail` (the routine kills the whole
             // stalk on an invalid water/ground run, `:58744-58930`).
             519 => {
-                // `:84969-84970` — `CheckCatTail(i, j)`: the kills' records fold
+                // `:86480-86481` — `CheckCatTail(i, j)`: the kills' records fold
                 // into this cascade's `kill` (the nested `KillTile`s spawn their
                 // `KillTile_DropItems` and `SquareTileFrame` cascade in C#,
                 // `:59483`/`:59488`).
@@ -1974,7 +1974,7 @@ fn square_tile_frame_ordered(
                 }
                 continue;
             }
-            // `:84975-84976` — `CheckBamboo`.
+            // `:86486-86487` — `CheckBamboo`.
             571 => {
                 check_bamboo(
                     world, cx, cy, no_item, destroy_object, kill, rng, chest_holds_items,
@@ -1986,7 +1986,7 @@ fn square_tile_frame_ordered(
                 check_sea_oat(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
             }
-            // `:84986-84987` — `CheckProjectilePressurePad`.
+            // `:86497-86498` — `CheckProjectilePressurePad`.
             442 => {
                 check_projectile_pressure_pad(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
@@ -1996,7 +1996,7 @@ fn square_tile_frame_ordered(
                 check_tattered_sign(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
             }
-            // `:85254-85255` + `:39461-39608` — `CheckStalactite`: the
+            // `:86765-86766` + `:39461-39608` — `CheckStalactite`: the
             // worldgen helper computes the style/support flags and removes the
             // failing cells with `remove_tile`. The C# kills are real
             // `KillTile(x, num)` calls inside `destroyObject = true/false`
@@ -2045,7 +2045,7 @@ fn square_tile_frame_ordered(
                 }
                 continue;
             }
-            // `:85587-85594` — the logic family dispatches to `CheckLogicTiles`
+            // `:87181-87188` — the logic family dispatches to `CheckLogicTiles`
             // (the gate/lamp support + the 18-grid frame check).
             419 | 420 | 423 | 424 | 429 | 445 => {
                 check_logic_tiles(world, cx, cy, no_item, destroy_object, kill, rng);
@@ -2053,13 +2053,13 @@ fn square_tile_frame_ordered(
             }
             _ => {}
         }
-        // `TileFrame`'s non-solid arm (`WorldGen.cs:81361-81374`): the cactus
+        // `TileFrame`'s non-solid arm (`WorldGen.cs:82870-82888`): the cactus
         // 80 is NOT frame-important, but its `CheckCactus` runs before the
         // cosmetic framing — a cactus that lost its sand dies (and the kill
         // ring reaches its neighbours, so the whole plant collapses).
         if cell.kind == 80 {
             if !check_cactus(world, cx, cy, no_item, destroy_object, kill, rng) {
-                // `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:81403-81405`)
+                // `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:82912-82914`)
                 // -> `CactusFrame` (`:56899`): the middle/connection
                 // sprite pieces the single-tile draw was missing.
                 cactus_frame(world, cx, cy);
@@ -3008,7 +3008,7 @@ fn check_3x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(simple_plan(
-        Some(ObjectDrop {
+        Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -3054,7 +3054,7 @@ fn check_gnome(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         cells.push((x, num2 + 1));
     }
     Some(simple_plan(
-        Some(ObjectDrop {
+        Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: kind,
             x,
@@ -3140,7 +3140,7 @@ fn check_stalactite_echo(world: &mut World, x: i32, y: i32, kind: u16) -> Option
     let region: Vec<(i32, i32)> = (num2..num2 + num).map(|row| (x, row)).collect();
     let drop = stalactite_echo_drop(style);
     Some(simple_plan(
-        (drop != 0).then(|| ObjectDrop {
+        (drop != 0).then(|| ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -3217,7 +3217,7 @@ fn check_grid_object(
         return None;
     }
     Some(simple_plan(
-        drop_item.map(|item| ObjectDrop {
+        drop_item.map(|item| ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -3636,7 +3636,7 @@ fn check_banner(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         337 + num4
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -3695,7 +3695,7 @@ fn check_trapdoor(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckP
         }
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: kind,
             x: ox,
@@ -3768,7 +3768,7 @@ fn check_tall_gate(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
         }
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -3850,7 +3850,7 @@ fn check_cannon(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => 928,
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_x,
             tile_kind: kind,
             x,
@@ -3919,7 +3919,7 @@ fn check_mannequin_frame(world: &mut World, x: i32, y: i32, kind: u16) -> Option
     }
     let item = if kind == 128 { 498 } else { 1989 };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: kind,
             x,
@@ -4080,7 +4080,7 @@ fn check_xmas_tree(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: kind,
             x,
@@ -4213,7 +4213,7 @@ fn check_painting_3x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Ch
         num7
     };
     Some(CheckPlan {
-        drop: (item != -1).then(|| ObjectDrop {
+        drop: (item != -1).then(|| ObjectDrop { prefix: None,
             style: style_col + style_row * 36,
             tile_kind: kind,
             x,
@@ -4345,7 +4345,7 @@ fn check_painting_2x3(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => 1474 + style,
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -4407,7 +4407,7 @@ fn check_painting_3x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => 1479 + style,
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -4460,7 +4460,7 @@ fn check_painting_4x3(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -4514,7 +4514,7 @@ fn check_painting_6x4(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -4726,7 +4726,7 @@ fn check_super(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan
         _ => None,
     };
     Some(CheckPlan {
-        drop: item.map(|item| ObjectDrop {
+        drop: item.map(|item| ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x: ox,
@@ -6117,7 +6117,7 @@ fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
                 510 => (origin_x, origin_y, 4319),
                 _ => (x, y, 171), // `case 55` falls to the default Sign item.
             };
-            Some(ObjectDrop {
+            Some(ObjectDrop { prefix: None,
                 style: 0, tile_kind: kind,
                 x: drop_x,
                 y: drop_y,
@@ -6475,7 +6475,7 @@ fn check_orb(world: &mut World, x: i32, y: i32, _rng: &mut UnifiedRandom) -> Opt
     // ObjectDrop → spawn seam (W4-g34, the g78 centre-gap fix), so the record
     // carries the top-left like every other check — NOT a pre-centred cell.
     Some(CheckPlan {
-        drop: Some(crate::edit::ObjectDrop {
+        drop: Some(crate::edit::ObjectDrop { prefix: None,
             style: 0, tile_kind: kind,
             x: ox,
             y: oy,
@@ -6503,12 +6503,12 @@ fn check_orb(world: &mut World, x: i32, y: i32, _rng: &mut UnifiedRandom) -> Opt
     })
 }
 
-/// `WorldGen.Check2x1`'s case-29 arm (`WorldGen.cs:47003-47013`) for the
+/// `WorldGen.Check2x1`'s case-29 arm (`WorldGen.cs:47486-47496`) for the
 /// piggy bank: the 2x1 pair with the second cell's `frameX == first + 18`
-/// (:47000-47008), and BOTH bottom cells must hold an active table tile
+/// (:47466-47469), and BOTH bottom cells must hold an active table tile
 /// (`Main.tileTable[type]`) without halfBrick/topSlope — the case-29 arm
 /// checks `Main.tileTable` directly, no `AnchorValid` fallback (unlike the
-/// case-103 arm :46988-46998). The port's placement anchor is broader
+/// case-103 arm :47472-47485). The port's placement anchor is broader
 /// (`AnchorType.Table` accepts platforms, `TileObject.cs:392-409`) — the
 /// C# kill is stricter than its own placement, ported verbatim.
 fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
@@ -6518,12 +6518,12 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let left = world.tile(ox, y);
     let right = world.tile(ox + 1, y);
     let left_x = left.map(|l| l.frame_x as i32).unwrap_or(i32::MIN);
-    // :47000-47008: the pair intact = the right cell's frameX is first+18
+    // :47466-47469: the pair intact = the right cell's frameX is first+18
     // and both cells are the same active kind.
     let intact = right.is_some_and(|c| c.frame_x as i32 == left_x + 18)
         && left.is_some_and(|c| c.active() && c.kind == 29)
         && right.is_some_and(|c| c.active() && c.kind == 29)
-        // :47003-47013: both bottom cells on a table.
+        // :47486-47496: both bottom cells on a table.
         && world
             .tile(ox, y + 1)
             .is_some_and(|b| b.active() && crate::tileobject::is_table(b.kind) && !b.half_brick() && !b.top_slope())
@@ -6535,7 +6535,7 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     let region = [(ox, y), (ox + 1, y)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0, tile_kind: 29,
             x: ox,
             y,
@@ -6562,26 +6562,26 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check2x1`'s case-103 arm (`WorldGen.cs:47011-47023`, the bowl
-/// pair): the same `frameX == first + 18` integrity (:47005) plus BOTH
+/// `WorldGen.Check2x1`'s case-103 arm (`WorldGen.cs:47472-47485`, the bowl
+/// pair): the same `frameX == first + 18` integrity (:47466) plus BOTH
 /// bottom cells on a table — the plain `Main.tileTable` test OR
-/// `AnchorValid(tile, AnchorType.Table)` (:47015/:47019 — the bowls accept
+/// `AnchorValid(tile, AnchorType.Table)` (:47476/:47480 — the bowls accept
 /// platforms, unlike the piggy bank's case-29 arm). The drop is the style
-/// row `num3 = frameX / 18 >> 1` (:46986): 0 Bowl 356, 1 Dynasty Bowl 2235,
-/// 2 Fancy Dishes 2242, 3 Glass Bowl 2243 (:47241-47253); the Shatter tail
-/// plays at the trigger cell (:47255).
+/// row `num3 = frameX / 18 >> 1` (:47446): 0 Bowl 356, 1 Dynasty Bowl 2235,
+/// 2 Fancy Dishes 2242, 3 Glass Bowl 2243 (:47702-47719); the Shatter tail
+/// plays at the trigger cell (:47718).
 fn check_bowl(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let frame_x = t.frame_x as i32;
-    let style = (frame_x / 18) >> 1; // `:46985-46986` — num2 >> 1
-    let ox = x - frame_x / 18 % 2; // `:46988`
+    let style = (frame_x / 18) >> 1; // `:47445-47446` — num2 >> 1
+    let ox = x - frame_x / 18 % 2; // `:47448-47449`
     let left = world.tile(ox, y);
     let right = world.tile(ox + 1, y);
     let left_x = left.map(|l| l.frame_x as i32).unwrap_or(i32::MIN);
     let mut broken = !(right.is_some_and(|c| c.frame_x as i32 == left_x + 18)
         && left.is_some_and(|c| c.active() && c.kind == 103)
         && right.is_some_and(|c| c.active() && c.kind == 103));
-    // `:47013-47022` — each bottom cell: the plain table test failing AND
+    // `:47476-47483` — each bottom cell: the plain table test failing AND
     // the table anchor failing marks the pair broken.
     for bx in [ox, ox + 1] {
         let below_ok = world.tile(bx, y + 1).is_some_and(|b| {
@@ -6606,7 +6606,7 @@ fn check_bowl(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     };
     let region = [(ox, y), (ox + 1, y)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0, tile_kind: 103,
             x: ox,
             y,
@@ -6628,7 +6628,7 @@ fn check_bowl(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check1xX` (`WorldGen.cs:37788-37878`) for the lamp (93), the
+/// `WorldGen.Check1xX` (`WorldGen.cs:38204-38292`) for the lamp (93), the
 /// 6-tall lamppost (92) and the hanging lamp 453: `num = 6` for 92 else 3,
 /// the style row is `frameY / (18 * num)`, every column cell must match the
 /// row frames and the cell below the column must be
@@ -6683,7 +6683,7 @@ fn check_lamp(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => None,
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -6833,7 +6833,7 @@ fn check_2xx(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => (style_raw, None),
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x: ox,
@@ -6927,7 +6927,7 @@ fn check_training_dummy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> 
         world.tile_entities.remove_at(ox as i16, oy as i16);
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: 378,
             x: ox,
@@ -7003,7 +7003,7 @@ fn check_weapons_rack(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0,
             tile_kind: 334,
             x,
@@ -7023,7 +7023,7 @@ fn check_weapons_rack(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check3x4` (`WorldGen.cs:50076-50162`) for the bookcase (101).
+/// `WorldGen.Check3x4` (`WorldGen.cs:50597-50694`) for the bookcase (101).
 fn check_bookcase(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
     let t = world.tile(x, y)?;
@@ -7065,7 +7065,7 @@ fn check_bookcase(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: sx,
             tile_kind: kind,
             x,
@@ -7096,7 +7096,7 @@ fn check_bookcase(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check1x2Top` (`WorldGen.cs:47163-46813`) for the hanging lantern
+/// `WorldGen.Check1x2Top` (`WorldGen.cs:47163-47273`) for the hanging lantern
 /// (42), the firefly/lightning-bug/lavafly/shimmerfly bottles (270/271/581/
 /// 660), the soul bottles (572) and the Dead-Cells display jar (698): the two
 /// cells carry the style-row frames and the tile ABOVE anchors them. The
@@ -7160,7 +7160,7 @@ fn check_1x2_top(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         _ => None,         // 42 lantern → by_tile (GetItemDrop_Lanterns)
     };
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -7252,7 +7252,7 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             // `:47486`/`:47494` — `GetItemDrop_Beds/Bathtubs(num3)`: the drop
             // is STYLE-keyed by the `style_row` computed above. 487 uses
             // `GetItemDrop_PicnicTables(num3)` (`:40680-40687`, 4064 except
@@ -7333,7 +7333,7 @@ fn check_2x2_style(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -7670,7 +7670,7 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let drop = if projectile_only {
         None
     } else {
-        Some(ObjectDrop {
+        Some(ObjectDrop { prefix: None,
             // C# reads `num5` (the style row) for the candelabra (100) and
             // sink (172) drops (`:48700-48702` / `:48744-48746`).
             style: if kind == 652 { style_652 } else { style_row },
@@ -7696,13 +7696,13 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check3x3`'s bottom-support arm (`WorldGen.cs:53059-53158`) —
-/// the group the C# lists at `:53114` (106/212/219/220/228/231/243/247/283,
-/// 300-308, 354/355/406/412/452/455/491/642/733): the nine cells must carry
+/// `WorldGen.Check3x3`'s bottom-support arm (`WorldGen.cs:53599-53815`) —
+/// the group the C# lists at `:53654` (106/212/219/220/228/231/243/247/283,
+/// 300-308, 354/355/406/412/452/455/491/499/642/733): the nine cells must carry
 /// the matching kind and the style frames, and all three cells of the row
-/// below the object must be `SolidTileAllowBottomSlope` (`:53116-53127`).
+/// below the object must be `SolidTileAllowBottomSlope` (`:53656-53667`).
 /// Otherwise `destroyObject` kills the whole 3x3 and the object's item drops at
-/// the trigger cell (`:53159-53175`, 219 → 997, 642 → 5296). The frame check is
+/// the trigger cell (`:53699-53807`, 219 → 997, 642 → 5296). The frame check is
 /// the same math `check_chandelier` ports.
 fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
@@ -7733,8 +7733,8 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
             }
         }
     }
-    // `:53116-53127` — the three cells below the object, each judged by
-    // `SolidTileAllowBottomSlope` (`:70180`: solid OR solidTop, active,
+    // `:53656-53667` — the three cells below the object, each judged by
+    // `SolidTileAllowBottomSlope` (`:70928`: solid OR solidTop, active,
     // non-actuated, non-halfBrick, top slope only for a proper platform top).
     // `:53639-53653` — the 753 arm accepts a non-actuated 753 cell below as
     // its support (`!SolidTileAllowBottomSlope && (!nactive || type != 753)`
@@ -7753,25 +7753,59 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
             break;
         }
     }
+    // `:53680-53683` — the worldgen-only larva rescue: `generatingWorld &&
+    // !Main.tileSolid[225] && type == 231` clears the break flag.
+    if broken
+        && kind == 231
+        && generating_or_loading_frame()
+        && !td::TILE_SOLID.has(225)
+    {
+        broken = false;
+    }
     if !broken {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0, tile_kind: kind,
             x,
             y,
-            // `:53170-53175` — the item per tile kind (219 → 997, 642 →
-            // `:53170-53175` - the item per tile kind (219 -> 997, 642 ->
-            // 5296). W4-f41: `case 455` -> 3747 (`:53224-53226`, the party
-            // monolith rides the same bottom-support arm). The larva 231's
-            // case (`:53230-53257`, W4-c31) spawns gore 300/301/302 +
+            // `:53699-53807` — the item per tile kind. 219 → 997 (:53710-
+            // 53712), 642 → 5296 (:53713-53715); 455 → 3747 (:53764-53766);
+            // 106 → 363 (:53701-53703), 243 → 1430 (:53704-53706), 212 → 951
+            // (:53707-53709), 220 → 998 (:53716-53718), 228 → 1120 (:53719-
+            // 53721), 247 → 1551 (:53722-53724), 283 → 2172 (:53725-53727),
+            // 300-306 → 2192+type-300 (:53728-53736), 307 → 2203 (:53740-
+            // 53742), 308 → 2204 (:53743-53745), 406 → 3365 (:53746-53748),
+            // 452 → 3742 (:53749-53751), 354 → 2999 (:53752-53754), 355 →
+            // 3000 (:53755-53757), 499 → 4142 (:53758-53760), 412 → 3549
+            // (:53761-53763), 491 → 4076 (:53767-53769), 733 → 5113
+            // (:53799-53801), 753 → 6147 (:53802-53804). The larva 231's case
+            // (`:53770-53798`, W4-c31) spawns gore 300/301/302 +
             // `NPC.SpawnOnPlayer(plr, 222)` instead - no item; the app
             // resolves the record (`break_tile`).
             item: match kind {
+                106 => Some(363),
+                212 => Some(951),
                 219 => Some(997),
+                220 => Some(998),
+                228 => Some(1120),
+                243 => Some(1430),
+                247 => Some(1551),
+                283 => Some(2172),
+                300..=306 => Some(2192 + i32::from(kind) - 300),
+                307 => Some(2203),
+                308 => Some(2204),
+                354 => Some(2999),
+                355 => Some(3000),
+                406 => Some(3365),
+                412 => Some(3549),
+                452 => Some(3742),
                 455 => Some(3747),
+                491 => Some(4076),
+                499 => Some(4142),
                 642 => Some(5296),
+                733 => Some(5113),
                 753 => Some(6147),
                 _ => None,
             },
@@ -7785,27 +7819,27 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
-        // The C# tail frames the 5x5 (`WorldGen.cs:53269-53275`, origin ±1..+3)
+        // The C# tail frames the 5x5 (`WorldGen.cs:53809-53815`, origin ±1..+3)
         // — `region_ring` over the 3x3 body is exactly that box.
     })
 }
 
-/// `WorldGen.CheckChand` (`WorldGen.cs:52794-52976`) for the chandelier (34)
+/// `WorldGen.CheckChand` (`WorldGen.cs:53333-53516`) for the chandelier (34)
 /// and the Pigronata (454): the style walk reads `num3` columns (3 for the
-/// chandelier, **4** for the Pigronata, `:52803-52807` — the registry def is
+/// chandelier, **4** for the Pigronata, `:53342-53346` — the registry def is
 /// 4x3 with origin (2,0), `TileObjectData.cs:3161-3168`); the cells carry the
 /// style frames and the ceiling tile above the origin's middle column
 /// (`ox + 1`, the walk's anchor column) is a solid non-solid-top
-/// (`:52857-52864`). The kill loop wraps `destroyObject` (:52869/:52968) and
-/// the tail frames the `(width+2) x 5` ring (:52969-52975). The 454 break
-/// carries the `Next(9)` loot block (:52880-52963) as a [`PigronataEvent`]
+/// (`:53396-53403`). The kill loop wraps `destroyObject` (:53408/:53507) and
+/// the tail frames the `(width+2) x 5` ring (:53508-53514). The 454 break
+/// carries the `Next(9)` loot block (:53419-53502) as a [`PigronataEvent`]
 /// at the TRIGGER cell — the rolls resolve app-side; the chandelier's own
-/// `case 34` drop (:52964-52967) rides the 34 arm's `GetItemDrop_Chandeliers`
+/// `case 34` drop (:53503-53506) rides the 34 arm's `GetItemDrop_Chandeliers`
 /// (the port's chandelier keeps its recorded no-item drop — the style rows
 /// are the chandelier lane's, census unchanged here).
 fn check_chandelier(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
-    let width = if kind == 454 { 4 } else { 3 }; // :52803-52807
+    let width = if kind == 454 { 4 } else { 3 }; // :53342-53346
     let mut style_col = t.frame_x as i32 / 18;
     let mut sx = 0i32;
     while style_col >= width {
@@ -7820,7 +7854,7 @@ fn check_chandelier(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
         row -= 3;
         style_row += 1;
     }
-    // :52829-52837 — the second style block starts 37 rows down.
+    // :53368-53376 — the second style block starts 37 rows down.
     if style_x >= 108 {
         style_row += 37 * (style_x / 108);
     }
@@ -7846,7 +7880,7 @@ fn check_chandelier(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
             }
         }
     }
-    // :52857-52864 — the ceiling anchor above the origin's middle column
+    // :53396-53403 — the ceiling anchor above the origin's middle column
     // (`num + 1` — for the Pigronata that is ox+1, one LEFT of the def's
     // origin column ox+2; the check's own maths, not the registry anchor).
     // The gate is `nactive() && tileSolid && !tileSolidTop` verbatim — no
@@ -7865,7 +7899,7 @@ fn check_chandelier(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
         return None;
     }
     Some(CheckPlan {
-        drop: (kind == 34).then(|| ObjectDrop {
+        drop: (kind == 34).then(|| ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -7876,9 +7910,9 @@ fn check_chandelier(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
         pot_event: None,
         herb_event: None,
         pile_event: None,
-        // :52880-52963 — the Pigronata's loot block, at the trigger cell.
+        // :53419-53502 — the Pigronata's loot block, at the trigger cell.
         pigronata_event: (kind == 454).then(|| PigronataEvent { x, y }),
-        // :52969-52975 — the (width+2) x 5 TileFrame tail.
+        // :53508-53514 — the (width+2) x 5 TileFrame tail.
         ring: Some(((ox - 1, oy - 1), (ox + width, oy + 3))),
         bulb_summon: None,
         sound: None,
@@ -7935,7 +7969,7 @@ fn check_door_closed(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     let region: Vec<(i32, i32)> = (0..3).map(|dy| (x, oy + dy)).collect();
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             // `doorStyle = frameY / 54 + frameX / 54 * 36` (:86438).
             style: t.frame_y as i32 / 54 + t.frame_x as i32 / 54 * 36,
             tile_kind: 10,
@@ -7995,7 +8029,7 @@ fn check_door_open(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             // `doorStyle = frameY / 54 + frameX / 72 * 36` (:86347).
             style: t.frame_y as i32 / 54 + t.frame_x as i32 / 72 * 36,
             tile_kind: 11,
@@ -8277,7 +8311,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     // fallen log 488's wood rides the pile event above.
     let echo_drop = matches!(kind, 647 | 648 | 651 | 704 | 705 | 706);
     let drop = if kind == 14 || kind == 87 || kind == 88 || cage_drop || furniture_fixed {
-        Some(ObjectDrop {
+        Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -8285,7 +8319,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             item: None,
         })
     } else if furniture_style {
-        Some(ObjectDrop {
+        Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -8293,7 +8327,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             item: Some(check_3x2_furniture_drop(kind, style, frame_x)),
         })
     } else if echo_drop {
-        check_3x2_echo_drop(kind, style, style_row).map(|item| ObjectDrop {
+        check_3x2_echo_drop(kind, style, style_row).map(|item| ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x,
@@ -8640,7 +8674,7 @@ fn check_6x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
         .find(|&&(k, _)| k == kind)
         .map(|&(_, item)| item);
     Some(CheckPlan {
-        drop: item.map(|item| ObjectDrop {
+        drop: item.map(|item| ObjectDrop { prefix: None,
             style: 0, tile_kind: kind,
             x,
             y,
@@ -8683,7 +8717,7 @@ fn check_chair(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     let region = [(x, oy), (x, oy + 1)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: 15,
             x,
@@ -8727,7 +8761,7 @@ fn check_bench(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     let region = [(ox, y), (ox + 1, y)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             // `GetItemDrop_Workbenches(frameX / 36)` (:47121).
             style: frame_x / 36,
             tile_kind: 18,
@@ -8800,7 +8834,7 @@ fn check_2x1_generic(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Che
     };
     let region = [(ox, y), (ox + 1, y)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style,
             tile_kind: kind,
             x: ox,
@@ -8955,7 +8989,7 @@ fn check_1x2(
     };
     let region = [(x, oy), (x, oy + 1)];
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -9026,7 +9060,7 @@ fn check_music_box(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: style_row,
             tile_kind: kind,
             x,
@@ -9118,7 +9152,7 @@ fn check_chest(
     // style-specific chest item (the trigger cell's frameX carries the style).
     let item = i32::from(item_drop_chests(frame_x / 36, kind == 467));
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: frame_x / 36,
             tile_kind: kind,
             x,
@@ -9315,7 +9349,7 @@ fn check_sunflower(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
+        drop: Some(ObjectDrop { prefix: None,
             style: 0, tile_kind: 27,
             x,
             y,
@@ -9412,7 +9446,7 @@ fn check_jungle_plant(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Ch
         // nearest-player gate); :48027-48034 — the fruit's item at the
         // trigger cell.
         let bulb_summon = (kind == 238).then_some(BulbSummonEvent { x, y });
-        let drop = (kind == 236 || kind == 702).then(|| ObjectDrop {
+        let drop = (kind == 236 || kind == 702).then(|| ObjectDrop { prefix: None,
             style: 0, tile_kind: kind,
             x,
             y,
@@ -9737,7 +9771,7 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             _ => 0,
         };
         (
-            Some(ObjectDrop {
+            Some(ObjectDrop { prefix: None,
                 style,
                 tile_kind: kind,
                 x,
@@ -10597,45 +10631,45 @@ mod tests {
     /// top-left feed landed `(161, 288)` — 15 px left / 16 px up.
     #[test]
     fn w4_g78_the_object_drop_centre_conversion() {
-        let furniture = ObjectDrop { style: 0, tile_kind: 21, x: 10, y: 18, item: None };
+        let furniture = ObjectDrop { prefix: None, style: 0, tile_kind: 21, x: 10, y: 18, item: None };
         assert_eq!(furniture.spawn_center_px(), (176.0, 304.0));
         // Every 32×32 family member shares the +16 centre.
         for kind in [14u16, 15, 18, 27, 29, 34, 42, 79, 90, 93, 100, 101, 104, 172, 219, 642] {
-            let d = ObjectDrop { style: 0, tile_kind: kind, x: 10, y: 18, item: None };
+            let d = ObjectDrop { prefix: None, style: 0, tile_kind: kind, x: 10, y: 18, item: None };
             assert_eq!(d.spawn_center_px(), (176.0, 304.0), "kind {kind}");
         }
         // The doors (10/11) — DropDoorItem's 16×16.
         for kind in [10u16, 11] {
-            let d = ObjectDrop { style: 0, tile_kind: kind, x: 10, y: 18, item: None };
+            let d = ObjectDrop { prefix: None, style: 0, tile_kind: kind, x: 10, y: 18, item: None };
             assert_eq!(d.spawn_center_px(), (168.0, 296.0), "kind {kind}");
         }
         // The on-table 1×1 group (13/33/49/78) — KillTile's per-cell 16×16.
         for kind in [13u16, 33, 49, 78] {
-            let d = ObjectDrop { style: 0, tile_kind: kind, x: 10, y: 18, item: None };
+            let d = ObjectDrop { prefix: None, style: 0, tile_kind: kind, x: 10, y: 18, item: None };
             assert_eq!(d.spawn_center_px(), (168.0, 296.0), "kind {kind}");
         }
         // The 16×32 rects: Check1x2 390 (`:43461`) and the hanging lamp 453
         // (`:37860`) → +8/+16.
         for kind in [390u16, 453] {
-            let d = ObjectDrop { style: 0, tile_kind: kind, x: 10, y: 18, item: None };
+            let d = ObjectDrop { prefix: None, style: 0, tile_kind: kind, x: 10, y: 18, item: None };
             assert_eq!(d.spawn_center_px(), (168.0, 304.0), "kind {kind}");
         }
         // The 48×32 wide echo arms (391-394, 705) → +24/+16.
         for kind in [391u16, 392, 393, 394, 705] {
-            let d = ObjectDrop { style: 0, tile_kind: kind, x: 10, y: 18, item: None };
+            let d = ObjectDrop { prefix: None, style: 0, tile_kind: kind, x: 10, y: 18, item: None };
             assert_eq!(d.spawn_center_px(), (184.0, 304.0), "kind {kind}");
         }
         // The 1×1 food platter 520 → +8/+8.
-        let platter = ObjectDrop { style: 0, tile_kind: 520, x: 10, y: 18, item: None };
+        let platter = ObjectDrop { prefix: None, style: 0, tile_kind: 520, x: 10, y: 18, item: None };
         assert_eq!(platter.spawn_center_px(), (168.0, 296.0));
         // The 471 weapons rack's furniture 2699 (48×48) vs its held-item
         // 32×32 fallback (the item id is the rect discriminator).
-        let rack = ObjectDrop { style: 0, tile_kind: 471, x: 10, y: 18, item: Some(2699) };
+        let rack = ObjectDrop { prefix: None, style: 0, tile_kind: 471, x: 10, y: 18, item: Some(2699) };
         assert_eq!(rack.spawn_center_px(), (184.0, 312.0));
         // The display doll 470 (32×48) and hat rack 475 (48×64).
-        let doll = ObjectDrop { style: 0, tile_kind: 470, x: 10, y: 18, item: None };
+        let doll = ObjectDrop { prefix: None, style: 0, tile_kind: 470, x: 10, y: 18, item: None };
         assert_eq!(doll.spawn_center_px(), (176.0, 312.0));
-        let hat_rack = ObjectDrop { style: 0, tile_kind: 475, x: 10, y: 18, item: None };
+        let hat_rack = ObjectDrop { prefix: None, style: 0, tile_kind: 475, x: 10, y: 18, item: None };
         assert_eq!(hat_rack.spawn_center_px(), (184.0, 320.0));
     }
     // W4-g83: the cascade signatures now thread the ACTIVE genRand stream
@@ -11375,7 +11409,7 @@ mod tests {
             let (dx, dy) = expected_drop(&cells, hit, 18);
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 18,
                     x: dx,
                     y: dy,
@@ -11403,7 +11437,7 @@ mod tests {
             let (dx, dy) = expected_drop(&cells, *hit, 14);
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 14,
                     x: dx,
                     y: dy,
@@ -11431,7 +11465,7 @@ mod tests {
             // Style 0's `GetItemDrop_Chests(0, false)` = 48 (:41680-41682).
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 21,
                     x: dx,
                     y: dy,
@@ -11453,7 +11487,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 18), (10, 19)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 15,
                 x: 10,
                 y: 18,
@@ -11477,7 +11511,7 @@ mod tests {
             let (dx, dy) = expected_drop(&cells, hit, 10);
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 10,
                     x: dx,
                     y: dy,
@@ -11511,7 +11545,7 @@ mod tests {
             let (dx, dy) = expected_drop(&cells, hit, 11);
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 11,
                     x: dx,
                     y: dy,
@@ -11536,7 +11570,7 @@ mod tests {
         let (dx, dy) = expected_drop(&open_cells, (9, 17), 11);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 11,
                 x: dx,
                 y: dy,
@@ -11654,7 +11688,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 16), (10, 17)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 15,
                 x: 10,
                 y: 16,
@@ -11896,7 +11930,7 @@ mod tests {
         );
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0,
                 tile_kind: 29,
                 x: 10,
@@ -12178,7 +12212,7 @@ mod tests {
             let (dx, dy) = expected_drop(&SUNFLOWER_CELLS, hit, 27);
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: 27,
                     x: dx,
                     y: dy,
@@ -13171,7 +13205,7 @@ mod tests {
         // cell kill (c0461).
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 14,
                 x: 10,
                 y: 18,
@@ -13210,7 +13244,7 @@ mod tests {
         // `KillTile_DropItems` rides the nested cell kill (c0461).
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 18,
                 x: 10,
                 y: 20,
@@ -13390,7 +13424,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 18), (11, 18), (10, 19), (11, 19)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 236,
                 x: 10,
                 y: 18,
@@ -13410,7 +13444,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 18), (11, 18), (10, 19), (11, 19)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 702,
                 // The check fires on the lowest surviving cell the 3x3 walk
                 // visits ((10,19), whose `CheckJunglePlant` passes the
@@ -13852,7 +13886,7 @@ mod tests {
         // around the hit (10, 18): (9, 17).
         assert_eq!(
             kill.object_drops[0],
-            ObjectDrop {
+            ObjectDrop { prefix: None,
                 style: 0, tile_kind: 275,
                 x: 9,
                 y: 17,
@@ -14410,7 +14444,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 18), (10, 19), (11, 18), (11, 19)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 752,
                 x: 10,
                 y: 18,
@@ -14429,7 +14463,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 18), (10, 19), (11, 18), (11, 19)]);
         assert_eq!(
             kill.object_drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 style: 0, tile_kind: 751,
                 x: 10,
                 y: 18,
@@ -14468,7 +14502,7 @@ mod tests {
         // per-cell drop (`KillTile_DropItems` :63955), 48x32 for the oasis
         // echo 705 (:49454) + the worm cages 391-394 (:49481).
         let at = |kind: u16, x: i32, y: i32| {
-            ObjectDrop { style: 0, tile_kind: kind, x, y, item: None }.spawn_center_px()
+            ObjectDrop { prefix: None, style: 0, tile_kind: kind, x, y, item: None }.spawn_center_px()
         };
         // 32x32: +16/+16.
         assert_eq!(at(14, 10, 18), (176.0, 304.0), "the table");
@@ -14491,7 +14525,7 @@ mod tests {
         assert_eq!(at(520, 10, 18), (168.0, 296.0), "the food platter");
         assert_eq!(at(470, 10, 18), (176.0, 312.0), "the display doll");
         assert_eq!(at(475, 10, 18), (184.0, 320.0), "the hat rack");
-        let rack = ObjectDrop { style: 0, tile_kind: 471, x: 10, y: 18, item: Some(2699) };
+        let rack = ObjectDrop { prefix: None, style: 0, tile_kind: 471, x: 10, y: 18, item: Some(2699) };
         assert_eq!(rack.spawn_center_px(), (184.0, 312.0), "the rack furniture");
     }
     // ---- W4-g83 wire phase 2: the vine/seaweed checks ride the dispatch ----
@@ -15361,7 +15395,7 @@ mod tests {
             }
             assert_eq!(
                 kill.object_drops,
-                vec![ObjectDrop {
+                vec![ObjectDrop { prefix: None,
                     style: 0, tile_kind: kind,
                     x: 10,
                     y: ay,
@@ -16305,12 +16339,12 @@ mod tests {
     /// the trigger cell, `:46909`) rects.
     #[test]
     fn audit3_c2984_dummy_and_334_drop_centres() {
-        let dummy = ObjectDrop { style: 0, tile_kind: 378, x: 10, y: 19, item: Some(3202) };
+        let dummy = ObjectDrop { prefix: None, style: 0, tile_kind: 378, x: 10, y: 19, item: Some(3202) };
         assert_eq!(dummy.spawn_center_px(), (176.0, 328.0));
-        let rack = ObjectDrop { style: 0, tile_kind: 334, x: 10, y: 17, item: Some(2699) };
+        let rack = ObjectDrop { prefix: None, style: 0, tile_kind: 334, x: 10, y: 17, item: Some(2699) };
         assert_eq!(rack.spawn_center_px(), (184.0, 296.0));
         // The stored weapon drop is the 16x16 rect at the hit cell (`:64267`).
-        let weapon = ObjectDrop { style: 0, tile_kind: 334, x: 11, y: 18, item: Some(42) };
+        let weapon = ObjectDrop { prefix: None, style: 0, tile_kind: 334, x: 11, y: 18, item: Some(42) };
         assert_eq!(weapon.spawn_center_px(), (184.0, 296.0));
     }
 
@@ -16386,7 +16420,7 @@ mod tests {
     /// the legacy style 1 (`SoundEngine.cs:102`), never the pot style band.
     #[test]
     fn audit3_f097_c2980_c3002_torch_center_and_pot_sound_style() {
-        let torch = ObjectDrop {
+        let torch = ObjectDrop { prefix: None,
             style: 0,
             tile_kind: 4,
             x: 10,
@@ -17037,9 +17071,9 @@ mod tests {
     /// (`TETeleportationPylon.cs:96` → centre +24/+32).
     #[test]
     fn audit3_f548_anchor_and_pylon_drop_centres() {
-        let anchor = ObjectDrop { style: 0, tile_kind: 723, x: 10, y: 18, item: Some(4745) };
+        let anchor = ObjectDrop { prefix: None, style: 0, tile_kind: 723, x: 10, y: 18, item: Some(4745) };
         assert_eq!(anchor.spawn_center_px(), (168.0, 296.0), "723 16x16 rect +8/+8");
-        let critter = ObjectDrop { style: 0, tile_kind: 724, x: 10, y: 18, item: Some(4745) };
+        let critter = ObjectDrop { prefix: None, style: 0, tile_kind: 724, x: 10, y: 18, item: Some(4745) };
         assert_eq!(critter.spawn_center_px(), (168.0, 296.0), "724 16x16 rect +8/+8");
 
         let mut w = object_world();
@@ -17055,7 +17089,7 @@ mod tests {
         assert_eq!(drop.item, Some(4745));
         assert_eq!(drop.spawn_center_px(), (168.0, 296.0));
 
-        let pylon = ObjectDrop { style: 0, tile_kind: 597, x: 10, y: 17, item: Some(4876) };
+        let pylon = ObjectDrop { prefix: None, style: 0, tile_kind: 597, x: 10, y: 17, item: Some(4876) };
         assert_eq!(
             pylon.spawn_center_px(),
             (10.0 * 16.0 + 24.0, 17.0 * 16.0 + 32.0),

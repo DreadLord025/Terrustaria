@@ -59,8 +59,8 @@ pub use kill::{
     SoundCue, TileKill, TreeDropEvent,
 };
 mod shift;
-// W4-c42 batch 2 — the wired trapdoor/tall-gate shifts (`WorldGen.cs:51447-
-// 51596`/`:51723-51775`), the `HitWireSingle` arms `Wiring.cs:1440-1460` call.
+// W4-c42 batch 2 — the wired trapdoor/tall-gate shifts (`WorldGen.cs:51976-
+// 52127`/`:52254-52307`), the `HitWireSingle` arms `Wiring.cs:1440-1460` call.
 pub use shift::{shift_tall_gate as shift_tall_gate_wired, shift_trapdoor as shift_trapdoor_wired};
 pub(crate) use kill::{
     remove_tile, solid_tile2, solid_tile_allow_bottom_slope, solid_tile_allow_left_slope,
@@ -217,10 +217,17 @@ pub fn paint_wall(world: &mut World, x: i32, y: i32, color: u8) -> bool {
 ///
 /// ONE implementation: the body lives in [`paint`] (a18-e1-1), and its
 /// 0/2 arms run the port's full `SquareTileFrame` tail
-/// (`actuation_square_frame_legacy`, the `edit/paint.rs` form) instead of the
-/// framing-only half (a18-e1-2).
-pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> bool {
-    let applied = paint::paint_coat_tile(world, x, y, paint_coat_id);
+/// (`actuation_square_frame_3x3`, the `edit/paint.rs` form) on the caller's
+/// active `genRand` stream instead of the framing-only half (a18-e1-2).
+/// `rng` threads the caller's ACTIVE `genRand` stream (W4-g83 contract §2).
+pub fn paint_coat_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    paint_coat_id: u8,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let applied = paint::paint_coat_tile(world, x, y, paint_coat_id, rng);
     if applied {
         // The `paint` body flips the Glow/Echo flag words in place (the id-1
         // arm has no re-frame to bump anything), so the cache key is bumped
@@ -1087,7 +1094,7 @@ pub struct ShiftResult {
     pub wire_skips: Vec<(i32, i32)>,
 }
 
-/// `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51447-51596`): the 2x2 open
+/// `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51976-52127`): the 2x2 open
 /// trapdoor (386) flips to the 2x1 closed one (387) and back. `player_above`
 /// picks the closing side (`ToDirectionInt`: true → +1, the door closes
 /// BELOW the player's row; false → -1, above). `only_close_or_open`: 1
@@ -1117,6 +1124,7 @@ pub fn shift_trapdoor(
     player_above: bool,
     only_close_or_open: i32,
     cell_blocked: &dyn Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
 ) -> (ShiftResult, Option<(i32, i32)>) {
     // ONE implementation (a18-e3-1 / a18-e5-2): the canonical
     // `shift::shift_trapdoor` (W4-c42 batch 2) owns the body; this entry keeps
@@ -1137,6 +1145,7 @@ pub fn shift_trapdoor(
         &mut out.object_drops,
         Some(&mut out.wire_skips),
         &mut cues,
+        rng,
     );
     out.shifted = shifted;
     if shifted {
@@ -1153,7 +1162,7 @@ pub fn shift_trapdoor(
     (out, None)
 }
 
-/// `WorldGen.ShiftTallGate` (`WorldGen.cs:51723-51775`): the 1x5 tall gate
+/// `WorldGen.ShiftTallGate` (`WorldGen.cs:52254-52307`): the 1x5 tall gate
 /// flips 388 (closed) ↔ 389 (open). `closing` picks the target kind;
 /// `forced` skips the per-row `Collision.EmptyTile` gate (the wired caller;
 /// the interaction path sends false). The success plays the pitched 8 at
@@ -1178,6 +1187,7 @@ pub fn shift_tall_gate(
     closing: bool,
     forced: bool,
     cell_blocked: &dyn Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
 ) -> (ShiftResult, Option<(i32, i32)>) {
     let mut out = ShiftResult::default();
     let mut cues: Vec<(bool, i32, i32)> = Vec::new();
@@ -1191,6 +1201,7 @@ pub fn shift_tall_gate(
         &mut out.object_drops,
         Some(&mut out.wire_skips),
         &mut cues,
+        rng,
     );
     out.shifted = shifted;
     if let Some(&(_, px, py)) = cues.iter().find(|c| c.0) {

@@ -32,111 +32,111 @@
 //!
 //! | sites | C# lines | arm |
 //! | --- | --- | --- |
-//! | 71-80 | `:82206-82215` | the 551 Betsy FLIPPED branch (`spriteDirection == -1`) |
-//! | 81-85 | `:82237-82241` | the 572/573 DD2 Kobold Walker death (5 gores) |
-//! | 86-90 | `:82262-82266` | the 574/575 DD2 Kobold Flyer death (5 gores) |
+//! | 71-80 | `:83232-83241` | the 551 Betsy FLIPPED branch (`spriteDirection == -1`) |
+//! | 81-85 | `:83262-83267` | the 572/573 DD2 Kobold Walker death (5 gores) |
+//! | 86-90 | `:83287-83292` | the 574/575 DD2 Kobold Flyer death (5 gores) |
 //! | 91-95 | `:82285-82289` | the 570/571 DD2 Drakin death (5 gores, per-tier base) |
-//! | 96-100 | `:82307-82311` | the 568/569 DD2 Wither Beast death (5 gores) |
-//! | 101-107 | `:82338-82344` | the 558/559/560 DD2 Wyvern death (7 gores, per-tier base) |
+//! | 96-100 | `:83333-83337` | the 568/569 DD2 Wither Beast death (5 gores) |
+//! | 101-107 | `:83364-83370` | the 558/559/560 DD2 Wyvern death (7 gores, per-tier base) |
 //! | 108-110 | `:82362-82369` | the 566/567 DD2 Skeleton death: head + the first two coin-gates |
 //! | 111-114 | `:82373-82385` | the 566/567 DD2 Skeleton death: the remaining four coin-gates |
-//! | 115-120 | `:82406-82413` | the 576/577 DD2 Ogre FLIPPED death (6 gores, Next(5) type gate + π rotations) |
-//! | 121-126 | `:82417-82422` | the 576/577 DD2 Ogre NON-flipped death (6 gores, Next(5) type gate) |
+//! | 115-120 | `:83430-83440` | the 576/577 DD2 Ogre FLIPPED death (6 gores, Next(5) type gate + π rotations) |
+//! | 121-126 | `:83441-83449` | the 576/577 DD2 Ogre NON-flipped death (6 gores, Next(5) type gate) |
 //! | 127-132 | `:82442-82447` | the 564/565 DD2 Dark Mage death: the first six gores (base 1009 ladder) |
 //! | 133-137 | `:82448-82452` | the 564/565 DD2 Dark Mage death: the +6/+10/+7/+8/+9 tail |
-//! | 138-141 | `:82470-82473` | the 578 DD2 Lightning Bug death (4 gores 999/998/998/997) |
-//! | 142-145 | `:82496-82499` | the 620 Goblin Shark death (4 gores, base 1183 ladder, 150-dust burst) |
-//! | 146-149 | `:82522-82525` | the 619 Blood Squid death (4 gores, base 1179 ladder, 150-dust fadeIn burst) |
+//! | 138-141 | `:83496-83499` | the 578 DD2 Lightning Bug death (4 gores 999/998/998/997) |
+//! | 142-145 | `:83524-83527` | the 620 Goblin Shark death (4 gores, base 1183 ladder, 150-dust burst) |
+//! | 146-149 | `:83552-83555` | the 619 Blood Squid death (4 gores, base 1179 ladder, 150-dust fadeIn burst) |
 //! | 150-155 | `:82548-82553` | the 618 Blood Nautilus death: the first six gores (base 1172, 200-dust burst) |
 //! | 156-161 | `:82554-82559` | the 618 Blood Nautilus death: the +4/+4/+5/+5/+6/+6 tail |
-//! | 162-165 | `:82600-82603` | the 541 Sand Elemental death (4 gores 960/961/963/962, tinted 60-dust burst) |
-//! | 166-168 | `:82650-82652` | the 546 Tumbleweed death (3 gores 964/965/966, tinted 40-dust + 20 type-54 burst) |
-//! | 169-174 | `:82676` | the 437 Cultist Tablet `dmg == 9999` burst (6 gores 728-733, RotatedByRandom velocity) |
+//! | 162-165 | `:83636-83639` | the 541 Sand Elemental death (4 gores 960/961/963/962, tinted 60-dust burst) |
+//! | 166-168 | `:83691-83693` | the 546 Tumbleweed death (3 gores 964/965/966, tinted 40-dust + 20 type-54 burst) |
+//! | 169-174 | `:83713-83718` | the 437 Cultist Tablet `dmg == 9999` burst (6 gores 728-733, RotatedByRandom velocity) |
 //! | 175-177 | `:82743` | the 513-515 Tomb Crawler death (1 gore each, type-513+822, alpha copy) |
 //! | 178-180 | `:82762` | the 510-512 Dune Splicer death (1 gore each, type-510+819, alpha copy) |
 //! | 181-183 | `:82781` | the 621-623 Blood Eel death (1 gore each, type-621+1187, alpha copy, type-5 dust) |
-//! | 184-188 | `:82816-82820` | the 518/416 Solar Spearman/Drakomire Rider death (5 gores, gated type-6 dust) |
-//! | 189-194 | `:82854-82859` | the 419 Solar Solenian death (6 gores, gated type-6 dust) |
-//! | 195-197 | `:82881` | the 412-414 Solar Crawltipede death (1 gore each, type-412+828) |
-//! | 198-201 | `:82912-82915` | the 415 Solar Flare death (4 gores at Center, vel x0.8/x0.9) |
+//! | 184-188 | `:83828-83866` | the 518/416 Solar Spearman/Drakomire Rider death (5 gores, gated type-6 dust) |
+//! | 189-194 | `:83901-83906` | the 419 Solar Solenian death (6 gores, gated type-6 dust) |
+//! | 195-197 | `:83928` | the 412-414 Solar Crawltipede death (1 gore each, type-412+828) |
+//! | 198-201 | `:83961-83964` | the 415 Solar Flare death (4 gores at Center, vel x0.8/x0.9) |
 //! | 202-207 | `:82949-82954` | the 417 Solar Sroller death: the first six gores (837/838x3/839x2) |
 //! | 208-209 | `:82955-82956` | the 417 Solar Sroller death: the 840/840 tail |
-//! | 210-214 | `:82987-82991` | the 418 Solar Corite death (5 gores at Center, vel x0.8/x0.9) - KEPT OUT of the dispatch: `npc_death_dust::lane_covers` excludes 388/418 as `style74_death_feed`'s (`world_sim/npcs.rs`, W7 lane12 B2) |
-//! | 215-217 | `:83072-83074` | the 426 Nebula Floater death (3 gores, SelectRandom dust + NPC-428 spawn seam) |
-//! | 218-221 | `:83119-83122` | the 427 Nebula Soldier death (4 gores at Center, vel x0.8/x0.9) |
-//! | 222-226 | `:83156-83160` | the 429 Nebula Predictor death (5 gores, projectile-578 spawn seam) |
-//! | 227-233 | `:83238-83244` | the 425 Nebula Beast death (7 gores, gated type-229 dust) |
-//! | 234-235 | `:83270-83271` | the 428 Nebula Brain death (2 gores, vel x0.8, Next(2) type-229/240 dust) |
-//! | 236-240 | `:83305-83309` | the 424 Vortex Soldier death (5 gores, gated type-242 dust) |
-//! | 241-243 | `:83340-83342` | the 423 Vortex Hornet death (3 gores at Center, vel x0.8/x0.9) |
-//! | 244-246 | `:83373-83375` | the 421 Vortex Larva death (3 gores at Center, vel x0.8/x0.9) |
-//! | 247-249 | `:83406-83408` | the 420 Vortex Rider death (3 gores at Center, vel x0.8/x0.9) |
-//! | 250-252 | `:83503-83505` | the 409 Stardust Spider death (3 gores at Center, vel x0.8/x0.9) |
-//! | 253-258 | `:83557-83562` | the 407 Stardust Cell death (6 gores, Next(3)!=0 type-17 dust gate) |
-//! | 259-263 | `:83657-83661` | the 411 Stardust Dragon body death (5 gores, Next(2)-gated type-229 dust) |
-//! | 264-274 | `:83670-83676` | the 491 Flying Dutchman death: the head block (2 fixed + 3x3 loop gores) |
-//! | 275-284 | `:83680-83684` | the 491 Flying Dutchman death: the RandomVector2 fan, iterations -1/0 |
-//! | 285-289 | `:83680-83684` | the 491 Flying Dutchman death: the RandomVector2 fan, iteration 1 |
-//! | 290-293 | `:83688-83689` | the 491 Flying Dutchman death: the 855 loop (2x2 gores) |
-//! | 294-302 | `:83693-83695` | the 491 Flying Dutchman death: the 854/853/856 loop (3x3 gores) |
-//! | 303-312 | `:83699` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 0-9 |
-//! | 313-322 | `:83699` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 10-19 |
-//! | 323-332 | `:83699` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 20-29 |
-//! | 333-342 | `:83734` | the 492 Flying Dutchman (cannon) death: 7-dust type-31 burst + 10-gore Next(61,64) scatter |
-//! | 343-348 | `:83789-83794` | the 524-527 Desert Ghoul (normal/corrupt/crimson/hallow) death (6 gores, per-tier base) |
-//! | 349-352 | `:83818-83821` | the 528-529 Desert Lamia (light/dark) death (4 gores, per-tier head) |
-//! | 353-357 | `:83839-83843` | the 530/531 Desert Scorpion death (5 gores 883-887, alpha-100 type-250 dust) |
-//! | 358-361 | `:83861-83864` | the 532 Desert Beast death (4 gores 888-891, alpha-100 type-5 dust) |
-//! | 362-366 | `:83904-83908` | the 460 Butcher death (5 gores 643/645/644/646/646) |
-//! | 367-371 | `:83926-83930` | the 477 Mothron death (5 gores 687-691, type-237 dust) |
-//! | 372-374 | `:83948-83950` | the 479 Mothron Spawn death (3 gores 681-683, type-237 dust) |
+//! | 210-214 | `:84040-84044` | the 418 Solar Corite death (5 gores at Center, vel x0.8/x0.9) - KEPT OUT of the dispatch: `npc_death_dust::lane_covers` excludes 388/418 as `style74_death_feed`'s (`world_sim/npcs.rs`, W7 lane12 B2) |
+//! | 215-217 | `:84133-84135` | the 426 Nebula Floater death (3 gores, SelectRandom dust + NPC-428 spawn seam) |
+//! | 218-221 | `:84187-84190` | the 427 Nebula Soldier death (4 gores at Center, vel x0.8/x0.9) |
+//! | 222-226 | `:84226-84230` | the 429 Nebula Predictor death (5 gores, projectile-578 spawn seam) |
+//! | 227-233 | `:84310-84316` | the 425 Nebula Beast death (7 gores, gated type-229 dust) |
+//! | 234-235 | `:84342-84343` | the 428 Nebula Brain death (2 gores, vel x0.8, Next(2) type-229/240 dust) |
+//! | 236-240 | `:84379-84383` | the 424 Vortex Soldier death (5 gores, gated type-242 dust) |
+//! | 241-243 | `:84416-84418` | the 423 Vortex Hornet death (3 gores at Center, vel x0.8/x0.9) |
+//! | 244-246 | `:84451-84453` | the 421 Vortex Larva death (3 gores at Center, vel x0.8/x0.9) |
+//! | 247-249 | `:84486-84488` | the 420 Vortex Rider death (3 gores at Center, vel x0.8/x0.9) |
+//! | 250-252 | `:84585-84587` | the 409 Stardust Spider death (3 gores at Center, vel x0.8/x0.9) |
+//! | 253-258 | `:84643-84648` | the 407 Stardust Cell death (6 gores, Next(3)!=0 type-17 dust gate) |
+//! | 259-263 | `:84749-84753` | the 411 Stardust Dragon body death (5 gores, Next(2)-gated type-229 dust) |
+//! | 264-274 | `:84760-84769` | the 491 Flying Dutchman death: the head block (2 fixed + 3x3 loop gores) |
+//! | 275-284 | `:84770-84777` | the 491 Flying Dutchman death: the RandomVector2 fan, iterations -1/0 |
+//! | 285-289 | `:84770-84777` | the 491 Flying Dutchman death: the RandomVector2 fan, iteration 1 |
+//! | 290-293 | `:84778-84782` | the 491 Flying Dutchman death: the 855 loop (2x2 gores) |
+//! | 294-302 | `:84783-84788` | the 491 Flying Dutchman death: the 854/853/856 loop (3x3 gores) |
+//! | 303-312 | `:84789-84796` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 0-9 |
+//! | 313-322 | `:84789-84796` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 10-19 |
+//! | 323-332 | `:84789-84796` | the 491 Flying Dutchman death: the 861/862 scatter burst, gores 20-29 |
+//! | 333-342 | `:84829-84835` | the 492 Flying Dutchman (cannon) death: 7-dust type-31 burst + 10-gore Next(61,64) scatter |
+//! | 343-348 | `:84838-84895` | the 524-527 Desert Ghoul (normal/corrupt/crimson/hallow) death (6 gores, per-tier base) |
+//! | 349-352 | `:84918-84921` | the 528-529 Desert Lamia (light/dark) death (4 gores, per-tier head) |
+//! | 353-357 | `:84939-84943` | the 530/531 Desert Scorpion death (5 gores 883-887, alpha-100 type-250 dust) |
+//! | 358-361 | `:84961-84964` | the 532 Desert Beast death (4 gores 888-891, alpha-100 type-5 dust) |
+//! | 362-366 | `:85006-85010` | the 460 Butcher death (5 gores 643/645/644/646/646) |
+//! | 367-371 | `:85028-85032` | the 477 Mothron death (5 gores 687-691, type-237 dust) |
+//! | 372-374 | `:85050-85052` | the 479 Mothron Spawn death (3 gores 681-683, type-237 dust) |
 //! | 375-378 | `:83969-83972` | the 478 Mothron Egg death (4 gores, Next(2) dust + Next(3) type draws) |
-//! | 379-383 | `:83990-83994` | the 466 Psycho death (5 gores 656/657/659/658/658) |
-//! | 384-388 | `:84012-84016` | the 468 DrManFly death (5 gores 662/663/663/664/664) |
-//! | 389-393 | `:84034-84038` | the 469 ThePossessed death (5 gores 665/666/666/667/667) |
-//! | 394-398 | `:84056-84060` | the 463 Nailhead death (5 gores 653/654/654/655/655) |
-//! | 399-403 | `:84078-84082` | the 461 CreatureFromTheDeep death (5 gores 647/648/648/649/649) |
-//! | 404-408 | `:84100-84104` | the 462 Fritz death (5 gores 650/651/651/652/652) |
-//! | 409-411 | `:84122-84124` | the 379/438 Cultist Archer/Devote death (3 gores 900/901/901) |
+//! | 379-383 | `:85092-85096` | the 466 Psycho death (5 gores 656/657/659/658/658) |
+//! | 384-388 | `:85114-85118` | the 468 DrManFly death (5 gores 662/663/663/664/664) |
+//! | 389-393 | `:85136-85140` | the 469 ThePossessed death (5 gores 665/666/666/667/667) |
+//! | 394-398 | `:85158-85162` | the 463 Nailhead death (5 gores 653/654/654/655/655) |
+//! | 399-403 | `:85180-85184` | the 461 CreatureFromTheDeep death (5 gores 647/648/648/649/649) |
+//! | 404-408 | `:85202-85206` | the 462 Fritz death (5 gores 650/651/651/652/652) |
+//! | 409-411 | `:85224-85226` | the 379/438 Cultist Archer/Devote death (3 gores 900/901/901) |
 //! | 412-418+ | `:84153-84159` | the 439 Cultist Boss death (Next(1,4) bone loop + 4 fixed gores 902/903/901/901) |
-//! | 419-421+ | `:84175` | the 440 Cultist Boss Clone death (10-dust type-16 burst + Next(1,4) bone loop) |
-//! | 422-424+ | `:84202` | the 454-459 Cultist Dragon death (10-dust type-16 burst + Next(1,4) bone loop) |
-//! | 425-428 | `:84223-84226` | the 372/373 Sharkron death (4 gores at Center, vel x0.8/x0.8/x0.9/x1) |
-//! | 429-434 | `:84273-84278` | the 370 Duke Fishron death (6 gores, direction-spread anchors) |
-//! | 435-438 | `:84296-84299` | the 381 BrainScrambler death (4 gores 587/590/588/589, type-227 dust) |
-//! | 439-441 | `:84317-84319` | the 382/390 RayGunner/ScutlixRider death (3 gores 591/592/593) |
-//! | 442-444 | `:84337-84339` | the 383 MartianOfficer death (3 gores 594/595/596) |
-//! | 445-447 | `:84377-84379` | the 385 GrayGrunt death (3 gores 597/598/599, type-227 dust) |
-//! | 448-450 | `:84397-84399` | the 386 MartianEngineer death (3 gores 600/601/602) |
-//! | 451-453 | `:84420-84422` | the 387 MartianTurret death (3 gores 603/603/604, type-226 scale-0.5 dust) |
-//! | 454-458 | `:84443-84447` | the 520 MartianWalker death (5 gores 851/852/848/849/850, +80 Y tail) |
-//! | 459-461 | `:84465-84467` | the 389 GigaZapper death (3 gores 904/905/906, type-227 dust) |
+//! | 419-421+ | `:85267-85285` | the 440 Cultist Boss Clone death (10-dust type-16 burst + Next(1,4) bone loop) |
+//! | 422-424+ | `:85287-85315` | the 454-459 Cultist Dragon death (10-dust type-16 burst + Next(1,4) bone loop) |
+//! | 425-428 | `:85334-85337` | the 372/373 Sharkron death (4 gores at Center, vel x0.8/x0.8/x0.9/x1) |
+//! | 429-434 | `:85384-85389` | the 370 Duke Fishron death (6 gores, direction-spread anchors) |
+//! | 435-438 | `:85407-85410` | the 381 BrainScrambler death (4 gores 587/590/588/589, type-227 dust) |
+//! | 439-441 | `:85428-85430` | the 382/390 RayGunner/ScutlixRider death (3 gores 591/592/593) |
+//! | 442-444 | `:85448-85450` | the 383 MartianOfficer death (3 gores 594/595/596) |
+//! | 445-447 | `:85488-85490` | the 385 GrayGrunt death (3 gores 597/598/599, type-227 dust) |
+//! | 448-450 | `:85508-85510` | the 386 MartianEngineer death (3 gores 600/601/602) |
+//! | 451-453 | `:85531-85533` | the 387 MartianTurret death (3 gores 603/603/604, type-226 scale-0.5 dust) |
+//! | 454-458 | `:85554-85558` | the 520 MartianWalker death (5 gores 851/852/848/849/850, +80 Y tail) |
+//! | 459-461 | `:85576-85578` | the 389 GigaZapper death (3 gores 904/905/906, type-227 dust) |
 //! | 462-463 | `:84498-84499` | the 388 MartianDrone death (2 gores 605/606, ai[0]==3 rotation-vector velocity) - KEPT OUT of the dispatch: `npc_death_dust::lane_covers` excludes 388/418 as `style74_death_feed`'s (`world_sim/npcs.rs`, W7 lane12 B2) |
-//! | 464-465 | `:84530-84531` | the 399 MartianProbe death (2 gores 898/899, same rotation-vector shape) |
-//! | 466-468 | `:84549-84551` | the 391 Scutlix death (3 gores 607/608/609, width/2 X offset) |
-//! | 469-476 | `:84575-84588` | the 392/393/394/395 Martian Saucer family death (395 core 6 gores, 393/394 one each; 392 none) |
-//! | 477-480 | `:84609-84612` | the 482 GraniteGolem death (4 gores 718-721; 483 in gate but none) |
-//! | 481-484 | `:84631-84634` | the 631 RockGolem death (4 gores 1210-1213, type-1 dust) |
+//! | 464-465 | `:85641-85642` | the 399 MartianProbe death (2 gores 898/899, same rotation-vector shape) |
+//! | 466-468 | `:85660-85662` | the 391 Scutlix death (3 gores 607/608/609, width/2 X offset) |
+//! | 469-476 | `:85686-85699` | the 392/393/394/395 Martian Saucer family death (395 core 6 gores, 393/394 one each; 392 none) |
+//! | 477-480 | `:85720-85723` | the 482 GraniteGolem death (4 gores 718-721; 483 in gate but none) |
+//! | 481-484 | `:85742-85745` | the 631 RockGolem death (4 gores 1210-1213, type-1 dust) |
 //! | 485-489+ | `:84738` | the party Blue Slime (type 1, ai[1]==1345) confetti: Next(276,283) loop (5 living / 15 dead) |
-//! | 490-494 | `:84810-84814` | the 305-314 Scarecrow death (5 gores 441-445, type-194 scale-1.1 dust) |
-//! | 495-503 | `:84834` | the 327 Pumpking death (9-gore loop 476-484, vel x0, type-189 scale-1.1 dust) |
-//! | 504-508 | `:84861-84865` | the 345 IceQueen death (5 gores 513/514/514/515/516, vel x0) |
-//! | 509-515 | `:84855` | the 325 MourningWood death (7-gore loop 469-475, vel x0, type-191 scale-1.1 dust) |
-//! | 516-524 | `:84884-84888` | the 344 Everscream death (two loops: 508-512 then 509-512, vel x0, type-196 dust) |
-//! | 525 | `:84941` | the 302 SlimeMasked death (1 gore 440, type-192 gray alpha-100 dust) |
+//! | 490-494 | `:85925-85929` | the 305-314 Scarecrow death (5 gores 441-445, type-194 scale-1.1 dust) |
+//! | 495-503 | `:85949` | the 327 Pumpking death (9-gore loop 476-484, vel x0, type-189 scale-1.1 dust) |
+//! | 504-508 | `:85976-85980` | the 345 IceQueen death (5 gores 513/514/514/515/516, vel x0) |
+//! | 509-515 | `:85970` | the 325 MourningWood death (7-gore loop 469-475, vel x0, type-191 scale-1.1 dust) |
+//! | 516-524 | `:85999-86003` | the 344 Everscream death (two loops: 508-512 then 509-512, vel x0, type-196 dust) |
+//! | 525 | `:86056` | the 302 SlimeMasked death (1 gore 440, type-192 gray alpha-100 dust) |
 //! | 526-531 | `:84968-84973` | the 245 Golem body death: the 6 random-position 368/370 gores |
 //! | 532-538 | `:84974-84980` | the 245 Golem body death: the fixed tail 360/361/362/363/364/367/366 |
-//! | 539-545 | `:84984-84990` | the 249 GolemHeadFree death (4 random 368/370 + fixed 365/363/362) |
-//! | 546-548 | `:84994-84996` | the 247/248 Golem fist death (3 gores 369/371/370) |
-//! | 549 | `:85060` | the 243 IceGolem death (1 gore 359, 200-dust type-161 burst) |
-//! | 550 | `:85042` | the 225 UmbrellaSlime death (1 gore 314, blue alpha-100 type-4 dust) |
-//! | 551-552 | `:85133-85137` | the 604 LadyBug death (2 Next(2)-gated gores 1148/1149) |
-//! | 553-554 | `:85157-85161` | the 669 Stinkbug death (2 Next(2)-gated gores 1275/1276) |
-//! | 555-556 | `:85271-85272` | the 359 Snail hit/death (2 gores 547/548 EVERY hit; dust death-only) |
-//! | 557-558 | `:85292-85293` | the 360 GlowingSnail hit/death (2 gores 549/550, same shape) |
-//! | 559 | `:85313` | the 655 MagmaSnail hit/death (1 gore 1256, same shape) |
-//! | 560 | `:85334` | the 154 IceTortoise death (1 gore 180, type-67 vel-scaled dust) |
-//! | 561 | `:85451` | the 121 Slimer death (1 gore 94 + alpha copy, NPC-81 spawn seam; 81 spawns babies, no gore) |
+//! | 539-545 | `:86099-86105` | the 249 GolemHeadFree death (4 random 368/370 + fixed 365/363/362) |
+//! | 546-548 | `:86109-86111` | the 247/248 Golem fist death (3 gores 369/371/370) |
+//! | 549 | `:86176` | the 243 IceGolem death (1 gore 359, 200-dust type-161 burst) |
+//! | 550 | `:86158` | the 225 UmbrellaSlime death (1 gore 314, blue alpha-100 type-4 dust) |
+//! | 551-552 | `:86249-86253` | the 604 LadyBug death (2 Next(2)-gated gores 1148/1149) |
+//! | 553-554 | `:86273-86277` | the 669 Stinkbug death (2 Next(2)-gated gores 1275/1276) |
+//! | 555-556 | `:86388-86389` | the 359 Snail hit/death (2 gores 547/548 EVERY hit; dust death-only) |
+//! | 557-558 | `:86409-86410` | the 360 GlowingSnail hit/death (2 gores 549/550, same shape) |
+//! | 559 | `:86430` | the 655 MagmaSnail hit/death (1 gore 1256, same shape) |
+//! | 560 | `:86453` | the 154 IceTortoise death (1 gore 180, type-67 vel-scaled dust) |
+//! | 561 | `:86577` | the 121 Slimer death (1 gore 94 + alpha copy, NPC-81 spawn seam; 81 spawns babies, no gore) |
 //!
 //! The hit (`life > 0`) halves are dmg-scaled dust loops (no gore) and
 //! they ride the g62 strike lane (`npc_hit_dust`); the two NON-life-gated
@@ -236,7 +236,7 @@ pub struct HitEffectOutcomeC {
     /// target-player read, the tile probes and the per-try draws are the
     /// wiring wave's (the roster/projectile seams).
     pub nebula_predictor_shot: Option<(f32, f32)>,
-    /// The 491 Flying Dutchman's projectile-spawn seam (`NPC.cs:83713-83720`):
+    /// The 491 Flying Dutchman's projectile-spawn seam (`NPC.cs:84808-84816`):
     /// 4 projectile-594s at Center, each velocity
     /// `RotatedBy((num191<2 ? +1 : -1) * (π/8 + π/4*NextFloat), (0, -NextFloat*0.5 - 0.5)) * 6`.
     /// `Some((cx,cy))` = the Center; the per-spawn NextFloat draws + the
@@ -318,10 +318,10 @@ fn death_dust_loop(
     }
 }
 
-/// The 551 Betsy FLIPPED death branch (`NPC.cs:82206-82215`, sites 71-80):
+/// The 551 Betsy FLIPPED death branch (`NPC.cs:83232-83241`, sites 71-80):
 /// the 10 body gores when `spriteDirection == -1`. The types/anchors are
 /// data; each spawn draws only the `NewGore` kicks (pool-side). The shared
-/// 20-dust type-5 death loop (`:82187-82190`) runs FIRST (the C# order).
+/// 20-dust type-5 death loop (`:83213-83216`) runs FIRST (the C# order).
 fn betsy_flipped_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -331,10 +331,10 @@ fn betsy_flipped_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:82187-82190` — the 20-dust type-5 death burst (shared with the
+    // `:83213-83216` — the 20-dust type-5 death burst (shared with the
     // non-flipped branch; keep-one at merge).
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82206-82215` — the flipped anchors, velocity = base.velocity,
+    // `:83232-83241` — the flipped anchors, velocity = base.velocity,
     // scale = this.scale.
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
@@ -540,7 +540,7 @@ fn skeleton_death(
 /// `1005 + (Next(5) == 0 ? 1 : 0)` (`:82406`, the draw rides the strike
 /// stream BEFORE the spawn); gores 1001 (`:82408`) and 1002 (`:82410`) get
 /// `rotation = π` post-writes on the returned slot (sentinel included).
-/// The non-flipped branch (`:82417-82422`) is the NEXT batch.
+/// The non-flipped branch (`:83441-83449`) is the NEXT batch.
 fn ogre_flipped_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -569,7 +569,7 @@ fn ogre_flipped_death(
     gore.new_gore(rng, world, pos + Vec2::new(32.0, 90.0), vel, 1004, s); // :82413
 }
 
-/// The 576/577 DD2 Ogre NON-flipped death (`NPC.cs:82417-82422`, sites
+/// The 576/577 DD2 Ogre NON-flipped death (`NPC.cs:83441-83449`, sites
 /// 121-126): the 20-dust type-273 burst, then the 6 non-flipped gores. The
 /// head type is `1005 + (Next(5) == 0 ? 1 : 0)` (`:82417`); unlike the
 /// flipped branch, the 1001/1002 gores get NO rotation write here.
@@ -883,7 +883,7 @@ fn cultist_tablet_burst(
 ) {
     let anchor = center(npc) - Vec2::new(10.0, 10.0);
     for num94 in 0..6 {
-        // `:82676` — UnitY.RotatedByRandom(2π) * 5 (two NextDouble draws).
+        // `:83713-83718` — UnitY.RotatedByRandom(2π) * 5 (two NextDouble draws).
         let vel = rotated_by_random(Vec2::new(0.0, 1.0), 6.2831854820251465, rng) * 5.0;
         gore.new_gore(rng, world, anchor, vel, 728 + num94, 1.0);
     }
@@ -919,7 +919,7 @@ fn tomb_crawler_death(
             Color::default(), npc.scale,
         );
     }
-    // `:82743-82744` — the single gore + the alpha copy.
+    // `:83771-83788` — the single gore + the alpha copy.
     let ty = npc_type - 513 + 822;
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), ty, 1.0);
     gore.slot_mut(idx).alpha = alpha;
@@ -950,7 +950,7 @@ fn dune_splicer_death(
             Color::default(), npc.scale,
         );
     }
-    // `:82762-82763` — the single gore + the alpha copy.
+    // `:83790-83807` — the single gore + the alpha copy.
     let ty = npc_type - 510 + 819;
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), ty, 1.0);
     gore.slot_mut(idx).alpha = alpha;
@@ -982,7 +982,7 @@ fn blood_eel_death(
             Color::default(), npc.scale,
         );
     }
-    // `:82781-82782` — the single gore + the alpha copy.
+    // `:83809-83826` — the single gore + the alpha copy.
     let ty = npc_type - 621 + 1187;
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), ty, 1.0);
     gore.slot_mut(idx).alpha = alpha;
@@ -1107,7 +1107,7 @@ fn solar_crawltipede_death(
             Color::TRANSPARENT, 2.0,
         );
     }
-    // `:82881` — the single gore (no alpha copy).
+    // `:83928` — the single gore (no alpha copy).
     let ty = npc_type - 412 + 828;
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), ty, 1.0);
 }
@@ -1785,7 +1785,7 @@ fn dutchman_death_head(
     let (w, _h) = npc.size();
     // `:83668` — vector15 = Center - (60,60).
     let v15 = center(npc) - Vec2::new(60.0, 60.0);
-    // `:83669` — vector16 = (dir, 0).RotatedBy(rotation); dir = +1 unless
+    // `:84761` — vector16 = (dir, 0).RotatedBy(rotation); dir = +1 unless
     // spriteDirection == 1.
     let dir = if npc.sprite_dir != 1 { 1.0 } else { -1.0 };
     let v16 = rotated_by(Vec2::new(dir, 0.0), npc.rotation as f64);
@@ -1923,7 +1923,7 @@ fn dutchman_death_scatter(
     let anchor = center(npc) - Vec2::new(60.0, 60.0);
     // `:83697` — num187 = 0..30 (all 30 gores).
     for _ in 0..30 {
-        // `:83699` — the type draw, then the spawn at the anchor, vel Zero.
+        // `:84789-84796` — the type draw, then the spawn at the anchor, vel Zero.
         let ty = rng.next_range(861, 863);
         let idx = gore.new_gore(rng, world, anchor, Vec2::ZERO, ty, 1.0);
         // `:83700` — alpha = 100 (no draw).
@@ -1944,7 +1944,7 @@ fn dutchman_death_scatter(
 /// 120-iteration dust burst, each a type-6 dust (alpha 100, scale 2.5,
 /// noGravity, velocity ×5) then a type-6 dust (alpha 100, scale 1.5,
 /// velocity ×4, noGravity) — the post-writes draw nothing; then the
-/// projectile-594 spawn seam (`:83713-83720`) is RETURNED
+/// projectile-594 spawn seam (`:84808-84816`) is RETURNED
 /// ([`HitEffectOutcomeC::dutchman_death_shots`]) — the per-spawn NextFloat
 /// draws + the spawns are the wiring wave's. No gore sites here; this
 /// completes the 491 arm's strike-stream census.
@@ -1958,7 +1958,7 @@ fn dutchman_death_tail(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83704-83712` — 120 iterations x 2 type-6 dusts.
+    // `:84797-84816` — 120 iterations x 2 type-6 dusts.
     for _ in 0..120 {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 6, 0.0, 0.0, 100,
@@ -1975,7 +1975,7 @@ fn dutchman_death_tail(
         d.velocity *= 4.0;
         d.no_gravity = true;
     }
-    // `:83713-83720` — the projectile-spawn seam (netMode != 1, single-player
+    // `:84808-84816` — the projectile-spawn seam (netMode != 1, single-player
     // runs); the per-spawn draws + the spawns are the caller's.
     let c = center(npc);
     outcome.dutchman_death_shots = Some((c.x, c.y));
@@ -2054,7 +2054,7 @@ fn desert_ghoul_death(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, hit_direction, -1.0, 0,
             Color::default(), 1.0,
         );
-        // `:83780` — Next(3) draws FIRST (the && left operand), then the
+        // `:84879` — Next(3) draws FIRST (the && left operand), then the
         // num196 > 0 check gates the spawn.
         if rng.next_max(3) == 0 && num196 > 0 {
             let idx = dust.new_dust(
@@ -3266,7 +3266,7 @@ fn pumpking_death(
     }
 }
 
-/// The 345 IceQueen death (`NPC.cs:84861-84865`, sites 504-508): NO dust
+/// The 345 IceQueen death (`NPC.cs:85976-85980`, sites 504-508): NO dust
 /// burst — the 5 gores 513/514/514/515/516 at position with velocity ×0
 /// (the 514 repeats).
 fn ice_queen_death(
@@ -3366,7 +3366,7 @@ fn slime_masked_death(
             Color::new(100, 100, 100, 100), 1.0,
         );
     }
-    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 440, npc.scale); // :84941
+    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 440, npc.scale); // :86056
 }
 
 /// The 245 Golem body death's random-position gores (`NPC.cs:84968-84973`,
@@ -3415,7 +3415,7 @@ fn golem_body_random_gores(
     gore.new_gore(rng, world, pos, vel, 366, s); // :84980
 }
 
-/// The 249 GolemHeadFree death (`NPC.cs:84984-84990`, sites 539-545): the
+/// The 249 GolemHeadFree death (`NPC.cs:86099-86105`, sites 539-545): the
 /// 50-dust type-148 burst, then 4 random-position gores alternating 368/370
 /// (Next(width)+Next(height) per gore), then the fixed 365/363/362 at
 /// position.
@@ -3454,7 +3454,7 @@ fn golem_head_free_death(
     gore.new_gore(rng, world, pos, vel, 362, s); // :84990
 }
 
-/// The 247/248 Golem fist death (`NPC.cs:84994-84996`, sites 546-548): the
+/// The 247/248 Golem fist death (`NPC.cs:86109-86111`, sites 546-548): the
 /// 50-dust type-148 burst, then the 3 gores 369/371/370 at position (the
 /// `else` arm of the 245-249 block — the fists and any other non-245/246/249
 /// member).
@@ -3503,7 +3503,7 @@ fn ice_golem_death(
             Color::default(), 1.0,
         );
     }
-    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 359, npc.scale); // :85060
+    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 359, npc.scale); // :86176
 }
 
 /// The 225 UmbrellaSlime death (`NPC.cs:85038-85042`, site 550): the
@@ -3532,7 +3532,7 @@ fn umbrella_slime_death(
             Color::new(0, 80, 255, 100), 1.0,
         );
     }
-    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 314, npc.scale); // :85042
+    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 314, npc.scale); // :86158
 }
 
 /// The shared critter gated-dust burst (`NPC.cs:85118-85130` /
@@ -3617,7 +3617,7 @@ fn stinkbug_death(
 }
 
 /// The 359 Snail / 360 GlowingSnail / 655 MagmaSnail hit/death
-/// (`NPC.cs:85253-85314`, sites 555-559): the gated-dust burst runs ONLY on
+/// (`NPC.cs:86370-86430`, sites 555-559): the gated-dust burst runs ONLY on
 /// death (`life <= 0`), but the gores spawn on EVERY hit (they sit OUTSIDE
 /// the death block). The 359 spawns 547/548 (type-201 dust), the 360 spawns
 /// 549/550 (type-202 dust), the 655 spawns 1256 (type-174 dust); all use the
@@ -3649,7 +3649,7 @@ fn snail_hit(
 /// `snail_hit` above runs from the death pass only; the g62 strike replay
 /// (`npc_hit_dust::replay_hit_dust`) owns the strike's dust but has no snail
 /// arm, so a living snail's every-strike gores never spawned. The C# draws
-/// nothing for them (`Gore.NewGore` at `:85271`/`:85292`/`:85313` has
+/// nothing for them (`Gore.NewGore` at `:85271`/`:85292`/`:86430` has
 /// constant arguments - only the pool's two kicks), so this seam reads the
 /// snapshot's position/velocity/scale and spawns in C# order.
 ///
@@ -3667,11 +3667,11 @@ pub(crate) fn hit_half_gore_bodies(
     world: &World,
 ) {
     let gore_types: &[i32] = match npc_type {
-        // `:85271-85272` - the 359 Snail: 547 + 548.
+        // `:86388-86389` - the 359 Snail: 547 + 548.
         359 => &[547, 548],
-        // `:85292-85293` - the 360 GlowingSnail: 549 + 550.
+        // `:86409-86410` - the 360 GlowingSnail: 549 + 550.
         360 => &[549, 550],
-        // `:85313` - the 655 MagmaSnail: 1256.
+        // `:86430` - the 655 MagmaSnail: 1256.
         655 => &[1256],
         _ => return,
     };
@@ -3706,7 +3706,7 @@ fn ice_tortoise_death(
         d.no_gravity = true;
         d.velocity *= 0.2;
     }
-    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 180, npc.scale); // :85334
+    gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 180, npc.scale); // :86453
 }
 
 /// The 121 Slimer death (`NPC.cs:85438-85455`, site 561): the 50-dust
@@ -3746,7 +3746,7 @@ fn slimer_death(
     let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
     let anchor_y = (npc.y + h) as i32 as f32;
     outcome.slimer_spawn = Some((anchor_x, anchor_y));
-    // `:85451` — the gore 94 + the alpha copy (NewGoreDirect == new_gore).
+    // `:86577` — the gore 94 + the alpha copy (NewGoreDirect == new_gore).
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 94, npc.scale);
     gore.slot_mut(idx).alpha = alpha;
 }
@@ -3820,7 +3820,7 @@ pub fn hit_effect_c(
     // F191 c1189/c1190 — the port's `cs_id()` bestiary fallback folds
     // Sharkron2 (373) onto DukeFishron (370) and the Golem parts onto the
     // body 245; the C# `HitEffect` arms key on the true vanilla `NPC.type`
-    // (`NPC.cs:85317-85339` 372/373; `:86059-86114` 245-249). Restore the
+    // (`NPC.cs:85317-85338` 372/373; `:86059-86113` 245-249). Restore the
     // folded kinds' vanilla types for this dispatch (the `npc_lights_b::
     // cs_type` shape).
     let npc_type = match npc.kind {
@@ -3831,38 +3831,38 @@ pub fn hit_effect_c(
         NpcKind::GolemHeadFree => 249,
         _ => npc_type,
     };
-    // `:82172-82218` — the 551 Betsy arm; this module owns the FLIPPED
+    // `:83196-83244` — the 551 Betsy arm; this module owns the FLIPPED
     // (`spriteDirection == -1`) death branch only (the non-flipped branch
     // is wave B's).
     if npc_type == 551 && npc.hp <= 0 && npc.sprite_dir == -1 {
         betsy_flipped_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82219-82243` — the 572/573 DD2 Kobold Walker arm (sites 81-85).
+    // `:83245-83268` — the 572/573 DD2 Kobold Walker arm (sites 81-85).
     if (npc_type == 572 || npc_type == 573) && npc.hp <= 0 {
         kobold_walker_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82244-82268` — the 574/575 DD2 Kobold Flyer arm (sites 86-90).
+    // `:83270-83293` — the 574/575 DD2 Kobold Flyer arm (sites 86-90).
     if (npc_type == 574 || npc_type == 575) && npc.hp <= 0 {
         kobold_flyer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82269-82291` — the 570/571 DD2 Drakin arm (sites 91-95).
+    // `:83295-83316` — the 570/571 DD2 Drakin arm (sites 91-95).
     if (npc_type == 570 || npc_type == 571) && npc.hp <= 0 {
         drakin_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82292-82313` — the 568/569 DD2 Wither Beast arm (sites 96-100).
+    // `:83318-83338` — the 568/569 DD2 Wither Beast arm (sites 96-100).
     if (npc_type == 568 || npc_type == 569) && npc.hp <= 0 {
         wither_beast_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82314-82346` — the 558/559/560 DD2 Wyvern arm (sites 101-107).
+    // `:83340-83371` — the 558/559/560 DD2 Wyvern arm (sites 101-107).
     if (npc_type == 558 || npc_type == 559 || npc_type == 560) && npc.hp <= 0 {
         wyvern_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82347-82388` — the 566/567 DD2 Skeleton arm (sites 108-114, all
+    // `:83373-83413` — the 566/567 DD2 Skeleton arm (sites 108-114, all
     // six coin-gates).
     if (npc_type == 566 || npc_type == 567) && npc.hp <= 0 {
         skeleton_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82389-82425` — the 576/577 DD2 Ogre arm: the FLIPPED branch
+    // `:83415-83450` — the 576/577 DD2 Ogre arm: the FLIPPED branch
     // (`spriteDirection == -1`, sites 115-120) vs the non-flipped branch
     // (sites 121-126).
     if (npc_type == 576 || npc_type == 577) && npc.hp <= 0 {
@@ -3872,110 +3872,110 @@ pub fn hit_effect_c(
             ogre_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
         }
     }
-    // `:82426-82454` — the 564/565 DD2 Dark Mage arm (sites 127-137, all
+    // `:83452-83479` — the 564/565 DD2 Dark Mage arm (sites 127-137, all
     // eleven gores).
     if (npc_type == 564 || npc_type == 565) && npc.hp <= 0 {
         dark_mage_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82455-82475` — the 578 DD2 Lightning Bug arm (sites 138-141).
+    // `:83481-83500` — the 578 DD2 Lightning Bug arm (sites 138-141).
     if npc_type == 578 && npc.hp <= 0 {
         lightning_bug_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82476-82501` — the 620 Goblin Shark arm (sites 142-145).
+    // `:83502-83528` — the 620 Goblin Shark arm (sites 142-145).
     if npc_type == 620 && npc.hp <= 0 {
         goblin_shark_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82502-82527` — the 619 Blood Squid arm (sites 146-149).
+    // `:83530-83556` — the 619 Blood Squid arm (sites 146-149).
     if npc_type == 619 && npc.hp <= 0 {
         blood_squid_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82528-82561` — the 618 Blood Nautilus arm (sites 150-161, all
+    // `:83558-83592` — the 618 Blood Nautilus arm (sites 150-161, all
     // twelve gores).
     if npc_type == 618 && npc.hp <= 0 {
         blood_nautilus_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82562-82605` — the 541 Sand Elemental arm (sites 162-165).
+    // `:83594-83640` — the 541 Sand Elemental arm (sites 162-165).
     if npc_type == 541 && npc.hp <= 0 {
         sand_elemental_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82606-82654` — the 546 Tumbleweed arm (sites 166-168).
+    // `:83642-83694` — the 546 Tumbleweed arm (sites 166-168).
     if npc_type == 546 && npc.hp <= 0 {
         tumbleweed_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82672-82678` — the 437 Cultist Tablet burst (sites 169-174), gated
+    // `:83713-83718` — the 437 Cultist Tablet burst (sites 169-174), gated
     // on the exact `dmg == 9999.0` double compare (NOT life <= 0).
     if npc_type == 437 && dmg == 9999.0 {
         cultist_tablet_burst(npc, gore, rng, world);
     }
-    // `:82728-82746` — the 513-515 Tomb Crawler arm (sites 175-177).
+    // `:83771-83788` — the 513-515 Tomb Crawler arm (sites 175-177).
     if (513..=515).contains(&npc_type) && npc.hp <= 0 {
         tomb_crawler_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82747-82765` — the 510-512 Dune Splicer arm (sites 178-180).
+    // `:83790-83807` — the 510-512 Dune Splicer arm (sites 178-180).
     if (510..=512).contains(&npc_type) && npc.hp <= 0 {
         dune_splicer_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82766-82784` — the 621-623 Blood Eel arm (sites 181-183).
+    // `:83809-83826` — the 621-623 Blood Eel arm (sites 181-183).
     if (621..=623).contains(&npc_type) && npc.hp <= 0 {
         blood_eel_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82785-82822` — the 518/416 Solar Spearman / Drakomire Rider arm
+    // `:83828-83866` — the 518/416 Solar Spearman / Drakomire Rider arm
     // (sites 184-188).
     if (npc_type == 518 || npc_type == 416) && npc.hp <= 0 {
         solar_spearman_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82823-82861` — the 419 Solar Solenian arm (sites 189-194).
+    // `:83868-83907` — the 419 Solar Solenian arm (sites 189-194).
     if npc_type == 419 && npc.hp <= 0 {
         solar_solenian_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82862-82883` — the 412-414 Solar Crawltipede arm (sites 195-197).
+    // `:83909-83929` — the 412-414 Solar Crawltipede arm (sites 195-197).
     if (412..=414).contains(&npc_type) && npc.hp <= 0 {
         solar_crawltipede_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82884-82917` — the 415 Solar Flare arm (sites 198-201).
+    // `:83931-83965` — the 415 Solar Flare arm (sites 198-201).
     if npc_type == 415 && npc.hp <= 0 {
         solar_flare_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82918-82958` — the 417 Solar Sroller arm (sites 202-209, all eight
+    // `:83967-84008` — the 417 Solar Sroller arm (sites 202-209, all eight
     // gores).
     if npc_type == 417 && npc.hp <= 0 {
         solar_sroller_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:82959-82993` — the 418 Solar Corite arm (sites 210-214).
+    // `:84010-84045` — the 418 Solar Corite arm (sites 210-214).
     // W7 lane12 B2 - the 418 Solar Corite arm (sites 210-214) is OWNED by
     // `world_sim/npcs.rs::style74_death_feed` (the W4-c12 aiStyle-74 feed,
     // the same C# arm). `npc_death_dust::lane_covers` excludes 388/418 for
     // exactly that reason; dispatching here too would double every draw.
 
-    // `:83039-83085` — the 426 Nebula Floater arm (sites 215-217).
+    // `:84098-84150` — the 426 Nebula Floater arm (sites 215-217).
     if npc_type == 426 && npc.hp <= 0 {
         nebula_floater_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
     }
-    // `:83086-83124` — the 427 Nebula Soldier arm (sites 218-221).
+    // `:84152-84191` — the 427 Nebula Soldier arm (sites 218-221).
     if npc_type == 427 && npc.hp <= 0 {
         nebula_soldier_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83125-83206` — the 429 Nebula Predictor arm (sites 222-226).
+    // `:84193-84275` — the 429 Nebula Predictor arm (sites 222-226).
     if npc_type == 429 && npc.hp <= 0 {
         nebula_predictor_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
     }
-    // `:83207-83246` — the 425 Nebula Beast arm (sites 227-233).
+    // `:84277-84317` — the 425 Nebula Beast arm (sites 227-233).
     if npc_type == 425 && npc.hp <= 0 {
         nebula_beast_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83247-83273` — the 428 Nebula Brain arm (sites 234-235).
+    // `:84319-84344` — the 428 Nebula Brain arm (sites 234-235).
     if npc_type == 428 && npc.hp <= 0 {
         nebula_brain_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83274-83311` — the 424 Vortex Soldier arm (sites 236-240).
+    // `:84346-84384` — the 424 Vortex Soldier arm (sites 236-240).
     if npc_type == 424 && npc.hp <= 0 {
         vortex_soldier_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83312-83344` — the 423 Vortex Hornet arm (sites 241-243).
+    // `:84386-84419` — the 423 Vortex Hornet arm (sites 241-243).
     if npc_type == 423 && npc.hp <= 0 {
         vortex_hornet_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83345-83377` — the 421 Vortex Larva arm (sites 244-246).
+    // `:84421-84454` — the 421 Vortex Larva arm (sites 244-246).
     if npc_type == 421 && npc.hp <= 0 {
         vortex_larva_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -3993,15 +3993,15 @@ pub fn hit_effect_c(
     if npc_type == 409 && npc.hp <= 0 {
         stardust_spider_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83532-83564` — the 407 Stardust Cell arm (sites 253-258).
+    // `:84616-84649` — the 407 Stardust Cell arm (sites 253-258).
     if npc_type == 407 && npc.hp <= 0 {
         stardust_cell_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83634-83663` — the 411 Stardust Dragon body arm (sites 259-263).
+    // `:84724-84754` — the 411 Stardust Dragon body arm (sites 259-263).
     if npc_type == 411 && npc.hp <= 0 {
         stardust_dragon_body_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83664-83722` — the 491 Flying Dutchman arm, COMPLETE: the HEAD block
+    // `:84756-84817` — the 491 Flying Dutchman arm, COMPLETE: the HEAD block
     // (sites 264-274) + the full fan (sites 275-289) + the 855 loop (sites
     // 290-293) + the 854/853/856 loop (sites 294-302) + the full scatter
     // (sites 303-332) + the 120-dust tail + the projectile seam.
@@ -4013,67 +4013,67 @@ pub fn hit_effect_c(
         dutchman_death_scatter(npc, gore, rng, world);
         dutchman_death_tail(npc, dust, dust_ctx, rng, world, &mut outcome);
     }
-    // `:83723-83739` — the 492 Flying Dutchman cannon arm (sites 333-342).
+    // `:84819-84836` — the 492 Flying Dutchman cannon arm (sites 333-342).
     if npc_type == 492 && npc.hp <= 0 {
         dutchman_cannon_death(npc, dust, dust_ctx, gore, rng, world);
     }
-    // `:83740-83796` — the 524-527 Desert Ghoul arm (sites 343-348).
+    // `:84838-84895` — the 524-527 Desert Ghoul arm (sites 343-348).
     if (524..=527).contains(&npc_type) && npc.hp <= 0 {
         desert_ghoul_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83797-83823` — the 528-529 Desert Lamia arm (sites 349-352).
+    // `:84897-84922` — the 528-529 Desert Lamia arm (sites 349-352).
     if (npc_type == 528 || npc_type == 529) && npc.hp <= 0 {
         desert_lamia_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83824-83845` — the 530/531 Desert Scorpion arm (sites 353-357).
+    // `:84924-84944` — the 530/531 Desert Scorpion arm (sites 353-357).
     if (npc_type == 530 || npc_type == 531) && npc.hp <= 0 {
         desert_scorpion_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83846-83866` — the 532 Desert Beast arm (sites 358-361).
+    // `:84946-84965` — the 532 Desert Beast arm (sites 358-361).
     if npc_type == 532 && npc.hp <= 0 {
         desert_beast_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83889-83910` — the 460 Butcher arm (sites 362-366).
+    // `:84991-85011` — the 460 Butcher arm (sites 362-366).
     if npc_type == 460 && npc.hp <= 0 {
         butcher_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83911-83932` — the 477 Mothron arm (sites 367-371).
+    // `:85013-85033` — the 477 Mothron arm (sites 367-371).
     if npc_type == 477 && npc.hp <= 0 {
         mothron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83933-83952` — the 479 Mothron Spawn arm (sites 372-374).
+    // `:85035-85053` — the 479 Mothron Spawn arm (sites 372-374).
     if npc_type == 479 && npc.hp <= 0 {
         mothron_spawn_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83953-83974` — the 478 Mothron Egg arm (sites 375-378).
+    // `:85055-85075` — the 478 Mothron Egg arm (sites 375-378).
     if npc_type == 478 && npc.hp <= 0 {
         mothron_egg_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83975-83996` — the 466 Psycho arm (sites 379-383).
+    // `:85077-85097` — the 466 Psycho arm (sites 379-383).
     if npc_type == 466 && npc.hp <= 0 {
         psycho_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83997-84018` — the 468 DrManFly arm (sites 384-388).
+    // `:85099-85119` — the 468 DrManFly arm (sites 384-388).
     if npc_type == 468 && npc.hp <= 0 {
         dr_man_fly_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84019-84040` — the 469 ThePossessed arm (sites 389-393).
+    // `:85121-85141` — the 469 ThePossessed arm (sites 389-393).
     if npc_type == 469 && npc.hp <= 0 {
         the_possessed_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84041-84062` — the 463 Nailhead arm (sites 394-398).
+    // `:85143-85163` — the 463 Nailhead arm (sites 394-398).
     if npc_type == 463 && npc.hp <= 0 {
         nailhead_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84063-84084` — the 461 CreatureFromTheDeep arm (sites 399-403).
+    // `:85165-85185` — the 461 CreatureFromTheDeep arm (sites 399-403).
     if npc_type == 461 && npc.hp <= 0 {
         creature_from_the_deep_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84085-84106` — the 462 Fritz arm (sites 404-408).
+    // `:85187-85207` — the 462 Fritz arm (sites 404-408).
     if npc_type == 462 && npc.hp <= 0 {
         fritz_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84107-84126` — the 379/438 Cultist Archer / Devote arm (sites
+    // `:85209-85227` — the 379/438 Cultist Archer / Devote arm (sites
     // 409-411). c11396: a 438 devotee orphan-killed in `style83_step`
     // already burned the 30-dust + 3-gore HitEffect() lane inline at its
     // own AI turn (`hit_effect_inline_done`), so the batched death pass
@@ -4081,16 +4081,16 @@ pub fn hit_effect_c(
     if (npc_type == 379 || npc_type == 438) && npc.hp <= 0 && !npc.hit_effect_inline_done {
         cultist_archer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84127-84161` — the 439 Cultist Boss arm (sites 412-418+, the bone
+    // `:85229-85265` — the 439 Cultist Boss arm (sites 412-418+, the bone
     // loop's count is variable).
     if npc_type == 439 && npc.hp <= 0 {
         cultist_boss_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84162-84179` — the 440 Cultist Boss Clone arm (sites 419-421+).
+    // `:85267-85285` — the 440 Cultist Boss Clone arm (sites 419-421+).
     if npc_type == 440 && npc.hp <= 0 {
         cultist_clone_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84180-84206` — the 454-459 Cultist Dragon arm (sites 422-424+).
+    // `:85287-85315` — the 454-459 Cultist Dragon arm (sites 422-424+).
     if (454..=459).contains(&npc_type) && npc.hp <= 0 {
         cultist_dragon_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -4112,98 +4112,98 @@ pub fn hit_effect_c(
     if npc_type == 370 && npc.hp <= 0 {
         duke_fishron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84281-84301` — the 381 BrainScrambler arm (sites 435-438).
+    // `:85392-85411` — the 381 BrainScrambler arm (sites 435-438).
     if npc_type == 381 && npc.hp <= 0 {
         brain_scrambler_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84302-84321` — the 382/390 RayGunner / ScutlixRider arm (sites
+    // `:85413-85431` — the 382/390 RayGunner / ScutlixRider arm (sites
     // 439-441).
     if (npc_type == 382 || npc_type == 390) && npc.hp <= 0 {
         ray_gunner_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84322-84341` — the 383 MartianOfficer arm (sites 442-444).
+    // `:85433-85451` — the 383 MartianOfficer arm (sites 442-444).
     if npc_type == 383 && npc.hp <= 0 {
         martian_officer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84362-84381` — the 385 GrayGrunt arm (sites 445-447).
+    // `:85473-85491` — the 385 GrayGrunt arm (sites 445-447).
     if npc_type == 385 && npc.hp <= 0 {
         gray_grunt_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84382-84401` — the 386 MartianEngineer arm (sites 448-450).
+    // `:85493-85511` — the 386 MartianEngineer arm (sites 448-450).
     if npc_type == 386 && npc.hp <= 0 {
         martian_engineer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84402-84424` — the 387 MartianTurret arm (sites 451-453).
+    // `:85513-85534` — the 387 MartianTurret arm (sites 451-453).
     if npc_type == 387 && npc.hp <= 0 {
         martian_turret_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84425-84449` — the 520 MartianWalker arm (sites 454-458).
+    // `:85536-85559` — the 520 MartianWalker arm (sites 454-458).
     if npc_type == 520 && npc.hp <= 0 {
         martian_walker_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84450-84469` — the 389 GigaZapper arm (sites 459-461).
+    // `:85561-85579` — the 389 GigaZapper arm (sites 459-461).
     if npc_type == 389 && npc.hp <= 0 {
         giga_zapper_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84470-84501` — the 388 MartianDrone arm (sites 462-463).
+    // `:85581-85611` — the 388 MartianDrone arm (sites 462-463).
     // W7 lane12 B2 - the 388 MartianDrone arm (sites 462-463) is OWNED by
     // `world_sim/npcs.rs::style74_death_feed` (the W4-c12 aiStyle-74 feed,
     // the same C# arm). `npc_death_dust::lane_covers` excludes 388/418 for
     // exactly that reason; dispatching here too would double every draw.
 
-    // `:84502-84533` — the 399 MartianProbe arm (sites 464-465).
+    // `:85613-85643` — the 399 MartianProbe arm (sites 464-465).
     if npc_type == 399 && npc.hp <= 0 {
         martian_probe_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84534-84553` — the 391 Scutlix arm (sites 466-468).
+    // `:85645-85663` — the 391 Scutlix arm (sites 466-468).
     if npc_type == 391 && npc.hp <= 0 {
         scutlix_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84554-84591` — the 392/393/394/395 Martian Saucer family arm
+    // `:85665-85701` — the 392/393/394/395 Martian Saucer family arm
     // (sites 469-476; the 392 saucer spawns no gore).
     if (npc_type == 392 || npc_type == 393 || npc_type == 394 || npc_type == 395) && npc.hp <= 0 {
         martian_saucer_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84592-84615` — the 482/483 GraniteGolem/Flyer arm (sites 477-480;
+    // `:85703-85725` — the 482/483 GraniteGolem/Flyer arm (sites 477-480;
     // the 483 flyer spawns no gore).
     if (npc_type == 482 || npc_type == 483) && npc.hp <= 0 {
         granite_golem_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84616-84636` — the 631 RockGolem arm (sites 481-484).
+    // `:85727-85746` — the 631 RockGolem arm (sites 481-484).
     if npc_type == 631 && npc.hp <= 0 {
         rock_golem_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84723-84742` — the party Blue Slime confetti (sites 485-489+); the
+    // `:85832-85889` — the party Blue Slime confetti (sites 485-489+); the
     // gate is type==1 && ai[1]==1345, and it fires on EVERY hit (the count
     // triples on death), so it is NOT life-gated here.
     if npc_type == 1 && npc.ai[1] == 1345.0 {
         party_slime_confetti(npc, dust, dust_ctx, gore, rng, world);
     }
-    // `:84795-84816` — the 305-314 Scarecrow arm (sites 490-494).
+    // `:85910-85930` — the 305-314 Scarecrow arm (sites 490-494).
     if (305..=314).contains(&npc_type) && npc.hp <= 0 {
         scarecrow_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84817-84837` — the 327 Pumpking arm (sites 495-503).
+    // `:85932-85951` — the 327 Pumpking arm (sites 495-503).
     if npc_type == 327 && npc.hp <= 0 {
         pumpking_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84859-84866` — the 345 IceQueen arm (sites 504-508).
+    // `:85974-85980` — the 345 IceQueen arm (sites 504-508).
     if npc_type == 345 && npc.hp <= 0 {
         ice_queen_death(npc, gore, rng, world);
     }
-    // `:84838-84858` — the 325 MourningWood arm (sites 509-515).
+    // `:85953-85972` — the 325 MourningWood arm (sites 509-515).
     if npc_type == 325 && npc.hp <= 0 {
         mourning_wood_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84867-84891` — the 344 Everscream arm (sites 516-524, both loops).
+    // `:85982-86005` — the 344 Everscream arm (sites 516-524, both loops).
     if npc_type == 344 && npc.hp <= 0 {
         everscream_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84926-84943` — the 302 SlimeMasked arm (site 525).
+    // `:86041-86057` — the 302 SlimeMasked arm (site 525).
     if npc_type == 302 && npc.hp <= 0 {
         slime_masked_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84944-84999` — the 245-249 Golem family arm. The 245 body (sites
+    // `:86059-86113` — the 245-249 Golem family arm. The 245 body (sites
     // 526-538), the 249 free head (sites 539-545) and the 247/248 fists
     // (sites 546-548) spawn gores; the 246 head spawns a 249 (the roster
     // seam in `world_sim/npcs.rs`'s GolemHead death case — no dust, no
@@ -4218,23 +4218,23 @@ pub fn hit_effect_c(
             golem_fist_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
         }
     }
-    // `:85045-85062` — the 243 IceGolem arm (site 549).
+    // `:86161-86209` — the 243 IceGolem arm (site 549).
     if npc_type == 243 && npc.hp <= 0 {
         ice_golem_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:85027-85044` — the 225 UmbrellaSlime arm (site 550).
+    // `:86143-86159` — the 225 UmbrellaSlime arm (site 550).
     if npc_type == 225 && npc.hp <= 0 {
         umbrella_slime_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:85116-85139` — the 604 LadyBug arm (sites 551-552).
+    // `:86232-86254` — the 604 LadyBug arm (sites 551-552).
     if npc_type == 604 && npc.hp <= 0 {
         ladybug_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:85140-85163` — the 669 Stinkbug arm (sites 553-554).
+    // `:86256-86278` — the 669 Stinkbug arm (sites 553-554).
     if npc_type == 669 && npc.hp <= 0 {
         stinkbug_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:85253-85314` — the 359/360/655 snail arms (sites 555-559); the gores
+    // `:86370-86430` — the 359/360/655 snail arms (sites 555-559); the gores
     // fire on EVERY hit (the dust is death-only), so NOT life-gated here.
     if npc_type == 359 {
         snail_hit(npc, dust, dust_ctx, gore, rng, world, hit_direction, 201, &[547, 548]);
@@ -4245,11 +4245,11 @@ pub fn hit_effect_c(
     if npc_type == 655 {
         snail_hit(npc, dust, dust_ctx, gore, rng, world, hit_direction, 174, &[1256]);
     }
-    // `:85315-85336` — the 154 IceTortoise arm (site 560).
+    // `:86432-86454` — the 154 IceTortoise arm (site 560).
     if npc_type == 154 && npc.hp <= 0 {
         ice_tortoise_death(npc, dust, dust_ctx, gore, rng, world);
     }
-    // `:85427-85477` — the 81/121 CorruptSlime/Slimer arm: both halves pay the
+    // `:86552-86603` — the 81/121 CorruptSlime/Slimer arm: both halves pay the
     // shared 50-dust type-14 death burst; only the 121 spawns a gore (site 561)
     // + the NPC-81 seam, and only the 81 (scale>=1) returns the baby-spawn
     // seam (`:86584-86601`).
@@ -4295,7 +4295,7 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:82206-82215` — the flipped Betsy death spawns the 10 body
+    /// `NPC.cs:83232-83241` — the flipped Betsy death spawns the 10 body
     /// gores with the flipped anchors, in source order, at velocity =
     /// base.velocity (+ the NewGore kicks) and scale = this.scale.
     #[test]
@@ -4322,7 +4322,7 @@ mod tests {
         assert!(dust_active >= 15, "the death burst spawned: {dust_active}");
     }
 
-    /// `NPC.cs:82206-82215` — the flipped branch draws ONLY the NewGore
+    /// `NPC.cs:83232-83241` — the flipped branch draws ONLY the NewGore
     /// kicks per gore (the types are data); the twin replay mirrors the
     /// 20-dust census then the 10 gores' two kicks each on the strike stream.
     #[test]
@@ -4352,7 +4352,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the flipped death mirrors the C# draws");
     }
 
-    /// `NPC.cs:82237-82241` — the Kobold Walker death: 5 gores
+    /// `NPC.cs:83262-83267` — the Kobold Walker death: 5 gores
     /// 993/996/995/994/994 at Center-(10,10) with the +0/+20/+20/+34/+34
     /// Y ladder, after the 20-dust burst.
     #[test]
@@ -4374,7 +4374,7 @@ mod tests {
         assert_eq!(gore.slot(4).position, Vec2::new(110.0, 147.0));
     }
 
-    /// `NPC.cs:82262-82266` — the Kobold Flyer death: 5 gores
+    /// `NPC.cs:83287-83292` — the Kobold Flyer death: 5 gores
     /// 1050-1054 at Center-(30,10) with the +10/+30/+30/+0/+0 Y ladder.
     #[test]
     fn w4_f10_the_kobold_flyer_death_spawns_the_five_gores() {
@@ -4395,7 +4395,7 @@ mod tests {
         assert_eq!(gore.slot(4).position, Vec2::new(97.0, 112.0));
     }
 
-    /// `NPC.cs:82219-82268` — both kobold arms draw the 20-dust census then
+    /// `NPC.cs:83245-83293` — both kobold arms draw the 20-dust census then
     /// only the NewGore kicks (5 gores x 2); the twin replay pins the stream.
     #[test]
     fn w4_f10_the_kobold_deaths_mirror_the_csharp_draws() {
@@ -4421,7 +4421,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the walker death mirrors the C# draws");
     }
 
-    /// `NPC.cs:82284-82289` — the Drakin death's per-tier base: 570 rides
+    /// `NPC.cs:83310-83315` — the Drakin death's per-tier base: 570 rides
     /// 1075, 571 rides 979; the type order is base/+2/+2/+3/+1.
     #[test]
     fn w4_f10_the_drakin_death_uses_the_per_tier_base() {
@@ -4443,7 +4443,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82307-82311` — the Wither Beast death: the fixed type order
+    /// `NPC.cs:83333-83337` — the Wither Beast death: the fixed type order
     /// 1020/1021/1023/1022/1022 (1023 precedes the 1022 pair).
     #[test]
     fn w4_f10_the_wither_beast_death_keeps_the_fixed_type_order() {
@@ -4460,7 +4460,7 @@ mod tests {
         assert_eq!(gore.slot(4).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:82329-82344` — the Wyvern death's per-tier base and the
+    /// `NPC.cs:83364-83370` — the Wyvern death's per-tier base and the
     /// +2/base/base/+4/+1/+3/+3 type order at the +0/+10/+24 Y ladder.
     #[test]
     fn w4_f10_the_wyvern_death_uses_the_per_tier_base() {
@@ -4483,7 +4483,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82362-82386` — the Skeleton death: the 970 head always
+    /// `NPC.cs:83373-83413` — the Skeleton death: the 970 head always
     /// spawns; the six coin-gates draw Next(2) BEFORE the conditional spawn,
     /// so the stream advances even when a gate refuses. The twin replay pins
     /// the head kicks + all six gate draws regardless of the gate outcomes.
@@ -4524,7 +4524,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82406-82413` — the Ogre FLIPPED death: the head's Next(5)
+    /// `NPC.cs:83430-83440` — the Ogre FLIPPED death: the head's Next(5)
     /// type gate draws first, the 1001/1002 gores get rotation = π, and the
     /// twin replay mirrors the census + the head gate + the six gores' kicks.
     #[test]
@@ -4563,7 +4563,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the ogre flipped death mirrors the C# draws");
     }
 
-    /// `NPC.cs:82417-82422` — the Ogre NON-flipped death: the Next(5) head
+    /// `NPC.cs:83441-83449` — the Ogre NON-flipped death: the Next(5) head
     /// gate, the 6 non-flipped anchors, and NO rotation write on 1001/1002.
     #[test]
     fn w4_f10_the_ogre_non_flipped_death_has_no_rotation() {
@@ -4583,7 +4583,7 @@ mod tests {
         assert_eq!(gore.slot(5).position, Vec2::new(132.0, 190.0));
     }
 
-    /// `NPC.cs:82442-82452` — the Dark Mage death: 11 gores at base 1009,
+    /// `NPC.cs:83467-83478` — the Dark Mage death: 11 gores at base 1009,
     /// the +10 (1019) gore precedes the +7/+8/+9 trio, the +4 gore shifted
     /// -20 in X, and the Y ladder +0/+15/+35/+25.
     #[test]
@@ -4608,7 +4608,7 @@ mod tests {
         assert_eq!(gore.slot(10).position, Vec2::new(100.0, 125.0));
     }
 
-    /// `NPC.cs:82470-82473` — the Lightning Bug death: the 999 head at
+    /// `NPC.cs:83496-83499` — the Lightning Bug death: the 999 head at
     /// position, then 998/998/997 at +10 Y.
     #[test]
     fn w4_f10_the_lightning_bug_death_spawns_the_four_gores() {
@@ -4625,7 +4625,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 110.0));
     }
 
-    /// `NPC.cs:82496-82499` — the Goblin Shark death: base 1183, the
+    /// `NPC.cs:83524-83527` — the Goblin Shark death: base 1183, the
     /// base/+2/+3/+1 type order at +0/+20/+20/+34 Y, after the 150-dust
     /// direct burst (velocity ×2.5, scale 1.7).
     #[test]
@@ -4647,7 +4647,7 @@ mod tests {
         assert!(dust_active >= 100, "the burst spawned: {dust_active}");
     }
 
-    /// `NPC.cs:82522-82525` — the Blood Squid death: base 1179, the
+    /// `NPC.cs:83552-83555` — the Blood Squid death: base 1179, the
     /// base/+2/+3/+1 type order, and the dust post-write is fadeIn = 1.7
     /// (NOT scale) — the shape differs from the Goblin Shark only there.
     #[test]
@@ -4669,7 +4669,7 @@ mod tests {
         assert!(live.scale <= 1.2, "scale stays the roll: {}", live.scale);
     }
 
-    /// `NPC.cs:82548-82559` — the Blood Nautilus death: all twelve gores at
+    /// `NPC.cs:83558-83592` — the Blood Nautilus death: all twelve gores at
     /// base 1172, the first two type pairs alternate the Right.X-30 anchor
     /// with position, then +2/+3/+4/+4/+5/+5/+6/+6 at position; after the
     /// 200-dust burst (death scale 2.5).
@@ -4702,7 +4702,7 @@ mod tests {
         assert_eq!(live.scale, 2.5);
     }
 
-    /// `NPC.cs:82600-82603` — the Sand Elemental death: the 4 gores
+    /// `NPC.cs:83636-83639` — the Sand Elemental death: the 4 gores
     /// 960/961/963/962 (963 precedes 962) at +0/+20/+20/+40 Y, after the
     /// 30x2 tinted type-268 burst (tint (155,75,33,178), noGravity, scale
     /// 1.5, fadeIn 0.7).
@@ -4727,7 +4727,7 @@ mod tests {
         assert_eq!(live.fade_in, 0.7);
     }
 
-    /// `NPC.cs:82650-82652` — the Tumbleweed death: the 3 gores
+    /// `NPC.cs:83691-83693` — the Tumbleweed death: the 3 gores
     /// 964/965/966 at +0/+20/+20 Y, after the 20x2 tinted type-268 burst
     /// (tint (105,75,54,178)) and the 20-dust type-54 burst (alpha 50,
     /// scale 1.5, noGravity).
@@ -4754,7 +4754,7 @@ mod tests {
         assert!(t54.no_gravity);
     }
 
-    /// `NPC.cs:82676` — the Cultist Tablet burst: 6 gores 728-733 at
+    /// `NPC.cs:83713-83718` — the Cultist Tablet burst: 6 gores 728-733 at
     /// Center-(10,10), each velocity UnitY.RotatedByRandom(2π)*5 (two
     /// NextDouble draws per gore BEFORE the kicks). The twin replay pins
     /// the 6x(2 rotation + 2 kick) draw sequence.
@@ -4782,7 +4782,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the tablet burst mirrors the C# draws");
     }
 
-    /// `NPC.cs:82743-82744` — the Tomb Crawler death: one gore per segment
+    /// `NPC.cs:83771-83788` — the Tomb Crawler death: one gore per segment
     /// (513/514/515 -> 822/823/824) with the alpha copy, after the 50-dust
     /// type-250 burst. The color stand-in is default (the worm kinds set no
     /// SetDefaults color).
@@ -4805,7 +4805,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82762-82763` — the Dune Splicer death: one gore per segment
+    /// `NPC.cs:83790-83807` — the Dune Splicer death: one gore per segment
     /// (510/511/512 -> 819/820/821) with the alpha copy.
     #[test]
     fn w4_f10_the_dune_splicer_death_maps_the_segments() {
@@ -4822,7 +4822,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82781-82782` — the Blood Eel death: one gore per segment
+    /// `NPC.cs:83809-83826` — the Blood Eel death: one gore per segment
     /// (621/622/623 -> 1187/1188/1189) with the alpha copy (the family sets
     /// alpha 255), after the 50-dust type-5 burst.
     #[test]
@@ -4843,7 +4843,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82816-82820` — the Solar Spearman death: the 5 gores
+    /// `NPC.cs:83828-83866` — the Solar Spearman death: the 5 gores
     /// 844/845/847/835/836 at +0/+20 Y, after the 20-iteration type-241 +
     /// Next(3)-gated type-6 burst. The twin replay pins the gate draws.
     #[test]
@@ -4873,7 +4873,7 @@ mod tests {
             census(&mut twin); // type 241 (no tweak)
             if twin.next_max(3) == 0 {
                 census(&mut twin); // type 6 default block
-                let _tweak = twin.next_range(-10, 6); // type-6 tweak (Dust.cs:216)
+                let _tweak = twin.next_range(-10, 6); // type-6 tweak (Dust.cs:223)
             }
         }
         for _ in 0..5 {
@@ -4883,7 +4883,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the spearman death mirrors the C# draws");
     }
 
-    /// `NPC.cs:82854-82859` — the Solar Solenian death: the 6 gores
+    /// `NPC.cs:83901-83906` — the Solar Solenian death: the 6 gores
     /// 844/845/846/846/847/847 at +0/+20 Y (the 846/847 pairs).
     #[test]
     fn w4_f10_the_solar_solenian_death_spawns_the_six_gores() {
@@ -4901,7 +4901,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82881` — the Solar Crawltipede death: one gore per segment
+    /// `NPC.cs:83928` — the Solar Crawltipede death: one gore per segment
     /// (412/413/414 -> 828/829/830), no alpha copy, after the 6-dust
     /// type-241 + 2-dust type-6 (alpha 100, transparent, scale 2) bursts.
     #[test]
@@ -4922,7 +4922,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82912-82915` — the Solar Flare death: the 4 gores
+    /// `NPC.cs:83961-83964` — the Solar Flare death: the 4 gores
     /// 831/832/833/834 at Center, velocity x0.8 (831/832) and x0.9
     /// (833/834), after the 40x(type-241 + ungated type-6) burst.
     #[test]
@@ -4947,7 +4947,7 @@ mod tests {
         assert!((gore.slot(2).velocity.x - 3.6).abs() <= 2.0);
     }
 
-    /// `NPC.cs:82949-82956` — the Solar Sroller death: all 8 gores
+    /// `NPC.cs:84000-84007` — the Solar Sroller death: all 8 gores
     /// 837/838x3/839x2/840x2 at +0/+20/+38 Y, after the 30x(type-241 +
     /// Next(2)-gated type-6) burst.
     #[test]
@@ -4969,7 +4969,7 @@ mod tests {
         assert_eq!(gore.slot(7).position, Vec2::new(100.0, 138.0));
     }
 
-    /// `NPC.cs:82987-82991` — the Solar Corite death: the 5 gores
+    /// `NPC.cs:84040-84044` — the Solar Corite death: the 5 gores
     /// 841/842/842/843/843 at Center, velocity x0.8 (841/842/842) and x0.9
     /// (843/843), after the 20x(type-241 + ungated type-6) burst.
     #[test]
@@ -4993,7 +4993,7 @@ mod tests {
         assert!((gore.slot(3).velocity.x - 2.7).abs() <= 2.0);
     }
 
-    /// `NPC.cs:83072-83074` — the Nebula Floater death: the 3 gores
+    /// `NPC.cs:84133-84135` — the Nebula Floater death: the 3 gores
     /// 799/800/801 at Top/Center/Center, velocity x0.7/x0.8/x0.9, after the
     /// 20-dust type-241 + 30-dust SelectRandom(229,240,161) bursts; the
     /// brain-spawn seam is returned.
@@ -5042,7 +5042,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the floater death mirrors the C# draws");
     }
 
-    /// `NPC.cs:83119-83122` — the Nebula Soldier death: the 4 gores
+    /// `NPC.cs:84187-84190` — the Nebula Soldier death: the 4 gores
     /// 802/803/804/805 at Center, velocity x0.8/x0.9/x0.9/x0.8, after the
     /// 10-dust type-241 + 20-dust SelectRandom(229,229,240) bursts.
     #[test]
@@ -5061,7 +5061,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83156-83160` — the Nebula Predictor death: the 5 gores
+    /// `NPC.cs:84226-84230` — the Nebula Predictor death: the 5 gores
     /// 808/809/809/810/810 at +0/+20/+34 Y, after the 20x(type-241 +
     /// Next(3)-gated type-229) burst; the projectile-spawn seam is returned.
     #[test]
@@ -5082,7 +5082,7 @@ mod tests {
         assert_eq!(out.nebula_predictor_shot, Some((124.0, 130.0)));
     }
 
-    /// `NPC.cs:83238-83244` — the Nebula Beast death: the 7 gores
+    /// `NPC.cs:84310-84316` — the Nebula Beast death: the 7 gores
     /// 796/797/798/809/809/810/810 (796 at position, 797 at Center, the
     /// 798/809 pair at +20, the 810 pair at +34).
     #[test]
@@ -5102,7 +5102,7 @@ mod tests {
         assert_eq!(gore.slot(5).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:83270-83271` — the Nebula Brain death: the 2 gores 806/807
+    /// `NPC.cs:84342-84343` — the Nebula Brain death: the 2 gores 806/807
     /// at position, velocity x0.8, after the 10x(type-241 + Next(2)-picked
     /// 229/240) burst. The twin replay pins the gate draws (both branches
     /// spawn a dust).
@@ -5144,7 +5144,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the brain death mirrors the C# draws");
     }
 
-    /// `NPC.cs:83305-83309` — the Vortex Soldier death: the 5 gores
+    /// `NPC.cs:84379-84383` — the Vortex Soldier death: the 5 gores
     /// 793/794/794/795/795 at +0/+20/+34 Y, after the 20x(type-249 +
     /// Next(3)-gated type-242) burst.
     #[test]
@@ -5162,7 +5162,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:83340-83342` — the Vortex Hornet death: the 3 gores
+    /// `NPC.cs:84416-84418` — the Vortex Hornet death: the 3 gores
     /// 790/791/792 at Center, velocity x0.8/x0.8/x0.9, after the 20x
     /// UNGATED (type-249 + type-242) burst. The twin replay pins the
     /// ungated census (no gate draw).
@@ -5196,7 +5196,7 @@ mod tests {
         for _ in 0..20 {
             census(&mut twin); // type 249 (no tweak)
             census(&mut twin); // type 242 default block
-            let _tweak = twin.next_range(-10, 6); // type-242 tweak (Dust.cs:216)
+            let _tweak = twin.next_range(-10, 6); // type-242 tweak (Dust.cs:223)
         }
         for _ in 0..3 {
             let _ky = twin.next_range(10, 31);
@@ -5205,7 +5205,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the hornet death mirrors the C# draws");
     }
 
-    /// `NPC.cs:83373-83375` / `:83406-83408` — the Vortex Larva / Rider
+    /// `NPC.cs:84451-84453` / `:84486-84488` — the Vortex Larva / Rider
     /// deaths: 3 gores each at Center, velocity x0.8/x0.8/x0.9, after the
     /// 10x ungated (type-249 + type-242) burst. The types differ per arm.
     #[test]
@@ -5229,7 +5229,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83503-83505` — the Stardust Spider death: the 3 gores
+    /// `NPC.cs:84585-84587` — the Stardust Spider death: the 3 gores
     /// 775/776/777 at Center, velocity x0.8/x0.8/x0.9, after the 20x
     /// ungated (type-17 + type-229) burst.
     #[test]
@@ -5248,7 +5248,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83557-83562` — the Stardust Cell death: the 6 gores
+    /// `NPC.cs:84643-84648` — the Stardust Cell death: the 6 gores
     /// 778/779 at Top (vel x0.8) and 780/781/780/781 at Center (vel x0.9),
     /// after the 20x(Next(3)!=0-gated type-17 + ungated type-229) burst. The
     /// twin replay pins the INVERSE gate (the draw fires even when skipped).
@@ -5290,7 +5290,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the cell death mirrors the C# draws");
     }
 
-    /// `NPC.cs:83657-83661` — the Stardust Dragon body death: the 5 gores
+    /// `NPC.cs:84749-84753` — the Stardust Dragon body death: the 5 gores
     /// 772/773/773/774/774 at +0/+20/+34 Y, after the 20x(type-17 +
     /// Next(2)-gated type-229) burst.
     #[test]
@@ -5308,7 +5308,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:83670-83676` — the Dutchman death head block: the 858/857
+    /// `NPC.cs:84760-84769` — the Dutchman death head block: the 858/857
     /// gores at the integer width/2 and width/3 anchors, then the 3x3 loop
     /// of 859 gores. The facing unit flips on spriteDirection == 1.
     #[test]
@@ -5333,7 +5333,7 @@ mod tests {
         assert_eq!(gore.slot(2).position, Vec2::new(215.0 + 350.0 * 0.35, 100.0));
     }
 
-    /// `NPC.cs:83669` — the facing unit flips when spriteDirection == 1
+    /// `NPC.cs:84761` — the facing unit flips when spriteDirection == 1
     /// (dir = -1), mirroring the head anchors across the anchor point.
     #[test]
     fn w4_f10_the_dutchman_death_head_flips_on_sprite_direction() {
@@ -5349,7 +5349,7 @@ mod tests {
         assert_eq!(gore.slot(1).position, Vec2::new(215.0 - 116.0, 100.0));
     }
 
-    /// `NPC.cs:83680-83684` — the Dutchman fan (all three iterations): 15
+    /// `NPC.cs:84770-84777` — the Dutchman fan (all three iterations): 15
     /// gores of type SelectRandom(860,892,893), each drawing RandomVector2
     /// (two NextDouble) THEN SelectRandom (Next(3)) THEN the kicks. The twin
     /// replay pins that per-gore order.
@@ -5372,7 +5372,7 @@ mod tests {
         }
         // The twin: per gore two NextDouble (RandomVector2) + Next(3)
         // (SelectRandom) + the two kicks, then SpecialAI 1's two
-        // NextFloat velocity draws (`Gore.cs:1403-1406`) for 860/892/893.
+        // NextFloat velocity draws (`Gore.cs:1477-1480`) for 860/892/893.
         let mut twin = UnifiedRandom::new(191);
         for _ in 0..15 {
             let _rx = twin.next_double();
@@ -5386,8 +5386,8 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the fan mirrors the C# argument order");
     }
 
-    /// `NPC.cs:83688-83689` — the Dutchman 855 loop: 4 gores of type 855 at
-    /// width*±0.15 with drops 160 and 220 (160 + 60*num185).
+    /// `NPC.cs:84778-84782` — the Dutchman 855 loop: 4 gores of type 855 at
+    /// width*±0.15 with drops 160 and 220 (160 + 60*num191).
     #[test]
     fn w4_f10_the_dutchman_855_loop_spawns_the_four_gores() {
         let w = air();
@@ -5400,17 +5400,17 @@ mod tests {
         dutchman_death_855(&n, &mut gore, &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![855, 855, 855, 855]);
-        // v15 = (215,300); width*0.15 = 52.5. num185=0 drop 160 -> y=140.
+        // v15 = (215,300); width*0.15 = 52.5. num191=0 drop 160 -> y=140.
         assert_eq!(gore.slot(0).position, Vec2::new(215.0 + 52.5, 300.0 - 160.0));
         assert_eq!(gore.slot(1).position, Vec2::new(215.0 - 52.5, 300.0 - 160.0));
-        // num185=1 drop 220 -> y=80.
+        // num191=1 drop 220 -> y=80.
         assert_eq!(gore.slot(2).position, Vec2::new(215.0 + 52.5, 300.0 - 220.0));
         assert_eq!(gore.slot(3).position, Vec2::new(215.0 - 52.5, 300.0 - 220.0));
     }
 
-    /// `NPC.cs:83693-83695` — the Dutchman 854/853/856 loop: 9 gores, the
+    /// `NPC.cs:84783-84788` — the Dutchman 854/853/856 loop: 9 gores, the
     /// per-iteration type order 854/853/856 at the width-fraction anchors
-    /// with drops 20 + 40*num186 (-20/20/60).
+    /// with drops 20 + 40*num192 (-20/20/60).
     #[test]
     fn w4_f10_the_dutchman_854_loop_spawns_the_nine_gores() {
         let w = air();
@@ -5422,17 +5422,17 @@ mod tests {
         dutchman_death_854(&n, &mut gore, &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..9].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![854, 853, 856, 854, 853, 856, 854, 853, 856]);
-        // v15 = (215,100). num186=-1: 854 at width*0.15=52.5, drop -20 -> y=120.
+        // v15 = (215,100). num192=-1: 854 at width*0.15=52.5, drop -20 -> y=120.
         assert_eq!(gore.slot(0).position, Vec2::new(215.0 + 350.0 * 0.15, 120.0));
         // 853 at width*(-0.55)=-192.5, drop -20.
         assert_eq!(gore.slot(1).position, Vec2::new(215.0 - 350.0 * 0.55, 120.0));
-        // num186=0: 854 at width*0.25=87.5, drop 20 -> y=80.
+        // num192=0: 854 at width*0.25=87.5, drop 20 -> y=80.
         assert_eq!(gore.slot(3).position, Vec2::new(215.0 + 350.0 * 0.25, 80.0));
-        // num186=1: 856 at width*0.15=52.5, drop 60 -> y=40.
+        // num192=1: 856 at width*0.15=52.5, drop 60 -> y=40.
         assert_eq!(gore.slot(8).position, Vec2::new(215.0 + 350.0 * 0.15, 40.0));
     }
 
-    /// `NPC.cs:83699-83702` — the Dutchman scatter (all 30 gores): 30 gores
+    /// `NPC.cs:84789-84796` — the Dutchman scatter (all 30 gores): 30 gores
     /// of type Next(861,863), alpha 100, velocity (4cosθ,4sinθ) from one
     /// NextDouble, position re-rolled with two NextFloat. The twin replay
     /// pins the per-gore order: type Next(861,863) + 2 kicks + NextDouble +
@@ -5451,7 +5451,7 @@ mod tests {
             assert_eq!(g.alpha, 100);
             // The velocity magnitude is 4 (the (4,0) rotation).
             assert!((g.velocity.length() - 4.0).abs() < 0.01);
-            // sticky=false for 861/862 (Gore.cs:1341-1343).
+            // sticky=false for 861/862 (Gore.cs:1415).
             assert!(!g.sticky);
         }
         // The twin: per gore Next(861,863) + 2 kicks + NextDouble + 2 NextFloat.
@@ -5467,7 +5467,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the scatter mirrors the C# draw order");
     }
 
-    /// `NPC.cs:83704-83712` — the Dutchman tail: the 120x2 type-6 dust
+    /// `NPC.cs:84797-84816` — the Dutchman tail: the 120x2 type-6 dust
     /// burst (alpha 100, scales 2.5/1.5, velocity x5/x4, noGravity) then the
     /// projectile seam returned. The twin replay pins the 240 dust censuses
     /// (type 6 hits the tweak draw, Dust.cs:216).
@@ -5495,7 +5495,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the tail mirrors the C# dust draws");
     }
 
-    /// `NPC.cs:83734-83736` — the Dutchman cannon death: 10 gores of type
+    /// `NPC.cs:84829-84835` — the Dutchman cannon death: 10 gores of type
     /// Next(61,64), alpha 100, velocity (cosθ,sinθ) from one NextDouble,
     /// after the 7-dust type-31 burst. The twin replay pins the per-gore
     /// order: type Next(61,64) + 2 kicks + NextDouble.
@@ -5535,9 +5535,9 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the cannon death mirrors the C# draw order");
     }
 
-    /// `NPC.cs:83789-83794` — the Desert Ghoul death: the per-tier gore base
+    /// `NPC.cs:84838-84895` — the Desert Ghoul death: the per-tier gore base
     /// (524→863, 525→867, 526→871, 527→879) with the base/+1/+2/+2/+3/+3
-    /// order. The accent-dust gate draws Next(3) even for 524 (num196==0).
+    /// order. The accent-dust gate draws Next(3) even for 524 (num205==0).
     #[test]
     fn w4_f10_the_desert_ghoul_death_uses_the_per_tier_base() {
         let w = air();
@@ -5559,8 +5559,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83780` — the ghoul accent gate draws Next(3) BEFORE the
-    /// num196>0 check, so the 524 arm (num196==0) still advances the stream
+    /// `NPC.cs:84879` — the ghoul accent gate draws Next(3) BEFORE the
+    /// num205>0 check, so the 524 arm (num205==0) still advances the stream
     /// 20 times. The twin replay pins that for both 524 and 525.
     #[test]
     fn w4_f10_the_desert_ghoul_gate_draws_even_when_accent_is_zero() {
@@ -5584,7 +5584,7 @@ mod tests {
                 census(&mut twin); // type 5
                 if twin.next_max(3) == 0 && ty != 524 {
                     census(&mut twin); // the accent dust
-                    // `Dust.cs:214-218`: type 75 re-rolls velocity.Y.
+                    // `Dust.cs:221-226`: type 75 re-rolls velocity.Y.
                     if ty == 525 {
                         let _vy = twin.next_range(-10, 6);
                     }
@@ -5598,7 +5598,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83818-83821` — the Desert Lamia death: the per-tier head
+    /// `NPC.cs:84918-84921` — the Desert Lamia death: the per-tier head
     /// (528→875, 529→876) then the FIXED 877/877/878 tail.
     #[test]
     fn w4_f10_the_desert_lamia_death_uses_the_per_tier_head() {
@@ -5615,7 +5615,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83839-83843` — the Desert Scorpion death: the 5 gores
+    /// `NPC.cs:84939-84943` — the Desert Scorpion death: the 5 gores
     /// 883-887 at position, after the 20-dust type-250 alpha-100 burst.
     #[test]
     fn w4_f10_the_desert_scorpion_death_spawns_the_five_gores() {
@@ -5635,7 +5635,7 @@ mod tests {
         assert_eq!(d.alpha, 100);
     }
 
-    /// `NPC.cs:83861-83864` — the Desert Beast death: the 4 gores 888-891
+    /// `NPC.cs:84961-84964` — the Desert Beast death: the 4 gores 888-891
     /// at position, after the 50-dust type-5 alpha-100 burst.
     #[test]
     fn w4_f10_the_desert_beast_death_spawns_the_four_gores() {
@@ -5652,7 +5652,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83904-83908` — the Butcher death: the 5 gores
+    /// `NPC.cs:85006-85010` — the Butcher death: the 5 gores
     /// 643/645/644/646/646 (645 precedes 644 at +20 Y).
     #[test]
     fn w4_f10_the_butcher_death_spawns_the_five_gores() {
@@ -5669,7 +5669,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:83926-83930` — the Mothron death: the 5 gores 687-691 all at
+    /// `NPC.cs:85028-85032` — the Mothron death: the 5 gores 687-691 all at
     /// position, after the 50-dust type-237 burst.
     #[test]
     fn w4_f10_the_mothron_death_spawns_the_five_gores() {
@@ -5686,7 +5686,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83948-83950` — the Mothron Spawn death: the 3 gores 681-683
+    /// `NPC.cs:85050-85052` — the Mothron Spawn death: the 3 gores 681-683
     /// at position, after the 50-dust type-237 burst.
     #[test]
     fn w4_f10_the_mothron_spawn_death_spawns_the_three_gores() {
@@ -5703,7 +5703,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:83967-83972` — the Mothron Egg death: the dust type draw
+    /// `NPC.cs:85061-85074` — the Mothron Egg death: the dust type draw
     /// (237+Next(2)) fires per dust, and the last gore's type draw
     /// (684+Next(3)) fires before its spawn. The twin replay pins both.
     #[test]
@@ -5741,7 +5741,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the egg death mirrors the C# draws");
     }
 
-    /// `NPC.cs:83990-83994` — the Psycho death: the 5 gores
+    /// `NPC.cs:85092-85096` — the Psycho death: the 5 gores
     /// 656/657/659/658/658 (the +20 pair is the DISTINCT 657 then 659).
     #[test]
     fn w4_f10_the_psycho_death_spawns_the_five_gores() {
@@ -5758,7 +5758,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:84012-84016` — the DrManFly death: the shared 5-gore shape
+    /// `NPC.cs:85114-85118` — the DrManFly death: the shared 5-gore shape
     /// with types 662/663/664 (the +20 pair is the repeated 663).
     #[test]
     fn w4_f10_the_dr_man_fly_death_uses_the_shared_shape() {
@@ -5772,7 +5772,7 @@ mod tests {
         assert_eq!(types, vec![662, 663, 663, 664, 664]);
     }
 
-    /// `NPC.cs:84034-84038` / `:84056-84060` — the ThePossessed / Nailhead
+    /// `NPC.cs:85136-85140` / `:85158-85162` — the ThePossessed / Nailhead
     /// deaths: the shared 5-gore shape with types 665/666/667 and
     /// 653/654/655 respectively.
     #[test]
@@ -5795,7 +5795,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84078-84082` / `:84100-84104` — the CreatureFromTheDeep /
+    /// `NPC.cs:85180-85184` / `:85202-85206` — the CreatureFromTheDeep /
     /// Fritz deaths: the shared 5-gore shape with types 647/648/649 and
     /// 650/651/652 respectively.
     #[test]
@@ -5815,7 +5815,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84122-84124` — the Cultist Archer death: the 3 gores
+    /// `NPC.cs:85224-85226` — the Cultist Archer death: the 3 gores
     /// 900/901/901 at +0/+20 Y, after the 30-dust type-5 burst.
     #[test]
     fn w4_f10_the_cultist_archer_death_spawns_the_three_gores() {
@@ -5831,7 +5831,7 @@ mod tests {
         assert_eq!(gore.slot(1).position, Vec2::new(100.0, 120.0));
     }
 
-    /// `NPC.cs:84150-84159` — the Cultist Boss death: the Next(1,4) bone
+    /// `NPC.cs:85229-85265` — the Cultist Boss death: the Next(1,4) bone
     /// loop (1-3 gores of Next(11,14), velocity x0.8) then the 4 fixed gores
     /// 902/903/901/901. The twin replay pins the count draw + per-bone type
     /// draw + kicks + the fixed gores.
@@ -5882,7 +5882,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84175` / `:84202` — the Cultist Clone / Dragon deaths: the
+    /// `NPC.cs:85267-85285` / `:85287-85315` — the Cultist Clone / Dragon deaths: the
     /// 10-dust type-16 burst then the Next(1,4) bone loop (1-3 gores of
     /// Next(11,14), velocity x0.8), no fixed gores. The twin replay pins the
     /// count draw + per-bone type draw + kicks.
@@ -5921,7 +5921,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84223-84226` — the Sharkron death: the 4 gores
+    /// `NPC.cs:85334-85337` — the Sharkron death: the 4 gores
     /// 583/577/578/579 at Center, velocity x0.8/x0.8/x0.9/x1, after the
     /// 75-dust type-5 burst at Center-(25,25).
     #[test]
@@ -5946,7 +5946,7 @@ mod tests {
         assert!((gore.slot(3).velocity.x - 4.0).abs() <= 2.0);
     }
 
-    /// `NPC.cs:84273-84278` — the Duke Fishron death: the 6 gores at the
+    /// `NPC.cs:85384-85389` — the Duke Fishron death: the 6 gores at the
     /// direction-spread anchors (576/573 at Center±UnitX*20*dir, 574 at
     /// Center-UnitY*30, 575 at Center, then 574/575 again).
     #[test]
@@ -5969,7 +5969,7 @@ mod tests {
         assert_eq!(gore.slot(5).position, Vec2::new(150.0, 150.0));
     }
 
-    /// `NPC.cs:84296-84299` — the BrainScrambler death: the 4 gores
+    /// `NPC.cs:85407-85410` — the BrainScrambler death: the 4 gores
     /// 587/590/588/589 (590 at position precedes the 588 at +20).
     #[test]
     fn w4_f10_the_brain_scrambler_death_spawns_the_four_gores() {
@@ -5987,7 +5987,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:84317-84319` / `:84337-84339` — the RayGunner / MartianOfficer
+    /// `NPC.cs:85428-85430` / `:85448-85450` — the RayGunner / MartianOfficer
     /// deaths: the 3-gore +0/+20/+34 ladder with types 591/592/593 and
     /// 594/595/596 respectively.
     #[test]
@@ -6010,7 +6010,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84377-84379` / `:84397-84399` — the GrayGrunt /
+    /// `NPC.cs:85488-85490` / `:85508-85510` — the GrayGrunt /
     /// MartianEngineer deaths: the 3-gore +0/+20/+34 ladder with types
     /// 597/598/599 and 600/601/602 respectively.
     #[test]
@@ -6030,7 +6030,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84420-84422` — the MartianTurret death: the 3 gores
+    /// `NPC.cs:85531-85533` — the MartianTurret death: the 3 gores
     /// 603/603/604 (603 repeats at +0 and +20), after the 30-dust type-226
     /// scale-0.5 burst.
     #[test]
@@ -6051,7 +6051,7 @@ mod tests {
         assert_eq!(d.scale, 0.5);
     }
 
-    /// `NPC.cs:84443-84447` — the MartianWalker death: the 5 gores
+    /// `NPC.cs:85554-85558` — the MartianWalker death: the 5 gores
     /// 851/852 at position and 848/849/850 at +80 Y (the leg gores).
     #[test]
     fn w4_f10_the_martian_walker_death_spawns_the_five_gores() {
@@ -6069,7 +6069,7 @@ mod tests {
         assert_eq!(gore.slot(4).position, Vec2::new(100.0, 180.0));
     }
 
-    /// `NPC.cs:84465-84467` — the GigaZapper death: the 3 gores 904/905/906
+    /// `NPC.cs:85576-85578` — the GigaZapper death: the 3 gores 904/905/906
     /// at the +0/+20/+34 ladder.
     #[test]
     fn w4_f10_the_giga_zapper_death_spawns_the_ladder() {
@@ -6084,7 +6084,7 @@ mod tests {
         assert_eq!(gore.slot(2).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:84488-84499` — the MartianDrone death: the 2 gores 605/606
+    /// `NPC.cs:85609-85610` — the MartianDrone death: the 2 gores 605/606
     /// at Center-(10,10); the velocity is base.velocity normally, but
     /// rotation.ToRotationVector2()*5 (X flipped on spriteDirection==1)
     /// when ai[0]==3.
@@ -6127,7 +6127,7 @@ mod tests {
         assert!((gore3.slot(0).velocity.x + 5.0).abs() <= 2.0);
     }
 
-    /// `NPC.cs:84530-84531` — the MartianProbe death: the 2 gores 898/899
+    /// `NPC.cs:85641-85642` — the MartianProbe death: the 2 gores 898/899
     /// at Center-(10,10), same rotation-velocity shape as the drone.
     #[test]
     fn w4_f10_the_martian_probe_death_spawns_the_two_gores() {
@@ -6144,7 +6144,7 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(105.0, 105.0));
     }
 
-    /// `NPC.cs:84549-84551` — the Scutlix death: the 3 gores 607/608 at
+    /// `NPC.cs:85660-85662` — the Scutlix death: the 3 gores 607/608 at
     /// position+width/2 (float division) and 609 at +20 Y.
     #[test]
     fn w4_f10_the_scutlix_death_offsets_by_half_width() {
@@ -6162,7 +6162,7 @@ mod tests {
         assert_eq!(gore.slot(2).position, Vec2::new(100.0, 120.0));
     }
 
-    /// `NPC.cs:84575-84588` — the Martian Saucer family death: the 395
+    /// `NPC.cs:85686-85699` — the Martian Saucer family death: the 395
     /// core spawns 6 gores at the spread anchors, the 393/394 spawn one
     /// each at Center, and the 392 saucer spawns none.
     #[test]
@@ -6200,7 +6200,7 @@ mod tests {
         assert_eq!(gore4.slots().iter().filter(|g| g.active).count(), 0);
     }
 
-    /// `NPC.cs:84609-84612` — the GraniteGolem death: the 4 gores
+    /// `NPC.cs:85720-85723` — the GraniteGolem death: the 4 gores
     /// 718/719/720/721 at +0/+10/+20/+40 Y; the 483 flyer spawns none.
     #[test]
     fn w4_f10_the_granite_golem_death_spawns_the_four_gores() {
@@ -6224,7 +6224,7 @@ mod tests {
         assert_eq!(gore2.slots().iter().filter(|g| g.active).count(), 0);
     }
 
-    /// `NPC.cs:84631-84634` — the RockGolem death: the 4 gores
+    /// `NPC.cs:85742-85745` — the RockGolem death: the 4 gores
     /// 1210/1211/1212/1213 at +0/+10/+20/+40 Y, after the 30-dust type-1
     /// burst.
     #[test]
@@ -6241,7 +6241,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 140.0));
     }
 
-    /// `NPC.cs:84738-84740` — the party slime confetti: the gore loop draws
+    /// `NPC.cs:85849-85856` — the party slime confetti: the gore loop draws
     /// Next(276,283) per gore + 2 kicks + the scale Next(-20,21) + the
     /// velocity.X Next(-50,51). The count is 5 living / 15 dead. The twin
     /// replay pins the full dust+gore draw sequence for the death count.
@@ -6286,7 +6286,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the confetti mirrors the C# draws");
     }
 
-    /// `NPC.cs:84810-84814` — the Scarecrow death: the 5 gores
+    /// `NPC.cs:85925-85929` — the Scarecrow death: the 5 gores
     /// 441/442/443/444/445 at +0/+20/+34 Y, after the 60-dust type-194
     /// scale-1.1 burst.
     #[test]
@@ -6304,7 +6304,7 @@ mod tests {
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
     }
 
-    /// `NPC.cs:84834` — the Pumpking death: the 9-gore loop 476-484 at
+    /// `NPC.cs:85949` — the Pumpking death: the 9-gore loop 476-484 at
     /// position with velocity x0, after the 60-dust type-189 scale-1.1
     /// burst.
     #[test]
@@ -6322,7 +6322,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84861-84865` — the IceQueen death: the 5 gores
+    /// `NPC.cs:85976-85980` — the IceQueen death: the 5 gores
     /// 513/514/514/515/516 at position with velocity x0, no dust burst.
     #[test]
     fn w4_f10_the_ice_queen_death_spawns_the_five_gores() {
@@ -6338,7 +6338,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84855` — the MourningWood death: the 7-gore loop 469-475 at
+    /// `NPC.cs:85970` — the MourningWood death: the 7-gore loop 469-475 at
     /// position with velocity x0, after the 60-dust type-191 scale-1.1
     /// burst.
     #[test]
@@ -6356,7 +6356,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84884-84888` — the Everscream death: the two gore loops
+    /// `NPC.cs:85999-86003` — the Everscream death: the two gore loops
     /// 508-512 then 509-512 (9 gores) at position with velocity x0, after
     /// the 60-dust type-196 burst.
     #[test]
@@ -6374,7 +6374,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84941` — the SlimeMasked death: the single gore 440 at
+    /// `NPC.cs:86056` — the SlimeMasked death: the single gore 440 at
     /// position, after the 50-dust type-192 gray alpha-100 burst.
     #[test]
     fn w4_f10_the_slime_masked_death_spawns_the_single_gore() {
@@ -6391,7 +6391,7 @@ mod tests {
         assert_eq!(d.alpha, 100);
     }
 
-    /// `NPC.cs:84968-84980` — the Golem body's 13 gores: the 6 random-
+    /// `NPC.cs:86083-86095` — the Golem body's 13 gores: the 6 random-
     /// position 368/370 (Next(width)+Next(height) per gore before spawn)
     /// then the fixed tail 360/361/362/363/364/367/366 at position. The twin
     /// replay pins the per-gore position draws + kicks.
@@ -6436,7 +6436,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the golem body mirrors the C# draws");
     }
 
-    /// `NPC.cs:84984-84990` — the GolemHeadFree death: the 4 random
+    /// `NPC.cs:86099-86105` — the GolemHeadFree death: the 4 random
     /// 368/370 gores then the fixed 365/363/362 at position.
     #[test]
     fn w4_f10_the_golem_head_free_death_spawns_the_seven_gores() {
@@ -6453,7 +6453,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:84994-84996` — the Golem fist death: the 3 gores
+    /// `NPC.cs:86109-86111` — the Golem fist death: the 3 gores
     /// 369/371/370 at position.
     #[test]
     fn w4_f10_the_golem_fist_death_spawns_the_three_gores() {
@@ -6470,7 +6470,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85060` — the IceGolem death: the single gore 359 at
+    /// `NPC.cs:86176` — the IceGolem death: the single gore 359 at
     /// position, after the 200-dust type-161 burst.
     #[test]
     fn w4_f10_the_ice_golem_death_spawns_the_single_gore() {
@@ -6484,7 +6484,7 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
     }
 
-    /// `NPC.cs:85042` — the UmbrellaSlime death: the single gore 314 at
+    /// `NPC.cs:86158` — the UmbrellaSlime death: the single gore 314 at
     /// position, after the 50-dust type-4 blue alpha-100 burst.
     #[test]
     fn w4_f10_the_umbrella_slime_death_spawns_the_single_gore() {
@@ -6499,7 +6499,7 @@ mod tests {
         assert_eq!(d.color, Color::new(0, 80, 255, 100));
     }
 
-    /// `NPC.cs:85133-85137` / `:85157-85161` — the LadyBug / Stinkbug
+    /// `NPC.cs:86249-86253` / `:86273-86277` — the LadyBug / Stinkbug
     /// deaths: the critter gated-dust burst then two Next(2)-gated gores.
     /// The twin replay pins the gate draws (both branches spawn a dust; the
     /// gore gates draw even when refused).
@@ -6541,7 +6541,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85271-85272` / `:85292-85293` / `:85313` — the snail hit:
+    /// `NPC.cs:86388-86389` / `:86409-86410` / `:86430` — the snail hit:
     /// the gores fire on EVERY hit (547/548, 549/550, 1256), the gated dust
     /// only on death. A living snail spawns gores but no dust.
     #[test]
@@ -6577,7 +6577,7 @@ mod tests {
         assert_eq!(gore3.slot(0).gore_type, 1256);
     }
 
-    /// `NPC.cs:85334` — the IceTortoise death: the single gore 180 at
+    /// `NPC.cs:86453` — the IceTortoise death: the single gore 180 at
     /// position, after the 50-dust type-67 velocity-scaled burst.
     #[test]
     fn w4_f10_the_ice_tortoise_death_spawns_the_single_gore() {
@@ -6596,7 +6596,7 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `NPC.cs:85451` — the Slimer death: the gore 94 with the alpha copy
+    /// `NPC.cs:86577` — the Slimer death: the gore 94 with the alpha copy
     /// (55), after the 50-dust type-14 velocity-x2 burst; the NPC-81 spawn
     /// seam is returned.
     #[test]
@@ -6703,7 +6703,7 @@ mod tests {
         assert_eq!(gore3.slots().iter().filter(|g| g.active).count(), 0);
     }
 
-    /// F191 c1189 — `NPC.cs:85317-85339` (372/373) vs `:85369-85390`
+    /// F191 c1189 — `NPC.cs:85317-85338` (372/373) vs `:85369-85390`
     /// (370): the Sharkron pair's death arm is owned by
     /// `world_sim/npcs.rs::style74_death_feed` (the 388/418 precedent);
     /// `hit_effect_c` must not re-spawn the four gores, and Sharkron2's
@@ -6733,7 +6733,7 @@ mod tests {
         }
     }
 
-    /// F191 c1190 — `NPC.cs:86059-86114`: the 245-249 Golem arm keys on
+    /// F191 c1190 — `NPC.cs:86059-86113`: the 245-249 Golem arm keys on
     /// the true vanilla type (the port's `cs_id()` folds every part onto
     /// 245). 246 spawns no dust/gore (the 249 spawn is the roster seam);
     /// 249/247/248 keep their own arms; only 245 is the 13-gore body.

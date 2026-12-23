@@ -1,22 +1,22 @@
 //! The vine grow-tops + the jungle-thorn framing/growth residuals (W4-g83).
 //!
 //! * [`grow_overground_vines`] (`WorldGen.UpdateWorld_OvergroundTile`'s vine
-//!   chain, `WorldGen.cs:72506-72802`): the seven overground grow arms — the
+//!   chain, `WorldGen.cs:73310-73610`): the seven overground grow arms — the
 //!   plain/flower 2/52/382 (+ living-leaf 192) arm with the wall/remix flower
 //!   pick, then the jungle 60/62/384/226, mushroom 70/528, hallow 109/115,
 //!   corrupt 23/661/636, crimson 199/662/205 and ash 633/638 arms. Each grows
 //!   the family vine one row below behind the free-below gate, the 10-row
 //!   look-up through the family grass and [`grow_more_vines`]' density.
-//! * [`too_many_jungle_vines_nearby`] (`WorldGen.cs:73189-73212`): the ±9×±5
+//! * [`too_many_jungle_vines_nearby`] (`WorldGen.cs:74009-74032`): the ±9×±5
 //!   clamped box counting active 62, true strictly above `maxCount` (default
 //!   6) — the temple-brick 226 arm's density gate.
-//! * [`grow_underground_jungle_thorn`] (`WorldGen.cs:73658-73661`): the
+//! * [`grow_underground_jungle_thorn`] (`WorldGen.cs:74478-74481`): the
 //!   underground dispatcher's jungle-thorn arm — a 69 tile runs `GrowSpike`
 //!   (69, 60) with NO roll. The port's former overground 69 arm sat inside
 //!   `grass_pass`, which 69 is not a member of, so it never fired; it is
 //!   DELETED at wiring (contract §3) and the genuine underground arm is
 //!   wired after `grow_vine_arm`.
-//! * [`thorn_down_merge_frame`] (`WorldGen.cs:82043-82066`): the thorn
+//! * [`thorn_down_merge_frame`] (`WorldGen.cs:83554-83577`): the thorn
 //!   down-merge — cases 32/352/69/655 fold a matching grass neighbour BELOW
 //!   into the thorn (`down = num`) before the generic block frameset runs.
 //!   These are direct `down = num` assignments, NOT `TileMergeAttempt` calls,
@@ -28,7 +28,7 @@
 //! WIRED (W4-g83 wire phase 2, `docs/research/123-vine-wire-contract.md`
 //! §3/§4): `grow_overground_vines` rides the END of
 //! `growth.rs::update_world_overground_tile` (after the `grass_pass` block —
-//! the C# `:72504` vine chain follows the grass/moss arms), the jungle-thorn
+//! the C# `:73310` vine chain follows the grass/moss arms), the jungle-thorn
 //! arm sits right after `grow_vine_arm` in `update_world_underground_tile`
 //! (the dead overground-69 arm inside `grass_pass` is DELETED in the same
 //! step), and the thorn down-merge is the 4-line `frame_of_variant` insertion
@@ -45,7 +45,7 @@
 //! slope and wall paint/coatings stay put; `growth.rs:528`
 //! `copy_paint_and_coating` is the canonical helper, its writes inlined here
 //! because it is private to `growth`). The `num24` budget
-//! in the plain arm (`:72508-72512`) is dead in the C# (never read) and is not
+//! in the plain arm (`:73314-73319`) is dead in the C# (never read) and is not
 //! carried. The port-only `frame_important[vine]` write is dropped at wiring
 //! (contract §2 — C# never marks the 8 vine kinds frame-important).
 
@@ -58,7 +58,7 @@ use crate::world::World;
 // canonical copies live in `growth.rs` (`IS_VINE` :446 / `can_hit_line`
 // :451 / `growth_solid_kind` :485), one owner per mechanic (contract §10.3).
 
-/// `WorldGen.GrowMoreVines` (`WorldGen.cs:45586-45621`): the vine-density cap
+/// `WorldGen.GrowMoreVines` (`WorldGen.cs:46024-46058`): the vine-density cap
 /// around `(x, y)` — the ±4/±6/+10 box's active-vine count, the LOS-weighted
 /// accumulation below the source (`(j-y)*2`, or `*20` for the mushroom vine
 /// 528) and the 60 budget (÷5 → 12 when the SOURCE is 528).
@@ -76,7 +76,7 @@ fn grow_more_vines(world: &World, x: i32, y: i32) -> bool {
     crate::growth::grow_more_vines(world, x, y)
 }
 
-/// `WorldGen.TooManyJungleVinesNearby` (`WorldGen.cs:73189-73212`): the ±9×±5
+/// `WorldGen.TooManyJungleVinesNearby` (`WorldGen.cs:74009-74032`): the ±9×±5
 /// box clamped into `[10, maxTiles-1-10]`, counting active 62, true strictly
 /// above `maxCount` (the C# default 6).
 pub fn too_many_jungle_vines_nearby(world: &World, i: i32, j: i32, max_count: i32) -> bool {
@@ -146,7 +146,7 @@ fn lookup_grass(world: &World, i: i32, j: i32, grass: u16, grass2: Option<u16>) 
 
 /// Plant the family vine one row below the source: `type = vine`,
 /// `active(true)`, `CopyPaintAndCoating(source)`, `SquareTileFrame(i, j+1)`
-/// (the C# arms' shared write, e.g. `:72551-72555`). The paint/coating copy
+/// (the C# arms' shared write, e.g. `:73358-73362`). The paint/coating copy
 /// is `Tile.CopyPaintAndCoating` (`Tile.cs:867-872`) — colour + block Glow +
 /// Echo only, the destination's own slope and wall paint stay untouched.
 ///
@@ -203,33 +203,33 @@ fn plant_vine(
 }
 
 /// `WorldGen.UpdateWorld_OvergroundTile`'s vine chain
-/// (`WorldGen.cs:72506-72802`): the seven overground grow arms, in source
+/// (`WorldGen.cs:73310-73610`): the seven overground grow arms, in source
 /// order. The first arm (2/52/382/192) is a standalone `if`; the lily-61
-/// conversion (`:72563`) is its `else if` (C4-2); the remaining six arms are
-/// a SECOND `if`/`else if` chain (`:72575-72802`). `rng` is the C#
+/// conversion (`:73370`) is its `else if` (C4-2); the remaining six arms are
+/// a SECOND `if`/`else if` chain (`:73382-73609`). `rng` is the C#
 /// `WorldGen.genRand`.
 ///
 /// The C# reads the cell type fresh per arm (a prior arm may have changed
 /// it); the port re-reads `world.tile(i, j)` at each chain head.
 pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
-    // ---- First chain: the plain/flower arm (`:72506-72562`) ----
+    // ---- First chain: the plain/flower arm (`:73312-73381`) ----
     let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
     // `type == 2 || type == 52 || type == 382 || (type == 192 && Next(10)==0)`
-    // (`:72506`). The 192 roll draws ONLY when the type is 192 (the `||`
+    // (`:73312`). The 192 roll draws ONLY when the type is 192 (the `||`
     // short-circuits).
     let plain_arm = kind == 2
         || kind == 52
         || kind == 382
         || (kind == 192 && rng.next_max(10) == 0);
     if plain_arm {
-        // `num24 = 60 (20 on 52/382)` (`:72508-72512`) is DEAD in the C# —
+        // `num24 = 60 (20 on 52/382)` (`:73314-73319`) is DEAD in the C# —
         // never read; not carried.
         // `Next(1)==0 && GrowMoreVines && !below.active() && !below.anyLava()`
-        // (`:72513`). `Next(1)` always returns 0 but still draws.
+        // (`:73320`). `Next(1)` always returns 0 but still draws.
         if rng.next_max(1) == 0 && grow_more_vines(world, i, j) && below_clear(world, i, j) {
             // `type3 = 52; if (type==382) type3=382; else if (type!=52) {
             // wall 68/65/66/63 → 382; below-wall → 382; remix Next(5)==0 → 382 }`
-            // (`:72516-72535`).
+            // (`:73323-73342`).
             let mut vine: u16 = 52;
             if kind == 382 {
                 vine = 382;
@@ -243,25 +243,25 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
                     vine = 382;
                 }
                 // `if (Main.remixWorld && genRand.Next(5)==0) type3=382;`
-                // (`:72531-72534`) — the roll draws only in a remix world.
+                // (`:73338-73341`) — the roll draws only in a remix world.
                 if world.seeds.contains(crate::seeds::SeedFlags::REMIX) && rng.next_max(5) == 0 {
                     vine = 382;
                 }
             }
-            // The 10-row look-up through dirt 2 (`:72536-72548`).
+            // The 10-row look-up through dirt 2 (`:73343-73355`).
             if lookup_grass(world, i, j, 2, None) {
-                // `CopyPaintAndCoating(Main.tile[i, j])` (`:72554`) — the
+                // `CopyPaintAndCoating(Main.tile[i, j])` (`:73361`) — the
                 // SOURCE cell, not the cell above.
                 plant_vine(world, i, j, vine, j, rng);
             }
         }
     }
-    // `:72563-72574` — the overground 61 → 74 jungle-plant lane (C4-2). The
+    // `:73370-73381` — the overground 61 → 74 jungle-plant lane (C4-2). The
     // old NOTE claimed this was ported in `growth.rs`; that copy is the
-    // UNDERGROUND arm (`:73818`), so a surface 61 above jungle grass stayed 61
+    // UNDERGROUND arm (`:74639`), so a surface 61 above jungle grass stayed 61
     // forever. The `Next(3)` is genRand; the 1/4 frame re-roll and the
     // `Next(8)` style are the C#'s `Main.rand` — the same `Main.rand` stream
-    // `WorldGen.genRand` aliases (`WorldGen.cs:4445`), so one `rng` is exact.
+    // `WorldGen.genRand` aliases (`WorldGen.cs:4349`), so one `rng` is exact.
     else if kind == 61
         && rng.next_max(3) == 0
         && world.tile(i, j + 1).is_none_or(|t| t.kind != 226)
@@ -278,10 +278,10 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
         }
     }
 
-    // ---- Second chain: the six family arms (`:72575-72802`) ----
+    // ---- Second chain: the six family arms (`:73382-73609`) ----
     // Re-read the type (the first chain does not change the source cell).
     let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
-    // Jungle: 60/62/384/226 (`:72575-72617`).
+    // Jungle: 60/62/384/226 (`:73382-73424`).
     if (kind == 60 || kind == 62 || kind == 384 || kind == 226) && grow_more_vines(world, i, j) {
         let mut flag = true;
         let mut odds = 30;
@@ -293,27 +293,27 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
             odds = 20;
         }
         if flag && rng.next_max(odds) == 0 && below_clear(world, i, j) {
-            // Look-up through 60/384/226 in ONE walk (`:72591-72603`).
+            // Look-up through 60/384/226 in ONE walk (`:73398-73410`).
             if lookup_jungle_grass(world, i, j) {
                 plant_vine(world, i, j, 62, j, rng);
             }
         }
     } else if (kind == 70 || kind == 528) && grow_more_vines(world, i, j) {
-        // Mushroom (`:72618-72654`).
+        // Mushroom (`:73425-73461`).
         let odds = if kind == 528 { 7 } else { 70 };
         if rng.next_max(odds) == 0 && below_clear(world, i, j) && lookup_grass(world, i, j, 70, None)
         {
             plant_vine(world, i, j, 528, j, rng);
         }
     } else if (kind == 109 || kind == 115) && grow_more_vines(world, i, j) {
-        // Hallow (`:72655-72691`).
+        // Hallow (`:73462-73498`).
         let odds = if kind == 115 { 20 } else { 60 };
         if rng.next_max(odds) == 0 && below_clear(world, i, j) && lookup_grass(world, i, j, 109, None)
         {
             plant_vine(world, i, j, 115, j, rng);
         }
     } else if (kind == 23 || kind == 661 || kind == 636) && grow_more_vines(world, i, j) {
-        // Corrupt (`:72692-72728`).
+        // Corrupt (`:73499-73535`).
         let odds = if kind == 636 { 20 } else { 60 };
         if rng.next_max(odds) == 0
             && below_clear(world, i, j)
@@ -322,7 +322,7 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
             plant_vine(world, i, j, 636, j, rng);
         }
     } else if (kind == 199 || kind == 662 || kind == 205) && grow_more_vines(world, i, j) {
-        // Crimson (`:72729-72765`).
+        // Crimson (`:73536-73572`).
         let odds = if kind == 205 { 20 } else { 60 };
         if rng.next_max(odds) == 0
             && below_clear(world, i, j)
@@ -331,7 +331,7 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
             plant_vine(world, i, j, 205, j, rng);
         }
     } else if (kind == 633 || kind == 638) && grow_more_vines(world, i, j) {
-        // Ash (`:72766-72802`).
+        // Ash (`:73573-73609`).
         let odds = if kind == 638 { 7 } else { 70 };
         if rng.next_max(odds) == 0 && below_clear(world, i, j) && lookup_grass(world, i, j, 633, None)
         {
@@ -340,7 +340,7 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
     }
 }
 
-/// The jungle look-up (`WorldGen.cs:72591-72603`): ONE walk up from `j`
+/// The jungle look-up (`WorldGen.cs:73398-73410`): ONE walk up from `j`
 /// accepting `type == 60 || type == 384 || type == 226` (no bottom slope);
 /// a bottom slope aborts (false). The three kinds share the single walk so
 /// the row order matches the C# (a 226 cell above a 60 cell accepts at the
@@ -364,7 +364,7 @@ fn lookup_jungle_grass(world: &World, i: i32, j: i32) -> bool {
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile`'s jungle-thorn arm
-/// (`WorldGen.cs:73658-73661`): a 69 tile runs `GrowSpike(i, j, 69, 60)` with
+/// (`WorldGen.cs:74478-74481`): a 69 tile runs `GrowSpike(i, j, 69, 60)` with
 /// NO roll. Returns true when the arm fired (the cell was a 69).
 pub fn grow_underground_jungle_thorn(
     world: &mut World,
@@ -380,7 +380,7 @@ pub fn grow_underground_jungle_thorn(
     }
 }
 
-/// The 10-row look-up through two accepted kinds (`WorldGen.cs:73849`'s
+/// The 10-row look-up through two accepted kinds (`WorldGen.cs:74670`'s
 /// `type == 60 || type == 226`).
 fn lookup_two(world: &World, i: i32, j: i32, a: u16, b: u16) -> bool {
     let mut n = j;
@@ -401,7 +401,7 @@ fn lookup_two(world: &World, i: i32, j: i32, a: u16, b: u16) -> bool {
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile`'s POST-WALL vine chain
-/// (`WorldGen.cs:73814-73947`): after `if (!nactive) return;`, a SECOND
+/// (`WorldGen.cs:74635-74768`): after `if (!nactive) return;`, a SECOND
 /// vine pass runs for every nactive pick — the lily 61 → 74 conversion
 /// (`Next(3)`/`Next(4)`/`Next(8)`), then the 60/226/62 (`Next(30)`/`Next(10)`),
 /// 633/638 (`Next(70)`/`Next(7)`) and else 70/528 (`Next(70)`/`Next(7)`)
@@ -417,7 +417,7 @@ pub fn grow_underground_post_wall_vines(
     j: i32,
     rng: &mut UnifiedRandom,
 ) {
-    // `:73818-73828` — the lily 61 → 74 conversion.
+    // `:74639-74650` — the lily 61 → 74 conversion.
     let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
     if kind == 61 && rng.next_max(3) == 0 {
         let below226 = world.tile(i, j + 1).map(|t| t.kind).unwrap_or(0) == 226;
@@ -433,7 +433,7 @@ pub fn grow_underground_post_wall_vines(
             }
         }
     }
-    // `:73830-73867` — the jungle arm; the look-up accepts 60/226 only (the
+    // `:74651-74688` — the jungle arm; the look-up accepts 60/226 only (the
     // C# source-cell 62 is not a look-up target).
     let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
     if matches!(kind, 60 | 226 | 62) && grow_more_vines(world, i, j) {
@@ -445,7 +445,7 @@ pub fn grow_underground_post_wall_vines(
             plant_vine(world, i, j, 62, j, rng);
         }
     } else if matches!(kind, 633 | 638) && grow_more_vines(world, i, j) {
-        // `:73868-73905` — the ash family.
+        // `:74689-74726` — the ash family.
         let odds = if kind == 638 { 7 } else { 70 };
         if rng.next_max(odds) != 0 || !below_clear(world, i, j) {
             return;
@@ -454,7 +454,7 @@ pub fn grow_underground_post_wall_vines(
             plant_vine(world, i, j, 638, j, rng);
         }
     } else {
-        // `:73906-73947` — the mushroom family; the kind gate runs BEFORE
+        // `:74727-74768` — the mushroom family; the kind gate runs BEFORE
         // `GrowMoreVines` (the C# `||` short-circuit).
         if !matches!(kind, 70 | 528) || !grow_more_vines(world, i, j) {
             return;
@@ -472,7 +472,7 @@ pub fn grow_underground_post_wall_vines(
 // (`grow_spike`'s own `SquareTileFrame` seam threads the same `rng` - the
 // spike write's framing dispatch runs on the caller's active stream.)
 
-/// The thorn down-merge frame (`WorldGen.cs:82043-82066`) — the W4-g83
+/// The thorn down-merge frame (`WorldGen.cs:83554-83577`) — the W4-g83
 /// keep-one (contract §4): after the 4-line `down = num` insertion landed in
 /// `framing.rs::frame_of_variant` (post-own-slope, the direct assignments the
 /// GenTileData merge parser never emits), the former standalone re-port
@@ -744,8 +744,8 @@ mod tests {
         assert!(thorn_down_merge_frame(&w, 100, 100, 0).is_none());
     }
 
-    // The slope adjustments run BEFORE the down-merge (`:81632-81700` precedes
-    // `:82043`): a top-sloped grass-below cell has its down slot hidden (-1),
+    // The slope adjustments run BEFORE the down-merge (`:83141-83209` precedes
+    // `:83554`): a top-sloped grass-below cell has its down slot hidden (-1),
     // so it does NOT merge — the thorn keeps the isolated frame.
     #[test]
     fn w4_g83_a_sloped_grass_below_does_not_merge() {
@@ -758,7 +758,7 @@ mod tests {
         assert_eq!(f, (162, 54), "sloped grass below: down hidden, no merge");
     }
 
-    /// C4-2 (`WorldGen.cs:72563-72574`): the OVERGROUND 61 → 74 jungle-plant
+    /// C4-2 (`WorldGen.cs:73370-73381`): the OVERGROUND 61 → 74 jungle-plant
     /// lane (the underground twin lives in `growth.rs`). `Next(3)` gates, a
     /// 1/4 frame re-roll (`162 + Next(8)*18`) can fire, then the type becomes
     /// 74 unless the cell below is 226 or `frameX >= 144`.

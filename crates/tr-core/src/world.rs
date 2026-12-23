@@ -580,8 +580,9 @@ pub struct World {
     /// `_tempCoinRain`): the coin-rain event's remaining value. `StartRain`
     /// (`Main.cs:64672-64673`) rolls `Next(75,151)*100*100 * maxTilesX/4200f`
     /// on a luck hit; `StopRain` (`:64651`) zeroes it; `SpawnFallingObjects`
-    /// (`WorldGen.cs:71781-71821`) drains it per coin. The coin spawner is
-    /// ported in `world_sim/growth.rs` (`spawn_falling_objects`).
+    /// (`WorldGen.cs:72571-72620`) drains it per coin (items 71/72/73). The
+    /// coin spawner is ported in `world_sim/growth.rs`
+    /// (`spawn_falling_objects`, audit c25120-c25122).
     pub coin_rain: i32,
     /// `WorldGen._isRainingBoulders` (`WorldGen.cs:4327`, clearWorld `:6884`):
     /// the storm boulder rain latch (`drunkWorld && getGoodWorld &&
@@ -1013,6 +1014,11 @@ pub struct World {
     /// (`NPC.cs:95172`); its update logic is NPC-spawn-owned (`NPC.cs:93378-93397`)
     /// and lands with M4 spawns, so the port keeps the reset value.
     pub butterfly_chance: i32,
+    /// `NPC.fireFlyChance` / `NPC.fireFlyMultiple` (`NPC.cs:6115`-range statics):
+    /// the per-dusk firefly chances `setFireFlyChance` rolls (`NPC.cs:94641-94681`);
+    /// the night firefly arm reads them (`NPC.cs:4520-4545`).
+    pub firefly_chance: i32,
+    pub firefly_multiple: i32,
     /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the seven metal
     /// tiers — the four pre-hardmode metals rolled once at the world setup
     /// (`Main.cs:11266-11297`) and the hardmode trio `-1` until an altar is
@@ -1517,6 +1523,8 @@ impl World {
             t_evil: 0,
             t_blood: 0,
             butterfly_chance: 0,
+            firefly_chance: 0,
+            firefly_multiple: 0,
             generator_version: 0,
             unique_id: [0u8; 16],
             world_id: 0,

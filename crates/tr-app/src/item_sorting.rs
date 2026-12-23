@@ -905,8 +905,8 @@ static SETUP_LAYERS: [Layer; 52] = [
         },
         compare: |a, b| {
             let (da, db) = (def(a.kind), def(b.kind));
-            // `OriginalRarity` is the content sample (`:1137`); `value` is the
-            // live prefix-scaled instance value (`:1140`).
+            // `OriginalRarity` is the content sample (`:1044`); `value` is the
+            // live prefix-scaled instance value (`:1047`).
             let (va, vb) = (
                 crate::prefix::prefixed_stats_of(da, a.prefix).value,
                 crate::prefix::prefixed_stats_of(db, b.prefix).value,
@@ -917,7 +917,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 48 — Last - Tiles (Frame Important) (`:1150-1168`)
+    // 48 — Last - Tiles (Frame Important) (`:1058-1077`)
     Layer {
         name: "Last - Tiles (Frame Important)",
         filter: |s| {
@@ -927,7 +927,7 @@ static SETUP_LAYERS: [Layer; 52] = [
         },
         compare: |a, b| cmp_name(a, b).then(b.count.cmp(&a.count)),
     },
-    // 49 — Last - Tiles (Common), Walls (`:1169-1187`)
+    // 49 — Last - Tiles (Common), Walls (`:1078-1097`)
     Layer {
         name: "Last - Tiles (Common), Walls",
         filter: |s| {
@@ -936,7 +936,7 @@ static SETUP_LAYERS: [Layer; 52] = [
         },
         compare: |a, b| cmp_name(a, b).then(b.count.cmp(&a.count)),
     },
-    // 50 — Last - Not Trash (`:1188-1210`)
+    // 50 — Last - Not Trash (`:1098-1121`)
     Layer {
         name: "Last - Not Trash",
         filter: |s| def(s.kind).rare >= 0,
@@ -948,13 +948,13 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 51 — Last - Trash (`:1211-1229`)
+    // 51 — Last - Trash (`:1122-1141`)
     Layer {
         name: "Last - Trash",
         filter: |_s| true,
         compare: |a, b| {
             // `inv[y].value` is the live prefix-scaled instance value
-            // (`ItemSorting.cs:1221`).
+            // (`ItemSorting.cs:1132`).
             let va = crate::prefix::prefixed_stats_of(def(a.kind), a.prefix).value;
             let vb = crate::prefix::prefixed_stats_of(def(b.kind), b.prefix).value;
             vb.cmp(&va).then(b.count.cmp(&a.count))
@@ -962,25 +962,25 @@ static SETUP_LAYERS: [Layer; 52] = [
     },
 ];
 
-/// `ItemSorting.GetSortingLayerIndex` (`ItemSorting.cs:1611-1614`): the
+/// `ItemSorting.GetSortingLayerIndex` (`ItemSorting.cs:1555-1558`): the
 /// setup-layer index of an item type — the quick-stack `GetCategory`
 /// (`QuickStacking.cs:227-230`) reads it for the smart-stack category scores.
-/// KEEP-ONE mutual receipt (W4-g21 ↔ W4-g50): g50's constants-copy notes
-/// this fn — this branch's copy survives the union (g50's base predates
-/// g21's `sort_fav`/`sort_inventory` additions; keep those too).
-/// CONSTANTS-COPY of W4-g21 batch 3 (`c07c1eb95`) — keep-one at the union.
+/// In-range types the whitelist sweep never claimed answer 0, the
+/// `_layerIndexForItemType = new int[ItemID.Count]` default (`:1339`).
 pub fn sorting_layer_index(kind: u16) -> usize {
-    layer_of_table()
-        .get(kind as usize)
-        .copied()
-        .unwrap_or(u8::MAX) as usize
+    match layer_of_table().get(kind as usize) {
+        Some(&li) if li != u8::MAX => li as usize,
+        Some(_) => 0,
+        None => u8::MAX as usize,
+    }
 }
 
 /// `ItemSortingLayer.Validate` (`ItemSorting.cs:23-29`) precomputed: the index
 /// (in [`SETUP_LAYERS`] order) of the first layer whose filter claims each item
-/// type in the synthetic full-inventory sweep (`SetupWhiteLists`, `:1386-1408`).
+/// type in the synthetic full-inventory sweep (`SetupWhiteLists`, `:1330-1352`).
 /// Because each type is claimed by exactly one layer, `list.Contains(type)` is
-/// exactly `layer_of[type] == this_layer_index`.
+/// exactly `layer_of[type] == this_layer_index`; `u8::MAX` marks a type the
+/// C# sweep never stores in `_layerIndexForItemType` (the default 0).
 fn layer_of_table() -> &'static [u8; ITEM_COUNT] {
     static TABLE: OnceLock<[u8; ITEM_COUNT]> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -989,6 +989,16 @@ fn layer_of_table() -> &'static [u8; ITEM_COUNT] {
         for (li, layer) in SETUP_LAYERS.iter().enumerate() {
             for t in 0..ITEM_COUNT {
                 if claimed[t] {
+                    continue;
+                }
+                // `item.netDefaults(i)` rewrites the type before the sweep
+                // classifies it (`Item.Sort`, `Item.cs:41107-41115`): the
+                // 1803-1807 key moulds become 1533-1537 and the
+                // `ItemID.Sets.Deprecated` ids (`ItemID.cs:1098`) are turned
+                // to air (type 0). C# therefore indexes
+                // `_layerIndexForItemType[1803..1807]` / `[deprecated]` at
+                // its default 0, never under a filter hit of the raw id.
+                if matches!(t, 1803..=1807) || DEPRECATED_ITEMS.contains(&(t as u16)) {
                     continue;
                 }
                 let s = ItemSlot {
@@ -1007,7 +1017,15 @@ fn layer_of_table() -> &'static [u8; ITEM_COUNT] {
     })
 }
 
-/// `ItemSorting.SortIndicesStable` (`ItemSorting.cs:143-154`): a stable sort
+/// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`): `Item.SetDefaults` ends with
+/// `TurnToAir()` for these ids (`Item.cs:41112-41115`), so the whitelist
+/// sweep sees type 0 instead of the row.
+const DEPRECATED_ITEMS: &[u16] = &[
+    2772, 2773, 2775, 2777, 2778, 2780, 2782, 2783, 2785, 2881, 3462, 3463, 3465, 3847, 3848, 3849,
+    3850, 3851, 3861, 3862, 3978, 4010, 4058, 4722, 6143, 6160, 6170, 6171,
+];
+
+/// `ItemSorting.SortIndicesStable` (`ItemSorting.cs:1142-1153`): a stable sort
 /// with the `x.CompareTo(y)` index tie-break — a total order, so the stability
 /// is not load-bearing, but the tie-break is.
 fn sort_indices_stable(
@@ -1018,13 +1036,13 @@ fn sort_indices_stable(
     idxs.sort_by(|&x, &y| compare(&inv[x], &inv[y]).then(x.cmp(&y)));
 }
 
-/// `ItemSorting.SetupSortingPriorities` (`ItemSorting.cs:1437-1490`): the
+/// `ItemSorting.SetupSortingPriorities` (`ItemSorting.cs:1381-1434`): the
 /// damage-ranked weapon order (`AddSortingPrioritiesBasedOnPlayerDamage`,
-/// `:1412-1435`) followed by the remaining [`SETUP_LAYERS`] (from index 4).
+/// `:1356-1369`) followed by the remaining [`SETUP_LAYERS`] (from index 4).
 /// Returns `(layer, setup_index)` pairs.
 fn sort_order(melee: f32, ranged: f32, magic: f32, minion: f32) -> Vec<(&'static Layer, usize)> {
     let mut weapons: [(f32, usize); 4] = [(melee, 0), (ranged, 1), (magic, 2), (minion, 3)];
-    // `Descending` (`:1427-1435`): multiplier desc, then index asc.
+    // `Descending` (`:1371-1379`): multiplier desc, then index asc.
     weapons.sort_by(|a, b| {
         b.0.partial_cmp(&a.0)
             .unwrap_or(Ordering::Equal)
@@ -1040,7 +1058,7 @@ fn sort_order(melee: f32, ranged: f32, magic: f32, minion: f32) -> Vec<(&'static
     out
 }
 
-/// One layer pass (`SortingMethod`, `ItemSorting.cs:179` etc.): filter
+/// One layer pass (`SortingMethod`, `ItemSorting.cs:41` etc.): filter
 /// `items_to_sort`, `Validate` against the whitelist, remove the claim from
 /// `items_to_sort`, stable-sort, and return the claimed indexes.
 fn run_layer(
@@ -1061,11 +1079,11 @@ fn run_layer(
     idxs
 }
 
-/// `ItemSorting.Sort` (`ItemSorting.cs:1492-1597`): the whole engine — stack
+/// `ItemSorting.Sort` (`ItemSorting.cs:1436-1541`): the whole engine — stack
 /// merge, then every layer in `SetupSortingPriorities` order, then the items are
 /// written back into the lowest free slots in layer order. `ignore` slots are
-/// skipped (`params int[] ignoreSlots`, `:1502`/`:1554`). W4-g56: `with_feedback`
-/// now drives the `ItemSlot.SetGlow` ramp (`:1584-1587`) — the returned
+/// skipped (`params int[] ignoreSlots`, `:1446`/`:1498`). W4-g56: `with_feedback`
+/// now drives the `ItemSlot.SetGlow` ramp (`:1528-1531`) — the returned
 /// `(slot, hue)` pairs are the per-written-back-slot glow the caller applies to
 /// `App.slot_glow` (the chest flag is the caller's open-container state,
 /// `Main.player[myPlayer].chest != -1`). With `with_feedback` false the vec is
@@ -1075,9 +1093,11 @@ pub fn sort(inv: &mut [ItemSlot], ignore: &[usize], with_feedback: bool, mult: [
 }
 
 /// [`sort`] with a per-slot favorite predicate — the player-inventory sort
-/// (`ItemSorting.SortInventory`, `:1616-1627`) skips favorited stacks
-/// (`:1505`'s `!item.favorited`); the chest sort passes `|_| false` (chest
-/// slots can never be favorited). `fav(i)` reads the slot's own flag.
+/// (`ItemSorting.SortInventory`, `:1560-1571`) skips favorited stacks
+/// (`:1449`'s `!item.favorited`); the void vault (bank4, ctx 32) passes its
+/// `Player.vault_favorites` (`app/clicks.rs`'s bank Sort arm), while world
+/// chests pass `|_| false` (their slots can never be favorited). `fav(i)`
+/// reads the slot's flag.
 pub fn sort_fav(
     inv: &mut [ItemSlot],
     ignore: &[usize],
@@ -1088,13 +1108,13 @@ pub fn sort_fav(
     let layers = sort_order(mult[0], mult[1], mult[2], mult[3]);
 
     // `_sort_itemsToSort`: non-ignored slots holding a real, non-favorited item
-    // (`:1500-1510`). Chest slots are never favorited.
+    // (`:1444-1454`). World chest slots are never favorited.
     let mut items_to_sort: Vec<usize> = (0..inv.len())
         .filter(|&i| !ignore.contains(&i))
         .filter(|&i| !is_empty(&inv[i]) && !fav(i))
         .collect();
 
-    // The stack-merge pass (`:1511-1550`): pull from later stacks into earlier
+    // The stack-merge pass (`:1455-1494`): pull from later stacks into earlier
     // ones up to `maxStack`; an emptied source slot becomes air and leaves the
     // list (the C# `j--/k--` restarts the same target slot).
     let mut j = 0usize;
@@ -1142,7 +1162,7 @@ pub fn sort_fav(
         }
     }
 
-    // `_sort_availableSortingSlots` (`:1551-1563`): the sorted item slots plus
+    // `_sort_availableSortingSlots` (`:1495-1507`): the sorted item slots plus
     // the empty non-ignored ones, ascending.
     let mut available: Vec<usize> = items_to_sort.clone();
     for l in 0..inv.len() {
@@ -1152,9 +1172,9 @@ pub fn sort_fav(
     }
     available.sort_unstable();
 
-    // Run every layer; each returns the indexes it sorted (`:1564-1572`).
-    // `_sort_counts` (`:1567-1571`): one entry per non-empty layer, in order —
-    // the write-back's hue ramp walks it (`:1579-1593`).
+    // Run every layer; each returns the indexes it sorted (`:1508-1516`).
+    // `_sort_counts` (`:1511-1514`): one entry per non-empty layer, in order —
+    // the write-back's hue ramp walks it (`:1523-1537`).
     let mut sorted_indexes: Vec<usize> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
     for (layer, li) in &layers {
@@ -1164,24 +1184,24 @@ pub fn sort_fav(
         }
         sorted_indexes.extend(claimed);
     }
-    // Anything left (the C# appends it after the layers, `:1573`); with
+    // Anything left (the C# appends it after the layers, `:1517`); with
     // `Last - Trash` matching everything this is empty.
     sorted_indexes.extend(items_to_sort.iter().copied());
 
-    // Snapshot the sorted items, clear their slots (`:1574-1578`), then write
-    // them back into the lowest available slots in layer order (`:1581-1596`).
+    // Snapshot the sorted items, clear their slots (`:1518-1522`), then write
+    // them back into the lowest available slots in layer order (`:1525-1540`).
     let cache: Vec<ItemSlot> = sorted_indexes.iter().map(|&i| inv[i]).collect();
     for &i in &sorted_indexes {
         inv[i] = EMPTY_SLOT;
     }
-    // W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1579-1593`): `num3 =
+    // W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1523-1537`): `num3 =
     // 1/_sort_counts.Count`, `num4 = num3/2`; per written-back slot
-    // `SetGlow(num5, num4, chest != -1)` (`:1586`), then `_sort_counts[0]--`
+    // `SetGlow(num5, num4, chest != -1)` (`:1530`), then `_sort_counts[0]--`
     // and, at 0, remove the head and `num4 += num3` (the next layer band's
     // hue). The port collects `(slot, hue)` pairs; the caller applies them to
     // the glow state with the open-container flag (`with_feedback` gates the
-    // SetGlow only — `:1584`; the counts walk itself runs ungated). The
-    // leftover tail (`:1573`) has no count entry,
+    // SetGlow only — `:1528`; the counts walk itself runs ungated). The
+    // leftover tail (`:1517`) has no count entry,
     // so it keeps the last band's hue (the C# `_sort_counts[0]` would throw on
     // an empty list; with `Last - Trash` matching everything the tail is empty
     // in practice — the port guards the index).
@@ -1197,7 +1217,7 @@ pub fn sort_fav(
         if with_feedback {
             feedback.push((slot, num4));
         }
-        // `:1588-1593` — the counts walk runs OUTSIDE the withFeedback gate
+        // `:1532-1537` — the counts walk runs OUTSIDE the withFeedback gate
         // in the C# (only the SetGlow is gated); keeping it ungated is
         // order-identical and matches the source structure.
         if !counts.is_empty() {
@@ -1211,13 +1231,13 @@ pub fn sort_fav(
     feedback
 }
 
-/// `ItemSorting.SortChest` (`ItemSorting.cs:1629-1653`) — the chest Sort button.
+/// `ItemSorting.SortChest` (`ItemSorting.cs:1573-1597`) — the chest Sort button.
 /// Sorts `slots` (`chest.item`, `chest.maxItems` long) with no ignored slots and
 /// feedback on; the net-sync half is a no-op outside multiplayer
-/// (`Main.netMode != 1`, `:1669`). W4-g56: returns the Sort-feedback glow pairs
+/// (`Main.netMode != 1`, `:1613`). W4-g56: returns the Sort-feedback glow pairs
 /// (`(slot, hue)`) the caller applies to `App.slot_glow`'s chest pair (the
 /// open-container flag is always true here — `SortChest` only runs with a
-/// container open, `:1632`).
+/// container open, `:1576`).
 pub fn sort_chest(slots: &mut [ItemSlot], mult: [f32; 4]) -> Vec<(usize, f32)> {
     sort(slots, &[], true, mult)
 }
@@ -1232,7 +1252,7 @@ pub fn sort_chest(slots: &mut [ItemSlot], mult: [f32; 4]) -> Vec<(usize, f32)> {
 
 /// The port's split inventory as one mutable 58-slot view: index `i < 50` is
 /// the grid, `50..54` the coin rows, `54..58` the ammo rows. The trash slot 58
-/// is outside the sort (`SortInventory` ignores it, `:1625`).
+/// is outside the sort (`SortInventory` ignores it, `:1569`).
 struct InvView<'a> {
     grid: &'a mut [ItemSlot; crate::item::INV],
     coins: &'a mut [ItemSlot; crate::inv::COINS],
@@ -1314,7 +1334,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
     let count = coins_count(inv);
     let common_max = crate::item::COMMON_MAX_STACK as i64; // 9999
     let mut split = coins_split(count);
-    // The stack-count probe (`:1780-1795`): copper/silver/gold cap at 99,
+    // The stack-count probe (`:1722-1736`): copper/silver/gold cap at 99,
     // platinum at CommonMaxStack.
     let mut needed = 0usize;
     for i in 0..3 {
@@ -1329,7 +1349,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
         plat -= common_max;
         needed += 1;
     }
-    // The occupied-coin-slot count (`:1796-1803`): fewer slots than needed
+    // The occupied-coin-slot count (`:1737-1744`): fewer slots than needed
     // stacks means the consolidation cannot fit — bail (the C# returns).
     let mut occupied = 0usize;
     for i in 0..58 {
@@ -1341,7 +1361,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
     if occupied < needed {
         return (Vec::new(), Vec::new());
     }
-    // Clear every coin stack (`:1808-1814`); these are the slots whose
+    // Clear every coin stack (`:1749-1755`); these are the slots whose
     // `favorited` bit `TurnToAir` resets.
     let mut cleared = Vec::new();
     for i in 0..58 {
@@ -1351,7 +1371,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
             cleared.push(i);
         }
     }
-    // Refill largest tier first, coin rows 50..54 then grid 0..50 (`:1815-1864`).
+    // Refill largest tier first, coin rows 50..54 then grid 0..50 (`:1756-1805`).
     let mut overflow = Vec::new();
     let mut guard = 100;
     loop {
@@ -1390,7 +1410,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
         if guard > 0 {
             continue;
         }
-        // The overflow tail (`:1870-1876`): QuickSpawnItem the remainder.
+        // The overflow tail (`:1811-1817`): QuickSpawnItem the remainder.
         for k in (0..4).rev() {
             if split[k] > 0 {
                 overflow.push((71 + k as u16, split[k] as u32));
@@ -1404,8 +1424,12 @@ fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
 /// `Player.DoCoins` (`Player.cs:39635-39651`): a copper/silver/gold stack that
 /// has just reached exactly 100 upgrades to ONE of the next tier and that unit
 /// merges into the first other slot of the new tier below 54 with room. The
-/// C# loop keeps walking after the `TurnToAir`, but `inventory[i].type` is 0 by
-/// then, so no further slot can match — the first match is the only one.
+/// C# loop has no `break`: after `inventory[i].TurnToAir()` (type 0, stack 0,
+/// maxStack 9999) every later slot with `type == 0` and `stack < maxStack`
+/// matches, so C# bumps `stack` to 1 on those trailing air slots and recurses
+/// (a no-op). `Item.IsAir` (`type <= 0`) still reads them air, so the quirk is
+/// invisible; the port deliberately stops at the first match, the same
+/// decision as `crate::item::do_coins` (`item.rs:1087-1094`).
 fn do_coins(inv: &mut InvView<'_>, i: usize) {
     let s = *inv.get(i);
     if s.count != 100 || !(71..=73).contains(&s.kind) {

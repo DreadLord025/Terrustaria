@@ -3827,7 +3827,7 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 58, vel.x * 0.1, vel.y * 0.1, 150, Color::default(), 1.2);
             }
         }
-        // `:77276-77327` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
+        // `:77276-77304` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
         // alpha 150 scale 0.8; a num+=0.125 ring (8) of dust-278 Perfect
         // CornflowerBlue (tenth-anniversary → HotPink A/=2) + a num+=0.25
         // ring (4) Gold; the screen-gated 7-gore loop (`:77296-77303`). The
@@ -3872,7 +3872,7 @@ fn death_bursts(
             // (The C# `damage < 100` block (`:77328-77337`) never runs: the
             // only live type-12 spawn passes damage 1000, `:54042`.)
         }
-        // `:75911-75939` — the 283 VenomBullet: THREE 10-dust-171 loops
+        // `:77527-77594` — the 283 VenomBullet: THREE 10-dust-171 loops
         // alpha 100 scale Next(1,10)×0.1 noGravity fadeIn 1.5; loop 1
         // vel×0.75, loop 2 vel×0.75 += oldVel×0.5×NextFloat, loop 3 vel×1.5
         // += oldVel×1.5×NextFloat. The debuff-spread Damage is
@@ -3898,7 +3898,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:75975-75999` — the 284 PartyBullet: 10× confetti dust
+        // `:77596-77624` — the 284 PartyBullet: 10× confetti dust
         // Next(139,143) speed −vel×0.3 scale 1.2 + the X/Y nudge ladder +
         // scale×=1+Next(−30,31)×0.01. The 5-gore confetti row
         // (`:77611-77623`) is `gore_death_arms`'s `kill284_confetti`
@@ -3958,7 +3958,7 @@ fn death_bursts(
                 dust.slot_mut(idx).velocity *= 2.0;
             }
         }
-        // `:77276-77327` — the 955: the 12 sparkle ring WITHOUT the
+        // `:77276-77304` — the 955: the 12 sparkle ring WITHOUT the
         // damage<100 extra burst (7 dust-58 + 8 CornflowerBlue/HotPink +
         // 4 Gold dust-278 + the screen-gated 7 gores).
         955 => {
@@ -3993,7 +3993,7 @@ fn death_bursts(
             // kill12_star_gores (screen-gated) - live body carries the
             // NextFloat+Next(8)+kicks ×7.
         }
-        // `:71052-71067` — the 1116: num37 = Remap(alpha,0,255,1,0); 4×
+        // `:72227-72244` — the 1116: num37 = Remap(alpha,0,255,1,0); 4×
         // dust-306 Perfect at Center+Circular(10,10)×scale vel Zero, scale
         // 1.5+NextFloat×0.25 noGravity colour (50,170,255) vel=baseVel×0.4
         // scale×=num37; then a CloneDust (colour White, scale×0.3).
@@ -4069,7 +4069,7 @@ fn death_bursts(
         931 | 1039 => {
             let color = fairy_queen_dust_color(s);
             let mut target = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let _ = rng.next_float(); // the head draw (`:72294`)
+            let _ = rng.next_float(); // the head draw (`:72338`)
             let trail_len = s.trail_len.min(TRAIL_RING_CAP);
             let trail_len_f = trail_len as f32;
             for i in 0..trail_len {
@@ -7925,6 +7925,34 @@ mod tests {
         drain(&[s], &mut dust2, &mut rng2, &ctx(), &w);
         assert_eq!(dust.slots(), dust2.slots());
         assert_eq!(rng, rng2);
+    }
+
+    /// c18908/c18909 — the 931/932 death-dust colour takes the
+    /// `GetFairyQueenWeaponsColorFull` dev-name switch (the ported
+    /// `mount_dust::fairy_queen_weapons_color_full`): a dev-name player
+    /// (`Redigit` pins the hue to 0.7) differs from the generic
+    /// hsl((ai1+0.5)%1) colour, and the 1039 constellation colour ignores
+    /// the name (`GetConstellationColor` has no switch).
+    #[test]
+    fn w4_g65_the_931_932_fairy_queen_dev_name_colour() {
+        let mut base = snap(931);
+        base.ai1 = 0.0; // generic: hue 0.5
+        let generic = super::fairy_queen_dust_color(&base);
+        assert_eq!(generic, Color::new(0, 255, 255, 255), "hsl(0.5,1,0.5)");
+        let mut dev = base;
+        dev.player_dev_name = Some("Redigit");
+        dev.player_active = true;
+        let named = super::fairy_queen_dust_color(&dev);
+        assert_ne!(named, generic, "Redigit pins hue 0.7");
+        let hsl = crate::ui::color::hsl_to_rgb(0.7, 1.0, 0.5, 255);
+        assert_eq!(named, Color::new(hsl[0], hsl[1], hsl[2], hsl[3]));
+        let mut constellation = dev;
+        constellation.kind = 1039;
+        assert_eq!(
+            super::fairy_queen_dust_color(&constellation),
+            generic,
+            "1039 has no name switch"
+        );
     }
 
     /// The 711/686 trails (oldPos.Length 20): loop 1 (5 entries × 2/3

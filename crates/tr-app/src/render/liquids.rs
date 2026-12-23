@@ -60,6 +60,16 @@ pub(crate) fn draw_waters(
     // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:659-661`):
     // the submerged-lava fade.
     lava_opacity: f32,
+    // `Main.timeForVisualEffects` (`Main.cs:1280`, `:17437-17439`): the exact
+    // per-Update integer tick counter (`App::time_for_visuals`), not the f32
+    // `anim_time * 60` product (which drifts; c20084).
+    time_for_visuals: f64,
+    // `Main.instance.waterfallManager` for the behind-mask spout refusal
+    // (`TileDrawing.cs:3890`).
+    waterfall: &tr_core::waterfall::WaterfallManager,
+    // `DrawLiquidBehindTiles`'s screen draw area (`TileDrawing.cs:449-468`);
+    // `Some` for the background pass.
+    behind_area: Option<&crate::render::tile_pass::ScreenDrawArea>,
 ) -> u32 {
     // `Main.DrawWaters` (`Main.cs:59076-59079`): `DebugOptions.hideWater`
     // returns before any liquid pass runs (foreground, background AND the
@@ -68,6 +78,19 @@ pub(crate) fn draw_waters(
         return 0;
     }
     let mut quads = 0;
+    // `if (bg) { TilesRenderer.DrawLiquidBehindTiles(waterStyle); }`
+    // (`Main.cs:59134-59137`): the background pass runs the behind-tiles cell
+    // walk (`TileDrawing.cs:449-468`, `solidLayer: false`, `:462`) BEFORE each
+    // `DrawNormalLiquids` call, with that call's style as the `waterStyleOverride`
+    // (`:4048-4051` — the port's existing `water_style` argument of
+    // `draw_tile_liquid_behind` is that override, `tex_style.unwrap_or`).
+    let behind_cells: Option<Vec<(i32, i32)>> = if pass == LiquidPass::Background {
+        behind_area.map(|area| {
+            crate::render::tile_draw_pass::draw_liquid_behind_tiles_cells(world, area)
+        })
+    } else {
+        None
+    };
     let mut fading = false;
     for j in 0..15 {
         if !is_liquid_style_water(j) || liquid_alpha[j] <= 0.0 || j == water_style {
@@ -79,6 +102,12 @@ pub(crate) fn draw_waters(
         } else {
             liquid_alpha[j]
         };
+        if let Some(cells) = &behind_cells {
+            quads += draw_behind_tiles_cells(
+                r, world, lookups, light, style, anim_time, time_for_visuals, cells, j,
+                waterfall, liquid_alpha, lava_opacity,
+            );
+        }
         quads += draw_liquids(
             r, lookups, light, style, anim_time, liquid_frames, draws, pass, j, alpha, true,
             lava_opacity,
@@ -87,6 +116,12 @@ pub(crate) fn draw_waters(
     }
     // `this.DrawLiquid(isBackground, Main.waterStyle, flag ? liquidAlpha[style] : 1f)`.
     let alpha = if fading { liquid_alpha[water_style] } else { 1.0 };
+    if let Some(cells) = &behind_cells {
+        quads += draw_behind_tiles_cells(
+            r, world, lookups, light, style, anim_time, time_for_visuals, cells, water_style,
+            waterfall, liquid_alpha, lava_opacity,
+        );
+    }
     quads += draw_liquids(
         r,
         lookups,
@@ -102,7 +137,7 @@ pub(crate) fn draw_waters(
         lava_opacity,
     );
     // `if (!waterOnly) { LiquidRenderer.Instance.DrawShimmer(...); }`.
-    quads += draw_shimmer(r, lookups, anim_time, liquid_frames.0, draws, pass);
+    quads += draw_shimmer(r, lookups, time_for_visuals, liquid_frames.0, draws, pass);
     // `Main.DrawTileInWater` (the submerged lily-pad redraw) is issued through
     // `Main.spriteBatch`, which the C# flushes AFTER the liquid `tileBatch`
     // (`LiquidRenderer.cs:672`, `:715`): every pad must be pushed after ALL of
@@ -228,8 +263,7 @@ pub(crate) fn draw_liquids(
                 let col = bilerp_corners(corners, u, v);
                 let tint = style.shade(col, d.x, d.y, anim_time);
                 // `vertices.*Color *= num` (`LiquidRenderer.cs:668-671`) scales
-                // all four channels, so the premultiplied rgb is `tint * alpha`
-                // (`a16-lq1-1`).
+                // all four channels through XNA's byte truncation (`c20083`).
                 r.push_sprite(
                     [
                         d.x as f32 * TILE_PX + d.offset_x + xs[i] as f32,
@@ -245,12 +279,7 @@ pub(crate) fn draw_liquids(
                         d.src_w as f32,
                         d.src_h as f32,
                     ),
-                    [
-                        tint[0].min(1.0) * alpha,
-                        tint[1].min(1.0) * alpha,
-                        tint[2].min(1.0) * alpha,
-                        alpha,
-                    ],
+                    liquid_vertex_color(tint, alpha),
                 );
                 quads += 1;
             }
@@ -285,17 +314,16 @@ pub(crate) fn draw_liquids(
 pub(crate) fn draw_shimmer(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    anim_time: f32,
+    time_for_visuals: f64,
     anim_frame: i32,
     draws: &[tr_core::liquid_draw::LiquidDraw],
     pass: LiquidPass,
 ) -> u32 {
     // `Main.timeForVisualEffects` is a DOUBLE tick counter (`Main.cs:1280`,
-    // `++` then wrap at 216000, `Main.cs:17437-17439`). The product runs in
-    // f64 so whole ticks stay exact through the f32 narrowing (f32 holds
-    // integers below 2^24 losslessly); the old f32 product quantised the
-    // phase by up to one ULP at 216000 (W4-g76).
-    let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+    // `++` then wrap at 216000, `Main.cs:17437-17439`), passed in exactly as
+    // `App::time_for_visuals` instead of the drifting f32 `anim_time * 60`
+    // product (`c20084`).
+    let tve = (time_for_visuals % 216000.0) as f32;
     let mut quads = 0;
     for d in draws {
         if !d.visible || d.liquid_type != 3 || d.src_w <= 0 || d.src_h <= 0 {
@@ -315,7 +343,8 @@ pub(crate) fn draw_shimmer(
             continue;
         };
         // `SetShimmerVertexColors`: white × opacity, then × `GetShimmerBaseColor`
-        // per corner — TL, TR, BL, BR.
+        // per corner — TL, TR, BL, BR — each Color stage byte-truncated (`c20092`).
+        let mut alpha_q = val;
         let corners: [[f32; 3]; 4] = [
             [d.x, d.y],
             [d.x + 1, d.y],
@@ -324,9 +353,11 @@ pub(crate) fn draw_shimmer(
         ]
         .map(|[cx, cy]| {
             let b = tr_core::tile_light::shimmer_base_color(cx, cy, tve);
-            [b[0] * val, b[1] * val, b[2] * val]
+            let q = shimmer_base_corner_byte(b, val);
+            alpha_q = q[3] as f32 / 255.0;
+            [q[0] as f32 / 255.0, q[1] as f32 / 255.0, q[2] as f32 / 255.0]
         });
-        quads += push_split(r, uv, d, &corners, val);
+        quads += push_split(r, uv, d, &corners, alpha_q);
 
         // The sparkle overlay: skipped for surface rows whose base source sits
         // on the `X == 16, Y % 80 == 48` frame unless the cell passes the
@@ -365,28 +396,95 @@ fn pass_vertex_color(tint: [f32; 3], a: f32) -> [f32; 4] {
     ]
 }
 
-/// `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`): the per-corner
-/// un-premultiplied `GetShimmerBaseColor` colour (TL, TR, BL, BR). The pass
-/// multiplies it by `val` through [`pass_vertex_color`]'s `a`, giving vertex
-/// RGB = base × `val` and A = `val` — one factor, not two.
-fn shimmer_vertex_corners(tx: i32, ty: i32, tve: f32) -> [[f32; 3]; 4] {
+/// XNA `new Color(Vector4)`: clamp each channel to `[0, 1]`, multiply by 255
+/// and truncate to a byte.
+fn color_from_vector4(v: [f32; 4]) -> [u8; 4] {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0) as u8;
+    [q(v[0]), q(v[1]), q(v[2]), q(v[3])]
+}
+
+/// XNA `Color.ToVector4`: each byte over 255.
+fn color_to_vector4(c: [u8; 4]) -> [f32; 4] {
     [
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        c[3] as f32 / 255.0,
+    ]
+}
+
+/// XNA `Color operator*(Color, float)`: `(int)(channel * scale)` truncation
+/// per channel (the same rule as `special_tiles::xna_scale_color`).
+fn color_scale(c: [u8; 4], scale: f32) -> [u8; 4] {
+    crate::render::special_tiles::xna_scale_color(c, scale)
+}
+
+/// Truncate a premultiplied f32 vertex colour to XNA Color bytes (`byte / 255`
+/// back in the pipeline's float space) — the final `Color * num` truncation.
+fn quantize_vertex(c: [f32; 4]) -> [f32; 4] {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0) as u8 as f32 / 255.0;
+    [q(c[0]), q(c[1]), q(c[2]), q(c[3])]
+}
+
+/// `DrawNormalLiquids`'s vertex colour (`LiquidRenderer.cs:667-671`):
+/// `Lighting.GetCornerColors` yields Color bytes and `vertices.*Color *= num`
+/// truncates every scaled channel to a byte (`XNA Color * float`, `c20083`).
+fn liquid_vertex_color(tint: [f32; 3], alpha: f32) -> [f32; 4] {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0) as u8;
+    let c = color_scale([q(tint[0]), q(tint[1]), q(tint[2]), 255], alpha);
+    color_to_vector4(c)
+}
+
+/// `SetShimmerVertexColors`'s per-corner colour (`LiquidRenderer.cs:746-760`):
+/// `Color.White * opacity` truncates to a byte, then
+/// `new Color(ToVector4() * GetShimmerBaseColor(x, y))` truncates again.
+/// Returns the RGBA bytes; the alpha byte is shared by every corner.
+fn shimmer_base_corner_byte(b: [f32; 3], val: f32) -> [u8; 4] {
+    let white = color_scale([255, 255, 255, 255], val);
+    let t = color_to_vector4(white);
+    color_from_vector4([t[0] * b[0], t[1] * b[1], t[2] * b[2], t[3]])
+}
+
+/// `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`): the per-corner
+/// `Color.White * val * GetShimmerBaseColor` bytes (TL, TR, BL, BR) and the
+/// shared alpha byte (`Color.White * val`'s A) — both through the two XNA
+/// Color byte truncations (`c20092`).
+fn shimmer_vertex_corners(tx: i32, ty: i32, tve: f32, val: f32) -> ([[f32; 3]; 4], f32) {
+    let mut alpha = val;
+    let corners = [
         [tx, ty],
         [tx + 1, ty],
         [tx, ty + 1],
         [tx + 1, ty + 1],
     ]
-    .map(|[cx, cy]| tr_core::tile_light::shimmer_base_color(cx, cy, tve))
+    .map(|[cx, cy]| {
+        let b = tr_core::tile_light::shimmer_base_color(cx, cy, tve);
+        let q = shimmer_base_corner_byte(b, val);
+        alpha = q[3] as f32 / 255.0;
+        [q[0] as f32 / 255.0, q[1] as f32 / 255.0, q[2] as f32 / 255.0]
+    });
+    (corners, alpha)
 }
 
 /// One corner of `SetShimmerVertexColors_Sparkle` (`LiquidRenderer.cs:733-744`):
-/// `GetShimmerGlitterColor(top, x, y) * opacity` — the byte-quantised rainbow
-/// hue (`Main.hslToRgb`, alpha forced to 0 at :770, i.e. the additive term),
-/// times the wave/noise opacity, times the RAW record opacity (:739-742).
+/// `GetShimmerGlitterColor(top, x, y) * opacity` — the rainbow hue
+/// (`Main.hslToRgb`, Color bytes) times the wave/noise opacity through
+/// `new Color(Vector4)` (a byte truncation, alpha forced to 0 at :770), then
+/// `*= opacity` with the RAW record opacity truncating every channel again
+/// (`:739-742`, `c20092`).
 fn shimmer_glitter_corner(top: bool, x: i32, y: i32, tve: f32, opacity: f32) -> [f32; 3] {
     let o = glitter_opacity(top, x, y, tve);
     let g = tr_core::tile_light::hsl_to_rgb(shimmer_glitter_hue(x as f32, y as f32, tve), 1.0, 0.5);
-    [g[0] * o * opacity, g[1] * o * opacity, g[2] * o * opacity]
+    // `hsl_to_rgb` already returns byte / 255 values; recover the bytes.
+    let gb = |v: f32| (v * 255.0).round() as u8;
+    let c = color_from_vector4([
+        gb(g[0]) as f32 / 255.0 * o,
+        gb(g[1]) as f32 / 255.0 * o,
+        gb(g[2]) as f32 / 255.0 * o,
+        0.0,
+    ]);
+    let q = color_scale(c, opacity);
+    [q[0] as f32 / 255.0, q[1] as f32 / 255.0, q[2] as f32 / 255.0]
 }
 
 /// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70872-70893`): `nactive` (active,

@@ -1830,9 +1830,12 @@ fn nactive_kind_at(world: &World, x: i32, y: i32) -> i32 {
     }
 }
 
-/// `WorldGen.placeTrap(x2, y2, 0)` — the dart trap
-/// (`WorldGen.cs:8922-9200`, case 0 only; the dungeon pass never asks for the
-/// boulder/explosive variants).
+/// `WorldGen.placeTrap(x2, y2, 0)` — the dungeon trap pass's trap
+/// (`WorldGen.cs:8870-9465`): the dart trap (case 0) and, on a No-Traps +
+/// Tenth-Anniversary world, the boulder trap the `:8959-8962` roll promotes it
+/// to (case 1, shared with `structures::place_trap`). The dungeon caller's
+/// `type` is 0, so the `type == -1` variant rolls never run; the `Next(4)`
+/// promotion draw is NOT gated on `type == -1` and always fires on that seed.
 ///
 /// The trap is a pressure plate (135) on the floor at `(x2, num)`, a dart trap
 /// (137) in the wall found 5..50 tiles to one side, and the wire run between
@@ -1887,7 +1890,24 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     }
     let at = &world.tiles[world.index(x2, num)];
     let lava_here = at.liquid > 0 && at.flags & crate::tile::FLAG_LIQUID_LAVA != 0;
-    // `type` is 0 here, so both the lava and the near-underworld guards reject.
+    // `WorldGen.cs:8930-8963`: the non-remix `type` arm. The `type == -1`
+    // variant rolls never run for the dungeon caller's `type = 0`, but the
+    // `noTrapsWorldGen && tenthAnniversaryWorldGen` promotion is NOT gated on
+    // `type == -1`: it always draws `Next(4)` and promotes to the boulder trap
+    // (`type = 1`, the switch's case 1 at `:9156`). It sits AFTER the lava
+    // flag and BEFORE the `InWorld` / lava / near-underworld rejects (`:8964`).
+    let mut trap_type = 0i32;
+    if no_traps
+        && world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && r.next(4) == 0
+    {
+        trap_type = 1;
+    }
+    // `:8968-8975`: the lava and near-underworld guards reject every type but
+    // the geyser (3), which this pass never selects.
     if lava_here || near_underworld {
         return false;
     }
@@ -1909,6 +1929,27 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     }
     if !can_generate_pressure_plate_at(world, x2, num) {
         return false;
+    }
+    // `:8989-9001`: a boulder trap (type 1) whose 7x7 box around the plate
+    // sees active snow/ice (147/161) downgrades to the dart trap (type 0).
+    if trap_type == 1 {
+        for i in (x2 - 3)..=(x2 + 3) {
+            for j in (num - 3)..=(num + 3) {
+                if active(world, i, j) && matches!(kind_at(world, i, j), 147 | 161) {
+                    trap_type = 0;
+                }
+            }
+        }
+    }
+    // `:9010-9356`: the switch dispatch. Case 1 is the shared boulder arm
+    // (`structures::place_trap_boulder`); the dungeon pass never selects the
+    // explosive (2) or geyser (3).
+    if trap_type == 1 {
+        let inner = r.take_inner();
+        let mut rng = super::noise::PassRng(inner);
+        let placed = super::structures::place_trap_boulder_dungeon(world, x2, num, &mut rng);
+        r.restore_inner(rng.0);
+        return placed;
     }
     // The dart's row (`:9130`): the plate's row minus a 0..2 roll.
     let num11 = num - r.next(3) as i32;
@@ -2014,7 +2055,28 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     // to 0 and clears any surviving slope/paint before case 137 writes
     // `frameY = 18 * style` (`:60347-60351`).
     place_tile_clear_inactive(world, wall_x, num11);
-    place_1x1(world, wall_x, num11, DART_TRAP, 0);
+    // `WorldGen.cs:9111-9124`: the Not-The-Bees + No-Traps + non-remix dart
+    // style (`Next(1, 3)`, forced to 1 when the dart's cell or a neighbour
+    // holds liquid) and the Don't-Starve paint 27 when the style is nonzero.
+    let mut num17 = 0i32;
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    if world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES) && no_traps && !remix {
+        num17 = r.range(1, 3) as i32;
+        let liquid_at = |w: &World, x: i32| {
+            in_world(w, x, num11, 0) && w.tiles[w.index(x, num11)].liquid > 0
+        };
+        if liquid_at(world, wall_x)
+            || liquid_at(world, wall_x - 1)
+            || liquid_at(world, wall_x + 1)
+        {
+            num17 = 1;
+        }
+    }
+    place_1x1(world, wall_x, num11, DART_TRAP, num17 as u16);
+    if num17 > 0 && world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE) {
+        let i = world.index(wall_x, num11);
+        world.tiles[i].set_paint(27);
+    }
     // `PlaceTile`'s trailing `SquareTileFrame(i, j)` (`WorldGen.cs:60852-
     // 60854`), before the caller's facing nudge below.
     crate::edit::square_tile_frame_default_legacy(world, wall_x, num11);

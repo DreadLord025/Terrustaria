@@ -3106,6 +3106,33 @@ impl Audio {
         self.npc_hit_play(cue, style, pitch_offset, 1.0, x, y, rng)
     }
 
+    /// c17769 — the `volumeScale`-carrying peer of
+    /// [`Audio::play_npc_hit_sound`]: the aiStyle-203 windup `NPCHit34` cue
+    /// (`Projectile.cs:40455`, `PlaySound(SoundID.NPCHit34, Center, 0f,
+    /// volumeScale)`) passes the call-site scale that folds into the case-3
+    /// tail (`LegacySoundPlayer.cs:1422`).
+    pub fn play_npc_hit_sound_scaled(
+        &mut self,
+        cue: &'static str,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let x = x.trunc();
+        let y = y.trunc();
+        if !sfx_cue_registered(cue) && !NPC_CUSTOM_CUES.contains(&cue) {
+            return None;
+        }
+        let style = npc_sound_style(cue, "NPC_Hit_", 3)?;
+        // `SoundEngine.cs:99` — the NextFloat draw is consumed even at
+        // variance 0 (`SoundStyle.cs:42`), before the legacy gate.
+        let draw = self.sound_style_random.next_float();
+        let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
+        self.npc_hit_play(cue, style, pitch_offset, volume_scale, x, y, rng)
+    }
+
     /// W4-g49 `58 InstrumentSound` — the int-overload instrument play
     /// (`SoundEngine.cs:83-86` → `:102-108`: `PlaySound(type, Centre, 1,
     /// pitchOffset)` calls the legacy player DIRECTLY — no `GetRandomPitch`

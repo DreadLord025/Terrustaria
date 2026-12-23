@@ -523,6 +523,7 @@ pub(crate) fn player_input(
             up: false,
             hook: false,
             dash: false,
+            armor_set_ability: false,
             item_in_use,
             held_use_turn,
             water_style: app.water_style() as i32,
@@ -559,6 +560,21 @@ pub(crate) fn player_input(
         || (mouse.middle && dash_keys.iter().any(|k| k == "Mouse3"))
         || (mouse.back && dash_keys.iter().any(|k| k == "Mouse4"))
         || (mouse.forward && dash_keys.iter().any(|k| k == "Mouse5"));
+    // The dedicated `ArmorSetAbility` trigger (`TriggersSet.cs:259-268`,
+    // `:827`: `controlArmorSetAbility = ArmorSetAbility`; `Player.cs:24985`
+    // clears it on the map-fullscreen arm and `:25196-25199` takes the
+    // `JustBecameTrue` edge into `KeyDoubleTap`): the live input profile's
+    // `ArmorSetAbility` keyboard row, same lookup as the `Dash` row above.
+    let armor_set_ability_keys = app
+        .ingame_options
+        .controls
+        .registry
+        .current()
+        .keys(crate::input_profiles::InputMode::Keyboard, "ArmorSetAbility");
+    let armor_set_ability = app
+        .keys
+        .iter()
+        .any(|code| armor_set_ability_keys.iter().any(|k| crate::input_map::parse_key(k) == Some(*code)));
     PlayerInput {
         left: any(crate::input_map::Action::Left),
         right: hold_right || any(crate::input_map::Action::Right),
@@ -576,6 +592,7 @@ pub(crate) fn player_input(
         // empty) and could not be rebound away, so the hard-coded extra is gone.
         hook: any(crate::input_map::Action::Hook),
         dash: dash_held,
+        armor_set_ability,
         item_in_use,
         held_use_turn,
         water_style: app.water_style() as i32,
@@ -1630,9 +1647,76 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // skip prompt. Clear the cached flag so a stale `true` from the
             // pre-ghost dead tick cannot draw it (`Main.cs:46513-46514`'s gate).
             app.respawn_skip_available = false;
-            app.player_step.tick(dt, |_| {
+            // a4 p00992 c26605/c26606/c26607 — `Player.cs:24717-24748` and
+            // `:24904-24916` run in the `Main.myPlayer` block AHEAD of the
+            // `if (ghost) { Ghost(); return; }` early return (`:24922-24926`),
+            // so a hardcore ghost still ticks the tank-pet decay, void vault,
+            // chat timer, snapping stone / harpy charm / ammo cycler / snake
+            // band / sentry backpack, snowball lock + TimerCrit
+            // (`myplayer_tail`) and `UpdateMinionTarget()` each tick (the dead
+            // arm below runs the same block before `UpdateDead`).
+            let mut player_step =
+                std::mem::replace(&mut app.player_step, crate::world_sim::step::FixedStepper::new(0.0, 0));
+            player_step.tick(dt, |_| {
+                p.tank_pet_decay();
+                {
+                    let holds_vault = app
+                        .inventory
+                        .iter()
+                        .chain(app.equip.coins.iter())
+                        .chain(app.equip.ammo.iter())
+                        .any(|sl| sl.count > 0 && sl.kind == 4131);
+                    p.void_vault_enabled = holds_vault;
+                }
+                if p.chat_overhead.time_left > 0 {
+                    p.chat_overhead.time_left -= 1;
+                }
+                let was_cooling = p.acc_snapping_stone_cooldown > 0;
+                p.update_snapping_stone();
+                if was_cooling && p.acc_snapping_stone_cooldown == 0 {
+                    let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    if let Some(cue) =
+                        crate::snapping_stone::snapping_stone_recharge(p, recharge_rng)
+                    {
+                        let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        crate::snapping_stone::play_striking_sound(
+                            &mut app.audio,
+                            cue,
+                            sound_rng,
+                        );
+                    }
+                }
+                crate::projectile_harpy_charm::update_harpy_charm_mut(
+                    p,
+                    &mut app.projectiles,
+                    &app.world,
+                    &app.npcs,
+                    app.local_id as u8,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.audio,
+                );
+                p.ammo_cycling.tick();
+                if p.acc_sentry_backpack_grab_cooldown > 0 {
+                    p.acc_sentry_backpack_grab_cooldown -= 1;
+                }
+                p.update_snake_band();
+                let using_or_reusing = app.swing > 0.0
+                    || app.reuse_delay > 0.0
+                    || p.channel
+                    || app.pending_item_reuse;
+                myplayer_tail(
+                    &mut app.audio,
+                    &mut app.rngs,
+                    &mut app.dust,
+                    &app.world,
+                    p,
+                    &spawn_ctx,
+                    using_or_reusing,
+                );
+                p.update_minion_target(&app.npcs);
                 p.ghost_tick(&app.world, input);
             });
+            app.player_step = player_step;
             return;
         }
         // `Player.Update` -> `UpdateDead` (`Player.cs:17023`): the dead player
@@ -3748,31 +3832,54 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // landing Item177 cue drains separately above; F8-2 keeps f3's
             // drain (integer half) as the single floor consumer.
             //
-            // Wave 7, c0648 B4 — the basilisk `FloorVisuals` sandwich
-            // (`Mount.cs:4111-4144`): the request carries both dust batches,
-            // so take it here and split it around the floor burst. C# order:
-            // run (`:4111-4128`) -> FloorVisuals (`:4143`) -> trail
-            // (`:4129-4139`).
+            // audit-4 c6924 — the C# draw order inside `Player.Update`:
+            //   QuickMount / Dismount / SetMount (`Player.cs:6034-6073`) and
+            //     `Mount.UpdateEffects` (`:25839`) -> the tick-prefix mount dust
+            //     (FailedDismount / Spawn / the UpdateEffects effects) in queue
+            //     order;
+            //   `FloorVisuals(falling)` (`:28481`) -> the normal floor burst;
+            //   `PlayerFrame()` (`:28499`) -> `Mount.UpdateFrame` per-type extras
+            //     (`Mount.cs:3667-4549`): the basilisk case 14 runs its pair
+            //     (`:4129-4139`), the sandwich `FloorVisuals(true)` (`:4143`) and
+            //     the charge trail (`:4147-4169`).
+            // `pending_mount_dust` is the queue in that tick order; the
+            // frame-extras requests are partitioned out so the prefix drains
+            // before the normal floor burst and the extras after it.
             let mut mount_dust = p.take_mount_dust();
             let split_basilisk = p.take_basilisk_floor_split();
-            let mut basilisk_dust: Vec<crate::mount_dust::MountDustRequest> = Vec::new();
-            if split_basilisk {
-                basilisk_dust = mount_dust
-                    .iter()
-                    .copied()
-                    .filter(|r| matches!(r, crate::mount_dust::MountDustRequest::Basilisk { .. }))
-                    .collect();
-                mount_dust
-                    .retain(|r| !matches!(r, crate::mount_dust::MountDustRequest::Basilisk { .. }));
-                for req in &basilisk_dust {
-                    crate::mount_dust::drain_basilisk_run(
-                        req,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &mut app.dust,
-                        &spawn_ctx,
-                        &app.world,
-                    );
+            let mut floor_bursts = p.take_floor_dust();
+            // The sandwich burst is the LAST queue entry (the marker is set
+            // only when that `FloorVisuals` call actually queued one).
+            let mut sandwich_floor = if split_basilisk { floor_bursts.pop() } else { None };
+            let mut frame_extras: Vec<crate::mount_dust::MountDustRequest> = Vec::new();
+            let mut tick_prefix: Vec<crate::mount_dust::MountDustRequest> = Vec::new();
+            for req in mount_dust.drain(..) {
+                if matches!(
+                    req,
+                    crate::mount_dust::MountDustRequest::UnicornGoatRing { .. }
+                        | crate::mount_dust::MountDustRequest::UnicornBody { .. }
+                        | crate::mount_dust::MountDustRequest::DashRing20 { .. }
+                        | crate::mount_dust::MountDustRequest::PirateRunPuff { .. }
+                        | crate::mount_dust::MountDustRequest::SpookyBody { .. }
+                        | crate::mount_dust::MountDustRequest::WofGoatFlames { .. }
+                        | crate::mount_dust::MountDustRequest::Basilisk { .. }
+                ) {
+                    frame_extras.push(req);
+                } else {
+                    tick_prefix.push(req);
                 }
+            }
+            if !tick_prefix.is_empty() {
+                crate::mount_dust::drain_mount_dust(
+                    tick_prefix,
+                    &app.player_name,
+                    p,
+                    &mut app.gore,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                );
             }
             // W4-e10 — the hive/honey landing cue (`Player.cs:24004-24007`,
             // `MakeFloorDust` via `FloorVisuals` `:28481`): the
@@ -3790,13 +3897,40 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            if let Some(burst) = p.take_floor_dust() {
+            // The normal `:28481` FloorVisuals burst (the sandwich burst was
+            // popped above and drains inside the basilisk sequence below).
+            for burst in floor_bursts {
                 crate::player_dust::drain_floor_dust(app, burst);
             }
-            if split_basilisk {
-                for req in &basilisk_dust {
+            // The PlayerFrame frame-extras: a basilisk request runs the run
+            // pair (`Mount.cs:4129-4139`), the sandwich FloorVisuals burst
+            // (`:4143`) and the charge trail (`:4147-4169`); the other extras
+            // drain as before.
+            for req in frame_extras {
+                if matches!(req, crate::mount_dust::MountDustRequest::Basilisk { .. }) {
+                    crate::mount_dust::drain_basilisk_run(
+                        &req,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                    );
+                    if let Some(burst) = sandwich_floor.take() {
+                        crate::player_dust::drain_floor_dust(app, burst);
+                    }
                     crate::mount_dust::drain_basilisk_trail(
-                        req,
+                        &req,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                    );
+                } else {
+                    crate::mount_dust::drain_mount_dust(
+                        vec![req],
+                        &app.player_name,
+                        p,
+                        &mut app.gore,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         &mut app.dust,
                         &spawn_ctx,

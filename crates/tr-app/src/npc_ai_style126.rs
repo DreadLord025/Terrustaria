@@ -231,7 +231,7 @@ fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.GetRandomStatueStyleForStatueMimics`
-/// (`WorldGen.cs:37918-37926`): the genRand Next(83) re-roll while
+/// (`WorldGen.cs:38343-38351`): the genRand Next(83) re-roll while
 /// 43..=49.
 fn get_random_statue_style(gen_rand: &mut UnifiedRandom) -> i32 {
     let mut num = gen_rand.next_max(83);
@@ -655,7 +655,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `WorldGen.cs:37918-37926` — the style re-roll skips 43..=49.
+    /// `WorldGen.cs:38343-38351` - the style re-roll skips 43..=49.
     #[test]
     fn w4_d33_s126_the_style_reroll_range() {
         // Seed a stream and verify the result is never in 43..=49.

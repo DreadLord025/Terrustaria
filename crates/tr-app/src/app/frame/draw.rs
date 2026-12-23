@@ -7753,12 +7753,24 @@ impl App {
                                 // (`:55959`), the icon layers (`:55996`),
                                 // then the death duration (`:55984-55986`,
                                 // num19 wins over the revenge UseMouseOver).
-                                let fs_text = death_hover
-                                    .or(hover)
-                                    .or(pin_hover)
-                                    .or(head_hover)
-                                    .or(misc_hover)
-                                    .or(tile_hover);
+                                // `CoinLossRevengeSystem.cs:294`: `UseMouseOver`
+                                // clears the shared `mouseTextString`
+                                // (`mouseTextString = ""`) before the coin row,
+                                // so a hovered revenge marker (with no death
+                                // marker, `Main.cs:57515-57524`) drops the
+                                // tile/pin/head/misc hovers collected earlier;
+                                // only `MapIcons.Draw`'s own write (`hover`,
+                                // `:57528`) survives.
+                                let fs_text = if !death_hovered && revenge_hover.is_some() {
+                                    hover
+                                } else {
+                                    death_hover
+                                        .or(hover)
+                                        .or(pin_hover)
+                                        .or(head_hover)
+                                        .or(misc_hover)
+                                        .or(tile_hover)
+                                };
                                 // `Main.cs:55931-55954`: the local player's head
                                 // is drawn once by the 255-player loop above (the
                                 // `:5515-5535` block); the former second copy here
@@ -7775,6 +7787,7 @@ impl App {
                                             self.revenge_markers[i].coins_value,
                                             self.mouse_pos,
                                             num77,
+                                            num77.max(1e-6),
                                         );
                                     }
                                 }
@@ -7821,56 +7834,114 @@ impl App {
                                 // 255-player head loop (`Main.cs:55931-55976`,
                                 // above) replaces it — local + remote pins
                                 // with the team borders + name hovers.
-                                // `Main.cs:62160`: the fullscreen map's draw
-                                // tail runs `DrawPlayerChat` after `DrawMap`
-                                // — the chat log + input strip draw over the
-                                // map (the HUD is suppressed, the chat is
-                                // not). `DrawFPS` (`:62159`) rides
-                                // `showFrameRate` (F10, unported).
-                                self.chat.wave_color = self.mouse_text_color;
-                                ui::draw_chat(renderer, lookups, screen, &mut self.chat);
-                                // `Main.cs:63866-63867`: the deferred
-                                // `DrawPendingMouseText` (the map's own
-                                // `MouseText`, `:56046-56049`) and the thick
-                                // cursor, over the chat.
-                                if let Some(t) = fs_text {
-                                    crate::ui::text::hud_text(
+                                // `Main.cs:63862-63869`: the fullscreen map's
+                                // post-map batch is `UIScaleMatrix` +
+                                // `SetZoom_UI()`: `DrawFPS()` (`:63864`),
+                                // `DrawPlayerChat()` (`:63865`),
+                                // `DrawPendingMouseText()` (`:63866`) and
+                                // `DrawCursor(DrawThickCursor())` (`:63867`) in
+                                // logical UI coordinates. The port pins the
+                                // renderer's `ui_scale` to 1.0 for the map
+                                // (`draw.rs:1207-1212`), so every layer below
+                                // is laid out on the logical `close_screen` /
+                                // `close_mouse` and pre-multiplied by
+                                // `close_scale` (the same workaround
+                                // `draw_fullmap_close_button` uses).
+                                // `Main.cs:63864`: `DrawFPS` (`:21910-21945`),
+                                // `(4, screenHeight - 24)` logical.
+                                let show_fps = self.show_frame_rate || self.draw_diag > 0;
+                                if show_fps {
+                                    let text = draw_fps_text(
+                                        frame_rate_from_history(frame_history),
+                                        60,
+                                        liquids.num_liquid_total(),
+                                        self.gfx_quality.quality,
+                                    );
+                                    let c = self.mouse_text_color as f32 / 255.0;
+                                    hud_text(
                                         renderer,
                                         lookups,
-                                        self.mouse_pos.x + 12.0,
-                                        self.mouse_pos.y + 12.0,
-                                        0.85,
-                                        [1.0; 4],
-                                        &t,
+                                        4.0 * close_scale,
+                                        (close_screen.y - 24.0) * close_scale,
+                                        close_scale,
+                                        [c, c, c, c],
+                                        &text,
                                     );
                                 }
-                                // `Main.cs:56037-56040`: the vanilla cursor
-                                // over the fullscreen map — `DrawCursor(
-                                // DrawThickCursor())` with the thick border
-                                // ring (`Main.cs:48064-48134`) and the
-                                // `(2, 2)` bonus. `!Main.gameMenu &&
-                                // !Main.InGameUI.IsVisible` — the port draws
-                                // no in-game UI over the map (the options
-                                // window rides the inventory, which is shut).
+                                // `Main.cs:63865`: `DrawPlayerChat` on the
+                                // logical screen (the chat log + input strip
+                                // draw over the map; the HUD is suppressed,
+                                // the chat is not); `draw_chat` multiplies its
+                                // coordinates by the applied `ui_scale`.
+                                self.chat.wave_color = self.mouse_text_color;
+                                ui::draw_chat(
+                                    renderer,
+                                    lookups,
+                                    close_screen,
+                                    &mut self.chat,
+                                    close_scale,
+                                );
+                                // `Main.cs:63866-63867`: the deferred
+                                // `DrawPendingMouseText` (the map's own
+                                // `MouseText`, `:57578-57580`) through
+                                // `MouseTextInner` (`:20482-20610`: `mouse + 14`,
+                                // `+6` ThickMouse, `+34` held item, 40 px clamp,
+                                // `mouseTextColor`, four-way shadow at scale 1)
+                                // and the thick cursor, over the chat.
+                                if let Some(t) = fs_text {
+                                    crate::ui::tooltip::draw_mouse_text_scaled(
+                                        renderer,
+                                        lookups,
+                                        close_mouse,
+                                        &t,
+                                        close_screen,
+                                        ui::UiPulse {
+                                            text: self.mouse_text_color as f32 / 255.0,
+                                            // `Main.ThickMouse` +
+                                            // `!Main.mouseItem.IsAir`
+                                            // (`Main.cs:20489-20497`).
+                                            thick_mouse: ui::cursor::is_thick_mouse(
+                                                settings.mouse_border_color,
+                                            ),
+                                            holding_item: !self.mouse_item.is_air(),
+                                            ..ui::UiPulse::default()
+                                        },
+                                        close_scale,
+                                    );
+                                }
+                                // `Main.cs:63867`: `DrawCursor(DrawThickCursor())`
+                                // in the same `UIScaleMatrix` batch — the thick
+                                // border ring (`:48064-48134`) and the `(2, 2)`
+                                // bonus at the logical pointer, scaled by the
+                                // applied `Main.UIScale`. `!Main.gameMenu &&
+                                // !Main.InGameUI.IsVisible` — the port draws no
+                                // in-game UI over the map (the options window
+                                // rides the inventory, which is shut). The
+                                // rainbow test is `Player.hasRainbowCursor`
+                                // (`Player.cs:37333-37336`), which
+                                // `ui::has_rainbow_cursor` models over the
+                                // visible accessory slots only.
                                 let bonus = crate::ui::cursor::draw_thick(
                                     renderer,
                                     lookups,
                                     &self.cursor,
-                                    self.mouse_pos,
+                                    close_mouse,
                                     settings.mouse_border_color,
+                                    close_scale,
                                 );
                                 crate::ui::cursor::draw_with_bonus(
                                     renderer,
                                     lookups,
                                     &self.cursor,
-                                    self.mouse_pos,
+                                    close_mouse,
                                     bonus,
-                                    self.equip
-                                        .armor
-                                        .iter()
-                                        .chain(self.equip.misc_equips.iter())
-                                        .any(|s| s.kind == 5075 && s.count > 0),
+                                    ui::has_rainbow_cursor(
+                                        player.as_ref(),
+                                        &self.equip,
+                                        &hide_visible_accessory,
+                                    ),
                                     anim_time % 3600.0,
+                                    close_scale,
                                 );
                             }
                             // The `else if self.map_style == 1` minimap branch
@@ -9982,11 +10053,14 @@ mod audit3_f500_tests {
 #[cfg(test)]
 mod audit3_f551_tests {
     /// c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`) runs after the
-    /// interface layer walk even when `IngameFancyUI.Draw` stopped the walk at
-    /// layer 12 (`Main.cs:47386-47389`): the HUD branch keeps its own tick and
-    /// the post-branch arm covers the bestiary / in-world-keyboard frames
-    /// inside `DrawInterface`'s `!hideUI` (`:64039`) and `!mapFullscreen`
-    /// (`:64139`) gates.
+    /// interface layer walk even when the layer walk stopped at layer 12
+    /// (`Main.cs:47386-47389`): the HUD branch keeps its own tick (the bestiary
+    /// now draws through that branch, c1728) and the post-branch arm covers
+    /// only the frames that skip the HUD branch — the achievements/debug
+    /// overlays (`c1724`) and an in-world keyboard whose
+    /// `IngameFancyUI.Draw` returned false (`c1726`) — inside
+    /// `DrawInterface`'s `!hideUI` (`:64039`) and `!mapFullscreen` (`:64139`)
+    /// gates.
     #[test]
     fn c0152_coin_slot_anim_ticks_with_the_bestiary_open() {
         let src = include_str!("draw.rs");
@@ -9997,23 +10071,47 @@ mod audit3_f551_tests {
         assert!(first < menu_at, "the in-branch tick stays");
         let post = &src[menu_at..];
         let second_rel = post.find(call.as_str()).expect("the fancy-arm coin tick");
-        let second = menu_at + second_rel;
-        let gate = &src[first + call.len()..second];
-        let bestiary = ["self.", "bestiary_open)"].concat();
-        assert!(
-            gate.contains(bestiary.as_str()),
-            "the post-branch tick must cover the bestiary state"
-        );
-        let world_keyboard = [
-            "in_world_keyboard || (front.is_none() && self.",
-            "bestiary_open)",
-        ]
-        .concat();
-        assert!(src.contains(world_keyboard.as_str()));
         assert_eq!(
             post.matches(call.as_str()).count(),
             1,
             "one post-branch coin tick (no double tick for the normal HUD arm)"
+        );
+        let post_arm = &src[menu_at..menu_at + second_rel];
+        let gate_at = post_arm
+            .rfind("if menu.is_none()")
+            .expect("the post-arm gate");
+        let gate = &post_arm[gate_at..];
+        let fancy = ["fancy", "_ui_open"].concat();
+        assert!(
+            gate.contains(fancy.as_str()),
+            "the post-branch tick covers the fancy overlays that skip draw_hud"
+        );
+        let stopped_keyboard = ["in_world_keyboard && !", "keyboard_keeps_layers"].concat();
+        assert!(
+            gate.contains(stopped_keyboard.as_str()),
+            "the post-branch tick covers an in-world keyboard that stops layer 12"
+        );
+        let double_bestiary = ["front.is_none() && self.", "bestiary_open"].concat();
+        assert!(
+            !src.contains(double_bestiary.as_str()),
+            "the bestiary ticks once inside the HUD branch (c1728)"
+        );
+    }
+
+    /// c1726 — `IngameFancyUI.Draw` (`IngameFancyUI.cs:190-203`) returns true
+    /// for the in-world keyboard when `Main.screenWidth >= 1705 ||
+    /// !PlayerInput.UsingGamepad`, keeping the interface layer walk alive past
+    /// layer 12 (the HUD layers 13+ still draw); the port has no gamepad, so
+    /// `!UsingGamepad` holds and the keyboard never suppresses the HUD.
+    #[test]
+    fn c1726_keyboard_keeps_layers_per_screen_width_or_gamepad() {
+        use super::fancy_keyboard_continues_layers;
+        assert!(fancy_keyboard_continues_layers(1705.0, true));
+        assert!(fancy_keyboard_continues_layers(2000.0, true));
+        assert!(!fancy_keyboard_continues_layers(1704.0, true));
+        assert!(
+            fancy_keyboard_continues_layers(800.0, false),
+            "no gamepad input keeps the HUD at any width"
         );
     }
 

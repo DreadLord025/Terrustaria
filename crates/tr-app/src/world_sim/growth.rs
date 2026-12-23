@@ -162,7 +162,7 @@ impl GrowthInlineSink<'_> {
         std::mem::swap(&mut self.app.world, world);
         let key = RngKey::UpdateWorldGen;
         *self.app.rngs.stream(key) = rng.clone();
-        let out = f(self.app);
+        let out = f(&mut *self.app);
         *rng = self.app.rngs.stream(key).clone();
         std::mem::swap(&mut self.app.world, world);
         out

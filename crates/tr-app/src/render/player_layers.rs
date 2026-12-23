@@ -997,6 +997,12 @@ pub(crate) struct MountDraw {
     /// the Scutlix (mount 9) drawType 3 gate (`== 0` draws nothing) and its
     /// White-scaled `A = 0` tint.
     pub(crate) ability_charge_ratio: f32,
+    /// `DrillMountData.outerRingRotation` (`Mount.cs:5873-5885`): the Drill
+    /// (8) drawType 0 rotation (`Mount.cs:5879`).
+    pub(crate) drill_outer_ring_rotation: f32,
+    /// `DrillMountData.diodeRotation` (`Mount.cs:5882`): the Drill (8)
+    /// drawType 3 rotation (`diodeRotation - fullRotation`).
+    pub(crate) drill_diode_rotation: f32,
 }
 
 /// `PlayerDrawSet.SelectedDrawnProjectile` (`PlayerDrawSet.cs:262`): the
@@ -5765,23 +5771,6 @@ fn item_draw_offset_color(
     (off, color)
 }
 
-/// `Item.SetDefaults`'s `Item.color` rows (`Item.cs:1600` Iron Bar, `:1614`
-/// Gel, `:2028` Starfury, `:4546` Shark Fin, `:4164/4204/9438/23336/24285/
-/// 33220` the glowsticks/Ghost Wings `(255,255,255,0)` rows). Mirrors
-/// `render/te_furniture.rs`'s `te_item_color` until the registry carries the
-/// `ItemDef.color` column (`a16-f01-3`); `[0; 4]` is `Color.Transparent`
-/// (`default(Color)`), which skips the `PlayerDrawLayers.cs:3467/3494` pass.
-fn held_item_second_color(kind: u16) -> [u8; 4] {
-    match kind {
-        22 => [160, 145, 130, 110],
-        23 => [0, 80, 255, 100],
-        65 => [150, 150, 150, 0],
-        319 => [123, 167, 163, 255],
-        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
-        _ => [0; 4],
-    }
-}
-
 /// `Color.Lerp(a, b, amount)` in XNA byte space: each channel is
 /// `(byte)(a + (b - a) * amount)`.
 fn lerp_color_bytes(a: [f32; 4], b: [f32; 4], amount: f32) -> [f32; 4] {
@@ -6544,23 +6533,126 @@ fn held_item_layers_inner(
             if matches!(s.item_type, 5670 | 5671) {
                 let shoot = def.and_then(|d| d.projectile).unwrap_or(0);
                 let c = crate::ui::slot::phase_color(shoot, s.misc_counter, true);
-                colors.push([
+                let c = [
                     c[0] as f32 / 255.0,
                     c[1] as f32 / 255.0,
                     c[2] as f32 / 255.0,
                     c[3] as f32 / 255.0,
-                ]);
+                ];
+                // `:3505-3506`: the second `drawColor` glow is stealthed too.
+                colors.push(held_item_stealth_color(s, c, flag, flag2, ranged));
             }
             for color in colors {
                 out.push(LayerSprite {
                     part: PlayerPart::HeldItem,
                     pos: top_left,
-                    size: [w, h],
+                    size: [ws, hs],
                     uv: glow_uv,
                     color,
                     rotation,
                     dye: 0,
                 });
+            }
+        }
+    }
+    // `:3511-3539`: item 5462's charged-shot muzzle — while the selected
+    // drawn projectile is active type 1040 a four-copy `GlowMask` ring sits
+    // behind the grip and two `Extra[174]` bursts sit 37 px along the aim.
+    if s.item_type == 5462 {
+        if let Some(p) = s.selected_drawn_projectile {
+            if p.active && p.kind == 1040 {
+                let from_value = p.ai1;
+                let remap = |v: f32, f0: f32, f1: f32, t0: f32, t1: f32| -> f32 {
+                    let t = ((v - f0) / (f1 - f0)).clamp(0.0, 1.0);
+                    t0 + (t1 - t0) * t
+                };
+                let amount = remap(from_value, 0.0, 30.0, 0.0, 1.0);
+                let l = |a: u8, b: u8| -> f32 {
+                    (a as f32 + (b as f32 - a as f32) * amount) as i32 as u8 as f32 / 255.0
+                };
+                let ring_color = [l(255, 255), l(180, 255), l(60, 255), l(0, 0)];
+                let num12 = remap(from_value, 20.0, 26.0, 0.0, 1.0)
+                    * remap(from_value, 26.0, 32.0, 1.0, 0.0);
+                let num13 = remap(from_value, 23.0, 29.0, 0.0, 1.0);
+                let num13 = 1.0 - (1.0 - num13) * (1.0 - num13);
+                let num14 = num13;
+                let num15 = scale * (1.0 + num14 * 0.3);
+                let sc = |c: [f32; 4]| -> [f32; 4] {
+                    let bytes = [
+                        (c[0].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+                        (c[1].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+                        (c[2].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+                        (c[3].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+                    ];
+                    let s2 = crate::render::special_tiles::xna_scale_color(bytes, num12);
+                    [
+                        s2[0] as f32 / 255.0,
+                        s2[1] as f32 / 255.0,
+                        s2[2] as f32 / 255.0,
+                        s2[3] as f32 / 255.0,
+                    ]
+                };
+                let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+                let (sin_r, cos_r) = rotation.sin_cos();
+                if let Some(glow) = def
+                    .filter(|d| d.glow_mask >= 0)
+                    .and_then(|d| a.and_then(|a| player_glow_tex(a, d.glow_mask as u16)))
+                {
+                    let v = crate::bow_launch::rotated_by(
+                        Vec2::new(dir, -grav),
+                        rotation as f64,
+                    );
+                    let dist = num15 * 4.0 + 3.0;
+                    let position = [anchor[0] - v.x * dist, anchor[1] - v.y * dist];
+                    let ox = origin[0] * num15;
+                    let oy = origin[1] * num15;
+                    let tl = [
+                        position[0] - (ox * cos_r - oy * sin_r),
+                        position[1] - (ox * sin_r + oy * cos_r),
+                    ];
+                    let uv_g = flip_uv_v(
+                        flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip_h),
+                        flip_v,
+                    );
+                    let gcol = sc(ring_color);
+                    for _ in 0..4u32 {
+                        out.push(LayerSprite {
+                            part: PlayerPart::HeldItem,
+                            pos: tl,
+                            size: [w * num15, h * num15],
+                            uv: uv_g,
+                            color: gcol,
+                            rotation,
+                            dye: 0,
+                        });
+                    }
+                }
+                if let Some(extra) = a.and_then(|a| a.extra_174) {
+                    let v = crate::bow_launch::rotated_by(
+                        Vec2::new(37.0 * dir, -37.0 * grav),
+                        rotation as f64,
+                    );
+                    let position2 = [anchor[0] + v.x * scale, anchor[1] + v.y * scale];
+                    let num18 = (1.0 - num14) * 0.85;
+                    let fw = extra.w;
+                    let fh = extra.h;
+                    let uv_full = flip_uv_v(flip_uv(extra.uv, flip_h), flip_v);
+                    for (s18, col) in [
+                        (num18, sc(ring_color)),
+                        (num18 * 0.92, sc([1.0, 1.0, 1.0, 1.0])),
+                    ] {
+                        let o = [fw * 0.5 * s18, fh * 0.5 * s18];
+                        out.push(LayerSprite {
+                            part: PlayerPart::HeldItem,
+                            pos: [position2[0] - o[0], position2[1] - o[1]],
+                            size: [fw * s18, fh * s18],
+                            uv: uv_full,
+                            color: col,
+                            rotation: 0.0,
+                            dye: 0,
+                        });
+                    }
+                }
             }
         }
     }
@@ -6593,6 +6685,7 @@ fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
     }
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     let (w, h) = (s.item_size[0], s.item_size[1]);
+    let scale = s.item_scale;
     let (_, mut anchor, _) = held_item_anchor(s);
     // The claw call (`LegacyPlayerRenderer.cs:241`) sits inside the
     // TorsoPlus/Minus pair (`:205-246`), so the seated torsoOffset applies.
@@ -6602,20 +6695,28 @@ fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
     // claw anchor is int-truncated toward zero before the rotated origin
     // subtraction.
     let anchor = [(anchor[0] as i32) as f32, (anchor[1] as i32) as f32];
-    // `:3876`: `origin = (W*0.5 − W*0.5*dir, gravDir != -1f ? H : 0)`.
-    let origin = [
-        w * 0.5 - w * 0.5 * dir,
-        if s.grav_dir != -1.0 { h } else { 0.0 },
-    ];
+    // `:3876`: `origin = (W*0.5 − W*0.5*dir, gravDir != -1f ? H : 0)`;
+    // `:3877-3880`: a display doll / inanimate takes the vector3 grip.
+    let origin = if s.is_display_doll_or_inanimate {
+        [
+            if dir < 0.0 { w - 6.0 } else { 6.0 },
+            h - 6.0,
+        ]
+    } else {
+        [
+            w * 0.5 - w * 0.5 * dir,
+            if s.grav_dir != -1.0 { h } else { 0.0 },
+        ]
+    };
     let rotation = s.item_rotation;
     let (sin, cos) = rotation.sin_cos();
     Some(LayerSprite {
         part: PlayerPart::HeldItem,
         pos: [
-            anchor[0] - (origin[0] * cos - origin[1] * sin),
-            anchor[1] - (origin[0] * sin + origin[1] * cos),
+            anchor[0] - (origin[0] * scale * cos - origin[1] * scale * sin),
+            anchor[1] - (origin[0] * scale * sin + origin[1] * scale * cos),
         ],
-        size: [w, h],
+        size: [w * scale, h * scale],
         uv: flip_uv(uv, dir < 0.0),
         color: held_item_color(s),
         rotation,
@@ -9676,6 +9777,14 @@ mod tests {
             player_glow: Vec::new(),
             extra_73: None,
             extra_143: None,
+            extra_77: None,
+            extra_90: None,
+            extra_214: None,
+            extra_284: None,
+            extra_300: None,
+            extra_276: None,
+            extra_100: None,
+            jack_hat: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -10602,6 +10711,8 @@ mod tests {
             player_offset: 0,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.c_head = 7;
@@ -11150,6 +11261,8 @@ mod tests {
             player_offset: 30,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -11171,6 +11284,8 @@ mod tests {
             player_offset: 30,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -11192,6 +11307,8 @@ mod tests {
             player_offset: 30,
             frame_extra: 0,
             is_idle: true,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -11229,6 +11346,8 @@ mod tests {
             player_offset: 30,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let sprite = mount_layer(&s, &a, false).expect("the unicorn draws its back strip");
@@ -11260,6 +11379,8 @@ mod tests {
             player_offset: 14,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         assert!(mount_layer(&s, &a, false).is_none(), "no back sheet");
@@ -11283,6 +11404,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let rat = mount_strip(&s, &a, 2).expect("the rat front strip");
@@ -11304,6 +11427,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let bat = mount_strip(&s, &a, 2).expect("the bat front strip");
@@ -11317,6 +11442,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let pixie = mount_strip(&s, &a, 2).expect("the pixie front strip");
@@ -11342,6 +11469,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let base = mount_strip(&s, &a, 2).expect("pixie front");
@@ -11367,6 +11496,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 16,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let glow = mount_strip(&s, &a, 3).expect("UFO glow");
@@ -11385,6 +11516,8 @@ mod tests {
             frame_extra: 0,
             player_offset: 4,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let front = mount_strip(&s, &a, 2).expect("drill seat");
@@ -11401,6 +11534,8 @@ mod tests {
                 frame_extra: 0,
                 player_offset: 0,
                 is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
                 ability_charge_ratio: 0.0,
             });
             assert!(
@@ -11408,6 +11543,50 @@ mod tests {
                 "mount {id} drawType 3 skips at shadow != 0"
             );
         }
+    }
+
+    /// Audit 4 c20325 / c20324 / c20327 — `Mount.Draw`'s Scutlix (mount 9)
+    /// drawType 3 gate and tint (`Mount.cs:5799-5808`) and the glow-mask
+    /// second pass (`:5574-5596`, `:5826`, `:5998-6002`).
+    #[test]
+    fn c20325_mount_glow_pass_and_scutlix_charge_gate() {
+        let mut a = fixture();
+        let mut s = state();
+        s.light = [0.4, 0.5, 0.6];
+        let base_m = MountDraw {
+            id: 9,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
+            ability_charge_ratio: 0.0,
+        };
+        s.mount = Some(base_m);
+        // `:5802-5805`: `_abilityCharge == 0` -> `return` (no drawType 3).
+        assert!(mount_strip(&s, &a, 3).is_none(), "charge 0 hides the eye strip");
+        assert!(mount_strip(&s, &a, 2).is_some(), "the body strip still draws");
+        // `:5806-5807`: `Color.White * (charge / max)`, `A = 0`.
+        s.mount = Some(MountDraw { ability_charge_ratio: 0.25, ..base_m });
+        let eye = mount_strip(&s, &a, 3).expect("the charged eye strip");
+        assert!((eye.color[0] - 63.0 / 255.0).abs() < 1e-6, "255 * 0.25 truncated");
+        assert_eq!(eye.color[3], 0.0);
+        // Glow pass: the Drill (8) front glow `Mount_Glow_DrillSeat`.
+        s.mount = Some(MountDraw { id: 8, ..base_m });
+        let sheet = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 400.0, h: 224.0 });
+        a.mount_front_glow = std::array::from_fn(|_| sheet);
+        let glow = mount_glow_strip(&s, &a, 2).expect("the drill seat glow");
+        let strip = mount_strip(&s, &a, 2).unwrap();
+        assert_eq!(glow.uv, strip.uv);
+        assert_eq!(glow.pos, strip.pos);
+        // `:5826`: `drawColor * 0.25 + 0.75`, times `drawColor.A / 255`.
+        assert!((glow.color[0] - (0.4 * 0.25 + 0.75)).abs() < 1e-6);
+        assert!((glow.color[1] - (0.5 * 0.25 + 0.75)).abs() < 1e-6);
+        assert!((glow.color[3] - 1.0).abs() < 1e-6);
+        // Missing glow asset -> no second pass.
+        a.mount_front_glow = std::array::from_fn(|_| None);
+        assert!(mount_glow_strip(&s, &a, 2).is_none());
     }
 
     #[test]
@@ -11759,6 +11938,14 @@ mod player_draw_tests {
             player_glow: Vec::new(),
             extra_73: None,
             extra_143: None,
+            extra_77: None,
+            extra_90: None,
+            extra_214: None,
+            extra_284: None,
+            extra_300: None,
+            extra_276: None,
+            extra_100: None,
+            jack_hat: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -12447,6 +12634,8 @@ mod player_draw_tests {
             player_offset: 30,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.shield = 1;
@@ -12518,6 +12707,8 @@ mod player_draw_tests {
             player_offset: 0,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -12567,6 +12758,8 @@ mod player_draw_tests {
             player_offset: 0,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         // A helmet is the only player layer 54 leaves visible.
@@ -12657,6 +12850,8 @@ mod player_draw_tests {
             player_offset: 0,
             frame_extra: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         };
         s.mount = Some(mount54);
@@ -12761,6 +12956,8 @@ mod player_draw_tests {
             frame_extra: 3,
             player_offset: 4,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let bee = mount_strip(&s, &a, 1).expect("the bee wings strip");
@@ -12775,6 +12972,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.body_frame = 2;
@@ -12793,6 +12992,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: true,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.swing = 0.0;
@@ -12807,6 +13008,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 30,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         assert!(mount_strip(&s, &a, 1).is_none(), "no back extra");
@@ -12834,6 +13037,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -12850,6 +13055,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let out = assemble_layers(&s, &a);
@@ -12874,6 +13081,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.use_style = 8;
@@ -12936,6 +13145,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.hand_on = 8;
@@ -13006,6 +13217,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.swing = 0.5;
@@ -13031,6 +13244,8 @@ mod player_draw_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         s.use_style = 2;
@@ -14162,6 +14377,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 30,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let l = solar_shield_layer(&s, &a).expect("solar shield");
@@ -14300,6 +14517,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let rat = eyebrella_layers(&s, &a);
@@ -14312,6 +14531,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let rat4 = eyebrella_layers(&s, &a);
@@ -14328,6 +14549,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let raptor = eyebrella_layers(&s, &a);
@@ -14366,6 +14589,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         });
         let m = ctg_layers(&s, &a);
@@ -14575,6 +14800,8 @@ mod w5_player_visual_tests {
             frame_extra: 0,
             player_offset: 0,
             is_idle: false,
+                    drill_outer_ring_rotation: 0.0,
+                    drill_diode_rotation: 0.0,
             ability_charge_ratio: 0.0,
         };
         let visible = |l: &LayerSprite| l.color != [0.0, 0.0, 0.0, 0.0];

@@ -542,7 +542,8 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // gate is `Main.SmartCursorShowing` (`:2197`, written by
     // `SmartCursorHelper.cs:161`) and `!player.dead` (`:47850`).
     //
-    // The box draws BEFORE the outline (it is a separate, always-on overlay;
+    // The box is a separate, always-on overlay drawn AFTER the outline
+    // (C# `DrawSmartCursor`'s own `spriteBatch` opened after the world;
     // the smart-interact ring only exists when a coords list is filled).
     let mut quads = 0u32;
     // `Main.DrawSmartCursor` opens its own `spriteBatch.Begin(... ZoomMatrix)`

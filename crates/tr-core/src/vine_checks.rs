@@ -1,18 +1,18 @@
 //! The vine lifecycle checks that feed the draw frames (W4-g83): the C#
 //! `WorldGen.TileFrame` non-solid arm runs `CheckVines` on every `IsVine`
-//! cell (`WorldGen.cs:81375-81378`), and `TileFrameImportant`'s case 549 runs
-//! `CheckUnderwaterPlant` (`:84972-84974`). Both decide the cell's TYPE and
+//! cell (`WorldGen.cs:82884-82887`), and `TileFrameImportant`'s case 549 runs
+//! `CheckUnderwaterPlant` (`:86483-86485`). Both decide the cell's TYPE and
 //! FRAME — the inputs the vine draw passes (`render::vines`) read — so they
 //! are the draw residuals' framing half.
 //!
-//! * [`check_vines`] (`WorldGen.cs:84858-84960`): the type-conversion ladder
+//! * [`check_vines`] (`WorldGen.cs:86369-86471`): the type-conversion ladder
 //!   — a vine hanging under a foreign grass converts to that grass's vine
 //!   (the glowing-mushroom 70/528 → 528 arm included), and a vine with no
 //!   valid support dies. Returns `false` when the cell changed (converted or
 //!   killed), exactly like the C# (`TileFrame` then skips the cosmetic
-//!   framing, `:81375-81378`).
-//! * [`can_underwater_plant_grow_here`] (`WorldGen.cs:58542-58576`) +
-//!   [`check_underwater_plant`] (`:58578-58627`): the seaweed (549) validity
+//!   framing, `:82884-82887`).
+//! * [`can_underwater_plant_grow_here`] (`WorldGen.cs:59133-59168`) +
+//!   [`check_underwater_plant`] (`:59170-59219`): the seaweed (549) validity
 //!   + the TIP-FRAME variants — `frameX` column 0 (lone), 1-7 (a 549 above)
 //!   or 7-12 (a 549 below), re-rolled with `genRand.Next(1,8)` / `Next(7,13)`
 //!   when the column disagrees with the neighbours. These columns are the
@@ -215,7 +215,7 @@ pub fn check_vines_record(
     (true, records)
 }
 
-/// `WorldGen.CanUnderwaterPlantGrowHere` (`WorldGen.cs:58542-58576`): the
+/// `WorldGen.CanUnderwaterPlantGrowHere` (`WorldGen.cs:59133-59168`): the
 /// seaweed (549) placement validity. `ignore_self` skips the "cell already
 /// active" gate (the `CheckUnderwaterPlant` re-validation passes `true`).
 ///
@@ -231,16 +231,16 @@ pub fn can_underwater_plant_grow_here(
     y: i32,
     ignore_self: bool,
 ) -> bool {
-    // `if (!InWorld(x, y, 50)) return false;` (`:58544-58547`).
+    // `if (!InWorld(x, y, 50)) return false;` (`:59135-59138`).
     if !in_world(world, x, y, 50) {
         return false;
     }
-    // `if (!ignoreSelf && tileSafely.active()) return false;` (`:58548-58552`).
+    // `if (!ignoreSelf && tileSafely.active()) return false;` (`:59140-59143`).
     if !ignore_self && world.tile(x, y).is_some_and(|t| t.active()) {
         return false;
     }
     // `for (i = 0; i < 3; i++) { tile = GetTileSafely(x, y - i);
-    // if (liquid == 0 || liquidType() != 0) return false; }` (`:58553-58560`).
+    // if (liquid == 0 || liquidType() != 0) return false; }` (`:59144-59151`).
     // `liquidType() == 0` is water — the port's `liquid_kind() == Water`
     // (no lava/honey/shimmer flag).
     for dy in 0..3 {
@@ -252,7 +252,7 @@ pub fn can_underwater_plant_grow_here(
         }
     }
     // `tile2 = GetTileSafely(x, y + 1); if (!tile2.nactive()) return false;`
-    // (`:58561-58565`).
+    // (`:59152-59156`).
     let below_ok = world
         .tile(x, y + 1)
         .is_some_and(|t| t.active() && !t.inactive());
@@ -260,7 +260,7 @@ pub fn can_underwater_plant_grow_here(
         return false;
     }
     // `if ((!Conversion.Sand[tile2.type] || !TopEdgeCanBeAttachedTo(x, y+1))
-    // && type != tile2.type) return false;` (`:58566-58569`).
+    // && type != tile2.type) return false;` (`:59157-59160`).
     let below_kind = safe_kind(world, x, y + 1);
     let sand_attach =
         td::SET_CONVERSION_SAND.has(below_kind) && crate::torch::top_edge_can_be_attached_to(world, x, y + 1);
@@ -268,7 +268,7 @@ pub fn can_underwater_plant_grow_here(
         return false;
     }
     // `wall = GetTileSafely(x, y).wall; if (wall != 0 && (uint)(wall-63) > 6
-    // && (uint)(wall-80) > 1) return false;` (`:58570-58574`) — the whitelist
+    // && (uint)(wall-80) > 1) return false;` (`:59161-59166`) — the whitelist
     // is 0, 63..=69, 80..=81.
     let wall = world.tile(x, y).map(|t| t.wall).unwrap_or(0);
     if wall != 0 && !(63..=69).contains(&wall) && !(80..=81).contains(&wall) {
@@ -411,8 +411,8 @@ mod tests {
     // ---- CheckVines: the type-conversion ladder ----
 
     // A jungle vine 62 under jungle grass 60 is unchanged (`type == num`
-    // early-return, `:84870`); under dirt 2 it converts to the plain vine 52
-    // (the `flag3` arm, `:84907-84910`) and returns false.
+    // early-return, `:86381`); under dirt 2 it converts to the plain vine 52
+    // (the `flag3` arm, `:86418-86421`) and returns false.
     #[test]
     fn w4_g83_check_vines_converts_to_the_support_family() {
         let mut w = world();
@@ -428,7 +428,7 @@ mod tests {
 
     // The glowing-mushroom arm: a 528 vine under mushroom grass 70 is
     // unchanged; a 62 vine under 70 converts to 528 (the `num4` arm wins over
-    // the jungle arm in the last-write order, `:84887-84898`).
+    // the jungle arm in the last-write order, `:86398-86409`).
     #[test]
     fn w4_g83_check_vines_the_glowing_mushroom_arm() {
         let mut w = world();
@@ -456,8 +456,8 @@ mod tests {
     }
 
     // The plain arm excludes the flower: a 382 vine under dirt 2 does NOT
-    // convert to 52 (`flag3 && type != 382`, `:84907`); the 382 support gate
-    // accepts num 2/477/192 (`:84926`), so dirt 2 is valid and it survives.
+    // convert to 52 (`flag3 && type != 382`, `:86418`); the 382 support gate
+    // accepts num 2/477/192 (`:86437`), so dirt 2 is valid and it survives.
     // Pin: 382 under 2 stays 382.
     #[test]
     fn w4_g83_check_vines_the_flower_survives_dirt() {
@@ -469,8 +469,8 @@ mod tests {
     }
 
     // The support kill: a 528 vine under stone 1 (no family flag → num6 = 0)
-    // dies (`:84938`). NOTE: under dirt 2 it would CONVERT to 52 first (the
-    // plain arm `:84907` fires before the kill gates) — the kill only fires
+    // dies (`:86449`). NOTE: under dirt 2 it would CONVERT to 52 first (the
+    // plain arm `:86418` fires before the kill gates) — the kill only fires
     // when no conversion applies.
     #[test]
     fn w4_g83_check_vines_kills_the_unsupported_mushroom_vine() {
@@ -480,7 +480,7 @@ mod tests {
         assert!(!check_vines(&mut w, 60, 61, 528, &mut rng()), "528 under stone: dies");
         assert!(!w.tile(60, 61).unwrap().active(), "the cell is killed");
         // Under dirt the 528 CONVERTS to the plain vine 52 instead (the
-        // ladder runs before the kill gates, `:84915-84920`).
+        // ladder runs before the kill gates, `:86426-86431`).
         let mut w2 = world();
         put(&mut w2, 60, 60, 2);
         put(&mut w2, 60, 61, 528);
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(w2.tile(60, 61).unwrap().kind, 52, "dirt converts 528 → 52");
     }
 
-    // A vine with no support above (inactive) dies (`num == -1`, `:84922`).
+    // A vine with no support above (inactive) dies (`num == -1`, `:86433`).
     #[test]
     fn w4_g83_check_vines_kills_the_floating_vine() {
         let mut w = world();
@@ -497,7 +497,7 @@ mod tests {
         assert!(!w.tile(60, 61).unwrap().active());
     }
 
-    // A bottom-sloped support reads as absent (`!bottomSlope` gate, `:84866`)
+    // A bottom-sloped support reads as absent (`!bottomSlope` gate, `:86377`)
     // → the vine dies.
     #[test]
     fn w4_g83_check_vines_a_bottom_slope_support_is_absent() {
@@ -510,7 +510,7 @@ mod tests {
         assert!(!w.tile(60, 61).unwrap().active());
     }
 
-    // An actuated (inactive) support reads as absent (`nactive`, `:84866`).
+    // An actuated (inactive) support reads as absent (`nactive`, `:86377`).
     #[test]
     fn w4_g83_check_vines_an_actuated_support_is_absent() {
         let mut w = world();
@@ -533,7 +533,7 @@ mod tests {
         }
         put(&mut w, 60, 61, 53); // sand floor (conversion sand)
         // The plant cell must KEEP its water: the C# validity gate reads the
-        // cell itself (`liquid != 0`, `WorldGen.cs:58553-58560`), so a plain
+        // cell itself (`liquid != 0`, `WorldGen.cs:59144-59151`), so a plain
         // `put` (which replaces the whole `Tile`, drying it) would make every
         // `seaweed_world` invalid before the test starts.
         plant(&mut w, 60, 60, 549);
@@ -625,7 +625,7 @@ mod tests {
         assert!((126..=216).contains(&fx) && fx % 18 == 0, "column 7-12, got {fx}");
     }
 
-    // The above-arm wins over the below-arm (the C# else-if, `:58597/58608`):
+    // The above-arm wins over the below-arm (the C# else-if, `:59189/59200`):
     // with 549 both above and below, the column lands in 1-7, not 7-12.
     #[test]
     fn w4_g83_the_above_arm_wins_over_the_below_arm() {
@@ -683,10 +683,10 @@ mod tests {
     /// W4-g83 census pin: the frame-important asymmetry that routes the two
     /// checks — the seaweed 549 IS frame-important (`Main.cs:7373`, so
     /// `TileFrame` dispatches `TileFrameImportant` case 549 →
-    /// `CheckUnderwaterPlant`, `WorldGen.cs:84972-84974`), while NONE of the
+    /// `CheckUnderwaterPlant`, `WorldGen.cs:86483-86485`), while NONE of the
     /// 8 vine kinds is (no `tileFrameImportant[52/62/…]` write exists in
     /// `Main.cs` — they ride `TileFrame`'s non-solid `IsVine` arm,
-    /// `:81375-81378`). The port-only `frame_important[vine]` write is
+    /// `:82884-82887`). The port-only `frame_important[vine]` write is
     /// DROPPED at wiring (contract §2, wire phase 2 —
     /// `vine_growth::plant_vine` / `growth.rs::grow_vine_arm` no longer set
     /// it; the dispatch gate admits the vine kinds explicitly).

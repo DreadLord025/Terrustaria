@@ -1652,12 +1652,13 @@ impl CaptureCamera {
         self.tiles_processed / self.total_tiles
     }
 
-    /// `FinishCapture` (`CaptureCamera.cs:370-398`) minus the PNG write
-    /// retry loop (the seam's save path owns the file IO): the scaled output
-    /// buffer is parked for the App's save seam (`take_output_image`), the
-    /// camera output drops and the settings clear (so `IsCapturing` clears on
-    /// this tick, C# `:396`). `CaptureManager::draw_tick` runs
-    /// `CaptureInterface.EndCamera` (`:390-391`) on the same tick.
+    /// `FinishCapture` (`CaptureCamera.cs:373-401`) — the PNG write (with its
+    /// bounded retry, `:377-389`) is the App seam's (`capture_driver.rs`):
+    /// the scaled output buffer is parked for the App's save seam
+    /// (`take_output_image`), the camera output drops and the settings clear
+    /// (so `IsCapturing` clears on this tick, C# `:400`).
+    /// `CaptureManager::draw_tick` runs `CaptureInterface.EndCamera`
+    /// (`:394`) on the same tick.
     pub(crate) fn finish_capture(&mut self) {
         if self.output_image_size.0 > 0 && self.output_image_size.1 > 0 {
             let (w, h) = self.output_image_size;
@@ -1813,13 +1814,17 @@ impl CaptureManager {
             // `CaptureManager.Instance.Capture(CameraSettings)` (`:1537`).
             // C# throws `InvalidOperationException` on a second start
             // (`CaptureCamera.cs:114-117`); this frame path has no error
-            // channel, so keep the active capture and surface the invariant
-            // in debug builds instead of silently discarding it.
-            let start_result = self.camera.capture(settings);
-            debug_assert!(
-                start_result.is_ok(),
-                "capture start rejected ({start_result:?}); C# throws InvalidOperationException"
-            );
+            // channel, so keep the active capture and report the rejection in
+            // release builds too instead of only debug_assert!.
+            if let Err(err) = self.camera.capture(settings) {
+                debug_assert!(
+                    false,
+                    "capture start rejected ({err:?}); C# throws InvalidOperationException"
+                );
+                eprintln!(
+                    "capture start rejected ({err:?}); C# would throw InvalidOperationException"
+                );
+            }
         }
         let finished = self.camera.draw_tick(renderer);
         if finished {
@@ -1862,7 +1867,7 @@ mod tests {
 
     // --- CaptureBiome -------------------------------------------------------
 
-    /// `GetCaptureBiome`'s explicit arms (`CaptureBiome.cs:113-138`).
+    /// `GetCaptureBiome`'s explicit arms (`CaptureBiome.cs:110-135`).
     #[test]
     fn s1_e_17_biome_choice_arms_match_the_styles_table() {
         let pick = |choice| CaptureBiome::get_capture_biome(choice, 0, 0, 0.0, [0; 3]);
@@ -1877,7 +1882,7 @@ mod tests {
         assert_eq!(pick(10), CaptureBiome::UNDERGROUND_DESERT);
         assert_eq!(pick(11), CaptureBiome::OCEAN);
         assert_eq!(pick(12), CaptureBiome::MUSHROOM);
-        // The Styles constants themselves (`:58-73`).
+        // The Styles constants themselves (`CaptureBiome.cs:24-54`).
         assert_eq!(CaptureBiome::CORRUPTION.background_index, 1);
         assert_eq!(CaptureBiome::CORRUPTION.water_style, 2);
         assert_eq!(CaptureBiome::CORRUPTION.tile_color, TileColorStyle::Corrupt);
@@ -1886,7 +1891,7 @@ mod tests {
         assert_eq!(CaptureBiome::MUSHROOM.tile_color, TileColorStyle::Mushroom);
     }
 
-    /// The automated fall-through (`CaptureBiome.cs:139-152`): location
+    /// The automated fall-through (`CaptureBiome.cs:137-149`): location
     /// first, then water, then the treeX purity split.
     #[test]
     fn s1_e_17_automated_biome_falls_through_location_water_purity() {
@@ -1895,7 +1900,7 @@ mod tests {
             CaptureBiome::get_capture_biome(-1, 3, 5, 0.0, [0; 3]),
             CaptureBiome::JUNGLE
         );
-        // The desert-variant group 2/5/13/14 (`:184-188`).
+        // The desert-variant group 2/5/13/14 (`:181-185`).
         for bg in [2, 5, 13, 14] {
             assert_eq!(
                 CaptureBiome::get_capture_biome(-1, bg, 0, 0.0, [0; 3]),
@@ -1925,7 +1930,7 @@ mod tests {
             CaptureBiome::get_capture_biome(-1, 99, 0, 350.0 * 16.0, tree_x),
             CaptureBiome::PURITY4
         );
-        // Choice 1 (Purity) runs the same treeX split (`:115-116`).
+        // Choice 1 (Purity) runs the same treeX split (`:112-113`).
         assert_eq!(
             CaptureBiome::get_capture_biome(1, 3, 5, 150.0 * 16.0, tree_x),
             CaptureBiome::PURITY2
@@ -1934,7 +1939,7 @@ mod tests {
 
     // --- the interface state machine ----------------------------------------
 
-    /// `ToggleCamera` (`CaptureInterface.cs:1039-1059`): the sound edge,
+    /// `ToggleCamera` (`CaptureInterface.cs:1054-1074`): the sound edge,
     /// the JustActivated latch, the CameraLock gate.
     #[test]
     fn s1_e_17_toggle_camera_edges_and_latches() {
@@ -1952,7 +1957,7 @@ mod tests {
         assert!(!i.active);
     }
 
-    /// `Update`'s F4 toggle edge (`:983-988`): the held-key gate, the
+    /// `Update`'s F4 toggle edge (`:997-1002`): the held-key gate, the
     /// mouse-item gate, the dead/ghost gates.
     #[test]
     fn s1_e_17_f4_toggle_respects_the_gates() {
@@ -1992,7 +1997,7 @@ mod tests {
         assert!(!i.active);
     }
 
-    /// `EdgePlacement` (`:105-139`): left pins A, right pins B at the
+    /// `EdgePlacement` (`:97-131`): left pins A, right pins B at the
     /// MouseWorld tile; the fluff-40 clamp rides after.
     #[test]
     fn s1_e_17_edge_selection_pins_and_clamps() {
@@ -2028,7 +2033,7 @@ mod tests {
         assert_eq!(i.edge_b, (40, 40));
     }
 
-    /// `GetArea` (`:970-973`) and `ResetFocus` (`:1502-1508`).
+    /// `GetArea` (`:980-987`) and `ResetFocus` (`:1530-1536`).
     #[test]
     fn s1_e_17_get_area_and_reset_focus() {
         let mut i = CaptureInterface::default();
@@ -2042,7 +2047,7 @@ mod tests {
         assert_eq!(i.edge_b, (-1, -1));
     }
 
-    /// `Scrolling` (`:1510-1531`): the /120 %30 wrap, the ±2 fold, the
+    /// `Scrolling` (`:1538-1560`): the /120 %30 wrap, the ±2 fold, the
     /// change edge.
     #[test]
     fn s1_e_17_scrolling_cycles_the_three_modes() {
@@ -2052,7 +2057,7 @@ mod tests {
         assert!(i.scrolling(120));
         assert_eq!(i.selected_mode, 1);
         // One notch up: num = -1 % 30 = -1 -> +30 = 29; 1 - 29 = -28 ->
-        // the +2 fold walks it to 0 (the C#'s while loop, `:1519-1522`).
+        // the +2 fold walks it to 0 (the C#'s while loop, `:1548-1555`).
         assert!(i.scrolling(-120));
         assert_eq!(i.selected_mode, 0);
         // Another up: 0 - 29 = -29 -> +2 fold -> 1.
@@ -2063,7 +2068,7 @@ mod tests {
         assert_eq!(i.selected_mode, 1);
     }
 
-    /// `ModeChangeSettings` (`:820-847`, `:708-737`): the panel hover, the
+    /// `ModeChangeSettings` (`:815-842`, `:703-732`): the panel hover, the
     /// button rows, the toggles and the reset row.
     #[test]
     fn s1_e_17_settings_panel_buttons_toggle_and_reset() {
@@ -2108,7 +2113,7 @@ mod tests {
         assert!(effects.cues.is_empty());
     }
 
-    /// `UpdateButtons` (`:1061-1138`): the toolbar geometry + the pressed
+    /// `UpdateButtons` (`:1076-1153`): the toolbar geometry + the pressed
     /// actions; the mode-select rows re-toggle the camera.
     #[test]
     fn s1_e_17_toolbar_buttons_route_their_actions() {
@@ -2177,7 +2182,7 @@ mod tests {
         assert_eq!(i.hovered_mode, -1);
     }
 
-    /// `UsingMap` (`:1493-1500`) per mode + the CameraLock override.
+    /// `UsingMap` (`:1521-1528`) per mode + the CameraLock override.
     #[test]
     fn s1_e_17_using_map_follows_the_mode() {
         let mut i = CaptureInterface::default();
@@ -2197,7 +2202,7 @@ mod tests {
         assert!(i.using_map(), "CameraLock forces true");
     }
 
-    /// `ModeDragBounds` (`:384-565`): the initial pin, the edge hover
+    /// `ModeDragBounds` (`:379-560`): the initial pin, the edge hover
     /// catch and the drag move.
     #[test]
     fn s1_e_17_drag_bounds_pins_catches_and_drags() {
@@ -2253,7 +2258,7 @@ mod tests {
 
     // --- the camera countdown + capture lifecycle ----------------------------
 
-    /// `UpdateCameraCountdown` (`:1533-1556`): the frame-4 capture start,
+    /// `UpdateCameraCountdown` (`:1562-1585`): the frame-4 capture start,
     /// the 0..5 clamp, the wait counter at 5.
     #[test]
     fn s1_e_17_camera_countdown_starts_at_frame_four() {
@@ -2262,7 +2267,7 @@ mod tests {
         i.start_camera(settings.clone(), CaptureRect::new(0, 0, 100, 100));
         assert!(i.camera_lock);
         assert_eq!(i.camera_waiting, 0.0);
-        // `StartCamera` stamped CameraSpaceEffects (`:1591`) — the parked
+        // `StartCamera` stamped CameraSpaceEffects (`:1620`) — the parked
         // settings carry it.
         let parked = i.camera_settings.clone().unwrap();
         // Frames 0->1->2->3->4: the start fires exactly at the 4->5 tick.
@@ -2285,8 +2290,8 @@ mod tests {
         assert_eq!(i.camera_frame, 0.0);
     }
 
-    /// `StartCamera`'s CameraSpaceEffects containment (`:1591`) and
-    /// `FullScreenArea`'s ceil/floor tile rect (`:1140-1159`).
+    /// `StartCamera`'s CameraSpaceEffects containment (`:1620`) and
+    /// `FullScreenArea`'s ceil/floor tile rect (`:1155-1174`).
     #[test]
     fn s1_e_17_start_camera_sets_the_space_effects_flag() {
         let mut i = CaptureInterface::default();
@@ -2302,7 +2307,7 @@ mod tests {
         assert!(!i.camera_settings.as_ref().unwrap().camera_space_effects);
     }
 
-    /// `DrawCameraLock`'s overlay math (`:1558-1587`).
+    /// `DrawCameraLock`'s overlay math (`:1587-1616`).
     #[test]
     fn s1_e_17_camera_lock_overlay_fades_and_reports() {
         let mut i = CaptureInterface::default();
@@ -2479,7 +2484,7 @@ mod tests {
         // `CaptureCamera.cs:212-215`) — the completed output is parked for the
         // App's save seam (`take_output_image`).
         assert!(cam.draw_tick(&mut renderer), "finish runs on the drain tick");
-        assert!(!cam.is_capturing(), "IsCapturing clears like C# (:396)");
+        assert!(!cam.is_capturing(), "IsCapturing clears like C# (:400)");
         assert_eq!(cam.get_progress(), 1.0);
         let (data, w, h) = cam
             .output_image()
@@ -2716,7 +2721,7 @@ mod tests {
         assert_eq!(i.drag_bounds.caught_edge, 1);
     }
 
-    /// The Settings ctor's MarkedAreaColor (`CaptureInterface.cs:37`):
+    /// The Settings ctor's MarkedAreaColor (`CaptureInterface.cs:29`):
     /// `(0.8,0.8,0.8,0) * 0.3` truncates to RGB 61, alpha 0.
     #[test]
     fn s1_e_17_marked_area_color_truncates() {

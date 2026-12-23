@@ -40,8 +40,9 @@ use tr_core::tile::FLAG_INACTIVE;
 const DEFAULT_GRAVITY: f32 = 0.4;
 
 /// `Minecart.Customization` (`Minecart.cs:21-35`). The vanilla game re-defaults
-/// `Player.MinecartSettings` every tick (`Player.cs:18930`), so the defaults
-/// are the only values the riding physics ever sees.
+/// `Player.MinecartSettings` every tick (`Player.cs:18930`), then the
+/// roller-skate mounts 57-60 override it (`Mount.cs:5233-5242`); see
+/// [`MinecartSettings::for_mount`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MinecartSettings {
     /// `MinecartTextureWidth` — the sprite width the magnet math subtracts.
@@ -1215,10 +1216,11 @@ struct SparkBodyRolls {
     len: u8,
 }
 
-/// Records each `DustRng` call result while drawing on the splitmix stream
-/// with `SplitmixRand`'s exact conversions.
+/// Records each `DustRng` call result while drawing on the shared
+/// `UnifiedRandom` stream (`DustRng for tr_core::UnifiedRandom`, the C#
+/// `Main.rand` 56-int subtractive generator).
 struct SparkRollRecorder<'a> {
-    rng: crate::app::SplitmixRand<'a>,
+    rng: &'a mut tr_core::UnifiedRandom,
     vals: [f32; SPARK_BODY_ROLLS],
     len: usize,
 }
@@ -1295,9 +1297,9 @@ impl tr_core::particles::DustRng for SparkReplayRand<'_> {
 /// `:330-345`, `:355-370`, `:376-391` + `Dust.cs:177-197`): the 6 `NewDust`
 /// internal draws then the delegate's post-spawn arms, in the exact order
 /// [`spawn_spark`] replays them.
-fn roll_spark_body(rng: &mut u64, body: SparkBody) -> SparkBodyRolls {
+fn roll_spark_body(rng: &mut tr_core::UnifiedRandom, body: SparkBody) -> SparkBodyRolls {
     let mut rec = SparkRollRecorder {
-        rng: crate::app::SplitmixRand(rng),
+        rng,
         vals: [0.0; SPARK_BODY_ROLLS],
         len: 0,
     };
@@ -1977,15 +1979,15 @@ fn dust_black_kill(c: tr_core::particles::Color) -> bool {
     c == tr_core::particles::Color::new(0, 0, 0, 255)
 }
 
-/// `Main.rand.Next(max)` over the port's splitmix stream (the sand.rs
-/// convention: `Next(0)` rolls 0).
-fn next_int(rng: &mut u64, max: u32) -> u32 {
-    (crate::app::next_rand(rng) % max.max(1) as u64) as u32
+/// `Main.rand.Next(max)` (`UnifiedRandom.cs:135-142`): `Next(0)` rolls 0 and
+/// still pays its `Sample()` draw.
+fn next_int(rng: &mut tr_core::UnifiedRandom, max: u32) -> u32 {
+    rng.next_max(max.max(1) as i32) as u32
 }
 
-/// `Main.rand.Next(min, max)` — `min + roll % (max - min)`.
-fn next_range(rng: &mut u64, min: i32, max_exclusive: i32) -> i32 {
-    min + (crate::app::next_rand(rng) % (max_exclusive - min) as u64) as i32
+/// `Main.rand.Next(min, max)` (`UnifiedRandom.cs:121-133`).
+fn next_range(rng: &mut tr_core::UnifiedRandom, min: i32, max_exclusive: i32) -> i32 {
+    rng.next_range(min, max_exclusive)
 }
 
 /// `Minecart.WheelSparks` (`Minecart.cs:1640-1648`): the magnet-formula spark
@@ -1999,7 +2001,7 @@ fn next_range(rng: &mut u64, min: i32, max_exclusive: i32) -> i32 {
 #[allow(dead_code)]
 pub(crate) fn wheel_sparks(
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut u64,
+    rng: &mut tr_core::UnifiedRandom,
     position: Vec2,
     width: i32,
     height: i32,

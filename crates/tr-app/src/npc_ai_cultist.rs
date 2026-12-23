@@ -2320,6 +2320,48 @@ mod tests {
         assert_eq!(rng, mirror, "no case-29 pitch draw");
     }
 
+    /// Audit-4 c9844/c9851/c9852 — the per-style `SoundInstanceZombie`
+    /// Playing gate (`LegacySoundPlayer.cs:1041-1048`): a busy style 89 slot
+    /// suppresses the latch's pitch draw and queues no moan; a free slot
+    /// pays the pitch and queues the pre-pitched play.
+    #[test]
+    fn the_busy_style_slot_suppresses_the_case29_pitch() {
+        let env = env_at(1000.0, 0.0);
+        // Busy style 89: the latch pitch is skipped, no moan queued.
+        let mut s = boss();
+        s.ai0 = -1.0; // skip the head gate to isolate the latch
+        s.ai1 = 0.0;
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(7);
+        let mirror = UnifiedRandom::new(7);
+        let extra_busy = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 2, // bit 1 = style 89
+            tile_probe: None,
+        };
+        cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra_busy);
+        assert_eq!(rng, mirror, "busy style 89 suppresses the latch pitch");
+        assert!(fx.moans.is_empty(), "no moan queued for a busy slot");
+        // Free slot: one pitch draw and one style-89 moan with that pitch.
+        let mut s2 = boss();
+        s2.ai0 = -1.0;
+        s2.ai1 = 0.0;
+        let mut fx2 = CultistEffects::default();
+        let mut rng2 = UnifiedRandom::new(7);
+        let mut mirror2 = UnifiedRandom::new(7);
+        let extra_free = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: None,
+        };
+        cultist_ai_step_with_extra(&mut s2, &env, &mut [], &mut fx2, &mut rng2, extra_free);
+        let want_pitch = mirror2.next_range(-10, 11);
+        assert_eq!(rng2, mirror2, "a free style-89 slot pays the pitch draw");
+        assert_eq!(fx2.moans.len(), 1);
+        assert_eq!(fx2.moans[0].style, 89);
+        assert_eq!(fx2.moans[0].pitch, want_pitch);
+    }
+
     /// a04-s013-4 — state 4's tick-20 spawn gate (`:65830-65867`): the
     /// clones' one 468 each, then the single 465 at `Center - (0, 100)`
     /// with the `GetAttackDamage_ForProjectiles(45, 30)` roll (45 classic)

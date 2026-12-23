@@ -3002,6 +3002,12 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         // (`:3035`). Its ProjLight arm (`:16625-16638`) already rides
         // `proj_lights.rs` (F027).
         WISP => 1.0,
+        // c17443/c17444 — `Projectile.cs:1607`: the harp notes 76-78 set
+        // `light = 0.3f`; `:2238`: the Mushroom Spore 131 sets `light = 0.5f`;
+        // `:9075`: the Star Cannon star 955 sets `light = 1f`.
+        QUARTER_NOTE | EIGHTH_NOTE | TIED_EIGHTH_NOTE => 0.3,
+        MUSHROOM_SPORE => 0.5,
+        STAR_CANNON_STAR => 1.0,
         _ => 0.0,
     }
 }
@@ -3527,11 +3533,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 75, 1.0),
             ),
-            // W4-d8 — the aiStyle-72 Bubble (410, `Projectile.cs:4917-4932`):
+            // W4-d8 — the aiStyle-72 Bubble (410, `Projectile.cs:4952-4966`):
             // 14x14, friendly, penetrate 1, alpha 255, timeLeft 100, magic,
             // ignoreWater. The remix-world `armorPenetration = 20` arm
-            // (`:4928-4931`) is unported (no remix seed flag — the 27 row's
-            // precedent below); the stock 0 stands.
+            // (`:4963-4966`) is applied at the spawn seam
+            // (`spawn_with_data_ai_owned`: kind BUBBLE && pool.remix_world).
             BUBBLE => (
                 14.0,
                 14.0,
@@ -6598,6 +6604,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `:10377-10388` (1113, the Trusty Foxsparks): 18x18, aiStyle 26,
             // penetrate -1, `timeLeft *= 5`, a full slot, alpha 255.
             1094 | 1113 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
+            // `Projectile.cs:10287-10295` (1097, the Palworld Foxsparks
+            // fireball): 10x10, aiStyle 1, friendly, `tileCollide = false`,
+            // `extraUpdates = 1`; the stock penetrate 1 / 3600 / alpha 0.
+            1097 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, false, false, false, RESET_STATE),
             // `Projectile.cs:10450-10463` (1118, the Clay Pot Minion): 14x22,
             // aiStyle 67, penetrate -1, `timeLeft *= 5`, a full slot, the
             // LOCAL pair (30), decidesManualFallThrough.
@@ -7766,19 +7776,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // per-type `SetDefaults` arms cited on the constants). The
             // Butcher's Chainsaw 509 carries `usesIDStaticNPCImmunity =
             // true` + `idStaticNPCHitCooldown = 10` (`Projectile.cs:
-            // 5792-5793`).
+            // 5792-5793`). c17445-c17450 — the stored boxes are the
+            // post-scale tail `(int)(w * scale)` (`:10727-10728`): 58
+            // `(int)(18*1.08)=19`, 61 `(int)(18*1.16)=20`, 217
+            // `(int)(18*1.12)=20`, 220 `(int)(18*1.2)=21`, 224
+            // `(int)(18*1.1)=19`, 509 `(int)(22*1.2)=26`.
             CHAINSAW_COBALT => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            CHAINSAW_MYTHRIL => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.08)),
-            CHAINSAW_ADAMANTITE => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.16)),
+            CHAINSAW_MYTHRIL => (19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.08)),
+            CHAINSAW_ADAMANTITE => (20.0, 20.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.16)),
             CHAINSAW_PALLADIUM => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            CHAINSAW_ORICHALCUM => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.12)),
-            CHAINSAW_TITANIUM => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
-            CHAINSAW_CHLOROPHYTE => (18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            CHAINSAW_ORICHALCUM => (20.0, 20.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.12)),
+            CHAINSAW_TITANIUM => (21.0, 21.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
+            CHAINSAW_CHLOROPHYTE => (19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
             CHAINSAW_SAWTOOTH_SHARK => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             CHAINSAW_VORTEX => (22.0, 56.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             CHAINSAW_NEBULA => (18.0, 56.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             CHAINSAW_SOLAR => (28.0, 64.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            CHAINSAW_BUTCHERS => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, true, 10, 0, 1.2)),
+            CHAINSAW_BUTCHERS => (26.0, 26.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, true, 10, 0, 1.2)),
             CHAINSAW_STARDUST => (28.0, 64.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             // The Laser Drill's beam (445): aiStyle 75, 10x10,
             // `penetrate = -1`, `tileCollide = false` (`Projectile.cs:5162-
@@ -8103,16 +8117,17 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // H2-8 — `Projectile.cs:3322-3334` RainbowFront (250): 12×12,
             // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
             // `scale = 1.25`, idStatic-10. The stock `tileCollide` true.
+            // c17446 — stored box is the post-scale tail `(int)(12*1.25)=15`.
             250 => (
-                12.0, 12.0, 46, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                15.0, 15.0, 46, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.25),
             ),
             // H2-8 — `Projectile.cs:3335-3350` RainbowBack (251): 14×14,
             // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
             // `light = 0.3`, `tileCollide = false`, `scale = 1.25`,
-            // idStatic-10.
+            // idStatic-10. c17446 — stored box `(int)(14*1.25)=17`.
             251 => (
-                14.0, 14.0, 46, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                17.0, 17.0, 46, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, true, 10, 255, 1.25),
             ),
             // H2-9 — `Projectile.cs:3676-3687` ExplosiveBunny (281): 28×28,
@@ -8128,9 +8143,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 14, `penetrate = 7`, `timeLeft = 4800`, ranged.
             24 => (14.0, 14.0, 14, 7, 4800, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:1152-1161` — the ThornChakram (33): 38x38,
-            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`.
+            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`. c17446 —
+            // stored box is the post-scale tail `(int)(38*0.9)=34`.
             33 => (
-                38.0, 38.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                34.0, 34.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 0, 0.9),
             ),
             // `Projectile.cs:1337-1344` — the Seed (51): 8x8, aiStyle 1,
@@ -8161,9 +8177,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             195 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, false, false, false, RESET_STATE),
             // `Projectile.cs:3351-3357` — the ChlorophyteJackhammer (252):
             // 18x18, `DefaultToDrillOrChainsaw` (aiStyle 20, `penetrate =
-            // -1`, `tileCollide = false`, melee), `scale = 1.1`.
+            // -1`, `tileCollide = false`, melee), `scale = 1.1`. c17445 —
+            // stored box is the post-scale tail `(int)(18*1.1)=19`.
             252 => (
-                18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, false, -1, 0, 1.1),
             ),
             // `Projectile.cs:3474-3490` — the IceSickle (263): 34x34,
@@ -8174,17 +8191,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, true, 8, 100, 1.0),
             ),
             // `Projectile.cs:3578-3587` — the Bananarang (272): 32x32,
-            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`.
+            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`. c17446 —
+            // stored box is the post-scale tail `(int)(32*0.9)=28`.
             272 => (
-                32.0, 32.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                28.0, 28.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 0, 0.9),
             ),
             // `Projectile.cs:3598-3613` — the DeathSickle (274): 42x42,
             // aiStyle 18, `alpha = 100`, `penetrate = 5`, `tileCollide =
             // false`, `scale = 1.1`, `timeLeft = 180`, idStatic-10,
-            // `light = 0.5`.
+            // `light = 0.5`. c17446 — stored box `(int)(42*1.1)=46`.
             274 => (
-                42.0, 42.0, 18, 5, 180, 0, false, false, false,
+                46.0, 46.0, 18, 5, 180, 0, false, false, false,
                 (false, -2, true, 10, 100, 1.1),
             ),
             // `Projectile.cs:3928-3942` — the SniperBullet (302): 4x4,
@@ -8540,7 +8558,26 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || kind == FLAIRON
             // c17378 — `Projectile.cs:8849`: the Drippler's extra ball (928)
             // sets `netImportant = true`.
-            || kind == DRIPPLER_EXTRA_BALL,
+            || kind == DRIPPLER_EXTRA_BALL
+            // c17441/c17442 — every hook `SetDefaults` arm sets
+            // `netImportant = true` (`Projectile.cs:956`/`:1172`/`:1568`/
+            // `:2574`/`:3200`/`:3424`/`:4113`/`:4185`/`:4271`/`:4282`/
+            // `:4588`/`:4805`/`:4873`/`:5215`/`:5676`/`:7010`/`:7045`/
+            // `:7802`/`:8354`/`:8940`), as do the jousting lances 877-879
+            // (`:8483`).
+            || matches!(
+                kind,
+                HOOK | IVY_WHIP | DUAL_HOOK_BLUE | DUAL_HOOK_RED | WEB_SLINGER_HOOK
+                    | GEM_HOOK_AMETHYST | GEM_HOOK_TOPAZ | GEM_HOOK_SAPPHIRE
+                    | GEM_HOOK_EMERALD | GEM_HOOK_RUBY | GEM_HOOK_DIAMOND
+                    | SKELETRON_HAND | BAT_HOOK | WOOD_HOOK | CANDY_CANE_HOOK
+                    | CHRISTMAS_HOOK | FISH_HOOK | SLIME_HOOK | TRACK_HOOK
+                    | ANTI_GRAVITY_HOOK | TENDON_HOOK | THORN_HOOK
+                    | ILLUMINANT_HOOK | WORM_HOOK | LUNAR_HOOK_SOLAR
+                    | LUNAR_HOOK_VORTEX | LUNAR_HOOK_NEBULA | LUNAR_HOOK_STARDUST
+                    | STATIC_HOOK | AMBER_HOOK | SQUIRREL_HOOK | QUEEN_SLIME_HOOK
+                    | JOUSTING_LANCE | SHADOW_JOUSTING_LANCE | HALLOW_JOUSTING_LANCE
+            ),
         ignore_water: ((minion || sentry)
             && !matches!(
                 kind,
@@ -8962,9 +8999,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // — the flinx (`:8980`), the mushroom boi (`:9679`), the
                 // cattivas (`:10207`/`:10374`) and the clay pot (`:10462`).
                 | 951 | 1022 | 1093 | 1112 | 1118
-                // W4-d17 FOLLOW-UP — `Projectile.cs:9778`: the Cob Whip
-                // spark's `decidesManualFallThrough = true`.
-
         ),
         // `Projectile.manualDirectionChange = true` rows (`Projectile.cs`
         // `SetDefaults`, 2026-12-06 grep of the 20 literal writes): 623;
@@ -9009,7 +9043,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:10788-10798`, `melee = true` at `:10797`).
             || SPEAR_KINDS.contains(&kind)
             || DRILL_CHAINSAW_KINDS.contains(&kind)
-            // W4-d17 — `DefaultToShortsword` sets melee (`Projectile.cs:10783`):
+            // W4-d17 — `DefaultToShortsword` sets melee (`Projectile.cs:10839`):
             // the rapier-stab family (802/842/938-945/1127) — the shared
             // helper's set (a06-d092-2).
             || is_rapier_stab(kind)
@@ -11056,6 +11090,36 @@ mod tests {
         }
         assert!(proj_data(491).is_some(), "the 491 data row landed (FLYING_KNIFE)");
     }
+
+    /// c17357/c17358 — the `friendly = false` SetDefaults census and the
+    /// Bubble 410's remix-world `armorPenetration = 20` spawn seam.
+    #[test]
+    fn c17357_c17358_friendly_census_and_remix_bubble_armor_penetration() {
+        for k in [
+            GLOWSTICK, STICKY_GLOWSTICK, SPELUNKER_GLOWSTICK, BOUNCY_GLOWSTICK,
+            FAIRY_GLOWSTICK, RAINBOW_GLOWSTICK, 43, 201, 205, 527, 531, 525, 526,
+            BOBBER_WOODEN, BOBBER_GLOW_START, BOBBER_GLOW_END,
+        ] {
+            assert!(!set_defaults_friendly(k), "kind {k}: the :803 reset stands");
+        }
+        assert!(set_defaults_friendly(BUBBLE));
+        assert!(set_defaults_friendly(BOXING_GLOVE));
+        let mut pool = crate::projectile::ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(BUBBLE, 100.0, 100.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("bubble slot");
+        assert_eq!(pool.slots()[slot].armor_penetration, 0, "stock 0");
+        assert!(pool.slots()[slot].friendly);
+        let glow = pool
+            .spawn_with_data_ai(GLOWSTICK, 100.0, 100.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("glowstick slot");
+        assert!(!pool.slots()[glow].friendly, "the 50 arm never sets friendly");
+        pool.set_remix_world(true);
+        let remix_slot = pool
+            .spawn_with_data_ai(BUBBLE, 100.0, 100.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("remix bubble slot");
+        assert_eq!(pool.slots()[remix_slot].armor_penetration, 20, ":4963-4966");
+    }
     /// W4-d8 — the aiStyle-72/73/74/76 rows keep their verbatim `SetDefaults`
     /// slices (the data half of the census). Every value is hand-derived from
     /// the cited `Projectile.cs` lines; the stock defaults (`:714-715`,
@@ -11066,7 +11130,8 @@ mod tests {
         // The aiStyle-72 Bubble (410, `:4917-4932`): 14x14, penetrate 1,
         // timeLeft 100, alpha 255, magic, ignoreWater; the stock tileCollide
         // true (`:775`) and extraUpdates 0 stand. The remix `armorPenetration
-        // = 20` arm (`:4928-4931`) is unported (no remix flag).
+        // = 20` arm (`:4963-4966`) is applied at the spawn seam
+        // (`ProjectilePool::spawn_with_data_ai_owned`).
         let b = proj_data(BUBBLE).unwrap();
         assert_eq!((b.w, b.h), (14.0, 14.0));
         assert_eq!(b.ai_style, 72);
@@ -11589,6 +11654,25 @@ mod tests {
             (PURPLE_LASER, 6.0, 6.0, 0.65, 3.0),
             (MONK_STAFF_T1, 16.0, 16.0, 1.35, 21.0),
             (SKY_DRAGONS_FURY_SHOT, 12.0, 12.0, 0.6, 7.0),
+            // c17445-c17450 — the chainsaw family + Chlorophyte Jackhammer
+            // (58 `:1430-1436`, 61 `:1451-1457`, 217 `:3072-3078`,
+            // 220 `:3093-3099`, 224 `:3127-3133`, 252 `:3351-3357`,
+            // 509 `:5824-5832`).
+            (CHAINSAW_MYTHRIL, 18.0, 18.0, 1.08, 19.0),
+            (CHAINSAW_ADAMANTITE, 18.0, 18.0, 1.16, 20.0),
+            (CHAINSAW_ORICHALCUM, 18.0, 18.0, 1.12, 20.0),
+            (CHAINSAW_TITANIUM, 18.0, 18.0, 1.2, 21.0),
+            (CHAINSAW_CHLOROPHYTE, 18.0, 18.0, 1.1, 19.0),
+            (CHAINSAW_BUTCHERS, 22.0, 22.0, 1.2, 26.0),
+            (252, 18.0, 18.0, 1.1, 19.0),
+            // c17446 — the remaining pre-scale rows the tail folds (33
+            // `:1181-1190`, 250 `:3356-3368`, 251 `:3369-3384`, 272
+            // `:3612-3621`, 274 `:3632-3646`).
+            (33, 38.0, 38.0, 0.9, 34.0),
+            (250, 12.0, 12.0, 1.25, 15.0),
+            (251, 14.0, 14.0, 1.25, 17.0),
+            (272, 32.0, 32.0, 0.9, 28.0),
+            (274, 42.0, 42.0, 1.1, 46.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));

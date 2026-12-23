@@ -90,6 +90,16 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[143]` (`Images/Extra_143`): the Unicorn Horn overlay
     /// drawn by `DrawPlayer_22_FaceAcc` (`PlayerDrawLayers.cs:2860-2870`).
     pub(crate) extra_143: Option<BgTex>,
+    /// `Extra[77/90/214/284/300/276/100]` and `TextureAssets.JackHat` used by
+    /// the `DrawPlayer_21_Head` overlay arms (`PlayerDrawLayers.cs:2263-2513`).
+    pub(crate) extra_77: Option<BgTex>,
+    pub(crate) extra_90: Option<BgTex>,
+    pub(crate) extra_214: Option<BgTex>,
+    pub(crate) extra_284: Option<BgTex>,
+    pub(crate) extra_300: Option<BgTex>,
+    pub(crate) extra_276: Option<BgTex>,
+    pub(crate) extra_100: Option<BgTex>,
+    pub(crate) jack_hat: Option<BgTex>,
     /// `TextureAssets.Extra[278]` (`Images/Extra_278`): the second legs-60
     /// sprite (`PlayerDrawLayers.cs:1549-1555`, `:1473-1477`).
     pub(crate) extra_278: Option<BgTex>,
@@ -118,6 +128,16 @@ pub(crate) struct PlayerAssets {
     /// fixture-built asset set) skips its draw layer.
     pub(crate) armor_head: Vec<Option<BgTex>>,
     pub(crate) armor_body: Vec<Option<BgTex>>,
+    /// `TextureAssets.ArmorBody` (`Images/Armor_Body_{n}`,
+    /// `AssetInitializer.cs:474-477`): the legacy-framing male torso sheets for
+    /// the body slots outside `ArmorIDs.Body.Sets.UsesNewFramingCode`
+    /// (107..=164; `PlayerDrawLayers.cs:1928-1946`). Retail 1.4.6.2 ships no
+    /// files for them, so every slot stays `None`.
+    pub(crate) armor_body_legacy: Vec<Option<BgTex>>,
+    /// `TextureAssets.FemaleBody` (`Images/Female_Body_{n}`,
+    /// `AssetInitializer.cs:470-473`): the female twin of
+    /// [`Self::armor_body_legacy`] (`Player.Male` false draws this one).
+    pub(crate) female_body: Vec<Option<BgTex>>,
     pub(crate) armor_legs: Vec<Option<BgTex>>,
     /// W4-d6 residual 6 — the Spectre head vanity pair beyond the packed
     /// 1..4 slots: `TextureAssets.ArmorHead[101]` (the Hood, item 1503)
@@ -181,6 +201,11 @@ pub(crate) struct PlayerAssets {
     pub(crate) acc_back: [Option<BgTex>; 42],
     pub(crate) acc_waist: [Option<BgTex>; 18],
     pub(crate) acc_face: [Option<BgTex>; 24],
+    /// `TextureAssets.AccBeard` (`Images/Acc_Beard_{n}`, `AssetInitializer.cs:
+    /// 538-541`, `ArmorIDs.Beard.Count = 5`): the beard strips, slot 0 the
+    /// empty asset, 1..4 the GingerBeard/WilsonBeard set
+    /// (`PlayerDrawLayers.cs:2433-2444`).
+    pub(crate) acc_beard: [Option<BgTex>; 5],
     pub(crate) acc_hand_off: [Option<BgTex>; 19],
     pub(crate) acc_hand_on: [Option<BgTex>; 33],
     /// The composite hand-accessory families (`Images/Accessories/
@@ -239,6 +264,14 @@ impl Default for PlayerAssets {
             player_glow: Vec::new(),
             extra_73: None,
             extra_143: None,
+            extra_77: None,
+            extra_90: None,
+            extra_214: None,
+            extra_284: None,
+            extra_300: None,
+            extra_276: None,
+            extra_100: None,
+            jack_hat: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -247,6 +280,8 @@ impl Default for PlayerAssets {
             extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
+            armor_body_legacy: Vec::new(),
+            female_body: Vec::new(),
             armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
@@ -265,6 +300,7 @@ impl Default for PlayerAssets {
             acc_back: [None; 42],
             acc_waist: [None; 18],
             acc_face: [None; 24],
+            acc_beard: [None; 5],
             acc_hand_off: [None; 19],
             acc_hand_on: [None; 33],
             acc_hand_off_composite: [None; 19],
@@ -370,6 +406,14 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .collect(),
         extra_73: sky_tex(atlas, "Extra_73", None),
         extra_143: sky_tex(atlas, "Extra_143", None),
+        extra_77: sky_tex(atlas, "Extra_77", None),
+        extra_90: sky_tex(atlas, "Extra_90", None),
+        extra_214: sky_tex(atlas, "Extra_214", None),
+        extra_284: sky_tex(atlas, "Extra_284", None),
+        extra_300: sky_tex(atlas, "Extra_300", None),
+        extra_276: sky_tex(atlas, "Extra_276", None),
+        extra_100: sky_tex(atlas, "Extra_100", None),
+        jack_hat: sky_tex(atlas, "JackHat", None),
         extra_278: sky_tex(atlas, "Extra_278", None),
         extra_38: sky_tex(atlas, "Extra_38", None),
         flame_8: sky_tex(atlas, "Flame_8", None),
@@ -385,6 +429,12 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         // `ArmorHead[195]` file (`AssetInitializer.cs:163-166`).
         armor_head_party_hat: sky_tex(atlas, "Armor_Head_195", None),
         armor_body: armor_sheets("Armor/Armor", crate::id_tables::ARMOR_BODY_COUNT),
+        // `AssetInitializer.cs:470-477`: the legacy (non-composite) torso
+        // arrays `ArmorBody` / `FemaleBody` — the 107..=164 body slots draw
+        // these instead of the composite sheet (`PlayerDrawLayers.cs:
+        // 1928-1946`). A slot with no retail file stays `None`.
+        armor_body_legacy: armor_sheets("Armor_Body", crate::id_tables::ARMOR_BODY_COUNT),
+        female_body: armor_sheets("Female_Body", crate::id_tables::ARMOR_BODY_COUNT),
         armor_legs: armor_sheets("Armor_Legs", crate::id_tables::ARMOR_LEGS_COUNT),
         // W4-d115 wiring round — the Acc_Neck strips (`AssetInitializer.cs:
         // 223-226`): the file number is the neck slot, 1..14 (index 0 has
@@ -493,6 +543,9 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         acc_back: acc_sheets::<42>(atlas, "Acc_Back"),
         acc_waist: acc_sheets::<18>(atlas, "Acc_Waist"),
         acc_face: acc_sheets::<24>(atlas, "Acc_Face"),
+        // `AssetInitializer.cs:538-541`: `TextureAssets.AccBeard[n]` =
+        // `Images/Acc_Beard_{n}`, n = 1..4 (slot 0 empty).
+        acc_beard: acc_sheets::<5>(atlas, "Acc_Beard"),
         acc_hand_off: acc_sheets::<19>(atlas, "Acc_HandsOff"),
         acc_hand_on: acc_sheets::<33>(atlas, "Acc_HandsOn"),
         // `AssetInitializer.cs:498-505` — the composite families
@@ -3063,6 +3116,7 @@ const PILLAR_SHEETS: &[u32] = &[
     420, 421, 423, 424, 425, // the nebula pillar's mobs
     426, 427, 428, 429, // the vortex pillar's mobs
     518, // the solar spear-man
+    549, // DD2LanePortal (`Main.cs:24590` case 549, own sheet NPC_549)
 ];
 
 /// W4-c6 style-59 — the Pumpking blade's two-link chain geometry
@@ -5242,6 +5296,8 @@ fn player_draw_layers_with_shadow(
                     player_offset: player.mount.player_offset(),
                     is_idle: player.mount.is_at_idle(),
                     ability_charge_ratio: player.mount.ability_charge_ratio(),
+                    drill_outer_ring_rotation: player.mount.drill_data().outer_ring_rotation,
+                    drill_diode_rotation: player.mount.drill_data().diode_rotation,
                 })
         } else {
             None
@@ -8722,13 +8778,11 @@ pub(crate) fn draw_npcs(
             // the overhanging art 47 px into the ground) — `tower_draw`
             // computes it (the other agent's merge had all four kinds ride
             // the shared `towers` sheet — NPC_493 — at the box's corner).
-            NpcKind::StardustTower | NpcKind::NebulaTower | NpcKind::SolarTower | NpcKind::VortexTower
-            | NpcKind::DD2LanePortal => {
+            NpcKind::StardustTower | NpcKind::NebulaTower | NpcKind::SolarTower | NpcKind::VortexTower => {
                 let tex = match n.kind {
                     NpcKind::StardustTower => assets.tower_stardust.as_ref(),
                     NpcKind::NebulaTower => assets.tower_nebula.as_ref(),
                     NpcKind::SolarTower => assets.tower_solar.as_ref(),
-                    NpcKind::VortexTower => assets.tower_vortex.as_ref(),
                     _ => assets.tower_vortex.as_ref(),
                 };
                 tower_draw(tex, n, w, h)

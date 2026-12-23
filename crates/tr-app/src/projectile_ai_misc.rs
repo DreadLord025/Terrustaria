@@ -1574,7 +1574,7 @@ fn kill_tile_make_tile_dust_replay(kind: u16, frame_x: i16, rng: &mut dyn DropRn
 ///
 /// The `InWorld(j, k, 10)` refusal RETURNS from the whole walk (`:54339-
 /// 54342`) — the C#'s early exit, kept.
-fn create_ground_explosion(
+pub(crate) fn create_ground_explosion(
     p: &Projectile,
     world: &World,
     rng: &mut dyn DropRng,
@@ -5278,7 +5278,7 @@ mod tests {
     // Every expected value is hand-derived from the cited C# lines.
     // -----------------------------------------------------------------------
 
-    /// Style 72 (`:30455-30479`): the age counter, the post-3-tick alpha
+    /// Style 72 (`:30894-30918`): the age counter, the post-3-tick alpha
     /// fade to its 50 floor, the ×0.96 drag, the one-shot scale roll
     /// (CensusRng `Next(60,121)` returns 60 → 0.6) and the centre-anchored
     /// `(int)(14 * 0.6) = 8` box resize.
@@ -5292,28 +5292,28 @@ mod tests {
             ai_bubble(&mut p, &mut rng);
         }
         assert_eq!(p.local_ai[0], 3.0, "the age counter");
-        assert_eq!(p.alpha, 255, "no fade before the 4th tick (`:30458`)");
-        assert_eq!(p.ai[1], 0.6, "the one-shot scale roll (`:30469`)");
-        assert!(p.net_update, "the roll dirties netUpdate (`:30470`)");
-        assert_eq!(p.scale, 0.6, "the scale follows the roll (`:30472`)");
+        assert_eq!(p.alpha, 255, "no fade before the 4th tick (`:30897`)");
+        assert_eq!(p.ai[1], 0.6, "the one-shot scale roll (`:30908`)");
+        assert!(p.net_update, "the roll dirties netUpdate (`:30909`)");
+        assert_eq!(p.scale, 0.6, "the scale follows the roll (`:30911`)");
         // The box: (int)(14 * 0.6) = 8, centre-anchored.
-        assert_eq!((p.w, p.h), (8.0, 8.0), "(int)(14 * 0.6) (`:30476-30477`)");
+        assert_eq!((p.w, p.h), (8.0, 8.0), "(int)(14 * 0.6) (`:30915-30916`)");
         // The fourth tick: the fade starts (255 - 25 = 230).
         ai_bubble(&mut p, &mut rng);
-        assert_eq!(p.alpha, 230, "the 4th tick fades 25 (`:30460`)");
+        assert_eq!(p.alpha, 230, "the 4th tick fades 25 (`:30899`)");
         // The drag: ×0.96 per tick, four ticks → 10 * 0.96^4.
         let expect_v = 10.0f32 * 0.96 * 0.96 * 0.96 * 0.96;
-        assert!((p.vel.x - expect_v).abs() < 1e-4, "the ×0.96 drag (`:30466`)");
+        assert!((p.vel.x - expect_v).abs() < 1e-4, "the ×0.96 drag (`:30905`)");
         // The fade floor: run to the 50 floor (255 → 50 takes 9 fades).
         for _ in 0..20 {
             ai_bubble(&mut p, &mut rng);
         }
-        assert_eq!(p.alpha, 50, "the fade floor (`:30461-30464`)");
+        assert_eq!(p.alpha, 50, "the fade floor (`:30900-30903`)");
         // The scale roll is one-shot: a second call never re-rolls.
         assert_eq!(rng.ranges.len(), 1, "one Next(60,121) for the life");
     }
 
-    /// Style 73 (`:30482-30489`): the tile-338 anchor kill — a missing /
+    /// Style 73 (`:30919-30928`): the tile-338 anchor kill — a missing /
     /// inactive / non-338 tile kills the fountain; the anchored tile keeps
     /// it alive and rolls the per-kind dust census.
     #[test]
@@ -5325,7 +5325,7 @@ mod tests {
         p.ai[1] = 50.0;
         let mut rng = census();
         ai_fountain(&mut p, &w, &mut rng);
-        assert!(!p.active, "the missing tile kills (`:30485-30488`)");
+        assert!(!p.active, "the missing tile kills (`:30924-30928`)");
         assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
         assert_eq!(rng.doubles, 0, "the kill precedes the dust draws");
         // A non-338 tile: still dies.
@@ -5334,7 +5334,7 @@ mod tests {
         p2.ai[0] = 100.0;
         p2.ai[1] = 50.0;
         ai_fountain(&mut p2, &w, &mut rng);
-        assert!(!p2.active, "the non-338 tile kills (`:30485`)");
+        assert!(!p2.active, "the non-338 tile kills (`:30924`)");
         // The 338 anchor: alive, the yellow's two-dust census runs.
         put(&mut w, 100, 50, 338);
         let mut p3 = proj(419);
@@ -5346,7 +5346,7 @@ mod tests {
         // The yellow 419: two dusts × (3 doubles + the pool's 6 internals +
         // the Next(-2,3) jitter). F8-1: the emitter now spawns on the live
         // pool, so the `Dust.NewDust` internals are on this stream too.
-        assert_eq!(rng3.doubles, 6, "two dusts × 3 doubles (`:30500/30503`)");
+        assert_eq!(rng3.doubles, 6, "two dusts × 3 doubles (`:30940/30944`)");
         assert_eq!(rng3.ranges.len(), 14, "2 × (6 internals + the jitter)");
         assert_eq!(
             rng3.ranges.iter().filter(|r| **r == (-2, 3)).count(),
@@ -5355,7 +5355,7 @@ mod tests {
         );
     }
 
-    /// Style 73 (`:30516-30603`): the red 420 / rainbow 422 add the
+    /// Style 73 (`:30960-31065`): the red 420 / rainbow 422 add the
     /// `Next(5)` colour pick; the blue 421's `timeLeft % 10 == 0` burst
     /// draws the shared scale + nine per-dust pairs.
     #[test]
@@ -5375,12 +5375,12 @@ mod tests {
         assert_eq!(
             rng.ranges.iter().filter(|r| **r == (0, 5)).count(),
             2,
-            "the colour pick per dust (`:30522`)"
+            "the colour pick per dust (`:30968`)"
         );
         assert_eq!(
             rng.ranges.iter().filter(|r| **r == (-2, 3)).count(),
             2,
-            "the jitter per dust (`:30534`)"
+            "the jitter per dust (`:30982`)"
         );
         // The rainbow 422: the same shape (the colour offset).
         let mut rain = proj(422);
@@ -5393,7 +5393,7 @@ mod tests {
         assert_eq!(
             rng2.ranges.iter().filter(|r| **r == (0, 5)).count(),
             2,
-            "the colour offset per dust (`:30590`)"
+            "the colour offset per dust (`:31049`)"
         );
         // The blue 421 at timeLeft 600 (% 10 == 0): the two-dust loop + the
         // burst's shared scale + nine per-dust rings. F8-1 adds the pool
@@ -5406,7 +5406,7 @@ mod tests {
         ai_fountain(&mut blue, &w, &mut rng3);
         // doubles: 2×3 (loop) + 1 (shared) + 9×1 (ring scales) = 16.
         // ranges: 2×7 (loop) + 9×7 (rings) = 77.
-        assert_eq!(rng3.doubles, 16, "the blue's loop + burst (`:30546-30575`)");
+        assert_eq!(rng3.doubles, 16, "the blue's loop + burst (`:30991-31039`)");
         assert_eq!(rng3.ranges.len(), 77, "2 loop + 9 burst × 7");
         // The blue at timeLeft 601 (% 10 != 0): no burst.
         let mut blue2 = proj(421);
@@ -5419,7 +5419,7 @@ mod tests {
         assert_eq!(rng4.ranges.len(), 14, "only the two loop dusts");
     }
 
-    /// W4-d8 DOC-SWEEP (1) — the jet-speed math (`:30490-30495` +
+    /// W4-d8 DOC-SWEEP (1) — the jet-speed math (`:30929-30934` +
     /// [`fountain_jet`]): `num569 = 2f` scales by `timeLeft / 60f` below 1;
     /// the jet vector is `(0, -num569) × (0.85 + NextDouble × 0.2)` spun by
     /// `(NextDouble − 0.5) × half_turn`. CensusRng's doubles return 0.0, so
@@ -5437,15 +5437,15 @@ mod tests {
         let (c, s) = (a.cos() as f32, a.sin() as f32);
         // RotatedBy((0, -1.7)): x = 0*c - (-1.7)*s = 1.7*s (negative),
         // y = 0*s + (-1.7)*c = -1.7*c.
-        assert!((jet.x - 1.7 * s).abs() < 1e-6, "the spun X (`:30500`)");
-        assert!((jet.y - (-1.7 * c)).abs() < 1e-6, "the spun Y (`:30500`)");
+        assert!((jet.x - 1.7 * s).abs() < 1e-6, "the spun X (`:30940-30941`)");
+        assert!((jet.y - (-1.7 * c)).abs() < 1e-6, "the spun Y (`:30940-30941`)");
         assert_eq!(rng.doubles, 2, "the speed scale + the rotation draw");
         // The blue's π/4 literal: the angle halves again (-0.39269909262657166).
         let mut rng2 = census();
         let jet_b = fountain_jet(2.0, 0.7853981852531433, &mut rng2);
         let ab = -0.39269909262657166f64;
         let (cb, sb) = (ab.cos() as f32, ab.sin() as f32);
-        assert!((jet_b.x - 1.7 * sb).abs() < 1e-6, "the blue's spun X (`:30546`)");
+        assert!((jet_b.x - 1.7 * sb).abs() < 1e-6, "the blue's spun X (`:30996-30997`)");
         assert!((jet_b.y - (-1.7 * cb)).abs() < 1e-6, "the blue's spun Y");
         // The life-scaled speed: timeLeft 30 → num570 = 0.5 < 1 →
         // num569 = 2 * 0.5 = 1.0; the jet magnitude halves (scale 0.85).
@@ -5493,11 +5493,11 @@ mod tests {
         // The latch: localAI[0] == 0 && numUpdates == 0.
         p.num_updates = 0;
         scutlix_laser_charge_latch(&mut p);
-        assert_eq!(p.extra_updates, 1, "the latch flips extraUpdates (`:17081`)");
-        assert_eq!(p.vel, Vec2::ZERO, "the velocity zeroes (`:17082`)");
-        assert_eq!(p.local_ai[0], 1.0, "the decay seed (`:17083`)");
-        assert_eq!(p.local_ai[1], 0.9999, "the decay factor (`:17084`)");
-        assert!(p.net_update, "the latch dirties netUpdate (`:17085`)");
+        assert_eq!(p.extra_updates, 1, "the latch flips extraUpdates (`:17092`)");
+        assert_eq!(p.vel, Vec2::ZERO, "the velocity zeroes (`:17093`)");
+        assert_eq!(p.local_ai[0], 1.0, "the decay seed (`:17094`)");
+        assert_eq!(p.local_ai[1], 0.9999, "the decay factor (`:17095`)");
+        assert!(p.net_update, "the latch dirties netUpdate (`:17096`)");
         // The latch is one-shot: a re-run never re-seeds.
         p.local_ai[0] = 0.5;
         scutlix_laser_charge_latch(&mut p);
@@ -5508,8 +5508,8 @@ mod tests {
         q.local_ai[0] = 1.0;
         q.local_ai[1] = 0.9999;
         ai_scutlix_laser(&mut q);
-        assert!((q.local_ai[0] - 0.9999).abs() < 1e-6, "1 * 0.9999 (`:30609`)");
-        assert!((q.local_ai[1] - 0.9989).abs() < 1e-6, "0.9999 - 0.001 (`:30610`)");
+        assert!((q.local_ai[0] - 0.9999).abs() < 1e-6, "1 * 0.9999 (`:31071`)");
+        assert!((q.local_ai[1] - 0.9989).abs() < 1e-6, "0.9999 - 0.001 (`:31072`)");
         assert!(q.active, "still above the 0.01 kill floor");
         // The kill: localAI[0] below 0.01.
         let mut r = proj(SCUTLIX_LASER_FRIENDLY);
@@ -5517,14 +5517,14 @@ mod tests {
         r.local_ai[0] = 0.005;
         r.local_ai[1] = 0.5;
         ai_scutlix_laser(&mut r);
-        assert!(!r.active, "the < 0.01 kill (`:30611-30614`)");
+        assert!(!r.active, "the < 0.01 kill (`:31073-31076`)");
         // The decay arm is gated on extraUpdates == 1: the wire's 100
         // sub-steps never decay.
         let mut s = proj(SCUTLIX_LASER_FRIENDLY);
         s.local_ai[0] = 1.0;
         s.local_ai[1] = 0.9999;
         ai_scutlix_laser(&mut s);
-        assert_eq!(s.local_ai[0], 1.0, "no decay before the latch (`:30607`)");
+        assert_eq!(s.local_ai[0], 1.0, "no decay before the latch (`:31069`)");
     }
 
     /// Style 76 (`:31083-31132`): the owner pin, the mount-type kill, the
@@ -5542,15 +5542,15 @@ mod tests {
         ai_mount_crosshair(&mut p, 7, Some((1200.0, 600.0)), Some(&mut pl), 0);
         assert!(p.active, "the channel holds");
         assert!(!p.friendly, "the stock friendly false (`:788`)");
-        assert_eq!(pl.held_proj, 7, "the owner pin (`:30624`)");
-        assert_eq!(p.pos, Vec2::new(1200.0, 600.0), "the mouse aim (`:30640-30641`)");
+        assert_eq!(pl.held_proj, 7, "the owner pin (`:31086`)");
+        assert_eq!(p.pos, Vec2::new(1200.0, 600.0), "the mouse aim (`:31102-31103`)");
         assert_eq!((p.ai[0], p.ai[1]), (200.0, 100.0), "the owner-relative pin");
-        assert!(p.net_update, "the pin change dirties netUpdate (`:30644`)");
+        assert!(p.net_update, "the pin change dirties netUpdate (`:31104-31107`)");
         // The channel release kills AND fires the two 606 beams (the
-        // DOC-SWEEP (3) port: `UseAbility` `:30651` → the intent pair).
+        // DOC-SWEEP (3) port: `UseAbility` `:31113` → the intent pair).
         pl.channel = false;
         ai_mount_crosshair(&mut p, 7, Some((1200.0, 600.0)), Some(&mut pl), 0);
-        assert!(!p.active, "the release kills (`:30649-30653`)");
+        assert!(!p.active, "the release kills (`:31111-31115`)");
         assert_eq!(p.wants_scutlix_beams.len(), 2, "the two eye beams (`:3271`)");
         // The beams fly at 14 (the normalized aim × 14, `:3284`).
         for &(_, _, vx, vy) in &p.wants_scutlix_beams {
@@ -5559,19 +5559,19 @@ mod tests {
         }
         // The aim wrote the facing (the cursor is right-down of the
         // player centre → facing +1, the frame bucket 9/10).
-        assert_eq!(pl.facing, 1, "the AimAbility facing (`:30648`)");
+        assert_eq!(pl.facing, 1, "the AimAbility facing (`:31110`)");
         assert!(pl.mount.frame_extra() >= 8, "the head's aim frame");
         // The mount-type kill: a 441 on a non-Scutlix mount dies.
         let _ = pl.mount.set_mount(8, false); // the Drill, not the Scutlix
         pl.channel = true;
         let mut q = proj(SCUTLIX_LASER_CROSSHAIR);
         ai_mount_crosshair(&mut q, 3, Some((1200.0, 600.0)), Some(&mut pl), 0);
-        assert!(!q.active, "the 441 needs mount 9 (`:30627-30631`)");
+        assert!(!q.active, "the 441 needs mount 9 (`:31087-31094`)");
         assert_eq!(pl.held_proj, 3, "the pin precedes the mount kill");
         // The 453 on the Drill mount lives.
         let mut r = proj(DRILL_MOUNT_CROSSHAIR);
         ai_mount_crosshair(&mut r, 4, Some((1300.0, 700.0)), Some(&mut pl), 0);
-        assert!(r.active, "the 453 needs mount 8 (`:30633`)");
+        assert!(r.active, "the 453 needs mount 8 (`:31095-31099`)");
         // W4-d8 FINAL-PHASE (1): the local 453 aim writes the diode target +
         // the crosshair pin (`Mount.cs:5466-5494`). The cursor (1300, 700)
         // is right-down of the player centre → a positive wrapped angle.
@@ -5584,12 +5584,12 @@ mod tests {
             pl.mount.drill_data().diode_rotation_target > 0.0,
             "the right-down cursor's wrapped angle"
         );
-        // The 453 channel release clears the mining flag (`:30651` →
+        // The 453 channel release clears the mining flag (`:31113` →
         // `Mount.cs:3317-3320`) and kills the crosshair.
         pl.mount.set_ability_active(true);
         pl.channel = false;
         ai_mount_crosshair(&mut r, 4, Some((1300.0, 700.0)), Some(&mut pl), 0);
-        assert!(!r.active, "the release kills (`:30652`)");
+        assert!(!r.active, "the release kills (`:31114`)");
         assert!(!pl.mount.ability_active(), "the Drill flag clears (`:3319`)");
         pl.channel = true;
         // The remote owner: the position follows the stored offset.
@@ -5600,14 +5600,14 @@ mod tests {
         s.ai[1] = 60.0;
         ai_mount_crosshair(&mut s, 5, None, Some(&mut pl), 0);
         assert!(s.active, "the remote follow never releases");
-        assert_eq!(s.pos, Vec2::new(1050.0, 560.0), "pl.pos + ai (`:30656-30657`)");
-        // The remote 441 sets the charge flag (`:30660-30663` →
+        assert_eq!(s.pos, Vec2::new(1050.0, 560.0), "pl.pos + ai (`:31118-31119`)");
+        // The remote 441 sets the charge flag (`:31120-31126` →
         // `Mount.cs:2916-2919`).
         assert!(pl.mount.ability_charging(), "the remote StartAbilityCharge");
     }
 
     /// W4-d8 DOC-SWEEP (2) + cross-file sweep 2 — the Bubble family's
-    /// `Kill()` pop (`:72849-72873` the 405, `:72919-72943` the 410): the
+    /// `Kill()` pop (`:74201-74224` the 405, `:74274-74298` the 410): the
     /// Item54 cue (2, 54) at the slot position. The ring's per-dust hue
     /// draw (20 for the Flairon bubble, 10 for the Bubble Gun's) is owned
     /// by the death-dust lane's `chlorophyte_ring` (`a07-dd-03-6`), so this
@@ -5623,9 +5623,9 @@ mod tests {
         let mut rng = census();
         bubble_pop_kill(&mut p, &mut rng);
         assert_eq!(p.wants_sound, Some((2, 54, 300.0, 200.0, 0.0, 1.0)),
-            "the Item54 pop (`:72921`, SoundID.cs:1437)");
+            "the Item54 pop (`:74276`, SoundID.cs:1437)");
         assert_eq!(rng.doubles, 0, "the hue is the death-dust ring's (`a07-dd-03-6`)");
-        assert!(rng.ranges.is_empty(), "the Next(45,91) else is dead (`:72930`)");
+        assert!(rng.ranges.is_empty(), "the Next(45,91) else is dead (`:74291`)");
         assert!(rng.floats == 0, "no float draws in the pop");
         // The 405 (the d7 Flairon lane's twin arm): the cue, zero draws.
         let mut q = proj(FLAIRON_BUBBLE);
@@ -5633,9 +5633,9 @@ mod tests {
         let mut rng2 = census();
         bubble_pop_kill(&mut q, &mut rng2);
         assert_eq!(q.wants_sound, Some((2, 54, 400.0, 100.0, 0.0, 1.0)),
-            "the 405's Item54 pop (`:72851`)");
+            "the 405's Item54 pop (`:74203`)");
         assert_eq!(rng2.doubles, 0, "the 405's ring hue is not re-drawn here");
-        assert!(rng2.ranges.is_empty(), "the 405's else is dead too (`:72860`)");
+        assert!(rng2.ranges.is_empty(), "the 405's else is dead too (`:74218`)");
         // A non-bubble kind: no cue, no draws.
         let mut r = proj(SCUTLIX_LASER_FRIENDLY);
         let mut rng3 = census();
@@ -6359,7 +6359,7 @@ mod tests {
         assert!((p.ai[1] - wrap_angle(1.0) * 0.7).abs() < 1e-6, "the tilt damp");
     }
 
-    /// The drone bounce (`:18057-18067`): the blocked axis reverses at ├Ч0.25
+    /// The drone bounce (`:18073-18083`): the blocked axis reverses at ├Ч0.25
     /// only when |last| > 1; a slow axis keeps its velocity.
     #[test]
     fn w4_d20_the_drone_bounce_speed_gate() {
@@ -6445,7 +6445,7 @@ mod tests {
         }
     }
 
-    /// The inactive-owner kill (`:52240-52245`).
+    /// The inactive-owner kill (`:53139-53144`).
     #[test]
     fn w4_d20_the_flint_inactive_owner_kills() {
         let w = world();
@@ -6458,7 +6458,7 @@ mod tests {
         assert!(tick.wants_slash.is_none());
     }
 
-    /// The charge hold (`:52280-52314`): zero velocity, the facing tracks the
+    /// The charge hold (`:53180-53215`): zero velocity, the facing tracks the
     /// mouse, the dummy item time = useAnimation + min(ai[1], 3), the
     /// itemAnimationMax write, and the Next(2) + Next(10) census.
     #[test]
@@ -6475,7 +6475,7 @@ mod tests {
         assert_eq!(p.direction, 1, "the mouse is to the right");
         assert_eq!(p.ai[1], 1.0, "the wind-up counter");
         assert_eq!(tick.dummy_item_time, Some(20 + 1), "useAnimation + min(1,3)");
-        assert_eq!(tick.item_animation_max, Some(20), "`:52307`");
+        assert_eq!(tick.item_animation_max, Some(20), "`:53207`");
         assert!(tick.writes_held_proj);
         // The census: Next(2) jitter + Next(10) gate (census returns min=0,
         // so the gate is taken тЖТ the dust's 2+1+1 argument floats), then
@@ -6501,7 +6501,7 @@ mod tests {
         assert_eq!(rng.floats, 4, "Circular pair + velocity + scale");
     }
 
-    /// The release (`:52246-52260`): !channel while charging spawns the 1043
+    /// The release (`:53145-53160`): !channel while charging spawns the 1043
     /// slash (damage ├Ч1.78) and enters the follow-through. A charge < 30
     /// spawns no spikes.
     #[test]
@@ -6518,7 +6518,7 @@ mod tests {
         let tick = ai_flint(&mut p, &w, pl, Vec2::new(1700.0, 800.0), 0, &mut census());
         assert_eq!(p.ai[0], 1.0, "the follow-through state");
         let slash = tick.wants_slash.expect("the slash spawn");
-        assert_eq!(slash.4, 178, "damage ├Ч1.78 (`:52254`)");
+        assert_eq!(slash.4, 178, "damage ├Ч1.78 (`:53153`)");
         assert_eq!(slash.2, 1.0, "velocity.X = direction");
         assert_eq!(slash.6, 1.0, "ai0 = direction * gravDir");
         assert_eq!(slash.7, 6.0, "ai1 = 6");
@@ -6552,7 +6552,7 @@ mod tests {
         assert!((first.5 - 1.0).abs() < 1e-6, "ai1 = 1 + 0 + 0 (census float 0)");
     }
 
-    /// The follow-through (`:52261-52279`): counts to useAnimation then kills.
+    /// The follow-through (`:53161-53179`): counts to useAnimation then kills.
     #[test]
     fn w4_d20_the_flint_follow_through_kills_at_use_animation() {
         let w = world();
@@ -6583,6 +6583,8 @@ mod tests {
             mouse_right: false,
             mouse_right_release: false,
             player: flint_player(true),
+            tee_reach: (0, 0, 0, 0),
+            tee_preferred: 721,
             player_name: String::new(),
             golfer_score: 0,
         };
@@ -6604,10 +6606,10 @@ mod tests {
     }
 
     /// W4-d20 T5-canary тАФ the 1043 flint slash is the 190/198 cross-lane
-    /// merge canary: d20's 198 arm spawns it (`:52254`, ai0=dir┬╖gravDir,
+    /// merge canary: d20's 198 arm spawns it (`:53153`, ai0=dir┬╖gravDir,
     /// ai1=6, ai2=1) but its aiStyle-190 AI is d19's. This witness pins the
     /// SPAWN payload end-to-end through the dart-drain (the ai2=1 scale
-    /// survives тАФ `:42222` `scale *= ai[2]` would collapse to 0 if the
+    /// survives тАФ `:42941` `scale *= ai[2]` would collapse to 0 if the
     /// drain dropped it). A lossy merge that drops the 198 spawner leaves
     /// no 1043; one that drops the 1043 row leaves the spawn inert. Both
     /// must land for the slash to fly.
@@ -7918,8 +7920,8 @@ mod w4_d16_155_tests {
 #[cfg(test)]
 mod w4_d16_159_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 159 (`AI_159_PaperAirplanes`,
-    //! `Projectile.cs:49563-49624`, the dispatch `:36599-36602`, the row
-    //! `:7846-7854`, the Kill arm `:76083-76095`). WRITTEN NOT RUN
+    //! `Projectile.cs:49563-49624`, the dispatch `:37212-37214`, the row
+    //! `:7890-7898`, the Kill arm `:77713-77725`). WRITTEN NOT RUN
     //! (code-only mode). The row, the launch latch + the glide census,
     //! the 70 re-arm, the loop bank, the float bob + the X-flip re-arm,
     //! the wet kill, the dispatch + the recovery drop.
@@ -7968,7 +7970,7 @@ mod w4_d16_159_tests {
         World::new("t".into(), 300, 200)
     }
 
-    /// The row (`Projectile.cs:7846-7854`).
+    /// The row (`Projectile.cs:7890-7898`).
     #[test]
     fn w4_d16_159_the_row_matches_set_defaults() {
         for kind in [PAPER_AIRPLANE_A, PAPER_AIRPLANE_B] {
@@ -7977,11 +7979,11 @@ mod w4_d16_159_tests {
             assert!(d.tile_collide && !d.ignore_water);
             assert_eq!(d.penetrate, 1);
             assert_eq!(d.time_left, 3600);
-            assert!(d.ranged, "the ranged crit class (`:7852`)");
+            assert!(d.ranged, "the ranged crit class (`:7896`)");
         }
     }
 
-    /// The launch latch (`:48697-48704`): the velocity-sign direction,
+    /// The launch latch (`:49565-49572`): the velocity-sign direction,
     /// the rotation, ai[1] = 1, ai[0] = -Next(30,80) (census min 30 ╤В╨Ц╨в
     /// -30, then the counter++ ╤В╨Ц╨в -29). Calm wind: the float arm runs ╤В╨Р╨д
     /// the bob step ╤В╨Ш╨в0.15 (timeLeft 3600 % 40 = 0 < 20), the Y clamp,
@@ -7994,7 +7996,7 @@ mod w4_d16_159_tests {
         assert_eq!(p.direction, 1);
         // The launch latch writes `rotation = velocity.ToRotation()` = 0, but
         // the tail overwrites it from the POST-bob velocity each tick
-        // (`:48751`): atan2(-0.15, 5).
+        // (`:49622`): atan2(-0.15, 5).
         assert!(
             (p.rot - ((-0.15f64).atan2(5.0) as f32)).abs() < 1e-6,
             "the tail rotation (ToRotation): {}",
@@ -8014,10 +8016,10 @@ mod w4_d16_159_tests {
         assert_eq!(p2.direction, -1);
     }
 
-    /// The 70 re-arm (`:48715-48718`): ai[0] = 69 ╤В╨Ц╨в the counter++ hits
-    /// 70 ╤В╨Ц╨в ai[0] = -Next(120,600) (census min 120 ╤В╨Ц╨в -120). The loop
-    /// window `num` was computed BEFORE the re-arm (69 ╤В╨Щ╨┤ 69 ╤В╨Ц╨в true), but
-    /// calm wind folds `flag` false ╤В╨Р╨д the float arm runs.
+    /// The 70 re-arm (`:49584-49587`): ai[0] = 69 -> the counter++ hits
+    /// 70 -> ai[0] = -Next(120,600) (census min 120 -> -120). The loop
+    /// window `num` is evaluated AFTER the counter++ (ai[0] = 70, so
+    /// 70 <= 69 is false), and calm wind folds `flag` false -> the float arm runs.
     #[test]
     fn w4_d16_159_the_seventy_rearm() {
         let mut p = plane();
@@ -8029,7 +8031,30 @@ mod w4_d16_159_tests {
         assert_eq!(rng.ranges, vec![(120, 600)]);
     }
 
-    /// The loop bank (`:48719-48725`): downwind (direction 1, wind 0.5,
+    /// The loop window is evaluated AFTER the counter++ (`Projectile.cs:49583`):
+    /// ai[0]=19 -> 20 enters the window (banked, no float arm, no re-arm);
+    /// ai[0]=69 -> 70 leaves it (re-arms, float arm bob sets vel.y = -0.15).
+    #[test]
+    fn w4_d16_159_the_loop_window_is_post_increment() {
+        let mut p = plane();
+        p.ai[1] = 1.0;
+        p.ai[0] = 19.0;
+        p.direction = 1;
+        let mut rng = census();
+        ai_paper_airplanes(&mut p, &mut rng, 0.5, 0.0, 0, 5.0);
+        assert_eq!(rng.ranges, Vec::new(), "20 is in the window: no re-arm draw");
+        assert!(p.vel.x < 5.0, "the bank shortens X: {:?}", p.vel);
+        let mut p2 = plane();
+        p2.ai[1] = 1.0;
+        p2.ai[0] = 69.0;
+        p2.direction = 1;
+        let mut rng2 = census();
+        ai_paper_airplanes(&mut p2, &mut rng2, 0.5, 0.0, 0, 5.0);
+        assert_eq!(rng2.ranges, vec![(120, 600)], "70 is outside: the re-arm draws");
+        assert!((p2.vel.y + 0.15).abs() < 1e-4, "the float-arm bob: {:?}", p2.vel);
+    }
+
+    /// The loop bank (`:49588-49594`): downwind (direction 1, wind 0.5,
     /// speed 5 > 3) and ai[0] = 30 (the window's top) ╤В╨Ц╨в the eased bank
     /// `╤В╨Ш╨в1тФмтХЦ2тХз╨РтФмтХЦ0.02тФмтХЦ1` rotates the 8-unit vector; the steer normalizes it
     /// back to speed 5. The float arm is SKIPPED (num2 true) ╤В╨Р╨д no bob,
@@ -8054,7 +8079,7 @@ mod w4_d16_159_tests {
         assert_eq!(p.rot, (p.vel.y as f64).atan2(p.vel.x as f64) as f32);
     }
 
-    /// The X-flip re-arm (`:48746-48751`): a leftward drift crosses zero
+    /// The X-flip re-arm (`:49615-49620`): a leftward drift crosses zero
     /// against the old velocity's sign ╤В╨Ц╨в direction flips, ai[0] =
     /// -Next(120,300). Wind ╤В╨Ш╨в0.5, the plane flying left at 5: the steer
     /// keeps ╤В╨Ш╨в5, the drift ╤В╨Ш╨в0.003 keeps it negative ╤В╨Р╨д no flip. Force the
@@ -8078,7 +8103,7 @@ mod w4_d16_159_tests {
         assert_eq!(rng.ranges, vec![(120, 300)]);
     }
 
-    /// The wet kill (`:48705-48708`): the owner-gated wet probe kills
+    /// The wet kill (`:49573-49576`): the owner-gated wet probe kills
     /// the plane (the port's death convention zeroes time_left).
     #[test]
     fn w4_d16_159_the_wet_kill() {
@@ -8723,27 +8748,29 @@ pub(crate) fn ai_edgy_lightning(
     }
 }
 
-/// `AI_177_IceWhipSlicer` (`Projectile.cs:45117-45265`) ╤В╨Р╨д the Cool Whip's
+/// `AI_177_IceWhipSlicer` (`Projectile.cs:45915-46073`) — the Cool Whip's
 /// snowflake slicer (917) and the Weather Pain's twister (969). The
 /// 917 buff-gated kill/keep-alive, the 969 twister lifetime (the 555-tick
 /// sibling-sync floor, the >560 alpha fade, the 570 kill), the owner-gated
 /// target latch/acquire (the 969 adds the `CanHitLine` test), the
 /// per-kind steering constants (917: 18 px / 0.1 lerp; 969: 8 px / 0.075
 /// lerp / 25-px dead zone), the no-target arms (969 self-direction lerp,
-/// 917 тФЬ╨з0.92 decay) and the per-kind rotation/frame/dust tails.
+/// 917 ×0.92 decay) and the per-kind rotation/frame/dust tails.
 ///
 /// Returns `true` when the 969 sibling-sync scan must run (the dispatch
-/// pre-scans the pool ╤В╨Р╨д the slot arm cannot see the other slots, the
+/// pre-scans the pool — the slot arm cannot see the other slots, the
 /// `minion_separation` borrow pattern). The sync pins every older
 /// same-owner same-kind twister with `ai[1] < 555` up to 555.
 ///
 /// RNG: the 917 tail rolls `Next(3)` every tick; the taken branch's
-/// `NextVector2Circular(1,1)` pair stays (the dust body is the skip).
-/// The 969 tail rolls nothing explicit ╤В╨Р╨д its `timeLeft % 3` dust gate's
-/// `NextVector2Circular` pairs are `Dust.NewDust*` call-site velocity
-/// writes, kept as draws (the flamethrower precedent): one pair + two
-/// pairs per gated tick. The sound slot (`localAI[1]`, `:45132-45146`)
-/// has no tracked-sound layer ╤В╨Р╨д the slot-id bookkeeping is skipped and
+/// `Dust.NewDustDirect(Center, 0, 0, 43)` (`:46067`) spends its six NewDust
+/// internals (`new_dust_draws(0, 0)`) before the `NextVector2Circular(1,1)`
+/// pair (`:46068`; the dust body is the skip). The 969 tail's `timeLeft % 3`
+/// gate (`:46046-46060`) runs the three `Dust.NewDust*` internals
+/// (`new_dust_draws(width, height)`; type 16 has no per-type redraw) before
+/// each `NextVector2Circular(2,2)` pair: 18 ranges + 6 floats per gated
+/// tick. The sound slot (`localAI[1]`, `:45132-45146`)
+/// has no tracked-sound layer — the slot-id bookkeeping is skipped and
 /// `localAI[1]` stays 0 (recorded here).
 pub(crate) fn ai_ice_whip_slicer(
     p: &mut Projectile,
@@ -8868,6 +8895,8 @@ pub(crate) fn ai_ice_whip_slicer(
             }
         }
         if p.time_left % 3 == 0 {
+            // `:46048` — the first dust's six NewDust internals before its pair.
+            new_dust_draws_typed(rng, p.w as i32, p.h as i32, 16);
             // `:46048` — the first dust's NewDust internals (`Dust.cs:177-182`,
             // `:197`), then its NextVector2Circular(2,2) pair (`:46051`).
             new_dust_draws(rng, p.w as i32, p.h as i32);
@@ -8917,50 +8946,60 @@ pub(crate) fn weather_pain_sync_siblings(slots: &mut [Projectile], me: usize) {
     }
 }
 
-/// `AI_178_FireExplosion` (`Projectile.cs:45267-45317`) ╤В╨Р╨д the Firecracker's
+/// `AI_178_FireExplosion` (`Projectile.cs:46075-46125`) — the Firecracker's
 /// explosion flash (918). The first tick (`localAI[0] == 0`) plays
 /// `SoundID.Item14` and spawns the four dust rings + the two gores; then
 /// `localAI[0]` counts every tick and the 10-tick cap kills.
 ///
-/// RNG census (the first tick ONLY ╤В╨Р╨д the dust/gore BODIES are the skip,
-/// the explicit call-site draws stay in the C#'s order):
-/// - the 4тФЬ╨з dust-31 ring (`:45272-45276`): each `RotatedByRandom(тХз╨Р)` pair
-///   (two `NextDouble`s) + the radius `NextDouble` ╤В╨Ц╨в 12 doubles;
-/// - the 30тФЬ╨з dust-6 pair (`:45277-45288`): each iteration two dusts, each
-///   a `RotatedByRandom(тХз╨Р)` pair + a `NextDouble` radius ╤В╨Ц╨в 180 doubles;
-/// - the 10тФЬ╨з dust-6 UnitX ring (`:45289-45295`): each a
-///   `RotatedByRandom(тХз╨Р)` pair ╤В╨Ц╨в 20 doubles (NO radius draw ╤В╨Р╨д the reach
-///   is the fixed `width/2`);
-/// - the 10тФЬ╨з dust-31 UnitX ring (`:45296-45302`): the same ╤В╨Ц╨в 20 doubles;
-/// - the 2тФЬ╨з gore (`:45303-45310`): each the position `Next(100)` тФЬ╨з2, the
+/// RNG census (the first tick ONLY — the dust/gore BODIES are the skip,
+/// the NewDust/NewGore internals and the explicit call-site draws stay in
+/// the C#'s order; the 96x96 box gives `Next(92)` ×2 per `NewDust`):
+/// - the 4× dust-31 ring (`:46082-46083`): each NewDust internals (6 ranges)
+///   + a `RotatedByRandom(π)` pair (two `NextDouble`s) + the radius
+///   `NextDouble` → 24 ranges + 12 doubles;
+/// - the 30× dust-6 pair (`:46087-46095`): each iteration two dusts, each
+///   the NewDust internals (6 ranges + the type-6 `Next(-10,6)`, 7 ranges)
+///   + a `RotatedByRandom(π)` pair + a `NextDouble` radius → 420 ranges + 180
+///   doubles;
+/// - the 10× dust-6 UnitX ring (`:46099-46100`): each 7 internals ranges + a
+///   pair → 70 ranges + 20 doubles (NO radius draw — the reach is the fixed
+///   `width/2`);
+/// - the 10× dust-31 UnitX ring (`:46106-46107`): each 6 internals ranges +
+///   the pair → 60 ranges + 20 doubles;
+/// - the 2× gore (`:46111-46118`): each the position `Next(100)` ×2, the
 ///   type `Next(61,64)`, the `NewGore` internal kicks `Next(10,31)` +
-///   `Next(-20,21)`, the `RotatedByRandom(тХз╨Р)` pair + the `NextDouble`
-///   radius, then the velocity `Next(-10,11)` тФЬ╨з2 ╤В╨Ц╨в 14 ranges + 6 doubles.
-/// Total: 14 ranges + 238 doubles on tick 1, ZERO after.
+///   `Next(-20,21)`, the `RotatedByRandom(π)` pair + the `NextDouble`
+///   radius, then the velocity `Next(-10,11)` ×2 → 14 ranges + 6 doubles.
+/// Total: 588 ranges + 238 doubles on tick 1, ZERO after.
 pub(crate) fn ai_fire_explosion(p: &mut Projectile, rng: &mut dyn DropRng) {
     if p.local_ai[0] == 0.0 {
         // `:45271` ╤В╨Р╨д the explosion cue (the wants_sound seam).
         p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:45272-45276` ╤В╨Р╨д the 4тФЬ╨з dust-31 ring: RotatedByRandom pair +
-        // the NextDouble radius each.
+        // `:46082-46083` — the 4× dust-31 ring: NewDust internals, then the
+        // RotatedByRandom pair + the NextDouble radius each.
         for _ in 0..4 {
+            new_dust_draws_typed(rng, p.w as i32, p.h as i32, 31);
             let _ = (rng.next_double(), rng.next_double());
             let _ = rng.next_double();
         }
-        // `:45277-45288` ╤В╨Р╨д the 30тФЬ╨з dust-6 pair: two dusts per iteration,
-        // each a RotatedByRandom pair + a NextDouble radius.
+        // `:46087-46095` — the 30× dust-6 pair: two dusts per iteration, each
+        // the NewDust internals (type-6 redraw included), then a
+        // RotatedByRandom pair + a NextDouble radius.
         for _ in 0..30 {
             for _ in 0..2 {
+                new_dust_draws_typed(rng, p.w as i32, p.h as i32, 6);
                 let _ = (rng.next_double(), rng.next_double());
                 let _ = rng.next_double();
             }
         }
-        // `:45289-45295` ╤В╨Р╨д the 10тФЬ╨з dust-6 UnitX ring: the pair only.
+        // `:46099-46100` — the 10× dust-6 UnitX ring: internals + pair.
         for _ in 0..10 {
+            new_dust_draws_typed(rng, p.w as i32, p.h as i32, 6);
             let _ = (rng.next_double(), rng.next_double());
         }
-        // `:45296-45302` ╤В╨Р╨д the 10тФЬ╨з dust-31 UnitX ring: the pair only.
+        // `:46106-46107` — the 10× dust-31 UnitX ring: internals + pair.
         for _ in 0..10 {
+            new_dust_draws_typed(rng, p.w as i32, p.h as i32, 31);
             let _ = (rng.next_double(), rng.next_double());
         }
         // `:45303-45310` ╤В╨Р╨д the 2тФЬ╨з gore: the position pair, the type, the

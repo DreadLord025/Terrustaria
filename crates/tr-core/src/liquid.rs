@@ -16,7 +16,7 @@ use crate::world::World;
 pub const MAX_ACTIVE: usize = 25_000;
 /// `Liquid.maxLiquidBuffer`: overflow queue for extra woken tiles.
 pub const MAX_BUFFER: usize = 50_000;
-/// `Liquid.cycles`' default (`Liquid.cs:88`/`:1673`): number of `update` calls
+/// `Liquid.cycles`' default (`Liquid.cs:25`/`:88`): number of `update` calls
 /// a full list pass takes. The gfx-quality pass overrides it per update at
 /// runtime (`Main.cs:17078` — `17 - 10 * gfxQuality`), so the runtime value
 /// rides the [`LiquidSystem::cycles`] field; the const stays the generator /
@@ -78,8 +78,8 @@ struct Entry {
     y: i32,
     /// Consecutive passes without a change; [`KILL_DEAD`] retires immediately.
     kill: u16,
-    /// `Liquid.delay` (`Liquid.cs:63`): the per-entry flow throttle — lava
-    /// flows every 6th tick, honey every 11th (`Liquid.cs:484-490`/`:513-522`
+    /// `Liquid.delay` (`Liquid.cs:51`): the per-entry flow throttle — lava
+    /// flows every 6th tick, honey every 11th (`Liquid.cs:485-493`/`:516-524`
     /// gate the movement, never the reactions).
     delay: u8,
 }
@@ -113,7 +113,7 @@ pub struct LiquidSystem {
     /// Set when any level changed during the current [`LiquidSystem::update`].
     dirty: bool,
     /// `Liquid.skipCount` (`Liquid.cs:19`): the runtime tick divider the
-    /// `WorldGen.UpdateWorld` driver walks (`WorldGen.cs:71526-71534`) —
+    /// `WorldGen.UpdateWorld` driver walks (`WorldGen.cs:72294-72302`) —
     /// `skipCount++; if (skipCount > 1) { UpdateLiquid(); skipCount = 0; }`,
     /// i.e. one pass per two world ticks (30 Hz). The counter belongs to the
     /// DRIVER, not the pass: the gen settle loops and the load drain call
@@ -127,7 +127,7 @@ pub struct LiquidSystem {
     /// update instead of honouring it.
     quick_fall: bool,
     /// `Liquid.quickSettle` (`Liquid.cs:35`): the bulk-settle mode the
-    /// world-load settle (`WorldFile.cs:738-760`) and the worldgen settle
+    /// world-load settle (`WorldFile.cs:754-776`) and the worldgen settle
     /// loops (`WorldGen.cs:16160`/`:21267`) flip around their
     /// `UpdateLiquid` drains. Three behaviour arms: the fall's remainder
     /// clamps to 255 (`Liquid.cs:588-591`), the 254 settle step promotes
@@ -164,7 +164,7 @@ pub struct LiquidSystem {
     generating_world: bool,
     /// `GenVars.waterLine` (`GenVars.cs:62`) — the classic re-type boundary:
     /// a settled drop landing BELOW it becomes lava (`Liquid.cs:184-187`).
-    /// The world-load settle pins it to `maxTilesY` (`WorldFile.cs:734`),
+    /// The world-load settle pins it to `maxTilesY` (`WorldFile.cs:750`),
     /// which makes the arm dead on load; the gen settle passes carry the
     /// terrain-fill product. Read only while [`Self::generating`] is up.
     gen_water_line: i32,
@@ -213,7 +213,7 @@ pub struct LiquidSystem {
     /// the port's engine is pure, so the caller's seam carries it.
     merge_events: Vec<(TileChangeType, i32, i32)>,
     /// The `CheckAlch`/`CheckLilyPad` kills `DelWater`'s retirement tail
-    /// performs (`Liquid.cs:1580-1598`): the C# spawns the drops inline
+    /// performs (`Liquid.cs:1591-1609`): the C# spawns the drops inline
     /// (`KillTile` → `KillTile_DropItems`); the port's engine is pure, so
     /// the records queue here and the liquid tick resolves them through
     /// the same `TileKill` drop seam the mining path uses.
@@ -222,8 +222,8 @@ pub struct LiquidSystem {
     /// the grate 546 and the boulder family lose solidity, so water falls
     /// through grates and settles past boulders; the C#'s stock
     /// `Main.tileSolid[546] = true` (`Main.cs:10124`) is restored at the
-    /// pass tail (`Liquid.cs:1157`). `UpdateLiquid` wraps the whole runtime
-    /// pass (`:986`/`:1157`); the gen-only sites (`SettleWaterAt` `:151`/
+    /// pass tail (`Liquid.cs:1166`). `UpdateLiquid` wraps the whole runtime
+    /// pass (`:992`/`:1166`); the gen-only sites (`SettleWaterAt` `:151`/
     /// `:288`, `QuickWater` `:115`/`:135`, `WorldGen.cs:34767`/`:80417`)
     /// stay with the unported gen passes.
     ignore_solids: bool,
@@ -264,7 +264,7 @@ pub struct LiquidSystem {
 pub type LiquidMergeEvent = (TileChangeType, i32, i32);
 
 impl LiquidSystem {
-    /// `Liquid.maxLiquid` (`Liquid.cs:1672`) — the active-list capacity the
+    /// `Liquid.maxLiquid` (`Liquid.cs:17`) — the active-list capacity the
     /// quality pass scales `curMaxLiquid` against.
     pub fn max_active(&self) -> usize {
         MAX_ACTIVE
@@ -316,7 +316,7 @@ impl LiquidSystem {
     }
 
     /// `Liquid.quickSettle` (`Liquid.cs:35`) — the bulk-settle mode the
-    /// world-load settle (`WorldFile.cs:738`/`:760`) and the worldgen
+    /// world-load settle (`WorldFile.cs:754`/`:776`) and the worldgen
     /// settle loops (`WorldGen.cs:16160`/`:16206`, `:21267`/`:21305`)
     /// flip around their `UpdateLiquid` drains. `Liquid.ReInit` clears
     /// it (`Liquid.cs:93`).
@@ -384,7 +384,7 @@ impl LiquidSystem {
         }
     }
 
-    /// The world-load settle (`IO/WorldFile.cs:733-764`): `QuickWater`
+    /// The world-load settle (`IO/WorldFile.cs:749-780`): `QuickWater`
     /// drains the grid, `WaterCheck` re-wakes the flow cells, then the
     /// `quickSettle` drain walks `UpdateLiquid` until the lists empty
     /// (capped at 100 000 calls), and a final `WaterCheck` settles the
@@ -393,7 +393,7 @@ impl LiquidSystem {
     ///
     /// Wired into the load path at [`crate::app::App::new`] (the shared
     /// boot + `swap_world` construction — the port's `WorldFile.LoadWorld`
-    /// tail). The C# `GenVars.waterLine = maxTilesY` pin (`:734`) makes the
+    /// tail). The C# `GenVars.waterLine = maxTilesY` pin (`:750`) makes the
     /// `SettleWaterAt` re-type arm dead on load (`num2 > waterLine` never
     /// holds); the port's `gen_water_line` carries the same pin, so even
     /// with the load context armed below the re-type is inert — the two
@@ -493,7 +493,7 @@ impl LiquidSystem {
         // last runtime frame (A03-L1-1): the C# gfx block that would rewrite it
         // (`Main.cs:17076-17091`) and the `quickSettle` override
         // (`:17105-17113`) are BOTH gated on `!isGeneratingOrLoadingWorld`,
-        // which is `true` for the whole load (`WorldFile.cs:733`/`:764`).
+        // which is `true` for the whole load (`WorldFile.cs:749`/`:780`).
         // The runtime override consumer lives in `gfx_quality::apply`
         // (W4-g47 census); it never fires during this drain.
         let mut calls = 0;
@@ -535,7 +535,7 @@ impl LiquidSystem {
             reduced_max_liquids: false,
             generating: false,
             generating_world: false,
-            // The load-settle pin (`WorldFile.cs:734`): `waterLine =
+            // The load-settle pin (`WorldFile.cs:750`): `waterLine =
             // maxTilesY` makes the classic re-type arm dead on load. The gen
             // settle passes overwrite both from the terrain-fill products
             // (R-12-5); the runtime never reads them (`generating` is down).
@@ -606,7 +606,7 @@ impl LiquidSystem {
         std::mem::take(&mut self.merge_events)
     }
 
-    /// The `DelWater` retirement-tail kills (`Liquid.cs:1580-1598`) — the
+    /// The `DelWater` retirement-tail kills (`Liquid.cs:1591-1609`) — the
     /// herb/lily-pad `Check*` deaths whose drops the C# spawns inline;
     /// drained by the liquid tick and resolved through the `TileKill`
     /// drop seam.
@@ -672,7 +672,7 @@ impl LiquidSystem {
         }
     }
 
-    /// `Liquid.AddWater` (`Liquid.cs:1160-1207`): queues one cell if it holds
+    /// `Liquid.AddWater` (`Liquid.cs:1169-1216`): queues one cell if it holds
     /// liquid and no entry owns it, then kills a liquid-death object standing
     /// in the cell. `&mut World` because the death kill (`WorldGen.KillTile`,
     /// `:1201`) runs INLINE — the C# kills before `AddWater` returns, so the
@@ -699,7 +699,7 @@ impl LiquidSystem {
         if t.liquid == 0 || (self.tile_is_solid(&t) && t.kind != 546) {
             return;
         }
-        // `Liquid.cs:1167-1171` — the overflow threshold is
+        // `Liquid.cs:1176-1179` — the overflow threshold is
         // `curMaxLiquid - 1`; `LiquidBuffer.AddBuffer`
         // (`LiquidBuffer.cs:11-20`) caps at `maxLiquidBuffer - 2` and
         // marks the buffered cell `checkingLiquid` so later wakes dedupe
@@ -762,19 +762,19 @@ impl LiquidSystem {
         }
     }
 
-    /// One `WorldGen.UpdateWorld` liquid-driver tick (`WorldGen.cs:71526-
-    /// 71534`): `Liquid.skipCount++; if (skipCount > 1) { UpdateLiquid();
+    /// One `WorldGen.UpdateWorld` liquid-driver tick (`WorldGen.cs:72294-
+    /// 72302`): `Liquid.skipCount++; if (skipCount > 1) { UpdateLiquid();
     /// skipCount = 0; }` — the 30 Hz pump, VERBATIM. Returns whether the
     /// pass ran this tick.
     ///
     /// The C# wraps the pass in `using (Main.SwapRandom("UpdateLiquid"))`
-    /// (`:71529`); the port's engine draws its lone `genRand` roll (the
+    /// (`:72297`); the port's engine draws its lone `genRand` roll (the
     /// 3-cell 254-nudge) on the `rng` threaded into `update`, so the
     /// named-stream swap is the CALLER's seam for that draw and for the
     /// loot: `world_sim/liquids.rs` resolves the drained `edit_kills` on
     /// `RngKey::UpdateLiquid`, exactly the stream
     /// the C# `KillTile` drops draw under the swap. The
-    /// `isGeneratingOrLoadingWorld` early-return (`:71497-71500`) is the
+    /// `isGeneratingOrLoadingWorld` early-return (`:72265-72267`) is the
     /// caller's own — the port's frame loop never runs under generation
     /// (worldgen completes before the loop starts).
     pub fn update_world_tick(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) -> bool {
@@ -801,7 +801,7 @@ impl LiquidSystem {
     /// One `Liquid.UpdateLiquid` call. Tick this at 30 Hz, like the original
     /// (every second 60 Hz world tick).
     /// `rng` is the ACTIVE `genRand` stream of the liquid tick — the C#
-    /// `UpdateLiquid` swap (`WorldGen.cs:71528`, the port's
+    /// `UpdateLiquid` swap (`WorldGen.cs:72297`, the port's
     /// `RngKey::UpdateLiquid`): the merge-tile `KillTile`'s framing dispatch
     /// (W4-g83 contract §2) draws its seaweed tip re-rolls on it.
     pub fn update(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
@@ -988,7 +988,7 @@ impl LiquidSystem {
         }
     }
 
-    /// `Liquid.DelWater` (`Liquid.cs:1470-1599`) — retire active entry
+    /// `Liquid.DelWater` (`Liquid.cs:1481-1610`) — retire active entry
     /// `l`. The drain rules decide first: a < 2 cell empties itself and
     /// its < 2 side neighbours (waking the fuller ones); a < 20 cell
     /// empties when a side or the cell below can take it; a >= 20 cell
@@ -1017,7 +1017,7 @@ impl LiquidSystem {
         let left = world.tile(x - 1, y).copied().unwrap_or_default();
         let right = world.tile(x + 1, y).copied().unwrap_or_default();
         let down = world.tile(x, y + 1).copied().unwrap_or_default();
-        // `Liquid.cs:1478-1498` — the < 2 drain.
+        // `Liquid.cs:1489-1509` — the < 2 drain.
         if here.liquid < 2 {
             world.tiles[i].liquid = 0;
             world.mark_chunk(x, y);
@@ -1041,7 +1041,7 @@ impl LiquidSystem {
                 }
             }
         } else if here.liquid < 20 {
-            // `Liquid.cs:1499-1505` — a side lower than the cell (and
+            // `Liquid.cs:1510-1516` — a side lower than the cell (and
             // open) or an open non-full cell below drains it.
             let side_takes = |t: Tile| t.liquid < here.liquid && self.tile_open(&t);
             let down_takes = down.liquid < 255 && self.tile_open(&down);
@@ -1739,7 +1739,7 @@ impl LiquidSystem {
         create_merge_tiles_during_gen: bool,
         rng: &mut crate::UnifiedRandom,
     ) {
-        // `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4656-4684`) — the
+        // `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4560-4587`) — the
         // change kind the merge reports. The live-game arm queues
         // `PlayLiquidChangeSound` (`Liquid.cs:1366-1369`'s
         // `!Main.gameMenu && !isGeneratingOrLoadingWorld` gate — the port's
@@ -1890,7 +1890,7 @@ impl LiquidSystem {
         false
     }
 
-    /// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:69957-69965`): the LIVE table
+    /// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70872-70893`): the LIVE table
     /// read — nactive solid, not a solid-top, not a half-brick, slope 0.
     /// `kind_solid` applies the pass-scoped `Main.tileSolid` pokes
     /// (`tilesIgnoreWater` 546/boulders, `worldGenTilesIgnoreWater`
@@ -1974,7 +1974,7 @@ fn get_liquid_merge_types(
     (liquid_merge_tile_type, liquid_merge_type)
 }
 
-/// `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4656-4684`) — the
+/// `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4560-4587`) — the
 /// `TileChangeType` the merge reports (the sound + MP consumers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileChangeType {
@@ -2079,7 +2079,7 @@ fn set_level(
 }
 
 /// [`set_level`] without the neighbour-diff wake: the 2-cell arms
-/// (`Liquid.cs:913-923`/`:927-937`) write the neighbour's level before their
+/// (`Liquid.cs:918-932`/`:933-947`) write the neighbour's level before their
 /// wake test, so that test sees only the centre diff (the caller applies it).
 fn set_level_no_wake(
     world: &mut World,
@@ -2187,7 +2187,7 @@ fn set_kind(t: &mut Tile, code: u8) {
     }
 }
 
-/// `WorldGen.SetBoulderSolidity`'s tile set (`WorldGen.cs:11009-11019`) —
+/// `WorldGen.SetBoulderSolidity`'s tile set (`WorldGen.cs:11035-11046`) —
 /// the nine boulder kinds the liquid pass strips (`Liquid.tilesIgnoreWater`
 /// calls it alongside the grate 546).
 const BOULDER_SOLIDS: [u16; 9] = [138, 484, 664, 711, 712, 713, 714, 715, 716];
@@ -2273,13 +2273,14 @@ impl LiquidSystem {
         self.buffer.clear();
     }
 
-    /// The gen settle loop (`WorldGen.cs:16158-16206`, the `SettleLiquids`
-    /// form): `WaterCheck` re-registration, `quickSettle` up, 10 outer
+    /// The gen settle loop (`WorldGen.cs:16252-16303`, the `SettleLiquids`
+    /// form; the loop `:16256-16299`): `WaterCheck` re-registration, `quickSettle` up, 10 outer
     /// rounds — each budgets `num3 * 5` `UpdateLiquid` calls (`num3` = the
     /// active+buffer count at the round head, re-raised whenever the live
     /// count exceeds it) and runs until `numLiquid == 0` or the budget
     /// breaks — `WaterCheck` between the rounds, then `ClearPendingLiquid` +
-    /// `quickSettle` down.
+    /// `quickSettle` down + the tail's `Main.tileSolid[484] = false`
+    /// (`:16303`/`:21484`, the live `World::tile_solid_484` slot).
     ///
     /// The caller arms the context first (`set_gen_settle_context` +
     /// `world_gen_tiles_ignore_water(true)` + the `QuickWater(3)`
@@ -2356,7 +2357,7 @@ impl LiquidSystem {
     ///
     /// The `ShimmerRemoveWater` arms (`:106-108`/`:136-138`) run before
     /// and after the sweep — `generatingWorld`-gated inside the helper
-    /// (`WorldGen.cs:34825`), reading [`Self::gen_shimmer_position`] (the
+    /// (`WorldGen.cs:35220`), reading [`Self::gen_shimmer_position`] (the
     /// g36-A1 GenVars slot). The remaining generation arms stay inert for
     /// recorded reasons (ANALYSIS W4-g47): the noTraps `SetBoulderSolidity`
     /// swap (`:109-112`/`:139-142`) is subsumed by the pass-scoped
@@ -2625,11 +2626,11 @@ impl LiquidSystem {
         }
     }
 
-    /// `WorldGen.ShimmerRemoveWater` (`WorldGen.cs:34823-34851`) — inside
+    /// `WorldGen.ShimmerRemoveWater` (`WorldGen.cs:35218-35246`) — inside
     /// the 150-radius circle around `GenVars.shimmerPosition` (rows
     /// `sy-150..=sy+75`, columns `sx±150`, the truncated `Math.Sqrt` <
     /// 150 distance test), every NON-shimmer liquid zeroes and every
-    /// tombstone 162 deactivates. STRICT `generatingWorld`-gated (`:34825`)
+    /// tombstone 162 deactivates. STRICT `generatingWorld`-gated (`:35220`)
     /// — the load settle never runs it. The position rides
     /// [`Self::gen_shimmer_position`], the g36-A1 GenVars slot
     /// (`pipeline.rs` `gv.shimmer_position`, the `WorldGen.cs:15241`
@@ -2668,7 +2669,7 @@ impl LiquidSystem {
         }
     }
 
-    /// `WorldGen.WaterCheck` (`WorldGen.cs:80415-80494`) — the post-settle
+    /// `WorldGen.WaterCheck` (`WorldGen.cs:81924-82003`) — the post-settle
     /// grid scan: drop the cellular lists, wipe `checkingLiquid`, zero the
     /// liquid inside solid tiles (the bubble 379 keeps its own), kill the
     /// liquid-death objects, and re-wake every cell that can still flow.
@@ -2689,15 +2690,15 @@ impl LiquidSystem {
                     && self.kind_solid(t.kind)
                     && !td::TILE_SOLID_TOP.has(t.kind)
                 {
-                    // `:80426-80432` — liquid inside a solid tile zeroes
+                    // `:81935-81941` — liquid inside a solid tile zeroes
                     // (the bubble 379 keeps its own).
                     if t.kind != 379 {
                         world.tiles[i].liquid = 0;
                         world.mark_chunk(x, y);
                     }
                 } else {
-                    // `:80433-80490` — the open-cell arm.
-                    // `:80435-80448` — the liquid-death object kill.
+                    // `:81942-81999` — the open-cell arm.
+                    // `:81944-81957` — the liquid-death object kill.
                     if t.active() {
                         let dies = if t.liquid_kind() == LiquidKind::Lava {
                             crate::tileobject::check_lava_death(&t)
@@ -2710,7 +2711,7 @@ impl LiquidSystem {
                             self.queue_edit_kill(kill);
                         }
                     }
-                    // `:80449-80489` — the wake arms.
+                    // `:81958-81999` — the wake arms.
                     let below = world.tile(x, y + 1).copied().unwrap_or_default();
                     if self.tile_open(&below) && below.liquid < 255 {
                         if below.liquid > 250 {
@@ -2804,13 +2805,13 @@ impl LiquidSystem {
 
     /// The `Settle Liquids` pass arms the generation selectors for the whole
     /// settle: `WorldGen.isGeneratingOrLoadingWorld` (the merge-tile branch,
-    /// `Liquid.cs:1333`) and `WorldGen.remixWorldGen` (the desert-strip gate,
-    /// `Liquid.cs:1447`). The per-pass instance stands in for the C# statics.
+    /// `Liquid.cs:1340`) and `WorldGen.remixWorldGen` (the desert-strip gate,
+    /// `Liquid.cs:1458`). The per-pass instance stands in for the C# statics.
     pub fn set_generating(&mut self, remix: bool) {
         self.generating = true;
         // Generation is `WorldGen.generatingWorld` in the C#; arm the STRICT
         // flag too so the `generatingWorld`-only arms (the underground-desert
-        // lava strip, `Liquid.cs:1447`) run on every worldgen liquid pass.
+        // lava strip, `Liquid.cs:1458`) run on every worldgen liquid pass.
         // The world-LOAD settle never calls this seam (it sets `generating`
         // directly, leaving `generating_world` down).
         self.generating_world = true;
@@ -2946,7 +2947,7 @@ mod tests {
 
     #[test]
     fn the_boulder_loses_solidity_for_the_pass() {
-        // S1-L-14 (`WorldGen.SetBoulderSolidity`, `WorldGen.cs:11009-11019`,
+        // S1-L-14 (`WorldGen.SetBoulderSolidity`, `WorldGen.cs:11035-11046`,
         // via `Liquid.tilesIgnoreWater`): the boulder 138 does not hold the
         // water during the pass. W4-g45: the fixture is widened past
         // AddWater's 5-tile border (shelf y=11, water y=10).

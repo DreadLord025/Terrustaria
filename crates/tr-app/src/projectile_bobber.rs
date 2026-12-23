@@ -551,8 +551,10 @@ fn fishing_check(
                 if res.net_update {
                     p.net_update = true;
                 }
-                // S1-E-21h d75 part 2 — the sonar bite cues (`:20746-20751`/
-                // `:20762-20766`): the popup stays a skipped draw seam.
+                // S1-E-21h d75 part 2 — the sonar bite cues + popup intents
+                // (`:20773-20779`/`:20789-20793`): the cue sounds ride
+                // `wants_sound*`, the popup text rides `wants_sonar_*` to the
+                // world-sim PopupText pool (SonarAlert).
                 sonar_bite_cues(p, inputs.sonar_potion, res.rolled_item, res.rolled_enemy);
                 // W4-c36 — `:20798-20801`: the lava-fishing achievement
                 // queues for the world-sim drain (the pool carries no
@@ -560,18 +562,69 @@ fn fishing_check(
                 if res.lava_fishing_achievement {
                     p.wants_lava_fishing_achievement = true;
                 }
-                // The sonar popup + cue (`:20746-20751`/`:20762-20766`) are
-                // skipped draw/audio seams (module doc); the flag rides.
+                // The sonar popup + cue (`:20773-20793`) now both ride their
+                // intents (`wants_sonar_*` / `wants_sound*`).
             }
         }
     }
 }
 
-/// `AI_061_FishingBobber_DoASplash` (`Projectile.cs:53893-53905`): the 100
-/// water dusts are SKIPPED (the dust layer, no port consumer); the sound 19
-/// style 0 rides the pool's splash drain.
+/// `AI_061_FishingBobber_DoASplash` (`Projectile.cs:54821-54833`): the 100
+/// water dusts emit in the pool's aiStyle-61 arm right after `bobber_step`
+/// ([`splash_dusts`], `wants_splash_dusts` counts the calls this tick); the
+/// sound 19 style 0 rides the pool's splash drain.
 fn do_a_splash(p: &mut Projectile) {
     p.wants_splash = Some((0, p.pos.x, p.pos.y));
+    p.wants_splash_dusts = p.wants_splash_dusts.saturating_add(1);
+}
+
+/// `AI_061_FishingBobber_DoASplash`'s dust loop (`Projectile.cs:54823-54831`):
+/// 100 × `Dust.NewDust(position - (6, 10), width + 12, 24, Dust.dustWater())`
+/// on the pass stream, then `velocity.Y -= 4f`, `velocity.X *= 2.5f`,
+/// `scale = 0.8f`, `alpha = 100`, `noGravity = true` per dust.
+pub(crate) fn splash_dusts(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    ctx: &tr_core::particles::SpawnCtx,
+    water_style: i32,
+) {
+    let dust_type = tr_core::particles::dust_water(water_style);
+    let pos = glam::Vec2::new(p.pos.x - 6.0, p.pos.y - 10.0);
+    let width = p.w as i32 + 12;
+    for _ in 0..100 {
+        let idx = dust.new_dust(
+            &mut crate::projectile_dust::ProjDustRng(&mut *rng),
+            ctx,
+            world,
+            pos,
+            width,
+            24,
+            dust_type,
+            0.0,
+            0.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.velocity.y -= 4.0;
+        d.velocity.x *= 2.5;
+        d.scale = 0.8;
+        d.alpha = 100;
+        d.no_gravity = true;
+    }
+}
+
+/// The sonar potion popup intent (`Projectile.cs:20773-20777` item arm /
+/// `:20789-20791` enemy arm): the rolled item id or enemy net id at the
+/// bobber's `Center`, drained by the world sim into
+/// `popup_text::Context::SonarAlert` + `AssignAsSonarText`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SonarPopup {
+    Item { id: u16, x: f32, y: f32 },
+    Enemy { id: i32, x: f32, y: f32 },
 }
 
 /// S1-E-21h d75 part 2 — `SetFishingCheckResults`'s sonar cues
@@ -583,7 +636,8 @@ fn do_a_splash(p: &mut Projectile) {
 /// `wants_sound_extra` — both drain into `pending_proj_sounds` and play, i.e.
 /// two plays, matching the two `PlaySound` calls. The style's
 /// `GetRandomPitch` NextFloat (variance 0.03) is audio-only and case 42
-/// draws nothing from the pass stream. The popup text stays skipped.
+/// draws nothing from the pass stream. The matching sonar popups ride
+/// `wants_sonar_item` / `wants_sonar_enemy` to the world-sim PopupText pool.
 fn sonar_bite_cues(p: &mut Projectile, sonar: bool, rolled_item: u16, rolled_enemy: i32) {
     if !sonar {
         return;
@@ -591,8 +645,10 @@ fn sonar_bite_cues(p: &mut Projectile, sonar: bool, rolled_item: u16, rolled_ene
     let cue = (42, 311, p.pos.x, p.pos.y, 0.0, 1.0);
     if rolled_item > 0 {
         p.wants_sound = Some(cue);
+        p.wants_sonar_item = rolled_item;
     }
     if rolled_enemy > 0 {
+        p.wants_sonar_enemy = rolled_enemy;
         // The enemy arm's own `PlaySound(12)`/`PlaySound(42)` (`:20792`), not
         // a replacement of the item arm's: both play when both rolls landed.
         if rolled_item > 0 {
@@ -969,7 +1025,7 @@ mod tests {
         impl DropRng for LogRng {
             fn next_range(&mut self, min: i32, max: i32) -> i32 {
                 self.0.push(format!("r({min},{max})"));
-                0
+                min
             }
             fn next_float(&mut self) -> f32 {
                 self.0.push("f".to_string());

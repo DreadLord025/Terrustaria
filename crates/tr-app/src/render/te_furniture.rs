@@ -387,7 +387,7 @@ const PLAYER_COLOR_SKIN: [u8; 4] = [255, 125, 90, 255];
 /// `itemdata.rs`), so this is the in-file half: the column + the
 /// `tools/GenItemData` emitter replace this table, and every caller here
 /// already reads it through one function.
-fn te_item_color(kind: u16) -> [u8; 4] {
+pub(crate) fn te_item_color(kind: u16) -> [u8; 4] {
     match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],
@@ -2325,6 +2325,9 @@ fn p_reset_doll(
     // 11 female), and `Player::male()` is false for 11.
     p.skin_variant = if doll.male { 10 } else { 11 };
     p.invis = false;
+    // `TEDisplayDoll.cs:360`: `dollPlayer.isDisplayDollOrInanimate = true`
+    // (the 1827/3352 + bladed-glove grip override).
+    p.is_display_doll_or_inanimate = true;
     // `:406-452` — the pose velocity `PlayerFrame` walks/falls on.
     p.vx = doll.velocity[0];
     p.vy = doll.velocity[1];
@@ -2424,6 +2427,8 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
     // `isHatRackDoll` colour overrides (`PlayerDrawSet.cs:901-909`), which
     // the caller reproduces by keeping only the helmet layer.
     p.invis = false;
+    // `TEHatRack.cs:174`: `dollPlayer.isDisplayDollOrInanimate = true`.
+    p.is_display_doll_or_inanimate = true;
     p.item_rotation = 0.0;
     p.frame_inputs.item_rotation = 0.0;
     p.frame_inputs.swing_anim = 0.0;

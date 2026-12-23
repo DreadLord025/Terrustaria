@@ -1,4 +1,4 @@
-//! `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8192-8249`) — the cavern
+//! `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8139-8196`) — the cavern
 //! background band boundaries (`Main.caveBackX[0..3]`), the per-band styles
 //! (`Main.caveBackStyle[0..4]`, pairwise distinct inside the rolled arm) and
 //! the ice/hell/jungle variant tail. ONE function, TWO call sites:
@@ -15,7 +15,7 @@
 //!   `Main.cs:1088`, `:1094`; the first writes are `autoCreate`
 //!   `:4886-4896` / the dedServ size prompt `:5301`, both after Initialize,
 //!   and `LoadWorldHeader` `WorldFile.cs:1976`). The boot roll therefore
-//!   takes the ELSE arm (`WorldGen.cs:8172-8179`) with `maxTilesX == 8401`:
+//!   takes the ELSE arm (`WorldGen.cs:8173-8191`) with `maxTilesX == 8401`:
 //!   the 8401-based bands truncate to the same three ranges as 8400 —
 //!   `(840, 3360)`, `(2940, 5460)`, `(5040, 7560)` (`8401 * 0.25 =
 //!   2100.25 ± 1260.15`, `* 0.5 ± …`, `* 0.75 ± …`) — followed by the four
@@ -44,7 +44,7 @@
 //! and returned `[i32; 3]`; see the adjudication).
 //! `bg_rolls::boot_reroll_backgrounds` calls THIS driver.
 
-/// One `Next(maxValue)` draw (`maxValue = 8` for the styles, `WorldGen.cs:8194`).
+/// One `Next(maxValue)` draw (`maxValue = 8` for the styles, `WorldGen.cs:8147-8179`).
 pub trait CaveRoll {
     fn roll(&mut self, max: i32) -> i32;
     fn roll_range(&mut self, lo: i32, hi: i32) -> i32;
@@ -93,23 +93,23 @@ pub struct CaveBackgrounds {
     pub jungle_back_style: u8,
 }
 
-/// The width-arm bounds (`WorldGen.cs:8197-8228`), computed in f64 then
+/// The width-arm bounds (`WorldGen.cs:8142-8192`), computed in f64 then
 /// truncated exactly like the C# `(int)` casts — arm A `(1050, 3150)`, arm B
 /// `(857, 3417)` / `(2988, 5548)` (research/64 §1). The third tuple element
 /// is how many bands DRAW (A: 1, B: 2, else: 3 — the trailing boundaries are
-/// direct `maxTilesX` assignments, `:8198-8199`/`:8211`); the count also sets
+/// direct `maxTilesX` assignments, `:8145-8146`/`:8158`); the count also sets
 /// how many styles roll (A: 2, B: 3, else: 4).
 pub fn width_arm(width: i32) -> ([(i32, i32); 3], usize, usize) {
     let w = width as f64;
     let band = |frac: f64, span: f64| ((w * frac - w * span) as i32, (w * frac + w * span) as i32);
     if width == 4200 {
-        // :8197 — the single centre band; :8198-8199 assign maxTilesX twice.
+        // :8144 — the single centre band; :8145-8146 assign maxTilesX twice.
         ([band(0.5, 0.25), (width, width), (width, width)], 2, 1)
     } else if width == 6400 {
-        // :8209-8210 — the two third-points ± 0.2; :8211 assigns maxTilesX.
+        // :8156-8157 — the two third-points ± 0.2; :8158 assigns maxTilesX.
         ([band(0.334, 0.2), band(0.667, 0.2), (width, width)], 3, 2)
     } else {
-        // :8226-8228 — the three quarter-points ± 0.15.
+        // :8173-8175 — the three quarter-points ± 0.15.
         ([band(0.25, 0.15), band(0.5, 0.15), band(0.75, 0.15)], 4, 3)
     }
 }
@@ -119,7 +119,7 @@ pub fn width_arm(width: i32) -> ([(i32, i32); 3], usize, usize) {
 /// styles in index order, the distinctness rejection loops in C# order
 /// (style[1] vs [0]; style[2] vs [0],[1]; style[3] vs [0],[1],[2]), then the
 /// common tail `iceBackStyle = Next(4)` / `hellBackStyle = Next(3)` /
-/// `jungleBackStyle = Next(2)` (`:8246-8248`). `styles` carries the PREVIOUS
+/// `jungleBackStyle = Next(2)` (`:8194-8195`). `styles` carries the PREVIOUS
 /// `Main.caveBackStyle` — entries the arm does not roll keep their value.
 pub fn randomize_cave_backgrounds<R: CaveRoll>(
     rng: &mut R,
@@ -136,7 +136,7 @@ pub fn randomize_cave_backgrounds<R: CaveRoll>(
     };
     for (i, &(lo, hi)) in bands.iter().enumerate() {
         // Only the arm's DRAWN bands roll; the trailing ones are the direct
-        // `maxTilesX` assignments (`:8198-8199`/`:8211`). The C# boot width
+        // `maxTilesX` assignments (`:8145-8146`/`:8158`). The C# boot width
         // is 8401 (Main.cs:1088/1094) and draws all three bands above; a
         // synthetic width-0 call draws three empty (0, 0) bands — C#
         // `Next(0, 0)` still spends one Sample() on the Knuth stream
@@ -148,13 +148,13 @@ pub fn randomize_cave_backgrounds<R: CaveRoll>(
     for slot in out.cave_back_style.iter_mut().take(count) {
         *slot = rng.roll(8);
     }
-    // :8202-8205 / :8215-8218 / :8233-8236 — style[1] vs [0].
+    // :8149-8152 / :8162-8165 / :8180-8183 — style[1] vs [0].
     if count >= 2 {
         while out.cave_back_style[1] == out.cave_back_style[0] {
             out.cave_back_style[1] = rng.roll(8);
         }
     }
-    // :8219-8222 / :8237-8240 — style[2] vs [0],[1].
+    // :8166-8169 / :8184-8187 — style[2] vs [0],[1].
     if count >= 3 {
         while out.cave_back_style[2] == out.cave_back_style[0]
             || out.cave_back_style[2] == out.cave_back_style[1]
@@ -162,7 +162,7 @@ pub fn randomize_cave_backgrounds<R: CaveRoll>(
             out.cave_back_style[2] = rng.roll(8);
         }
     }
-    // :8241-8244 — style[3] vs [0],[1],[2].
+    // :8188-8191 — style[3] vs [0],[1],[2].
     if count >= 4 {
         while out.cave_back_style[3] == out.cave_back_style[0]
             || out.cave_back_style[3] == out.cave_back_style[1]
@@ -171,9 +171,9 @@ pub fn randomize_cave_backgrounds<R: CaveRoll>(
             out.cave_back_style[3] = rng.roll(8);
         }
     }
-    out.ice_back_style = rng.roll(4) as u8; // :8246
-    out.hell_back_style = rng.roll(3) as u8; // :8247
-    out.jungle_back_style = rng.roll(2) as u8; // :8248
+    out.ice_back_style = rng.roll(4) as u8; // :8193
+    out.hell_back_style = rng.roll(3) as u8; // :8194
+    out.jungle_back_style = rng.roll(2) as u8; // :8195
     out
 }
 

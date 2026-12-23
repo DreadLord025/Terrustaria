@@ -744,9 +744,9 @@ pub(crate) fn dust_lane_owns(ty: i32) -> bool {
         || matches!(
             ty,
             2 | 5..=7 | 10 | 13 | 17..=24 | 26..=29 | 31 | 32 | 34..=39 | 42..=45
-                | 47..=49 | 51 | 54 | 56..=58 | 61..=66 | 69 | 73 | 75 | 77..=80
+                | 47..=49 | 51 | 54 | 56..=60 | 61..=66 | 69 | 73 | 75 | 77..=80
                 | 82..=87 | 93..=101 | 103 | 105..=108 | 110 | 111 | 117 | 120
-                | 122..=124 | 137 | 138 | 140 | 142..=145 | 147 | 150 | 152 | 157
+                | 122..=124 | 137 | 138 | 140 | 142..=145 | 147 | 150..=152 | 157
                 | 158 | 160 | 164..=166 | 169 | 173..=175 | 177..=179 | 181..=184
                 | 190..=196 | 207..=222 | 225..=229 | 629
         )
@@ -2569,6 +2569,23 @@ pub fn death_dust(
     let pos = Vec2::new(npc.x, npc.y);
     let dir = npc.last_hit_dir as f32;
     match npc_type {
+        // `NPC.cs:86694-86801` - the Lava Slime / Hellbat / Lavabat
+        // (59/60/151) death: 40 type-6 puffs at (2*hitDirection, -1),
+        // `this.alpha`, scale 1.5, each followed by `Next(8) != 0` ->
+        // noGravity (`:86708-86715`). The lava tile writes
+        // (`:86716-86800`) are `lava_death_writes`'s (the death retain's
+        // mutable-World seam).
+        59 | 60 | 151 => {
+            for _ in 0..40 {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, w, h, 6, 2.0 * dir, -1.0,
+                    npc.alpha as i32, Color::default(), 1.5,
+                );
+                if rng.next_max(8) != 0 {
+                    dust.slot_mut(idx).no_gravity = true;
+                }
+            }
+        }
         // `NPC.cs:90722-90755` — the Meteor Head: 50 Next(2)-selected
         // 25/6 puffs, then 50 type-6 embers at velocity×0.2, scale 2.5,
         // velocity×6 + noGravity.
@@ -3589,6 +3606,83 @@ pub fn death_dust(
         _ => return false,
     }
     true
+}
+
+/// `NPC.cs:86716-86800` — the 59/60/151 death arm's lava tile writes:
+/// the Lava Slime's expert/lowTiles pool (`:86716-86756`) and the remix
+/// Hellbat/Lavabat pool (`:86757-86800`). The 40x dust-6 burst before
+/// them is `death_dust`'s 59|60|151 arm; the death retain calls this
+/// right after it (the world is `&mut` there).
+pub(crate) fn lava_death_writes(app: &mut crate::app::App, npc: &Npc) {
+    let ty = npc.kind.cs_id() as i32;
+    if !matches!(ty, 59 | 60 | 151) || app.is_client() {
+        return;
+    }
+    let remix = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::REMIX);
+    let low_tiles = app.world.skyblock_low_tiles;
+    let expert = app.expert_mode();
+    let get_good = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let slime_pool = (expert || low_tiles) && ty == 59 && !remix; // `:86716`
+    let remix_pool = (ty == 60 || ty == 151) && remix && (get_good || low_tiles); // `:86757`
+    if !slime_pool && !remix_pool {
+        return;
+    }
+    let (w, h) = npc.size();
+    if low_tiles {
+        // `:86720-86738` / `:86763-86781`: every non-solid empty cell in
+        // the NPC box becomes full lava.
+        let left = (npc.x / 16.0) as i32;
+        let right = ((npc.x + w) / 16.0) as i32;
+        let top = (npc.y / 16.0) as i32;
+        let bottom = ((npc.y + h) / 16.0) as i32;
+        for x in left..=right {
+            for y in top..=bottom {
+                let writable = app.world.tile(x, y).is_some_and(|t| t.liquid == 0)
+                    && !crate::drawdata_cases_a::solid_tile(&app.world, x, y);
+                if writable {
+                    if let Some(t) = app.world.tile_mut(x, y) {
+                        t.liquid = u8::MAX;
+                        t.set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+                    }
+                    let _ = tr_core::edit::square_tile_frame_default(
+                        &mut app.world,
+                        x,
+                        y,
+                        app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+                    );
+                }
+            }
+        }
+    } else {
+        // `:86740-86750` / `:86783-86793`: the single Center cell.
+        let (cx, cy) = npc.center();
+        let cx = (cx / 16.0) as i32;
+        let cy = (cy / 16.0) as i32;
+        let writable = app.world.tile(cx, cy).is_some_and(|t| t.liquid == 0)
+            && !crate::drawdata_cases_a::solid_tile(&app.world, cx, cy);
+        if writable {
+            let amount = app
+                .rngs
+                .stream(crate::app::RngKey::UpdateNpcs)
+                .next_range(50, 150) as u8;
+            if let Some(t) = app.world.tile_mut(cx, cy) {
+                t.liquid = amount;
+                t.set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+            }
+            let _ = tr_core::edit::square_tile_frame_default(
+                &mut app.world,
+                cx,
+                cy,
+                app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            );
+        }
+    }
 }
 
 // ---- witness tests (WRITTEN, NOT RUN — code-only mode, no compiler) ----
@@ -5213,5 +5307,47 @@ mod tests_union_b {
         let live: Vec<_> = pool.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 75);
         assert!(live.iter().all(|d| d.dust_type == 5));
+    }
+
+    /// `NPC.cs:86694-86801` — the 59/60/151 death arm: 40 type-6 puffs at
+    /// (2*hitDirection, -1), `this.alpha`, scale 1.5, each followed by the
+    /// `Next(8) != 0` noGravity gate (`:86708-86715`). The lava tile
+    /// writes (`:86716-86800`) are `lava_death_writes`'s. The lane gate
+    /// owns all three types; the twin replay pins 40 × (6 + 1 + 1) draws.
+    #[test]
+    fn w4_g59_the_lava_slime_hellbat_lavabat_death_arm_draws_forty_gated_puffs() {
+        let w = air();
+        let mut n = corpse(NpcKind::Hellbat);
+        n.alpha = 40;
+        for (kind, ty) in [
+            (NpcKind::LavaSlime, 59),
+            (NpcKind::Hellbat, 60),
+            (NpcKind::Lavabat, 151),
+        ] {
+            n.kind = kind;
+            assert_eq!(n.kind.cs_id() as i32, ty, "cs_id for {ty}");
+            assert!(dust_lane_owns(ty), "the lane owns {ty}");
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(311);
+            let peek = rng.clone();
+            assert!(death_dust(&n, ty, &mut dust, &ctx(), &mut rng, &w));
+            let (bw, bh) = n.size();
+            let (bw, bh) = (bw as i32, bh as i32);
+            let mut twin = peek;
+            for _ in 0..40 {
+                let _px = twin.next_max(bw.max(5) - 4);
+                let _py = twin.next_max(bh.max(5) - 4);
+                let _vx = twin.next_range(-20, 21);
+                let _vy = twin.next_range(-20, 21);
+                let _row = twin.next_max(3);
+                let _scale = twin.next_range(-20, 21);
+                let _ty6 = twin.next_range(-10, 6);
+                let _gate = twin.next_max(8);
+            }
+            assert_eq!(rng, twin, "type {ty}: 40 × (6 + 1 + 1) draws");
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), 40, "type {ty}");
+            assert!(live.iter().all(|d| d.dust_type == 6 && d.alpha == 40));
+        }
     }
 }

@@ -829,10 +829,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // game clock (`anim_time`, the same seconds the camera's
             // `try_get_camera_tracking_position` compares against).
             game_time_seconds: app.anim_time as f64,
-            mouse_world: Vec2::new(
-                app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-                app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-            ),
+            // `Main.MouseWorld` (`Main.cs:2946-2957`) — the exact
+            // `App::mouse_world` (RenderZoom = ForcedMinimumZoom * zoom + the
+            // `(int)` truncation, `PlayerInput.cs:2563-2577`), not the bare
+            // `app.zoom` inline formula (c18161).
+            mouse_world: app.mouse_world(Vec2::new(sw, sh)),
             mouse_right: app.place_down,
             // The C#'s `mouseRightRelease` lags one frame (the flag
             // refresh runs after Draw, `Main.cs:53301-53305`), so the
@@ -859,6 +860,23 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 mounted_center: Vec2::new(p.mounted_center().0, p.mounted_center().1),
                 item_rotation: p.item_rotation,
             },
+            // `TryPlacingAGolfBallNearANearbyTee`'s reach box
+            // (`Player.cs:50298-50302`) and chosen ball
+            // (`GetPreferredGolfBallToUse`, `Player.cs:50358-50389`) — the
+            // synchronous aiStyle-150 tee placement needs them on the pool.
+            tee_reach: crate::projectile_ai_golf::simple_tee_reach(
+                Vec2::new(p.x, p.y),
+                Vec2::new(crate::player::WIDTH, p.height),
+                p.tile_range_x(),
+                p.tile_range_y(),
+                app.world.width,
+                app.world.height,
+            ),
+            tee_preferred: crate::projectile_ai_golf::preferred_golf_ball_from_inventory(
+                app.selected,
+                &app.inventory,
+                &p.equipped,
+            ),
             player_name: app.player_name.clone(),
             golfer_score: p.golfer_score,
         }
@@ -1684,6 +1702,20 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // style call from d77's kill-tail int `(4, 6)` — the sentinel
             // keeps BOTH overload paths live.
             app.audio.play_npc_death_style(6, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+        } else if id == 3 && style == 34 {
+            // c17769 — the aiStyle-203 storm lightning's 15% windup cue
+            // (`Projectile.cs:40455`, `PlaySound(SoundID.NPCHit34, Center,
+            // 0f, volumeScale)`): the style overload's one audio-only
+            // GetRandomPitch NextFloat + case-3's ×0.5 (20..54) arm and one
+            // `Next(-10, 11)` pitch ride the UpdateProjectiles stream; the
+            // queued volumeScale folds in at the tail.
+            app.audio.play_npc_hit_sound_scaled(
+                "NPC_Hit_34",
+                x,
+                y,
+                volume_scale,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            );
         } else if id == 3 && style == 9 {
             // AUDIT-19 `a19-audio-proj-tracked-25` — the Crimson Whip's tip
             // cue (`Projectile.cs:47724`, `PlaySound(SoundID.NPCHit9, ...)`):

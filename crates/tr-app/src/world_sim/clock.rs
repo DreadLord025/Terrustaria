@@ -795,15 +795,17 @@ fn start_day_angler_swap(app: &mut App) {
 /// unported); `butterfly_chance` is written because the Ambience gate reads it.
 pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
     if rng.next_max(9) == 0 {
-        let _ = rng.next_range(5, 10);
-        let _ = rng.next_range(1, 4);
-        let _ = rng.next_range(3, 8);
+        world.firefly_chance = rng.next_range(5, 10);
+        let _ = rng.next_range(1, 4); // fireFlyFriendly
+        world.firefly_multiple = rng.next_range(3, 8);
     } else if rng.next_max(3) == 0 {
         // All three chances 999999: no `Main.rand` draws in this arm.
+        world.firefly_chance = 999999;
+        world.firefly_multiple = 999999;
     } else {
-        let _ = rng.next_range(10, 60);
-        let _ = rng.next_range(2, 15);
-        let _ = rng.next_range(6, 30);
+        world.firefly_chance = rng.next_range(10, 60);
+        let _ = rng.next_range(2, 15); // fireFlyFriendly
+        world.firefly_multiple = rng.next_range(6, 30);
     }
     if rng.next_max(3) == 0 {
         // `NPC.cs:94661-94665`: the if-arm forces `butterflyChance = 999999`
@@ -820,11 +822,13 @@ pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
             world.butterfly_chance = 999999;
         }
     }
-    // `NPC.cs:93394-93397`: the tenth-anniversary halving of the two chances.
+    // `NPC.cs:94677-94681`: the tenth-anniversary halving of fireFlyChance
+    // (and the butterfly chance); fireFlyMultiple is not halved.
     if world
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
     {
+        world.firefly_chance = (world.firefly_chance / 2).max(1);
         world.butterfly_chance = (world.butterfly_chance / 2).max(1);
     }
 }

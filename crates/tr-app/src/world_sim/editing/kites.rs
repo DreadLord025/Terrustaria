@@ -149,12 +149,15 @@ pub(crate) const AFK_TIME_NEEDED_FOR_AUTO_KITING: i32 = 3600;
 
 /// `Player.IsConsideredStandingStill` (`Player.cs:3323-3333`): both
 /// velocity components under 0.05 in magnitude.
+#[cfg(test)]
 pub(crate) fn is_considered_standing_still(vx: f32, vy: f32) -> bool {
     vx.abs() < 0.05 && vy.abs() < 0.05
 }
 
-/// `Player.Update`'s afk-counter tail (`Player.cs:25497-25514`, W4-d16
-/// residual 8): the standing-still + idle-animation (or held-kite) +
+/// `Player.Update`'s afk-counter tail (`Player.cs:25678-25695`): the ONE
+/// production tick lives in `Player::update_with_grapple_pooled` (after the
+/// controls land and `ResetEffects`); this helper is kept for the unit rigs
+/// that drive the counter against a bare `App`. The standing-still + idle-animation (or held-kite) +
 /// no-control gate bumps BOTH counters, else both zero; the local
 /// player's carried mouse item zeroes the kiting counter (`:25507-25510`),
 /// and petting/sitting/sleeping zero it too (`:25511-25514` — petting has
@@ -164,6 +167,7 @@ pub(crate) fn is_considered_standing_still(vx: f32, vy: f32) -> bool {
 /// `:25218` selection update and BEFORE the movement block — the
 /// standing-still read is the PREVIOUS tick's velocity, exactly the C#
 /// order (the seam comment, `world_sim/player.rs`).
+#[cfg(test)]
 pub(crate) fn afk_counter_tick(
     app: &mut App,
     item_animation: i32,

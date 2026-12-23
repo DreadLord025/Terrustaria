@@ -429,21 +429,39 @@ mod tests {
         world.frame_important[kind as usize] = true;
     }
 
+    /// An active kind-1 solid anchor cell (the `CheckTrapDoor` /
+    /// `CheckTallGate` `AnchorType.SolidTile` support).
+    fn set_solid(world: &mut World, x: i32, y: i32) {
+        let i = world.index(x, y);
+        world.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
     #[test]
     fn c3012_shift_tall_gate_folds_the_trailing_torch_kill_into_the_drops() {
         // `WorldGen.cs:52299-52305`: the trailing `TileFrame` loop runs
         // `CheckTorch`; an unsupported torch dies through `KillTile` with its
         // full drop (`:86178`). The shift must surface that `TorchKill` as an
-        // `ObjectDrop` (style = `frame_y / 22`).
+        // `ObjectDrop` (style = `frame_y / 22`). The loop is the exact C#
+        // rectangle `x-1..=x+1`, `y-1..=y+height`.
         let mut w = test_world();
         for (row, fy) in [0i16, 20, 38, 56, 74].iter().enumerate() {
             set_cell(&mut w, 10, 14 + row as i32, 388, 0, *fy);
         }
-        // An unsupported torch in the trailing reframe area (radius 4 around
-        // the gate centre `(10, 16)`), clear of the gate column.
+        // `CheckTallGate`'s top/bottom `SolidTile` anchors (`:52221-52242`):
+        // without them the trailing `TileFrame` tears the shifted gate down.
+        set_solid(&mut w, 10, 13);
+        set_solid(&mut w, 10, 19);
+        // In-window unsupported torch (col 11 is inside the C# loop).
+        set_cell(&mut w, 11, 15, 4, 0, 22);
+        // Outside-window control: col 13 is never visited by the C# loop.
         set_cell(&mut w, 13, 15, 4, 0, 22);
         let mut drops = Vec::new();
         let mut cues = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
         let free = |_: i32, _: i32| false;
         assert!(shift_tall_gate(
             &mut w,
@@ -455,13 +473,16 @@ mod tests {
             &mut drops,
             None,
             &mut cues,
+            &mut rng,
         ));
-        assert!(!w.tile(13, 15).unwrap().active(), "the torch popped");
+        assert!(!w.tile(11, 15).unwrap().active(), "the in-window torch popped");
+        assert!(w.tile(13, 15).unwrap().active(), "the out-of-window torch survives");
         assert_eq!(
             drops,
-            vec![ObjectDrop { prefix: None,
+            vec![ObjectDrop {
+                prefix: None,
                 tile_kind: 4,
-                x: 13,
+                x: 11,
                 y: 15,
                 item: None,
                 style: 1,
@@ -472,15 +493,21 @@ mod tests {
 
     #[test]
     fn c3012_shift_trapdoor_open_and_close_fold_the_trailing_torch_kills() {
-        // Open arm (`WorldGen.cs:52015-52021`).
+        // Open arm (`WorldGen.cs:52015-52021`): x-1..=x+2, y..=y+2.
         let mut w = test_world();
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             set_cell(&mut w, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
         }
-        // The open arm's trailing reframe is centred at `(10, 19)` radius 2.
+        // `CheckTrapDoor`'s side `SolidTile` anchors for the open 387.
+        set_solid(&mut w, 9, 19);
+        set_solid(&mut w, 12, 19);
+        // In-window torch at (12, 20) (the C# rows are y..=y+2 = 18..=20).
+        set_cell(&mut w, 12, 20, 4, 0, 44);
+        // Outside-window control: row 17 is never visited.
         set_cell(&mut w, 12, 17, 4, 0, 44);
         let mut drops = Vec::new();
         let mut cues = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
         let free = |_: i32, _: i32| false;
         let can_kill = |_: &World, _: i32, _: i32| true;
         assert!(shift_trapdoor(
@@ -494,25 +521,35 @@ mod tests {
             &mut drops,
             None,
             &mut cues,
+            &mut rng,
         ));
+        assert!(!w.tile(12, 20).unwrap().active(), "the in-window torch popped");
+        assert!(w.tile(12, 17).unwrap().active(), "the out-of-window torch survives");
         assert_eq!(
             drops,
-            vec![ObjectDrop { prefix: None,
+            vec![ObjectDrop {
+                prefix: None,
                 tile_kind: 4,
                 x: 12,
-                y: 17,
+                y: 20,
                 item: None,
                 style: 2,
             }],
             "the open arm's trailing torch kill rides the drops"
         );
 
-        // Close arm (`WorldGen.cs:52116-52122`): closed 2×1 pair at (10, 19).
+        // Close arm (`WorldGen.cs:52116-52122`): closed 2×1 pair at (10, 19);
+        // the tail rectangle is x-1..=x+2, y-1..=y+2 (rows 18..=21).
         let mut w = test_world();
         set_cell(&mut w, 10, 19, 387, 0, 0);
         set_cell(&mut w, 11, 19, 387, 18, 0);
-        // The close arm's trailing reframe is centred at `(10, 20)` radius 2.
-        set_cell(&mut w, 12, 18, 4, 0, 0);
+        // `CheckTrapDoor`'s side `SolidTile` anchors for the closed 386.
+        set_solid(&mut w, 9, 19);
+        set_solid(&mut w, 12, 19);
+        // In-window torch at (12, 20) (row 20 is inside the tail rectangle).
+        set_cell(&mut w, 12, 20, 4, 0, 0);
+        // Outside-window control: row 22 is never visited.
+        set_cell(&mut w, 12, 22, 4, 0, 0);
         let mut drops = Vec::new();
         let mut cues = Vec::new();
         assert!(shift_trapdoor(
@@ -526,17 +563,68 @@ mod tests {
             &mut drops,
             None,
             &mut cues,
+            &mut rng,
         ));
+        assert!(!w.tile(12, 20).unwrap().active(), "the in-window torch popped");
+        assert!(w.tile(12, 22).unwrap().active(), "the out-of-window torch survives");
         assert_eq!(
             drops,
-            vec![ObjectDrop { prefix: None,
+            vec![ObjectDrop {
+                prefix: None,
                 tile_kind: 4,
                 x: 12,
-                y: 18,
+                y: 20,
                 item: None,
                 style: 0,
             }],
             "the close arm's trailing torch kill rides the drops"
+        );
+    }
+
+    #[test]
+    fn c3012_anchorless_shift_is_destroyed_by_the_trailing_tile_frame() {
+        // The trailing `TileFrame` loops run the full `TileFrameImportant`
+        // dispatch: `CheckTallGate` (`WorldGen.cs:52221-52242`) tears an
+        // anchorless gate down with item 3240.
+        let mut w = test_world();
+        for (row, fy) in [0i16, 20, 38, 56, 74].iter().enumerate() {
+            set_cell(&mut w, 10, 14 + row as i32, 388, 0, *fy);
+        }
+        let mut drops = Vec::new();
+        let mut cues = Vec::new();
+        let free = |_: i32, _: i32| false;
+        let mut rng = UnifiedRandom::new(0);
+        assert!(shift_tall_gate(
+            &mut w, 10, 14, false, false, &free, &mut drops, None, &mut cues, &mut rng,
+        ));
+        assert!(
+            w.tile(10, 16).is_none_or(|t| !t.active()),
+            "the anchorless gate is torn down"
+        );
+        assert!(
+            drops.iter().any(|d| d.item == Some(3240)),
+            "the gate drops 3240: {drops:?}"
+        );
+
+        // `CheckTrapDoor` (`WorldGen.cs:52144`): the open 387 needs its side
+        // anchors; missing them tears the trapdoor down with item 3239.
+        let mut w = test_world();
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            set_cell(&mut w, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
+        }
+        let mut drops = Vec::new();
+        let mut cues = Vec::new();
+        let can_kill = |_: &World, _: i32, _: i32| true;
+        assert!(shift_trapdoor(
+            &mut w, 10, 18, true, -1, &free, &can_kill, &mut drops, None, &mut cues, &mut rng,
+        ));
+        assert!(
+            w.tile(10, 19).is_none_or(|t| !t.active()),
+            "the anchorless trapdoor is torn down"
+        );
+        assert!(
+            drops.iter().any(|d| d.item == Some(3239)),
+            "the trapdoor drops 3239: {drops:?}"
         );
     }
 }

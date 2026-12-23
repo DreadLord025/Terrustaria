@@ -104,9 +104,14 @@ pub fn dryad_do_stardew_valley_bit(app: &mut App) -> bool {
     app.reroll_dryad_text = 2;
     // `:41354` — `Main.LocalPlayer.ConsumeItem(5275, reverseOrder: true)`.
     consume_one_cola(&mut app.inventory);
-    // `:41355-41362` — the client relays `144`; the host / single-player
-    // runs the animation directly (the port's host path).
-    have_dryad_do_stardew_animation(app);
+    // `:41355-41362` — `if (netMode == 1) NetMessage.SendData(144); else
+    // NPC.HaveDryadDoStardewAnimation();` — the client asks the host, the
+    // host / single-player runs the animation directly.
+    if let crate::app::NetRole::Client(client) = &app.net {
+        client.send(&crate::net::C2s::RequestQuestEffect);
+    } else {
+        have_dryad_do_stardew_animation(app);
+    }
     // `:41363` — the thank-you line.
     app.npc_chat_text = crate::lang::text("StardewTalk.PlayerGivesCola");
     // `:41364` — progression 46 (INTERDIMENSIONAL_RECYCLING).
@@ -237,10 +242,10 @@ pub fn give_cola_button_text() -> String {
 }
 
 /// `NPC.GetChat` head (`NPC.cs:95052-95059`, after the `nextDialogue` early
-/// return): the static Joja latches clear on every fresh chat line. The port
-/// also calls this ad-hoc at the chat close (`clicks.rs` close arm and the
-/// `npcs.rs` talk-out-of-range arm) even though `Main.CloseNPCChatOrSign`
-/// (`Main.cs:41760-41772`) does NOT touch them — a port-only reset, not C#.
+/// return): the static Joja latches clear on every fresh chat line. The
+/// only call site is that GetChat head (`world_sim/npcs.rs`); the chat
+/// close (`Main.CloseNPCChatOrSign`, `Main.cs:41760-41772`) does NOT touch
+/// them, matching C#.
 pub fn reset_joja_latches(app: &mut App) {
     app.prevent_joja_cola_dialog = false;
     app.reroll_dryad_text = 0;
@@ -377,9 +382,8 @@ mod tests {
         assert_eq!(text, Some(String::new()), "the reroll sentinel");
         assert_eq!(app.reroll_dryad_text, 0);
         assert!(app.prevent_joja_cola_dialog);
-        // The port-only ad-hoc close reset (C# `Main.CloseNPCChatOrSign`
-        // `Main.cs:41760-41772` leaves them; `NPC.GetChat` resets at
-        // `NPC.cs:95058-95059`).
+        // The `NPC.GetChat` head reset (`NPC.cs:95052-95059`): C#
+        // `Main.CloseNPCChatOrSign` (`Main.cs:41760-41772`) leaves them.
         reset_joja_latches(&mut app);
         assert!(!app.prevent_joja_cola_dialog);
         assert_eq!(app.reroll_dryad_text, 0);

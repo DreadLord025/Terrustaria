@@ -40,20 +40,21 @@
 //!   step suppresses the later dust draws exactly as the C#'s
 //!   `projectile.active` re-read does (the dust BODY is the layer skip).
 //! - 150: ONE `Main.rand.NextFloatDirection()` per struck ball
-//!   (`Projectile.cs:53357`), BEFORE the dust ring (the ring itself rolls
-//!   nothing — every `Dust.NewDustPerfect` there passes a fixed velocity),
-//!   then `CalculateShotStrength`/`HitGolfBall` (RNG-free). The
+//!   (`Projectile.cs:53357`), then the 10-dust ring: each
+//!   `Dust.NewDustPerfect` burns SIX `NewDust` draws (`Dust.cs:177-197`), so
+//!   60 draws, then `CalculateShotStrength`/`HitGolfBall` (RNG-free). The
 //!   `NextFloatDirection` draw is `next_float() * 2 - 1` on the SAME
 //!   `DropRng` stream (`Utils.cs:1230-1233`; the ai067_b convention maps
 //!   NextDouble onto `next_float` — one Sample() per draw either way).
 //! - the cup: `EmitGolfballExplosion`'s draws ride the strike's stream in
-//!   the C#'s order (`GolfHelper.cs:166-226`): 12 `NextFloat` colour draws
-//!   (the 0.085 ring), one `NextFloat` hue seed, one `Next(5, 10)` spoke
-//!   count, per spoke one `Next(5, 22)` dust count + one `NextFloat`
-//!   radius wobble + per dust one `NextVector2Circular(0.05, 0.05)` (TWO
-//!   `NextFloat`s, `Utils.cs:1293-1296`), 5 `NextFloat` colour draws (the
-//!   0.2 ring), one `NextFloatDirection`, then 7 × two `NextFloat` colour
-//!   draws (the 0.15 ring). The f32 step loops keep the C#'s accumulation
+//!   the C#'s order (`GolfHelper.cs:166-226`), every `Dust.NewDustPerfect`
+//!   adding its six `NewDust` draws BEFORE the explicit draws: 12 × (6 + 1
+//!   colour) `NextFloat`s (the 0.085 ring), one `NextFloat` hue seed, one
+//!   `Next(5, 10)` spoke count, per spoke one `Next(5, 22)` dust count + one
+//!   `NextFloat` radius wobble + per dust 6 + `NextVector2Circular(0.05,
+//!   0.05)` (TWO `NextFloat`s, `Utils.cs:1293-1296`), 5 × (6 + 1 colour)
+//!   (the 0.2 ring), one `NextFloatDirection`, then 7 × (6 + two `NextFloat`
+//!   colour) (the 0.15 ring). The f32 step loops keep the C#'s accumulation
 //!   (`num += 0.085f` — the iteration count is the source's own, drift
 //!   included, the `celeb2_explosion` precedent).
 //!
@@ -1236,7 +1237,7 @@ mod tests {
         p
     }
 
-    /// `:20333-20336` — the timeLeft floor fires below 10 and only then.
+    /// `:20354-20357` — the timeLeft floor fires below 10 and only then.
     #[test]
     fn the_golf_ball_keep_alive_floor_is_ten() {
         let w = world(64, 64);
@@ -1254,7 +1255,7 @@ mod tests {
         assert_eq!(q.time_left, 18000);
     }
 
-    /// `:20337-20346` — the tee sentinel: on an active 494 the ball holds
+    /// `:20358-20367` — the tee sentinel: on an active 494 the ball holds
     /// (ai[1] stays -1, no physics); off it the sentinel clears with a
     /// netUpdate and the arm returns WITHOUT stepping.
     #[test]
@@ -1272,7 +1273,7 @@ mod tests {
         assert!(!p.net_update);
         assert_eq!(p.pos, before, "no physics while teed");
         // Remove the tee: the sentinel clears, netUpdate fires, and the
-        // arm still returns before the step (the C#'s `return` at :20345).
+        // arm still returns before the step (the C#'s `return` at :20366).
         w.tile_mut(31, 31).unwrap().flags &= !FLAG_ACTIVE;
         let _ = ai_golf_ball(&mut p, &w, &mats, 0, &mut rng);
         assert_eq!(p.ai[1], 0.0);
@@ -1280,7 +1281,7 @@ mod tests {
         assert_eq!(p.pos, before, "the clear tick does not step either");
     }
 
-    /// `:20348-20356` — a resting ball zeroes its damage and latches
+    /// `:20369-20377` — a resting ball zeroes its damage and latches
     /// localAI[1] = 0 (BallState.Resting).
     #[test]
     fn a_resting_ball_zeroes_damage_and_latches_state_zero() {
@@ -1566,6 +1567,45 @@ mod tests {
         );
     }
 
+    /// c18174 — `PutBallInCup` runs mid-step from `OnCollision`
+    /// (`BallCollision.cs:74`), while the entity still holds its pre-Step
+    /// `position` (`:85-87` writes back only after the loop): the
+    /// RecordBallInfo location / LandBall hit use that pre-step snapshot
+    /// (`ai_golf_ball`'s `in_cup_ball`), not the post-step slot.
+    #[test]
+    fn the_cup_records_the_pre_step_ball_snapshot() {
+        let mut state = GolfState::new();
+        let mut q = ball(GOLF_BALL, 500.0, 500.0);
+        q.ai[1] = 2.0;
+        let mats = default_materials();
+        let w = world(64, 64);
+        strike_golf_ball(&mut q, 4, Vec2::new(10.0, 0.0), 0.0, &w, &mats, &mut state);
+        state.set_score_time();
+        let mut score = 0;
+        let mut rng = UnifiedRandom::new(0);
+        // The live slot already carries the post-step position; the pre-step
+        // snapshot is the position before the step (center (503.5, 503.5)).
+        q.pos = Vec2::new(600.0, 500.0);
+        let pre = GolfBall {
+            who_am_i: 4,
+            kind: GOLF_BALL as i32,
+            owner: 0,
+            active: true,
+            position: Vec2::new(500.0, 500.0),
+            center: Vec2::new(503.5, 503.5),
+            ai1: q.ai[1],
+            local_ai1: 1.0,
+        };
+        let _ = put_ball_in_cup(
+            &mut q, 4, (31, 31), &mut state, &mut score, "Tester", 0, Some(pre), 10.0, &mut rng,
+        );
+        assert_eq!(
+            state.try_get_camera_tracking_position(None, 0, 11.0),
+            Some(Vec2::new(503.5, 503.5)),
+            "the pre-step centre is recorded, not the post-step (603.5, 503.5)"
+        );
+    }
+
     /// `GolfHelper.cs:166-226` — the explosion's draw count, pinned by a
     /// mirrored stream: every `Dust.NewDustPerfect` adds the six internal
     /// `NewDust(Position, 0, 0, ...)` draws (`Dust.cs:177-197`) BEFORE the
@@ -1662,7 +1702,7 @@ mod tests {
         assert_eq!(helper.ai[0], 1.0);
         assert_eq!(helper.ai[1], 1.0, "the follow-through tick counted");
         assert!(helper.net_update);
-        // S1-E-21h d76 (`:52448`/`:52467`): the cue list — Item1 at the
+        // S1-E-21h d76 (`:53348`/`:53367`): the cue list - Item1 at the
         // PLAYER's center (500, 521), then one Item126 per struck ball at
         // its center (510, 540). The far ball is not struck → no cue.
         assert_eq!(tick.sounds.len(), 2, "Item1 + one Item126");

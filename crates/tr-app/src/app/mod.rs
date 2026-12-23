@@ -315,6 +315,12 @@ pub(crate) struct App {
     /// C#'s id is the NPC slot; the port's list compacts every frame, so
     /// the id is handed out once and never reused.
     pub(crate) next_npc_uid: u32,
+    /// Audit 4 c25492 — `NPC.plantBoss` (`NPC.cs:6141`): the stable uid of
+    /// the Plantera slot (0 = `plantBoss < 0`). Set while a Plantera is in
+    /// the pool and cleared only when that slot is released (the dense
+    /// pool's death-retain compaction, the `ResetNPCSlotData` `:8429-8432`
+    /// analog) — never cleared by `hp <= 0` / `checkDead`.
+    pub(crate) plant_boss_uid: u32,
     /// The Journey powers (`GameContent/Creative/CreativePowers.cs`).
     pub(crate) creative_powers: crate::creative::CreativePowers,
     /// `Main._gameModeDifficultyOverride` (`Main.cs:359`,
@@ -1710,17 +1716,6 @@ pub(crate) struct App {
     /// handler (`app/netglue.rs`); ticked by `animate_tiles_phase`
     /// (`Main.cs:17328`); read by the tile/outline draws.
     pub(crate) temporary_animations: crate::drawdata_cases_b::TemporaryAnimations,
-    /// `Main.*CageFrame`/`*CageFrameCounter` + the mode bytes
-    /// (`Main.cs:66902-66972`) — the historical critter-cage animator
-    /// (`Main.AnimateTiles_CritterCages`, `Main.cs:13511-16596`). The draw
-    /// reads the `cages` copy below; this one survives only to feed the
-    /// lighting `Main.jellyfishCageMode` table (`frame/draw.rs`'s tile scan),
-    /// and ticks on a CLONE of the shared `Main.rand` stream in
-    /// `animate_tiles_phase` so vanilla's single cage pass (`Main.cs:19303`)
-    /// is not consumed twice. PROCESS state — warmed up once at construction
-    /// on a fresh world-seed clone (`Initialize_TileAndNPCData2`,
-    /// `Main.cs:6800-6807`), NEVER reset on world entry (research/197).
-    pub(crate) cage_anim: tr_core::critter_cage_anim::CritterCageAnimator,
     /// `Main.critterCage` (`Main.cs:1445`): set by the tile draw when a cage
     /// cell is drawn (`TileDrawing.cs:5672` etc.), cleared at the non-solid
     /// pass head (`:474`). The port's single row-major pass raises it during
@@ -2299,33 +2294,20 @@ mod frame_key {
 
     /// W4-g34 union warm-up wiring witness (WRITTEN NOT RUN — f14's
     /// `w4_f14_the_warmup_replays_on_a_clone_not_the_live_stream`
-    /// semantics pinned at the App seam, research/197 §2.6/§4/§5): both
-    /// constructors warm up on a FRESH world-seeded clone (NOT g33's live
-    /// `rngs.global()` form), and world entry never resets or re-warms
-    /// the cage tables (PROCESS state).
+    /// semantics pinned at the App seam, research/197 §2.6/§4/§5): world
+    /// entry never resets or re-warms the cage tables (PROCESS state), and
+    /// the live `rngs.global()` stream is never consumed by a cage warm-up
+    /// (the dead duplicate `App.cage_anim` was removed — c2325 — `App.cages`
+    /// is the single animator).
     #[test]
     fn the_app_warm_up_uses_a_fresh_clone_and_world_entry_keeps_the_tables() {
         let src = include_str!("mod.rs");
-        // Built at runtime so this witness's own source cannot satisfy it.
-        let warm = format!(
-            "app.cage_anim.warm_up({}tr_core::UnifiedRandom::new(world_seed as i32))",
-            "&mut "
-        );
-        assert!(
-            src.contains(&warm),
-            "App::new warms up on a fresh world-seed clone"
-        );
         // Built at runtime so this witness's own source does not match.
         let live_form = format!("warm_up({}.rngs.global())", "app");
         let live_form_self = format!("warm_up({}.rngs.global())", "self");
         assert!(
             !src.contains(&live_form) && !src.contains(&live_form_self),
             "the live global stream is never consumed by the warm-up (g33 form dropped)"
-        );
-        let flow = include_str!("flow.rs");
-        assert!(
-            flow.contains("app.cage_anim.warm_up(&mut tr_core::UnifiedRandom::new(1))"),
-            "the flow_app twin warms up on the same clone form"
         );
         // Both markers are built at runtime: the literal `pub(crate) fn
         // <name>` appears in this witness's own source, so a literal split
@@ -6040,16 +6022,12 @@ impl App {
         // temporary-animation registry rides the swap like `tile_anim` (its
         // `Update` tile-type check drops stale entries on the new world).
         let carried_temporary_animations = std::mem::take(&mut self.temporary_animations);
-        // c2280 — the critter-cage animators (`Main.*CageFrame`/
-        // `*CageFrameCounter`) and `Main.critterCage` are PROCESS state too:
+        // c2280 — the critter-cage animator (`Main.*CageFrame`/`*CageFrameCounter`,
+        // `Main.cs:66902-66972`) and `Main.critterCage` are PROCESS state too:
         // warmed up once at boot in `Initialize_TileAndNPCData2`
         // (`Main.cs:6800-6807`) and never reset on a world load. Carry the
-        // live pair across the rebuild so `App::new`'s warm-up runs only at
-        // process boot (the fresh throwaway animator is replaced below).
-        let carried_cage_anim = std::mem::replace(
-            &mut self.cage_anim,
-            tr_core::critter_cage_anim::CritterCageAnimator::new(),
-        );
+        // live pair across the rebuild (the fresh throwaway animator is
+        // replaced below).
         let carried_cages = std::mem::replace(
             &mut self.cages,
             tr_core::drawdata_cages::CritterCageAnimator::zeroed(),
@@ -6105,7 +6083,6 @@ impl App {
         self.tile_anim = carried_tile_anim;
         self.tile_anim_step = carried_tile_step;
         self.temporary_animations = carried_temporary_animations;
-        self.cage_anim = carried_cage_anim;
         self.cages = carried_cages;
         self.critter_cage = carried_critter_cage;
         self.anim_time = carried_anim_time;
@@ -7538,6 +7515,7 @@ impl App {
             npc_no_spawn_cycle: false,
             next_worm_id: 1,
             next_npc_uid: 1,
+            plant_boss_uid: 0,
             shop_npc: None,
             shop_stock: Vec::new(),
             shop_sellback: crate::shop::SellbackHelper::default(),
@@ -8250,7 +8228,6 @@ impl App {
             tile_anim: tr_core::drawdata_anim::TileAnimator::new(),
             tile_anim_step: FixedStepper::new(1.0 / 60.0, 8),
             temporary_animations: crate::drawdata_cases_b::TemporaryAnimations::new(),
-            cage_anim: tr_core::critter_cage_anim::CritterCageAnimator::new(),
             critter_cage: false,
             // W4-f14: the cage animator is PROCESS state — constructed
             // once per App with the world-seed warm-up stand-in (the C#
@@ -8377,21 +8354,6 @@ impl App {
         // The wiring RNG (`Main.rand` in the C#, `Wiring.cs:811-812`) seeds
         // from the world; vanilla seeds it from the clock (`Main.cs:6744-6747`).
         app.wiring.seed_rand(world_seed | 1);
-        // W4-g34 union (research/197 §2.6/§4): the cage warm-up —
-        // `Initialize_TileAndNPCData2`'s 3600 forced ticks
-        // (`Main.cs:6802-6807`, the FIRST statement of the ctor-called
-        // `:6610` init, between `RandomizeBackgrounds` `:6594-6601` and
-        // the sky/cloud draws `:10873-10876`). f14's FRESH-CLONE semantics:
-        // a world-seeded `UnifiedRandom` clone, NOT the live
-        // `rngs.global()` stream (g33's form shifts every downstream
-        // `Main.rand` consumer — a much larger determinism blast radius).
-        // The C# stream is `DateTime.Now.Ticks`-seeded process state (the
-        // documented `rng.rs` stand-in); the clone keeps the port's live
-        // interleave bit-for-bit with the pre-wiring baseline, at the cost
-        // of the post-warm-up tables not matching an exact-stream replay
-        // (the recorded approximation, research/197 §4 residual). Runs
-        // ONCE per App, before any world-load or ambience draw.
-        app.cage_anim.warm_up(&mut tr_core::UnifiedRandom::new(world_seed as i32));
         // W4-g72: the boot cave-background roll — `WorldGen.RandomizeCaveBackgrounds()`
         // (`Main.cs:6603`, `Initialize_AlmostEverything`, fired once per
         // process from the splash tail `:52572` / dedServ `:6499`).
@@ -12909,7 +12871,6 @@ mod f212_audit3_tests {
         let assign = body.find("*self = App::new(").expect("the rebuild");
         let (before, after) = body.split_at(assign);
         for (name, restore) in [
-            ("carried_cage_anim", "self.cage_anim = carried_cage_anim;"),
             ("carried_cages", "self.cages = carried_cages;"),
             ("carried_critter_cage", "self.critter_cage = carried_critter_cage;"),
             ("carried_anim_time", "self.anim_time = carried_anim_time;"),

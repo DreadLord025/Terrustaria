@@ -38393,6 +38393,16 @@ plus the sprite draw (`UIGenProgressBar.cs:70-84`'s two `DrawFilling2` bars
 - `Main.gameTips` (`UIWorldLoad.cs:117-118`) is research/19 M3
   (`GameTipsDisplay`), out of scope; the gamepad squiggle (`:122-127`) and
   F5 `UIWorldGenDebug` (`:50-53`) are desktop/debug pieces, unported.
+- **The loading-screen gamepad cursor is a keyboard stand-in (c1135).** In C#
+  the cursor draw (`Main.cs:49337`, `ShowGamepadCursor`) and the link point
+  3000 (`UIWorldLoad.cs:37-44`, `PlayerInput.UsingGamepadUI`) run only in
+  gamepad mode. The port never reports a gamepad, so
+  `flow.rs::world_load_cursor_activate` / `FrontScreen::WorldLoad`'s draw arm
+  arm and draw the lemniscate cursor from movement keys instead
+  (`world_load_movement_key`) — a deliberate keyboard stand-in, not C# parity.
+  `world_load_movement_key` itself mirrors `KeyConfiguration.Processkey`'s
+  `UsedMovementKey` condition (`KeyConfiguration.cs:41-44`: Up/Down/Left/Right,
+  HotbarPlus/HotbarMinus, and the Menu* rows while `Main.gameMenu` is true).
 - **W4-d86 re-verification (research/18c, f22 conflict 5).** The research/18
   PARTIAL row ("folded into world_select/save_list") was stale: the screen
   is a first-class `FrontScreen::WorldLoad` state and nothing was folded.

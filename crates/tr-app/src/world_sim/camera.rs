@@ -346,9 +346,14 @@ pub(crate) fn black_fade_camera_teleport(app: &mut App) {
     // `:64260` — `renderNow = true`.
     app.render_now = true;
     // `:64261-64262` — `NPC.ResetNetOffsets()` / `Player.ResetNetOffsets()`:
-    // the port's players carry no net offset; the NPC pool does.
+    // the NPC pool zeroes its net offset; the local player carries none, the
+    // remote peers carry theirs as `off_x/off_y` (`net::PlayerNet`).
     for npc in app.npcs.iter_mut() {
         npc.net_offset = Vec2::ZERO;
+    }
+    for p in app.remote_players.values_mut() {
+        p.off_x = 0.0;
+        p.off_y = 0.0;
     }
     // `:64263` — `BlackFadeIn = 255`.
     app.black_fade_in = 255;
