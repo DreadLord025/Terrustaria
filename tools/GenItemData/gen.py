@@ -19,7 +19,7 @@ naming `Item.cs:<line>`, so a source change cannot be silently dropped):
   * `this.FIELD = RHS;`                          field assignment
       RHS: int / float (`5f`, `0.9f`) / bool literal
            `Item.sellPrice(p, g, s, c)` / `Item.buyPrice(...)`   (`Item.cs:41608-41616`)
-           `this.<namedPrice>` (readonly price fields, `Item.cs:71-79`)
+           `this.<namedPrice>` (price unit constants, `Item.cs:58-64`)
            `this.OTHER_FIELD` (copy of the row's current value)
            `ItemID.X` / `AmmoID.X` / `ProjectileID.X` / `BuffID.X` /
              `TileID.X` / `WallID.X` id constants

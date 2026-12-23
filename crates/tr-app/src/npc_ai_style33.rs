@@ -45,7 +45,7 @@
 //! the `world_sim/npcs.rs` death pre-pass (`death_hit_effect_dispatch`),
 //! so its RNG stream (the 10x/5x mech smoke dust + four
 //! `Main.rand.Next(61, 64)` gore picks) is paid there, NOT skipped and
-//! NOT by `style33_step`. The despawn itself is the `hp = 0` convention
+//! NOT by `style33_step`. The despawn itself is the `hp = -1` sentinel
 //! plus the `moon_despawn_kill` bypass flag (the C#'s `active = false`
 //! skips `checkDead`, so the death pass plays no cue/pitch draw/loot),
 //! and the step takes no RNG parameter at all. The witness test
@@ -80,7 +80,7 @@
 //!   `noTileCollide`, so `UpdateNPC` integrates after `AI()`
 //!   (`NPC.cs:91737`); the caller owns the step.
 //! * `life = -1; HitEffect(); active = false` (`:28165-28167`): the
-//!   step returns early on the `hp = 0` death convention plus
+//!   step returns early on the `hp = -1` death sentinel plus
 //!   `moon_despawn_kill` — the bypass flag makes the death pass skip
 //!   sound/loot/bestiary/kill credit, exactly the C#'s `active = false`
 //!   (which never reaches `checkDead`), while the HitEffect gore is paid
@@ -177,7 +177,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
     // `:28159` — `spriteDirection = -(int)this.ai[0]` (truncation).
     npc.sprite_dir = -(npc.ai[0] as i32);
     // `:28160-28169` — the head-gone despawn. `life = -1; HitEffect();
-    // active = false` → the port's hp-0 convention plus the
+    // active = false` → the C# `hp = -1` sentinel plus the
     // `moon_despawn_kill` bypass flag (the C#'s `active = false` skips
     // `checkDead`, so no death cue/pitch draw/loot/credit runs). The
     // HitEffect 128..131 gore is ported (`npc_hit_effect_d.rs`,
@@ -186,7 +186,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
-            npc.hp = 0;
+            npc.hp = -1;
             npc.moon_despawn_kill = true;
             return;
         }
@@ -567,7 +567,7 @@ mod tests {
         c.head_active = false;
         let mut n = saw(1814.0, 1204.0);
         style33_step(&mut n, &w, &c, &p);
-        assert_eq!(n.hp, 0, "single-player dies at once (:28163)");
+        assert_eq!(n.hp, -1, "single-player dies at once (:28163)");
         assert!(
             n.moon_despawn_kill,
             "the `active = false` bypass flag (:28165)"
@@ -581,14 +581,14 @@ mod tests {
             assert!(n2.hp > 0, "{want} is not > 50");
         }
         style33_step(&mut n2, &w, &c, &p);
-        assert_eq!(n2.hp, 0, "60 > 50 (:28163)");
+        assert_eq!(n2.hp, -1, "60 > 50 (:28163)");
         assert!(n2.moon_despawn_kill, "the server arm sets it too");
         // The wrong-style head gate.
         let mut c3 = ctx();
         c3.head_ai_style = 35;
         let mut n3 = saw(1814.0, 1204.0);
         style33_step(&mut n3, &w, &c3, &p);
-        assert_eq!(n3.hp, 0, "aiStyle != 32 despawns too (:28160)");
+        assert_eq!(n3.hp, -1, "aiStyle != 32 despawns too (:28160)");
     }
 
     /// `NPC.cs:28291-28321` — the hover: the 300-tick counter advances

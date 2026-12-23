@@ -87,14 +87,17 @@ pub(crate) fn hills_from_styles(styles: &[u8; 4]) -> [[i32; 2]; 4] {
 /// (`MessageBuffer.cs:557`); `ValueChanged` latches only when
 /// `!Main.gameMenu` (`BackgroundChangeFlashInfo.cs:38-44`).
 ///
-/// **Port status (c2651 / c2327):** the boot snapshot was removed — C# never
-/// calls `UpdateCache` at world load, and `Main.gameMenu` is true there
-/// anyway. The net world-info path is wired (`App::apply_world_info_repush`,
-/// `MessageBuffer.cs:557`, carrying the `!Main.gameMenu` gate); the globe
-/// projectile 869 `RandomizeBackgroundBasedOnPlayer` caller
-/// (`WorldGen.cs:7892`) is not ported yet. `UpdateFlashValues` decays every
-/// power 0.05 per update (`Main.cs:17493`); the draw path reads
-/// `GetFlashPower` through `DrawSurfaceBG_DrawChangeOverlay`
+/// **Port status (c2651 / c2327 / c23793):** the boot snapshot was removed —
+/// C# never calls `UpdateCache` at world load, and `Main.gameMenu` is true
+/// there anyway. Both in-game C# call sites are wired: the net world-info
+/// path (`App::apply_world_info_repush`, `MessageBuffer.cs:557`, carrying the
+/// `!Main.gameMenu` gate) and the WorldGlobe projectile 869 death arm
+/// (`Projectile.cs:75139` → `WorldGen.RandomizeBackgroundBasedOnPlayer`,
+/// `WorldGen.cs:7740-7893`, whose tail `:7892` is the cache refresh; the
+/// pool's `pending_worldgen_bg_resync` flag drains it in
+/// `world_sim::projectiles::update_projectiles` with `game_menu = false`).
+/// `UpdateFlashValues` decays every power 0.05 per update (`Main.cs:17493`);
+/// the draw path reads `GetFlashPower` through `DrawSurfaceBG_DrawChangeOverlay`
 /// (`Main.cs:62780-62789`).
 #[derive(Default)]
 pub(crate) struct BackgroundChangeFlash {

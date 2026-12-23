@@ -1728,7 +1728,7 @@ pub const FROST_BOLT: u16 = 359;
 /// penetrate -1, hostile, tileCollide false).
 pub const RUNE_BLAST: u16 = 129;
 /// `ProjectileID.LibrarianSkeletonBook` (1092) — the Librarian Skeleton's
-/// book shot (W4-g5, `Projectile.cs:10186-10194`: 16x16, aiStyle 18,
+/// book shot (W4-g5, `Projectile.cs:10241-10249`: 16x16, aiStyle 18,
 /// hostile, penetrate -1, timeLeft 420).
 pub const LIBRARIAN_BOOK: u16 = 1092;
 /// `ProjectileID.JungleSpike` (176, `ProjectileID.cs:906`) — the Spiked
@@ -5650,7 +5650,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `ai_frost_bolt` (the shared aiStyle-28 first-tick Item28 cue
             // + the 129's 6-dust Next(4)/Next(5) block).
             RUNE_BLAST => (14.0, 14.0, 28, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0)),
-            // `:10186-10194` — the Librarian Skeleton's book (1092, W4-g5):
+            // `:10241-10249` — the Librarian Skeleton's book (1092, W4-g5):
             // 16x16, aiStyle 18, hostile, `penetrate = -1`, `timeLeft =
             // 420`. The stock `tileCollide = true` (`:775`) stands. The
             // flight arm is `ai_librarian_book` (the 45-tick hover, the
@@ -10340,7 +10340,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // wraps at it. The other glowsticks/flares keep the stock 1 (no
         // `projFrames` override in `Main.cs:8444-8727`).
         FAIRY_GLOWSTICK => 4,
-        // W4-g5 — the 1092 book's 54-frame sheet (`Main.cs:8720`): the 6×9
+        // W4-g5 — the 1092 book's 54-frame sheet (`Main.cs:9006`): the 6×9
         // grid (`Main.cs:33197`'s `Frame(6, 9, frame/9, frame%9)`). The
         // 129 RuneBlast keeps the stock 1 (no `projFrames` override).
         LIBRARIAN_BOOK => 54,

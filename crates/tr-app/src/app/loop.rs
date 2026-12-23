@@ -7032,6 +7032,7 @@ mod tests {
 #[cfg(test)]
 mod display_surface_tests {
     use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
     use crate::ui::ingame_options::DisplayState;
 
     /// `Main.SetDisplayMode` (`Main.cs:68117-68281`): fullscreen keeps the

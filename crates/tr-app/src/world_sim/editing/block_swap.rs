@@ -293,13 +293,11 @@ fn replacement_drop_item(app: &mut App, x: i32, y: i32, tile: &tr_core::tile::Ti
         5 | 596 | 616 | 634 => {
             let (tree_type, _, _) = tr_core::tree::tree_type_and_bottom(&app.world, x, y);
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            let mut gen_stream = tr_core::tile_light::FastRandom::new(rng.next() as u64);
             super::trunk_tree_drops(
                 tree_type,
                 tile.frame_x,
                 tile.frame_y,
                 axe_power,
-                &mut gen_stream,
                 rng,
             )
             .into_iter()

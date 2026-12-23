@@ -1180,6 +1180,7 @@ mod tests {
         app.follow_player = true;
         let mut state = CameraState::default();
         let mut camera = app.camera;
+        let bfd = black_fade_dist(&app);
         start_camera_transition_for_player_teleport(
             &mut app,
             &mut state,
@@ -1188,7 +1189,7 @@ mod tests {
             Vec2::ZERO,
             Vec2::ZERO,
             0.0,
-            black_fade_dist(&app),
+            bfd,
             0.1,
             0,
         );

@@ -4140,7 +4140,7 @@ mod tests {
         let players = [cand(10000.0, 16.0)];
         let ctx = ctx_classic(&players);
         let mut hit = None;
-        for seed in 0..1000u64 {
+        for seed in 0..1000i32 {
             let mut n = slime(NpcKind::CorruptSlime);
             n.ai[0] = -50.0;
             n.net_offset = glam::Vec2::new(3.0, -2.0);

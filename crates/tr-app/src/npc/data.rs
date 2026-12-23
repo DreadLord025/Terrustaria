@@ -5540,12 +5540,13 @@ impl NpcKind {
             // per-tick gravity gate rides `SnailEvents::no_gravity`.
             // E8 merge: Shimmerfly's row is c7's above.
             NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => true,
-            // W4-c10 roster tail — the GoldBird's flag is the aiStyle-24
-            // head's per-tick write (`NPC.cs:25325`, the AngryNimbus precedent
-            // — the perch arm clears it live, `npc_ai_style24`/`live_no_gravity`).
-            // This static true is the flyer default; the grounded perch tick
-            // is carried by the per-instance live flag.
-            NpcKind::GoldBird => true,
+            // W4-c10 roster tail — the GoldBird (442) is NOT a static true:
+            // its `SetDefaults` row sets no `noGravity` (the class default
+            // false, `NPC.cs:8575`); aiStyle 24 writes true (`NPC.cs:25495`)
+            // but the perched `ai[0] == 0` arm clears it live
+            // (`NPC.cs:25540-25542`). The live per-tick value rides
+            // `Npc::live_no_gravity` (read via `effective_no_gravity`), so the
+            // static predicate stays false like the SetDefaults row.
             // F098 c1031 — the aiStyle-24 birds' AI head writes
             // `noGravity = true` every tick (`NPC.cs:25495`): Bird 74 /
             // BirdBlue 297 / BirdRed 298 (`:9787-9791`), Owl 611

@@ -6181,7 +6181,7 @@ pub(crate) mod front_flow_tests {
                 Some(P::ConfirmDiscard),
                 FlowClick::ConfirmNo,
             );
-            assert_eq!(front, Some(parked), "the exact parked screen returns");
+            assert_eq!(front, Some(parked.clone()), "the exact parked screen returns");
             assert_eq!(backup, Some(parked), "the backup stays set like C#");
             assert!(page.is_none());
         }
@@ -8204,6 +8204,9 @@ pub(crate) mod front_flow_tests {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             worldgen_debug_search: String::new(),
+            can_show_meteor_fall: false,
+            guide_item: crate::item::EMPTY_SLOT,
+            wheel_accum: (0, 0.0),
             keys: HashSet::new(),
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),

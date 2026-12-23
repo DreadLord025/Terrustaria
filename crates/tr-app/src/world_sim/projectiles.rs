@@ -996,6 +996,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // before the pass (the local owner reads the live Player inside it).
     app.projectiles
         .set_remote_enchant_owners(app.local_id, &app.remote_players);
+    // Audit 4 c14910 — AI_123 reads `Main.player[owner].direction` and
+    // `OwnerMinionAttackTargetNPC`; feed the foreign owners' synced facing +
+    // whip target before the pass (the local owner reads the live Player).
+    app.projectiles
+        .set_remote_owner_facing_target(app.local_id, &app.remote_players);
     // AUDIT a06-397/398 - the tracked-sound per-step watch: snapshot the
     // live slots before each fixed step, reconcile the
     // `ProjectileAudioTracker` condition and emit the C#-site cues this
@@ -1008,6 +1013,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (slot, generation, cue, x, y): the generation gate at the pass tail
     // keeps a multi-step frame's death cue off a slot a later step respawned.
     let mut tracked_cues: Vec<(usize, u16, ProjTrackedCue, f32, f32)> = Vec::new();
+    // q00142 (c23793) — the Tree/World/Moon Globe `Kill()` arm
+    // (`Projectile.cs:75124-75147`) ran a WorldGen style roll: the 869 arm
+    // refreshes `BackgroundsCache` (`WorldGen.cs:7892`), all three re-push the
+    // world info on a host (`SendData(7)` `:75145`). The App-side drains run
+    // after the step closure's field borrows end.
+    let mut worldgen_bg_resync = false;
+    let mut worldgen_repush = false;
     app.projectile_step.tick(dt.min(0.25), |_| {
         pre_step.clear();
         {
@@ -1052,6 +1064,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // W4-g83: the tile-kill arms' framing dispatch rides the SAME
             // UpdateProjectiles stream (the active genRand, contract §2).
         );
+        worldgen_bg_resync |= app.projectiles.take_worldgen_bg_resync();
+        worldgen_repush |= app.projectiles.take_worldgen_repush();
         // 1) `ProjectileAudioTracker.IsActiveAndInGame()` reads the LIVE
         //    slot every ActiveSound.Update (`ProjectileAudioTracker.cs:15-27`):
         //    `active && type == expectedType`. The atomic fold must flip
@@ -1213,6 +1227,23 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             }
         }
     });
+    // q00142 (c23793) — the Globe `Kill()` arms' App-side tails (the C#
+    // `RandomizeBackgroundBasedOnPlayer` ends with `BackgroundsCache.UpdateCache()`
+    // at `WorldGen.cs:7892`; `Projectile.cs:75145` then `SendData(7)`). The 869
+    // forest set re-seeds `Main.treeMntBGSetN` (`WorldGen.setBG`), the flash
+    // cache latches on the changed styles in-game (`game_menu = false`), and a
+    // host re-pushes the world header (`net_world_repush` is host-only; SP/client
+    // no-op, matching `SendData`'s `netMode == 0` early return).
+    if worldgen_bg_resync || worldgen_repush {
+        if worldgen_bg_resync {
+            app.forest_hills =
+                crate::world_sim::bg_animation::hills_from_styles(&app.world.forest_bg_styles);
+            app.bg_flash.update_cache(&app.world, false);
+        }
+        if worldgen_repush {
+            app.net_world_repush();
+        }
+    }
     // AUDIT a06-396 - `wants_tracked` is parked by the AI arms (the
     // `wants_sound` pattern) but the pool dispatch in `projectile.rs` has no
     // forwarding arm for it (`pending_proj_tracked` is never pushed): take

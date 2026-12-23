@@ -1112,7 +1112,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // roll AND the whole `SpawnHomelessNPC` body ride `UpdateTime`.
         // The NO_HOBO notifications accumulate and fire after the closure
         // (the `notify_progression_net` borrow seam, the growth precedent).
-        if not_client && (!world.day_time || post > 48600.0) {
+        if not_client && (!app.world.day_time || post > 48600.0) {
             let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
             let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
             let minion_uid = app.minion_target_uid();
@@ -1123,9 +1123,9 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             );
             app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
         } else if not_client
-            && world.day_time
+            && app.world.day_time
             && post < 27000.0
-            && !world.is_fast_forwarding()
+            && !app.world.is_fast_forwarding()
             // `GetWorldUpdateRate() > 0` (`WorldGen.cs:72020-72030`): the
             // FreezeTime power / a zero time-rate slider stop it.
             && app.creative_powers.time_rate() > 0.0
@@ -1170,7 +1170,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 let npcs_before_homeless = app.npcs.len();
                 let timeout_before_homeless = app.town_spawn.homeless_spawn_timeout;
                 homeless_events += crate::town_spawn::spawn_homeless_npc(
-                    world,
+                    &mut app.world,
                     &mut app.npcs,
                     &mut app.town_rooms,
                     &mut app.town_arrival,

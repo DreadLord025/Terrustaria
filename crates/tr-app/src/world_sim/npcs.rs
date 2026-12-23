@@ -17722,7 +17722,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         &app.world,
                     );
                 }
-                death_hit_effect_dispatch(app, npc, hit_head);
+                let mut scratch = npc.clone();
+                death_hit_effect_dispatch(app, &mut scratch, hit_head);
             }
             continue;
         }
@@ -17887,7 +17888,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // (`npc_hit_effect_a..e`). The dust lanes above own the dust-bearing
         // halves; each gore lane gates only its dust on `dust_lane_owns`, so
         // one C# statement keeps one draw.
-            death_hit_effect_dispatch(app, npc, hit_head);
+            let mut scratch = npc.clone();
+            death_hit_effect_dispatch(app, &mut scratch, hit_head);
         }
         // `NPC.HitEffect`'s type-398 arm (`NPC.cs:83720-83723`): the core's
         // death ride (`AI_077`, `:41906-41911` — `life = 0; HitEffect(0, 1337.0);
@@ -21754,10 +21756,10 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     // `DD2Event.Ongoing` / `ZoneOldOneArmy` (`NPC.cs:2810`,
                     // `:777-781`): the final-else guard that aborts the
                     // ambient ladders during the Old One's Army and the
-                    // GetSpawnRate DD2 reset. `SceneMetrics.old_one_army`
-                    // is the portal-proximity scan (`scene.rs:748`).
+                    // GetSpawnRate DD2 reset. `SceneMetrics.CloseEnoughToDD2LanePortal`
+                    // (`scene.rs:624`) is the portal-proximity half of `Zones.old_one_army`.
                     dd2_ongoing: app.world.dd2_event_ongoing,
-                    zone_old_one_army: app.scene_metrics.old_one_army,
+                    zone_old_one_army: app.scene_metrics.close_enough_to_dd2_lane_portal(),
                     // The Journey spawn-rate power (`NPC.cs:762-770`): the
                     // per-attempt snapshot the GetSpawnRate arm reads.
                     journey_mode,

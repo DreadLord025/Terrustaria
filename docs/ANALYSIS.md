@@ -37681,6 +37681,13 @@ half, the mimic's nudge/hop, the transform, the archer's entry/fire.
   stands in); the FindFrame arms already landed with the defaults slices.
 - The copter's per-tick flame dust / the archer's shot trail are VISUAL
   draw-pass effects, unported (no AI-state reads them).
+- The ElfArcher draw-pose frame row saturates to 0 for a fractional
+  `ai[2]` under 1 (`((ai[2] as i32) - 1).max(0)` in `npc.rs`'s FindFrame
+  case-350 arm), where C# `FindFrame` case 350 (`NPC.cs:77062-77066`) writes
+  `frame.Y = num * ((int)ai[2] - 1)` = -num (signed row -1). The port's
+  `frame` is a `u32` row and the ElfArcher AI only writes whole poses
+  1..=13, so the fractional input is unreachable in normal play; the
+  clamp is pinned by `s1_f_13c_the_walkers_find_frame_walk_their_vanilla_rows`.
 
 ## The Frost Moon family, slice B (S1-F-13c, 2026-11-18) — CODE-ONLY MODE
 

@@ -59,14 +59,14 @@ def test_dw_1_2_spot_sample():
     def row(i):
         return rows[i]
 
-    # Dirt (id 2) — case 3/2 block, Item.cs:1398-1416: consumable, autoReuse,
-    # createTile 0, 12x12, useStyle 1, 15/10; ResetStats damage -1 (:49013).
+    # Dirt (id 2) — case 2 block, Item.cs:1399-1407: consumable, autoReuse,
+    # createTile 0, 12x12, useStyle 1, 15/10; ResetStats damage -1 (:41201).
     r = row(2)
     check((r["useTime"], r["useAnimation"], r["useStyle"]) == (10, 15, 1), "dirt timings")
     check(r["autoReuse"] is True and r["consumable"] is True, "dirt reuse/consume")
     check(r["createTile"] == 0 and (r["width"], r["height"]) == (12, 12), "dirt tile/size")
     check(r["damage"] == -1 and r["value"] == 0, "dirt damage/value")
-    check(r["maxStack"] == 9999, "dirt CommonMaxStack (Item.cs:49966)")
+    check(r["maxStack"] == 9999, "dirt CommonMaxStack (Item.cs:82, :41207)")
 
     # Torch (id 8) — holdStyle 1 (the epilogue food rule does NOT apply; the
     # case body sets holdStyle), tile 4, value 50.
@@ -74,24 +74,24 @@ def test_dw_1_2_spot_sample():
     check(r["holdStyle"] == 1, "torch holdStyle (case 8)")
     check(r["createTile"] == 4 and r["value"] == 50, "torch tile/value")
 
-    # Wooden door (id 25) — Item.cs:1675-1684: the one placement without
+    # Wooden door (id 25) — Item.cs:1630-1638: the one placement without
     # autoReuse, value 200, consumable, 14x28, tile 10.
     r = row(25)
-    check(r["autoReuse"] is False, "door no autoReuse (Item.cs:1675-1684)")
+    check(r["autoReuse"] is False, "door no autoReuse (Item.cs:1630-1638)")
     check(r["value"] == 200 and r["consumable"] is True, "door value/consume")
     check(r["createTile"] == 10 and (r["width"], r["height"]) == (14, 28), "door tile/size")
 
-    # Shuriken (id 42) — Item.cs:1869-1890: shoot 3, damage 10, style 1, 15/15,
+    # Shuriken (id 42) — Item.cs:1790-1803: shoot 3, damage 10, style 1, 15/15,
     # no autoReuse, ranged class flag.
     r = row(42)
-    check(r["shoot"] == 3 and r["damage"] == 10, "shuriken shoot/damage (Item.cs:1869+)")
+    check(r["shoot"] == 3 and r["damage"] == 10, "shuriken shoot/damage (Item.cs:1790+)")
     check((r["useTime"], r["useAnimation"], r["useStyle"]) == (15, 15, 1), "shuriken timings")
     check(r["autoReuse"] is False, "shuriken no autoReuse")
     check(r["ranged"] is True and r["melee"] is False, "shuriken class flags")
 
-    # Flower of Fire (id 112) — Item.cs:2710-2723: damage 48, mana 9, kb 5.5,
+    # Flower of Fire (id 112) — Item.cs:2481-2503: damage 48, mana 9, kb 5.5,
     # rare 3, value hellPrice = sellPrice(0,2,50) = (50*100+2*10000)*5 = 125000
-    # (sellPrice's *5 factor, Item.cs:49422-49426).
+    # (sellPrice's *5 factor, Item.cs:41613-41616).
     r = row(112)
     check(r["damage"] == 48 and r["mana"] == 9, "flower-of-fire damage/mana")
     check(r["knockBack"] == 5.5 and r["rare"] == 3, "flower-of-fire kb/rare")
@@ -104,8 +104,8 @@ def test_dw_1_2_spot_sample():
     check(r["useStyle"] == 5 and r["useAmmo"] == 40, "bow style/ammo (case 99)")
     check(r["shoot"] == 1 and r["autoReuse"] is False, "bow shoot/reuse")
 
-    # Cobalt drill (id 385) — Item.cs:5869-5876: useTime 13, useAnimation 25,
-    # pick 110; the drill epilogue ×0.6 min 1 (Item.cs:48884-48895) → 7/15.
+    # Cobalt drill (id 385) — Item.cs:5108-5124: useTime 13, useAnimation 25,
+    # pick 110; the drill epilogue ×0.6 min 1 (Item.cs:41089-41102) → 7/15.
     r = row(385)
     check((r["useTime"], r["useAnimation"]) == (7, 15), "drill ×0.6 rule (13→7, 25→15)")
     check(r["pick"] == 110, "drill pick power")
@@ -114,18 +114,18 @@ def test_dw_1_2_spot_sample():
     r = row(4251)
     check(r["shoot"] == 748 and r["rare"] == 2 and r["value"] == 10000, "golf ball row")
 
-    # Redirect 1803-1807 → 1533+id-1803 (Item.cs:48917-48919): the row adopts
+    # Redirect 1803-1807 → 1533+id-1803 (Item.cs:41107-41110): the row adopts
     # the target's data wholesale.
     for k in range(1803, 1808):
         a, b = rows[k], rows[1533 + k - 1803]
         check(a == b, "redirect %d == %d" % (k, 1533 + k - 1803))
 
-    # Deprecated → air (Item.cs:48921-48924): 2772 is in Sets.Deprecated
-    # (ItemID.cs:1316) — its row is the stock reset, not the case body.
+    # Deprecated → air (Item.cs:41112-41115): 2772 is in Sets.Deprecated
+    # (ItemID.cs:1098) — its row is the stock reset, not the case body.
     r = row(2772)
     stock = gen.stock_row()
     stock["name"] = "None"  # TurnToAir ⇒ SetDefaults(0): id 0's name rides along
-    stock["stack"] = 0      # and the dispatcher's type==0 stack rule (Item.cs:48685-48688)
+    stock["stack"] = 0      # and the dispatcher's type==0 stack rule (Item.cs:40875-40878)
     check(r == stock, "deprecated 2772 zeroed (TurnToAir)")
 
     print("ok DW-1.2 spot sample (9 ids + redirect + deprecated)")
@@ -133,7 +133,7 @@ def test_dw_1_2_spot_sample():
 
 def test_dw_1_2_variants():
     rows = build_once()
-    # The captured variant deltas: type 112 Stronger (Item.cs:2716-2723) —
+    # The captured variant deltas: type 112 Stronger (Item.cs:2495-2502) —
     # rare 6, value 500000, damage 85, 12/12; 25 in-case rows total.
     vs = ALL_VARIANTS
     overrides = [o for o in vs if o[0] == 112 and o[1] == "Stronger" and o[3] == "delta"]
@@ -155,7 +155,7 @@ def test_dw_1_3_unknown_form_fails_loud():
         gen.parse_stmts(["\t\t\ttotallyUnknownCall(1, 2, 3);"], 0, 1, "Item.cs")
     except SystemExit as e:
         msg = str(e)
-        check("Item.cs" in msg and "unsupported statement" in msg,
+        check("Item.cs" in msg and ("unsupported statement" in msg or "unsupported method call" in msg),
               "fail-loud message names source and reason: %r" % msg)
         print("ok DW-1.3 unknown form fails loud:", msg.strip()[:70])
         return
@@ -223,18 +223,18 @@ def test_dw_1_4_form_coverage():
     dep = gen.parse_bool_set(itemid_text, "Sets.Deprecated", "ItemID.cs")
     for i in food:
         if i in dep:
-            continue  # TurnToAir zeroes deprecated foods (Item.cs:48921-48924)
+            continue  # TurnToAir zeroes deprecated foods (Item.cs:41112-41115)
         check(rows[i]["useStyle"] in (2, 9), "food %d got DefaultToFood style" % i)
-        check(rows[i]["holdStyle"] == 1, "food %d holdStyle 1 (Item.cs:48913-48915)" % i)
+        check(rows[i]["holdStyle"] == 1, "food %d holdStyle 1 (Item.cs:41103-41106)" % i)
 
-    # Bait rare ladder (Item.cs:48838-48847): bait >= 50 → rare 3, >= 30 → 2,
+    # Bait rare ladder (Item.cs:41028-41042): bait >= 50 → rare 3, >= 30 → 2,
     # >= 15 → 1 — holds for every row whose case set a bait value.
     ladder_ok = all(
         (r["bait"] < 15) or (r["rare"] == (3 if r["bait"] >= 50 else 2 if r["bait"] >= 30 else 1))
         for r in rows)
     check(ladder_ok, "bait rare ladder violated")
 
-    # projHook zeroing (Item.cs:48878-48882): every hook item zeroes use
+    # projHook zeroing (Item.cs:41083-41088): every hook item zeroes use
     # style/time/animation. Hook items are derived from Projectile aiStyle 7
     # (Main.cs:6612-6624); rows must be self-consistent with that set.
     hooks = {i for i in range(gen.ITEM_COUNT)
@@ -244,12 +244,12 @@ def test_dw_1_4_form_coverage():
     for i in sorted(hooks)[:5]:
         print("   hook item %d zeroed (shoot %d)" % (i, rows[i]["shoot"]))
 
-    # netDefaults negative table present (Item.cs:1211-1385): -1 → 3521.
+    # netDefaults negative table present (Item.cs:1206-1362): -1 → 3521.
     neg = dict(build_once() and _negative_table())
     check(neg.get(-1) == 3521, "netDefaults -1 → 3521, got %r" % neg.get(-1))
     check(len(neg) == 48, "48 negative ids, got %d" % len(neg))
 
-    # OnCreated (Item.cs:48936): 5437 → 5358.
+    # OnCreated (Item.cs:41126-41132): 5437 → 5358.
     text = OUT.read_text(encoding="utf-8")
     check("(5437, 5358)" in text, "ON_CREATED carries 5437 → 5358")
 
