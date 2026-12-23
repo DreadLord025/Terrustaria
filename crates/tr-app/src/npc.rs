@@ -76065,7 +76065,7 @@ mod f040_tests {
             let draw = witness.next_range(28, 42);
             n.cast_flicker_lights(&mut rng);
             assert_eq!(rng, witness, "{kind:?}: exactly one Next(28, 42)");
-            let num = draw as f32 * 0.005 + (270 - n.mouse_text_color) as f32 / 500.0;
+            let num = draw as f32 * 0.005 + (270i32 - n.mouse_text_color as i32) as f32 / 500.0;
             let expected = [0.1f32 * 0.35, (0.3 + num / 2.0) * 0.35, (0.6 + num) * 0.35];
             assert_eq!(n.wants_ai_light.len(), 1, "{kind:?}");
             let rgb = n.wants_ai_light[0].2;

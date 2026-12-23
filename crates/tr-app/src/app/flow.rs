@@ -7782,7 +7782,6 @@ pub(crate) mod front_flow_tests {
             craft_filters: crate::craft_filter::FilterBoard::default(),
             bestiary: tr_core::bestiary::WorldBestiary::new(),
             research: crate::research::ResearchTracker::default(),
-            npc_damage_trackers: crate::npc_damage_tracker::NpcDamageTrackerSet::default(),
             play_time_base_ticks: 0,
             play_time_started: None,
             last_research_version: 0,
