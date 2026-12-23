@@ -13945,7 +13945,7 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:31380-31383` вЂ” the NaN/zero guard.
+        // `:31874-31877` вЂ” the NaN/zero guard.
         if self.vel.is_nan() || self.vel == Vec2::ZERO {
             self.vel = Vec2::new(0.0, -1.0);
         }
@@ -14050,10 +14050,17 @@ impl Projectile {
         if self.owner == local_owner && self.tile_collide {
             let x0 = (self.pos.x / 16.0) as i32;
             let x1 = ((self.pos.x + self.w) / 16.0) as i32;
-            let y0 = (self.pos.y / 16.0) as i32;
-            let y1 = ((self.pos.y + self.h) / 16.0) as i32;
             for tx in x0..=x1 {
+                // `:59015-59017` — C# re-reads `position.Y` in both the inner
+                // `for` initialiser and its condition, so the `:59043` 16 px
+                // lift moves the row window live (the next column starts one
+                // row higher and the current column stops at the new bound).
+                let y0 = (self.pos.y / 16.0) as i32;
+                let y1 = ((self.pos.y + self.h) / 16.0) as i32;
                 for ty in y0..=y1 {
+                    if ty > ((self.pos.y + self.h) / 16.0) as i32 {
+                        break;
+                    }
                     // `WorldGen.InWorld(i, j)` (`:59019`) + the null/active
                     // guard (`:59023-59027`).
                     if !world.in_bounds(tx, ty) {
@@ -117893,16 +117900,6 @@ mod f528_tests {
         );
         assert_eq!(
             (shot.w, shot.h),
-            (4.0, 4.0),
-            "the 576 NebulaLaser 4x4 row (Projectile.cs:6300-6301)"
-        );
-        assert!(
-            !shot.friendly && shot.hostile,
-            "the 576 rides the hostile seam (Projectile.cs:6258-6269)"
-        );
-    }
-}
-        (shot.w, shot.h),
             (4.0, 4.0),
             "the 576 NebulaLaser 4x4 row (Projectile.cs:6300-6301)"
         );

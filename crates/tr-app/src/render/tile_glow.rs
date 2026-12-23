@@ -18,7 +18,7 @@
 //!   centres even though its sprite does not).
 //! * Platforms (`TileID.Sets.Platforms`) use the sprite anchor `vector`
 //!   instead (`:1379-1382`), and a sloped platform adds a second glow
-//!   side-fill one cell below (`:1385-1418`) with the SAME neighbour
+//!   side-fill one cell below (`:1385-1419`) with the SAME neighbour
 //!   gates and X picks as `DrawBasicTile`'s side-fill (`:1544`/`:1554` —
 //!   shared decision: `special_tiles::platform_side_fill`), keeping the
 //!   glow rect's Y/size (`:1393-1401`/`:1407-1415`). The neighbour
@@ -52,16 +52,16 @@ use tr_core::{World, TILE_PX};
 use tr_render::{Atlas, SpriteRenderer};
 
 /// One neighbour snapshot for the platform side-fill gates
-/// (`Main.tile[x, y+1]` etc., `TileDrawing.cs:1369-1371`); an out-of-world
+/// (`Main.tile[x, y+1]` etc., `TileDrawing.cs:1387-1389`); an out-of-world
 /// cell reads as the empty default tile. The Echo-coating bit is the real
 /// `Tile.invisibleBlock()` (`World::invisible_block`) — the C# gate reads it
-/// at `:1373`/`:1387` — so this goes through [`FillNeighbor::from_world`],
+/// at `:1391`/`:1405` — so this goes through [`FillNeighbor::from_world`],
 /// not `from_tile`'s `false` stand-in.
 fn neighbor(world: &World, x: i32, y: i32) -> FillNeighbor {
     FillNeighbor::from_world(world, x, y)
 }
 
-/// The 412 cross-fade rows/weights (`TileDrawing.cs:1347-1349`):
+/// The 412 cross-fade rows/weights (`TileDrawing.cs:1365-1367`):
 /// `num20 = tileFrame/60`, `num21 = (num20+1)%4`,
 /// `num22 = (tileFrame%60)/60f` — draws `(num20, 1-num22)`, `(num21, num22)`.
 pub(crate) fn lunar_crossfade(tile_frame: i32) -> [(i32, f32); 2] {
@@ -71,10 +71,10 @@ pub(crate) fn lunar_crossfade(tile_frame: i32) -> [(i32, f32); 2] {
     [(num20, 1.0 - num22), (num21, num22)]
 }
 
-/// The glow draw anchor (`TileDrawing.cs:1360-1364`): the plain centred
+/// The glow draw anchor (`TileDrawing.cs:1378-1382`): the plain centred
 /// `(tileX*16 - (tileWidth-16)/2, tileY*16 + tileTop)` — NOT the sprite's
 /// `vector` (no halfBrickHeight / draw_dx/dy / no_width_adjust exemption) —
-/// except platforms, which reuse the sprite anchor (`:1363`).
+/// except platforms, which reuse the sprite anchor (`:1379-1381`).
 pub(crate) fn glow_anchor(
     kind: u16,
     tx: i32,
@@ -105,11 +105,11 @@ fn glow_sheet_paint(world: &World, kind: u16, tx: i32, ty: i32) -> u8 {
     }
 }
 
-/// The glow-bind draw (`TileDrawing.cs:1343-1403`). `sprite_anchor` is the
-/// caller's `vector` (`:1013` — `pos + draw_dx/dy`, `+ dd.top +
-/// halfBrickHeight`), used ONLY by the platform arm (`:1363`); every other
-/// kind re-derives the plain centred anchor (`:1360`). `tile_frame_412` is
-/// `Main.tileFrame[412]` (`:1347-1349`). Returns the quad count pushed.
+/// The glow-bind draw (`TileDrawing.cs:1361-1421`). `sprite_anchor` is the
+/// caller's `vector` (`:1022` — `pos + draw_dx/dy`, `+ dd.top +
+/// halfBrickHeight`), used ONLY by the platform arm (`:1379-1381`); every other
+/// kind re-derives the plain centred anchor (`:1378`). `tile_frame_412` is
+/// `Main.tileFrame[412]` (`:1365-1367`). Returns the quad count pushed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tile_glow(
     r: &mut SpriteRenderer,
@@ -178,7 +178,7 @@ pub(crate) fn draw_tile_glow(
         }
         return quads;
     }
-    // `:1360-1364` — the plain centred anchor, or `vector` on platforms.
+    // `:1378-1382` — the plain centred anchor, or `vector` on platforms.
     let platform = SET_PLATFORMS.has(kind);
     let pos = glow_anchor(kind, tx, ty, dd, sprite_anchor);
     // 637's `GetTileDrawTexture` (`:6187`) is the painted sheet; the shader
@@ -238,7 +238,7 @@ pub(crate) fn draw_tile_glow(
 mod tests {
     use super::*;
 
-    /// The 412 cross-fade (`TileDrawing.cs:1347-1349`): frame 0 → rows
+    /// The 412 cross-fade (`TileDrawing.cs:1365-1367`): frame 0 → rows
     /// (0, 1.0) / (1, 0.0); frame 90 → row 1 at 0.5 both; frame 239 →
     /// rows 3 / 0 (the `%4` wrap) at 1/60 and 59/60.
     #[test]
@@ -251,10 +251,10 @@ mod tests {
         assert!((f[1].1 - 59.0 / 60.0).abs() < 1e-6);
     }
 
-    /// The glow anchor is NOT the sprite vector (`:1360`): no
+    /// The glow anchor is NOT the sprite vector (`:1378`): no
     /// halfBrickHeight, no draw_dx/dy, no no_width_adjust exemption —
     /// 711's glow centres while its sprite hangs left. Platforms alone
-    /// reuse the sprite anchor (`:1363`).
+    /// reuse the sprite anchor (`:1379-1381`).
     #[test]
     fn td2_glow_anchor_differs_from_the_sprite_vector() {
         let mut dd = TileDrawData {

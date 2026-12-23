@@ -28614,7 +28614,7 @@ mod dutchman_tests {
                 .find(|n| n.kind == NpcKind::FlyingDutchman)
             {
                 n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-                if let Some((kind, dx, dy)) = n.wants_dutchman_drop {
+                if let Some((kind, dx, dy, _vx, _vy)) = n.wants_dutchman_drop {
                     assert!(matches!(
                         kind,
                         NpcKind::PirateCaptainsMate
@@ -44991,15 +44991,23 @@ mod f094_audit3_tests {
     #[test]
     fn c2840_drama_explosion_draws_on_the_update_npcs_stream() {
         let src = include_str!("npcs.rs");
-        let pos = src
-            .find("add_explosion([sx, sy], app.rngs.stream(RngKey::UpdateNpcs))")
-            .expect("the explosion drain uses the UpdateNPCs stream");
+        let ai_src = include_str!("../npc.rs");
+        // Audit 4 c25906: the crash AI consumes `Next(2, 4)` inline at the C#
+        // position (`NPC.cs:41831`, after SelectRandom, ahead of the inner
+        // dust loop) and queues the resolved spot + speed; the post-AI drain
+        // only registers the blast (RNG-free).
+        let queued = ai_src
+            .find("self.wants_drama_explosion.push((ex, ey, frame_speed))")
+            .expect("the crash AI queues the AddExplosion spot with its frame speed");
+        let drained = src
+            .find("add_explosion_with_speed([sx, sy], frame_speed)")
+            .expect("the drain registers the queued blast");
         let negative = src
             .find("add_explosion([sx, sy], app.rngs.global())")
             .unwrap_or(usize::MAX);
-        assert_ne!(pos, usize::MAX);
+        assert!(queued < drained);
         assert!(
-            negative == usize::MAX || pos < negative,
+            negative == usize::MAX,
             "MoonlordDeathDrama.AddExplosion's Next(2, 4) rides UpdateNPCs (MoonlordDeathDrama.cs:246)"
         );
     }
@@ -45025,7 +45033,7 @@ mod f094_audit3_tests {
         ship.hp = ship.max_hp;
         ship.wants_scutlix = true;
         ship.wants_dutchman_crew = true;
-        ship.wants_dutchman_drop = Some((NpcKind::PirateDeckhand, 100.75, 200.5));
+        ship.wants_dutchman_drop = Some((NpcKind::PirateDeckhand, 100.75, 200.5, 0.0, 0.0));
         app.npcs.push(ship);
         update_npcs(&mut app, 1.0 / 60.0);
         let drop = app

@@ -278,6 +278,26 @@ fn equip_tint(context: i32, inv_back: [f32; 4], loadout: usize, flash: f32) -> [
     ]
 }
 
+/// `ItemSlot.TryGetSlotColor` (`ItemSlot.cs:2805-2833`) raw RGB for the
+/// `Inventory_Back22` mouse-fit highlight (`ItemSlot.cs:2375-2379`: the palette
+/// row's bytes REPLACE `color2`'s RGB, then `color4 *= 2f`; `color4.A =
+/// color2.A`). Contexts 8/10 -> col 0, 9/11 -> col 1, 12 -> col 2; `None`
+/// outside those or for an out-of-range loadout index (`TryGetSlotColor` false).
+pub(crate) fn loadout_highlight_rgb(loadout: usize, context: i32) -> Option<[u8; 3]> {
+    let col = match context {
+        8 | 10 => 0,
+        9 | 11 => 1,
+        12 => 2,
+        _ => return None,
+    };
+    let c = LOADOUT_SLOT_COLORS.get(loadout)?[col];
+    Some([
+        (c[0] * 255.0).round() as u8,
+        (c[1] * 255.0).round() as u8,
+        (c[2] * 255.0).round() as u8,
+    ])
+}
+
 /// The loadout-change flash factor (`ItemSlot.cs:2786-2791`):
 /// `num = Utils.Remap(timeForVisualEffects - lastChange, 0, 30, 0.5, 0)` (clamped),
 /// then `num^3`. `Main.FlashyEffectsInterface` off forces 0. The C# static

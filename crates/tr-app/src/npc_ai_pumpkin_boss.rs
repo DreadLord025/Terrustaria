@@ -596,11 +596,11 @@ mod tests {
         assert_eq!((n.ai[0], n.ai[1]), (0.0, 0.0));
     }
 
-    /// `:32893-32920` — the Greek-fire spin fires only on the 8th ticks
+    /// `:33199-33230` — the Greek-fire spin fires only on the 8th ticks
     /// strictly inside (60, 240); each shot draws FIVE rolls in the C#'s
     /// order: aim-x jitter, aim-y jitter, speed-x, speed-y, kind (326-328)
     /// — the `Type:` named argument sits LAST in the `NewProjectile` call
-    /// (`:32913`), and C# evaluates named arguments in textual order.
+    /// (`:33223`), and C# evaluates named arguments in textual order.
     #[test]
     fn s1_f_13b2_wood_spin_cadence_and_five_draw_order() {
         let w = ground_air();
@@ -639,7 +639,7 @@ mod tests {
         assert_eq!((n.ai[0], n.ai[1]), (0.0, 0.0));
     }
 
-    /// `:32922-32941`/`:32942-32969` — the beam (30-tick, 75 dmg, 0.001
+    /// `:33232-33255`/`:33256-33287` — the beam (30-tick, 75 dmg, 0.001
     /// jitter) and the barrage (10-tick, 50 dmg, 0.005 jitter) both raise
     /// the chase speed to 4 and end at 120/240.
     #[test]
@@ -671,7 +671,7 @@ mod tests {
         assert_eq!((n.ai[0], n.ai[1]), (0.0, 0.0));
     }
 
-    /// `:32970-32992` — above the player (|dx| < 50) the horizontal
+    /// `:33288-33310` — above the player (|dx| < 50) the horizontal
     /// velocity damps ×0.9 and snaps to 0 inside ±0.1; otherwise the
     /// `(vx*20 + num836)/21` approach runs at the hp-band speed.
     #[test]
@@ -692,7 +692,7 @@ mod tests {
         mourning_wood_step(&mut n, &w, &p, &mut UnifiedRandom::new(0));
         assert_eq!(n.vx, 2.0 / 21.0);
         // Under 50% hp the band is 4 — with the player LEFT of the wood
-        // (the night retarget faces the player, `:77751-77760`).
+        // (the night retarget faces the player, `:78707-78711`).
         let mut n = wood();
         n.hp = n.max_hp / 2 - 1;
         let mut p = night_player(&w);
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(n.vx, -4.0 / 21.0);
     }
 
-    /// `:32993-33042` — the vertical hover: over the player +0.5; over
+    /// `:33311-33360` — the vertical hover: over the player +0.5; over
     /// solid ground the rise ramp (−0.025 then −0.2, cap −4); in open air
     /// the fall ramp (+0.025 then +0.5, cap 10).
     #[test]
@@ -738,7 +738,7 @@ mod tests {
         assert_eq!(n.vy, -4.0, "the rise cap");
     }
 
-    /// `:32787-32791` — dawn: `EncourageDespawn(10)` and the 8-speed
+    /// `:33079-33083` — dawn: `EncourageDespawn(10)` and the 8-speed
     /// approach; no attack-state draws run in the day arm.
     #[test]
     fn s1_f_13b2_wood_dawn_flees_at_8_and_arms_the_despawn() {
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(4), "the day arm draws nothing");
     }
 
-    /// `:33046-33055` — the Pumpking's frame cycle: localAI[0] wraps at 7
+    /// `:33364-33373` — the Pumpking's frame cycle: localAI[0] wraps at 7
     /// ticks, localAI[1] cycles 0..4.
     #[test]
     fn s1_f_13b2_pumpking_frame_cycle() {
@@ -775,7 +775,7 @@ mod tests {
         );
     }
 
-    /// `:33061-33069` — the attack-mode pick: at localAI[2] > 300 exactly
+    /// `:33381-33387` — the attack-mode pick: at localAI[2] > 300 exactly
     /// one `Next(3)` draw sets ai[3] (witness replay).
     #[test]
     fn s1_f_13b2_pumpking_mode_pick_is_one_witnessed_next3() {
@@ -794,9 +794,9 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:33070-33085` — the mode-0 lob: every 30th tick past 30, from a
+    /// `:33388-33407` — the mode-0 lob: every 30th tick past 30, from a
     /// non-solid origin, five draws (dx, dy, jx, jy, kind — `Type:` last,
-    /// `:33083`); the dy rides `(playerTop − oy + Next(50,201)) * 0.2`.
+    /// `:33405`); the dy rides `(playerTop − oy + Next(50,201)) * 0.2`.
     /// A SOLID origin tile suppresses the shot AND every draw.
     #[test]
     fn s1_f_13b2_pumpking_lob_draws_and_the_solid_origin_gate() {
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(rng2, UnifiedRandom::new(8), "and every draw with it");
     }
 
-    /// `:33087-33104` + `:33123-33169` — the init arms ai[0]=1 and the
+    /// `:33409-33426` + `:33445-33491` — the init arms ai[0]=1 and the
     /// hover lerps toward 200 px above the player at `num875 = 6`: from
     /// rest, vx = dx·(6/dist)/15 on the first tick.
     #[test]
@@ -868,7 +868,7 @@ mod tests {
         assert_eq!(n.center().0, cx + n.vx);
     }
 
-    /// `:33147-33162` — in mode 1 the hover speed bands by distance:
+    /// `:33470-33484` — in mode 1 the hover speed bands by distance:
     /// >900 → 12, >600 → 10, >300 → 8, else 6.
     #[test]
     fn s1_f_13b2_pumpking_mode1_speed_bands() {
@@ -895,7 +895,7 @@ mod tests {
         }
     }
 
-    /// `:33123-33141` — the hover's 300-tick gate: mode 1 enters the
+    /// `:33445-33464` — the hover's 300-tick gate: mode 1 enters the
     /// charge (ai[1]=1), any other mode restarts the hover counter.
     #[test]
     fn s1_f_13b2_pumpking_hover_gate_at_300() {
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!((n.ai[1], n.ai[2]), (0.0, 0.0), "mode 2 restarts the hover");
     }
 
-    /// `:33170-33185` — the charge: the 16-speed aim on the /50 lerp; a
+    /// `:33492-33508` — the charge: the 16-speed aim on the /50 lerp; a
     /// mode change out of 1 (or 600 ticks) drops back to the hover.
     #[test]
     fn s1_f_13b2_pumpking_charge_lerp_and_exit() {
@@ -941,7 +941,7 @@ mod tests {
         assert_eq!((n.ai[1], n.ai[2]), (0.0, 0.0));
     }
 
-    /// `:33105-33117` + `:33186-33195` — a dead target flees: ai[1]=2,
+    /// `:33427-33439` + `:33509-33518` — a dead target flees: ai[1]=2,
     /// the 0.95 decays, the +0.1 sink and `EncourageDespawn(500)`.
     #[test]
     fn s1_f_13b2_pumpking_dead_target_flees() {
@@ -957,11 +957,11 @@ mod tests {
         assert_eq!(n.vx, 4.0 * 0.95);
         assert_eq!(n.vy, (-2.0 + 0.1) * 0.95, "the negative rise decays");
         assert_eq!(n.despawn_timer, 500);
-        // The rotation tilt (`:33196`).
+        // The rotation tilt (`:33519`).
         assert_eq!(n.rotation, n.vx * -0.02);
     }
 
-    /// `:33118-33122` — dawn: vy += 0.3, vx *= 0.9, no state draws.
+    /// `:33440-33444` — dawn: vy += 0.3, vx *= 0.9, no state draws.
     #[test]
     fn s1_f_13b2_pumpking_dawn_fall() {
         let mut w = ground_air();

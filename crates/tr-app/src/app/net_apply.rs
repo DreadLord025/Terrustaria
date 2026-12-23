@@ -3352,15 +3352,15 @@ mod tests {
         let mut rep = flow_app(None, vec![], vec![]);
         rep.world.tiles[rep.world.index(4, 3)].wall = 144;
         let old = 144u16;
-        let mut gen = rep.world.frame_rng.clone();
+        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, old, 10,
+                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, old, 10,
             );
         }
-        rep.world.frame_rng = gen;
+        rep.world.frame_rng = gen_rng;
         rep.audio.play_wall_break_sound(
             edit::kill_wall_sound(old),
             4.0 * TILE_PX,
@@ -3405,15 +3405,15 @@ mod tests {
             3.0 * TILE_PX,
             rep.rngs.global(),
         );
-        let mut gen = rep.world.frame_rng.clone();
+        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 10,
+                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 10,
             );
         }
-        rep.world.frame_rng = gen;
+        rep.world.frame_rng = gen_rng;
         let id = edit::kill_wall_drop(144);
         if id > 0 {
             let rng = rep.rngs.global();
@@ -3452,15 +3452,15 @@ mod tests {
             3.0 * TILE_PX,
             rep.rngs.global(),
         );
-        let mut gen = rep.world.frame_rng.clone();
+        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 3,
+                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 3,
             );
         }
-        rep.world.frame_rng = gen;
+        rep.world.frame_rng = gen_rng;
         edit::reframe_failed_wall(&mut rep.world, 4, 3);
         assert_eq!(
             app.world.frame_rng.peek(),

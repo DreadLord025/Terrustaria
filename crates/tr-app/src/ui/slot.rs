@@ -1780,7 +1780,7 @@ pub(crate) fn scale_glow_by_inv_alpha(glow: [f32; 4], inv_back: [f32; 4]) -> [f3
     ]
 }
 
-/// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1361-1420`) for the ported
+/// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1336-1397`) for the ported
 /// contexts: with a non-air mouse item the dye slots (12/33) dim to 0.5 when
 /// the carried item is not a dye (`checkItem.dye <= 0`). This is the fallback
 /// when no caller-supplied fade is available; the equip rows use
@@ -1794,7 +1794,7 @@ fn dim_slot_item_fade(context: i32, mouse_air: bool, mouse_is_dye: bool) -> f32 
     }
 }
 
-/// K1-4 — the full `GetDimSlotForMouseItem` (`ItemSlot.cs:1361-1421`) for the
+/// K1-4 — the full `GetDimSlotForMouseItem` (`ItemSlot.cs:1336-1397`) for the
 /// armour/vanity/dye rows and the misc-equip pet/mount rows, over the port's
 /// equip machinery (`app::equip_swap::can_equip_in_armor_slot`,
 /// `Player::is_item_slot_unlocked_and_usable`). Contexts 8/9/10/11 need the
@@ -1929,11 +1929,12 @@ fn draw_cd_ring(
     true
 }
 
-/// K1-5 — `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1302-1359`): the
+/// K1-5 — `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1274-1334`): the
 /// turquoise/green/blue `Inventory_Back22` frame a slot shows when the carried
-/// item could be dropped into it. The port covers the contexts it draws
-/// (8-12, 16-20, 33); the TEDisplayDoll contexts 24/38 need the unported doll
-/// validator, and 23/25/26/27/39 are not drawn by the port.
+/// item could be dropped into it. Covers every C# context: 8-12, 16-20, 23,
+/// 25/27/33, 26, 39, and the TEDisplayDoll 24 (the accessory gate; the doll's
+/// `AccSlots` collision table is unmodelled — the same recorded arm as
+/// `get_dim_item_fade`) / 38 (`AcceptedInWeaponSlot`).
 pub(crate) fn should_highlight_slot_for_mouse_item(
     context: i32,
     index: i32,
@@ -1973,6 +1974,13 @@ pub(crate) fn should_highlight_slot_for_mouse_item(
                 || (def.leg_slot > 0 && index == 2)
         }
         26 => def.head_slot > -1,
+        // `ItemSlot.cs:1322-1327`: doll accessory slot — `checkItem.accessory
+        // && CanEquipAccessoryInSlot(checkItem, true, tEDisplayDoll.AccSlots,
+        // slot)`; the doll's AccSlots table is unmodelled (recorded arm): the
+        // accessory gate only, matching `get_dim_item_fade`'s context 24.
+        24 => def.accessory,
+        // `:1328-1330`: `TEDisplayDoll.AcceptedInWeaponSlot(checkItem)`.
+        38 => doll_accepted_in_weapon_slot(mouse.kind),
         _ => false,
     }
 }
@@ -1985,8 +1993,9 @@ pub(crate) fn should_highlight_slot_for_mouse_item(
 /// * `Inventory_Back13` (8-12): `TryGetSlotColor(CurrentLoadoutIndex,
 ///   context, out color4)` — the RAW `LoadoutSlotColors[loadout][col]` RGB
 ///   with `color4.A = color2.A` (`:2375-2379`). `back13_rgb` is that palette
-///   entry; `None` keeps the previous `bg_tint` fallback until the inventory
-///   caller threads the loadout palette (cross-file, `ui/inventory.rs`).
+///   entry (threaded by the inventory equip rows via
+///   `ui::inventory::loadout_highlight_rgb`); `None` keeps the `bg_tint`
+///   fallback for callers without a loadout (K1-5 / c23256).
 /// (`Inventory_Back8` at `:2367-2370` has no ported context.)
 /// Then `color4 *= 2f` (`:2380`) per channel, clamped to the 0..1 render tint.
 fn highlight_frame_tint(
@@ -2073,6 +2082,11 @@ fn draw_slot_flagged(
     // notification tail); the slot wrappers pass the caller's bool, `false`
     // until `draw_hud` threads the counts.
     notify_icon: bool,
+    // K1-5 / c23256: the RAW `LoadoutSlotColors[current_loadout][col]` RGB
+    // (`TryGetSlotColor`, `ItemSlot.cs:2375-2379`) for the `Inventory_Back22`
+    // mouse-fit highlight when `back` is `Inventory_Back13` (contexts 8-12);
+    // `None` (other callers) keeps the `bg_tint` fallback.
+    back13_rgb: Option<[u8; 3]>,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -2246,10 +2260,10 @@ fn draw_slot_flagged(
     // slot → `Inventory_Back22` at `color4 = <base> * 2f`. The base is the
     // sheet-specific colour (`Back3`/`Back12`) or, for `Back13`, the RAW
     // `LoadoutSlotColors[current][col]` palette RGB (`TryGetSlotColor`,
-    // `:2375-2379`); [`highlight_frame_tint`] owns the rule. `None` is the
-    // cross-file placeholder until the inventory caller threads the palette.
+    // `:2375-2379`); [`highlight_frame_tint`] owns the rule, and the equip
+    // rows thread the palette as `back13_rgb` (c23256).
     if highlight_mouse {
-        let hi = highlight_frame_tint(back, lookups, bg_tint, None);
+        let hi = highlight_frame_tint(back, lookups, bg_tint, back13_rgb);
         if let Some(uv) = lookups.hud_uv(lookups.ui_back22.as_ref()) {
             r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, hi);
         }

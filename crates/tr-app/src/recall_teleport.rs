@@ -782,7 +782,9 @@ fn mirror_teleport(app: &mut App) {
     };
     let old = Vec2::new(p.x, p.y);
     let (vx, vy) = (p.vx, p.vy);
-    let (w, h) = (WIDTH as i32, p.height as i32);
+    // `:43390`/`:43400`/`:43406`: `Dust.NewDust(position, width, height, ...)`
+    // takes the LIVE `width`/`height` (`Entity.cs:126`/`:162`), not `WIDTH`.
+    let (w, h) = (p.width as i32, p.height as i32);
     // `:43398-43401`: 70 × NewDust(15, vel*0.5, 150, default, 1.5).
     for _ in 0..70 {
         new_dust(app, old, w, h, 15, vx * 0.5, vy * 0.5, 150, Default::default(), 1.5, None);
@@ -798,7 +800,7 @@ fn mirror_teleport(app: &mut App) {
         return;
     };
     let new = Vec2::new(p.x, p.y);
-    let h = p.height as i32;
+    let (w, h) = (p.width as i32, p.height as i32);
     for _ in 0..70 {
         new_dust(app, new, w, h, 15, 0.0, 0.0, 150, Default::default(), 1.5, None);
     }
@@ -815,7 +817,9 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
     };
     let old = Vec2::new(p.x, p.y);
     let (vx, vy) = (p.vx, p.vy);
-    let (w, h) = (WIDTH as i32, p.height as i32);
+    // `:43525`/`:43533`/`:43543`/`:43559`/`:43567`/`:43575`: the LIVE
+    // `width`/`height` fields, not the `WIDTH` constant.
+    let (w, h) = (p.width as i32, p.height as i32);
     // `:43530` / `:43564`: PlaySound(HeldItem.UseSound, base.position).
     if let Some(idx) = registry::get(held.kind).and_then(|d| d.use_sound) {
         let pitch = registry::get(held.kind).map_or(0.0, |d| d.use_sound_pitch);
@@ -854,16 +858,15 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
         return;
     };
     let new = Vec2::new(p.x, p.y);
-    let h = p.height as i32;
+    let (w, h) = (p.width as i32, p.height as i32);
     for _ in 0..70 {
         new_dust(app, new, w, h, 15, 0.0, 0.0, 150, CYAN, 1.2, Some(0.5));
     }
-    // `:43545-43548` / `:43577-43580`: item.stack-- (the port's count).
+    // `:43545-43548` / `:43577-43580`: item.stack-- (the port's count). The
+    // type is kept through the swing; `TurnToAir` runs at the
+    // `itemAnimation == 0` head (`:43234-43238`) in `recall_item_check`.
     let slot = &mut app.inventory[app.selected];
     slot.count = slot.count.saturating_sub(1);
-    if slot.count == 0 {
-        slot.kind = 0;
-    }
 }
 
 /// The per-tick arm body (`Player.cs:43386-43409` / `:43517-43550` /
@@ -893,7 +896,7 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
                 return;
             };
             let pos = Vec2::new(p.x, p.y);
-            let (w, h) = (WIDTH as i32, p.height as i32);
+            let (w, h) = (p.width as i32, p.height as i32);
             new_dust(app, pos, w, h, 15, 0.0, 0.0, 150, Default::default(), 1.1, None);
         }
         if item_time_ticks == 0 {
@@ -914,7 +917,7 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
             };
             let pos = Vec2::new(p.x, p.y);
             let (vx, vy) = (p.vx, p.vy);
-            let (w, h) = (WIDTH as i32, p.height as i32);
+            let (w, h) = (p.width as i32, p.height as i32);
             // `:43522` / `:43556` PlaySound(SoundID.Item3, base.position).
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             app.audio.play_use_sound(style_index("Item3"), pos.x, pos.y, 0.0, rng);
@@ -974,7 +977,20 @@ fn start_blocked_by_cursor_or_ui(app: &App) -> bool {
 /// `itemAnimation > 0` only). `CCed` zeroes the animation (`:43003-43008`).
 pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     let held = app.inventory[app.selected];
-    if held.count == 0 || !is_recall_cluster(held.kind) {
+    if !is_recall_cluster(held.kind) {
+        return false;
+    }
+    if held.count == 0 {
+        // `Player.cs:43234-43238`: a 0-stack slot is `Item.IsAir`
+        // (`Item.cs:379-389`) but keeps its type through the swing; the
+        // `TurnToAir` runs only at the `itemAnimation == 0` head (the
+        // `powerups.rs:454-463` / `buckets.rs:106-129` fold). The teleport's
+        // `item.stack--` leaves the emptied slot live until the swing ends.
+        if ticks_of(app.swing) > 0 {
+            run_recall_arm(app, held);
+            return false;
+        }
+        app.inventory[app.selected] = crate::item::EMPTY_SLOT;
         return false;
     }
     // `:43003-43008` CCed → itemAnimation = itemAnimationMax = 0, return. The
@@ -1670,6 +1686,59 @@ mod tests {
             &oracle,
             "the recall's 150 dusts draw 6 each in C# order"
         );
+    }
+
+    #[test]
+    fn the_recall_dust_boxes_use_the_live_player_size() {
+        // `Player.cs:43525`/`:43533`/`:43543`/`:43559`/`:43567`/`:43575`:
+        // `Dust.NewDust(position, width, height, ...)` passes the live
+        // `Entity.width`/`height` (ResizeHitbox on a mount/stool: here 24×62).
+        let mut app = rig(RECALL_POTION, 3);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.width = 24.0;
+            p.height = 62.0;
+        }
+        let seed = 4242;
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        let mut oracle = UnifiedRandom::new(seed);
+        press(&mut app);
+        recall_item_check(&mut app, true); // start: 10 dusts
+        for _ in 0..10 {
+            tick(&mut app); // tick 10: teleport, 70 + 70 dusts
+        }
+        for _ in 0..150 {
+            new_dust_six(&mut oracle, 24, 62);
+        }
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            &oracle,
+            "the 150 recall dusts roll the live 24×62 box"
+        );
+    }
+
+    #[test]
+    fn the_last_recall_potion_keeps_its_kind_until_the_swing_ends() {
+        // `Player.cs:43545-43548`: `item.stack--` only; `TurnToAir` runs at
+        // the `itemAnimation == 0` head (`:43234-43238`), not on the teleport
+        // tick.
+        let mut app = rig(RECALL_POTION, 1);
+        press(&mut app);
+        recall_item_check(&mut app, true);
+        for _ in 0..10 {
+            tick(&mut app); // itemTime 20: teleport + stack--
+        }
+        let slot = app.inventory[app.selected];
+        assert_eq!(slot.count, 0, "the last potion is consumed");
+        assert_eq!(slot.kind, RECALL_POTION, "the kind survives the swing");
+        for _ in 0..5 {
+            tick(&mut app);
+        }
+        assert_eq!(app.inventory[app.selected].kind, RECALL_POTION, "still live mid-swing");
+        for _ in 0..20 {
+            tick(&mut app);
+        }
+        assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir at the swing end");
     }
 }
 

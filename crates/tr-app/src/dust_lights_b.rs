@@ -56,14 +56,14 @@
 //!   velocity jitter + child spawns, 160/162, 168, 41/44, the 34/35/152 wet
 //!   `Next(2)`/`Next(-10,10)`) are d50's physics column — the light itself is
 //!   RNG-free in every arm, so the feed takes no draws.
-//! * **`customData` is dropped** (`particles.rs`'s `Dust` record). The 226
-//!   `customData is Color` second light (`Dust.cs:2347-2354`) is emulated
-//!   from the spawn colour: every C# spawner that sets `customData = dust.color`
-//!   (`ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216`)
-//!   stores the same value in `dust.color`, and the ported spawner
-//!   (`orch_dust_lightning.rs::lightning_explosion_dust`) writes the custom
-//!   colour there too — [`dust_chain_extra_light`] emits the `:2352` light
-//!   from `d.color` (the same proxy the draw pass uses, `dust_draw.rs`). The
+//! * **`customData` is tracked by `custom_color`** (`particles.rs`'s `Dust`).
+//!   The 226 `customData is Color` second light (`Dust.cs:2347-2354`) is
+//!   gated on `d.custom_color`, which is set ONLY where C# writes
+//!   `customData = dust.color` (`ParticleOrchestrator.cs:1175/1188/1203`,
+//!   `Projectile.cs:40513`); the ported spawner
+//!   `orch_dust_lightning.rs::lightning_explosion_dust` sets it alongside
+//!   `d.color`. A plain coloured 226 (`StormLightningParticle.cs:107-119`,
+//!   no `customData`) leaves it `None` and emits only `:2331`. The
 //!   Player/NPC follower halves (43 `:1518-1522`, 267
 //!   `:1675-1679`, 219-223 `:2316-2320`, 226 `:2342-2346`, 272 `:2400-2404`) are position
 //!   mutations, not lights — d50's column.
@@ -133,7 +133,7 @@
 //! | 47 | `:2299` | 221 | (0.3, 0.5, 1), num82 | `!noLight` |
 //! | 48 | `:2303` | 222 | (0.9, 0.9, 0.3), num82 | `!noLight` |
 //! | 49 | `:2331` | 226 | (0.2, 0.7, 1), num83 = scale cap 1 | `!noLight` |
-//! | 50 | `:2352` | 226 | color/255 * num114 (`dust.color` proxy for `customData is Color`) | `!noLightEmittance` + colour proxy |
+//! | 50 | `:2352` | 226 | custom_color/255 * num114 (`customData is Color` marker) | `!noLightEmittance` + `custom_color.is_some()` |
 //! | 51 | `:2376` | 331 | color/255 * num84, num84 = scale cap 1 | `!noLightEmittance` |
 //! | 52 | `:2389` | 272 | (0.5, 0.2, 0.8), num85 = scale cap 1 | `!noLight` |
 //!
@@ -573,13 +573,11 @@ pub(crate) fn dust_chain_light(
 
 /// The ONE extra light that follows a SECOND-chain arm's primary: the 226
 /// `customData is Color` second `AddLight` (`Dust.cs:2347-2354`, `:2352`).
-/// `Dust` carries no `customData` field (`particles.rs`), so the colour rides
-/// the `d.color` proxy (the C# spawners that set `customData = dust.color` —
-/// `ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216` —
-/// write the same value into `dust.color`; the ported spawner
-/// `orch_dust_lightning.rs::lightning_explosion_dust` writes the custom colour
-/// into `d.color` too, and a default all-zero colour is the no-customData case
-/// whose `:2352` light would be zero anyway). The `:2350` gate is
+/// `Dust` carries the real `customData is Color` marker in `custom_color`
+/// (`particles.rs`): it is set ONLY where C# writes `customData = dust.color`
+/// (`ParticleOrchestrator.cs:1175/1188/1203`, `Projectile.cs:40513`), so a
+/// plain coloured 226 (e.g. `StormLightningParticle.cs:107-119`, no
+/// `customData`) emits the `:2331` primary only. The `:2350` gate is
 /// `!noLightEmittance` ONLY — `noLight` gates the `:2331` primary, not this
 /// light (`Dust.cs:2329-2333` vs `:2350`). `num114` is the same capped scale
 /// snapshot as the primary arm, and the anchor is the stored position.
@@ -590,11 +588,10 @@ pub(crate) fn dust_chain_extra_light(
     if d.dust_type != 226 {
         return None;
     }
+    // `:2347` — `customData != null && customData is Color`.
+    let color = d.custom_color?;
     if d.no_light_emittance {
         return None; // `:2350`
-    }
-    if d.color == Color::default() {
-        return None; // no `customData is Color` proxy value
     }
     let n = cap(light_scale(d, env), 1.0); // `:2324-2327`
     let pos = light_position(d, env);
@@ -603,9 +600,9 @@ pub(crate) fn dust_chain_extra_light(
         tile_y(pos, 0.0, XAnchor::Center),
         [
             // `:2352` — `num114 * (float)(int)color3.R / 255f` (left-to-right).
-            n * d.color.r as f32 / 255.0,
-            n * d.color.g as f32 / 255.0,
-            n * d.color.b as f32 / 255.0,
+            n * color.r as f32 / 255.0,
+            n * color.g as f32 / 255.0,
+            n * color.b as f32 / 255.0,
         ],
     ))
 }
@@ -1248,8 +1245,8 @@ mod tests {
         // 223 shares the arm, NO branch — dark.
         assert!(light(&dust(223, 1.0, Vec2::ZERO)).is_none());
         // 226 (`:2331`): (0.2, 0.7, 1), gate !noLight. The customData Color
-        // second light rides [`dust_chain_extra_light`] (the `d.color` proxy;
-        // a default colour emits nothing).
+        // second light rides [`dust_chain_extra_light`] and needs the
+        // `custom_color` marker (a spawn without it emits nothing extra).
         assert_eq!(light(&dust(226, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.2, n * 0.7, n]);
         assert!(extra_light(&dust(226, 1.0, Vec2::ZERO)).is_none());
         // 272 (`:2389`): (0.5, 0.2, 0.8), gate !noLight.
@@ -1487,6 +1484,7 @@ mod tests {
         // `:2352` share num114 (0.99); the record takes -0.01 afterwards.
         let mut d = dust(226, 1.0, Vec2::new(80.0, 80.0));
         d.color = Color::new(255, 255, 255, 255);
+        d.custom_color = Some(Color::new(255, 255, 255, 255));
         type_chain(&mut d, &mut rng, &mut env);
         assert_eq!(d.light_scale_sample, 1.0f32 - 0.01, "226 num114 snapshot");
         assert!(d.scale < d.light_scale_sample, "226 record is post-0.01");
@@ -1555,8 +1553,8 @@ mod tests {
         );
         // Every site must emit with its gates open (bright ambient, dry
         // player at rest, wet probe true). The 226 `:2352` second light is
-        // emitted by [`dust_chain_extra_light`] from the non-default spawn
-        // colour (the `customData is Color` proxy).
+        // emitted by [`dust_chain_extra_light`] from the `custom_color`
+        // marker (`customData is Color`).
         let mut emitting = 0;
         for (line, ty) in sites {
             let mut d = dust(ty, 0.5, Vec2::new(32.0, 32.0));
@@ -1565,6 +1563,7 @@ mod tests {
                 d.no_gravity = true; // the ng arm; :2069 rides the wet replay
             }
             if line == 2352 {
+                d.custom_color = Some(Color::new(255, 255, 255, 255));
                 assert!(
                     extra_light(&d).is_some(),
                     "site :2352 type 226 customData-colour second light must emit"

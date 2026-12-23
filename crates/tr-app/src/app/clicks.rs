@@ -3980,6 +3980,7 @@ impl App {
             return;
         }
 
+        if !left {
             // The closed-screen arms below are left-click only. While a fancy
             // overlay is open the right press is still swallowed:
             // `DrawInterface_12_IngameFancyUI` returns false for every
@@ -6024,7 +6025,9 @@ impl App {
                         // `SetTalkNPC(-1)` (`:41098`) clears the dialog; the
                         // `npcChatCornerItem = 0` write has no port state.
                         self.inventory_open = false;
-                        self.talk_npc = None;
+                        // `Main.cs:41098` — `SetTalkNPC(-1)` resets the shopping
+                        // latches too (`shop_mood = 1.0`, `NotInShop`).
+                        self.set_talk_npc(None);
                         // `SoundEngine.PlaySound(10)` (`:41100`) — AFTER the
                         // inventory close + `SetTalkNPC(-1)`, BEFORE the
                         // fullscreen-map state writes.
@@ -6070,8 +6073,27 @@ impl App {
                     let mut item = self.reforge_slot;
                     self.quick_transfer_slot_to_backpack(&mut item);
                     self.reforge_slot = item;
-                } else {
+                } else if self.swing <= 0.0 && self.item_time <= 0.0 {
+                    // `ItemSlot.cs:894-898` — a press edge refuses the movement
+                    // action while `itemAnimation != 0 || itemTime != 0`; only
+                    // the cursor-7 `OverrideLeftClick` arm above runs before it.
                     self.reforge_slot_click();
+                }
+                return;
+            }
+            // `ItemSlot.Handle(ref reforgeItem, 5)` (`Main.cs:42771`) also runs
+            // `RightClick` (`ItemSlot.cs:564-566`, `:1614-1691`): context 5
+            // passes the `:1632` gate and reaches the `:1678-1691` pickup loop
+            // (stackSplit <= 1, one `superFastStack + 1` pickup per frame onto
+            // the cursor, sound 12, split cooldown refresh).
+            if right && ui::inventory::reforge_slot_hit(mouse, cell) {
+                // `:1622-1625` — `RightClick` returns while itemAnimation > 0.
+                if self.swing <= 0.0
+                    && self.stack_split <= 1
+                    && self.reforge_slot.kind != 0
+                    && self.reforge_slot.count != 0
+                {
+                    self.reforge_slot = self.right_click_split(self.reforge_slot, 5, 0);
                 }
                 return;
             }

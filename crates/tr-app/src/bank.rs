@@ -60,34 +60,56 @@ pub(crate) fn void_vault_take(
     count: u32,
     max_stack: u32,
     is_coin: bool,
+    carry: Option<&mut [&mut ItemSlot]>,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+    favorites: Option<&mut Vec<usize>>,
+) -> u32 {
+    void_vault_take_checked(
+        vault, kind, prefix, count, max_stack, is_coin, carry, audio, rng, favorites,
+    )
+    .1
+}
+
+/// [`void_vault_take`] with the accept flag separate from the moved count
+/// (`GetItem_VoidVault`'s bool, `Player.cs:39791-39812`): `(true, count)`
+/// when a vault slot accepted the whole remainder (including a zero-count
+/// phantom merged into a matching partial slot or parked in an empty slot),
+/// `(false, moved)` when the vault refused (full / no matching slot), so a
+/// refused phantom stays in the container instead of being cleared.
+#[allow(clippy::too_many_arguments)]
+fn void_vault_take_checked(
+    vault: &mut BankStore,
+    kind: u16,
+    prefix: u16,
+    count: u32,
+    max_stack: u32,
+    is_coin: bool,
     mut carry: Option<&mut [&mut ItemSlot]>,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
     mut favorites: Option<&mut Vec<usize>>,
-) -> u32 {
+) -> (bool, u32) {
     let mut left = count;
     // The occupied stackable slots first (`GetItem_FillIntoOccupiedSlot_VoidBag`,
     // `Player.cs:39828-39860`). The gate is the TYPE (`inv[i].type > 0`,
-    // `:39830`), not the count — a zero-count phantom (`type > 0, stack == 0`)
-    // is occupied and accepts the merge. The C# gate also reads
-    // `stack < maxStack`; the `add == 0` skip below is equivalent (a full
-    // slot accepts nothing and plays nothing).
+    // `:39830`) and `stack < maxStack`, not the count — a zero-count phantom
+    // (`type > 0, stack == 0`) is occupied, passes `stack < maxStack`, merges
+    // 0 and returns true (`:39836-39846`) with its chime.
     for slot in vault.iter_mut() {
-        if left == 0 {
-            break;
-        }
-        if slot.kind > 0 && slot.kind == kind && slot.prefix == prefix {
-            let add = left.min(max_stack.saturating_sub(slot.count));
-            if add == 0 {
-                continue;
-            }
-            audio.play_pickup_sound(is_coin, rng); // `:39444`
+        if slot.kind > 0
+            && slot.kind == kind
+            && slot.prefix == prefix
+            && slot.count < max_stack
+        {
+            audio.play_pickup_sound(is_coin, rng); // `:39834`
+            let add = left.min(max_stack - slot.count);
             slot.count += add;
             left -= add;
             if left == 0 {
-                // The C# occupied fill RETURNS on the whole fit
-                // (`:39448-39457`); the empty pass never runs.
-                return count;
+                // Whole fit (`:39836-39846` returns true); the empty pass
+                // never runs.
+                return (true, count);
             }
         }
     }
@@ -114,10 +136,15 @@ pub(crate) fn void_vault_take(
             if let Some(slots) = carry.as_deref_mut() {
                 crate::item::do_coins_fav(slots, j, favorites.as_mut().map(|f| &mut **f));
             }
-            return count;
+            return (true, count);
         }
     }
-    count - left
+    if left == 0 {
+        // A zero-count phantom that matched no occupied slot and found no
+        // empty slot: the vault refuses (`return false`, `:39811`).
+        return (false, 0);
+    }
+    (false, count - left)
 }
 
 // --- The transfer buttons (`UI/ChestUI.cs`, M3-STORE-2) ---------------------

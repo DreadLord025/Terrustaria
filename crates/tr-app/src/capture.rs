@@ -2681,7 +2681,13 @@ mod tests {
         assert_eq!(s.biome, CaptureBiome::DEFAULT_PURITY);
         let s = CaptureSettings::with_timestamp(2026, 11, 18, 6, 5, 9);
         assert_eq!(s.output_name, "Capture 2026-11-18 06_05_09");
-        // The live ctor keeps the same shape (UTC, the `clock.rs` deviation).
+        // The live ctor stamps the host LOCAL clock (`GetLocalTime` /
+        // `localtime_r`, `CaptureSettings.cs:26` `DateTime.Now`).
+        let (y, mo, d, h, mi, se) = local_clock();
+        assert_eq!(
+            CaptureSettings::now().output_name,
+            CaptureSettings::with_timestamp(y, mo, d, h, mi, se).output_name
+        );
         let now = CaptureSettings::now().output_name;
         assert!(now.starts_with("Capture "), "{now}");
         assert_eq!(now.len(), "Capture 2026-11-18 06_05_09".len());

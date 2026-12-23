@@ -34271,6 +34271,7 @@ impl Npc {
         // (`(pre + delta) + velocity`).
         if self.ai[0] >= 0.0
             && self.ai[0] < 2.0
+            && self.buffs.net_mode != 1
             && (pcx - cx).hypot(pcy - cy) > 2400.0
         {
             self.ai[0] = -2.0;

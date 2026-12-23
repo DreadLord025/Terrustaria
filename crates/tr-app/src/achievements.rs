@@ -207,19 +207,25 @@ impl Achievement {
         self.conditions.iter().all(|c| c.completed)
     }
 
-    /// `UIAchievementListItem.GetTrackerValues` — `(value, max)` when the row
-    /// carries a tracker, else the UI's `(0, 0)` (no progress bar).
-    pub fn tracker_values(&self) -> Option<(i32, i32)> {
+    /// `UIAchievementListItem.GetTrackerValues` (`:207-225`) — `(value, max)`
+    /// as floats (the C# returns `(decimal)tracker.Value, (decimal)tracker.MaxValue`):
+    /// a `CustomFloat` tracker keeps its sub-unit `frac` in the value, and the
+    /// caller truncates to int only for the text readout (`:137`). `None`
+    /// when the row carries no tracker.
+    pub fn tracker_values(&self) -> Option<(f32, f32)> {
         match self.tracker {
             Some(Tracker::ConditionsCompleted) => {
-                let done = self.conditions.iter().filter(|c| c.completed).count() as i32;
-                Some((done, self.conditions.len() as i32))
+                let done = self.conditions.iter().filter(|c| c.completed).count() as f32;
+                Some((done, self.conditions.len() as f32))
             }
             Some(Tracker::FromCondition(name)) => self
                 .conditions
                 .iter()
                 .find(|c| c.name == name)
-                .map(|c| (c.value, c.max)),
+                .map(|c| match c.kind {
+                    CondKind::CustomFloat(..) => (c.value as f32 + c.frac, c.max as f32),
+                    _ => (c.value as f32, c.max as f32),
+                }),
             None => None,
         }
     }
@@ -271,7 +277,7 @@ impl Condition {
 }
 
 /// `SoundID.AchievementComplete` (`SoundID.cs:842`,
-/// `CreateTrackable("achievement_complete")` `:1597`): one variation, volume
+/// `CreateTrackable("achievement_complete")` `:1205-1229`): one variation, volume
 /// 1, no pitch variance, `SoundType.Sound`, uncapped — the tracked style the
 /// completion subscriber plays (`AchievementInitializer.cs:731-734`).
 pub fn achievement_complete_style() -> crate::tracked_sound::TrackedStyle {
@@ -322,19 +328,13 @@ pub struct AchievementManager {
     /// touches the real `achievements.trdat`.
     pub save_path: Option<PathBuf>,
     /// `AchievementManager.OnAchievementCompleted` (`AchievementManager.cs:39`,
-    /// fired from `AchievementCompleted` `:180-187`): the names of the rows
+    /// fired from `AchievementCompleted` `:200-207`): the names of the rows
     /// completed since the last drain, in registry order. The C# fires the
     /// event once per completing row (`Achievement.OnConditionComplete`,
     /// `Achievement.cs:93-108`); the port queues them here and the App drains
     /// the queue into the notification tracker + the chat/sound subscriber
     /// (`App::drain_achievement_completions`).
     pub completed_events: Vec<&'static str>,
-    /// `AchievementsHelper._lastResearchVersion` (`AchievementsHelper.cs:24`):
-    /// the tracker `LastEditId` the last `CheckResearchAchievement` saw — the
-    /// half-research gate only re-counts when the tracker changed
-    /// (`:389-392`). A static in the C#, an instance field here (one manager
-    /// per App, the same lifetime).
-    last_research_version: i32,
     /// `AchievementsHelper._isMining` (`AchievementsHelper.cs:15`): set only
     /// around the local player's pick/hammer/axe/drill item-checks, so
     /// `NotifyTileDestroyed` counts a tool break and not a bomb/cascade/net
@@ -359,7 +359,6 @@ impl AchievementManager {
             save_path: None,
             completed_events: Vec::new(),
             is_mining: false,
-            last_research_version: 0,
             mecha_mayhem: MechaMayhem::default(),
         }
     }
@@ -371,7 +370,7 @@ impl AchievementManager {
     }
 
     /// The shared dispatch behind every notify wrapper. A plain condition is
-    /// `AchievementCondition.Complete()`d (`AchievementCondition.cs:44-67`);
+    /// `AchievementCondition.Complete()`d (`AchievementCondition.cs:37-47`);
     /// the custom ones take `amount` through their `Value` setters, which
     /// clamp to `[0, max]` and complete at the maximum
     /// (`CustomIntCondition.cs:15-32`, `CustomFloatCondition.cs:14-33`).
@@ -435,7 +434,7 @@ impl AchievementManager {
                 newly_completed.push(a.name);
             }
         }
-        // `AchievementCompleted` (`AchievementManager.cs:180-187`): Save()
+        // `AchievementCompleted` (`AchievementManager.cs:200-207`): Save()
         // then the `OnAchievementCompleted` event — once per completing row
         // (`Achievement.cs:103-106` fires `OnCompleted` for every row whose
         // last condition closed, not only the last one in the list). The
@@ -456,7 +455,7 @@ impl AchievementManager {
         std::mem::take(&mut self.completed_events)
     }
 
-    /// `AchievementsHelper.NotifyProgressionEvent(int)` (`:186-196`) — the
+    /// `AchievementsHelper.NotifyProgressionEvent(int)` (`:227-237`) — the
     /// `Main._progressionEvent` id keys `PROGRESSION_EVENT_<id>`
     /// (`ProgressionEventCondition.cs:7`).
     pub fn notify_progression(&mut self, id: u32) -> Option<&'static str> {
@@ -477,7 +476,7 @@ impl AchievementManager {
 
     /// `AchievementsHelper.HandleSpecialEvent(player, 22)`
     /// (`AchievementsHelper.cs:361-363`): the fairy-nearby check
-    /// (`NPC.AI_112_FairyCritter`'s tail, `NPC.cs:48642-48648`) completes
+    /// (`NPC.AI_112_FairyCritter`'s tail, `NPC.cs:49226-49233`) completes
     /// the FIND_A_FAIRY row's "Do" condition DIRECTLY —
     /// `GetCondition("FIND_A_FAIRY", "Do").Complete()` names the row, so
     /// the shared `Custom("Do")` broadcast (which would complete every
@@ -564,9 +563,9 @@ impl AchievementManager {
 
     /// `AchievementsHelper.HandleSpecialEvent(player, eventID)`
     /// (`AchievementsHelper.cs:282-306`) — the life/mana crystal/fruit cases.
-    /// Case 1 (Mana Crystal `Player.cs:45286`): STAR_POWER + the TOPPED_OFF
-    /// 500/200 check; case 2 (Life Fruit `:45302`): GET_A_LIFE + the same
-    /// check. Case 0 (Life Crystal `:45318`) has NO arm in the C# switch
+    /// Case 1 (Mana Crystal `Player.cs:45758`): STAR_POWER + the TOPPED_OFF
+    /// 500/200 check; case 2 (Life Fruit `:45774`): GET_A_LIFE + the same
+    /// check. Case 0 (Life Crystal `:45790`) has NO arm in the C# switch
     /// (`:288-379`) — a vanilla no-op, kept as the `_ => return`.
     /// `life_max`/`mana_max` are the PERMANENT maxima (`statLifeMax`/
     /// `statManaMax`, NOT the `2` variants). The myPlayer gate (`:284-287`)
@@ -583,7 +582,7 @@ impl AchievementManager {
                 let _ = self.complete_named("STAR_POWER", "Use"); // `:291`
             }
             2 => {
-                let _ = self.complete_named("GET_A_LIFE", "Use"); // `:299`
+                let _ = self.complete_named("GET_A_LIFE", "Use"); // `:298`
             }
             _ => return,
         }
@@ -641,7 +640,7 @@ impl AchievementManager {
                 done = Some(a.name);
             }
         }
-        // `AchievementCompleted` (`AchievementManager.cs:180-187`): Save()
+        // `AchievementCompleted` (`AchievementManager.cs:200-207`): Save()
         // then the OnAchievementCompleted event — outside the list borrow.
         if let Some(name) = done {
             self.save();
@@ -875,18 +874,18 @@ impl AchievementManager {
 
     /// `Load` (`AchievementManager.cs:86-108` shape): the saved condition
     /// states overwrite, the completed flags follow the conditions.
-    pub fn load_pairs(&mut self, rows: impl Iterator<Item = (String, Vec<(String, i32, bool)>)>) {
+    pub fn load_pairs(&mut self, rows: impl Iterator<Item = (String, Vec<(String, i32, f32, bool)>)>) {
         for (name, conds) in rows {
             let Some(a) = self.list.iter_mut().find(|a| a.name == name) else {
                 continue;
             };
-            for (cname, value, completed) in conds {
+            for (cname, value, frac, completed) in conds {
                 if let Some(c) = a.conditions.iter_mut().find(|c| c.name == cname) {
-                    // The port's text format stores the float tracker's whole
-                    // value; the fraction restarts at zero on load (the
-                    // vanilla JSON keeps it — the recorded format deviation).
+                    // `CustomFloatCondition.Load` restores the whole float
+                    // (`_value = (float)state["Value"]`, `CustomFloatCondition.cs:48-56`):
+                    // the saved whole+fraction pair is applied verbatim.
                     c.value = value;
-                    c.frac = 0.0;
+                    c.frac = frac;
                     c.completed = completed;
                 }
             }
@@ -894,8 +893,8 @@ impl AchievementManager {
         }
     }
 
-    /// The save rows — `(achievement name, [(condition name, value, completed)])`.
-    pub fn save_rows(&self) -> Vec<(&'static str, Vec<(&str, i32, bool)>)> {
+    /// The save rows — `(achievement name, [(condition name, value, frac, completed)])`.
+    pub fn save_rows(&self) -> Vec<(&'static str, Vec<(&str, i32, f32, bool)>)> {
         self.list
             .iter()
             .map(|a| {
@@ -903,7 +902,7 @@ impl AchievementManager {
                     a.name,
                     a.conditions
                         .iter()
-                        .map(|c| (c.name.as_str(), c.value, c.completed))
+                        .map(|c| (c.name.as_str(), c.value, c.frac, c.completed))
                         .collect(),
                 )
             })
@@ -936,11 +935,13 @@ fn matches_kind(stored: CondKind, event: CondKind) -> bool {
 /// `Terrustaria/achievements.trdat` (the deviation keeps the vanilla
 /// install's real file untouched).
 pub fn save(path: &Path, manager: &AchievementManager) -> std::io::Result<()> {
-    let mut s = String::from("1\n");
+    // v2 appends the `CustomFloatCondition` sub-unit fraction (`frac`); v1
+    // lines (no fraction) still parse as `frac = 0`.
+    let mut s = String::from("2\n");
     for (name, conds) in manager.save_rows() {
         s.push_str(&format!("{name} {}\n", conds.len()));
-        for (cname, value, completed) in conds {
-            s.push_str(&format!("  {cname} {value} {}\n", completed as i32));
+        for (cname, value, frac, completed) in conds {
+            s.push_str(&format!("  {cname} {value} {frac} {}\n", completed as i32));
         }
     }
     if let Some(dir) = path.parent() {
@@ -953,9 +954,11 @@ pub fn save(path: &Path, manager: &AchievementManager) -> std::io::Result<()> {
 /// head and condition line is well formed. `AchievementManager.Load`
 /// (`AchievementManager.cs:124-142`) decrypts and deserializes the whole
 /// payload inside one `try`, so any malformed byte rejects the whole file.
-fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, bool)>)>> {
+/// Version "1" carries `name value completed`; version "2" adds `frac`.
+fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, f32, bool)>)>> {
     let mut lines = s.lines();
-    if lines.next() != Some("1") {
+    let version = lines.next()?;
+    if version != "1" && version != "2" {
         return None;
     }
     let mut rows = Vec::new();
@@ -971,6 +974,15 @@ fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, bool)>)>> {
             let mut p = lines.next()?.split_whitespace();
             let cname = p.next()?;
             let value: i32 = p.next()?.parse().ok()?;
+            let frac = if version == "2" {
+                let frac: f32 = p.next()?.parse().ok()?;
+                if !(0.0..1.0).contains(&frac) {
+                    return None;
+                }
+                frac
+            } else {
+                0.0
+            };
             let completed = match p.next()? {
                 "1" => true,
                 "0" => false,
@@ -979,29 +991,41 @@ fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, bool)>)>> {
             if p.next().is_some() {
                 return None;
             }
-            conds.push((cname.to_string(), value, completed));
+            conds.push((cname.to_string(), value, frac, completed));
         }
         rows.push((name.to_string(), conds));
     }
     Some(rows)
 }
 
+/// `FileUtilities.Delete(path, cloud)`'s default (`forceDeleteFile = false`,
+/// `FileUtilities.cs:23-37`) recycles the file rather than erasing it; the
+/// port keeps the corrupt payload next to the save as `<path>.corrupt`.
+fn quarantine_corrupt(path: &Path) {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".corrupt");
+    if let Err(e) = std::fs::rename(path, PathBuf::from(backup)) {
+        log::warn!("achievements: could not move corrupt file aside: {e}");
+    }
+}
+
 pub fn load(path: &Path, manager: &mut AchievementManager) {
-    let Ok(s) = std::fs::read_to_string(path) else {
-        // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path) }`
-        // (`AchievementManager.cs:138-142`): an unreadable/non-UTF-8 file is
-        // removed so the next `save` rebuilds it, instead of silently ignoring
-        // a stale file forever. A missing path is the C# `FileUtilities.Exists`
-        // early return (`:118-121`); `remove_file` on it is a harmless no-op.
-        let _ = std::fs::remove_file(path);
-        return;
+    // `AchievementManager.Load` (`AchievementManager.cs:118-122`):
+    // `FileUtilities.Exists` returns for a missing path, and `ReadAllBytes`
+    // sits OUTSIDE the `try` — a read/IO error leaves the file untouched.
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            log::warn!("achievements load: read failed ({e}); keeping the file");
+            return;
+        }
     };
-    // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path); return; }`
-    // (`AchievementManager.cs:138-142`): a foreign version head or a malformed
-    // body removes the file and applies nothing — the C# decrypts and
-    // deserializes the whole payload inside the one `try`.
-    let Some(rows) = parse_rows(&s) else {
-        let _ = std::fs::remove_file(path);
+    // Only a content (decrypt/deserialize) failure reaches the C# `catch`
+    // (`AchievementManager.cs:124-142`): a non-UTF-8 payload or a malformed
+    // body moves the file aside and applies nothing.
+    let Some(rows) = std::str::from_utf8(&bytes).ok().and_then(parse_rows) else {
+        quarantine_corrupt(path);
         return;
     };
     manager.load_pairs(rows.into_iter());
@@ -1784,18 +1808,74 @@ mod tests {
             "no partial rows were applied"
         );
 
-        // Non-UTF-8 bytes fail `read_to_string`: removed like the C# catch.
+        // Non-UTF-8 bytes are a content failure: quarantined like the C# catch
+        // (the corrupt file is moved aside, not erased).
         let non_utf8 = dir.join("non-utf8.trdat");
         std::fs::write(&non_utf8, [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
         let mut m = AchievementManager::registry();
         load(&non_utf8, &mut m);
-        assert!(!non_utf8.exists(), "an unreadable file is removed");
+        assert!(!non_utf8.exists(), "a corrupt file is moved aside");
+        assert!(dir.join("non-utf8.trdat.corrupt").exists(), "recoverable backup");
+        assert!(dir.join("bad-head.trdat.corrupt").exists());
+        assert!(dir.join("bad-cond.trdat.corrupt").exists());
 
         // A missing file is the `FileUtilities.Exists` early return (`:118-121`).
         let missing = dir.join("missing.trdat");
         let mut m = AchievementManager::registry();
         load(&missing, &mut m);
         assert!(!missing.exists());
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// p01172 — a read/IO failure is NOT a format failure: `ReadAllBytes` sits
+    /// outside the C# `try` (`AchievementManager.cs:122-142`), so the file is
+    /// kept. A directory at the path fails `std::fs::read` with a non-NotFound
+    /// error and must be left alone.
+    #[test]
+    fn p01172_load_keeps_the_file_on_a_read_error() {
+        let dir = crate::test_world_helpers::test_scratch("ach-load-io");
+        let as_dir = dir.join("io-error.trdat");
+        std::fs::create_dir(&as_dir).unwrap();
+        let mut m = AchievementManager::registry();
+        load(&as_dir, &mut m);
+        assert!(as_dir.is_dir(), "a read error must not quarantine the path");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// p01172 — `CustomFloatCondition._value` is a float
+    /// (`CustomFloatCondition.cs:9-10`, `:48-56`): the sub-unit fraction
+    /// survives save/load (v2 text format). A legacy v1 file still loads with
+    /// `frac = 0`.
+    #[test]
+    fn p01172_save_load_round_trips_the_custom_float_fraction() {
+        let mut m = AchievementManager::registry();
+        m.notify_custom_float("Move", 0.5);
+        m.notify_custom_float("Move", 0.5);
+        m.notify_custom_float("Move", 0.5); // 1.5
+        let dir = crate::test_world_helpers::test_scratch("ach-float-roundtrip");
+        let path = dir.join("frac.trdat");
+        save(&path, &m).unwrap();
+        let mut fresh = AchievementManager::registry();
+        load(&path, &mut fresh);
+        let row = fresh
+            .list
+            .iter()
+            .find(|a| a.name == "MARATHON_MEDALIST")
+            .unwrap();
+        assert_eq!(row.conditions[0].value, 1);
+        assert_eq!(row.conditions[0].frac, 0.5, "the fraction survives the round trip");
+
+        // Legacy v1 (no frac token) parses with frac 0.
+        let legacy = dir.join("legacy.trdat");
+        std::fs::write(&legacy, "1\nMARATHON_MEDALIST 1\n  Move 3 0\n").unwrap();
+        let mut old = AchievementManager::registry();
+        load(&legacy, &mut old);
+        let row = old
+            .list
+            .iter()
+            .find(|a| a.name == "MARATHON_MEDALIST")
+            .unwrap();
+        assert_eq!((row.conditions[0].value, row.conditions[0].frac), (3, 0.0));
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

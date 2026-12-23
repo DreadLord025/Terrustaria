@@ -855,7 +855,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Player_0_12",
         "Player_Hair_1",
         // `TextureAssets.PlayerHairAlt` (`Player_HairAlt_1`): the alternate
-        // hair strip (`PlayerDrawLayers.cs:2104-2109`).
+        // hair strip (`PlayerDrawLayers.cs:210-214`).
         "Player_HairAlt_1",
         // W5-player-visual — the `UseNormalLayers` sheets the extra layers
         // read (`PlayerDrawLayers.cs:222-2601`, `:2912-4091`): the carpet,
@@ -3018,7 +3018,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_162",
         // W4-d36 E4 batch 2 — the remaining fighters' own strips (163 is
         // the draw sheet; the bestiary fold row samples NPC_238, the wall
-        // crawler's credit art — `ContentSamples.cs:1036`).
+        // crawler's credit art — `ContentSamples.cs:1022`).
         "NPC_163",
         "NPC_166",
         "NPC_167",
@@ -3279,8 +3279,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // `UIHairStyleButton` per available style (`UICharacterCreation.cs:291-302`)
     // and each cell draws `TextureAssets.PlayerHair[HairStyleId]` through
     // `DrawPlayerHead` -> `DrawPlayer_07_JustHair`
-    // (`DataStructures/PlayerDrawHeadLayers.cs:370-382`). The C# loads a hair
-    // on first draw (`Main.LoadHair`, `Main.cs:59146`); the port's immutable
+    // (`DataStructures/PlayerDrawHeadLayers.cs:383-395`). The C# loads a hair
+    // on first draw (`Main.LoadHair`, `Main.cs:60795`); the port's immutable
     // single-page atlas packs the whole set up front.
     for i in 1..PLAYER_HAIR_SHEETS {
         let name = format!("Player_Hair_{}", i + 1);
@@ -3289,8 +3289,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // `TextureAssets.PlayerHairAlt` (`Images/Player_HairAlt_{i+1}`): the ALT
-    // strips `DrawPlayer_21_Head` reads for ANY `hatHair` style (`:2104-
-    // 2109`), plus the back-hair ALT arm (`:202-207`). The whole 228-style
+    // strips `DrawPlayer_21_Head` reads for ANY `hatHair` style (`:2162-
+    // 2167`), plus the back-hair ALT arm (`:210-214`). The whole 228-style
     // set is packed (the C# loads it on first draw, `Main.LoadHair`).
     // `Player_HairAlt_1` is already in `STATIC_SHEET_NAMES` (the static set's
     // row above), so start at 1 like the Hair loop: a duplicate decode would be
@@ -3347,8 +3347,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // the vanilla armor slot itself, and the file number equals the slot —
     // `Armor_Head_{slot}`, `Armor_Legs_{slot}` and the 1.4.4+ body composite
     // `Armor/Armor_{slot}` (the 9x4 torso + shoulders + arms grid,
-    // `PlayerDrawSet.cs:2241`). The C# registers every slot `DoNotLoad` and
-    // resolves on first draw (`Main.LoadArmor`, `Main.cs:59114-59120`); the
+    // `PlayerDrawSet.cs:2247`). The C# registers every slot `DoNotLoad` and
+    // resolves on first draw (`Main.LoadArmor`, `Main.cs:60786-60840`); the
     // port's immutable atlas packs the whole family up front (the eager
     // superset precedent of the items/gore/portraits). Slot 0 has no retail
     // file — the Familiar set's slot-0 pieces inherit through the texture
@@ -3395,7 +3395,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // the ported roster's stems + `_shimmer` twins + the Zoologist `b`
     // pair up front (the eager static-pack precedent, E-4b) — a missing
     // file just leaves that portrait undrawn (the texture null-gate,
-    // `Main.cs:40331-40334`).
+    // `NPCID.cs:81-86`).
     for stem in crate::ui::chat_portrait_data::packed_sheet_names() {
         let name = format!("TownNPCs/Portraits/{stem}");
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
