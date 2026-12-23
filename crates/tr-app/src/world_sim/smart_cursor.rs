@@ -154,7 +154,7 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     // centers of the ATTACHED hooks in `player.grappling[0..grapCount]`
     // (`Projectile.cs:53615-53618`/`:53774-53775`), NOT every active
     // aiStyle-7 slot (an in-flight hook is not registered yet). The port's
-    // `Projectiles::hook_reg`/`hook_grap_count` mirror that list; the
+    // `Projectiles::hook_reg(owner)` mirrors that list; the
     // slot's `grapple_center` is its `Center`.
     let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
     let grapple_centers: Vec<(f32, f32)> = reg[..count]

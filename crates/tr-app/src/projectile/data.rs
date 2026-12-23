@@ -4023,8 +4023,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // pre-scale, aiStyle 10, hostile, `penetrate = -1`, `scale = 0.9f`
             // (post-scale box `(int)(10 * 0.9f)` = 9x9, `:10727-10728`), the
             // stock 3600 life (the Balla's throw overrides it to 300,
-            // `NPC.cs:29088`). `knockBack = 6f` is overridden by the throw's
-            // `KnockBack: 0f` (`NPC.cs:29086`); `coldDamage`/`ranged` have no
+            // `NPC.cs:29304`). `knockBack = 6f` is overridden by the throw's
+            // `KnockBack: 0f` (`NPC.cs:29302`); `coldDamage`/`ranged` have no
             // port field (the damage-class flags, ANALYSIS S1-D-3q).
             SNOW_BALL_HOSTILE => (
                 9.0,
@@ -4041,7 +4041,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:2009-2022` — the BulletSnowman (110): 4x4,
             // aiStyle 1, hostile, `penetrate = -1`, `alpha = 255`,
             // `scale = 1.2f`, `timeLeft = 600`, `extraUpdates = 1` (the
-            // Gangsta's throw overrides the life to 300, `NPC.cs:29026`).
+            // Gangsta's throw overrides the life to 300, `NPC.cs:29237`).
             // `light = 0.5f` (`:1985`) rides S1-E-5's `set_defaults_light`
             // row for this kind (the data-carrying spawn copies it).
             BULLET_SNOWMAN => (
@@ -7716,7 +7716,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-f48 — `Projectile.cs:7690-7702`: the five cloak stars
             // (723/724/725/726/1133) share ONE arm: 24x24, aiStyle 5,
             // friendly, `penetrate = 2`, `alpha = 50`, `tileCollide = false`
-            // (the AI arms it at `Center.Y > ai[1]`, `:23853-23856`),
+            // (the AI arms it at `Center.Y > ai[1]`, `:24043-24046`),
             // `usesLocalNPCImmunity` + `localNPCHitCooldown = 10`.
             // `armorPenetration = 25` (`:7701`) has no `ProjData` field — the
             // spawn default (`spawn_with_data_ai_inner`) applies 25 for the
@@ -8180,10 +8180,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             TOILET_EFFECT => {
                 (2.0, 2.0, 153, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0))
             }
-            // W4-d16 — `Projectile.cs:7726-7735` (734, the Void Lens):
+            // W4-d16 — `Projectile.cs:7770-7779` (734, the Void Lens):
             // 30x24, aiStyle 154, tileCollide false, timeLeft 10800,
-            // alpha 255; drawLayer 3 (`:7734`) is render-side (dropped).
-            // Stock penetrate 1, friendly/hostile false — the lens is a
+            // alpha 255; drawLayer 3 (`:7778`) rides
+            // `set_defaults_draw_layer`. Stock penetrate 1,
+            // friendly/hostile false — the lens is a
             // marker, not a shot.
             VOID_LENS => {
                 (30.0, 24.0, 154, 1, 10800, 0, false, false, false, (false, -2, false, -1, 255, 1.0))
@@ -8251,12 +8252,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (the call site overrides to 300, `NPC.cs:24464`); knockBack 6
             // is overridden by the call's `KnockBack: 0f`.
 
-            // W4-g56 — `Projectile.cs:7726-7735`: the Void Lens (734):
+            // W4-g56 — `Projectile.cs:7770-7779`: the Void Lens (734):
             // 30x24, aiStyle 154, tileCollide false, `timeLeft = 10800`,
             // `alpha = 255` (Opacity 0 — AI_154 fades it in at 0.03/tick,
-            // `:52187-52194`). The stock penetrate 1 / friendly false stand
-            // (the type arm writes neither); drawLayer 3 is a draw-order
-            // flag with no port field (the projectile pass draws it).
+            // `:53086-53093`). The stock penetrate 1 / friendly false stand
+            // (the type arm writes neither); drawLayer 3 (`:7778`) rides
+            // `set_defaults_draw_layer`.
 
             // H6-5 — `Projectile.cs:3100-3112` FlowerPetal (221): 20×20,
             // aiStyle 41, friendly, `tileCollide = false`, `ignoreWater`,

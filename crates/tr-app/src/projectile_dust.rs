@@ -4584,8 +4584,10 @@ mod d53_tests {
 
     /// W4-d53 — the queue half: a Sword Beam (116) driven into a wall queues
     /// the impact burst (and the Item10 cue); a Light Disc (106) driven into
-    /// a wall queues the bounce sparks. Both ride the per-slot intent fields
-    /// the dispatch forwards into `pending_dust_bursts`.
+    /// a wall spends its bounce sparks INLINE on the pass stream
+    /// (`Projectile.cs:19533-19537` -> `:20338-20350`), so nothing queues for
+    /// the pass tail (the aiStyle-3 tile bounce's `Collision.HitTiles` dust
+    /// `:19568` remains the documented tile-dust-layer gap, ANALYSIS E-13).
     #[test]
     fn w4_d53_the_tick_queues_sword_beam_and_light_disc() {
         use crate::projectile::{FlailInputs, ProjectilePool, YoyoInputs};
@@ -4623,9 +4625,14 @@ mod d53_tests {
                 YoyoInputs::default(), FlailInputs::default(), &mut rng2, 0, false,
             );
         }
+        assert_ne!(
+            rng2.peek(),
+            UnifiedRandom::new(53).peek(),
+            "the Light Disc bounce draws its 4 x 15 sparks inline on the pass stream"
+        );
         assert!(
-            pool2.drain_dust_bursts().iter().any(|b| matches!(b, DustBurst::LightDiscBounce { .. })),
-            "the Light Disc bounce sparks queued"
+            !pool2.drain_dust_bursts().iter().any(|b| matches!(b, DustBurst::LightDiscBounce { .. })),
+            "the Light Disc bounce is inline, not queued"
         );
     }
 

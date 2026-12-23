@@ -20413,6 +20413,21 @@ the ammo-cycling modes. Deliberate deviations and traps:
   the quiver/archery systems (M3-EQUIP-3/M2-BUFF); the magicQuiver knockback
   Г—1.1 scales the weapon's own value only (it precedes `KnockBack +=
   item.knockBack`, `:53568`).
+- **The magicQuiver Update-tail bump is folded to the local owner (c1844):**
+  C# `Projectile.cs:17042-17045` reads `Main.player[owner].magicQuiver` for
+  every owner (`!npcProj && friendly && Main.player[owner].magicQuiver &&
+  extraUpdates < 1 && arrow`), with no `owner == Main.myPlayer` gate. The port
+  models one live player state (`ProjectilePool::update`'s
+  `player: Option<&mut Player>` + `local_owner`; `PlayerNet` remote snapshots
+  carry no quiver/accessory flags), so the gate in the per-sub-step tail
+  (`projectile.rs`, after the movement / before `damage_pve`, mirroring
+  `:17042`) folds the lookup to `owner == local_owner` and reads the local
+  player's `magic_quiver`. Single-player matches C# exactly; in multiplayer a
+  remote-owned arrow never gets the `extraUpdates = 1` bump. The
+  `w4_f20_f6_a_remote_owned_arrow_takes_no_local_quiver_bump` witness pins
+  this deliberate single-player deviation, not C# parity. Upgrade path: carry
+  a per-owner `magic_quiver` flag (from synced equipment/buffs) into `update`
+  and index it by `slot.owner`.
 - **The Nanite-bullet Г—1.25 is ONE fused scale (S1-P-i15 / i03 census A1):**
   `Player.cs:53552-53559` adds `(int)(num * mult)` to `Damage` THEN scales the
   FUSED value `(int)(Damage * 1.25f)`. The old port scaled the ammo half in
