@@ -1290,15 +1290,15 @@ pub fn trail_578(
 }
 
 /// Kind 596 — the Phantasmal Dragon's orbit ring (`AI()` aiStyle 107,
-/// `Projectile.cs:33617-33630`). The gate is an EARLY RETURN FROM AI():
-/// `Next(3) != 0` exits the whole arm (`:33619-33622`) — the port returns
+/// `Projectile.cs:34144-34192`). The gate is an EARLY RETURN FROM AI():
+/// `Next(3) != 0` exits the whole arm (`:34181-34184`) — the port returns
 /// `false` and the wiring wave must `return` from the machine on it. On a
 /// pass the dust is type 27 at the centre (0×0, speed (0,−2)), repositioned
 /// on the `UnitY.RotatedBy(i*2π/3 + ai[1])*10` ring, velocity =
 /// `DirectionFrom(position)` (the XNA no-guard normalize of centre−pos),
 /// scale = the timeLeft ladder (0.5 / 1.1 <120 / 1.6 <60), fadeIn 0.5,
 /// alpha 200. The dead `num805` (`:33616`) computes no draws — dropped with
-/// a note. The `timeLeft < 4` death burst (`:33631-33651`) is g65's.
+/// a note. The `timeLeft < 4` death burst (`:34193-34213`) is g65's.
 pub fn trail_596(
     center: Vec2,
     ai1: f32,
@@ -1317,7 +1317,7 @@ pub fn trail_596(
     }
     for num806 in 0..3 {
         if rng.next_range(0, 3) != 0 {
-            return false; // `:33619-33622` — the AI() early return.
+            return false; // `:34181-34184` — the AI() early return.
         }
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, center, 0, 0, 27, 0.0, -2.0, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
@@ -1398,7 +1398,7 @@ pub fn trail_656(
     );
     vector160.x *= lerp(2.2, 0.6, amount3);
     vector160.x *= -1.0;
-    let vector161 = Vec2::new(6.0, 10.0); // `:36072`
+    let vector161 = Vec2::new(2.0, 10.0); // `:36709`
     let vector162 = vector158 + vector159 * vector160 * 0.5 + vector161; // `:36073`
     let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, vector162, 0, 0, 269, 0.0, 0.0, 0, Color::default(), 1.0);
     let d = dust.slot_mut(idx);
@@ -1819,7 +1819,7 @@ pub fn trail_895(
 
 /// Kind 898 — the Ice Queen pet's flight sparkle (`Projectile.cs:35293-
 /// 35297`): the 895 shape with type 80, alpha 50, scale 1 (default). The
-/// pool's type-80 tweak pins alpha 50 anyway (`Dust.cs:236`).
+/// pool's type-80 tweak pins alpha 50 anyway (`Dust.cs:247-250`).
 pub fn trail_898(
     pos: Vec2,
     w: i32,
@@ -2155,7 +2155,7 @@ pub fn trail_1133(
 /// `Main.hslToRgb(ai[0], 1, 0.5)` (`Main.cs:47890`, the palette port), the
 /// `Opacity` is `1 - alpha/255` (the machine's `opacity_of`), and the
 /// sparkle's `CloneDust` rides the pool's verbatim `clone_dust`
-/// (`Dust.cs:263-286`). Two 2-iteration Next(10) gates (the second ring's
+/// (`Dust.cs:270-293`). Two 2-iteration Next(10) gates (the second ring's
 /// spin omits the rotation — the C# `:34284`), then the Next(10) sparkle:
 /// three NextFloats, the RandomVector2 pair (TWO NextDouble-cast draws,
 /// `Utils.cs:2431-2434`), the radius NextFloat, the InWorld+SolidTile gate,
@@ -3140,7 +3140,7 @@ mod tests {
             let mut v160 = Vec2::new(lerp(0.1, 1.0, mirror.next_float()), lerp(-0.5, 0.9, amount3));
             v160.x *= lerp(2.2, 0.6, amount3);
             v160.x *= -1.0;
-            let v161 = Vec2::new(6.0, 10.0);
+            let v161 = Vec2::new(2.0, 10.0); // `Projectile.cs:36709`
             let v162 = v158 + v159 * v160 * 0.5 + v161;
             let idx = mpool.new_dust(&mut mirror, &c, &w, v162, 0, 0, 269, 0.0, 0.0, 0, Color::default(), 1.0);
             let d = mpool.slot_mut(idx);
@@ -3572,15 +3572,19 @@ mod tests {
         let pos = Vec2::new(900.0, 700.0);
         let vel = Vec2::new(5.0, -3.0);
         let mut concrete_pool = DustPool::new();
-        let mut concrete = UnifiedRandom::new(211);
+        let mut concrete = UnifiedRandom::new(14);
         trail_503(pos, 16, 16, vel, &mut concrete, &mut concrete_pool, &c, &w);
         let mut wire_pool = DustPool::new();
-        let mut wire = UnifiedRandom::new(211);
+        let mut wire = UnifiedRandom::new(14);
         {
             let dyn_rng: &mut dyn DropRng = &mut wire;
             trail_503(pos, 16, 16, vel, dyn_rng, &mut wire_pool, &c, &w);
         }
         assert_eq!(active(&concrete_pool), active(&wire_pool));
+        assert!(
+            !active(&concrete_pool).is_empty(),
+            "seed 14 passes the Next(16) gate, so the spawned record is compared"
+        );
         for i in active(&concrete_pool) {
             assert_eq!(concrete_pool.slot(i), wire_pool.slot(i), "slot {i}");
         }
@@ -3609,8 +3613,11 @@ mod tests {
             // The C# order: the jitter first (always), then the gate.
             mvel.x *= 1.0 + mirror.next_range(-3, 4) as f32 * 0.01;
             if mirror.next_max(6) == 0 {
-                let lead = mirror.next_range(6, 10) as f32 * 0.1;
-                let idx = mpool.new_dust(&mut mirror, &c, &w, pos + mvel * lead, 22, 22, 31, 0.0, 0.0, 80, Color::default(), 1.4);
+                // `(velocity * Next(6, 10)) * 0.1f` — left-associative, like
+                // C# (`Projectile.cs:25840`) and the emitter (`vel * n * 0.1`),
+                // NOT `vel * (n * 0.1)` (1-ulp f32 difference).
+                let n = mirror.next_range(6, 10) as f32;
+                let idx = mpool.new_dust(&mut mirror, &c, &w, pos + mvel * n * 0.1, 22, 22, 31, 0.0, 0.0, 80, Color::default(), 1.4);
                 let d = mpool.slot_mut(idx);
                 d.position.x -= 4.0;
                 d.no_gravity = true;
@@ -3642,9 +3649,9 @@ mod tests {
         let opacity = 0.75f32;
         let scale_roll = 1.2f32;
         let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(227);
+        let mut rng = UnifiedRandom::new(4);
         let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(227);
+        let mut mirror = UnifiedRandom::new(4);
         trail_644(center, hue, rotation, opacity, scale_roll, &mut rng, &mut pool, &c, &w);
         let rgb = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
         let col = Color::new((rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8, 255);
@@ -3711,6 +3718,18 @@ mod tests {
         for i in active(&pool) {
             assert_eq!(pool.slot(i), mpool.slot(i), "slot {i}");
         }
+        // Seed 4: the four orbit gates fail ([8, 9, 5, 4]) and the sparkle
+        // gate is 0, so the spawn + its CloneDust actually run (slots 0, 1).
+        assert_eq!(active(&pool), vec![0, 1], "seed 4: sparkle + clone");
+        let sparkle = pool.slot(0);
+        let clone = pool.slot(1);
+        assert_eq!(sparkle.dust_type, 267);
+        assert_eq!(sparkle.alpha, 127);
+        assert_eq!(clone.dust_type, 267);
+        assert_eq!(clone.color, Color::new(255, 255, 255, 255), "clone is white");
+        assert_eq!(clone.scale, sparkle.scale * 0.65, "clone scale *= 0.65");
+        assert_eq!(clone.fade_in, sparkle.fade_in * 0.65, "clone fadeIn *= 0.65");
+        assert!(clone.no_gravity && clone.no_light, "clone copied noGravity/noLight");
         for _ in 0..16 {
             assert_eq!(rng.next_max(1000), mirror.next_max(1000), "stream tail");
         }
@@ -3749,7 +3768,7 @@ mod tests {
     }
 
     /// Kind 596 — the bool seam's wiring contract: the fn's `false` is the
-    /// C# `return` FROM AI() (`:33619-33622`) — the caller must abort the
+    /// C# `return` FROM AI() (`:34181-34184`) — the caller must abort the
     /// machine's continuation (the orbit's remaining dusts AND the
     /// `timeLeft < 4` death burst below it, g65's); `true` ran the whole
     /// three-dust ring. The 659 twin CONTINUES instead (its own witness).
@@ -3955,8 +3974,8 @@ mod tests {
     /// adapter was the SAME three delegations — the SEAL-VERIFY lift put
     /// its `GoreRng` half onto `DustDraw`, `51eefdf84` receipt) lands the
     /// SAME records and the SAME stream tail as the concrete `UnifiedRandom`
-    /// path — `Dust.cs:263-286`, the sentinel early return consumes no
-    /// draws. WRITTEN NOT RUN.
+    /// path — `Dust.cs:270-293` (sentinel guard `:272-275`), the sentinel
+    /// early return consumes no draws. WRITTEN NOT RUN.
     #[test]
     fn w4_g64_retire_clone_dust_generic_seam_matches_the_concrete_stream() {
         let w = world();
@@ -3992,7 +4011,7 @@ mod tests {
         for _ in 0..16 {
             assert_eq!(concrete.next_max(1000), wire.next_max(1000), "stream tail");
         }
-        // The sentinel guard: no draws on either path (`Dust.cs:265-268`).
+        // The sentinel guard: no draws on either path (`Dust.cs:272-275`).
         let mut g1 = UnifiedRandom::new(233);
         let mut g2 = UnifiedRandom::new(233);
         assert_eq!(

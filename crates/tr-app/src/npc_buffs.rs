@@ -513,6 +513,18 @@ pub struct NpcBuffs {
     /// (`net_npc_sync::expired_buff_sweep` owns the role gate). NOT part of
     /// the buff state.
     pub expired_send: bool,
+    /// `NPC.GetHurtByDebuff`'s DoT combat-text requests (`NPC.cs:93141`):
+    /// `(amount, x, y, width, height)` in the struck NPC's truncated hitbox
+    /// ([`Self::debuff_text_rect`]). The App drains these into
+    /// `combat_text::spawn_amount` (`CombatText.LifeRegenNegative`,
+    /// `dramatic: false`, `dot: true`) after the NPC pass. NOT part of the
+    /// buff state.
+    pub pending_debuff_texts: Vec<(i32, i32, i32, i32, i32)>,
+    /// The calling NPC's `getRect()` rect (`(int)position.X`, `(int)position.Y`,
+    /// `width`, `height`, `NPC.cs:93141`) for [`Self::pending_debuff_texts`];
+    /// stamped by the tick owner ([`crate::npc::Npc::update_preamble_with`])
+    /// before the buff tick. NOT part of the buff state.
+    pub debuff_text_rect: [i32; 4],
 }
 
 impl Default for NpcBuffs {
@@ -526,6 +538,8 @@ impl Default for NpcBuffs {
             client_sends: Vec::new(),
             net_mode: 0,
             expired_send: false,
+            pending_debuff_texts: Vec::new(),
+            debuff_text_rect: [0; 4],
         }
     }
 }
@@ -1863,11 +1877,25 @@ impl NpcBuffs {
             while self.life_regen_count <= -120 * num {
                 self.life_regen_count += 120 * num; // NPC.cs:93005-93008
                 get_hurt_by_debuff(&mut target, num, self.net_mode);
+                self.pending_debuff_texts.push((
+                    num,
+                    self.debuff_text_rect[0],
+                    self.debuff_text_rect[1],
+                    self.debuff_text_rect[2],
+                    self.debuff_text_rect[3],
+                ));
             }
         } else {
             while self.life_regen_count <= -120 {
                 self.life_regen_count += 120; // NPC.cs:93013-93017
                 get_hurt_by_debuff(&mut target, 1, self.net_mode);
+                self.pending_debuff_texts.push((
+                    1,
+                    self.debuff_text_rect[0],
+                    self.debuff_text_rect[1],
+                    self.debuff_text_rect[2],
+                    self.debuff_text_rect[3],
+                ));
             }
         }
     }
@@ -1875,8 +1903,13 @@ impl NpcBuffs {
 
 /// `NPC.GetHurtByDebuff` (`NPC.cs:93126-93150`): the DoT drain bypasses
 /// `StrikeNPC` — a direct `life -= amount` with no i-frames and no knockback.
-/// The `NPCDamageTracker` (source 255, `:93130`) and the combat text (`:93141`)
-/// have no port systems. The `realLife`/`immortal` resolution (`:93132-93140`)
+/// The `NPCDamageTracker` (source 255, `:93130`) has no port system yet (stub:
+/// `Main.netMode != 1` would call `AddDamage(this, 255, amount)`); the combat
+/// text (`:93141`, `CombatText.LifeRegenNegative`, `dramatic: false`,
+/// `dot: true`) is queued by the caller in [`NpcBuffs::pending_debuff_texts`]
+/// (always, even for an immortal target — `:93141` is outside the immortal
+/// gate) and spawned by the App's NPC-pass drain. The `realLife`/`immortal`
+/// resolution (`:93132-93140`)
 /// is the `target`: a linked segment's carrier pool when `realLife >= 0`, else
 /// the NPC itself; an `immortal` target neither loses life nor dies
 /// (`:93137-93140`/`:93142-93149`).
@@ -2235,20 +2268,38 @@ mod tests {
             assert!(b.has_buff(353), "{kind:?} AddBuff lands");
         }
         // The set is EXACTLY the :4843 list — the 422 gap stays false
-        // (the list jumps 421 → 423) and 550 is absent (549 → 551).
+        // (the list jumps 421 → 423) and 550 is absent (549 → 551) — and the
+        // enumerated id set equals an explicit sorted copy of the C# list, so
+        // a range-compression swap that keeps the count at 131 fails.
         assert!(!shimmer_immune(422));
         assert!(!shimmer_immune(550));
         assert!(shimmer_immune(421) && shimmer_immune(423));
-        let set_len = (0..NpcKind::CS_ID_COUNT as u16)
+        // `NPCID.Sets.ShimmerImmunity` (`NPCID.cs:4843`) verbatim, sorted.
+        const EXPECTED_SHIMMER_IMMUNE: [u16; 131] = [
+            5, 25, 30, 33, 50, 70, 72, 112, 115, 116, 139, 244, 245, 246, 247, 248, 249, 325,
+            344, 356, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395,
+            396, 397, 398, 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412,
+            413, 414, 415, 416, 417, 418, 419, 420, 421, 423, 424, 425, 426, 427, 428, 429, 516,
+            517, 518, 519, 520, 521, 522, 523, 535, 548, 549, 551, 552, 553, 554, 555, 556, 557,
+            558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574,
+            575, 576, 577, 578, 594, 637, 638, 656, 657, 658, 659, 660, 662, 665, 666, 667, 668,
+            669, 670, 676, 677, 678, 679, 680, 681, 682, 683, 684,
+        ];
+        let actual: Vec<u16> = (0..NpcKind::CS_ID_COUNT as u16)
             .filter(|&id| shimmer_immune(id))
-            .count();
-        assert_eq!(set_len, 131, "the :4843 list length");
+            .collect();
+        assert_eq!(
+            actual.as_slice(),
+            EXPECTED_SHIMMER_IMMUNE.as_slice(),
+            "the enumerated :4843 set equals the C# list"
+        );
     }
 
     #[test]
     fn dw_3_5_immune_kind_rejects_buffs_and_derives_30_375() {
-        // NPCID.cs:6386-6392 (King Slime [20, 31]) + NPC.cs:17873-17881 —
-        // poison immunity pulls Bleeding (30) and Hemorrhage (375) with it.
+        // `NPCID.Sets.DebuffImmunitySets` (the `NPCID.cs:395` dictionary;
+        // King Slime key 50 at `:706-712`, `[20, 31]`) + `NPC.cs:17873-17881`
+        // — poison immunity pulls Bleeding (30) and Hemorrhage (375) with it.
         let mut king = NpcBuffs::for_kind(NpcKind::KingSlime);
         assert!(king.buff_immune[20] && king.buff_immune[31]);
         assert!(
@@ -2259,7 +2310,7 @@ mod tests {
         king.add_buff(20, 100);
         king.add_buff(31, 100);
         assert!(occupied(&king).is_empty(), "immune kinds reject the add");
-        // All slime variants share type 1 (`NPCID.cs:6079-6084`).
+        // All slime variants share type 1 (dictionary key 1, `NPCID.cs:398-404`).
         let blue = NpcBuffs::for_kind(NpcKind::Slime);
         assert!(blue.buff_immune[20] && blue.buff_immune[30] && blue.buff_immune[375]);
         // Null dictionary entries: fully susceptible (`NPC.cs:17866-17872`).
@@ -2279,27 +2330,29 @@ mod tests {
     /// flip. The [20] rows derive 30/375 (`NPC.cs:17873-17881`).
     #[test]
     fn w4_g4_the_fighter_roster_immunity_rows_match_the_csharp_sets() {
-        // The Confused-immune fighters: the add is rejected outright.
+        // The Confused-immune fighters (the `NPCID.cs:395` dictionary rows,
+        // keyed by the C# NPC id; `[31]` etc. are the SpecificallyImmuneTo
+        // lists of that entry): the add is rejected outright.
         for kind in [
-            NpcKind::GoblinSummoner,      // 471 [31, 153] (:8767-8771)
-            NpcKind::VortexHeadcrab,      // 428 [31] (:8555-8559)
-            NpcKind::NebulaFloater,       // 420 [31] (:8529-8533)
-            NpcKind::BrainSuckler,        // 421 [31] (:8536-8540)
-            NpcKind::StardustCellBig,     // 405 [31] (:8466-8470)
-            NpcKind::StardustCellSmall,   // 406 [31] (:8473-8477)
-            NpcKind::StardustJellyfishBig, // 407 [31] (:8480-8484)
-            NpcKind::StardustWormHead,    // 402 [31] (:8445-8449)
-            NpcKind::SolarSpearman,       // 518 [31] (:9019-9023)
-            NpcKind::SolarCrawltipedeHead, // 412 [31] (:8497-8501)
-            NpcKind::SolarCorite,         // 418 [20, 24, 31, 323] (:8521)
-            NpcKind::PirateCaptain,       // 216 [31] (:7331-7336)
-            NpcKind::DD2GoblinT1,         // 552 [31] (:9212-9216)
-            NpcKind::DD2SkeletonT1,       // 566 [20, 31] (:9310-9314)
-            NpcKind::DD2Betsy,            // 551 [24, 31, 323] (:9205)
-            NpcKind::DD2Bartender,        // 550 [31] (:9198-9202)
-            NpcKind::DD2EterniaCrystal,   // 548 [31] (:9183-9187)
-            NpcKind::DD2OgreT2,           // 576 [31] (:9380-9384)
-            NpcKind::DD2KoboldFlyerT2,    // 574 [31] (:9366-9370)
+            NpcKind::GoblinSummoner,      // 471 [31, 153]
+            NpcKind::VortexHeadcrab,      // 428 [31]
+            NpcKind::NebulaFloater,       // 420 [31]
+            NpcKind::BrainSuckler,        // 421 [31]
+            NpcKind::StardustCellBig,     // 405 [31]
+            NpcKind::StardustCellSmall,   // 406 [31]
+            NpcKind::StardustJellyfishBig, // 407 [31]
+            NpcKind::StardustWormHead,    // 402 [31]
+            NpcKind::SolarSpearman,       // 518 [31]
+            NpcKind::SolarCrawltipedeHead, // 412 [31]
+            NpcKind::SolarCorite,         // 418 [20, 24, 31, 323]
+            NpcKind::PirateCaptain,       // 216 [31]
+            NpcKind::DD2GoblinT1,         // 552 [31]
+            NpcKind::DD2SkeletonT1,       // 566 [20, 31]
+            NpcKind::DD2Betsy,            // 551 [24, 31, 323]
+            NpcKind::DD2Bartender,        // 550 [31]
+            NpcKind::DD2EterniaCrystal,   // 548 [31]
+            NpcKind::DD2OgreT2,           // 576 [31]
+            NpcKind::DD2KoboldFlyerT2,    // 574 [31]
         ] {
             let mut b = NpcBuffs::for_kind(kind);
             assert!(b.buff_immune[31], "{kind:?} Confused-immune");
@@ -2308,41 +2361,44 @@ mod tests {
         }
         // The null-row fighters: Confused LANDS (the P3/P6 arms fire).
         for kind in [
-            NpcKind::Zombie,              // 3 null (:6086)
-            NpcKind::GoblinArcher,        // 111 null (:6756)
-            NpcKind::VortexRifleman,      // 425 null (:8551)
-            NpcKind::VortexSoldier,       // 429 null (:8561)
-            NpcKind::MartianEngineer,     // 386 null (:8355)
-            NpcKind::GigaZapper,          // 389 null (:8370)
-            NpcKind::RayGunner,           // 382 null (:8345)
-            NpcKind::Predictor,           // 424 null (:8550)
-            NpcKind::StardustSoldier,     // 411 null (:8495)
-            NpcKind::SolarDrakomire,      // 415 null (:8517)
-            NpcKind::PirateDeckhand,      // 212 null (:7326)
-            NpcKind::Scarecrow1,          // 305 null (:7934)
-            NpcKind::Yeti,                // 343 [44, 324] — no 31 (:8091)
-            NpcKind::Krampus,             // 351 [44, 324] — no 31 (:8129)
+            NpcKind::Zombie,              // 3 null (no dictionary entry)
+            NpcKind::GoblinArcher,        // 111 null
+            NpcKind::VortexRifleman,      // 425 null
+            NpcKind::VortexSoldier,       // 429 null
+            NpcKind::MartianEngineer,     // 386 null
+            NpcKind::GigaZapper,          // 389 null
+            NpcKind::RayGunner,           // 382 null
+            NpcKind::Predictor,           // 424 null
+            NpcKind::StardustSoldier,     // 411 null
+            NpcKind::SolarDrakomire,      // 415 null
+            NpcKind::PirateDeckhand,      // 212 null
+            NpcKind::Scarecrow1,          // 305 null
+            NpcKind::Yeti,                // 343 [44, 324] — no 31
+            NpcKind::Krampus,             // 351 [44, 324] — no 31
         ] {
             let mut b = NpcBuffs::for_kind(kind);
             assert!(!b.buff_immune[31], "{kind:?} Confused can land");
             b.add_buff(31, 600);
             assert!(b.find_buff_index(31).is_some(), "{kind:?} takes the add");
         }
-        // The [20] rows and their derived 30/375 chain.
+        // The [20] rows and their derived 30/375 chain. Port labels: the
+        // port's SnowBalla is C# net 144 (MisterStabby) and the port's
+        // MysterySnowman is C# net 145 (SnowBalla) — see `NpcKind`.
         for kind in [
-            NpcKind::Skeleton,            // 21 [20] (:6207-6212)
-            NpcKind::UndeadMiner,         // 44 [20] (:6357-6362)
-            NpcKind::SnowmanGangsta,      // 143 [20, 44, 324] (:6970)
-            NpcKind::SnowBalla,           // 144 [20, 44, 324] (:6977)
-            NpcKind::MysterySnowman,      // 145 [20, 44, 324] (:6984)
-            NpcKind::DD2SkeletonT3,       // 567 [20, 31] (:9317)
+            NpcKind::Skeleton,            // 21 [20]
+            NpcKind::UndeadMiner,         // 44 [20]
+            NpcKind::SnowmanGangsta,      // 143 [20, 44, 324]
+            NpcKind::SnowBalla,           // 144 [20, 44, 324] (C# MisterStabby)
+            NpcKind::MysterySnowman,      // 145 [20, 44, 324] (C# SnowBalla)
+            NpcKind::DD2SkeletonT3,       // 567 [20, 31]
         ] {
             let b = NpcBuffs::for_kind(kind);
             assert!(b.buff_immune[20], "{kind:?} Poisoned-immune");
             assert!(b.buff_immune[30] && b.buff_immune[375], "{kind:?} derived");
         }
         // The whip rows: the wheel 72 + the lane portal 549 join the
-        // saucer 392 + the Dutchman 491 (`NPCID.cs:6528`/`:9194`).
+        // saucer 392 + the Dutchman 491 (their dictionary keys carry
+        // `ImmuneToWhips = true`).
         for kind in [
             NpcKind::MartianSaucer,
             NpcKind::FlyingDutchman,
@@ -2383,11 +2439,10 @@ mod tests {
     }
 
     /// W4-g5 RETIRE — the caster/sphere family's `DebuffImmunitySets` rows
-    /// (the base's "no debuff-immunity rows" comment was wrong): 29 {31}
-    /// (`NPCID.cs:6244-6250`), 45/32 {20,31} (`:6364-6368`/`:6272-6278`),
-    /// 24 {24,31,323} (`:6227-6233`), 533 the 14-row set (`:9085-9095`),
-    /// 25/30/33 {31} (`:6234-6240`/`:6251-6257`/`:6279-6285`); the 665
-    /// ChaosBallTim clone shares the 30's {31} (`:6258-6264`) — the R4
+    /// (the base's "no debuff-immunity rows" comment was wrong; the rows are
+    /// the `NPCID.cs:395` dictionary keys): 29 {31}, 45/32 {20,31},
+    /// 24 {24,31,323}, 533 the 14-row set, 25/30/33 {31}; the 665
+    /// ChaosBallTim clone shares the 30's {31} — the R4
     /// fold's one kind carries both net ids' immunity. (W4 B8/F10: this used
     /// to sit spliced inside `w4_c9_...`, so the harness never collected it.)
     #[test]
@@ -2440,36 +2495,66 @@ mod tests {
         d.update_buffs_tick(&mut hp, 100);
         // loss 70, boosted 20 → 70 - 20 + 40 = 90.
         assert_eq!(d.life_regen_count, -90);
+
+        // AddBloodLoss feeds SupportAcceleration too (NPC.cs:96-100):
+        // Bleeding (30) Add(24, 4) doubles to 48.
+        let mut e = NpcBuffs::default();
+        e.add_buff(30, 100); // Bleeding 24, boostable
+        e.add_buff(398, 100);
+        e.update_buffs_tick(&mut hp, 100);
+        assert_eq!(e.life_regen_count, -48, "AddBloodLoss 24 doubled");
+
+        // Hemorrhage (375) Add(200, 40) doubles to 400.
+        let mut f = NpcBuffs::default();
+        f.add_buff(375, 100); // Hemorrhage 200, boostable
+        f.add_buff(398, 100);
+        f.update_buffs_tick(&mut hp, 100);
+        assert_eq!(f.life_regen_count, -400, "AddBloodLoss 200 doubled");
     }
 
     #[test]
     fn dot_table_rows_match_the_decompile() {
-        // One tick per row (NPC.cs:92861-92912). Every row accumulates exactly
-        // -regenLoss into lifeRegenCount; rows with an ExpectedDamagePerSecond
-        // chunk at -120·expected (NPC.cs:92975-92978), far beyond one tick, so
-        // no row changes hp in a single tick.
-        let rows: [(i32, i32, i32, i32); 12] = [
-            // (buff id, regenLoss, expected count, expected hp delta)
-            (20, 12, -12, 0),    // Poisoned — expected 0, chunks at -120
-            (70, 60, -60, 0),    // Venom — expected 15
-            (395, 180, -180, 0), // PotentAcid — expected 60, chunks at -7200
-            (397, 180, -180, 0), // ChlorophyteSpore — expected 60
-            (30, 24, -24, 0),    // Bleeding — expected 4
-            (375, 200, -200, 0), // Hemorrhage — expected 40, chunks at -4800
-            (24, 8, -8, 0),      // OnFire — expected 0
-            (323, 30, -30, 0),   // OnFire3 — expected 5
-            (44, 16, -16, 0),    // Frostburn — expected 2
-            (324, 50, -50, 0),   // Frostburn2 — expected 10
-            (39, 48, -48, 0),    // CursedInferno — expected 10
-            (153, 30, -30, 0),   // ShadowFlame — expected 5
+        // One tick per row (NPC.cs:92861-92912) asserts the regenLoss; then
+        // the row runs to its first chunk and asserts the ExpectedDamagePerSecond
+        // amount (`num = expected`, chunk threshold -120 * expected that deals
+        // `expected` damage, NPC.cs:92975-93018; the expected-0 rows use the
+        // default chunk of 1 at -120).
+        let rows: [(i32, i32, i32); 12] = [
+            // (buff id, regenLoss, ExpectedDamagePerSecond)
+            (20, 12, 0),    // Poisoned — expected 0, default 1-damage chunk at -120
+            (70, 60, 15),   // Venom — expected 15, chunks at -1800
+            (395, 180, 60), // PotentAcid — expected 60, chunks at -7200
+            (397, 180, 60), // ChlorophyteSpore — expected 60
+            (30, 24, 4),    // Bleeding — expected 4, chunks at -480
+            (375, 200, 40), // Hemorrhage — expected 40, chunks at -4800
+            (24, 8, 0),     // OnFire — expected 0, default chunk at -120
+            (323, 30, 5),   // OnFire3 — expected 5, chunks at -600
+            (44, 16, 2),    // Frostburn — expected 2, chunks at -240
+            (324, 50, 10),  // Frostburn2 — expected 10, chunks at -1200
+            (39, 48, 10),   // CursedInferno — expected 10, chunks at -1200
+            (153, 30, 5),   // ShadowFlame — expected 5, chunks at -600
         ];
-        for (id, loss, count, hp_delta) in rows {
+        for (id, loss, expected) in rows {
             let mut b = NpcBuffs::default();
             b.add_buff(id, 10);
             let mut hp = 10_000;
             b.update_buffs_tick(&mut hp, 10_000);
-            assert_eq!(b.life_regen_count, count, "buff {id} regenLoss {loss}");
-            assert_eq!(hp, 10_000 + hp_delta, "buff {id}");
+            assert_eq!(b.life_regen_count, -loss, "buff {id} regenLoss {loss}");
+            assert_eq!(hp, 10_000, "buff {id}: no chunk in the first tick");
+
+            let chunk = expected.max(1);
+            let threshold = 120 * chunk;
+            let ticks = threshold / loss;
+            assert_eq!(ticks * loss, threshold, "buff {id} reaches the threshold exactly");
+            let mut c = NpcBuffs::default();
+            c.add_buff(id, ticks + 10);
+            let mut hp2 = 10_000;
+            for _ in 0..ticks - 1 {
+                c.update_buffs_tick(&mut hp2, 10_000);
+            }
+            assert_eq!(hp2, 10_000, "buff {id}: no chunk before -{threshold}");
+            c.update_buffs_tick(&mut hp2, 10_000);
+            assert_eq!(hp2, 10_000 - chunk, "buff {id}: first chunk deals {chunk}");
         }
     }
 
@@ -2519,6 +2604,24 @@ mod tests {
             if t == 636 { 3 } else { 0 }
         });
         assert_eq!(c.life_regen_count, -600, "3 daybreak stacks: 3*2*100");
+
+        // The `ExpectedDamagePerSecond` term `num * dps / divider` (Daybreak
+        // 3*100/4 = 75): first chunk at -120 * 75 = -9000, 600/tick → tick 15,
+        // dealing 75 (a dropped /4 divider would chunk differently).
+        let mut d = NpcBuffs::default();
+        d.add_buff(189, 100); // Daybreak (636, 100, 4)
+        let mut hp3 = 10_000;
+        for _ in 0..14 {
+            d.update_buffs_tick_gated_with_stacks(&mut hp3, 10_000, false, |t| {
+                if t == 636 { 3 } else { 0 }
+            });
+        }
+        assert_eq!(hp3, 10_000, "no chunk before -9000");
+        d.update_buffs_tick_gated_with_stacks(&mut hp3, 10_000, false, |t| {
+            if t == 636 { 3 } else { 0 }
+        });
+        assert_eq!(hp3, 9_925, "3-daybreak expected 75 chunk");
+        assert_eq!(d.life_regen_count, 0);
     }
 
     #[test]

@@ -753,7 +753,7 @@ impl CreativePowers {
         };
         let level = PowerPermissionLevel::from_wire(result.clamp(0, 2) as u8);
         let key = name.trim().to_ascii_lowercase();
-        let Some(wp) = WIRE_POWERS.iter().find(|p| p.config_name == key) else {
+        let Some(wp) = WIRE_POWERS.iter().find(|p| p.config_name == key.as_str()) else {
             return false;
         };
         self.set_default_permission_level(wp.port, level);
@@ -986,7 +986,8 @@ mod tests {
         // fresh Journey world's "Infinite Placement Range" starts ON (K7-X1).
         assert!(p.far_placement_range());
         assert!(!p.stop_biome_spread());
-        // `AllowedToSpreadInfections` starts `true` (`WorldGen.cs:71502`).
+        // `AllowedToSpreadInfections` starts `true` (`WorldGen.cs:4136`, then
+        // the power overwrites it at `:72270-72275`).
         assert!(p.allowed_to_spread_infections());
         p.set(PowerId::Godmode, PowerState::Toggle(true));
         p.set(PowerId::FarPlacementRange, PowerState::Toggle(true));
@@ -1230,7 +1231,7 @@ mod tests {
         assert!((wind_target_from_cache(0.5)).abs() < 1e-6);
         assert!((wind_target_from_cache(1.0) - 0.8).abs() < 1e-6);
         // `GetSliderValueInner`'s unclamped GetLerpValue: a walked target
-        // past ±0.8 reads past [0,1] verbatim (`Main.cs:58935`'s ±0.85).
+        // past ±0.8 reads past [0,1] verbatim (`Main.cs:60555`'s ±0.85).
         assert!((wind_cache_from_target(0.8) - 1.0).abs() < 1e-6);
         assert!(wind_cache_from_target(0.85) > 1.0);
         assert!(wind_cache_from_target(-0.85) < 0.0);
@@ -1260,7 +1261,7 @@ mod tests {
         // to 10 (even), not 11. Remap(0,0.33,0.5,1) hits 0.525 at
         // v = 0.33*0.05 = 0.0165.
         assert_eq!(difficulty_strength_from_cache(0.0165), 0.5);
-        // The override seam (`Main.cs:17294-17305`): Journey answers the
+        // The override seam (`Main.cs:17569-17580`): Journey answers the
         // strength, a Classic world answers None (the world's GameMode).
         let p = CreativePowers::new();
         assert_eq!(p.game_mode_difficulty_override(false), None);
@@ -1334,6 +1335,21 @@ mod tests {
             "CreativePowers.cs:1207-1210",
             "CreativePowers.cs:1624-1631",
             "`:1607-1618`",
+            // 1.4.6.2 line refresh (c5064/c5067/c5068/c5079/c5080).
+            "Main.cs:17569-17580",
+            "Main.cs:66702",
+            "Main.cs:60494",
+            "Main.cs:60555",
+            "Player.cs:25674-25677",
+            "Player.cs:18916-18928",
+            "WorldGen.cs:72270-72275",
+            "CreativePowers.cs:740",
+            "`:754-757`",
+            "`:469-472`",
+            "`:1017-1021`",
+            "`:1603`",
+            "`:1351-1354`",
+            "`:1330-1458`",
         ] {
             assert!(source.contains(anchor), "missing {anchor}");
         }
@@ -1393,7 +1409,7 @@ mod tests {
         // id 12 cache 0.75 → strength 2.25 (`:1023-1035`).
         assert!(p.deserialize_net_message(&power_body(12, &0.75f32.to_le_bytes()), 0));
         assert_eq!(p.slider(PowerId::Difficulty), 2.25);
-        // id 6 cache 0.5 → target 0 (`:1188-1191`).
+        // id 6 cache 0.5 → target 0 (`:1207-1210`).
         assert!(p.deserialize_net_message(&power_body(6, &0.5f32.to_le_bytes()), 0));
         assert!(p.slider(PowerId::WindStrength).abs() < 1e-6);
         // A truncated body is refused.
@@ -1486,5 +1502,91 @@ mod tests {
         assert!(!p.deserialize_permission_message(&[0, 99, 0, 1], false));
         // An unknown sub-message is consumed without a change (`:22`).
         assert!(p.deserialize_permission_message(&[7], false));
+    }
+
+    #[test]
+    fn c5066_permission_config_lines_set_defaults_and_reset_restores_them() {
+        // `CreativePowerManager.TryListingPermissionsFrom` (`:65-84`).
+        let mut p = CreativePowers::new();
+        assert!(!p.apply_permission_config_line("seed_drunk=1"));
+        assert!(!p.apply_permission_config_line("journeypermission_setdifficulty=abc"));
+        assert!(!p.apply_permission_config_line("journeypermission_setdifficulty=1=2"));
+        assert!(!p.apply_permission_config_line("journeypermission_unknown=1"));
+        assert!(p.apply_permission_config_line("journeypermission_setdifficulty=1"));
+        assert_eq!(
+            p.permission_level(PowerId::Difficulty),
+            PowerPermissionLevel::CanBeChangedByHostAlone
+        );
+        // `Utils.Clamp(result, 0, 2)`: 5 → 2, -1 → 0.
+        assert!(p.apply_permission_config_line("journeypermission_time_setfrozen = 5"));
+        assert_eq!(
+            p.permission_level(PowerId::FreezeTime),
+            PowerPermissionLevel::CanBeChangedByEveryone
+        );
+        assert!(p.apply_permission_config_line("journeypermission_time_setfrozen=-1"));
+        assert_eq!(
+            p.permission_level(PowerId::FreezeTime),
+            PowerPermissionLevel::LockedForEveryone
+        );
+        // A module-10 override is undone by `Reset` (`:109-123`): Current = Default.
+        p.set_permission_level(PowerId::FreezeTime, PowerPermissionLevel::CanBeChangedByEveryone);
+        p.reset_permissions();
+        assert_eq!(
+            p.permission_level(PowerId::FreezeTime),
+            PowerPermissionLevel::LockedForEveryone
+        );
+        // `CreativePowersHelper.IsAvailableForPlayer` (`CreativePowersHelper.cs:182-197`).
+        p.set_permission_level(PowerId::Difficulty, PowerPermissionLevel::CanBeChangedByHostAlone);
+        assert!(p.is_available_for_player(PowerId::Difficulty, true));
+        assert!(!p.is_available_for_player(PowerId::Difficulty, false));
+        assert!(!p.is_available_for_player(PowerId::FreezeTime, true));
+        assert!(p.is_available_for_player(PowerId::TimeRate, false));
+    }
+
+    #[test]
+    fn c5078_wind_and_rain_net_messages_emit_their_effects() {
+        let mut p = CreativePowers::new();
+        let (ok, effect) =
+            p.deserialize_net_message_effect(&power_body(6, &0.25f32.to_le_bytes()), 0);
+        assert!(ok);
+        assert_eq!(
+            effect,
+            Some(NetPowerEffect::SetWindTarget(wind_target_from_cache(0.25)))
+        );
+        let (ok, effect) =
+            p.deserialize_net_message_effect(&power_body(7, &0.75f32.to_le_bytes()), 0);
+        assert!(ok);
+        assert_eq!(effect, Some(NetPowerEffect::SetRainCache(0.75)));
+        let (ok, effect) = p.deserialize_net_message_effect(&power_body(0, &[1]), 0);
+        assert!(ok);
+        assert_eq!(effect, None);
+        // A truncated slider body is refused and emits nothing.
+        let (ok, effect) = p.deserialize_net_message_effect(&power_body(6, &[]), 0);
+        assert!(!ok);
+        assert_eq!(effect, None);
+    }
+
+    #[test]
+    fn c5074_the_raw_slider_caches_round_trip_through_the_seam() {
+        let mut p = CreativePowers::new();
+        assert_eq!(p.slider_cache(PowerId::TimeRate), Some(0.0));
+        assert_eq!(p.slider_cache(PowerId::Difficulty), Some(0.0));
+        // The x12 middle-click cache 0.5 stays 0.5, the derived rate is 12.
+        p.set_slider_from_cache(PowerId::TimeRate, 0.5);
+        assert_eq!(p.slider(PowerId::TimeRate), 12.0);
+        assert_eq!(p.time_rate(), 12.0);
+        // The difficulty cache 0.75 stays 0.75, the derived strength 2.25.
+        p.set_slider_from_cache(PowerId::Difficulty, 0.75);
+        assert_eq!(p.difficulty_strength(), 2.25);
+        let records = persistent_powers(&p);
+        assert!(records.records.contains(&(8, WldCreativeValue::F32(0.5))));
+        assert!(records.records.contains(&(12, WldCreativeValue::F32(0.75))));
+        let mut back = CreativePowers::new();
+        apply_persistent(&mut back, &records);
+        assert_eq!(back.slider_cache(PowerId::TimeRate), Some(0.5));
+        assert_eq!(back.slider_cache(PowerId::Difficulty), Some(0.75));
+        assert_eq!(back.time_rate(), 12.0);
+        assert_eq!(back.difficulty_strength(), 2.25);
+        assert_eq!(persistent_powers(&back), records, "cache round-trips");
     }
 }

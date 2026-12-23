@@ -512,9 +512,11 @@ mod tests {
         // outcomes, but the gate reads them independently).
         let both = crate::dd2::check_progress(true, true, true, 0, 1, 59.0, 59.0, 1.0, false);
         assert!(both.is_none());
-        // Undecided: the budget-passing kill advances.
+        // Undecided: the budget-passing kill advances — wave 1 completes and
+        // the second `GetInvasionStatus` reads the STARTED wave 2
+        // (`DD2Event.cs:380-382`).
         let open = crate::dd2::check_progress(true, false, false, 0, 1, 59.0, 59.0, 1.0, false);
-        assert_eq!(open, Some(1));
+        assert_eq!(open.map(|started| started.wave), Some(2));
     }
 
     // --- RNG witness ------------------------------------------------------

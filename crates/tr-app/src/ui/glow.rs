@@ -257,9 +257,9 @@ impl GlowState {
 /// value4 = new Color(104, 52, 52, 255) * num8; Color value5 =
 /// Main.hslToRgb(inventoryGlowHueChest[slot], 1f, 0.5f) * num8; ... color2 =
 /// Color.Lerp(value4, value5, num9 * num9 / 2f);`. `inv_alpha` is `num8` —
-/// the port's `pulse.inventory_back[0]` (`(byte)Main.invAlpha / 255`,
-/// `ui/inv_pulse.rs:61-64`). Returns `None` when the slot does not glow (the
-/// caller keeps its own background/tint). `time`/`hue` are the slot's
+/// the raw `Main.invAlpha / 255f` (`pulse.inv_alpha`, `Main.cs:46923`;
+/// `ui/inv_pulse.rs::inv_alpha`). Returns `None` when the slot does not glow
+/// (the caller keeps its own background/tint). `time`/`hue` are the slot's
 /// glow-array entries.
 pub(crate) fn chest_glow_tint_scaled(
     context: i32,

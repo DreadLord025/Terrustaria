@@ -768,13 +768,26 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Projectile.cs:36304`). The RAW press edge (no `!over_ui_slot`,
     // the dropItemCheck stand-in) matches the C# gate, which has no
     // `mouseInterface` term.
+    // `:36320-36324` — `vector150 = screenPosition + (mouseX, mouseY)`, with
+    // the `gravDir == -1` Y mirror `(screenHeight - mouseY) + screenPosition.Y`
+    // applied when the owner's gravity is flipped.
+    let kite_mouse_world = inputs.aim.map(|(x, y)| {
+        if app.player.as_ref().is_some_and(|p| p.grav_dir == -1.0) {
+            let half_y = sh * 0.5;
+            let scaled_y = half_y + (app.mouse_pos.y - half_y) / app.render_zoom(Vec2::new(sw, sh));
+            let mouse_y = (scaled_y as i32) as f32;
+            (x, (sh - mouse_y) + (app.camera.y - half_y))
+        } else {
+            (x, y)
+        }
+    });
     app.projectiles.set_wire_kite_inputs(Some(crate::projectile_ai_wire_kite::WireKiteInputs {
         mouse_right: app.place_down,
         mouse_right_release: app.raw_right_press,
         // `:36320`/`:36325-36328` - `Center = Main.screenPosition +
         // (Main.mouseX, Main.mouseY)` is the RAW world point, not the
         // normalized direction the whip/flail arms take (`a07-kite-01-1`).
-        mouse_world: inputs.aim,
+        mouse_world: kite_mouse_world,
     }));
     // W4-d16 — the aiStyle-151 SuperStar's on-screen gore gate
     // (`Projectile.cs:22152-22153`): the C# builds the rect from RAW screen
@@ -1606,12 +1619,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`): the latched live 127 widens
     // the probe roll `Next(25)` to `Next(50)` (`NPC.cs:90489-90494`).
     let mech_queen_up = crate::world_sim::npcs::mech_queen_anchor(&app.npcs).is_some();
+    // `NPC.cs:90487` — the probe block is host-only (`Main.netMode != 1`).
+    let probe_net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
     for idx in app.projectiles.drain_probe_rolls() {
         // The queued index rides this tick's list (the death retain runs in
         // the NPC pass, after this one); the guard keeps a stale index from
         // ever panicking.
         let Some(n) = app.npcs.get_mut(idx) else { continue };
-        if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(n, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), mech_queen_up) {
+        if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(n, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), mech_queen_up, probe_net_mode) {
             n.wants_probe = Some(anchor);
         }
     }
@@ -2449,7 +2464,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Item.cs:41930-41933`) sets (0,0) and draws NOTHING (the SEAL-VERIFY
     // fix). `prefix: 0` draws nothing. The C# `RequestNewItem` runs
     // synchronously in `Kill()` under the `UpdateProjectiles` swap
-    // (`Main.cs:17775`), so the port draws the pair on `UpdateProjectiles`
+    // (`Main.cs:18055-18057`), so the port draws the pair on `UpdateProjectiles`
     // (c26826). The `ReserveForLocalPlayer`
     // ownership sets only `enemyGrabDelayTime` in netMode 0
     // (`WorldItem.cs:295-305`), unported — the drop is player-grabbable
@@ -2833,7 +2848,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // The item drops (`Item.NewItem(GetEntitySource_Loot, Center, 5523/29)`
     // / `:76642` 1124, `Projectile.cs:76486`/`:76490`/`:76642`, default
     // prefix 0): the scatter pair draws on the `UpdateProjectiles` stream
-    // (`Kill()` runs inside the swap, `Main.cs:17775` — c26826); the spawn
+    // (`Kill()` runs inside the swap, `Main.cs:18055-18057` — c26826); the spawn
     // point is the dying boulder's centre (`NewItem`'s `center` argument).
     for (item, stack, x, y) in app.projectiles.drain_boulder_drops() {
         if stack <= 0 {
@@ -2979,7 +2994,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // at the d13 union this seam dedupes to d13's 5-tuple pool shape
     // (research/382 §3 — d13's pool seam is the keep-one; the apply call
     // here is the same c42 fn either way).
-    for (ps, pe) in app.projectiles.drain_mass_wire_ops() {
+    for (ps, pe, dir) in app.projectiles.drain_mass_wire_ops() {
         // `Projectile.cs:73330-73345` — `Kill()`'s latch: `if (Main.netMode
         // == 1) NetMessage.SendData(109, ...)` and NOTHING is applied
         // locally; the SP/host arm runs `Wiring.MassWireOperation`. The
@@ -3003,6 +3018,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             pe,
             app.wire_tool_mode,
             crate::app::RngKey::UpdateProjectiles,
+            dir,
         );
     }
     // W4-e4 — the orchestra request drain (`ParticleOrchestrator.
@@ -3177,7 +3193,7 @@ mod w4_d4_death_drop_tests {
         assert_eq!(d.grab_delay_time, 0, "netMode 0 sets no player delay");
         // c26826: the `Item.NewItem` scatter pair draws on the
         // `UpdateProjectiles` stream (the C# `RequestNewItem` runs
-        // synchronously inside `Kill()` under the swap, `Main.cs:17775`):
+        // synchronously inside `Kill()` under the swap, `Main.cs:18055-18057`):
         // X = Next(-30,31)*0.1, Y = Next(-40,-15)*0.1 (`Item.cs:41941-41942`),
         // after the death-tick Dig cue pair.
         let mut expect = UnifiedRandom::new(0);
@@ -3309,8 +3325,8 @@ mod s1_e_21h_sound_stream_tests {
     /// FROST_BOLT carrier was NOT RNG-free in C#: aiStyle 28 draws 3x
     /// `Dust.NewDust(..., 92)` = 18 `Main.rand` values every tick BEFORE the
     /// `ai[1] != 0f` gate, `Projectile.cs:26925-26934`/`:26957-26960`; the
-    /// port's `projectile.rs` still skips that dust block — cross-file
-    /// residual, audit 06/a06-448.)
+    /// port's `projectile.rs` runs that dust block now (`frost_bolt_trail`,
+    /// p00499).)
     fn sound_carrier_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.projectiles
@@ -3361,7 +3377,7 @@ mod s1_e_21h_sound_stream_tests {
     fn s1_e_21h_the_proj_cue_draws_ride_update_projectiles_only_when_audible() {
         // Muted: the injected `(2, 28)` cue (the FrostStaff's `SoundID.Item28`
         // item shape) is gated before the case-2 switch
-        // (`LegacySoundPlayer.cs:369-436` before `:516`), and the DD2 victory
+        // (`Audio/LegacySoundPlayer.cs:369-436` before `:516`), and the DD2 victory
         // carrier's AI is the empty `AI_146_DD2Victory` body
         // (`Projectile.cs:54890-54892`) — the whole pass draws nothing.
         let mut app = sound_carrier_app();
@@ -3488,7 +3504,7 @@ mod s1_e_21h_sound_stream_tests {
         // rolls `Next(100)` once on the first tick; a taken gate draws the
         // rare `Next(6)` + `NextFloat` trio (cases 15/36 draw nothing), the
         // common arm queues `SoundID.Item20` at Center whose case-2 drain
-        // adds the one `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`;
+        // adds the one `Next(-6, 7)` pitch (`Audio/LegacySoundPlayer.cs:632`;
         // c26808). The
         // 100-px box would trip the out-of-world guard in the 8x8 fixture
         // world - shrink it (the cue block reads no box state; Center
@@ -3517,7 +3533,7 @@ mod s1_e_21h_sound_stream_tests {
         // AUDIT a06-435: the dash arm rolls `Next(100)` once per life
         // (`localAI[0] == 0`, `Projectile.cs:37427-37430`); the C# common
         // arm then plays `SoundID.Item20` whose case-2 drain adds ONE
-        // `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`). The cue is
+        // `Next(-6, 7)` pitch (`Audio/LegacySoundPlayer.cs:632`). The cue is
         // queued now (`ai_yoyo_shot` → `wants_sound`), so the pass stream
         // carries both draws. The seed-0 first roll is 72 (non-zero ->
         // common arm, no rare `Next(6)`/`NextFloat` trio).
@@ -3672,8 +3688,8 @@ mod s1_e_21h_sound_stream_tests {
     }
     /// S1-E-21h d75 part 4 — the two new drain routes' stream contract:
     /// the RainbowBoulder trackable `(42, 274)` (d3's hard-bounce cue,
-    /// `Projectile.cs:20104`) draws NOTHING (case 42,
-    /// `LegacySoundPlayer.cs:1387-1392`); the FoxparksFlame named-row
+    /// `Projectile.cs:20124` (SoundID.RainbowBoulder) draws NOTHING (case 42,
+    /// `Audio/LegacySoundPlayer.cs:1387-1392`); the FoxparksFlame named-row
     /// marker `(2, -34)` (`Projectile.cs:42058`) draws exactly ONE case-2 default
     /// pitch (`Next(-6, 7)`) — the same draw the plain +34 tuple makes,
     /// only the volume differs (0.15 vs 1.0). Both fire only past the
@@ -3764,7 +3780,7 @@ mod s1_e_21h_sound_stream_tests {
 
     /// S1-E-21h f1 fifth batch — the Kill-tail death cue's stream contract:
     /// the Holy Water bottle (69) dies this pass and queues its id-13 Shatter
-    /// cue, which draws NOTHING (`LegacySoundPlayer.cs:783-792`) — the gate
+    /// cue, which draws NOTHING (`Audio/LegacySoundPlayer.cs:783-792`) — the gate
     /// still precedes the (empty) case, so the cue itself adds no draws.
     /// But the kill is NOT pristine: `Kill()`'s type-69 arm
     /// (`Projectile.cs:78741-78756`) plays `SoundEngine.PlaySound(13, ...)`
@@ -3876,7 +3892,7 @@ mod s1_e_21h_sound_stream_tests {
     fn s1_e_21h_d75_p4_the_boulder_and_meowmere_drain_routes_draw_correctly() {
 
         // The 1054 SpiderBoulder death cue (3, 29): case 3's ONE
-        // `Next(-10, 11)` pitch draw (`LegacySoundPlayer.cs:670`), the
+        // `Next(-10, 11)` pitch draw (`Audio/LegacySoundPlayer.cs:670`), the
         // GetRandomPitch NextFloat audio-only.
         let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
@@ -3916,7 +3932,7 @@ mod s1_e_21h_sound_stream_tests {
         );
         // The 502 Meowmere star chime (37, style): case 37's TWO draws —
         // the Next(57,59) slot pick, then the Next(-40,41) pitch
-        // (`LegacySoundPlayer.cs:1339`/`:1344`).
+        // (`Audio/LegacySoundPlayer.cs:1339`/`:1344`).
         let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
@@ -4019,7 +4035,7 @@ mod a06_f099_drop_drain_tests {
         assert_eq!(d.prefix, 0, "the carried prefix 0 (Item.cs:505-508)");
         // Only the two velocity scatter draws (`Item.cs:41941-41942`) on
         // `UpdateProjectiles` (c26826: the C# `Item.NewItem` runs synchronously
-        // inside the bobber's `Kill()` under the swap, `Main.cs:17775`),
+        // inside the bobber's `Kill()` under the swap, `Main.cs:18055-18057`),
         // never a `Prefix(-1)` roll (`Item.cs:505-508`).
         let mut expect = UnifiedRandom::new(0);
         let vx = expect.next_range(-30, 31) as f32 * 0.1;
@@ -4051,8 +4067,9 @@ mod a06_f099_drop_drain_tests {
     fn a06_439_the_coin_portal_drop_replaces_the_oldest_pickup_in_place() {
         let mut app = flow_app(None, vec![], vec![]);
         // 400 conventional drops; index 5 is an expired pickup (58, age
-        // 2000 > 1200) — the C#'s first replacement arm — while index 0 is
-        // the oldest non-pickup and must NOT move.
+        // 2000 > 1200) — the C#'s first replacement arm. The non-pickup ages
+        // are age_ticks = 100 + i, so index 399 is the OLDEST (age 499) and
+        // index 0 (age 100) is the youngest — it must NOT move.
         for i in 0..400usize {
             let kind = if i == 5 { 58 } else { 3507 };
             let mut d = crate::item::ItemDrop::new(kind, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
@@ -4061,7 +4078,8 @@ mod a06_f099_drop_drain_tests {
         }
         // The Coin Portal (518, 32x32 inside the 8x8 fixture world): the
         // age-40 cadence pick and the 61-210 fountain are self-contained;
-        // 120 pass ticks cover the longest cadence (30) plus the first drop.
+        // seed 0 picks cadence 30 and 120 pass ticks cover BOTH drops
+        // (ai[0] 90 → slot 5, ai[0] 120 → the oldest-slot fallback 399).
         app.projectiles
             .spawn_with_data_ai_owned(
                 COIN_PORTAL, 0, 32.0, 32.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
@@ -4072,6 +4090,7 @@ mod a06_f099_drop_drain_tests {
         }
         assert_eq!(app.items.len(), 400, "the cap holds");
         assert_eq!(app.items[5].kind, 73, "index 5 reused in place by the gold coin");
+        assert_eq!(app.items[399].kind, 73, "the second drop reuses the oldest slot 399 (fallback)");
         assert_eq!(app.items[0].kind, 3507, "no index shift (remove(0) is gone)");
         assert_eq!(app.items[0].age_ticks, 100, "index 0 untouched");
         assert!(
@@ -4101,7 +4120,7 @@ mod w4_c19_ai_light_drain_tests {
     /// are 2, 2, 2 (the `UnifiedRandom` golden vector's 1/3 cuts), so ONE
     /// update (three sub-steps, `extraUpdates = 2`) can never take the gate
     /// on this rig. The fixture therefore runs TWO updates — six sub-steps,
-    /// whose gates are 2, 2, 2, 1, 0, 2, taking the gate on the fifth. The
+    /// whose gates are 2, 2, 2, 1, 0, 1, taking the gate on the fifth. The
     /// twin below replays the same six draws (with the taken branch's dust
     /// pairs interleaved) and is the census witness.
     #[test]
@@ -4208,7 +4227,7 @@ mod w4_c15_wall_drain_tests {
         }
         let i = app.world.index(20, 20);
         app.world.tiles[i].wall = 7;
-        // `ShouldWallExplode` (`WorldGen.cs:78616-78633`): the crater only
+        // `ShouldWallExplode` (`Projectile.cs:80366-80383`): the crater only
         // breaks walls when some in-radius tile has an EMPTY wall. Leave one
         // background-less cell beside the blast so the wall walk arms.
         let open = app.world.index(22, 20);
@@ -4299,7 +4318,7 @@ mod summon_fixture_tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::projectile::{FROST_HYDRA, HORNET, MAX_PROJECTILES, WOODEN_ARROW};
 
-    /// One sim tick: the player step's summon-budget reset (`Player.cs:28279-28280`
+    /// One sim tick: the player step's summon-budget reset (`Player.cs:28489`
     /// — the live frame runs the player step before the pool pass) then the
     /// pool pass. Driving `update_projectiles` alone would accumulate the
     /// counters across ticks and false-trip the cap.
@@ -4320,7 +4339,7 @@ mod summon_fixture_tests {
         let mut app = flow_app(None, vec![], vec![]);
         // The flow world is 8x8 (spawn row 2); the pair's `cy - 48` anchors
         // clamp to the top edge and the pool's out-of-world guard
-        // (`Projectile.cs:16683-16703`) then deactivates the sentry. Use a
+        // (`Projectile.cs:16718-16719`) then deactivates the sentry. Use a
         // world large enough for the anchors so the pair survives Phase 3.
         app.world = tr_core::World::new("summon".into(), 32, 32);
         app.player = Some(crate::player::Player::spawn(&app.world));
@@ -4378,15 +4397,15 @@ mod summon_fixture_tests {
     }
 
     /// A full pool recycles its oldest slots — `NewProjectileSetup`
-    /// (`Projectile.cs:10843-10845`) falls to `FindOldestProjectile`
-    /// (`:10808-10821`, the lowest `timeLeft` among the non-`netImportant`
+    /// (`Projectile.cs:10879-10902`) falls to `FindOldestProjectile`
+    /// (`:10864-10877`, the lowest `timeLeft` among the non-`netImportant`
     /// slots) — so the arm still consumes the flag and the pair replaces two
     /// fillers rather than declining.
     #[test]
     fn the_summon_fixture_respects_a_full_pool() {
         let mut app = flow_app(None, vec![], vec![]);
         // The flow world is 8x8: the pair's `cy - 48` anchor clamps to the top
-        // edge and the out-of-world guard (`Projectile.cs:16683-16703`) would
+        // edge and the out-of-world guard (`Projectile.cs:16718-16719`) would
         // deactivate the sentry. Use a world large enough for the anchors
         // (the sibling pair test's fixture).
         app.world = tr_core::World::new("summon".into(), 32, 32);
@@ -4458,7 +4477,7 @@ mod dw4_tests {
 
     /// DW-4.1 (the projectiles pass): one tick with two same-kind yoyos out
     /// draws exactly the doubling lifetime jitter's one `Next(10, 31)` on the
-    /// `UpdateProjectiles` stream (`Main.cs:17775-17777`), and every other
+    /// `UpdateProjectiles` stream (`Main.cs:18055-18057`), and every other
     /// stage stream stays pristine (the pass's isolation).
     #[test]
     fn test_dw_4_1_projectiles_pass_draws_the_update_projectiles_stream() {
@@ -4605,8 +4624,9 @@ mod s1_p_i23_channel_pass_tests {
 
 /// S1-P-i09 — the yoyo snapshot's `controlUseItem` gates. `Player.ItemCheck`
 /// clears the channel whenever the use input is cleared
-/// (`Player.cs:42804-42807`): the inventory, the fullscreen map
-/// (`Player.cs:24798-24807`) and the minimap hover (`MinimapFrame.cs:164`)
+/// (`Player.cs:43197-43217`, the `!flag5` channel clear): the inventory, the
+/// fullscreen map (`Player.cs:24950-24986`, `controlUseItem = false` at
+/// `:24977`) and the minimap hover (`MinimapFrame.cs:164`)
 /// all drop it, so the aiStyle-99 release arm (`Projectile.cs:68967-68972`)
 /// fires behind them. Re-pinned onto the S1-P-i23 latch: the fixture arms
 /// `p.channel` directly (a real use-start would), and the snapshot gates
@@ -4719,8 +4739,11 @@ mod s1_p_i09_yoyo_snapshot_tests {
 /// (`Projectile.cs:32869-32879`): the VANILLA ids 454/521 resolve through
 /// `kind_from_net_id` into real NPC spawns (the d40 dragon rows + the
 /// ported 521 squidhead), and the spawned host's stable uid writes back into
-/// the marker's `ai[1]` (the C#'s `this.ai[1] = NPC.NewNPC(...)`). WRITTEN,
-/// NOT RUN (code-only mode).
+/// the marker's `ai[1]`. PORT-ONLY identity (a documented deviation): the C#
+/// stores the `NPC.NewNPC` slot index there and reads `Main.npc[(int)ai[1]]`
+/// (`:32895`); the port's compacted NPC vec cannot keep slot indices, so
+/// `ai[1]` carries the host's `Npc.uid` (docs/ANALYSIS.md "The explicit
+/// carrier links"). WRITTEN, NOT RUN (code-only mode).
 #[cfg(test)]
 mod w4_d9_ritual_spawn_drain_tests {
     use super::*;
@@ -4744,7 +4767,7 @@ mod w4_d9_ritual_spawn_drain_tests {
     }
 
     #[test]
-    fn w4_d9_the_drain_spawns_the_dragon_head_and_writes_ai1() {
+    fn w4_d9_the_drain_spawns_the_dragon_head_and_writes_port_only_uid_ai1() {
         let mut app = ritual_app();
         update_projectiles(&mut app, 1.0 / 60.0);
         // The dragon head spawned at the Bottom convention: centre X 60,
@@ -4753,13 +4776,16 @@ mod w4_d9_ritual_spawn_drain_tests {
             .expect("the 454 resolved through kind_from_net_id");
         assert_eq!((dragon.x, dragon.y), (44.0, 48.0), "NPC.NewNPC's Bottom = (X, Y)");
         assert_eq!(dragon.hp, dragon.max_hp, "the spawn is at full life");
-        // The marker's ai[1] carries the spawned host's STABLE uid (the
-        // host-validity arm resolves it by identity — the vec index shifts
-        // on the per-tick retain, a07-st8789-01-2).
+        // PORT-ONLY identity (NOT the C# contract): the marker's ai[1] carries
+        // the spawned host's STABLE `Npc.uid`, not the C# `NPC.NewNPC` slot
+        // index (`Main.npc[(int)ai[1]]`, `:32895`) — the vec index shifts on
+        // the per-tick retain, so the host-validity arm resolves the uid by
+        // identity (a07-st8789-01-2; docs/ANALYSIS.md "The explicit carrier
+        // links").
         let marker = app.projectiles.slots().iter().find(|p| p.active && p.kind == CULTIST_RITUAL)
             .expect("the marker lives (its host is valid)");
         assert_ne!(dragon.uid, 0, "the drain assigns a fresh uid");
-        assert_eq!(marker.ai[1], dragon.uid as f32, "the ai[1] write-back");
+        assert_eq!(marker.ai[1], dragon.uid as f32, "port-only uid identity in ai[1] (not the C# slot index)");
         assert!(marker.wants_ritual_npc_spawn.is_none(), "the intent drained");
     }
 
@@ -4840,7 +4866,7 @@ mod w4_f49_prism_flower_pass_tests {
 /// inline mid-walk; the drain spawns the `ItemDrop` (rolled stack, prefix 0, the
 /// explicit velocity) and draws NOTHING — the `UpdateItems` stream stays
 /// pristine (the explicit velocity skips `Item.NewItem`'s spread draws,
-/// `Item.cs:49738-49740`).
+/// `Item.cs:41930-41933`).
 #[cfg(test)]
 mod f32_lucky_coin_drain_tests {
     use super::*;
@@ -4859,14 +4885,14 @@ mod f32_lucky_coin_drain_tests {
         // The intent injection only QUEUES the `ItemDrop` (the pool cannot
         // borrow `app.items`); the pass-tail drain does the spawn
         // (`Projectile.cs:13666-13679` reached from `Projectile.Update`
-        // under the `Main.cs:17775` swap) — drive one pass to drain it.
+        // under the `Main.cs:18055-18057` swap) — drive one pass to drain it.
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "the drain spawned the coin");
         let coin = &app.items[0];
         assert_eq!(coin.kind, 72);
         assert_eq!(coin.count, 3, "the rolled Next(1, 11) stack is forwarded (c26804)");
         assert_eq!(coin.prefix, 0);
-        // `WorldItem.Center = center` — the 14x14 box centred on the NPC.
+        // `WorldItem.Center = center` — the 16x16 box centred on the NPC.
         assert!((coin.pos.x - (60.0 - crate::item::SIZE * 0.5)).abs() < 1e-5);
         assert!((coin.pos.y - (40.0 - crate::item::SIZE * 0.5)).abs() < 1e-5);
         assert!((coin.vel.x - 4.0).abs() < 1e-5);
@@ -4893,10 +4919,10 @@ mod f32_lucky_coin_drain_tests {
         update_projectiles(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 8, "50 capped at 20, then the 12-mana re-pay");
-        assert!(!p.slow_magic_use, "the drink covered the cost (:52600)");
+        assert!(!p.slow_magic_use, "the drink covered the cost (Player.cs:52606-52608)");
         assert!(
             p.buffs.find_buff_index(crate::potions::MANA_SICKNESS).is_some(),
-            "the drink grants 94 (:51938)"
+            "the drink grants 94 (:52597)"
         );
         assert_eq!(app.inventory[0].count, 1, "one potion consumed");
         let holder = app
@@ -5040,12 +5066,12 @@ mod w4_d80_bomb_fuse_tests {
     }
 
     /// The membership gate: the verbatim `IsABombWithFuse` set
-    /// (`ProjectileID.cs:424`) — every member passes, the grenades and
+    /// (`ID/ProjectileID.cs:277`) — every member passes, the grenades and
     /// the launcher rockets do not.
     #[test]
     fn w4_d80_the_fuse_set_matches_the_census() {
         for kind in [
-            28u16, 37, 516, 519, 910, 911, 1086, 1087, 906, 905, 904, 903, 773,
+            28u16, 1136, 37, 516, 519, 910, 911, 1086, 1087, 906, 905, 904, 903, 773,
             1077, 75, 102, 681, 470, 29, 637,
         ] {
             assert!(is_bomb_with_fuse(kind), "kind {kind} is a fuse bomb");
@@ -5236,7 +5262,7 @@ mod w4_d80_dd2_one_shot_tests {
             let style = crate::tracked_sound::TrackedStyle::by_name(name).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(style.cue, cue, "{name}");
             assert_eq!(style.variations, variations, "{name}");
-            // `LegacySoundStyle.MaxTrackedInstances` (`SoundID.cs:840-1022`):
+            // `LegacySoundStyle.MaxTrackedInstances` (`SoundID.cs:1195-1210`):
             // the default ctor arg is 0 (uncapped); only 858 passes 6.
             assert_eq!(style.max_tracked_instances, max_tracked, "{name}");
         }

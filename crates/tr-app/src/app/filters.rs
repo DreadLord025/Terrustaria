@@ -592,11 +592,11 @@ impl FilterDriver {
     }
 
     /// The pass chain for this frame, in vanilla stack order
-    /// (`FilterManager.EndCapture`, `FilterManager.cs:154-200`): every visible
+    /// (`FilterManager.EndCapture`, `FilterManager.cs:154-195`): every visible
     /// filter applies in `_activeFilters` list order (the `OnActivate`
     /// priority + insert-after-first-equal order, `:44-81`). The
     /// `Overlays.Scene` storm twins draw inside the scene first
-    /// (`SceneState.cs:140,169-178`), before the `EndCapture` stack. Empty =
+    /// (`SceneState.cs:181,227`), before the `EndCapture` stack. Empty =
     /// no filter (the caller runs the passthrough). `water_in_view` = the
     /// liquid pass drew at least one rect; without water the distortion is
     /// the identity by construction, so its pass (and the mask target) is
@@ -604,19 +604,53 @@ impl FilterDriver {
     pub(crate) fn chain(&self, water_in_view: bool) -> Vec<FilterPass> {
         let mut passes: Vec<FilterPass> = Vec::with_capacity(8);
         // The `Overlays.Scene` storm twins: vanilla draws them inside the
-        // scene (`SceneState.cs:140,169-178`), before `EndCapture` stacks the
-        // `Filters.Scene` entries.
-        if let Some(p) = self.sandstorm_overlay {
-            passes.push(FilterPass {
-                params: p,
-                pass: PassId::SANDSTORM_BACKGROUND,
-            });
+        // scene (`SceneState.cs:181,227`), before `EndCapture` stacks the
+        // `Filters.Scene` entries — in `OverlayManager.Draw` order
+        // (`OverlayManager.cs:90-112`): the High-priority list's insertion
+        // order (`OnActivate` `AddLast`, `:47`), so the later-activated
+        // overlay draws last/on top (c1049).
+        let mut emitted_sandstorm_overlay = false;
+        let mut emitted_blizzard_overlay = false;
+        for &id in &self.overlay_order {
+            match id {
+                FilterId::SandstormOverlay => {
+                    emitted_sandstorm_overlay = true;
+                    if let Some(p) = self.sandstorm_overlay {
+                        passes.push(FilterPass {
+                            params: p,
+                            pass: PassId::SANDSTORM_BACKGROUND,
+                        });
+                    }
+                }
+                FilterId::BlizzardOverlay => {
+                    emitted_blizzard_overlay = true;
+                    if let Some(p) = self.blizzard_overlay {
+                        passes.push(FilterPass {
+                            params: p,
+                            pass: PassId::BLIZZARD_BACKGROUND,
+                        });
+                    }
+                }
+                _ => {}
+            }
         }
-        if let Some(p) = self.blizzard_overlay {
-            passes.push(FilterPass {
-                params: p,
-                pass: PassId::BLIZZARD_BACKGROUND,
-            });
+        // A driver whose overlay slot was filled directly (no
+        // `manage_overlay` call) still gets its pass, in the fixed order.
+        if !emitted_sandstorm_overlay {
+            if let Some(p) = self.sandstorm_overlay {
+                passes.push(FilterPass {
+                    params: p,
+                    pass: PassId::SANDSTORM_BACKGROUND,
+                });
+            }
+        }
+        if !emitted_blizzard_overlay {
+            if let Some(p) = self.blizzard_overlay {
+                passes.push(FilterPass {
+                    params: p,
+                    pass: PassId::BLIZZARD_BACKGROUND,
+                });
+            }
         }
         let mut emitted_heat = false;
         let mut emitted_water = false;
@@ -994,11 +1028,7 @@ impl FilterDriver {
             ));
         }
         self.manage(FilterId::Blizzard, blizzard_on, inputs.skip_transitions);
-        self.board.manage(
-            FilterId::BlizzardOverlay,
-            blizzard_on,
-            inputs.skip_transitions,
-        );
+        self.manage_overlay(FilterId::BlizzardOverlay, blizzard_on, inputs.skip_transitions);
         // `:97`: `Main.UseStormEffects && Sandstorm.ShowSandstormVisuals()`.
         let sandstorm_on = self.use_storm_effects
             && inputs.storm.show_sandstorm_visuals(
@@ -1011,11 +1041,7 @@ impl FilterDriver {
         // caller flips `App::sandstorm_sky` on its edge.
         self.sandstorm_visuals_on = sandstorm_on;
         self.manage(FilterId::Sandstorm, sandstorm_on, inputs.skip_transitions);
-        self.board.manage(
-            FilterId::SandstormOverlay,
-            sandstorm_on,
-            inputs.skip_transitions,
-        );
+        self.manage_overlay(FilterId::SandstormOverlay, sandstorm_on, inputs.skip_transitions);
         // `:98-99`: `UseHeatDistortion & ((flag2 | flag3) || sunScorch > 0)`.
         self.manage(
             FilterId::HeatDistortion,
@@ -3242,5 +3268,81 @@ mod tests {
         assert!((fading.progress - 0.75).abs() < 1e-6, "frozen progress");
         assert_eq!(fading.target_pos, [1600.0, 400.0], "frozen target");
         assert_eq!(fading.intensity, 1.2, "frozen intensity");
+    }
+
+    /// c1049: `OverlayManager.Draw` walks the High-priority list in
+    /// activation order (`OverlayManager.cs:47,90-112`), so a storm overlay
+    /// activated during another overlay's fade draws after it.
+    #[test]
+    fn storm_overlay_passes_follow_activation_order() {
+        let overlay_only = |driver: &FilterDriver| -> Vec<PassId> {
+            driver
+                .chain(false)
+                .iter()
+                .map(|p| p.pass)
+                .filter(|p| {
+                    *p == PassId::SANDSTORM_BACKGROUND || *p == PassId::BLIZZARD_BACKGROUND
+                })
+                .collect()
+        };
+
+        // Blizzard activates first, Sandstorm during the crossfade:
+        // C# draws [Blizzard, Sandstorm].
+        let mut metrics = SceneMetrics::new();
+        metrics.zone_rain = true;
+        metrics.zone_snow = true;
+        let mut storm = Sandstorm::new();
+        storm.force_severity(0.8);
+        let mut state = SceneState::new();
+        state.outside_weather_effect_intensity = 0.0;
+        let mut inputs = inputs_with(&storm);
+        inputs.cloud_alpha = 0.5;
+        inputs.bg_style = 2;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        inputs.skip_transitions = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        inputs.skip_transitions = false;
+        assert!(driver.blizzard_overlay.is_some());
+        assert!(driver.sandstorm_overlay.is_none());
+        metrics.zone_desert = true;
+        metrics.zone_sandstorm = true;
+        metrics.surface_atmospherics = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs); // Sandstorm activates
+        driver.apply_visuals(&metrics, &mut state, &inputs); // its overlay fades in
+        assert!(driver.blizzard_overlay.is_some() && driver.sandstorm_overlay.is_some());
+        assert_eq!(
+            overlay_only(&driver),
+            vec![PassId::BLIZZARD_BACKGROUND, PassId::SANDSTORM_BACKGROUND],
+            "later-activated Sandstorm draws on top (`OverlayManager.Draw`)"
+        );
+
+        // The reverse activation draws [Sandstorm, Blizzard].
+        let mut metrics = SceneMetrics::new();
+        metrics.zone_desert = true;
+        metrics.zone_sandstorm = true;
+        metrics.surface_atmospherics = true;
+        let mut state = SceneState::new();
+        state.outside_weather_effect_intensity = 0.0;
+        let mut inputs = inputs_with(&storm);
+        inputs.cloud_alpha = 0.5;
+        inputs.bg_style = 2;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        inputs.skip_transitions = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        inputs.skip_transitions = false;
+        metrics.zone_rain = true;
+        metrics.zone_snow = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs); // Blizzard activates
+        driver.apply_visuals(&metrics, &mut state, &inputs); // its overlay fades in
+        assert!(driver.blizzard_overlay.is_some() && driver.sandstorm_overlay.is_some());
+        assert_eq!(
+            overlay_only(&driver),
+            vec![PassId::SANDSTORM_BACKGROUND, PassId::BLIZZARD_BACKGROUND],
+            "later-activated Blizzard draws on top (`OverlayManager.Draw`)"
+        );
     }
 }

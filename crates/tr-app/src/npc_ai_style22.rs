@@ -1,54 +1,54 @@
 //! W4-d24 (aiStyle-22) — the ghost/hover family, `NPC.AI`'s
 //! `else if (this.aiStyle == 22)` block (`NPC.cs:24818-25402`), ported 1:1.
 //! WIRED: the seven `Style22Arm::Eight` kinds (75/82/122/169/182/253/268)
-//! run through [`ai_022_arm`] via `Npc::ai_022_eight` (npc.rs:26809), and
+//! run through [`ai_022_arm`] via `Npc::ai_022_eight` (npc.rs:31833), and
 //! the `#[cfg(test)]` witness tests below run under `cargo test`.
 //!
 //! ## Family census (`SetDefaults` `aiStyle = 22` rows, whole-file grep)
 //!
 //! TEN vanilla members. TWO are already ported and stay VERIFY-ONLY in
 //! their own modules (this module does NOT re-port them):
-//! * Poltergeist 330 (`NPC.cs:13188-13203`) → `npc_ai_poltergeist.rs`;
-//! * Drippler 490 (`:14618-14631`) → `npc_ai_drippler.rs`.
+//! * Poltergeist 330 (`NPC.cs:13228-13243`) → `npc_ai_poltergeist.rs`;
+//! * Drippler 490 (`:14658-14671`) → `npc_ai_drippler.rs`.
 //! The seven `aiStyle = 22` census rows this module documents, all live
 //! via `ai_022_eight`. Ghost 316 is the eighth family member and is live in
 //! its own `npc_ai_ghost.rs` module — the second (unreachable) 316 machine
 //! this module used to carry was deleted (a04-s030-2: the 22 router is
 //! total, `NpcKind::Ghost => Style22Arm::Ghost` → `npc_ai_ghost::ghost_ai`,
 //! and the `Eight(ty)` arm only ever receives 75/82/122/169/182/253/268).
-//! * Pixie 75 (`:9772-9785`: 20×20, dmg 55, def 20, 150 HP, kb 0.6,
+//! * Pixie 75 (`:9812-9825`: 20×20, dmg 55, def 20, 150 HP, kb 0.6,
 //!   NPCHit5/NPCDeath7, value 350, noGravity);
-//! * Wraith 82 (`:9852-9866`: 24×44, dmg 65, def 16, 160 HP, kb 0.7,
+//! * Wraith 82 (`:9892-9918`: 24×44, dmg 65, def 16, 160 HP, kb 0.7,
 //!   NPCHit54/NPCDeath52, alpha 100, value 500, noGravity+noTileCollide);
-//! * Gastropod 122 (`:10479-10492`: 20×20, dmg 60, def 22, 220 HP,
+//! * Gastropod 122 (`:10519-10532`: 20×20, dmg 60, def 22, 220 HP,
 //!   kb 0.8, NPCHit1/NPCDeath1, value 600, noGravity);
-//! * IceElemental 169 (`:11113-11127`: 18×40, dmg 55, def 20, 200 HP,
+//! * IceElemental 169 (`:11153-11167`: 18×40, dmg 55, def 20, 200 HP,
 //!   kb 0.6, NPCHit5/NPCDeath7, value 1500, coldDamage, noGravity);
-//! * FloatyGross 182 (`:11316-11331`: 24×62, dmg 65, def 18, 240 HP,
+//! * FloatyGross 182 (`:11356-11371`: 24×62, dmg 65, def 18, 240 HP,
 //!   kb 0.7, NPCHit1/NPCDeath2, alpha 100, value 500,
 //!   noGravity+noTileCollide);
-//! * Reaper 253 (`:15450-15465`: 24×44, dmg 80, def 22, 700 HP, kb 0.6,
+//! * Reaper 253 (`:15490-15505`: 24×44, dmg 80, def 22, 700 HP, kb 0.6,
 //!   NPCHit49/NPCDeath51, alpha 100, value 1500, noGravity+noTileCollide);
-//! * IchorSticker 268 (`:12470-12483`: 28×56, dmg 55, def 20, 340 HP,
+//! * IchorSticker 268 (`:12510-12523`: 28×56, dmg 55, def 20, 340 HP,
 //!   kb 0.6, NPCHit13/NPCDeath19, value 450, noGravity).
 //!
 //! ## The machine (the shared structure, verbatim)
 //!
-//! * the flee gates (`:24668-24681`): 330 outside the Pumpkin Moon /
+//! * the flee gates (`:24822-24833`): 330 outside the Pumpkin Moon /
 //!   253 outside the Eclipse / 490 by day arm `flag31`.
-//! * `justHit` zeroes `ai[2]` (`:24682-24685`).
-//! * the dwell/dash state (`:24714-24788`): the flee drift (the ONE
+//! * `justHit` zeroes `ai[2]` (`:24834-24837`).
+//! * the dwell/dash state (`:24866-24940`): the flee drift (the ONE
 //!   `Next(-1,2)*1.5` when parked), the ±16/±40 anchor window with the
 //!   60-tick flip into the −200 dash, the 253 +2 / 330 +0.1 / generic
 //!   +1 dash creep and the face-away turn.
-//! * the per-type offence (`:24789-24957`): the floor-probe column
+//! * the per-type offence (`:24941-25124`): the floor-probe column
 //!   `num292/num293`, `num294` (3 default; 122→8, 75→4, 169→10,
 //!   268→6/12 by the player's Y, 490→4+dist/70), `flag36` the
 //!   firing-distance rect; the 122 PinkLaser 84 (the RotatedByRandom
 //!   π/40 spin), the 75 sparkle dust + chirp, the 169 FrostBlast 128 +
 //!   the aim rotation, the 268 GoldenShower 288 (the confused gate, the
 //!   60+Next(60) period, the two jitters).
-//! * the shared movement tails (`:24958-25233`): the 490 distance
+//! * the shared movement tails (`:25125-25401`): the 490 distance
 //!   probe, the below-player floor scan (330 skips), the no-aggro
 //!   directionY re-pick, the 169/268 roof scan (flag30), the gravity
 //!   ladder (75/169 0.2/2, 490 0.03/0.75, generic 0.1/3), the rise brakes, the 75 wet lift, the collideX/Y
@@ -73,16 +73,16 @@
 //!
 //! ## RNG census (in C# order, per tick)
 //!
-//! 1. the flee drift `Next(-1, 2)` (`:24718`) — only flag31 && vx==0;
+//! 1. the flee drift `Next(-1, 2)` (`:24870`) — only flag31 && vx==0;
 //! 2. the 122 shot `RotatedByRandom(π/40)` = TWO `NextDouble`
-//!    (`:24818`, `Utils.cs:1777-1780`) — only the ai[3]==32 shot tick;
-//! 3. the 75 sparkle `Next(6)` (`:24848`) then the chirp `Next(40)`
-//!    (`:24853`) — EVERY 75 tick, both drawn (the dust pool's internal
+//!    (`:24973`, `Utils.cs:1777-1780`) — only the ai[3]==32 shot tick;
+//! 3. the 75 sparkle `Next(6)` (`:25007`) then the chirp `Next(40)`
+//!    (`:25013`) — EVERY 75 tick, both drawn (the dust pool's internal
 //!    draws ride between them when the 6-gate passes);
-//! 4. the 169 frost `Next(3)` (`:24864`) — EVERY 169 tick (+ pool draws);
-//! 5. the 268 period `Next(60)` (`:24938`) — EVERY non-confused 268 tick
+//! 4. the 169 frost `Next(3)` (`:25024`) — EVERY 169 tick (+ pool draws);
+//! 5. the 268 period `Next(60)` (`:25101`) — EVERY non-confused 268 tick
 //!    (drawn even when the gate fails); on a fire, `Next(-10,11)` then
-//!    `Next(-30,21)` (`:24948-24949`) BEFORE the normalize.
+//!    `Next(-30,21)` (`:25111-25112`) BEFORE the normalize.
 //! `TargetClosest`, `AI_GlobalFiringDistanceCheck`, `Collision.CanHit`
 //! draw nothing. The witnesses mirror each on a cloned stream.
 #![allow(dead_code)] // `GhostDefaults`/`GHOST_ROWS` are the census, read by the tests only; the `deactivate`/`encourage_despawn` effect fields are reserved for the caller seams
@@ -126,7 +126,7 @@ pub struct Ai22Ctx<'a> {
     pub players: &'a [TargetCandidate],
     /// `NPC.justHit` — the one-tick strike flag (`Npc::just_hit`).
     pub just_hit: bool,
-    /// `NPC.confused` — the 268 shot gate (`:24930`); the port folds the
+    /// `NPC.confused` — the 268 shot gate (`:25093`); the port folds the
     /// Confused (31) buff (the `npc.rs` Gangsta convention).
     pub confused: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp.
@@ -151,19 +151,44 @@ pub struct Ai22Effects {
     pub deactivate: bool,
 }
 
-/// The target slot's candidate (the `npc_ai_style16.rs::target_of`
-/// fallback — an unset/stale slot reads slot 0). `Main.player[this.target]`
-/// (`NPC.cs:24686`) indexes the fixed 256-slot C# array, so the read can
-/// never miss; the port's slot-indexed slice may be shorter (or empty in a
-/// test / front-end tick), so a missing slot falls back to the inactive C#
-/// dummy (`npc_target::NO_TARGET`) instead of panicking.
+/// The target slot's candidate (the `npc_ai_style26.rs::target_of` shape).
+/// `Main.player[this.target]` (`NPC.cs:24932`, `:24946`) indexes the fixed
+/// 256-slot C# array, so the read can never miss: a sentinel/stale slot
+/// (255 = `ClearTarget`, or any index past the slice) is the inactive C#
+/// dummy at the origin (`npc_target::NO_TARGET`), never slot 0. The port's
+/// slot-indexed slice is at most the live candidates, so an out-of-range
+/// target returns `NO_TARGET` instead of panicking or substituting player 0.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
+    if npc.target >= 0 && (npc.target as usize) < players.len() {
+        &players[npc.target as usize]
     } else {
-        0
-    };
-    players.get(i).unwrap_or(&NO_TARGET)
+        &NO_TARGET
+    }
+}
+
+#[cfg(test)]
+mod target_of_tests {
+    use super::*;
+    use crate::npc::NpcKind;
+
+    /// `Main.player[255]` (`ClearTarget`) / any out-of-slice target reads the
+    /// inactive dummy (`NPC.cs:24932`, `:24946`), not the live player 0.
+    #[test]
+    fn out_of_range_target_reads_no_target_not_slot0() {
+        let p = [TargetCandidate {
+            active: true, dead: false, ghost: false, x: 900.0, y: 500.0,
+            width: 20, height: 42, aggro: 0, item_animation: 0,
+            npc_type_no_aggro: false, tank_pet: None,
+        }];
+        let mut n = Npc::new(NpcKind::Reaper, 0.0, 0.0, 1, 0.0);
+        n.target = 255;
+        let t = target_of(&n, &p);
+        assert_eq!((t.x, t.y, t.active), (NO_TARGET.x, NO_TARGET.y, NO_TARGET.active));
+        n.target = -1;
+        assert_eq!(target_of(&n, &p).x, NO_TARGET.x);
+        n.target = 0;
+        assert_eq!(target_of(&n, &p).x, 900.0, "an in-range slot still resolves");
+    }
 }
 
 /// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
@@ -174,7 +199,7 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Utils.ToDirectionInt` (`Utils.cs:2010-2017`): bool → ±1.
+/// `Utils.ToDirectionInt` (`Utils.cs:2123-2130`): bool → ±1.
 fn to_direction_int(b: bool) -> i32 {
     if b { 1 } else { -1 }
 }
@@ -197,28 +222,28 @@ pub fn ai_022_arm(
     let mut fx = Ai22Effects::default();
     let (w, h) = npc.size();
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-    // `:24668-24681` — the flee gates (330/490 are the other modules').
+    // `:24822-24833` — the flee gates (330/490 are the other modules').
     let mut flag30 = false;
     let mut flag31 = false;
     if ty == 253 && !world.eclipse {
         flag31 = true;
     }
-    // `:24682-24685` — justHit zeroes the dwell/dash counter.
+    // `:24834-24837` — justHit zeroes the dwell/dash counter.
     if ctx.just_hit {
         npc.ai[2] = 0.0;
     }
-    // `:24686-24713` — the Ghost 316 far/dead-player fade + retreat lives in
+    // `:24838-24865` — the Ghost 316 far/dead-player fade + retreat lives in
     // `npc_ai_ghost::ghost_ai` (the 22 router sends 316 there; no 316 branch
     // here). NEITHER `flag30` nor `flag31` is armed by a 316 path in this
     // module any more.
-    // `:24714-24788` — the dwell/dash state.
+    // `:24866-24940` — the dwell/dash state.
     if flag31 {
         if npc.vx == 0.0 {
             npc.vx = rng.next_range(-1, 2) as f32 * 1.5;
             npc.net_update = true;
         }
     } else if npc.ai[2] >= 0.0 {
-        // `:24724-24762` — the ±16/±40 anchor window.
+        // `:24876-24916` — the ±16/±40 anchor window.
         let mut num291 = 16.0;
         let mut flag32 = false;
         let mut flag33 = false;
@@ -248,18 +273,18 @@ pub fn ai_022_arm(
         }
         target_closest(npc, world, ctx.players, true, 22, ctx.ticker);
     } else if ty == 253 {
-        // `:24765-24769` — the Reaper's +2 dash creep.
+        // `:24917-24922` — the Reaper's +2 dash creep.
         target_closest(npc, world, ctx.players, true, 22, ctx.ticker);
         npc.ai[2] += 2.0;
     } else {
-        // `:24770-24788` — the generic +1 creep (330's +0.1 is the
+        // `:24923-24940` — the generic +1 creep (330's +0.1 is the
         // other module's) + the face-away turn.
         npc.ai[2] += 1.0;
         let p = target_of(npc, ctx.players);
         let pcx = p.x + p.width as f32 * 0.5;
         npc.facing = if pcx > cx { -1 } else { 1 };
     }
-    // `:24789-24795` — the floor-probe column + the firing-distance rect.
+    // `:24941-24947` — the floor-probe column + the firing-distance rect.
     let num292 = (cx / 16.0) as i32 + npc.facing * 2;
     let num293 = ((npc.y + h) / 16.0) as i32;
     let mut flag34 = true;
@@ -268,9 +293,9 @@ pub fn ai_022_arm(
     let p6 = target_of(npc, ctx.players);
     let (p6cx, p6cy) = (p6.x + p6.width as f32 * 0.5, p6.y + p6.height as f32 * 0.5);
     let flag36 = crate::npc_ai_style14::global_firing_distance_check(cx, cy, p6cx, p6cy);
-    // `:24796-24843` — the Gastropod 122.
+    // `:24948-25002` — the Gastropod 122.
     if ty == 122 {
-        // `:24801` — the glow at the truncated centre (netOffset ride).
+        // `:24953` — the glow at the truncated centre (netOffset ride).
         let lx = (cx + npc.net_offset.x) as i32 / 16;
         let ly = (cy + npc.net_offset.y) as i32 / 16;
         fx.lights.push((lx, ly, [0.4, 0.0, 0.25]));
@@ -317,7 +342,7 @@ pub fn ai_022_arm(
             }
         }
     } else if ty == 75 {
-        // `:24844-24858` — the Pixie sparkle + chirp.
+        // `:25003-25018` — the Pixie sparkle + chirp.
         num294 = 4;
         let pos = Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y);
         if rng.next_max(6) == 0 {
@@ -331,7 +356,7 @@ pub fn ai_022_arm(
             fx.sounds.push((27, pos.x, pos.y));
         }
     } else if ty == 169 {
-        // `:24859-24925` — the Ice Elemental.
+        // `:25019-25088` — the Ice Elemental.
         let pos = Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y);
         let lx = (npc.x + npc.net_offset.x + (w as i32 / 2) as f32) as i32 / 16;
         let ly = (npc.y + npc.net_offset.y + (h as i32 / 2) as f32) as i32 / 16;
@@ -703,7 +728,7 @@ mod tests {
         }
     }
 
-    /// `:24714-24721` — the Reaper flee (no eclipse): a parked body
+    /// `:24866-24873` — the Reaper flee (no eclipse): a parked body
     /// draws ONE Next(-1,2)*1.5; a moving body draws nothing.
     #[test]
     fn the_reaper_flee_drift_draws_once() {
@@ -715,7 +740,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(4);
         let mut mirror = UnifiedRandom::new(4);
         let want = mirror.next_range(-1, 2) as f32 * 1.5;
-        // `:25169-25200` — the X approach tail runs on the flee value
+        // `:25337-25368` — the X approach tail runs on the flee value
         // (direction 1, want < the 4 cap): +0.1, with the extra -0.05 when
         // the value is below zero.
         let want = if want > 0.0 {
@@ -739,14 +764,14 @@ mod tests {
         assert_eq!(rng2, w2, "the moving flee draws nothing");
     }
 
-    /// `:24722-24764` — the dwell anchor: inside the window ai[2]
+    /// `:24874-24916` — the dwell anchor: inside the window ai[2]
     /// counts; at 60 the dash flips (ai[2]=-200, facing/vx invert).
     #[test]
     fn the_dwell_anchor_flips_into_the_dash() {
         let w = air();
-        // The player sits LEFT of the body: `:24762` `TargetClosest()`
+        // The player sits LEFT of the body: `:24915` `TargetClosest()`
         // runs after the dash flip, so a right-hand player would re-face
-        // the body back to +1 and mask the `:24745` `direction *= -1`.
+        // the body back to +1 and mask the `:24902` `direction *= -1`.
         let p = [cand(600.0, 1000.0)];
         let mut n = body(82, 1000.0, 1000.0);
         n.ai[0] = 1000.0;
@@ -765,7 +790,7 @@ mod tests {
         assert_eq!(rng, witness, "the dwell/dash draws nothing");
     }
 
-    /// `:24809-24819` — the Gastropod shot: ai[3]==32 fires the PinkLaser
+    /// `:24961-24979` — the Gastropod shot: ai[3]==32 fires the PinkLaser
     /// 84 with the RotatedByRandom(π/40) TWO-NextDouble spin.
     #[test]
     fn the_gastropod_shot_spins_with_two_doubles() {
@@ -790,7 +815,7 @@ mod tests {
         assert_eq!(fx.lights.len(), 1, "the 122 glow");
     }
 
-    /// `:24848-24856` — the Pixie gates: Next(6) then Next(40) EVERY
+    /// `:25007-25016` — the Pixie gates: Next(6) then Next(40) EVERY
     /// tick, in that order (the pool draws ride between on a 6-pass).
     #[test]
     fn the_pixie_gates_draw_in_order() {
@@ -815,7 +840,7 @@ mod tests {
         assert_eq!(fx.sounds.len(), if g40 == 0 { 1 } else { 0 });
     }
 
-    /// `:24938-24953` — the Ichor period: Next(60) EVERY non-confused
+    /// `:25101-25120` — the Ichor period: Next(60) EVERY non-confused
     /// tick; on a fire the two jitters draw BEFORE the normalize.
     #[test]
     fn the_ichor_period_and_jitters() {

@@ -3080,6 +3080,10 @@ pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
         kind,
         GLOWSTICK | STICKY_GLOWSTICK | SPELUNKER_GLOWSTICK | BOUNCY_GLOWSTICK
             | FAIRY_GLOWSTICK | RAINBOW_GLOWSTICK | 43 | 201..=205 | 527..=531 | 525 | 526
+            // The 178 confetti bomb (`Projectile.cs:2675-2683`) and the 733
+            // toilet effect (`Projectile.cs:7760-7769`) set neither flag:
+            // the `:803` reset stands (friendly = false).
+            | CANNON_BOMB | TOILET_EFFECT
     ) && !BOBBER_KINDS.contains(&kind)
 }
 
@@ -9762,6 +9766,13 @@ pub const SUMMONER_WEAPON_SCALES_WITH_ATTACK_SPEED: &[u16] = &[
     5479, 5480, 5688,
 ];
 
+/// `ProjectileID.Sets.TurretFeature` (`ID/ProjectileID.cs:397`):
+/// `Factory.CreateBoolSet()` with no ids added in 1.4.6.2, so the table is
+/// empty (`ItemCheck_PayMana_ShouldSkipManaUse`'s turret alt-fire arm,
+/// `Player.cs:53360-53363`, never fires).
+pub const TURRET_FEATURE: &[u16] = &[];
+
+/// `ProjectileID.Sets.MinionTargetingFeature` (`ID/ProjectileID.cs:399`).
 pub const MINION_TARGETING_FEATURE: &[u16] = &[
     191, 192, 193, 194, 266, 317, 373, 375, 387, 388, 390, 393, 407, 423, 533, 613, 625, 755,
     758, 759, 831, 833, 834, 835, 864, 946, 951, 963, 970, 1022, 1093, 1094, 1112, 1113, 1118,

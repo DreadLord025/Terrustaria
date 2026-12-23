@@ -308,7 +308,7 @@ impl LightningGenerator {
             * self.source_rotation_limit as f64;
         let direction = rotated_by(direction, jitter) * self.length;
         let mut result = self.generate_bolt(
-            bolts,
+            bolts.as_deref_mut(),
             seed,
             0,
             calc_positions,
@@ -832,5 +832,26 @@ mod tests {
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
         assert!(!g.can_hit_target(42, target, None, &w));
+    }
+
+    /// `Generate`'s `calcRotations` tail (`:106-112`): with the flag the
+    /// returned main bolt and every listed bolt (forks included) carry
+    /// `rotations` of the same length as `positions`; without it they stay
+    /// `None` (`GenerateMainBoltPath`).
+    #[test]
+    fn w4_d21_generate_fills_bolt_rotations_only_when_requested() {
+        let w = air();
+        let g = LightningGenerator::storm_lightning();
+        let target = Vec2::new(160.0, 160.0);
+        let mut bolts = Vec::new();
+        let main = g.generate(Some(&mut bolts), 42, target, Vec2::Y, &w, true, true);
+        assert_eq!(main.rotations.as_ref().unwrap().len(), main.positions.len());
+        assert!(!bolts.is_empty());
+        for bolt in &bolts {
+            let r = bolt.rotations.as_ref().expect("rotations filled");
+            assert_eq!(r.len(), bolt.positions.len());
+        }
+        let bare = g.generate(None, 42, target, Vec2::Y, &w, true, false);
+        assert!(bare.rotations.is_none());
     }
 }

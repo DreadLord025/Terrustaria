@@ -385,6 +385,39 @@ pub(crate) fn spread_light_open_stop(
     false
 }
 
+/// `Utils.FloodFillTile` (`Utils.cs:2540-2584`) driven with
+/// `DelegateMethods.SpreadLightOpen_StopForSolids` (`:805-820`): the 870 Fairy
+/// Glowstick's radius-4.5 light spread (`Projectile.cs:16673-16681`). Starts
+/// at the tile `(px, py)` (`Center.ToTileCoordinates()`), lights every tile
+/// [`spread_light_open_stop`] accepts and expands the four neighbours in the
+/// C# left/right/up/down order. RNG-free.
+pub(crate) fn flood_fill_light_open_stop(
+    world: &tr_core::World,
+    px: i32,
+    py: i32,
+    env: &CastLightEnv,
+    out: &mut Vec<(i32, i32, [f32; 3])>,
+) {
+    // `:2542-2545` — `if (!WorldGen.InWorld(point)) return;`.
+    if world.tile(px, py).is_none() {
+        return;
+    }
+    let mut visited = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    visited.insert((px, py));
+    queue.push_back((px, py));
+    while let Some((x, y)) = queue.pop_front() {
+        if !spread_light_open_stop(world, x, y, env, out) {
+            continue;
+        }
+        for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+            if world.tile(nx, ny).is_some() && visited.insert((nx, ny)) {
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,5 +660,34 @@ mod tests {
         // The radius gate (`:807-810`): distance 15 > 10 -> false, no light.
         assert!(!spread_light_open_stop(&w, 9, 12, &env(), &mut out));
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn flood_fill_light_open_stop_spreads_to_open_tiles_and_stops_at_solids() {
+        // `Utils.cs:2540-2584` + `DelegateMethods.cs:805-820` — the 870
+        // Glowstick's radius-4.5 spread: open (active non-solid torch) tiles
+        // light and expand; an inactive solid stone tile stops the branch.
+        let mut w = cast_world();
+        for (x, y) in [(5, 5), (6, 5), (5, 6)] {
+            let t = w.tile_mut(x, y).unwrap();
+            t.kind = 4; // open (non-solid)
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        {
+            let t = w.tile_mut(7, 5).unwrap();
+            t.kind = 1; // inactive solid stone — the stop
+            t.flags &= !tr_core::tile::FLAG_ACTIVE;
+        }
+        let e = CastLightEnv {
+            rgb: [0.3, 0.6, 0.9],
+            origin: Vec2::new(5.0, 5.0),
+            range: 4.5,
+        };
+        let mut out = Vec::new();
+        flood_fill_light_open_stop(&w, 5, 5, &e, &mut out);
+        let mut cells: Vec<(i32, i32)> = out.iter().map(|&(x, y, _)| (x, y)).collect();
+        cells.sort();
+        assert_eq!(cells, vec![(5, 5), (5, 6), (6, 5)]);
+        assert!(out.iter().all(|&(_, _, c)| c == [0.3, 0.6, 0.9]));
     }
 }

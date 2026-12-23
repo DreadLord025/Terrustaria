@@ -17,17 +17,22 @@
 //! walkers, the 480 gaze block is unported; d40's Medusa is data-only)
 //! and the Big Mimic's projectile-reflect tink (`NPC.cs:67291` — d32's
 //! style-87 emits the `reflect_request` scan out-field, but no branch
-//! ports the `ReflectProjectile` body's sound). They land here as pure
-//! staged helpers (the `water_exit_jump`/`vile_spit_queue_cry`
-//! precedent): the gate maths + the `NpcSoundCue` queue pinned before
-//! the kinds' machines land, so each wiring is a one-call consumer.
+//! ports the `ReflectProjectile` body's sound). The reflect tink is now
+//! wired at the Big Mimic reflect sweep (`world_sim/npcs.rs`); the
+//! gaze cry stays a pure staged helper (the `water_exit_jump`/
+//! `vile_spit_queue_cry` precedent): the gate maths + the `NpcSoundCue`
+//! queue pinned before the kind's machine lands, so its wiring is a
+//! one-call consumer.
 //!
 //! The cues drain through `world_sim/npcs.rs::play_npc_sound_request`
 //! on the `UpdateNPCs` stream. RNG: both helpers are draw-free — the
 //! case-4 / case-2 pitch draws ride the drain's play
 //! (attenuation-gated first).
 
-#![allow(dead_code)] // UNWIRED - the 480 gaze machine / the reflect seam are the wiring steps (the style64/67 precedent).
+// Reflect tink is live (`world_sim/npcs.rs` reflect sweep calls
+// `reflect_projectile_cue`); only `medusa_gaze_cue` is staged and carries
+// its own `#[allow(dead_code)]` until the type-480 AI arm lands
+// (`npc_ai_style3.rs` header; audit 4 p00239 c7806).
 
 use crate::npc::{Npc, NpcSoundCue, NpcSoundRequest};
 
@@ -45,6 +50,7 @@ fn queue(npc: &mut Npc, cue: NpcSoundCue, x: f32, y: f32) {
 /// only on the 1 tick. Returns `true` on the cry tick. The
 /// `NPC_Killed_17` bank row + the `play_npc_death_int` style-17 arm are
 /// landed (research/94 §10).
+#[allow(dead_code)] // staged until the type-480 AI arm (`NPC.cs:57002-57134`) lands.
 pub(crate) fn medusa_gaze_cue(npc: &mut Npc, num26: f32) -> bool {
     if num26 == 1.0 {
         queue(npc, NpcSoundCue::NpcDeath(17), npc.x, npc.y);

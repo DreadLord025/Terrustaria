@@ -568,6 +568,7 @@ impl App {
             orb_ctx: &capture_spawn_ctx,
             game_paused: self.game_paused,
             latest_filter_strength: self.filter_driver.latest_filter_strength,
+            tile_draw_rand: &mut self.tile_draw_rand,
             cloud_field: &self.cloud_field,
             // `Main.cloudBGAlpha` + the active `SkyManager` skies
             // (`DrawSurfaceBG` storm banks / slime / sandstorm / ambience):

@@ -108,7 +108,7 @@ pub const PREFIX_ID: &[(u16, &str)] = &[
     (97, "Scraggling"),
 ];
 
-/// `PrefixID.Count` (`PrefixID.cs:214`): 98 — 0 is the no-prefix slot.
+/// `PrefixID.Count` (`PrefixID.cs:206`): 98 — 0 is the no-prefix slot.
 pub const PREFIX_COUNT: usize = 98;
 
 /// `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:14` —

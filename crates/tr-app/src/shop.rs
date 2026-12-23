@@ -1,18 +1,18 @@
-//! The town shops — `Chest.SetupShop` (`Chest.cs:1360+`) and the shop
-//! pricing (`Player.GetItemExpectedPrice`, `Player.cs:35359-35389`). The
+//! The town shops — `Chest.SetupShop` (`Chest.cs:1356+`) and the shop
+//! pricing (`Player.GetItemExpectedPrice`, `Player.cs:35696-35735`). The
 //! vanilla opens a shop through `NPCInteractions.Shop(npcType, shopIndex)`
-//! (`NPCInteractions.cs:488-512`) — the `SetupShop` switch keys on the SHOP
-//! INDEX, not the NPC type (the Guide (22) offers no shop at all — the
-//! GuideTip/GuideReverseCrafting interactions only; the first seller is the
-//! Merchant (17) through the shop index 1).
+//! (`GameContent/NPCInteractions.cs:488-512`) — the `SetupShop` switch keys
+//! on the SHOP INDEX, not the NPC type (the Guide (22) offers no shop at
+//! all — the GuideTip/GuideReverseCrafting interactions only; the first
+//! seller is the Merchant (17) through the shop index 1).
 
 use crate::itemdata::ITEMS;
 use tr_core::{UnifiedRandom, World};
 
 /// The world state the stock gates read — `SetupShop`'s if-gates collapse
-/// into one struct the caller fills (the port's flags exist for all of
-/// these; the custom-seed gates sit constants-off).
-/// these; the halloween rows sit constants-off — no season system).
+/// into one struct the caller fills; the custom-seed, season
+/// (`halloween`/`xmas`) and progression gates are all fed from the
+/// `World`/event state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShopFlags {
     pub hard_mode: bool,
@@ -48,10 +48,6 @@ pub struct ShopFlags {
     pub mana_max_200: bool,
     pub coins_over_gold: bool,
     pub party_girl_present: bool,
-    /// `BirthdayParty.PartyIsUp` (`Chest.cs:1435`'s Merchant Rainbow
-    /// Glowstick row + `:2345-2358`'s Party Girl gift block) — the live
-    /// scheduler state (`world_events::party_is_up`), W4-f41 final sweep.
-    pub party_up: bool,
     pub downed_mech_any: bool,
     pub downed_mech_1: bool,
     pub downed_mech_2: bool,
@@ -103,12 +99,9 @@ pub struct ShopFlags {
     /// W4-d123: `NPC.AnyNPCs(108)` — the Wizard's presence (the Witch
     /// Doctor's 2999 row, `Chest.cs:2618`).
     pub wizard_present: bool,
-    /// W4-d123: `Main.time` — the Skeleton Merchant's 3004/8 clock row
-    /// (`Chest.cs:2887`'s `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0`).
-    pub world_time: f64,
     /// W4-d123: `Main.player[Main.myPlayer].ateArtisanBread`
     /// (`Player.cs:2048`) — the Skeleton Merchant's 5326 row
-    /// (`Chest.cs:2958`).
+    /// (`Chest.cs:2954`).
     pub ate_artisan_bread: bool,
     /// W4-d123: the Decor shop's / pylon tail's zone gates
     /// (`Chest.cs:2509-2612`/`:3472-3536`) — the player's biome zones the
@@ -143,11 +136,11 @@ pub struct ShopFlags {
     /// W4-d123: `position.Y < Main.worldSurface * 16.0` (`Chest.cs:3514`'s
     /// ocean-pylon surface conjunct).
     pub beach_above_surface: bool,
-    /// M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:555-558`'s
+    /// M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:540`'s
     /// `SecretSeed.vampirism.Enabled` write) — the Dryad's and the Bestiary
     /// Girl's vampirism rows (`Chest.cs:1733`/`:3403`).
     pub vampirism: bool,
-    /// `Main.infectedSeed` (`WorldGen.cs:560-562`, the `worldIsInfected`
+    /// `Main.infectedSeed` (`WorldGen.cs:544`, the `worldIsInfected`
     /// micro seed) — the Dryad arm's second conjunct (`Chest.cs:1733`).
     pub infected_seed: bool,
     /// `WorldGen.crimson` — the world's evil type; the Dryad's vampirism row
@@ -173,23 +166,23 @@ pub struct ShopFlags {
     /// `NPC.downedPirates` — the anniversary block's pirate-gated moon-phase
     /// rows (`Chest.cs:3449`).
     pub downed_pirates: bool,
-    /// `Main.time` (`Chest.cs:2887`): the Skeleton Merchant's early-hours
+    /// `Main.time` (`Chest.cs:2883`): the Skeleton Merchant's early-hours
     /// gate — `((time % 60.0) * 60.0) * 6.0 <= 10800.0` (verbatim; the
     /// first 30 ticks of every minute) sells the Ale (3004) over the Torch.
     pub time: f64,
-    /// W4-d122 shop 1: `Main.notTheBeesWorld` (`WorldGen.cs:11116`, the
+    /// W4-d122 shop 1: `Main.notTheBeesWorld` (`WorldGen.cs:11142`, the
     /// `SecretSeed.notTheBees` option) — the Merchant's Honey Dispenser
     /// block 4388 (`Chest.cs:1387`) and the jungle-row anniversary arm
     /// (`:1417`). Fed from `World.seeds`' `NOT_THE_BEES` bit.
     pub not_the_bees: bool,
     /// W4-d122 shop 1: `Main.IsItAHappyWindyDay` (`Main.cs:2903`, the
     /// sticky windy-day flag the port's `Wind.happy_windy_day` carries) —
-    /// the Pin Wheel 4074 (`Chest.cs:1422`'s `dayTime &&` conjunct).
+    /// the Pin Wheel 4074 (`Chest.cs:1418`'s `dayTime &&` conjunct).
     pub happy_windy_day: bool,
-    /// W4-d122 shop 2: `WorldGen.SavedOreTiers.Silver` (`WorldGen.cs:3289`)
+    /// W4-d122 shop 2: `WorldGen.SavedOreTiers.Silver` (`WorldGen.cs:3227`)
     /// — the world's rolled silver-tier ore id (9 = Silver, 168 = Tungsten;
-    /// `WorldGen.cs:11290`); the Arms Dealer's bullet split compares it to
-    /// 168 (`Chest.cs:1489`). Fed from `World.ore_tiers.silver`.
+    /// `WorldGen.cs:11295`/`:11317`); the Arms Dealer's bullet split compares
+    /// it to 168 (`Chest.cs:1489`). Fed from `World.ore_tiers.silver`.
     pub silver_ore_tier: i32,
     /// W4-d122 shop 5: `NPC.downedClown` (`Chest.cs:1849`) — the world's
     /// persisted latch (`World.downed_clown`, the `.wld` flags bit;
@@ -241,7 +234,6 @@ impl Default for ShopFlags {
             mana_max_200: false,
             coins_over_gold: false,
             party_girl_present: false,
-            party_up: false,
             downed_mech_any: false,
             downed_mech_1: false,
             downed_mech_2: false,
@@ -263,7 +255,6 @@ impl Default for ShopFlags {
             party_is_up: false,
             mechanic_present: false,
             wizard_present: false,
-            world_time: 0.0,
             ate_artisan_bread: false,
             zone_crimson: false,
             zone_corrupt: false,
@@ -306,9 +297,10 @@ impl ShopFlags {
     /// M5-SEED-2: the world-side feed of the custom-seed half — the two
     /// statics `Chest.SetupShop`'s vampirism gates read live
     /// (`Main.vampireSeed`/`Main.infectedSeed`, set by
-    /// `InitializeSecretSeeds` `WorldGen.cs:555-562`). The shop-open seam
-    /// (the port has no shop UI call yet) starts from this and fills the
-    /// scene flags; a classic world is exactly [`ShopFlags::default`].
+    /// `InitializeSecretSeeds` `WorldGen.cs:540`/`:544`). The shop-open seam
+    /// (`world_sim/npcs.rs`'s `try_open_town_shop_at_cursor`) starts from
+    /// this and fills the scene flags; a classic world is exactly
+    /// [`ShopFlags::default`].
     ///
     /// `crimson_world` reads the LIVE world evil type (W4-g69 doc-sweep:
     /// `World.crimson`, persisted in the `.wld` flags byte and the `.trwld`
@@ -332,9 +324,8 @@ impl ShopFlags {
             downed_plant_boss: world.downed_plant_boss,
             // W4-d123: the Skeleton Merchant's world-side gates — the
             // remix phase-2 split (`Chest.cs:2822-2831`) and the clock row
-            // (`:2887`).
+            // (`:2883`, fed as `time` below).
             remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
-            world_time: world.time,
             vampirism: world
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM),
@@ -348,8 +339,8 @@ impl ShopFlags {
                 && !world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
             downed_pirates: world.downed_pirates,
             time: world.time,
-            // `WorldGen.cs:11118-11121`: the three statics ride the seed
-            // options — the port's persisted `World.seeds` bits.
+            // `WorldGen.cs:11142-11147`: the seed-option statics ride the
+            // persisted `World.seeds` bits.
             anniversary_world: world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
@@ -375,10 +366,10 @@ impl ShopFlags {
             unlocked_princess: world.unlocked_princess,
             travel_stock: world.travel_shop,
             // W4-d122 shop 1: `Main.notTheBeesWorld` rides the seed options
-            // (`WorldGen.cs:11116`) — the port's persisted `World.seeds` bit.
+            // (`WorldGen.cs:11142`) — the port's persisted `World.seeds` bit.
             not_the_bees: world.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES),
-            // W4-d122 shop 2: the rolled silver tier (`WorldGen.cs:11268`/
-            // `:11290`) — the port's persisted `ore_tiers`.
+            // W4-d122 shop 2: the rolled silver tier (`WorldGen.cs:11295`/
+            // `:11317`) — the port's persisted `ore_tiers`.
             silver_ore_tier: world.ore_tiers.silver,
             // W4-d122 shop 4: `NPC.downedPirates` — the world's latch.
             // W4-d122 shop 5: the Clothier's cultist/frost latches.
@@ -416,7 +407,7 @@ pub struct ShopEntry {
     pub when: StockWhen,
     /// `Item.shopCustomPrice` — the per-row price override. The vanilla sets
     /// it on the Tavernkeep's rows (`Chest.cs:2972-3149`); it wins over the
-    /// instance value in `Item.GetStoreValue` (`Item.cs:49901-49908`).
+    /// instance value in `Item.GetStoreValue` (`Item.cs:42093-42100`).
     pub shop_custom_price: Option<i32>,
     /// `Item.shopSpecialCurrency` (`CustomCurrencyID.cs:5-11`) — -1 = the
     /// plain coin purse; the Tavernkeep's rows stamp the Defender Medals
@@ -447,7 +438,7 @@ pub struct ShopEntry {
     /// `SetDefaults` stock rows (the kind default prices them); the `104`
     /// ShopOverride wire sets it explicitly (`MessageBuffer.cs:3731`,
     /// W4-g50). `GetStoreValue` prefers `shopCustomPrice` over it
-    /// (`Item.cs:49901-49908`).
+    /// (`Item.cs:42093-42100`).
     pub value: Option<i32>,
 }
 
@@ -461,15 +452,13 @@ pub enum StockWhen {
     /// Machine half of the day/night pair.
     Day,
     BloodMoon,
-    /// W4-f40: `LanternNight.LanternsUp` (`Chest.cs:2309-2312`) — the Party
-    /// Girl's Release Lantern (4702) row.
-    LanternNight,
     DownedBoss3,
     DownedBoss2Or3OrHard,
     ZoneSnow,
     ZoneJungle,
-    /// `:1468-1475`'s inventory scan — the item appears when the player
-    /// carries `0` (the Flower Boots 930 → the 931/1614 rows).
+    /// `Chest.cs:1445-1455`'s 58-slot inventory scan — the item appears
+    /// when the player CARRIES the id (the Flower Boots 930 → the
+    /// 931/1614 rows).
     PlayerHasItem(u16),
     /// The blood-moon corruption rows (`Chest.cs:1585-1593`'s else branch —
     /// `!WorldGen.crimson`; W4-g69 doc-sweep: the live world flag gates it).
@@ -493,8 +482,6 @@ pub enum StockWhen {
     CrimsonWorld,
     /// The other half of the painting split — 3217 on a corruption world.
     CorruptionWorld,
-    /// `ZoneUnderworldHeight` (`:1710`) — constants-off until the scene
-    /// metrics' underworld flag reaches the shop call.
     /// `ZoneUnderworldHeight` (`:1710`) — W4-d123 wired it from the scene
     /// metrics (`zone_underworld_height`).
     ZoneUnderworld,
@@ -1102,11 +1089,7 @@ fn setup_shop_with_any(
             // `:2667-2670`: `Main.halloween` — the Tiki mask 1791.
             row(1791, StockWhen::Halloween),
         ],
-        // The Clothier (`Chest.cs:1814-1989`): the base 254/981; the day
-        // 242; the moon-phase hats; the full set in the tail — the v1
-        // carries the always-on rows (the moon-phase and the clown rows
-        // land with their flags).
-        // The Clothier (`Chest.cs:1814-1988`, the registry
+        // The Clothier (`Chest.cs:1810-1984`, the registry
         // `NPCInteractions.Shop(54, 5)`, `NPCInteractions.cs:492` —
         // `NPCID.Clothier = 54`): the day/night + moon-phase hats, the
         // clown/cultist/frost splits, the Tax Collector trio, the
@@ -1326,11 +1309,7 @@ fn setup_shop_with_any(
             // `:2785-2788` — `ZoneGraveyard` adds the mirror AFTER 5104.
             row(5577, StockWhen::ZoneGraveyard),
         ],
-        // The Wizard's shop (index 7, `Chest.cs:2004-2032`): the nine
-        // magic rows always; the hardmode blood-moon deck (5461) stays
-        // constants-off, the halloween hat (1739) rides the season flag
-        // (W4-f39, `:2027-2031`).
-        // The Wizard's shop (index 7, `Chest.cs:2004-2032`, the registry
+        // The Wizard's shop (index 7, `Chest.cs:2000-2028`, the registry
         // `NPCInteractions.Shop(108, 7)`, `NPCInteractions.cs:494` —
         // `NPCID.Wizard = 108`): the nine magic rows always, the
         // hardmode-blood-moon Crystal Ball deck and the halloween hat.
@@ -1693,13 +1672,10 @@ fn setup_shop_with_any(
             // The vampirism tail (`Chest.cs:3403-3406`).
             row(8, StockWhen::VampirismNotInfected),
         ],
-        // The Princess's shop (index 24, `Chest.cs:3409-3471`): the
-        /// 17 vanity dresses + the two slime-kings row + the Moon Lord's
-        /// hat + the tenth-anniversary block (W4-f39, `:3436-3468`).
-        // The Princess's shop (index 24, `Chest.cs:3409-3470`, the registry
+        // The Princess's shop (index 24, `Chest.cs:3412-3473`, the registry
         // `NPCInteractions.Shop(663, 24)`, `NPCInteractions.cs:511`): the
         // 18 always vanity rows, the two-slime-king 5266, the Moon Lord's
-        // hat 5044, then the TENTH-ANNIVERSARY block (`:3436-3468` — the
+        // hat 5044, then the TENTH-ANNIVERSARY block (`:3439-3471` — the
         // 1309/1859/1358 heads, the desert Magic Carpet 857, the blood-moon
         // 4144 and the hardmode+pirate moon-pair pets) BEFORE the always
         // 5088 tail. W4-d122 remainder census: the block replaces the
@@ -1725,19 +1701,19 @@ fn setup_shop_with_any(
             row(5228, StockWhen::Always),
             row(5266, StockWhen::DownedBothSlimes),  // `:3428-3431`
             row(5044, StockWhen::HardModeMoonlord),  // `:3432-3435`
-            // The anniversary block (`:3436-3468`).
-            row(1309, StockWhen::AnniversaryWorld),  // `:3438`
-            row(1859, StockWhen::AnniversaryWorld),  // `:3439`
-            row(1358, StockWhen::AnniversaryWorld),  // `:3440`
-            row(857, PRINCESS_ANN_DESERT),           // `:3441-3444`
-            row(4144, PRINCESS_ANN_BLOOD),           // `:3445-3448`
-            // `:3449-3467`: hardmode + downedPirates, then one pet per
+            // The anniversary block (`:3439-3471`).
+            row(1309, StockWhen::AnniversaryWorld),  // `:3441`
+            row(1859, StockWhen::AnniversaryWorld),  // `:3442`
+            row(1358, StockWhen::AnniversaryWorld),  // `:3443`
+            row(857, PRINCESS_ANN_DESERT),           // `:3444-3447`
+            row(4144, PRINCESS_ANN_BLOOD),           // `:3448-3451`
+            // `:3452-3469`: hardmode + downedPirates, then one pet per
             // moon pair — 2584/854/855/905.
             row(2584, PRINCESS_ANN_PET_PAIR0),
             row(854, PRINCESS_ANN_PET_PAIR1),
             row(855, PRINCESS_ANN_PET_PAIR2),
             row(905, PRINCESS_ANN_PET_PAIR3),
-            row(5088, StockWhen::Always),            // `:3469` the tail
+            row(5088, StockWhen::Always),            // `:3472` the tail
         ],
         // The Golfer's shop (index 22, `Chest.cs:3156-3262`): the golf
         // gear — the clubs, the cup flags, the tees/balls, the signs, the
@@ -3150,8 +3126,8 @@ pub fn resolve_stock_entries_moon_any(
 
 /// The live shop-open view with the multiplayer-client state (`Chest.cs:2252`/
 /// `:2748`): `net_client` is `Main.netMode == 1` (`bug_net::app_net_mode(app)
-/// == 1`) and `team_nonzero` is `Main.player[Main.myPlayer].team != 0`. The
-/// feed change that passes them from `world_sim/npcs.rs` is still open.
+/// == 1`) and `team_nonzero` is `Main.player[Main.myPlayer].team != 0`.
+/// `world_sim/npcs.rs`'s shop-open seam feeds both from the live app.
 pub fn resolve_stock_entries_moon_any_net(
     shop_index: u32,
     flags: &ShopFlags,

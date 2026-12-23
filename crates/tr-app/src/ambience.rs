@@ -659,7 +659,7 @@ impl Ambience {
     /// 60 Hz like the original's update cadence (the rain accumulator
     /// precedent), so a variable display rate does not drift the frame
     /// counter. One tick runs the entity walk (`AmbientSky.Update`, `:1371-1400`)
-    /// then the scheduler (`AmbienceServer.Update`, `:96-128`) and drains the
+    /// then the scheduler (`AmbienceServer.Update`, `:96-129`) and drains the
     /// tick's queued spawns. The scheduler's draws ride the bare `Main.rand`
     /// stand-in (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
     /// every `SwapRandom` block — `NamedRngs::global()`).
@@ -2397,7 +2397,7 @@ mod tests {
         // The census twin: exactly the five C# draws, in order, on a fresh
         // stream with the same seed.
         let mut twin = UnifiedRandom::new(seed);
-        let reset = twin.next_range(600, 7200); // ResetSpawnTime (:130-137)
+        let reset = twin.next_range(600, 7200); // ResetSpawnTime (:131-138)
         let _ = twin.next_max(1); // FindPlayerThatCanSeeBackgroundAmbience (:170-178)
         let _ = twin.next_max(5); // the priority trick (:117-123)
         let _ = twin.next_max(1); // source2.ElementAt(Next(num)) (:126) — pool [Vulture]
@@ -2931,6 +2931,29 @@ mod tests {
             twin.next_range(600, 7200) / 2
         );
         assert_eq!(rng, twin, "the halving consumes no extra draw");
+    }
+
+    /// World-swap re-arm (`App::swap_world` -> `Main.cs:6763-6765`): the
+    /// `AmbienceServer` ctor pays one `Next(600, 7200)` on the carried global
+    /// stream, the entity list restarts empty, and the `AmbientSky` singleton's
+    /// `_frameCounter` survives (`Reset()` is empty, `AmbientSky.cs:1421-1423`).
+    #[test]
+    fn rearmed_at_world_load_keeps_the_frame_counter_and_pays_one_draw() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let mut amb = Ambience::new();
+        amb.spawn(&c, BirdsV, 5);
+        for _ in 0..3 {
+            amb.update_entities(1.0 / 60.0, &c);
+        }
+        assert_eq!(amb.frame_counter, 3);
+        let mut rng = UnifiedRandom::new(17);
+        let mut twin = UnifiedRandom::new(17);
+        let amb = amb.rearmed_at_world_load(&mut rng, false);
+        assert_eq!(amb.updates_until_next_attempt, twin.next_range(600, 7200));
+        assert_eq!(rng, twin, "exactly one ctor draw on the carried stream");
+        assert_eq!(amb.frame_counter, 3, "the singleton counter survives the swap");
+        assert!(amb.entities.is_empty(), "entities restart empty");
     }
 
     /// c1863 — `SkyManager.Instance.Update` (`Main.cs:17414`) walks

@@ -10,13 +10,13 @@
 //! `impl Player` blocks at the bottom wire it into the fixed step (the
 //! per-tick block is `Player.cs:26623-26688`).
 //!
-//! Scope (M2-MOUNT-1..3 + the self-contained ability halves): all the vanilla
-//! `MountData` rows — the ground mounts, the hover/flyer rows (M2-MOUNT-2)
-//! and the 27 minecart rows (`SetAsMinecart` `Mount.cs:2752-2804`, SuperCart —
-//! M2-MOUNT-3) — plus the state/equip core. Out of scope: the net sync (msg 13
-//! — no multiplayer), the draw path (Phase 5 of the plan), the `UseDrill`
-//! mining write (`Mount.cs:3071-3191`) and the Santank (46) ability
-//! (M2-MOUNT-4).
+//! Scope (M2-MOUNT-1..4): all the vanilla `MountData` rows — the ground
+//! mounts, the hover/flyer rows (M2-MOUNT-2) and the 27 minecart rows
+//! (`SetAsMinecart` `Mount.cs:2752-2804`, SuperCart — M2-MOUNT-3) — plus the
+//! state/equip core and the Scutlix (9) / Santank (46) / Drill (8)
+//! self-contained ability halves. Out of scope: the net sync (msg 13 — no
+//! multiplayer), the draw path (Phase 5 of the plan) and the `UseDrill` mining
+//! write (`Mount.cs:3071-3191`).
 //!
 //! W4-d8 DOC-SWEEP (3)/(4) exception: the Scutlix (9) ability's
 //! SELF-CONTAINED half is ported here — `AimAbility`'s head aim
@@ -2710,7 +2710,7 @@ impl MountState {
     ) {
         self.update_frame_with_state(
             state, state, vx, vy, just_jumped, control_down, sliding, dash, dash_delay, grappling,
-            false, false,
+            false, false, false,
         );
     }
 
@@ -2718,6 +2718,11 @@ impl MountState {
     /// branch: the C# stores `_frameState = state` once (`Mount.cs:3619`) and the
     /// per-type extras may rewrite only the LOCAL `state` (`:3782`, `:3950`).
     /// `wet` is `Player.wet` (the LavaShark (49) extras head, `:3734`).
+    /// `wing_gate` is the Velociraptor (54) wing-animation gate of
+    /// `UpdateFrame_Velociraptor` (`:4564-4565`): `(num2 > 0 &&
+    /// !ArmorIDs.Wing.Sets.AlwaysAnimated[num2]) ||
+    /// ShouldDrawWingsThatAreAlwaysAnimated(ignoreMounts: true)`, computed by
+    /// the caller from `Player.wings`/`wingsLogic`.
     pub(crate) fn update_frame_with_state(
         &mut self,
         state: i32,
@@ -2732,6 +2737,7 @@ impl MountState {
         grappling: bool,
         wet: bool,
         is_display_doll_or_inanimate: bool,
+        wing_gate: bool,
     ) {
         let Some(row) = self.data() else { return };
         // `:3613-3641`: a state change resets the counter — unless the row is
@@ -2788,17 +2794,15 @@ impl MountState {
         // `:3667-4172` — the per-type extras head, pure subset: the state
         // re-routes (55 sliding/4/1/5, 56 dash/2, 52 4, 5 reset, 7 force 2,
         // 48 force 1, 49 wet, 54 4→3/2 + fly promotion, 61 4→2) and the
-        // 9/17/39/46/50 `_frameExtra` ramps. The rotation/world tails need
-        // `Player` state the animator does not receive — blocked cross-file
-        // (player.rs `mount_update_frame`), F177 c0790/c0792 PARTIAL:
-        //   8 Drill  `Mount.cs:3823-3872` tile-slope `fullRotation` tilt
-        //            (`Collision.GetTileRotation` + `Player.fullRotation`);
-        //   43 Pogo   `Mount.cs:3748-3762` tilt/trick rotation
-        //            (`isPerformingPogostickTricks`, `Player.cs:2702`/`:20806`);
-        //   49 Shark  `Mount.cs:3732-3747` `fullRotation`/`fullRotationOrigin`.
-        // F016 c0791 PARTIAL: 17 Golf Cart `Mount.cs:4667-4672` wheel dust +
-        //           headlight (cross-file dust/light sinks; see the kind-17
-        //           arm below and `frame_extras`' doc).
+        // 9/17/39/46/50 `_frameExtra` ramps. The rotation tails (8 Drill
+        // `Mount.cs:3823-3872` tile-slope tilt via `Collision.GetTileRotation`,
+        // 43 Pogo `:3748-3762` trick/lean tilt, 49 Shark `:3732-3747`
+        // `fullRotation`/`fullRotationOrigin`) write `Player.fullRotation` and
+        // run in `player.rs` `mount_update_frame`; the 17 Golf Cart tail
+        // (`:4667-4672`) — two `EmitGolfCartWheelDust` probes (state not
+        // 2/0/3/4) + the every-tick `EmitGolfCartlight` — is queued from
+        // `frame_extras`' kind-17 arm, with the 5-ray headlight fed by
+        // `player_lights::golf_cart_lights`.
         let mut state = frame_branch;
         match self.kind {
             55 => {
@@ -2987,28 +2991,19 @@ impl MountState {
             }
             54 => {
                 // `UpdateFrame_Velociraptor` (`Mount.cs:4556-4573`): the
-                // swimming state rewrites to flying while the wings are
-                // latched (`_mountSpecificData.allowedToFly`, `:4559-4562`)
-                // and the air/flying pair promotes to flying while allowed.
-                // The C# joins that promotion with the wing-animation gate
-                // (`wings`/`wingsLogic` + `AlwaysAnimated`, `:4564-4565`):
-                // `num2 = wings > 0 ? wings : wingsLogic; (num2 > 0 &&
-                // !AlwaysAnimated[num2]) || ShouldDrawWingsThatAreAlwaysAnimated(
-                // ignoreMounts: true)`. That needs `Player.wings` and
-                // `ShouldDrawWingsThatAreAlwaysAnimated` (vy/grapple/wet/
-                // can-float), while the animator only gets the latched
-                // `wingsLogic > 0` (`:3003`) — blocked cross-file (player.rs),
-                // F177 c0793 PARTIAL: the port still promotes on
-                // `selective_allowed_to_fly` alone.
+                // swimming state rewrites via `allowedToFly` (`:4559-4562`),
+                // then the air/flying pair promotes to flying only while the
+                // wing-animation gate holds (`:4563-4568`); otherwise state 3
+                // demotes to 2 (`:4569-4572`).
                 if state == FRAME_SWIMMING {
                     state = if self.selective_allowed_to_fly {
                         FRAME_FLYING
                     } else {
                         FRAME_IN_AIR
                     };
-                } else if (state == FRAME_IN_AIR || state == FRAME_FLYING)
-                    && self.selective_allowed_to_fly
-                {
+                }
+                let num = state == FRAME_IN_AIR || state == FRAME_FLYING;
+                if num && self.selective_allowed_to_fly && wing_gate {
                     state = FRAME_FLYING; // `:4563-4568`
                 } else if state == FRAME_FLYING {
                     state = FRAME_IN_AIR; // `:4569-4572`

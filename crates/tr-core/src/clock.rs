@@ -5,13 +5,14 @@
 //! at tick 621355968000000000. `DateTime.ToBinary` (the form both file formats
 //! store) packs the ticks with a 2-bit kind in bits 62-63: `Utc` = `01`
 //! (bit 62 set), `Local` = `10` (bit 63 set, ticks offset-adjusted),
-//! `Unspecified` = `00`. The port owns no time zone database, so every stamp
-//! it writes is **Utc** — `CreationTime`'s C# source is `DateTime.Now`
-//! (`WorldFile.CreateMetadata:604`, kind Local); the port's Utc stand-in is a
-//! documented deviation (ANALYSIS "The save files' wall clock"). Reads mask
-//! the kind bits off (`DateTime.FromBinary`'s Utc arm); a Local-kind value
-//! from a foreign file is read as its stored ticks without the offset
-//! round-trip (the same deviation, read side).
+//! `Unspecified` = `00`. `CreationTime`'s C# source is `DateTime.Now`
+//! (`WorldFile.CreateMetadata:604`, Local kind): .NET stores `Ticks - offset`
+//! (the UTC ticks) under bit 63, so the port writes the same UTC ticks with
+//! the Local kind bit (`local_now_binary`). `LastPlayed` (`:1268`) and the
+//! mtime fallbacks stay Utc-kind (`utc_now_binary`). Reads mask the kind bits
+//! off (`DateTime.FromBinary`): a stamp is read as its stored UTC ticks
+//! without the local-offset round-trip (the display path shifts to the
+//! host's local calendar).
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const TICKS_AT_UNIX_EPOCH: i64 = 621_355_968_000_000_000;
 /// `DateTimeKind.Utc`'s `ToBinary` flag (bit 62).
 const KIND_UTC: i64 = 0x4000_0000_0000_0000;
+/// `DateTimeKind.Local`'s `ToBinary` flag (bit 63).
+const KIND_LOCAL: i64 = 0x8000_0000_0000_0000u64 as i64;
 /// The two kind bits `ToBinary` may set (bits 62-63).
 const KIND_MASK: i64 = 0xC000_0000_0000_0000u64 as i64;
 
@@ -31,6 +34,12 @@ pub fn unix_to_ticks(secs: u64, subsec_nanos: u32) -> i64 {
 /// `DateTime.ToBinary` for a Utc-kind value: ticks with bit 62 set.
 pub fn to_binary_utc(ticks: i64) -> i64 {
     ticks | KIND_UTC
+}
+
+/// `DateTime.ToBinary` for a Local-kind value: the UTC ticks with bit 63 set
+/// (C# `DateTime.Now.ToBinary()` stores `Ticks - utcOffset`, the UTC ticks).
+pub fn to_binary_local(ticks: i64) -> i64 {
+    ticks | KIND_LOCAL
 }
 
 /// `DateTime.FromBinary`'s tick extraction: the kind bits masked off (the
@@ -47,6 +56,15 @@ pub fn utc_now_binary() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     to_binary_utc(unix_to_ticks(now.as_secs(), now.subsec_nanos()))
+}
+
+/// `DateTime.Now.ToBinary()` right now (`WorldFile.cs:604`,
+/// `WorldFile.CreateMetadata`) — the Local-kind twin of [`utc_now_binary`].
+pub fn local_now_binary() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    to_binary_local(unix_to_ticks(now.as_secs(), now.subsec_nanos()))
 }
 
 /// One `SystemTime` stamp as .NET ticks without the Unix-epoch floor: a
@@ -77,14 +95,14 @@ pub fn file_mtime_binary(path: &Path) -> Option<i64> {
 }
 
 /// `File.GetCreationTime(path).ToBinary()` — the pre-141 `.wld` fallback
-/// (`WorldFile.cs:733`). `GetCreationTime` returns a Local-kind DateTime;
-/// the port's Utc stand-in matches [`utc_now_binary`]'s documented deviation.
+/// (`WorldFile.cs:733`). `GetCreationTime` returns a Local-kind DateTime, so
+/// the stamp carries bit 63 like [`local_now_binary`].
 /// A pre-1970 creation stamp (Windows FILETIME starts 1601-01-01) stays a
 /// valid stamp below [`TICKS_AT_UNIX_EPOCH`] ([`system_time_to_ticks`]).
 /// `None` only when the platform/filesystem does not expose a creation time.
 pub fn file_created_binary(path: &Path) -> Option<i64> {
     let created = std::fs::metadata(path).ok()?.created().ok()?;
-    Some(to_binary_utc(system_time_to_ticks(created)))
+    Some(to_binary_local(system_time_to_ticks(created)))
 }
 
 #[cfg(test)]
@@ -119,6 +137,18 @@ mod tests {
         let a = utc_now_binary();
         assert_ne!(a & KIND_UTC, 0, "the Utc kind bit is set");
         assert!(from_binary_ticks(a) > TICKS_AT_UNIX_EPOCH);
+    }
+
+    #[test]
+    fn w4_c43_local_now_carries_the_local_kind_bit() {
+        let a = local_now_binary();
+        assert_ne!(a & KIND_LOCAL, 0, "the Local kind bit is set (bit 63)");
+        assert_eq!(a & KIND_UTC, 0, "the Utc kind bit stays clear");
+        assert!(from_binary_ticks(a) > TICKS_AT_UNIX_EPOCH);
+        assert_eq!(
+            to_binary_local(TICKS_AT_UNIX_EPOCH),
+            TICKS_AT_UNIX_EPOCH | KIND_LOCAL
+        );
     }
 
     /// c2970 — `WorldFile.cs:321` `File.GetLastWriteTimeUtc` and `:733`

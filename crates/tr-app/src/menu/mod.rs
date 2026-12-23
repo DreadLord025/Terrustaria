@@ -405,14 +405,15 @@ fn menu_row_tint(
 const VERSION_NUMBER: &str = "v1.4.6.2";
 
 /// `Main.DrawMenu`'s `num114` (`Main.cs:53258-53268`): `0` off the title
-/// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`).
-/// The social-media strip itself (`Main.cs:53465-53474`, the 8
+/// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`),
+/// and `0` in a drunk world (`!WorldGen.drunkWorldGen && menuMode == 0` gates
+/// the bump). The social-media strip itself (`Main.cs:53465-53474`, the 8
 /// `TitleLinkButton` icons) is not drawn — recorded as an accepted deviation
 /// in `docs/ANALYSIS.md` (AUDIT 4 c6563) — but the vanilla line position is
 /// kept (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`, which
 /// suppresses both, is the `Menu::drunk_world` gate in `draw`.
-fn version_up_bump(page: Page) -> f32 {
-    if page == Page::Main {
+fn version_up_bump(page: Page, drunk_world: bool) -> f32 {
+    if page == Page::Main && !drunk_world {
         32.0
     } else {
         0.0
@@ -422,15 +423,17 @@ fn version_up_bump(page: Page) -> f32 {
 /// `CreditsRollSky.cs:73-77` (`300 * UIScale/Zoom` on the main menu, 300 at
 /// 1x) + `CreditsRollComposer.cs:70-73` (`Vector2.UnitY * 80f` when `!inGame`)
 /// + `:330` (`anchorOffset.Y -= 40f`): a text line peaks with its CENTRE at
-/// y = 300 + 80 - 40 = 340.
-const CREDITS_ANCHOR_Y: f32 = 340.0;
+/// y = 300 * UIScale / Zoom + 80 - 40 (340 at the 1x / 1x default).
+fn credits_anchor_y(ui_scale: f32, zoom_y: f32) -> f32 {
+    300.0 * ui_scale / zoom_y + 80.0 - 40.0
+}
 
 /// Top-left y for `push_font_text` of one credits line: `Segments.cs:48-63`
 /// puts `position` at `anchor + (0, d * 0.75) + anchorOffset` and draws with
 /// `origin = MeasureString * 0.5` at `baseScale = 0.7`, so the line is centred
 /// vertically around `position.Y` (`d = peak - t`).
-fn credits_line_top(d: f32, line_spacing: f32, scale: f32) -> f32 {
-    CREDITS_ANCHOR_Y + d * 0.75 - line_spacing * scale * 0.5
+fn credits_line_top(anchor_y: f32, d: f32, line_spacing: f32, scale: f32) -> f32 {
+    anchor_y + d * 0.75 - line_spacing * scale * 0.5
 }
 
 /// `CreditsRollComposer.FillSegments` (`CreditsRollComposer.cs:61-165`) for the
@@ -442,9 +445,8 @@ fn credits_line_top(d: f32, line_spacing: f32, scale: f32) -> f32 {
 /// 210-frame gap; Localization -> SpecialThanks has no scene (one 210 gap,
 /// `:153-155`), SpecialThanks -> Dedication is `num3 * 2` (`:156`),
 /// Dedication -> EndingNotes wraps the Princess scene (`:157-161`), and after
-/// EndingNotes come `num6 = 450` plus 10 frames (`:162-163`). The port's own
-/// credit block sits where EndingNotes starts and pushes EndingNotes one
-/// 210-frame gap later. The scene sprites/NPCs themselves are not drawn — their
+/// EndingNotes come `num6 = 450` plus 10 frames (`:162-163`).
+/// The scene sprites/NPCs themselves are not drawn — their
 /// `totalTime` stays in the timeline as a placeholder so the text cadence
 /// matches C# (documented deviation).
 fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
@@ -499,7 +501,7 @@ fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
             14 => GAP,                       // Localization -> SpecialThanks (`:153-155`)
             15 => GAP * 2.0,                 // SpecialThanks -> Dedication (`:156`)
             16 => GAP + PRINCESS_TIME + GAP, // Dedication -> EndingNotes (`:157-161`)
-            _ => GAP,                        // port credit block -> EndingNotes
+            _ => GAP,                        // unreachable: EndingNotes is the last segment
         };
         block += 1;
     }
@@ -959,6 +961,17 @@ impl Menu {
         self.pending_cue = Some("Menu_Tick");
     }
 
+    /// True while the legacy menu is on one of the four `Main.GetInputText`
+    /// pages (`Main.cs:52114`, `:52277`, `:50017`, `:49894`): the search-bar /
+    /// menu per-frame Backspace poll (`text_field_tick`) owns the field then.
+    pub fn editing_text(&self) -> bool {
+        !self.connecting
+            && matches!(
+                self.page,
+                Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword
+            )
+    }
+
     /// The first focusable row — headers are drawn only (`array[i] = true`,
     /// `Main.cs:53176-53180`) and the C# navigator never lands on them
     /// (`GamepadMainMenuHandler.MenuItemPositions` skips `array`/`array2`,
@@ -1019,6 +1032,21 @@ impl Menu {
             } else {
                 self.selected = i;
                 self.focus_keyboard = true;
+                // AUDIT 4 c6534 — the menuMode 27/272727 capture re-latches
+                // `setKey = selectedMenu` (`Main.cs:51913-51916`,
+                // `:51820-51823`) while a capture is open: moving the pointer
+                // onto another bind row retargets the `_` row (Reset/Back
+                // keep the latch and handle their own click).
+                if self.set_key.is_some() {
+                    let bind_count = match self.page {
+                        Page::Keybindings => self.keybinds.len(),
+                        Page::MapKeys => self.map_binds.len(),
+                        _ => 0,
+                    };
+                    if i < bind_count {
+                        self.set_key = Some(i);
+                    }
+                }
             }
         }
         // `focusMenu = -1` is re-derived from the pointer every `DrawMenu`
@@ -1026,6 +1054,27 @@ impl Menu {
         // must not keep the last row focused (arrow keys re-arm it).
         if self.hover.is_none() {
             self.focus_keyboard = false;
+        }
+    }
+
+    /// Re-derives [`Menu::hover`] from the stored pointer against the boxes
+    /// the last draw pass built (`Main.cs:52479` re-runs the row hit test from
+    /// `mouseX`/`mouseY` every `DrawMenu`). Unlike [`Menu::update_hover`] it
+    /// does not clear `focus_keyboard` when the pointer is over empty space,
+    /// so arrow-key focus survives a resting pointer (AUDIT 4 c6536).
+    fn refresh_hover_from_mouse(&mut self) {
+        self.hover = self.boxes.iter().rposition(|b| {
+            self.mouse.x > b[0]
+                && self.mouse.x < b[0] + b[2]
+                && self.mouse.y > b[1]
+                && self.mouse.y < b[1] + b[3]
+        });
+        if let Some(i) = self.hover {
+            if self.items().get(i).map_or(true, |item| item.header) {
+                self.hover = None;
+            } else {
+                self.selected = i;
+            }
         }
     }
 
@@ -1176,13 +1225,17 @@ impl Menu {
         }
     }
 
-    /// Draws the menu over the paused world.
+    /// Draws the menu over the paused world. `ui_scale` and `bg_zoom` are the
+    /// live `Main.UIScaleMatrix.M22` and `Main.BackgroundViewMatrix.Zoom.Y`
+    /// (`CreditsRollSky.cs:76`).
     pub fn draw(
         &mut self,
         r: &mut SpriteRenderer,
         lookups: &assets::Lookups,
         screen: Vec2,
         dt: f32,
+        ui_scale: f32,
+        bg_zoom: f32,
     ) {
         self.step_animation(dt);
         // `Main.PendingResolutionWidth = Main.screenWidth; ...` (`Main.cs
@@ -1214,7 +1267,7 @@ impl Menu {
         // before the logo and unclipped, like the sky-layer background (AUDIT 4
         // c6582; scene sprites/NPCs still unported — documented deviation).
         if self.page == Page::Credits {
-            self.draw_credits(r, lookups, screen, dt);
+            self.draw_credits(r, lookups, screen, dt, ui_scale, bg_zoom);
         }
 
         // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
@@ -1368,6 +1421,12 @@ impl Menu {
             push_font_text(r, font, top[0], top[1], scale_now, tint, &item.label);
         }
 
+        // `Main.cs:52479` re-derives `focusMenu` from `mouseX`/`mouseY` on
+        // every `DrawMenu`: refresh `hover` from the stored pointer against
+        // the boxes just built so the row under a stationary pointer is
+        // focused immediately after a page change too (AUDIT 4 c6536).
+        self.refresh_hover_from_mouse();
+
         // `Main.DrawVersionNumber` (`Main.cs:53476-53513`): five passes at
         // `color.A * 0.3f` (255 → truncated 76, `:53492`) — the four ±2 px
         // black shadow passes (`:53495-53510`) and the colour pass that starts
@@ -1384,7 +1443,10 @@ impl Menu {
             let h = ui.line_spacing;
             // The social-media strip itself is unported, but the vanilla line
             // position keeps `upBump = 32` on `Page::Main`.
-            let (x, y) = (10.0, screen.y - h - 2.0 - version_up_bump(self.page));
+            let (x, y) = (
+                10.0,
+                screen.y - h - 2.0 - version_up_bump(self.page, self.drunk_world),
+            );
             let alpha = 76.0 / 255.0;
             // `color.R = (255 + b) / 2`, then `color.G = color.B =
             // (255 + color.R) / 2` off the mutated R (`:53488-53490`).
@@ -1433,19 +1495,6 @@ impl Menu {
             );
             note_y -= 24.0;
         }
-        if self.connecting {
-            let msg = "Connecting…";
-            let w = hud_text_width(r, lookups, msg, 1.0);
-            hud_text(
-                r,
-                lookups,
-                (screen.x - w) * 0.5,
-                screen.y * 0.5 - 10.0,
-                1.0,
-                [1.0, 0.9, 0.5, 1.0],
-                msg,
-            );
-        }
         if let Some(status) = &self.status {
             let w = hud_text_width(r, lookups, status, 0.9);
             hud_text(
@@ -1464,7 +1513,7 @@ impl Menu {
     /// (`Segments.LocalizedTextSegment`, `Segments.cs:40-65`) on the composer's
     /// `FillSegments` timeline (`CreditsRollComposer.cs:61-165`). Drawn before
     /// the logo like the sky-layer roll, without a scissor rectangle — each
-    /// line fades in from alpha 0 at centre y = 340 + 250 * 0.75 — at the Death
+    /// line fades in from alpha 0 at centre y = anchor + 250 * 0.75 at the Death
     /// font, scale 0.7, white over the hue-cycling shadow, with the sky's
     /// `DisplayOpacity` fade (`CreditsRollSky.cs:42-47`). The interleaved scene
     /// segments contribute their `totalTime` to the timeline but their
@@ -1475,6 +1524,8 @@ impl Menu {
         lookups: &assets::Lookups,
         screen: Vec2,
         dt: f32,
+        ui_scale: f32,
+        bg_zoom: f32,
     ) {
         let Some(font) = lookups.death_font.as_ref() else {
             return;
@@ -1512,6 +1563,7 @@ impl Menu {
         // `CreditsRollSky.cs:73-77`: the main-menu anchor X is the screen
         // centre (`anchorOffset.X = 0` for `!inGame`, `:72` + `:330`).
         let cx = screen.x * 0.5;
+        let anchor_y = credits_anchor_y(ui_scale, bg_zoom);
         let scale = 0.7;
         let opacity = self.credits_opacity;
         for (i, line) in lines.iter().enumerate() {
@@ -1526,7 +1578,7 @@ impl Menu {
             }
             // `Segments.cs:48-63`: origin = `MeasureString * 0.5` at
             // `baseScale = 0.7`, so the line is drawn about its vertical centre.
-            let y = credits_line_top(d, font.line_spacing, scale);
+            let y = credits_line_top(anchor_y, d, font.line_spacing, scale);
             // `float num6 = 1f - (1f - num3) * (1f - num3)` (`Segments.cs:61`);
             // the shadow and the text both scale by `info.DisplayOpacity`.
             let num6 = 1.0 - (1.0 - ramp) * (1.0 - ramp);
@@ -3205,12 +3257,38 @@ mod tests {
         // (`Main.cs:51907-51912`); Back opens 11 (`:51901-51906`).
         let mut m = menu(Page::Keybindings);
         m.keybinds[0] = "F3".into();
+        m.keybinds[5] = "X".into();
         m.set_key = Some(3);
         m.activate(14);
         assert_eq!(m.keybinds[0], "W");
+        // `ResetKeyBindings` restores `cThrowItem = "T"` (`Main.cs:53916`).
+        assert_eq!(m.keybinds[5], "T");
         assert_eq!(m.set_key, None);
         m.activate(15);
         assert_eq!(m.page, Page::Settings);
+    }
+
+    /// AUDIT 4 c6534 — the capture re-latches `set_key` from the hovered bind
+    /// row (`Main.cs:51913-51916`, `:51820-51823`), so moving the pointer to
+    /// another bind row while `_` is waiting retargets the capture; Reset and
+    /// Back do not re-latch.
+    #[test]
+    fn bind_capture_retargets_to_the_hovered_bind_row() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = menu(Page::Keybindings);
+        m.activate(0);
+        assert_eq!(m.set_key, Some(0));
+        m.boxes = (0..16)
+            .map(|i| [0.0, 176.0 + 22.0 * i as f32, 200.0, 20.0])
+            .collect();
+        m.update_hover(Vec2::new(10.0, 176.0 + 22.0 * 3.0 + 5.0));
+        assert_eq!(m.set_key, Some(3), "hover retargets the capture");
+        assert_eq!(m.items()[0].label, "Up                W");
+        assert_eq!(m.items()[3].label, "Right             _");
+        m.key(winit::keyboard::KeyCode::KeyK);
+        assert_eq!(m.keybinds[3], "K");
+        assert_eq!(m.keybinds[0], "W");
     }
 
     #[test]
@@ -4729,9 +4807,13 @@ mod tests {
         // Typing stays silent under the overlay.
         m.character('x');
         assert_eq!(m.take_cue(), None);
-        // Once the overlay clears, the page's own semantics return.
+        // Once the overlay clears, the page's own semantics return
+        // (`JoinPassword` Back/Escape runs `CanceledGivingServerPassword`).
         m.connecting = false;
-        assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::None));
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Escape),
+            Action::CancelGivingPassword
+        ));
     }
 
     /// W4-g22 DOC-SWEEP witness — the 200/201 pages' rows and cues:

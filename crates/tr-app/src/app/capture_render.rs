@@ -143,6 +143,10 @@ pub(crate) struct CaptureWorld<'a> {
     pub orb_ctx: &'a tr_core::particles::SpawnCtx,
     /// `Main.gamePaused` (`Main.cs:38427`).
     pub game_paused: bool,
+    /// `TileDrawing._rand` (`TileDrawing.cs:104/:191`): the App's persistent
+    /// `UnifiedRandom` stand-in, shared by the foliage leaf/light gates and
+    /// the drip gate (c20045-c20057).
+    pub tile_draw_rand: &'a mut tr_core::UnifiedRandom,
     /// `MoonLordScreenShaderData.LatestFilterStrength`.
     pub latest_filter_strength: f32,
     /// The capture's biome background-index override inputs
@@ -1693,6 +1697,7 @@ fn draw_capture_tiles(
         // `_perspectivePlayer` (`TileDrawing.cs:475`): live tile flags only;
         // the entity `player` arg above stays `None`.
         cw.perspective_player,
+        cw.tile_draw_rand,
     )
 }
 

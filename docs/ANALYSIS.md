@@ -24841,7 +24841,13 @@ extension, and `Path.GetFullPath("<dir>\CON.wld")` returns a normal path (only
 a bare `CON`/`NUL` becomes `\\.\`), so vanilla would create `CON.wld`. On
 Windows that name is the console device, so the port appends `_` to a reserved
 device stem (`CON` -> `CON_.trwld`, and likewise `NUL`/`AUX`/`PRN`/`COM1-9`/
-`LPT1-9`) to keep `File::create`/`rename` writing a real file. The sanitizer
+`LPT1-9`) to keep `File::create`/`rename` writing a real file. The same guard runs
+on player stems in `player_path_in_dir` (`CON` -> `CON_.plr`); the C#
+`GetPlayerPathFromName` `\\.\` guard (`Main.cs:5091-5094`) is equally dead for an
+absolute `<PlayerPath>\CON.plr`, so vanilla would use `CON.plr`. Both guards are
+`cfg(windows)`-only (c28707) and both tests (`get_world_path_escapes_reserved_device_names`,
+`get_player_path_escapes_reserved_device_names`) are deviation contracts, not C#
+parity. The sanitizer
 also uses the Windows invalid-character set on every host (the shipped target),
 so Unix would map `:`/`*` where vanilla keeps them.
 
@@ -29423,7 +29429,7 @@ at tick 621355968000000000), and `ToBinary` packs a 2-bit kind into bits
   uniqueness-per-creation contract are what the format needs.
 - **The WorldId roll stays out of the worldgen streams.** The C# rolls
   `WorldId = genRand.Next(int.MaxValue)` mid-`GenerateWorld`
-  (`WorldGen.cs:11337`); inserting that draw into the port's frozen
+  (`WorldGen.cs:11364`); inserting that draw into the port's frozen
   contract streams would move every world hash, so the creation tails roll
   it from a fresh `identity_rng()` (same value range) after generation.
 The world identity lands as: the creation tails (`create_world_in`,
@@ -30205,6 +30211,15 @@ Five more residuals landed the e18d sweep and are re-folded onto this union
    own copy (S1-E-19 wave B, `LegacyLighting.map_delay`). D22's `mapDelay` half
    closed. Witness: 1 map; 6 existing witnesses re-pinned with `map_delay = 0`
    (e18's 5 + the union-only empty-intersect witness).
+   *Deliberate deviation (audit 4 c6437):* `ExportToMiniMap`'s empty-active-area
+   guard (`LightingEngine.cs:253`: `_activeProcessedArea` is `Rectangle.Empty`
+   until `Present()` runs at the end of the `Blur` state, `:138-142`, and
+   `Rebuild` resets it, `:241-247`) is not modelled —
+   `WorldMap::update_with_scene` exports on the first `MinimapUpdate` tick after
+   `map_delay` drains. Under the real `mapDelay = 2` the Present happens on
+   call #4 and both sides first export on `ProcessArea` call #9, so the
+   divergence shows only when a test forces `map_delay = 0` (C# would skip
+   calls #1..#4 and export on #5; the port exports on #1).
 4. **The fullscreen draw head's dialog/inventory close** (`Main.cs:62150-62153`):
    `talkNPC >= 0 || sign >= 0 || (playerInventory && !CaptureManager.Active)` →
    `ToggleInv`'s talk/inventory arms (`Player.cs:5005-5016`/`:5033-5056`), every
@@ -33503,6 +33518,12 @@ and never reuses it. The links now ride the ids:
 * the leech blob's anchor is the head's id;
 * the core's part check (`NPC.cs:41250-41269`) resolves the ids each tick
   (`moon_parts_lost`), because the core's own AI has no NPC list.
+
+* the 490 CultistRitual marker's `ai[1]` carries the spawned 454/521 host's
+  `Npc.uid` instead of the C# `NPC.NewNPC` slot index (`Projectile.cs:32873`/
+  `:32877`, read as `Main.npc[(int)ai[1]]` at `:32895`) вЂ” a port-only
+  identity forced by the compacted NPC vec (the aiStyle-89 host-validity arm
+  resolves the uid by identity, a07-st8789-01-2).
 
 A part whose carrier died falls with it (`Main.npc[ai[3]]` inactive), and a
 second Moon Lord never steals the first one's parts вЂ” with the kind search
@@ -95919,3 +95940,26 @@ passes 0). Three C# arms are deliberately NOT modelled:
   recovered by the worldgen worker (`scope_panic_recovery` /
   `run_worker_guarded`), matching the per-pass `RunPass` catch rather than
   `Program.DisplayException`.
+
+## Audit 4 aiStyle-14 / wyvern deviations (p01595: c10625, c10630)
+
+- **VampireBat 158 → 159 same-tick observer position (c10625).** C#
+  `NPC.cs:23478-23487` calls `Transform(159)` IN-TICK before the `ai[1]++`
+  drift cycle (`:23489-23542`) and the shot/reset tail. The port
+  (`npc_ai_style14.rs`) queues `wants_transform = Some(159)` +
+  `wants_transform_ai1 = 1.0` and the sim's same-tick post-pass drain
+  (`world_sim/npcs.rs`) runs `transform_to_kind(Vampire)` and writes
+  `ai[1] = 1.0`, so the end-of-tick state matches C# (`ai = [0,1,0,0]`,
+  kind 159, bottom-anchored reposition). The accepted deviation is
+  mid-tick: observers between `bat_ai` and the drain see kind 158 and the
+  transient `ai[1] == 2`.
+- **Wyvern follower dispatch keyed on stable `seg_index` (c10630).** C#
+  `NPC.cs:52478` dispatches on the stored `ai[1] > 0f && ai[1] <
+  (float)Main.npc.Length`; a head assembled at `Main.npc` slot 0 gives its
+  first follower `ai[1] == 0`, so the follower fails the gate and runs the
+  head-flight machine (`:52534-52812`, 88-92 tunables 8/0.07). The port's
+  pool compacts, so `npc_ai_wyvern.rs::wyvern_family_step` resolves the
+  leader by `worm_id`/`seg_index - 1` and always takes the 42-px snap
+  branch for a resolved leader; a missing leader takes the head-flight
+  branch. Accepted deviation (the head-at-pool-slot-0 quirk is not
+  reproduced; recorded in the module's pool-index note).

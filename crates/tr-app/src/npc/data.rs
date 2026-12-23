@@ -13163,6 +13163,53 @@ mod wire_id_tests {
             assert_eq!(kind_from_wire_id(id), Some(kind), "{kind:?} reverse");
         }
     }
+
+    /// c9612/c9613/c9614 — the inverse of `wire_net_id` decodes only the
+    /// canonical port-band aliases (`wire_net_id(kind) == wire`), never an
+    /// arbitrary `10000 + to_u16()`; the legacy negative ids `-1..-65`
+    /// resolve through `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) to their
+    /// base kind (`FromNetId`, `NPCID.cs:12478-12484`).
+    #[test]
+    fn c9612_c9614_kind_from_wire_id_canonical_band_and_negative_ids() {
+        for wire in [10_000i16, 10_001, 10_002, 10_004, 10_500] {
+            assert_eq!(kind_from_wire_id(wire), None, "non-canonical band {wire}");
+        }
+        for (wire, kind) in [
+            (10_411i16, NpcKind::VileSpitEoW),
+            (10_661, NpcKind::EmpressButterfly),
+            (10_773, NpcKind::HallowBoss),
+        ] {
+            assert_eq!(kind_from_wire_id(wire), Some(kind), "alias {wire}");
+        }
+        for (wire, kind) in [
+            (-1i16, NpcKind::CorruptSlime),
+            (-2, NpcKind::CorruptSlime),
+            (-3, NpcKind::Slime),
+            (-10, NpcKind::Slime),
+            (-11, NpcKind::EaterOfSouls),
+            (-27, NpcKind::Zombie),
+            (-43, NpcKind::DemonEye),
+            (-65, NpcKind::HornetStingy),
+        ] {
+            assert_eq!(kind_from_wire_id(wire), Some(kind), "legacy {wire}");
+        }
+        assert_eq!(kind_from_wire_id(0), None);
+        assert_eq!(kind_from_wire_id(-66), None);
+        assert_eq!(kind_from_wire_id(i16::MIN), None);
+        // `kind_from_net_id`'s negative space mirrors `NPCID.FromNetId`.
+        for (id, kind) in [
+            (-1i32, NpcKind::CorruptSlime),
+            (-2, NpcKind::CorruptSlime),
+            (-3, NpcKind::Slime),
+            (-11, NpcKind::EaterOfSouls),
+            (-27, NpcKind::Zombie),
+            (-43, NpcKind::DemonEye),
+            (-65, NpcKind::HornetStingy),
+        ] {
+            assert_eq!(kind_from_net_id(id).map(|(k, _)| k), Some(kind), "net {id}");
+        }
+        assert_eq!(kind_from_net_id(-66), None);
+    }
 }
 
 #[cfg(test)]
@@ -13602,7 +13649,9 @@ mod f098_audit_tests {
     /// 810).
     #[test]
     fn c1041_unmodelled_vanilla_net_ids_decode_to_none() {
-        for id in [76, 146, 403, 404, 408, 700, 773, 810] {
+        // The port-only wire-band aliases (10411/10661/10773) are wire ids,
+        // not vanilla net ids (c9615: C# `NPCID.Count` = 697, `:12465`).
+        for id in [76, 146, 403, 404, 408, 700, 773, 810, 10_411, 10_661, 10_666, 10_773] {
             assert_eq!(kind_from_net_id(id).map(|(k, _)| k), None, "net id {id}");
         }
         assert_eq!(
@@ -13814,12 +13863,33 @@ mod f430_audit_tests {
             kind_from_legacy_name("Blue Slime"),
             Some((NpcKind::Slime, SlimeVariant::Blue))
         );
-        // `"Slimer2"` (-2, `NPCID.cs:10465`) has no port SlimeVariant; the
-        // Little/Big sub-variants (-11..-65, `NPCID.cs:10474-10528`) stay a
-        // recorded deviation; unknown names map to nothing (C# 0).
-        assert!(kind_from_legacy_name("Slimer2").is_none());
-        assert!(kind_from_legacy_name("Big Zombie").is_none());
-        assert!(kind_from_legacy_name("Little Eater").is_none());
+        // c9616-c9622: `"Slimer2"` (-2, `NPCID.cs:10465`) and the Little/Big
+        // sub-variants (-11..-65, `NPCID.cs:10474-10528`) resolve through
+        // `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) to their base kind
+        // (`NPCID.FromNetId`, `:12478-12484`), not to None.
+        for (name, kind) in [
+            ("Slimer2", NpcKind::CorruptSlime),
+            ("Little Eater", NpcKind::EaterOfSouls),
+            ("Short Bones", NpcKind::AngryBones),
+            ("Heavy Skeleton", NpcKind::ArmoredSkeleton),
+            ("Little Stinger", NpcKind::Hornet),
+            ("Big Zombie", NpcKind::Zombie),
+            ("Big Bald Zombie", NpcKind::BaldZombie),
+            ("Cataract Eye 2", NpcKind::CataractEye),
+            ("Demon Eye 2", NpcKind::DemonEye),
+            ("Big Female Zombie", NpcKind::FemaleZombie),
+            ("Big Skeleton", NpcKind::Skeleton),
+            ("Big Rain Zombie", NpcKind::ZombieRaincoat),
+            ("Big Crimslime", NpcKind::Crimslime),
+            ("Big Hornet Stingy", NpcKind::HornetStingy),
+        ] {
+            assert_eq!(
+                kind_from_legacy_name(name).map(|(k, _)| k),
+                Some(kind),
+                "{name}"
+            );
+        }
+        // Unknown names map to nothing (C# returns 0).
         assert!(kind_from_legacy_name("Not An NPC").is_none());
         assert!(kind_from_legacy_name("").is_none());
     }

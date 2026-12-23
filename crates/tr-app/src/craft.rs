@@ -769,10 +769,10 @@ fn gates_allow(recipe: &Recipe, gates: &Gates) -> bool {
 /// `Recipe.GetIngredientCraftingDiscount` (`Recipe.cs:214-228`): one free unit
 /// per `Main.rand.Next(3) == 0` roll while the recipe brews at an alchemy
 /// table — every unit rolls, even past a full discount. The C# draws the
-/// shared `Main.rand`; the port's craft stream is the exact `UnifiedRandom`
-/// generator seeded per world (`App::craft_rng`) — the port-wide shared-stream
-/// interleave stays unmodelled (S1-A-11's residual; the same deterministic
-/// reduction as the wiring RNG, S1-L-6c).
+/// shared `Main.rand`; the port draws the same `UnifiedRandom` generator
+/// through the bare-`Main.rand` stand-in (`NamedRngs::global()`, the craft
+/// click's stream — shared with `create_result`'s `Prefix(-1)` and the
+/// `OnCraft` pitch draw, c5020/c5024).
 fn ingredient_discount(
     alchemy: bool,
     alchemy_table: bool,
@@ -979,19 +979,14 @@ pub(crate) fn chests_in_range_with_projectiles(
     let py = player.y;
     // `NearbyChests.GetChestsInRangeOf(player.position)` (`NearbyChests.cs:18-30`):
     // walk `Main.chest[0..8000]` in slot/instance order — the store index IS
-    // the `Main.chest[]` slot — skipping null (removed) slots and dead-tile
-    // stale entries, and keeping the chests whose anchor centre
-    // `(x * 16 + 16, y * 16 + 16)` is within the range (`Vector2.Distance`).
-    // That slot order feeds `_recipeChests` and the consume-drain priority
-    // (`Recipe.cs:395-401`, `CraftingRequests.cs:229-235`).
+    // the `Main.chest[]` slot — skipping null (removed) slots only, with NO
+    // tile-kind or tile-active test (C# reads the record alone), and keeping
+    // the chests whose anchor centre `(x * 16 + 16, y * 16 + 16)` is within
+    // the range (`Vector2.Distance`). That slot order feeds `_recipeChests`
+    // and the consume-drain priority (`Recipe.cs:395-401`,
+    // `CraftingRequests.cs:229-235`).
     for (idx, c) in chests.iter().enumerate() {
         if c.tile == crate::chest::removed_tile() {
-            continue;
-        }
-        let Some(t) = world.tile(c.tile.0, c.tile.1) else {
-            continue;
-        };
-        if !t.active() || !CHEST_TILES.contains(&t.kind) {
             continue;
         }
         let cx = c.tile.0 as f32 * 16.0 + 16.0;
@@ -1525,11 +1520,12 @@ pub(crate) struct CreatedItem {
 /// and — for a single-item stack — `Item.Prefix(-1)`, the natural spawn roll
 /// (`Item.cs:504-610`).
 ///
-/// RNG (S1-A-10 / c5019): the prefix roll draws from the same stream as the
-/// alchemy discount (`App::craft_rng`, the port's `Main.rand` stand-in) — the
-/// C# draws both from the global `Main.rand`: the per-requirement discount
-/// rolls first, then `Prefix(-1)` (`Recipe.cs:214-228`,
-/// `CraftingRequests.cs:104-139`).
+/// RNG (S1-A-10 / c5019 / c5020 / c5024): the prefix roll draws from the same
+/// stream as the alchemy discount (`rng` — the caller hands in the bare
+/// `Main.rand` stand-in, `NamedRngs::global()`). The C# draws both from the
+/// global `Main.rand`: the per-requirement discount rolls first, then
+/// `Prefix(-1)` (`Recipe.cs:214-228`, `CraftingRequests.cs:104-139`), and the
+/// `OnCraft` pitch draw follows on the same stream (`CraftingEffects.cs:51`).
 pub(crate) fn create_result(
     recipe: &Recipe,
     rng: &mut impl crate::prefix::PrefixRandom,
@@ -1565,8 +1561,10 @@ pub(crate) fn create_result(
 /// ingredient availability, so a partial set crafts as many as it can — the
 /// vanilla request loop's net effect). Both the per-craft discount draws and
 /// the created item's prefix draw from the one `craft_rng` stream in C# order
-/// (discounts first, then `Prefix(-1)`; c5019); the second parameter is kept
-/// for caller/test compatibility and deliberately unused.
+/// (discounts first, then `Prefix(-1)`; c5019/c5020/c5024) — production hands
+/// in the shared bare-`Main.rand` stand-in (`NamedRngs::global()`), so the
+/// `OnCraft` pitch draw continues that same stream; the second parameter is
+/// kept for caller/test compatibility and deliberately unused.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_craft_qty(
     inv: &mut [ItemSlot; INV],
@@ -1752,6 +1750,55 @@ mod tests {
         assert_eq!(rng.peek(), ref_rng.peek(), "exactly 9 draws consumed");
     }
 
+    /// c5020/c5024/c5029: the alchemy discount rolls (`Recipe.cs:214-228`:
+    /// `Main.rand.Next(3)` per required unit) and the created item's
+    /// `Item.Prefix(-1)` (`CraftingRequests.cs:104-105,129,139`) come from ONE
+    /// stream, discount first — `try_craft` draws the prefix from the same
+    /// generator the discount just advanced.
+    #[test]
+    fn the_discount_and_prefix_rolls_share_one_stream_in_csharp_order() {
+        const REQ: [Requirement; 1] = [Requirement::item(9, 1)];
+        // An alchemy-table recipe with a single prefixable product (a wooden
+        // sword, 24) so both draws are live in one craft.
+        let recipe = Recipe {
+            create: (24, 1),
+            required: &REQ,
+            alchemy: true,
+            ..BASE
+        };
+        let mut adj = dry_adj();
+        adj.alchemy_table = true;
+        let zones = Zones::default();
+        let mut inv = inv_with(&[(9, 2)]);
+        let mut chests = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut unused_prefix_rng = UnifiedRandom::new(99);
+        let made = try_craft(
+            &mut inv,
+            &mut empty_equip(),
+            &mut chests,
+            &mut no_banks(),
+            &[],
+            &recipe,
+            &adj,
+            &zones,
+            &Gates::default(),
+            &mut rng,
+            &mut unused_prefix_rng,
+        )
+        .expect("craftable at the alchemy table");
+        // Replay the C# order on a fresh same-seed stream: the discount
+        // `Next(3)` roll first, then `Prefix(-1)` on the SAME generator.
+        let mut expect = UnifiedRandom::new(7);
+        let d = ingredient_discount(true, true, 1, &mut expect);
+        let want_prefix = crate::prefix::roll_prefix(24, -1, &mut expect);
+        assert_eq!(made.kind, 24);
+        assert_eq!(made.count, 1);
+        assert_eq!(made.prefix, want_prefix, "Prefix(-1) follows the discount roll");
+        assert_eq!(rng.peek(), expect.peek(), "one stream, discount then prefix");
+        assert_eq!(count_kind(&inv, 9), 2 - (1 - d), "the discounted stack drains");
+    }
+
     fn inv_with(entries: &[(u16, u32)]) -> [ItemSlot; INV] {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
         for (id, count) in entries {
@@ -1795,10 +1842,15 @@ mod tests {
     }
 
     fn recipe_by_create(create: u16) -> &'static Recipe {
-        // The first authored (non-derived) row: the C# lookup order over the
-        // base table (`Main.recipe[i]` before the derived inserts). The derived
-        // reverse flips are skipped (`reverse`); authored `notDecraftable` rows
-        // (the potions/food, `Recipe.cs:1068-14995`) stay eligible.
+        // Test helper: the first AUTHORED (non-derived) row for a create id.
+        // The C# `Main.recipe` interleaves the derived reverse rows right
+        // after their source row (`Main.recipe[i + 1]`, `Recipe.cs:16661-16667`
+        // and `:16685-16691`), and RECIPES mirrors that final order — so a
+        // literal first-match lookup could return a reverse flip (e.g. item 22
+        // <- 4 IronFence before the IronOre -> IronBar row). This helper
+        // intentionally skips the derived flips (`!r.reverse`) to resolve the
+        // authored recipe; authored `notDecraftable` rows (the potions/food,
+        // `Recipe.cs:1068-14995`) stay eligible.
         RECIPES
             .iter()
             .find(|r| r.create.0 == create && !r.reverse)
@@ -1810,8 +1862,9 @@ mod tests {
     /// rows are the furniture-set helper's `lantern` parameter `:16597-16600`
     /// and `AddFallenStarFurniture` `:16415-16418`):
     /// - **4702 Release Lantern has NO recipe** — it is shop-only, the Party
-    ///   Girl's lantern-night wish row (`Chest.cs:2309-2312`, the f40
-    ///   `StockWhen::LanternNight` arm). The doves 4682 likewise (`:2307`).
+    ///   Girl's lantern-night wish row (`Chest.cs:2305-2308`, the f40
+    ///   `StockWhen::LanternNight` arm). The doves 4682 likewise
+    ///   (`Chest.cs:2301-2304`, the `ZoneGraveyard` arm).
     ///   No workbench row exists in the C#, so none is ported — the generator
     ///   cannot invent one (`gen_recipes.py` splices only the C# bodies).
     /// - **5613 FallenStarLantern IS craftable** — 6 Fallen Star (5622) +
@@ -1826,7 +1879,7 @@ mod tests {
         for kind in [4702u16, 4682] {
             assert!(
                 RECIPES.iter().all(|r| r.create.0 != kind),
-                "{kind}: shop-only (Chest.cs:2307/:2311), no Recipe.cs row"
+                "{kind}: shop-only (4682 Chest.cs:2301-2304 / 4702 :2305-2308), no Recipe.cs row"
             );
         }
         // The star lantern's row: exact ingredients + station.
@@ -2201,8 +2254,9 @@ mod tests {
 
     #[test]
     fn scan_adjacent_reads_liquids_and_the_water_tiles() {
-        // `Player.cs:35685-35693`: liquid > 200 by type + the sink/fountain
-        // tiles count as water.
+        // `Player.AdjTiles` (`Player.cs:35998-36037`): liquid > 200 by type
+        // (`:36023-36034`) + the `CountsAsWaterForCrafting` sink/fountain tiles
+        // (`:36018-36021`) count as water.
         let mut w = World::new("t".into(), 40, 40);
         let mut p = Player::spawn(&w);
         p.x = 20.0 * 16.0;
@@ -2645,13 +2699,12 @@ mod tests {
         assert_eq!(chests_in_range(&w, &p, &chests, false, true), [0, -5]);
     }
 
-    /// M3-CHEST-UI DW-1.4: a store entry whose tile is dead (the chest broke
-    /// with no store cleanup — the `editing.rs` seam stays untouched) never
-    /// answers the range scan: `GetChestsInRangeOf` walks `Main.chest[]`
-    /// (`NearbyChests.cs:18-28`), and the port's tile scan matches entries
-    /// only against live chest tiles. Stale entries are always empty (a
-    /// stocked chest refuses its break), so the exclusion is the
-    /// empty-entry ≡ absent rule in action.
+    /// M3-CHEST-UI DW-1.4: `GetChestsInRangeOf` walks `Main.chest[]`
+    /// (`NearbyChests.cs:18-30`) — non-null record + 600-px distance ONLY,
+    /// no tile-kind or tile-active test. A store entry whose tile was broken
+    /// without cleanup stays a non-null record in the C#, so it still answers
+    /// the range walk (the old tile-liveness filter was a port-only gate;
+    /// c5055).
     #[test]
     fn a_stale_entry_with_a_dead_tile_is_filtered_from_the_range_scan() {
         let mut w = World::new("t".into(), 120, 120);
@@ -2659,8 +2712,8 @@ mod tests {
         p.x = 40.0 * 16.0;
         p.y = 40.0 * 16.0;
         // One live chest tile at (45, 45); the stale entry sits where its
-        // tile was broken — (60, 60) has no active tile but is within the
-        // 600 px reach, so the exclusion is the tile liveness, not the range.
+        // tile was broken — (60, 60) has no active tile and is within the
+        // 600 px reach, so the record alone answers (`NearbyChests.cs:23-24`).
         let i = w.index(45, 45);
         w.tiles[i].kind = 21;
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
@@ -2681,8 +2734,9 @@ mod tests {
             },
         ];
         let found = chests_in_range(&w, &p, &chests, true, false);
-        assert_eq!(found.len(), 1, "the stale entry is filtered");
+        assert_eq!(found, [0, 1], "the dead-tile record is still in Main.chest[]");
         assert_eq!(chests[found[0] as usize].tile, (45, 45));
+        assert_eq!(chests[found[1] as usize].tile, (60, 60));
     }
 
     #[test]
@@ -2736,8 +2790,8 @@ mod tests {
 
     #[test]
     fn addrecipe_sets_alchemy_on_the_tile_13_recipes() {
-        // `AddRecipe` (`Recipe.cs:16722-16726`): `requiredTile == 13` ⇒
-        // `alchemy = true` — the discount gate.
+        // `AddRecipe` (`Recipe.cs:16723-16736`, gate `:16725-16728`):
+        // `requiredTile == 13` ⇒ `alchemy = true` — the discount gate.
         for r in RECIPES {
             if r.stations.contains(&13) {
                 assert!(r.alchemy, "recipe {:?}", r.create);
@@ -3571,27 +3625,30 @@ mod tests {
 
     #[test]
     fn the_station_click_filters_the_available_list() {
-        // `CraftStationRecipeFilter.Accepts` (`NewCraftingUI.cs:157-169`) via
-        // `Recipe.UpdateRecipeList`'s first gate (`Recipe.cs:246`): with the
+        // `CraftStationRecipeFilter.Accepts` (`NewCraftingUI.cs:159-170`) via
+        // `Recipe.UpdateRecipeList`'s first gate (`Recipe.cs:252`): with the
         // filter up, only the accepted station's rows stay. The accept set
         // is the clicked tile plus its `TileCountsAs` equivalents
-        // (`:143-156`; 17 -> 215), so the iron-anvil rows (station 17) keep
-        // their slot under the 17 click and drop under the 96 click.
+        // (`:145-157`; 17 -> 215), so the furnace rows (station 17 =
+        // `TileID.Furnaces`, not the iron anvil 16) keep their slot under the
+        // 17 click and drop under the 96 click (`TileID.CookingPots`).
         let mut inv = [crate::item::EMPTY_SLOT; INV];
         inv[0] = ItemSlot { kind: 170, count: 10, ..crate::item::EMPTY_SLOT };
         inv[1] = ItemSlot { kind: 68, count: 8, ..crate::item::EMPTY_SLOT };
-        let adj = test_adj(&[]);
         let zones = Zones::default();
-        let plain = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[17, 96]), &zones, None, None);
-        let anvil_row = row_with_create(2243);
+        // Both stations stand in reach, so the plain list holds both rows and
+        // ONLY the filter can drop the other one (c5047).
+        let both = test_adj(&[17, 96]);
+        let plain = available(&inv, &empty_equip(), &[], &no_banks(), &[], &both, &zones, None, None);
+        let furnace_row = row_with_create(2243);
         let lasagna_row = row_with_create(5092);
-        assert!(plain.contains(&anvil_row) && plain.contains(&lasagna_row));
-        // Clicking the iron anvil (17): the player stands at it
-        // (`this.AdjTiles()`, `Player.cs:33282`), the anvil row stays, the
-        // 96 row drops.
+        assert!(plain.contains(&furnace_row) && plain.contains(&lasagna_row));
+        // Clicking the furnace (17): the player stands at both stations
+        // (`this.AdjTiles()`, `Player.cs:35998`); the 17 row stays, the 96
+        // row drops, and the same adjacency without the filter keeps it.
         let f17 = CraftingFilter::Station { tile: 17, style: 0 };
-        let av17 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[17]), &zones, Some(&f17), None);
-        assert!(av17.contains(&anvil_row), "the 17 row survives its own click");
+        let av17 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &both, &zones, Some(&f17), None);
+        assert!(av17.contains(&furnace_row), "the 17 row survives its own click");
         assert!(!av17.contains(&lasagna_row), "the 96 row drops under the 17 click");
         for &i in &av17 {
             let stations = RECIPES[i].stations;
@@ -3600,9 +3657,9 @@ mod tests {
         }
         // Clicking the 96 station mirrors it.
         let f96 = CraftingFilter::Station { tile: 96, style: 0 };
-        let av96 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[96]), &zones, Some(&f96), None);
+        let av96 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &both, &zones, Some(&f96), None);
         assert!(av96.contains(&lasagna_row));
-        assert!(!av96.contains(&anvil_row));
+        assert!(!av96.contains(&furnace_row));
     }
 
     #[test]
@@ -3616,11 +3673,14 @@ mod tests {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
         // Bottled Water (126 <- 1 Bottle 31, `need_water: true`) plus a hand
         // row's ingredients (Torch 8 <- 1 Gel 23 + 1 Wood 9, no station and
-        // no liquid: `DoesNotNeedTileOrLiquid`, c0588).
+        // no liquid: `DoesNotNeedTileOrLiquid`, c0588), plus a station row's
+        // ingredient (Glass Bowl 2243 <- 1 Guide 170 at the furnace 17) that
+        // only the filter can drop (c5047).
         inv[0] = ItemSlot { kind: 31, count: 10, ..crate::item::EMPTY_SLOT };
         inv[1] = ItemSlot { kind: 23, count: 10, ..crate::item::EMPTY_SLOT };
         inv[2] = ItemSlot { kind: 9, count: 10, ..crate::item::EMPTY_SLOT };
-        let mut adj = test_adj(&[]);
+        inv[3] = ItemSlot { kind: 170, count: 10, ..crate::item::EMPTY_SLOT };
+        let mut adj = test_adj(&[17]);
         adj.water = true;
         let zones = Zones::default();
         let f = CraftingFilter::WaterSource { tile: 172, style: 0 };
@@ -3628,8 +3688,15 @@ mod tests {
         assert!(!av.is_empty(), "the water recipes exist");
         let water_row = row_with_create(126);
         let hand_row = row_with_create(8);
+        let furnace_row = row_with_create(2243);
         assert!(av.contains(&water_row), "the needWater row survives");
         assert!(av.contains(&hand_row), "a DoesNotNeedTileOrLiquid hand row survives");
+        // The furnace row's environment and ingredients are met here (17 in
+        // reach, item 170 stocked): the no-filter control keeps it, so its
+        // absence from `av` is the water filter's `Accepts` alone (c5047).
+        let control = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, None);
+        assert!(control.contains(&furnace_row), "control: the 17 row is craftable here");
+        assert!(!av.contains(&furnace_row), "the water filter drops the station-17 row");
         for &i in &av {
             let r = &RECIPES[i];
             let hand = r.stations.is_empty() && !r.need_water && !r.need_honey && !r.need_lava;
@@ -3652,15 +3719,15 @@ mod tests {
     #[test]
     fn the_guide_item_replaces_the_available_list() {
         // `Recipe.UpdateRecipeList`'s branch (`Recipe.cs:235-241`) +
-        // `CollectGuideRecipes` (`:262-284`): with a non-air guide item up,
-        // the list is exactly the recipes naming it - no environment or
-        // ingredient gate, and the groups match their members.
+        // `CollectGuideRecipes` (`Recipe.cs:441-466`): with a non-air guide
+        // item up, the list is exactly the recipes naming it - no
+        // environment or ingredient gate, and the groups match their members.
         let inv = [crate::item::EMPTY_SLOT; INV];
         let adj = test_adj(&[]);
         let zones = Zones::default();
         let guided = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(170));
-        let anvil_row = row_with_create(2243);
-        assert!(guided.contains(&anvil_row), "the 170 row names the guide item");
+        let furnace_row = row_with_create(2243);
+        assert!(guided.contains(&furnace_row), "the 170 row names the guide item");
         assert!(guided
             .iter()
             .all(|&i| RECIPES[i].required.iter().any(|q| q.matches(170))),

@@ -320,14 +320,12 @@ fn phase_direct(shoot: u16) -> [f32; 3] {
     }
 }
 
-/// `new Color(float, float, float)` (`Color.cs`): clamp then `(int)(v * 255)`
-/// per channel — the `render/pylons.rs::color_bytes` precedent.
+/// FNA `new Color(float, float, float)` (`Color.cs`): `Math.Round(Clamp(v,
+/// 0f, 1f) * 255f)` — **banker's rounding**, not a truncation (0.1 → 26,
+/// 0.5 → 128, 0.9 → 230; the same rule as `proj_lights_a.rs::phase_blade_color`).
 fn color_bytes(v: [f32; 3]) -> [u8; 3] {
-    [
-        (v[0].clamp(0.0, 1.0) * 255.0) as u8,
-        (v[1].clamp(0.0, 1.0) * 255.0) as u8,
-        (v[2].clamp(0.0, 1.0) * 255.0) as u8,
-    ]
+    let f = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    [f(v[0]), f(v[1]), f(v[2])]
 }
 
 /// `Color.Lerp` (`MonoGame Color.cs`): float lerp then the truncating byte
@@ -927,12 +925,12 @@ mod tests {
 
     #[test]
     fn phase_color_byte_math_pins_the_blue_blade() {
-        // Blue Phaseblade 198 → shoot 1059 → (0.1, 0.5, 1.2) → bytes
-        // (25, 127, 255) (1.2 clamps to 255). * 0.5 → (12, 63, 127). / 255.
+        // Blue Phaseblade 198 → shoot 1059 → (0.1, 0.5, 1.2) → FNA banker's
+        // rounded bytes (26, 128, 255) (1.2 clamps to 255). * 0.5 → (13, 64, 127).
         let c = phase_color(1059, 0);
-        assert_eq!(c, [25, 127, 255]);
+        assert_eq!(c, [26, 128, 255]);
         let half = |b: u8| (b as f32 * 0.5) as u8;
-        assert_eq!([half(c[0]), half(c[1]), half(c[2])], [12, 63, 127]);
+        assert_eq!([half(c[0]), half(c[1]), half(c[2])], [13, 64, 127]);
     }
 
     #[test]

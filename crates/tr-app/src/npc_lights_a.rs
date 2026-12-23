@@ -988,6 +988,34 @@ mod tests {
         assert_eq!(rgb, [0.4, 0.4, 0.2]);
     }
 
+    /// c10250 — the 325/327 boss lights are evaluated inside `AI()`
+    /// (`NPC.cs:33077`/`:33377`), BEFORE `position += velocity`
+    /// (`:91735-91737`), so `npc_light_a` anchors them on the
+    /// pre-integration `old_x`/`old_y` stamp, not the post-move `x`/`y`.
+    /// A boss moved 32 px east after its stamp still lights the old tiles.
+    #[test]
+    fn audit4_c10250_boss_lights_read_the_pre_integration_stamp() {
+        let w = tr_core::World::new("t".into(), 200, 120);
+        let mut m = Npc::new(NpcKind::MourningWood, 160.0, 176.0, 1, 0.0);
+        m.old_x = 160.0;
+        m.old_y = 176.0;
+        m.x += 32.0;
+        assert_eq!(
+            npc_light_a(&m, &w, false),
+            Some(moon_boss_bottom_light(325, Vec2::new(160.0, 176.0), 164.0, 154.0)),
+            "325: Bottom + (0, -30) at the pre-move position"
+        );
+        let mut k = Npc::new(NpcKind::Pumpking, 160.0, 176.0, 1, 0.0);
+        k.old_x = 160.0;
+        k.old_y = 176.0;
+        k.x += 32.0;
+        assert_eq!(
+            npc_light_a(&k, &w, false),
+            Some(pumpking_light(Vec2::new(160.0, 176.0), 100.0, 100.0)),
+            "327: Center at the pre-move position"
+        );
+    }
+
     /// Site 19 - `:34042-34047`: the light fires only when the centre
     /// tile is in-world and not solid. An air world passes; an
     /// out-of-world centre (negative x) stays dark.

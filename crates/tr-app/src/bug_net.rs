@@ -74,9 +74,10 @@
 //! the catch item's drop box is the port's universal 16×16 (`ItemDrop`,
 //! `WorldItem.cs:138`) centred on the spawn point; the catcher reservation
 //! (`Item.DefaultAssignNewItemsToPlayer`) arms the drop's `enemyGrabDelayTime`
-//! and, on the host's own swing, records the hold + broadcasts the
-//! `22 ItemOwner`; the remote `70`→`CatchNPC` host-dispatch path still lacks
-//! its `22` wire frame (cross-file `netglue.rs`, c0523 PARTIAL). The
+//! and, on the host, records the hold + broadcasts the `22 ItemOwner` for
+//! both the host's own swing and the remote `70`→`CatchNPC` dispatch
+//! (`catch_npc_host` threads the handler's `server` through poll_net's
+//! swapped-out role; `netglue.rs`). The
 //! release reach gate is the `TileReachCheckSettings.Simple` rectangle
 //! (c0526), the statue/frog poof broadcasts `106` on the host (c0522), the
 //! release swing scales with `tileSpeed` and the census gates the use start
@@ -2431,6 +2432,177 @@ mod tests {
             c0522_read_poof_packets(&mut off_peer).is_empty(),
             "no `106` leaves the Off role"
         );
+    }
+
+    /// Reads framed packets from a loopback peer until the socket goes quiet.
+    fn c4520_read_frames(sock: &mut std::net::TcpStream) -> Vec<crate::net::S2c> {
+        use std::io::Read;
+        sock.set_read_timeout(Some(std::time::Duration::from_millis(400)))
+            .unwrap();
+        let mut frames = Vec::new();
+        loop {
+            let mut hdr = [0u8; 2];
+            if sock.read_exact(&mut hdr).is_err() {
+                break;
+            }
+            let len = u16::from_le_bytes(hdr) as usize;
+            if len < 3 {
+                break;
+            }
+            let mut body = vec![0u8; len - 2];
+            if sock.read_exact(&mut body).is_err() {
+                break;
+            }
+            if let Some(f) = crate::net::S2c::decode(
+                body[0],
+                &mut crate::net::NetReader::new(&body[1..]),
+            ) {
+                frames.push(f);
+            }
+        }
+        frames
+    }
+
+    /// c4520/c4525-c4528: the host `70` dispatch runs with `app.net` swapped
+    /// to `NetRole::Off` (`poll_net`, `netglue.rs:725`); `catch_npc_host`
+    /// still broadcasts the `22 ItemOwner` for the remote catcher's Convert
+    /// (`NPC.cs:80892-80895`, `WorldItem.cs:292-294`) and the live drop's
+    /// `grabDelayPlayer`/`grabDelayTime` (0/0, `WorldItem.cs:24-26`).
+    #[test]
+    fn c4520_remote_70_convert_broadcasts_22_under_off_role() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("catch".into(), 40, 40);
+        app.net = crate::app::NetRole::Off;
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut peer = std::net::TcpStream::connect(server.addr()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the loopback peer registered");
+        server.set_state(1, crate::net::slot_state::IN_WORLD);
+        let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 50.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        assert!(catch_npc_host(&mut app, 0, 1, &server), "Convert deactivates");
+        assert_eq!(
+            app.net_reserved.get(&0),
+            Some(&(1u8, crate::item::DEFAULT_GRAB_DELAY as u32))
+        );
+        let frames = c4520_read_frames(&mut peer);
+        let owner = frames.iter().find_map(|f| match f {
+            crate::net::S2c::ItemOwner(o) => Some(**o),
+            _ => None,
+        });
+        assert_eq!(
+            owner,
+            Some(crate::net::ItemOwner {
+                slot: 0,
+                reserved_for: 1,
+                hold: crate::item::DEFAULT_GRAB_DELAY as u32,
+                grab_delay_player: 0,
+                grab_delay: 0,
+                x: app.items[0].pos.x,
+                y: app.items[0].pos.y,
+            }),
+            "the `70` host dispatch broadcasts the 22 (C# ReserveFor)"
+        );
+    }
+
+    /// c4520: the remote `70` statue-poof catch also broadcasts the `106`
+    /// (`NPC.cs:80888`) while `app.net == NetRole::Off`.
+    #[test]
+    fn c4520_remote_70_statue_catch_broadcasts_106_under_off_role() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("poof".into(), 40, 40);
+        app.world.compute_column_surface();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.net = crate::app::NetRole::Off;
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut peer = std::net::TcpStream::connect(server.addr()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the loopback peer registered");
+        server.set_state(1, crate::net::slot_state::IN_WORLD);
+        let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 100.0, 100.0, 1, 0.0);
+        n.spawned_from_statue = true;
+        n.hp = n.max_hp;
+        let (cx, cy) = n.center();
+        app.npcs.push(n);
+        assert!(catch_npc_host(&mut app, 0, 1, &server), "deactivates");
+        let expected = crate::net::pack_half_vector2((cx - 20.0) as i32 as f32, cy - 20.0);
+        let frames = c4520_read_frames(&mut peer);
+        let poofs: Vec<u32> = frames
+            .iter()
+            .filter_map(|f| match f {
+                crate::net::S2c::PoofOfSmoke(p) => Some(p.packed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(poofs, vec![expected]);
+    }
+
+    /// c4531: `tile_in_reach_rect` uses the live `p.width` (mounts override
+    /// it), not the constant `WIDTH` (`TileReachCheckSettings.cs:59`).
+    #[test]
+    fn c4531_tile_in_reach_uses_live_player_width() {
+        let w = tr_core::World::new("reach".into(), 64, 64);
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 100.0;
+        // width 20: HX = ceil((100+20)/16)-1 = 7; width 8: ceil(108/16)-1 = 6.
+        assert!(tile_in_reach_rect(&p, 7, 7, 0, 0, 0));
+        p.width = 8.0;
+        assert!(!tile_in_reach_rect(&p, 7, 7, 0, 0, 0), "live width shrinks HX");
+        assert!(tile_in_reach_rect(&p, 6, 7, 0, 0, 0));
+    }
+
+    /// c4519: catching a Mystic Frog (687) teleports it to a found spot
+    /// (`NPC.cs:80848-80853`) keeping it active (`teleport_time` latched,
+    /// style 13), and only poofs + deactivates when no spot is found
+    /// (`:80855-80860`).
+    #[test]
+    fn c4519_caught_mystic_frog_teleports_or_poofs() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        // Success: solid ground at y = 15 within 15 tiles of the frog.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("frog".into(), 64, 64);
+        app.gfx_quality.max_dust_to_draw = 6000;
+        for x in 0..64 {
+            for y in 15..64 {
+                let i = app.world.index(x, y);
+                app.world.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+                app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 800.0;
+        p.y = 100.0;
+        app.player = Some(p);
+        let mut n = Npc::new(crate::npc::NpcKind::BoundTownSlimeYellow, 200.0, 150.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        assert!(!catch_npc(&mut app, 0, 0), "a teleported frog stays active");
+        assert!(app.items.is_empty(), "no item");
+        assert_eq!(app.npcs[0].y, 15.0 * 16.0 - 20.0, "stands on the ground row");
+        assert_eq!(app.npcs[0].teleport_time, 1.0);
+        assert_eq!(app.npcs[0].teleport_style_id, 13);
+
+        // Failure: no solid tile anywhere → poof + deactivate.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("frog".into(), 40, 40);
+        app.world.compute_column_surface();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let mut n = Npc::new(crate::npc::NpcKind::BoundTownSlimeYellow, 100.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        assert!(catch_npc(&mut app, 0, 0), "the no-spot fallback deactivates");
+        assert!(app.items.is_empty());
+        assert_eq!(app.npcs[0].teleport_time, 0.0);
     }
 
     // ---- c0525: the critter swing's tileSpeed arm + the census gate ----

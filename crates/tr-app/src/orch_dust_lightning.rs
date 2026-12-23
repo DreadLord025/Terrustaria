@@ -202,59 +202,10 @@ pub(crate) fn storm_lightning_dust(
     }
 }
 
-/// XNA `Vector2.ToRotation` (`(float)Math.Atan2(Y, X)`).
-fn to_rotation(v: Vec2) -> f32 {
-    (v.y as f64).atan2(v.x as f64) as f32
-}
-
 /// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `(float)Math.Cos(f)`,
 /// `(float)Math.Sin(f)` — the double trig cast to f32.
 fn to_rotation_vector2(rot: f32) -> Vec2 {
     Vec2::new((rot as f64).cos() as f32, (rot as f64).sin() as f32)
-}
-
-/// `MathHelper.WrapAngle` — folds into (-pi, pi] (XNA semantics; the
-/// `npc::angle_lerp` convention). In-range angles return unchanged, exactly
-/// like the C# early return.
-fn wrap_angle(angle: f32) -> f32 {
-    if angle > -std::f32::consts::PI && angle <= std::f32::consts::PI {
-        return angle;
-    }
-    let mut wrapped = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
-    if wrapped <= -std::f32::consts::PI {
-        wrapped += std::f32::consts::TAU;
-    }
-    wrapped
-}
-
-/// `LightningGenerator.CalcRotations(float[])` (`LightningGenerator.cs:251-274`)
-/// + `SmoothRotations` (`:276-286`): the per-point heading array
-/// `StormLightningParticle.EmitSpawnDust` reads (`:100-104`).
-fn calc_rotations(positions: &[Vec2]) -> Vec<f32> {
-    let mut rotations = vec![0.0f32; positions.len()];
-    if rotations.len() >= 2 {
-        let mut num = 0usize;
-        let mut num2 = to_rotation(positions[0] - positions[1]);
-        rotations[num] = num2;
-        num += 1;
-        while num < rotations.len() - 1 {
-            let num3 = to_rotation(positions[num] - positions[num + 1]);
-            rotations[num] = num2 + wrap_angle(num3 - num2) / 2.0;
-            num += 1;
-            num2 = num3;
-        }
-        rotations[num] = num2;
-        // `SmoothRotations` (`:276-286`).
-        let mut prev = rotations[0];
-        for i in 1..rotations.len() - 1 {
-            let cur = rotations[i];
-            let next = rotations[i + 1];
-            rotations[i] = cur + (wrap_angle(prev - cur) + wrap_angle(next - cur)) / 2.0;
-            prev = cur;
-        }
-    }
-    rotations
 }
 
 /// `LCG32Random.Next(int maxValue)` (`LCG32Random.cs:14-27`):
@@ -395,12 +346,13 @@ fn storm_lightning_prepare(
         Vec2::Y,
         world,
         true,
+        true,
     );
     // `StormLightningParticle.cs:72-75` — `EmitSpawnDust(seed, color,
     // mainBolt)`; the C# `Generate` fills `rotations` for every bolt in
     // `bolts` (`LightningGenerator.cs:106-112`) and `EmitSpawnDust` reads the
     // main bolt's.
-    let rotations = calc_rotations(&main_bolt.positions);
+    let rotations = main_bolt.rotations.clone().unwrap_or_default();
     emit_spawn_dust(
         rng,
         dust,
@@ -769,13 +721,14 @@ mod tests {
             Vec2::Y,
             &w,
             true,
+            true,
         );
         assert_eq!(
             end,
             *main.positions.last().unwrap(),
             "EndPosition is MainBolt.positions.Last()"
         );
-        let rotations = calc_rotations(&main.positions);
+        let rotations = main.rotations.clone().unwrap_or_default();
         let mut probe = UnifiedRandom::new(54);
         let mut mirror = DustPool::new();
         let mut lcg = Lcg32Random::new(seed);
@@ -877,13 +830,14 @@ mod tests {
             0.0,
         );
         let storm_bolt =
-            LightningGenerator::storm_lightning().generate(None, seed, target, Vec2::Y, &w, true);
+            LightningGenerator::storm_lightning().generate(None, seed, target, Vec2::Y, &w, true, true);
         let weapon_bolt = LightningGenerator::lightning_strike_weapon().generate(
             None,
             seed,
             target,
             Vec2::Y,
             &w,
+            true,
             true,
         );
         assert_eq!(end_storm, *storm_bolt.positions.last().unwrap());

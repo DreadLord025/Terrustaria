@@ -318,8 +318,8 @@ pub fn fire_explosion_gores(
         let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos + off - Vec2::splat(10.0), Vec2::ZERO, ty, 1.0);
         let g = gore.slot_mut(idx);
         // `:45306` — RotatedByRandom(PI) = two NextDouble, then NextDouble radius.
-        let dir = rotated_by_random(rng, Vec2::new(0.0, 1.0), std::f64::consts::PI);
-        g.position = center(p) + dir * (rng.next_double() as f32 * p.w / 2.0);
+        let dir = rotated_by_random(rng, Vec2::new(0.0, 1.0), std::f32::consts::PI as f64);
+        g.position = center(p) + (dir * (rng.next_double() as f32) * p.w) / 2.0;
         g.velocity *= 0.3;
         g.velocity.x += rng.next_range(-10, 11) as f32 * 0.05;
         g.velocity.y += rng.next_range(-10, 11) as f32 * 0.05;

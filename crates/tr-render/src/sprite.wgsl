@@ -24,6 +24,10 @@ struct Globals {
 /// the font array instead of the main atlas pages.
 const FONT_LAYER: u32 = 0x80000000u;
 
+/// Bit 31 of `Instance.dye` (`sprite.rs::DYE_SILHOUETTE`): the flat `ColorOnly`
+/// silhouette pass (`AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`).
+const DYE_SILHOUETTE: u32 = 0x80000000u;
+
 /// One dye row (`sprite.rs`'s `DyeParam`): the pass mode, the C#
 /// `_uSaturation` and the two colors — the CPU constants `DyeInitializer`
 /// bakes at `BindShader` time (`DyeInitializer.cs:9-140`), folded onto the
@@ -441,6 +445,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // set), so the fragment must NOT multiply rgb by the alpha here; the
     // pipeline's (One, OneMinusSrcAlpha) factors finish the equation.
     let alpha = tex.a * in.color.a;
+    // `ColorOnly` pass (`AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`):
+    // the flat tint rgb times the texture alpha only (XNA's `color.rgb * tex.a`
+    // byte product, alpha = tex.a * tint.a), ignoring the texture rgb. The
+    // outlined map targets bake their radius-2 border ring white this way
+    // (`_borderColor = Color.White`, `:13/:57`).
+    if ((in.dye & DYE_SILHOUETTE) != 0u) {
+        return vec4<f32>(
+            srgb_decode_rgb(vec3<f32>(tex.a) * max(in.color.rgb, vec3<f32>(0.0))),
+            alpha,
+        );
+    }
     let dyed = dye_recolor(tex, in.dye, in.grad_v);
     let painted = paint_recolor(dyed, u32(in.paint + 0.5));
     // The SpriteBatch tint: XNA's formats are plain `Color` (no sRGB decode),

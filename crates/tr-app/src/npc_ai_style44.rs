@@ -1,5 +1,5 @@
 //! The aiStyle-44 family arm — the flying-fish / flying-antlion swimmers
-//! (`NPC.AI()`'s `else if (this.aiStyle == 44)` block, `NPC.cs:30861-31124`).
+//! (`NPC.AI()`'s `else if (this.aiStyle == 44)` block, `NPC.cs:31115-31384`).
 //!
 //! S1-D-3 (aiStyle-44 round, code-only mode): this module is the faithful
 //! 1:1 port of the arm as a pure function over `Npc` + a small Env seam
@@ -14,50 +14,50 @@
 //! rolls ride the shared `DustPool` on the `UpdateNPCs` stream (the
 //! style-56 seam). The style axis' 44 arm (`npc.rs`) owns the post-`AI()`
 //! movement: the family is noGravity but NOT noTileCollide, so
-//! `UpdateNPC` runs `UpdateCollision` (`NPC.cs:90490-90492`) — the
+//! `UpdateNPC` runs `UpdateCollision` (`NPC.cs:91731`) — the
 //! bat/fish flyer stand-in (`integrate_flyer_collision`) with the wet
-//! re-probe (`Collision_WaterCollision`, `:93063`). `find_frame`'s four
+//! re-probe (`Collision_WaterCollision`, `:94335`). `find_frame`'s four
 //! kind arms ride [`style44_find_frame`]; the draw arms + sheets
 //! (`STYLE44_SHEETS`) and the bestiary portraits landed with them.
 //!
 //! Family identity (verified from the C#, not from the roadmap): the
 //! census of `aiStyle = 44` assignments in `NPC.cs` is exactly four:
-//! * type 224, `NPCID.FlyingFish` (`ID/NPCID.cs:11125`, row
-//!   `NPC.cs:11885-11897`): 32×18, dmg 9, def 4, 20 HP, kb 0.8,
+//! * type 224, `NPCID.FlyingFish` (`ID/NPCID.cs:11519`, row
+//!   `NPC.cs:11925-11937`): 32×18, dmg 9, def 4, 20 HP, kb 0.8,
 //!   NPCHit1/NPCDeath1, value 300.
-//! * type 509, `NPCID.GiantFlyingAntlion` (`ID/NPCID.cs:11695`, row
-//!   `NPC.cs:14841-14853`): 40×31, dmg 34, def 12, 90 HP, kb 0.3,
+//! * type 509, `NPCID.GiantFlyingAntlion` (`ID/NPCID.cs:12089`, row
+//!   `NPC.cs:14881-14893`): 40×31, dmg 34, def 12, 90 HP, kb 0.3,
 //!   NPCHit32/NPCDeath35, value 195.
-//! * type 581, `NPCID.FlyingAntlion` (`ID/NPCID.cs:11839`, row
-//!   `NPC.cs:14868-14880`): 30×22, dmg 29, def 8, 60 HP, kb 0.5,
+//! * type 581, `NPCID.FlyingAntlion` (`ID/NPCID.cs:12233`, row
+//!   `NPC.cs:14908-14919`): 30×22, dmg 29, def 8, 60 HP, kb 0.5,
 //!   NPCHit32/NPCDeath35, value 90.
-//! * type 587, `NPCID.EyeballFlyingFish` (`ID/NPCID.cs:11851`, row
-//!   `NPC.cs:16623-16637`): 32×18, dmg 35, def 18, 300 HP, kb 0,
+//! * type 587, `NPCID.EyeballFlyingFish` (`ID/NPCID.cs:12245`, row
+//!   `NPC.cs:16663-16677`): 32×18, dmg 35, def 18, 300 HP, kb 0,
 //!   NPCHit1/NPCDeath1, value 1000, `alpha = 255`, rarity 1.
 //! (`Projectile.cs`'s aiStyle 44 is the projectile axis — a different
-//! family.) `FindFrame`'s `case 44` (`NPC.cs:68555`) is the TYPE switch
+//! family.) `FindFrame`'s `case 44` (`NPC.cs:69434`) is the TYPE switch
 //! (type 44 = UndeadMiner), NOT this style family: the four kinds
-//! animate in their own type cases (`:70104-70119` for 509/581,
-//! `:74763-74785` for 224/587) — ported below as `style44_find_frame`.
+//! animate in their own type cases (`:71019-71034` for 509/581,
+//! `:75711-75733` for 224/587) — ported below as `style44_find_frame`.
 //!
 //! Per-kind branches INSIDE the arm: the 587 materialize block
-//! (`:30888-30929`), the 509 / 581 / 587 parameter overrides
-//! (`:30954-31034`) and the 587 daytime flee (`:31029-31033`). The 587
-//! wet exemption appears twice: the retarget gate (`:30932`) and the
-//! wet-lift tail (`:31112`).
+//! (`:31142-31189`), the 509 / 581 / 587 parameter overrides
+//! (`:31214-31294`) and the 587 daytime flee (`:31289-31293`). The 587
+//! wet exemption appears twice: the retarget gate (`:31192`) and the
+//! wet-lift tail (`:31372`).
 //!
 //! RNG by construction (S1-A-10): the arm body draws NO direct
 //! `Main.rand.Next` for types 224/509/581 — the whole steering machine
 //! is deterministic. Type 587's materialize block is the only stream
 //! consumer, in exactly this per-tick order (all `Main.rand`):
 //! 1. alpha == 255: the 15-dust burst — per dust one
-//!    `Dust.NewDustDirect(position, width, height, 5)` (`:30897`),
-//!    then `NextFloat()` for scale (`:30899`), then `NextFloat()` for
-//!    fadeIn (`:30900`).
+//!    `Dust.NewDustDirect(position, width, height, 5)` (`:31151`),
+//!    then `NextFloat()` for scale (`:31154`), then `NextFloat()` for
+//!    fadeIn (`:31155`).
 //! 2. alpha != 0 after the −15 step: the 2-dust trail — same three
-//!    draws per dust (`:30913-30916`).
-//! 3. `Next(3) == 0` gate (`:30920`): one `NewDustDirect` (`:30922`),
-//!    then ONE `NextFloat()` for scale (`:30925`). The gate draw is
+//!    draws per dust (`:31169-31175`).
+//! 3. `Next(3) == 0` gate (`:31178`): one `NewDustDirect` (`:31180`),
+//!    then ONE `NextFloat()` for scale (`:31184`). The gate draw is
 //!    consumed every tick of the block even when it refuses.
 //! Each accepted `NewDustDirect` rolls the pool's cited order
 //! (`Dust.cs:75-256`, the S1-E-1 port): pressure-band roll only when
@@ -82,24 +82,24 @@
 //! (`scale`/`fadeIn` `NextFloat`s, `velocity` multiplies) still run,
 //! on the 6000 sentinel slot exactly like `Main.dust[6000]`. The
 //! velocity post-writes read `base.velocity` AFTER the materialize
-//! block's `velocity.Y = -6f` (`:30893`) — kept in order.
-//! `TargetClosest` (`NPC.cs:77652-77781`) is RNG-free. The stream
+//! block's `velocity.Y = -6f` (`:31147`) — kept in order.
+//! `TargetClosest` (`NPC.cs:78605-78735`) is RNG-free. The stream
 //! witnesses below replay the cited draws by hand (WRITTEN NOT RUN —
 //! code-only mode).
 //!
 //! Faithfulness notes (the f1701eb0 defect catalogue applied):
 //! * The bounce reads `oldVelocity` (the pre-move latch), flips the
-//!   facing AGAINST it and pins the velocity to ±1 (`:30864-30887`) —
+//!   facing AGAINST it and pins the velocity to ±1 (`:31118-31141`) —
 //!   no damp factor, no half-bounce.
-//! * `noGravity = true` is written every tick (`:30863`). The port's
+//! * `noGravity = true` is written every tick (`:31117`). The port's
 //!   `Npc` has no `noGravity` field (its flyers' integration is
-//!   kind-driven); the write rides the Env seam as `wants_no_gravity`
-//!   for the wiring round — nothing single-player-rendered changes.
-//! * The retarget gate (`:30932`) is `target == 255 || (type != 587 &&
+//!   kind-driven via `NpcKind::no_gravity`); the write still rides the
+//!   Env seam as a no-op `wants_no_gravity` latch — no behaviour change.
+//! * The retarget gate (`:31192`) is `target == 255 || (type != 587 &&
 //!   player.wet) || player.dead || CanHit(1×1 centres)` — the C#
 //!   `CanHit` here means VISIBLE: while the player is seen the ai[0]
 //!   timer PINS at 90 and `TargetClosest` runs every tick; only when
-//!   sight breaks does the 90-tick countdown run (`:30937-30941`,
+//!   sight breaks does the 90-tick countdown run (`:31197-31201`,
 //!   still calling `TargetClosest` each tick). The port reuses
 //!   `npc_target::target_closest` unmodified (faceTarget = true
 //!   default, ai_style 44 — no aiStyle-3 bottom-edge arm).

@@ -152,8 +152,9 @@ pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPl
         387 => plan.tint = NpcGlowTint::Turret387,
         // `:26585`: mask 109 on the frame (mask 108 is the full-sheet twin).
         437 => plan.tint = NpcGlowTint::White200,
-        // `:26643`, `:26700`, `:26703`, `:26706`: (255-alpha) all four channels.
-        472 | 409 | 410 | 407 => plan.tint = NpcGlowTint::Grey255A255,
+        // `:26643` 472 keeps the default (255-alpha) grey a0; `:26700`,
+        // `:26703`, `:26706` use (255-alpha) in all four channels.
+        409 | 410 | 407 => plan.tint = NpcGlowTint::Grey255A255,
         // `:26764`: 157 + type - 412; 414's tail recolours on localAI[2] != 0.
         412 | 413 | 414 => plan.tint = NpcGlowTint::Crawltipede,
         // `:26697`, `:26709-26736`: (128 - alpha/2) grey a0.

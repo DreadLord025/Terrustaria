@@ -219,11 +219,11 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.lantern_night_manual); // _tempLanternNightManual
     w.boolean(world.lantern_night_next_night_is_genuine); // _tempLanternNightNextNightIsGenuine
     // WorldFile.cs:1402: `WorldGen.TreeTops.Save` (`TreeTopsInfo.cs:42-49`) —
-    // the 13 `_variations` `i32` entries. `World.tree_tops` owns the values
-    // (it was added by the R-L7-2 network tail; D5-4 now persists it).
+    // the 13 `_variations` `i32` entries. `World.tree_tops` is `[i32; 13]`
+    // (C# `int[]`, `:40`), so the values are written unclamped.
     w.i32(TREE_TOP_VARIATIONS);
     for &variation in &world.tree_tops {
-        w.i32(i32::from(variation)); // _variations
+        w.i32(variation); // _variations
     }
     // WorldFile.cs:1403-1408: the forced seasonal events, the four
     // pre-hardmode ore tiers (`World.ore_tiers`, `:1405-1408`) and the pets
@@ -750,11 +750,9 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         for i in 0..count {
             // The C# `_variations[i] = reader.ReadInt32()` (`TreeTopsInfo.cs:58-62`)
             // is an `int` (`_variations` is `int[13]`, `:40`) with no range
-            // check (c3207). The port's `World::tree_tops` is `[u8; 13]`, so
-            // clamp to 0..=255 instead of failing the whole load (recorded
-            // deviation, same as the `.trwld` reader in `save.rs`).
-            let v = r.i32()?;
-            world.tree_tops[i] = v.clamp(0, 255) as u8;
+            // check; `World.tree_tops` is `[i32; 13]`, so the value is stored
+            // unclamped and round-trips unchanged (c28798-c28806).
+            world.tree_tops[i] = r.i32()?;
         }
     } else {
         // `TreeTopsInfo.cs:53-57` carries no tree-top block for a pre-211 file;
@@ -762,20 +760,20 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         // styles read just above — `Main.treeStyle[0..3]` then corrupt/jungle/
         // snow/hallow/crimson/desert/ocean/mushroom/underworld. Without this
         // the loader leaves zeros that a re-save would persist (B1).
-        // c3207: the C# `_variations` is `int[]`; the port stores `u8`, so the
-        // `int` styles truncate to the low byte (recorded deviation).
+        // c3207: the C# `_variations` is `int[]` and `World.tree_tops` is
+        // `[i32; 13]`, so the int styles copy verbatim.
         for i in 0..world.tree_style.len() {
-            world.tree_tops[i] = world.tree_style[i] as u8;
+            world.tree_tops[i] = world.tree_style[i];
         }
-        world.tree_tops[4] = world.corrupt_bg_style;
-        world.tree_tops[5] = world.jungle_bg_style;
-        world.tree_tops[6] = world.snow_bg_style;
-        world.tree_tops[7] = world.hallow_bg_style;
-        world.tree_tops[8] = world.crimson_bg_style;
-        world.tree_tops[9] = world.desert_bg_style;
-        world.tree_tops[10] = world.ocean_bg_style;
-        world.tree_tops[11] = world.mushroom_bg_style;
-        world.tree_tops[12] = world.underworld_bg_style;
+        world.tree_tops[4] = i32::from(world.corrupt_bg_style);
+        world.tree_tops[5] = i32::from(world.jungle_bg_style);
+        world.tree_tops[6] = i32::from(world.snow_bg_style);
+        world.tree_tops[7] = i32::from(world.hallow_bg_style);
+        world.tree_tops[8] = i32::from(world.crimson_bg_style);
+        world.tree_tops[9] = i32::from(world.desert_bg_style);
+        world.tree_tops[10] = i32::from(world.ocean_bg_style);
+        world.tree_tops[11] = i32::from(world.mushroom_bg_style);
+        world.tree_tops[12] = i32::from(world.underworld_bg_style);
     }
     // WorldFile.cs:2358-2477 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.
@@ -1155,22 +1153,21 @@ mod tests {
         assert_eq!(back.last_played, world.last_played);
     }
 
-    /// c3207 / a20-114: `TreeTopsInfo.Load` reads `int` variations into
-    /// `int[13]` with no range check (`TreeTopsInfo.cs:40`, `:58-62`), so any
-    /// i32 from the file must be accepted. The port stores `World::tree_tops`
-    /// as `[u8; 13]`, so out-of-range values clamp to 0..=255 instead of
-    /// aborting the whole flags read (recorded deviation, same as `save.rs`).
+    /// c3207 / a20-114 / c28798-c28806: `TreeTopsInfo.Load` reads `int`
+    /// variations into `int[13]` with no range check (`TreeTopsInfo.cs:40`,
+    /// `:58-62`), so any i32 from the file must be preserved. `World::tree_tops`
+    /// is `[i32; 13]`, so 300 and -5 round-trip unchanged.
     #[test]
-    fn c3207_tree_top_variations_clamp_instead_of_aborting_the_load() {
+    fn c3207_tree_top_variations_round_trip_any_i32() {
         let mut world = World::new("TreeTops".into(), 8, 6);
-        world.tree_tops = std::array::from_fn(|i| i as u8 + 1);
+        world.tree_tops = std::array::from_fn(|i| i as i32 + 1);
         let mut w = crate::binio::Writer::new();
         write(&mut w, &world);
         let mut bytes = w.into_inner();
         let pattern: Vec<u8> = world
             .tree_tops
             .iter()
-            .flat_map(|&v| i32::from(v).to_le_bytes())
+            .flat_map(|&v| v.to_le_bytes())
             .collect();
         let at = bytes
             .windows(pattern.len())
@@ -1181,8 +1178,8 @@ mod tests {
         let mut r = crate::wld::Reader::new(&bytes);
         let mut back = World::new("TreeTops".into(), 8, 6);
         read(&mut r, &mut back, 329).expect("out-of-range tree-top values do not fail the load");
-        assert_eq!(back.tree_tops[0], 255, "300 clamps to the u8 ceiling");
-        assert_eq!(back.tree_tops[1], 0, "-5 clamps to 0");
+        assert_eq!(back.tree_tops[0], 300, "C# keeps the full int32");
+        assert_eq!(back.tree_tops[1], -5, "negative int32 is preserved");
         assert_eq!(&back.tree_tops[2..], &world.tree_tops[2..]);
     }
 

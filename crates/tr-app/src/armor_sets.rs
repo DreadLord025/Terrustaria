@@ -861,14 +861,34 @@ pub fn grant_set_ammo_flags(p: &mut Player, armor: &[ItemSlot; ARMOR]) {
 /// `Player.ItemCheck_PayMana_ShouldSkipManaUse` (`Player.cs:53350-53369`):
 /// the Medusa Head (3269) returns `true` unconditionally (`:53352-53355`);
 /// the Meteor set makes the Space Gun (127), the Gray/Orange Zapinators
-/// (4347/4348) and the Laser Rifle (514) cost no mana (`:53356-53359`). The
-/// turret/minion-targeting alt-fire arms (`:53360-53367`) have no port seam
-/// yet and stay out. The mana-REGEN delay skip is narrower:
-/// [`space_gun_skips_mana_regen_delay`] (`ItemCheck_ApplyManaRegenDelay`,
-/// `:51290-51296` is spaceGun-only — 3269 still pays the delay).
-pub fn space_gun_skips_mana(space_gun: bool, item_kind: u16) -> bool {
+/// (4347/4348) and the Laser Rifle (514) cost no mana (`:53356-53359`); the
+/// alt-fire arms (`:53360-53367`) skip when `altFunctionUse == 2` and the
+/// item's `shoot` is in `ProjectileID.Sets.TurretFeature` (empty in 1.4.6.2,
+/// `ProjectileID.cs:397`) or `ProjectileID.Sets.MinionTargetingFeature`
+/// ([`crate::projectile::MINION_TARGETING_FEATURE`]). The mana-REGEN delay
+/// skip is narrower: [`space_gun_skips_mana_regen_delay`]
+/// (`ItemCheck_ApplyManaRegenDelay`, `:51290-51296` is spaceGun-only — 3269
+/// still pays the delay).
+pub fn space_gun_skips_mana(
+    space_gun: bool,
+    item_kind: u16,
+    shoot: u16,
+    alt_fire: bool,
+) -> bool {
     // `:53352-53355` — the 3269 arm precedes the spaceGun test.
-    item_kind == 3269 || space_gun_skips_mana_regen_delay(space_gun, item_kind)
+    if item_kind == 3269 {
+        return true;
+    }
+    if space_gun_skips_mana_regen_delay(space_gun, item_kind) {
+        return true;
+    }
+    // `:53360-53367` — `(sItem.shoot > 0 && Set[sItem.shoot]) & altFire`;
+    // TurretFeature is empty in 1.4.6.2, so only the MinionTargetingFeature
+    // arm is live.
+    alt_fire
+        && shoot > 0
+        && (crate::projectile::TURRET_FEATURE.contains(&shoot)
+            || crate::projectile::MINION_TARGETING_FEATURE.contains(&shoot))
 }
 
 /// `Player.ItemCheck_ApplyManaRegenDelay` (`Player.cs:51290-51296`):
@@ -1046,8 +1066,10 @@ mod tests {
 
     /// `ArmorSetBonuses.cs:445` — the Angler registration
     /// (`Set(new int[2]{2367,5591}, new int[2]{2368,5592}, new int[2]{2369,5593})`)
-    /// expands to all eight pure/ancient combinations. The `anglerSetSpawnReduction`
-    /// write is blocked on `player.rs`/`world_sim/npcs.rs` (see the row comment).
+    /// expands to all eight pure/ancient combinations. The
+    /// `anglerSetSpawnReduction` write is wired (`SetFlag::Angler` arm above,
+    /// cleared by `ResetEffects`, fed to `SpawnFlags.angler_set` in
+    /// `world_sim/npcs.rs`).
     #[test]
     fn the_angler_table_expands_the_eight_piece_combinations() {
         let rows: Vec<_> = SETS.iter().filter(|r| r.name == "Angler").collect();
@@ -1066,6 +1088,15 @@ mod tests {
             assert_eq!(row.name, "Angler");
             assert!(row.flags.contains(&SetFlag::Angler));
         }
+        // `Benefits.Angler` (`ArmorSetBonuses.cs:149-152`): the completed set
+        // writes `anglerSetSpawnReduction`; `ResetEffects` (`Player.cs:18830`)
+        // clears it when a piece comes off.
+        let (w, mut p) = rig();
+        wear(&w, &mut p, 2367, 2368, 2369);
+        assert!(p.angler_set_spawn_reduction);
+        p.equipped[0] = 0;
+        p.update(&w, PlayerInput::default());
+        assert!(!p.angler_set_spawn_reduction);
     }
 
     /// `:438`/`:440`/`:441` — the Jungle/Snow/Mining Cartesian products.
@@ -1108,27 +1139,36 @@ mod tests {
         assert!(!p.space_gun, "ResetEffects clears spaceGun (`:18465`)");
     }
 
-    /// `Player.cs:53350-53369` — the 3269 arm plus the four exempt weapons;
+    /// `Player.cs:53350-53369` — the 3269 arm plus the four exempt weapons
+    /// plus the alt-fire TurretFeature/MinionTargetingFeature arms;
     /// `Player.cs:51290-51296` — the regen-delay skip is spaceGun-only (the
     /// Medusa Head skips the PAY, never the delay).
     #[test]
     fn the_space_gun_skip_covers_the_four_laser_weapons() {
         // The Medusa Head skips the mana PAY unconditionally (`:53352-53355`).
-        assert!(space_gun_skips_mana(false, 3269));
-        assert!(space_gun_skips_mana(true, 3269));
+        assert!(space_gun_skips_mana(false, 3269, 0, false));
+        assert!(space_gun_skips_mana(true, 3269, 0, false));
         // 3269 never skips the regen delay (`:51290-51296`).
         assert!(!space_gun_skips_mana_regen_delay(false, 3269));
         assert!(!space_gun_skips_mana_regen_delay(true, 3269));
         for kind in [127u16, 4347, 4348, 514] {
-            assert!(space_gun_skips_mana(true, kind), "kind {kind}");
-            assert!(!space_gun_skips_mana(false, kind));
+            assert!(space_gun_skips_mana(true, kind, 0, false), "kind {kind}");
+            assert!(!space_gun_skips_mana(false, kind, 0, false));
             assert!(space_gun_skips_mana_regen_delay(true, kind), "kind {kind}");
             assert!(!space_gun_skips_mana_regen_delay(false, kind));
         }
-        assert!(!space_gun_skips_mana(true, 123));
-        assert!(!space_gun_skips_mana(true, 0));
+        assert!(!space_gun_skips_mana(true, 123, 0, false));
+        assert!(!space_gun_skips_mana(true, 0, 0, false));
         assert!(!space_gun_skips_mana_regen_delay(true, 123));
         assert!(!space_gun_skips_mana_regen_delay(true, 0));
+        // `:53360-53367` — alt-fire: TurretFeature is empty (`:397`), so only
+        // a `MinionTargetingFeature` shoot (373 is in the set) skips, and
+        // only with altFire (`altFunctionUse == 2`).
+        assert!(crate::projectile::MINION_TARGETING_FEATURE.contains(&373));
+        assert!(space_gun_skips_mana(false, 0, 373, true));
+        assert!(!space_gun_skips_mana(false, 0, 373, false));
+        assert!(!space_gun_skips_mana(true, 123, 999, true));
+        assert!(!space_gun_skips_mana(false, 0, 0, true));
     }
 
     /// `:439` + `:283-291` — Molten: fireWalk + the gated fire immunity;
@@ -1503,40 +1543,22 @@ mod tests {
     }
 
     /// `ArmorSetBonuses.cs:392-484` — the tooltip scan covers every
-    /// `Initialize` family (the `SetsContaining` universe), not just the
-    /// original wave-D subset (a08-as02-2).
+    /// `Initialize` family (the `SetsContaining` universe): all 170
+    /// registration rows / 64 families resolve through `complete_set`
+    /// (a08-as02-2).
     #[test]
     fn the_tooltip_table_covers_every_initialize_family() {
-        // The families the subset used to drop now resolve.
-        for (h, b, l, name) in [
-            (1548, 1549, 1550, "Shroomite"),
-            (727, 728, 729, "Wood"),
-            (89, 80, 76, "MetalTier1"),
-            (91, 82, 78, "MetalTier2"),
-            (696, 697, 698, "Platinum"),
-            (1731, 1732, 1733, "Pumpkin"),
-            (256, 257, 258, "Ninja"),
-            (151, 152, 153, "Necro"),
-            (2199, 2200, 2202, "BeetleDamage"),
-            (238, 1282, 0, "Wizard"),
-            (2275, 1282, 0, "MagicHat"),
-            (894, 895, 896, "Cactus"),
-            (1316, 1317, 1318, "Turtle"),
-            (4982, 4983, 4984, "CrystalAssassin"),
-            (1159, 1160, 1161, "Tiki"),
-            (1832, 1833, 1834, "Spooky"),
-            (2361, 2362, 2363, "Bee"),
-            (2370, 2371, 2372, "Spider"),
-            (2760, 2761, 2762, "Nebula"),
-            (3381, 3382, 3383, "Stardust"),
-            (3776, 3777, 3778, "Forbidden"),
-            (3800, 3801, 3802, "SquireTier2"),
-            (3880, 3881, 3882, "MonkTier3"),
-            (3266, 3267, 3268, "ObsidianOutlaw"),
-        ] {
-            let row = complete_set(h, b, l).expect(name);
-            assert_eq!(row.name, name);
+        for row in SETS {
+            let found = complete_set(row.head, row.body, row.legs).unwrap_or_else(|| {
+                panic!("{} ({},{},{}) resolves", row.name, row.head, row.body, row.legs)
+            });
+            assert_eq!(found.name, row.name, "row ({},{},{})", row.head, row.body, row.legs);
         }
+        // The `Initialize` families (`ArmorSetBonuses.cs:392-484`).
+        let mut families: Vec<&str> = SETS.iter().map(|r| r.name).collect();
+        families.sort_unstable();
+        families.dedup();
+        assert_eq!(families.len(), 64, "the 64 Initialize families");
         // The worn scan reads the same table: the Turtle greave while worn.
         let (row, result) = best_worn_set(1318, 1316, 1317, 1318).expect("a row");
         assert_eq!(row.name, "Turtle");

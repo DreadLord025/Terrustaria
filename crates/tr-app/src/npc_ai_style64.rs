@@ -638,7 +638,7 @@ mod tests {
     }
 
     /// A stand-in firefly body: the witnesses drive `ai_064_step(ty, ...)`
-    /// on a spare kind with the C#'s 10×10 box (`NPC.cs:13519-13520`)
+    /// on a spare kind with the C#'s 10×10 box (`NPC.cs:13559-13560`)
     /// pinned via `size_override` (the four real kinds exist now; the
     /// spare keeps the fixture minimal). `ai[3]` pre-latched so the
     /// scale draw stays out of the way unless a test wants it.
@@ -673,13 +673,13 @@ mod tests {
     /// The census: the four `this.aiStyle = 64;` rows and their NPCIDs.
     #[test]
     fn s1_d_3_s64_the_family_is_the_four_fireflies() {
-        assert_eq!(FIREFLY, 355, "NPCID.cs:11387, NPC.cs:13521");
-        assert_eq!(LIGHTNING_BUG, 358, "NPCID.cs:11393, NPC.cs:13563");
-        assert_eq!(LAVAFLY, 654, "NPCID.cs:11985, NPC.cs:17269");
-        assert_eq!(SHIMMERFLY, 677, "NPCID.cs:12031, NPC.cs:17583");
+        assert_eq!(FIREFLY, 355, "NPCID.cs:11781, NPC.cs:13561");
+        assert_eq!(LIGHTNING_BUG, 358, "NPCID.cs:11787, NPC.cs:13603");
+        assert_eq!(LAVAFLY, 654, "NPCID.cs:12379, NPC.cs:17313");
+        assert_eq!(SHIMMERFLY, 677, "NPCID.cs:12425, NPC.cs:17627");
     }
 
-    /// `NPC.cs:34026-34029` + `:34069` — the scale latch draws
+    /// `NPC.cs:34384-34387` + `:34427` — the scale latch draws
     /// Next(75, 111) ONCE (ai[3] == 0), then scale rides it every tick.
     #[test]
     fn s1_d_3_s64_the_scale_latch_draws_once_and_sticks() {

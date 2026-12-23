@@ -1404,4 +1404,40 @@ mod tests {
             }
         }
     }
+
+    /// Audit 4 p01652 c12085/c12086/c12088 — the live dispatch now reaches
+    /// the extra-3 machines (203/205/209) and the Cyborg `ai[0] == 11` hold
+    /// consumes the production `Next(20)` roll.
+    #[test]
+    fn f26_live_dispatch_203_205_209_and_cyborg_next20() {
+        use crate::npc::{Npc, NpcKind};
+        let mut moth = Npc::new(NpcKind::Moth, 0.0, 0.0, 1, 0.0);
+        let rows: Vec<u32> = (0..4)
+            .map(|_| {
+                moth.find_frame();
+                moth.frame
+            })
+            .collect();
+        assert_eq!(rows, vec![0, 0, 0, 1], "Moth live half-tick flutter");
+        let mut skel = Npc::new(NpcKind::PantlessSkeleton, 0.0, 0.0, 1, 0.0);
+        skel.vx = 1.0;
+        skel.find_frame();
+        assert_eq!(skel.frame, 2, "203 live walk floor");
+        // Cyborg hold: production `find_frame_with_rng` draws Next(20) once
+        // on the hold tick (row 20, counter 99 -> 100).
+        let mut expected_rng = tr_core::UnifiedRandom::new(0x5eed);
+        let roll_zero = expected_rng.next_max(20) == 0;
+        let mut rng = tr_core::UnifiedRandom::new(0x5eed);
+        let mut cy = Npc::new(NpcKind::Cyborg, 0.0, 0.0, 1, 0.0);
+        cy.ai[0] = 11.0;
+        cy.frame = 20;
+        cy.frame_counter = 99.0;
+        cy.frame_counter_f64 = 99.0;
+        cy.find_frame_with_rng(&mut rng);
+        if roll_zero {
+            assert_eq!((cy.frame, cy.frame_counter_f64), (0, 0.0));
+        } else {
+            assert_eq!((cy.frame, cy.frame_counter_f64), (20, 100.0));
+        }
+    }
 }

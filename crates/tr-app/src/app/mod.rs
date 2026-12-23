@@ -1039,10 +1039,15 @@ pub(crate) struct App {
     pub(crate) net_reserved: HashMap<i16, (u8, u32)>,
     /// `Main.countsAsHostForGameplay[Main.myPlayer]` (`Main.cs:1838`) for the
     /// LOCAL slot — the client-side analogue of the global array entry
-    /// (`139 CountsAsHost` names the receiving client's own slot). A
-    /// non-local slot's flag lands on its `remote_players` snapshot
-    /// (a14-g20-3: the local flag no longer creates a phantom peer entry).
+    /// (`139 CountsAsHost` names the receiving client's own slot). The
+    /// non-local slots live in `counts_as_host_slots` (a14-g20-3: no phantom
+    /// `remote_players` peer entry).
     pub(crate) counts_as_host: bool,
+    /// `Main.countsAsHostForGameplay[0..255]` (`Main.cs:1838`) — the client's
+    /// per-slot view of `139 CountsAsHost` (`MessageBuffer.cs:4336-4342`).
+    /// A non-local slot's flag lives here, not on a `remote_players` peer
+    /// (an unjoined slot would otherwise create a phantom peer entry).
+    pub(crate) counts_as_host_slots: [bool; 256],
     /// The client's last-sent `13 PlayerState` — the port's render-extension
     /// change test (position/anim/hp ride the wire body, not the C# clone).
     pub(crate) net_ps_last: net::PlayerState,
@@ -1110,6 +1115,11 @@ pub(crate) struct App {
     /// `Main.grabMapX`/`grabMapY`: the cursor anchor of an in-progress
     /// fullscreen-map drag (`Main.cs:55346-55354`).
     pub(crate) map_grab: Option<[f32; 2]>,
+    /// c2081 — the raw fullscreen-map wheel detents queued since the last
+    /// player update (`PlayerInput.ScrollWheelValue` accumulation,
+    /// `PlayerInput.cs:877-902`); consumed once per tick by
+    /// `App::flush_map_wheel_zoom`.
+    pub(crate) map_wheel_pending: f32,
     /// `MinimapFrame.Update`'s hovered button (`MinimapFrame.cs:163`),
     /// resolved every frame in `handle_minimap_clicks` and consumed by the
     /// minimap branch's `draw_foreground`; `Some` also mirrors `:164`'s
@@ -1538,6 +1548,12 @@ pub(crate) struct App {
     pub(crate) net_release: bool,
     /// `Main.frameRelease` (`Main.cs:1072`): the F10 press-edge latch.
     pub(crate) frame_release: bool,
+    /// `Main.backSpaceRate`/`Main.backSpaceCount` (`Main.cs:1949-1951`): the
+    /// shared held-Backspace repeat machine `Main.GetInputText` steps every
+    /// frame (`:20369-20387`) for the focused search bar / legacy menu text
+    /// field, plus its previous-frame held bit (c2099/c2100).
+    pub(crate) text_backspace_repeat: crate::ui::keyboard::BackspaceRepeat,
+    pub(crate) text_backspace_old: bool,
     /// `Main.RGBRelease` (`Main.cs:1066`): the Shift+F9 lighting-chord
     /// latch (`DoUpdate_F9_ToggleLighting`, `Main.cs:18755-18770`) — cleared
     /// while the chord is held, re-armed when it is not. The C# starts it
@@ -2372,65 +2388,107 @@ mod frame_key {
         assert_eq!(k1, mix(0, a.anim_key()), "the closed gate keeps the key");
     }
 
-    /// W4-g34 union warm-up wiring witness (WRITTEN NOT RUN — f14's
-    /// `w4_f14_the_warmup_replays_on_a_clone_not_the_live_stream`
-    /// semantics pinned at the App seam, research/197 §2.6/§4/§5): world
-    /// entry never resets or re-warms the cage tables (PROCESS state), and
-    /// the live `rngs.global()` stream is never consumed by a cage warm-up
-    /// (the dead duplicate `App.cage_anim` was removed — c2325 — `App.cages`
-    /// is the single animator).
+    /// c2194/c2195 — headless `App::new` over a scratch 64x64 world (the
+    /// bug21 pattern); `None` when the retail Content junction is absent.
+    /// Returns `(app, world_seed, scratch_dir)` so the test can clean up.
+    fn boot_app_for_witness(tag: &str) -> Option<(App, u64, PathBuf)> {
+        let content = find_content_dir()?;
+        assets::set_content_dir(content.clone());
+        let dir = std::env::temp_dir().join(format!("tr-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join("Witness.trwld");
+        let mut w = World::new("Witness".into(), 64, 64);
+        w.compute_column_surface();
+        let seed = w.seed;
+        save::save(&path, &w, &save::WorldSide::default()).ok()?;
+        let (mut world, sections) = load_world(&path).ok()?;
+        let (atlas, font_atlas, lookups, stats) = build_atlas_reusing_static(
+            &mut world,
+            &content.join("Images"),
+            &mut None,
+            &mut None,
+        )
+        .ok()?;
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            sections,
+            path,
+            atlas,
+            font_atlas,
+            lookups,
+            stats,
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        Some((app, seed, dir))
+    }
+
+    /// c2194 — behavioural warm-up witness (replaces the old `include_str!`
+    /// source greps): `Main.cs:7086-7093` warms the cage tables once at boot
+    /// with 3600 `AnimateTiles_CritterCages()` ticks, and world entry never
+    /// resets or re-warms them (`Main.cs:8393-8394` is the boot-only
+    /// `tileFrame` clear; `LoadWorld`/`clearWorld` leave both animators
+    /// alone). The real `App::new` replays the warm-up on a fresh
+    /// world-seeded clone, so the App's tables equal a standalone
+    /// `CritterCageAnimator::new(seed)` and survive `enter_loaded_world`.
     #[test]
     fn the_app_warm_up_uses_a_fresh_clone_and_world_entry_keeps_the_tables() {
-        let src = include_str!("mod.rs");
-        // Built at runtime so this witness's own source does not match.
-        let live_form = format!("warm_up({}.rngs.global())", "app");
-        let live_form_self = format!("warm_up({}.rngs.global())", "self");
-        assert!(
-            !src.contains(&live_form) && !src.contains(&live_form_self),
-            "the live global stream is never consumed by the warm-up (g33 form dropped)"
+        let _env = super::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((mut app, seed, dir)) = boot_app_for_witness("c2194") else {
+            eprintln!("no assets/Content junction: skipping the cage warm-up witness");
+            return;
+        };
+        let warm = tr_core::drawdata_cages::CritterCageAnimator::new(seed as i32);
+        assert_eq!(
+            app.cages.anim_key(),
+            warm.anim_key(),
+            "App::new replays the 3600-tick warm-up on a fresh world-seeded clone (Main.cs:7088-7093)"
         );
-        // Both markers are built at runtime: the literal `pub(crate) fn
-        // <name>` appears in this witness's own source, so a literal split
-        // would slice the test body instead of the hook (`nth(1)` lands on
-        // the witness, not `App::enter_loaded_world`).
-        let entry_marker = format!("pub(crate) fn {}", "enter_loaded_world");
-        let end_marker = format!("pub(crate) fn {}", "is_client");
-        let enter = src
-            .split(&entry_marker)
-            .nth(1)
-            .expect("the world-entry hook")
-            .split(&end_marker)
-            .next()
-            .expect("the hook ends before is_client");
-        // The STATEMENT forms — the hook's comment names the dropped call.
-        assert!(
-            !enter.contains("self.cage_anim.reset();")
-                && !enter.contains("self.cage_anim.warm_up("),
-            "no per-world cage reset or warm-up (:8387-8395 covers tileFrame only)"
+        assert_ne!(
+            app.cages.anim_key(),
+            tr_core::drawdata_cages::CritterCageAnimator::zeroed().anim_key(),
+            "the warm-up ran: the tables are not the bare zero allocation"
         );
-        // L1-9 — `Initialize_AlmostEverything` is boot-only: the C# has NO
-        // tileFrame reset in `LoadWorld`/`clearWorld`, and the animator is
-        // carried across `swap_world`'s rebuild. The old per-load reset was a
-        // miscitation of `Main.cs:8393-8394`.
-        assert!(
-            !enter.contains("self.tile_anim.reset();"),
-            "tileFrame/tileFrameCounter are process state — no per-world reset"
-        );
+        // Advance both live animators, then run the shared world-entry tail:
+        // PROCESS state must survive it unchanged.
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        app.cages.critter_cage = true;
+        app.cages.animate_critter_cages(&mut rng);
+        app.cages.critter_cage = false;
+        app.tile_anim.animate_tiles(0.5, &mut rng, false);
+        let cages_before = app.cages.anim_key();
+        let tiles_before = app.tile_anim.anim_key();
+        app.enter_loaded_world();
+        assert_eq!(app.cages.anim_key(), cages_before, "world entry keeps the cage tables");
+        assert_eq!(app.tile_anim.anim_key(), tiles_before, "world entry keeps tileFrame/tileFrameCounter");
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    /// L1-11 — a boot with a real world path (`TR_WORLD`/positional) must run
-    /// the `playWorldCallBack` "world is live" tail, not only `swap_world`
-    /// and the net install. The boot path's sentinel split + call site.
+
+    /// c2195 — behavioural world-entry witness (replaces the old
+    /// `include_str!("../main.rs")` source grep): `enter_loaded_world` is the
+    /// shared world-install tail every route calls (boot `playWorldCallBack`,
+    /// `swap_world`, the net client install). On a freshly built App it must
+    /// close the lobby/front, unpause the sim and arm `Player.Spawn`'s
+    /// 10-frame instant background transition.
     #[test]
-    fn l1_11_the_boot_world_path_runs_the_world_entry_tail() {
-        let main = include_str!("../main.rs");
-        assert!(
-            main.contains("let boot_world = !world_path.as_os_str().is_empty();"),
-            "the boot path distinguishes the lobby sentinel"
-        );
-        assert!(
-            main.contains("app.enter_loaded_world();"),
-            "the boot world-install path runs the shared world-entry tail"
-        );
+    fn enter_loaded_world_installs_the_live_world_state() {
+        let _env = super::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((mut app, _seed, dir)) = boot_app_for_witness("c2195") else {
+            eprintln!("no assets/Content junction: skipping the world-entry witness");
+            return;
+        };
+        assert!(app.menu.is_some(), "the boot App opens the lobby");
+        app.game_paused = true;
+        app.bg_instant = 0;
+        app.enter_loaded_world();
+        assert!(app.menu.is_none(), "world entry closes the legacy lobby");
+        assert!(app.front.is_none(), "world entry clears any front screen");
+        assert!(!app.game_paused, "world entry unpauses the sim");
+        assert_eq!(app.bg_instant, 10, "Player.Spawn arms the 10-frame instant background transition");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// W4-d58 key-coverage witness: the chest lid frames feed the chest
@@ -2474,18 +2532,18 @@ mod frame_key {
         }];
         let k0 = key(crate::chest::chest_frame_key(&chests));
         // One open tick: counter 1 → frame 1 (the +38 half-open row).
-        crate::chest::update_chest_frames(&mut chests, 0);
+        crate::chest::update_chest_frames(&mut chests, &[0]);
         let k1 = key(crate::chest::chest_frame_key(&chests));
         assert_ne!(k0, k1, "an opening lid must change the key");
         assert_eq!(k1, key(crate::chest::chest_frame_key(&chests)), "a still lid must not");
         // Nine more ticks reach frame 2 (+76); the close walk returns to 0.
         for _ in 0..9 {
-            crate::chest::update_chest_frames(&mut chests, 0);
+            crate::chest::update_chest_frames(&mut chests, &[0]);
         }
         let k2 = key(crate::chest::chest_frame_key(&chests));
         assert_ne!(k1, k2, "the fully open lid differs from half-open");
         for _ in 0..10 {
-            crate::chest::update_chest_frames(&mut chests, -1);
+            crate::chest::update_chest_frames(&mut chests, &[]);
         }
         assert_eq!(k0, key(crate::chest::chest_frame_key(&chests)), "closed again = k0");
     }
@@ -2781,26 +2839,48 @@ fn starter_npc_name(net_id: u16, roll: u32) -> String {
 
 /// One `Player.inventory` record from the `.plr` (`Player.cs:56065-56089`):
 /// `(type, stack, prefix)`. C# air is only the out-of-range
-/// `num7 >= ItemID.Count` branch (`:56070-56079`, `netDefaults(0)`) or a
-/// non-positive type; a `type > 0` record keeps its raw
-/// `stack = fileIO.ReadInt32()` even when `stack <= 0` (`:56082-56084`, no
-/// stack check — `Item.IsAir` still reports the slot as air at read sites,
-/// `Item.cs:379-389`, but the type/prefix/favorite stay on the slot). The
-/// port's `ItemSlot.count` is a `u32`, so a negative stack clamps to 0 — a
-/// deliberate deviation recorded in `docs/ANALYSIS.md`; `stack == 0` keeps
-/// the type/prefix as in C#. The port's `App.inventory` is the 10x5 grid, so
-/// only the file's first 50 records land here (coins/ammo live in
-/// `inv::EquipSlots`).
+/// `num7 >= ItemID.Count` branch (`:56070-56079`, `netDefaults(0)`); every
+/// other id runs `Item.netDefaults(num7)` (`Item.cs:1206-1362`), whose
+/// negative switch maps the legacy band -1..-48 to real items (-1 -> 3521),
+/// then stores the raw `stack = fileIO.ReadInt32()` (`:56082-56083`, no stack
+/// check — `Item.IsAir` still reports `type > 0 && stack <= 0` as air at read
+/// sites, `Item.cs:379-389`, but the type/prefix/favorite stay on the slot)
+/// and runs `Item.Prefix(fileIO.ReadByte())` (`:56084`): a non-prefixable
+/// kind (Wood 9) keeps prefix 0 (`Item.cs:505-512`), a prefixable kind keeps
+/// a byte that `TryGetPrefixStatMultipliersForItem` accepts (`:558`; the
+/// `.plr` reader already re-rolled rejected bytes on the load stream,
+/// `player_file::checked_prefix`). The port's `ItemSlot.count` is a `u32`, so
+/// a negative stack clamps to 0 — a deliberate deviation recorded in
+/// `docs/ANALYSIS.md`; `stack == 0` keeps the type/prefix as in C#. The
+/// port's `App.inventory` is the 10x5 grid, so only the file's first 50
+/// records land here (coins/ammo live in `inv::EquipSlots`).
 fn plr_inventory_slot(kind: i32, stack: i32, prefix: u8) -> ItemSlot {
-    if kind <= 0 {
-        return EMPTY_SLOT;
+    if kind >= 6196 {
+        return EMPTY_SLOT; // `ItemID.Count` (:56070-56072, `netDefaults(0)`)
     }
-    let kind = kind as u16;
+    let kind = if kind < 0 {
+        match crate::player_file::net_defaults_id(kind) {
+            Some(real) => real as u16,
+            None => return EMPTY_SLOT, // netDefaults no-op: fresh `new Item()` is air
+        }
+    } else {
+        kind as u16
+    };
+    if kind == 0 {
+        // type 0 still takes the else arm: the stack lands on the slot
+        // (`:56082-56083`); `Item.Prefix` leaves 0 (not prefixable).
+        return ItemSlot {
+            kind: 0,
+            name: "",
+            count: stack.max(0) as u32,
+            prefix: 0,
+        };
+    }
     ItemSlot {
         kind,
         name: registry::name(kind),
         count: stack.max(0) as u32,
-        prefix: prefix as u16,
+        prefix: crate::prefix::explicit_prefix_without_reroll(kind, u16::from(prefix)),
     }
 }
 
@@ -4112,6 +4192,9 @@ impl App {
                 && self.reforge_slot.prefix == self.mouse_item.prefix;
             if !same {
                 std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
+                // ctx 5 retain keeps the flag with the item; the reforge slot
+                // has no favourite store, so the cursor's incoming item is plain.
+                self.mouse_favorited = false;
                 true
             } else {
                 false
@@ -4119,11 +4202,13 @@ impl App {
         } else if self.mouse_item.kind == 0 && self.reforge_slot.kind != 0 {
             // `:1044-1046` — air cursor takes the held item out.
             std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
+            self.mouse_favorited = false;
             true
         } else if self.mouse_item.kind != 0 && self.reforge_slot.kind == 0 {
             if self.mouse_item.count == 1 {
                 // `:1060-1077` — a single item places whole.
                 std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
+                self.mouse_favorited = false;
             } else {
                 // `:1078-1084` — a stack clones ONE into the empty slot.
                 self.reforge_slot = self.mouse_item;
@@ -4134,6 +4219,9 @@ impl App {
         } else {
             false
         };
+        if self.mouse_item.count == 0 {
+            self.mouse_favorited = false;
+        }
         if moved {
             // W4-d79 — case-7 Grab: one `Next(-10, 11) * 0.01` pitch draw
             // (`LegacySoundPlayer.cs:725`) + the single-voice Stop/re-create
@@ -6351,6 +6439,27 @@ impl App {
             tr_core::drawdata_cages::CritterCageAnimator::zeroed(),
         );
         let carried_critter_cage = self.critter_cage;
+        // c2189 — the waterfall manager (`Main.waterfallManager`, constructed
+        // once in `Main.Initialize`, `Main.cs:6751`) and its fixed-step phase
+        // are PROCESS state: no world-load hook recreates or resets them.
+        let carried_waterfall = std::mem::replace(
+            &mut self.waterfall,
+            tr_core::waterfall::WaterfallManager::new(),
+        );
+        let carried_waterfall_step =
+            std::mem::replace(&mut self.waterfall_step, FixedStepper::new(1.0 / 60.0, 8));
+        // c2189 — the renderer-lifetime RNG streams (`HitTile.rand`,
+        // `TileDrawing._rand`, `LiquidRenderer._random`, the light-scanner
+        // seed) are created once per process in the C# and no world load
+        // resets them; the fresh `App::new` would rebuild them from the new
+        // world seed, so carry the live ones across the rebuild.
+        let carried_mine_crack_rng =
+            std::mem::replace(&mut self.mine_crack_rng, tr_core::UnifiedRandom::new(0));
+        let carried_tile_draw_rand =
+            std::mem::replace(&mut self.tile_draw_rand, tr_core::UnifiedRandom::new(0));
+        let carried_liquid_rand =
+            std::mem::replace(&mut self.liquid_rand, tr_core::UnifiedRandom::new(0));
+        let carried_light_rng_seed = self.light_rng_seed;
         // c2282 — the process-global animation clocks/colour oscillators:
         // `Main.GlobalTimeWrappedHourly` rides the process-lifetime gameTime
         // (`Main.cs:17120`) and `DiscoR/G/B`/`DiscoStyle`, `masterColor(_Dir)`,
@@ -6403,6 +6512,12 @@ impl App {
         self.temporary_animations = carried_temporary_animations;
         self.cages = carried_cages;
         self.critter_cage = carried_critter_cage;
+        self.waterfall = carried_waterfall;
+        self.waterfall_step = carried_waterfall_step;
+        self.mine_crack_rng = carried_mine_crack_rng;
+        self.tile_draw_rand = carried_tile_draw_rand;
+        self.liquid_rand = carried_liquid_rand;
+        self.light_rng_seed = carried_light_rng_seed;
         self.anim_time = carried_anim_time;
         self.disco = carried_disco;
         self.disco_style = carried_disco_style;
@@ -7086,16 +7201,23 @@ impl App {
                     0.0,
                 );
                 // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
-                // (`NPC.cs:80769`/`:80839-80856`): the starter Guide names
+                // (`NPC.cs:81748`/`:81818-81835`): the starter Guide names
                 // himself at spawn — two `genRand` draws through the legacy
                 // profile (`npc_names.rs`). The C# `Main.rand` is the
                 // worldgen stream here; the legacy profile rolls variation
                 // 0 and never draws it, so the seed stand-in is inert.
+                let shimmered = crate::town::ShimmeredTownNpcs::from_wld_indices(if sections.from_wld {
+                    &sections.data.npcs.shimmered
+                } else {
+                    &sections.native.shimmered
+                })
+                .is_shimmered(NpcKind::Guide.net_id());
                 let mut main_rand = tr_core::unified_random::UnifiedRandom::new(world.seed as i32);
                 crate::npc_names::give_town_unique_data(
                     &mut guide,
                     &mut main_rand,
                     &mut world.frame_rng,
+                    shimmered,
                 );
                 npcs.push(guide);
             }
@@ -8348,6 +8470,7 @@ impl App {
             net_item_last: HashMap::new(),
             net_reserved: HashMap::new(),
             counts_as_host: false,
+            counts_as_host_slots: [false; 256],
             net_ps_last: net::PlayerState::default(),
     net_controls_state: net::PlayerState::default(),
             net_client_clone: crate::app::net_player_sync::ClientClone::default(),
@@ -8369,6 +8492,7 @@ impl App {
             section_manager,
             debug_unlock_map: 0,
             map_grab: None,
+            map_wheel_pending: 0.0,
             minimap_hover: None,
             minimap_button_flag: None,
             // `Main.mapStyle = 1` (`Main.cs:898`); `TR_MAPSTYLE=<0|1|2>` selects
@@ -8509,17 +8633,22 @@ impl App {
             // W4-g21 batch 2 — the F-key diagnostic toggles' boot state: the
             // C# statics default false/0 (`Main.cs:590` drawDiag, `:592`
             // drawRelease, `:728` shouldDrawNetDiagnosticsUI, `:1074`
-            // showFrameRate, `:2267` hideUI), the release latches false
-            // (`:1070` netRelease, `:1072` frameRelease, `:2269` releaseUI).
+            // showFrameRate, `:2267` hideUI). The `release*` latches start
+            // ARMED: the vanilla's per-update else-arm (`:18678`, `:18702`,
+            // `:18730`, `:18751`, `:18792`) sets them true on any key-up
+            // frame before the first press, so the first press after launch
+            // toggles (c2107); the event-driven port has no idle frame.
             hide_ui: false,
             draw_diag: 0,
             net_diag: false,
             show_frame_rate: false,
-            release_ui: false,
-            draw_release: false,
-            net_release: false,
-            frame_release: false,
+            release_ui: true,
+            draw_release: true,
+            net_release: true,
+            frame_release: true,
             rgb_release: true,
+            text_backspace_repeat: Default::default(),
+            text_backspace_old: false,
             alt_enter_latch: true,
             release_inventory: true,
             all_chest_stack_hover: false,
@@ -9702,8 +9831,12 @@ impl App {
     /// re-scans `assets::usage` (which now includes the placed cells; the
     /// draw-time swap kinds 84/105 ride `build_atlas_inner` unconditionally),
     /// repacks the world half, re-uploads the atlas and rebuilds `Lookups`.
-    /// One type is tried once (`requested_*`) so an absent file cannot
-    /// repack every frame; the new type appears a frame later than in C#.
+    /// A kind is attempted once per repack generation (`requested_*`) so an
+    /// absent file cannot repack every frame; a successful repack resets it
+    /// except for kinds still used in the world with no sheet (the negative
+    /// cache), so a type that was absent at repack time and is re-placed later
+    /// gets another attempt. The new type appears a frame later than in C#
+    /// (documented deviation, ANALYSIS "The lazy tile/wall sheet repack").
     pub(crate) fn ensure_world_sheets(&mut self) {
         let mut needed = false;
         for &kind in &self.lookups.missing_tiles {
@@ -9769,6 +9902,21 @@ impl App {
         self.atlas = Some(atlas);
         self.lookups = lookups;
         self.atlas_stats = atlas_stats;
+        // c2368: the repack rebuilt `Lookups` from the world's CURRENT tile/wall
+        // usage, so a type requested earlier that was absent at repack time has
+        // no slot in the new lookups. Keep the negative cache only for kinds
+        // still used in the world with no sheet; drop the rest so a re-placed
+        // type triggers another repack (C# checks `TextureAssets.Tile[type].
+        // IsLoaded` on every draw, `TileDrawing.cs:535-538`).
+        let (tile_ids, wall_ids) = assets::usage(&self.world);
+        self.requested_tile_sheets.retain(|kind| {
+            tile_ids.contains(kind)
+                && !matches!(self.lookups.tiles.get(*kind as usize), Some(Some(_)))
+        });
+        self.requested_wall_sheets.retain(|wall| {
+            wall_ids.contains(wall)
+                && !matches!(self.lookups.walls.get(*wall as usize), Some(Some(_)))
+        });
         log::info!("l8-assets: repacked the world half for a lazily drawn tile/wall");
     }
 }
@@ -9968,11 +10116,14 @@ fn build_atlas_inner(
             8192,
         );
         if !reverted.is_empty() {
-            for slot in &reverted {
-                world.set_surface_bg_style(*slot, 0);
-            }
+            // c2372: a render-only mask, NOT `World::set_surface_bg_style` —
+            // the `*_bg_style` fields are persisted by save.rs / `.wld` /
+            // net info (C# never resets them for rendering, `WorldFile.cs:
+            // 1336-1342`). The render lookups (`surface_bg_style` / `*_bg()`)
+            // fall back to slot-0 for these slots, matching the rebuilt atlas.
+            world.revert_surface_bg_for_atlas(&reverted);
             log::warn!(
-                "atlas overflow: reverted background style slots {reverted:?} to slot-0 to fit 8192 px"
+                "atlas overflow: reverted background style slots {reverted:?} to slot-0 for the atlas (saved styles kept)"
             );
             // Rebuild the world half with the reverted styles; the static half
             // and font are unchanged, so re-pack the same decoded tail.
@@ -13525,23 +13676,47 @@ mod f616_audit3_tests {
 
     /// c0200: `Player.cs:56070-56084` — `.plr` inventory air is only the
     /// `num7 >= ItemID.Count` / `netDefaults(0)` arm; otherwise
-    /// `inventory[num6].stack = fileIO.ReadInt32()` is stored raw, so a
-    /// `type > 0` slot with `stack <= 0` keeps its type/prefix.
+    /// `inventory[num6].netDefaults(num7)` maps the legacy negative ids (-1 ->
+    /// 3521, `Item.cs:1206-1362`), `stack = fileIO.ReadInt32()` is stored raw
+    /// (a negative clamps to 0 here — documented `u32 count` deviation,
+    /// `docs/ANALYSIS.md`) and `Prefix(fileIO.ReadByte())` rejects a prefix on
+    /// a non-prefixable kind (Wood 9 keeps 0, `Item.cs:505-512`).
     #[test]
     fn c0200_plr_inventory_slot_keeps_positive_type_with_nonpositive_stack() {
         let zero = super::plr_inventory_slot(9, 0, 12);
         assert_eq!(zero.kind, 9, "type > 0 survives stack == 0 (:56082-56083)");
         assert_eq!(zero.count, 0);
-        assert_eq!(zero.prefix, 12, "the prefix stays on the slot (:56084)");
+        assert_eq!(
+            zero.prefix, 0,
+            "Wood (9) cannot have prefixes: Item.Prefix(12) returns false (Item.cs:509-512), leaving 0"
+        );
         let neg = super::plr_inventory_slot(9, -5, 0);
         assert_eq!(
             (neg.kind, neg.count),
             (9, 0),
             "negative stack clamps to 0 (u32 count; documented deviation)"
         );
-        assert_eq!(super::plr_inventory_slot(0, 5, 0), EMPTY_SLOT, "type 0 is air");
-        assert_eq!(super::plr_inventory_slot(-1, 5, 0), EMPTY_SLOT);
+        let air = super::plr_inventory_slot(0, 5, 0);
+        assert_eq!(
+            (air.kind, air.count, air.prefix),
+            (0, 5, 0),
+            "type 0 takes the else arm and keeps its raw stack (:56082-56083)"
+        );
+        assert_eq!(
+            super::plr_inventory_slot(-1, 5, 0).kind,
+            3521,
+            "netDefaults(-1) -> 3521 (Item.cs:1212-1214)"
+        );
+        assert_eq!(
+            super::plr_inventory_slot(6196, 1, 0),
+            EMPTY_SLOT,
+            "type >= ItemID.Count is air (:56070-56072)"
+        );
         let ok = super::plr_inventory_slot(3507, 1, 65);
-        assert_eq!((ok.kind, ok.count, ok.prefix), (3507, 1, 65));
+        assert_eq!(
+            (ok.kind, ok.count, ok.prefix),
+            (3507, 1, 65),
+            "Copper Shortsword is prefixable; 65 passes TryGetPrefixStatMultipliers (:558)"
+        );
     }
 }

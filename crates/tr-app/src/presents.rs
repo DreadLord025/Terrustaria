@@ -1,7 +1,7 @@
 //! W4-f35 — the seasonal present OPEN trees: `Player.OpenPresent`
-//! (`Player.cs:7031-7150`, the Christmas Present 1869) +
-//! `Player.OpenLegacyPresent` (`:7152-7168`, the Blue/Green/Yellow
-//! Presents 599/600/601) + `Player.OpenGoodieBag` (`:9502-9585`, the
+//! (`Player.cs:7018-7137`, the Christmas Present 1869) +
+//! `Player.OpenLegacyPresent` (`:7139-7155`, the Blue/Green/Yellow
+//! Presents 599/600/601) + `Player.OpenGoodieBag` (`:9571-9654`, the
 //! Halloween Goodie Bag 1774), the grant arms the inventory right-click
 //! reaches through `ItemSlot.TryOpenContainer_GrantItems`
 //! (`UI/ItemSlot.cs:1828-1831/:1852-1863`).

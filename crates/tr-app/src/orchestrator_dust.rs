@@ -1,5 +1,5 @@
 //! W4-e4 — the world dust sites' SECOND batch: the
-//! `ParticleOrchestrator.cs` `Dust.NewDust*` sites 41-61 (lines 2653-3920,
+//! `ParticleOrchestrator.cs` `Dust.NewDust*` sites 41-61 (lines 2666-3942,
 //! research/66's claim doc). The first 40 orchestrator sites (423-2582)
 //! stay W4-d54's lane; WorldGen.cs is W4-g14's and Main.cs is
 //! W4-g11/g12/g13's (g12's pushed census). The Mount.cs sites 1-19 live
@@ -12,7 +12,7 @@
 //! every draw rides the caller's pass stream in C# statement order —
 //! the explicit `Main.rand` argument draws FIRST (C# evaluates arguments
 //! before the call), then the `NewDust` internals roll inside
-//! `DustPool::new_dust` (`Dust.cs:75-256`), then the post-spawn writes
+//! `DustPool::new_dust` (`Dust.cs:76-263`), then the post-spawn writes
 //! (which read `Main.dust[6000]` when the pool refuses — the sentinel
 //! slot takes the writes exactly like the C#). The `PrettySparkle` /
 //! `Flame` / `Fading` / `RandomizedFrame` particle-pool requests are
@@ -22,30 +22,30 @@
 //! renderer skip (research/15: no particle renderer exists).
 //!
 //! Batch ledger (C# `Dust.NewDust*` line = site id):
-//! - 2653/2658 — `Spawn_ShimmerArrow`'s i==0 dust pair (`:2592-2667`).
-//! - 2775/2778 — `Spawn_TerraBlade`'s pair (`:2702-2783`).
-//! - 2837/2840 — `Spawn_Excalibur`'s pair (`:2785-2845`).
-//! - 2893 — `Spawn_ClassyCane`'s 7-dust loop (`:2874-2899`); the gore
-//!   sibling :2888's ARGUMENT draws AND its `NewGore` body kicks
-//!   (`Gore.cs:1327-1328`: `Next(10, 31)` then `Next(-20, 21)`) are consumed
-//!   here in C# order. The body itself still has no spawn owner (the
-//!   orchestrator has no gore-pool seam); only the stream is kept aligned.
-//! - 2997/3000/3058/3061 — `Spawn_TrueExcalibur`'s two gated pairs
-//!   (`:2955-3067`), ported WHOLE (the golden rule).
-//! - 3195/3198 — `Spawn_TrueNightsEdge`'s double pair (`:3139-3203`),
+//! - 2666/2671 — `Spawn_ShimmerArrow`'s i==0 dust pair (`:2605-2680`).
+//! - 2788/2791 — `Spawn_TerraBlade`'s pair (`:2715-2796`).
+//! - 2850/2853 — `Spawn_Excalibur`'s pair (`:2798-2858`).
+//! - 2906 — `Spawn_ClassyCane`'s 7-dust loop (`:2887-2912`); the gore
+//!   sibling :2901's ARGUMENT draws AND its `NewGore` body kicks
+//!   (`Gore.cs:1401-1402`: `Next(10, 31)` then `Next(-20, 21)`) are consumed
+//!   here in C# order, and gore 1218 is spawned into the gore pool with the
+//!   `:2902` velocity overwrite.
+//! - 3012/3015/3073/3076 — `Spawn_TrueExcalibur`'s two gated pairs
+//!   (`:2970-3081`), ported WHOLE (the golden rule).
+//! - 3211/3214 — `Spawn_TrueNightsEdge`'s double pair (`:3155-3219`),
 //!   both loops step +2 over <3 (the num==1f arms are DEAD, cited).
-//! - 3205 — `Spawn_NightsEdge` (`:3205-3260`): both loops are sparkle-only
+//! - 3221 — `Spawn_NightsEdge` (`:3221-3276`): both loops are sparkle-only
 //!   (step +1 over <3, the num==1f arms LIVE) and spawn NO dust — a
 //!   draw-free emitter whose kind (10) exists so the 972 hit queues it.
-//! - 3324/3378/3428/3478 — the 267-sparkle tail family: PaladinsHammer
-//!   (`:3286-3339`), PrincessWeapon (`:3341-3393`), StardustPunch
-//!   (`:3395-3442`), RainbowRodHit (`:3444-3492`); each clone re-rolls a
+//! - 3340/3395/3446/3497 — the 267-sparkle tail family: PaladinsHammer
+//!   (`:3302-3355`), PrincessWeapon (`:3357-3410`), StardustPunch
+//!   (`:3412-3460`), RainbowRodHit (`:3462-3511`); each clone re-rolls a
 //!   fresh NewDust. RainbowRodHit's 272-draw contract matches prefix.rs
 //!   (S1-P-i45) — the wiring wave folds that count-only drain in here.
-//! - 3641 — `Spawn_LightningSmall`'s gated 226/331 dust (`:3599-3653`).
-//! - 3723 — `Spawn_FormatC`'s 12 type-213 sparks (`:3683-3743`).
-//! - 3882/3920 — `Spawn_FlameWaders` / `Spawn_WallOfFleshGoatMountFlames`
-//!   (`:3863-3937`), the Next(16)/Next(8)-gated 4×4 type-6 pair.
+//! - 3661 — `Spawn_LightningSmall`'s gated 226/331 dust (`:3619-3673`).
+//! - 3743 — `Spawn_FormatC`'s 12 type-213 sparks (`:3703-3763`).
+//! - 3904/3942 — `Spawn_FlameWaders` / `Spawn_WallOfFleshGoatMountFlames`
+//!   (`:3885-3959`), the Next(16)/Next(8)-gated 4×4 type-6 pair.
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by
 //! the merge-verify wave, not executed here.
 
@@ -74,19 +74,19 @@ pub(crate) struct OrchestraSettings {
     pub invoker: u8,
 }
 
-/// `Utils.ToRotationVector2` (`Utils.cs:1665-1668`): cos/sin in DOUBLE
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): cos/sin in DOUBLE
 /// of the widened float, cast back to f32.
 pub(crate) fn to_rotation_vector2(f: f32) -> Vec2 {
     Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32)
 }
 
-/// `Utils.ToRotation` (`Utils.cs:1655-1658`): `Math.Atan2(Y, X)` in
+/// `Utils.ToRotation` (`Utils.cs:1721-1724`): `Math.Atan2(Y, X)` in
 /// double of the widened floats, cast back.
 pub(crate) fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — one `NextFloat`;
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — one `NextFloat`;
 /// the angle is FLOAT arithmetic (`rotationRange * NextFloat()`, the
 /// default range `(float)Math.PI * 2f`), then `ToRotationVector2`.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
@@ -94,7 +94,7 @@ fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     to_rotation_vector2(angle)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second `NextFloat` radius scale; the half-extents multiply
 /// per axis before the radius.
 pub(crate) fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
@@ -103,7 +103,7 @@ pub(crate) fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `Utils.NextVector2Square` (`Utils.cs:1251-1254`) — TWO `NextDouble`
+/// `Utils.NextVector2Square` (`Utils.cs:1278-1281`) — TWO `NextDouble`
 /// draws (X first), each `(max - min) * (float)NextDouble() + min`.
 pub(crate) fn next_vector2_square(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -131,7 +131,7 @@ fn color_f(r: f32, g: f32, b: f32, a: f32) -> Color {
 }
 
 /// `Main.hslToRgb(Hue, 1f, Luminosity)` with the default `a = 255`
-/// (`Main.cs:47890`) — the port's byte-exact banker's-rounding walk
+/// (`Main.cs:49226-49262`) — the port's byte-exact banker's-rounding walk
 /// (`ui::color::hsl_to_rgb`), the float args widened on the way in.
 fn hsl(h: f32, l: f32) -> Color {
     let [r, g, b, a] = hsl_to_rgb(h as f64, 1.0, l as f64, 255);
@@ -139,8 +139,8 @@ fn hsl(h: f32, l: f32) -> Color {
 }
 
 /// The sword-sparkle dust pair every blade arm shares
-/// (`:2653-2662` / `:2775-2780` / `:2837-2842` / `:2997-3002` /
-/// `:3058-3063` / `:3195-3200`): per dust the velocity argument draws
+/// (`:2666-2675` / `:2788-2793` / `:2850-2855` / `:3012-3017` /
+/// `:3073-3078` / `:3211-3216`): per dust the velocity argument draws
 /// `NextFloatDirection` THEN `NextFloat` (the `RotatedBy` angle is
 /// `dir * ((float)Math.PI * 2f) * 0.025f`, all f32, widened for the
 /// double `RotatedBy`), then the `NewDustPerfect` internals, then the

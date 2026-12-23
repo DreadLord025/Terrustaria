@@ -306,6 +306,7 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                 (tx, ty),
                 mode,
                 crate::app::RngKey::UpdatePlayers,
+                app.player.as_ref().is_some_and(|p| p.facing == 1),
             );
             true
         }

@@ -159,17 +159,17 @@ pub fn angler_quest_swap(gates: &QuestGates, rng: &mut UnifiedRandom) -> u16 {
     }
 }
 
-/// `Player.GetAnglerReward` (`Player.cs:56302-56311`): the four sub-rolls in
+/// `Player.GetAnglerReward` (`Player.cs:57033-57043`): the four sub-rolls in
 /// the C#'s order — MainReward, Decoration, Money, Bait — each on the global
 /// `Main.rand` stream.
 ///
 /// `owned_ids` is the reward's accessory filter input
 /// (`DropAnglerAccByMissing`'s inventory/armor/bank/loadout scan,
-/// `Player.cs:56585-56683`): the caller collects the inventory, the armor
+/// `Player.cs:57336-57395`): the caller collects the inventory, the armor
 /// slots, the four banks and the three stored loadouts' Armor
-/// (`:56620-56627`, W4-g55 loadout-rest — the Dye arrays are not scanned).
+/// (`:57371-57378`, W4-g55 loadout-rest — the Dye arrays are not scanned).
 /// The price adjustment is the Angler's mood multiplier (the merchant's
-/// `currentShoppingSettings.PriceAdjustment`, `:56306`).
+/// `currentShoppingSettings.PriceAdjustment`, `:57038`).
 pub fn angler_reward(
     quests_done: i32,
     hard_mode: bool,
@@ -216,7 +216,7 @@ pub fn angler_reward_into<S: RewardSink + ?Sized>(
     reward_bait(quests_done, reduction, rng, out);
 }
 
-/// `Player.GetAnglerReward_MainReward` (`Player.cs:56319-56463`): the
+/// `Player.GetAnglerReward_MainReward` (`Player.cs:57063-57210`): the
 /// milestone table (5/10/15/20/25/30 quests), the hardmode 2451 fish rows,
 /// the scaled rarity rolls and the accessory pool.
 fn reward_main<S: RewardSink + ?Sized>(
@@ -240,7 +240,7 @@ fn reward_main<S: RewardSink + ?Sized>(
     let picked = if let Some(mile) = item {
         Some((mile, 1u32))
     } else {
-        // `:56345-56354`: the 2451 quest-fish row (the Jellyfish). The
+        // `:57089-57098`: the 2451 quest-fish row (the Jellyfish). The
         // hardmode arm is UNCONDITIONAL (always `SetDefaults(5303/5302)` and
         // exactly one `Next(2)` draw, I10-2); the classic arm keeps its
         // `Next(2) == 0` gate before the reward draw.
@@ -251,7 +251,7 @@ fn reward_main<S: RewardSink + ?Sized>(
             picked = Some((if rng.next_max(2) == 0 { 5303 } else { 5302 }, 1));
         }
         if picked.is_none() {
-            // `:56355-56365`: the accessory bookkeeping (the C# computes the
+            // `:57099-57111`: the accessory bookkeeping (the C# computes the
             // failure product the `DropAnglerAccByMissing` arm reads).
             let wanted: [u16; 7] = [2373, 2374, 2375, 3120, 3037, 3096, 5139];
             let mut num = 1.0f32;
@@ -284,12 +284,12 @@ fn reward_main<S: RewardSink + ?Sized>(
             } else if rng.next_max((80.0 * reduction) as i32) == 0 {
                 picked = Some((2498, 1));
             } else {
-                // `:56416-56425`: the missing-accessory pool.
+                // `:57162-57172`: the missing-accessory pool.
                 let mut pool: Vec<u16> = wanted.to_vec();
                 for id in owned_ids {
                     remove_acc_options(&mut pool, *id);
                 }
-                // `DropAnglerAccByMissing`'s inner gate (`Player.cs:56631-56638`):
+                // `DropAnglerAccByMissing`'s inner gate (`Player.cs:57379-57395`):
                 // a non-empty pool sets `botheredRollingForADrop` and draws
                 // one `NextDouble() < totalChance`; a pass picks
                 // `NextFromList(pool)`.
@@ -304,13 +304,13 @@ fn reward_main<S: RewardSink + ?Sized>(
                     }
                 }
                 // The caller's fallback keeps the C# `!botheredRollingForADrop`
-                // gate (`Player.cs:56420`) — a bothered miss must NOT draw
+                // gate (`Player.cs:57167`) — a bothered miss must NOT draw
                 // again.
                 if picked.is_none() && !bothered && rng.next_double() < num2 as f64 {
                     picked = Some((wanted[rng.next_max(7) as usize], 1));
                 }
                 picked = picked.or_else(|| {
-                    // `:56426-56439`: the three potion rows, `Next(3)` and
+                    // `:57173-57187`: the three potion rows, `Next(3)` and
                     // the `Next(2, 6)` stack.
                     Some((
                         match rng.next_max(3) {
@@ -327,7 +327,7 @@ fn reward_main<S: RewardSink + ?Sized>(
     };
     if let Some((id, stack)) = picked {
         out.grant(RewardLine { item: id, stack }, rng);
-        // `:56445-56462`: the two accessory pairs ride their own drops.
+        // `:57192-57209`: the two accessory pairs ride their own drops.
         if id == 2417 {
             out.grant(RewardLine { item: 2418, stack: 1 }, rng);
             out.grant(RewardLine { item: 2419, stack: 1 }, rng);
@@ -338,7 +338,7 @@ fn reward_main<S: RewardSink + ?Sized>(
     }
 }
 
-/// `Player.RemoveAnglerAccOptionsFromRewardPool` (`Player.cs:56646-56683`):
+/// `Player.RemoveAnglerAccOptionsFromRewardPool` (`Player.cs:57397-57434`):
 /// an owned item removes its row — and the upgrade families remove their
 /// three ingredients (3721/5064 = the Angler & Lavaproof Tackle Bags → the
 /// fishing-accessory 2373 High Test Fishing Line / 2374 Angler Earring /
@@ -362,13 +362,13 @@ fn remove_acc_options(pool: &mut Vec<u16>, owned: u16) {
 /// The `remove_acc_options` filter as a test seam — the W4-g55 loadout-rest
 /// witness in `world_sim/npcs.rs` drives the same pool filter the reward roll
 /// reads, over the stored-loadout owned-ids the `give_angler_reward` caller
-/// collects (`Player.cs:56620-56627`).
+/// collects (`Player.cs:57371-57378`).
 #[cfg(test)]
 pub(crate) fn remove_acc_options_for_test(pool: &mut Vec<u16>, owned: u16) {
     remove_acc_options(pool, owned);
 }
 
-/// `Player.GetAnglerReward_Decoration` (`Player.cs:56465-56496`): the
+/// `Player.GetAnglerReward_Decoration` (`Player.cs:57212-57245`): the
 /// wall-decoration roll, its chance lerped up with the quest count.
 fn reward_decoration<S: RewardSink + ?Sized>(
     quests_done: i32,
@@ -377,7 +377,7 @@ fn reward_decoration<S: RewardSink + ?Sized>(
     out: &mut S,
 ) {
     let num = (1.0 - reduction).lerp(1.0, (quests_done as f32 / 100.0).min(1.0));
-    // `Main.rand.NextFloat() <= num` (`Player.cs:56470`).
+    // `Main.rand.NextFloat() <= num` (`Player.cs:57217`).
     if num >= 1.0 || rng.next_float() <= num {
         let item = match rng.next_max(19) {
             1 => 2443,
@@ -404,8 +404,8 @@ fn reward_decoration<S: RewardSink + ?Sized>(
     }
 }
 
-/// `Player.GetAnglerReward_Money` (`Player.cs:56543-56583`): the gold/silver
-/// coin roll (the expert-mode ×2 sits constants-off).
+/// `Player.GetAnglerReward_Money` (`Player.cs:57292-57334`): the gold/silver
+/// coin roll (the hardmode/expert-mode ×2 rides `Player.cs:57298-57305`).
 fn reward_money<S: RewardSink + ?Sized>(
     quests_done: i32,
     hard_mode: bool,
@@ -413,7 +413,7 @@ fn reward_money<S: RewardSink + ?Sized>(
     rng: &mut UnifiedRandom,
     out: &mut S,
 ) {
-    // `Main.rand.Next(50, 201)` (`Player.cs:56545`).
+    // `Main.rand.Next(50, 201)` (`Player.cs:57296`).
     let raw = (((quests_done + 50) / 2 * rng.next_range(50, 201)) as f32) * 0.015f32;
     // `(int)((double)(int)raw * 1.5)` — truncate, widen, multiply, truncate.
     let mut num = (raw as i32 as f64 * 1.5) as i32;
@@ -439,7 +439,7 @@ fn reward_money<S: RewardSink + ?Sized>(
     }
 }
 
-/// `Player.GetAnglerReward_Bait` (`Player.cs:56498-56541`): the bait roll
+/// `Player.GetAnglerReward_Bait` (`Player.cs:57247-57290`): the bait roll
 /// with the six quest-count stack bumps.
 fn reward_bait<S: RewardSink + ?Sized>(
     quests_done: i32,
@@ -465,7 +465,7 @@ fn reward_bait<S: RewardSink + ?Sized>(
     }
 }
 
-/// The lerp the C#'s `MathHelper.Lerp` does (`Player.cs:56467`).
+/// The lerp the C#'s `MathHelper.Lerp` does (`Player.cs:57216`).
 trait Lerp {
     fn lerp(self, to: f32, t: f32) -> f32;
 }
@@ -480,7 +480,7 @@ impl Lerp for f32 {
 mod tests {
     use super::*;
 
-    /// `Player.cs:4932-4940`'s ceiling: the score clamps at 1e9.
+    /// `Player.cs:4927-4935`'s ceiling: the score clamps at 1e9.
     #[test]
     fn the_golf_score_clamps_at_a_billion() {
         assert_eq!(accumulate_golfing_score(0, 400), 400);
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(accumulate_golfing_score(900_000_000, 200_000_000), 1_000_000_000);
     }
 
-    /// `Main.cs:67032-67039`: the 41-id pool — the 39 rows of 2450-2488 and
+    /// `Main.cs:1888-1895`: the 41-id pool — the 39 rows of 2450-2488 and
     /// the two Legendary fish (4393/4394).
     #[test]
     fn the_quest_pool_carries_forty_one_fish() {
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(QUEST_POOL[40], 4394);
     }
 
-    /// `Main.AnglerQuestSwap`'s reject ladder (`Main.cs:3769-3899`): a classic
+    /// `Main.AnglerQuestSwap`'s reject ladder (`Main.cs:3982-4112`): a classic
     /// corruption world can never roll 2454 (it needs hardmode and a non-
     /// crimson world), while the hardmode gate opens it.
     #[test]
@@ -519,7 +519,8 @@ mod tests {
         for _ in 0..20_000 {
             let idx = angler_quest_swap(&classic, &mut rng);
             assert!(QUEST_POOL[idx as usize] != 2454, "the classic 2454 re-rolls");
-            // 2457/2485 are the CRIMSON-only rows — they stay available in a
+            // 2457/2485 are corruption-only rows (rejected when WorldGen.crimson
+            // — `Main.cs:3986-3989`/`4030-4033`), so they stay available in a
             // corruption world; 2462 needs hardmode.
             assert!(QUEST_POOL[idx as usize] != 2462, "the classic 2462 re-rolls");
             assert!(QUEST_POOL[idx as usize] != 2465, "the classic 2465 re-rolls");
@@ -538,8 +539,8 @@ mod tests {
         assert!(saw, "hardmode reaches 2454");
     }
 
-    /// I10-4 — the no-surface exclusions are the C# 18 ids (`Main.cs:3825-
-    /// 3899`); 4394 is a valid pool row and must remain reachable.
+    /// I10-4 — the no-surface exclusions are the C# 18 ids (`Main.cs:4038-
+    /// 4112`); 4394 is a valid pool row and must remain reachable.
     #[test]
     fn i10_4_the_no_surface_list_keeps_the_legendary_4394() {
         let gates = QuestGates {
@@ -582,7 +583,7 @@ mod tests {
         let c = angler_quest_swap(&gates, &mut UnifiedRandom::new(8));
         assert_eq!(a, b, "the same seed rolls the same index");
         // The all-false classic gates reject the hard_mode / crimson /
-        // progression rows (`Main.cs:3762-3899`), so the loop can only stop
+        // progression rows (`Main.cs:3975-4112`), so the loop can only stop
         // on an ACCEPTED row - a broken ladder would let one of these out.
         let item = QUEST_POOL[a as usize];
         assert!(
@@ -596,7 +597,7 @@ mod tests {
         assert_ne!(a, c, "the next seed moves");
     }
 
-    /// `Player.GetAnglerRewardRarityMultiplier` (`Player.cs:56313-56317`):
+    /// `Player.GetAnglerRewardRarityMultiplier` (`Player.cs:57045-57061`):
     /// the 1 - 0.01n / 0.5 - 0.005n-50 / 0.25 - 0.002n-100 / 0.15 tiers,
     /// each x0.9.
     #[test]
@@ -607,9 +608,9 @@ mod tests {
         assert!((reward_rarity_multiplier(200) - 0.135).abs() < 1e-6);
     }
 
-    /// `GetAnglerReward_MainReward`'s milestone switch (`Player.cs:56323-56342`):
+    /// `GetAnglerReward_MainReward`'s milestone switch (`Player.cs:57067-57087`):
     /// the 5/10/15/20/25/30 rows hand their exact items, and the accessory
-    /// pair (2417) drags its two companions (`:56445-56462`).
+    /// pair (2417) drags its two companions (`:57192-57209`).
     #[test]
     fn the_reward_milestones_hand_their_rows() {
         for (done, id) in [(5, 2428), (10, 2367), (15, 2368), (20, 2369), (25, 3031), (30, 2294)] {
@@ -631,7 +632,7 @@ mod tests {
         assert!(saw, "the 2417 row appears within 400 seeds");
     }
 
-    /// `GetAnglerReward_Money` (`Player.cs:56543-56583`): the classic roll
+    /// `GetAnglerReward_Money` (`Player.cs:57292-57334`): the classic roll
     /// lands on silver (72), the hardmode roll on gold (73), and both stacks
     /// clamp into the coin's range.
     #[test]
@@ -652,7 +653,7 @@ mod tests {
         );
     }
 
-    /// `GetAnglerReward_Bait` (`Player.cs:56498-56541`): the bait line carries
+    /// `GetAnglerReward_Bait` (`Player.cs:57247-57290`): the bait line carries
     /// one of 2674/2675/2676 with the quest-count stack bumps.
     #[test]
     fn the_reward_bait_carries_a_known_bait_row() {
@@ -664,7 +665,7 @@ mod tests {
         }
     }
 
-    /// `DropAnglerAccByMissing`'s pool filter (`Player.cs:56585-56683`): an
+    /// `DropAnglerAccByMissing`'s pool filter (`Player.cs:57336-57395`): an
     /// owned 3721 (Angler Tackle Bag) removes its fishing-accessory family
     /// (2373/2374/2375) from the pool, so a 3721-owner never sees one of the
     /// three.
@@ -678,7 +679,7 @@ mod tests {
     }
 
     /// I10-2 — hardmode quest fish 2451 ALWAYS grants 5303/5302 and draws
-    /// exactly one `Next(2)` (`Player.cs:56345-56349`), independent of the
+    /// exactly one `Next(2)` (`Player.cs:57089-57093`), independent of the
     /// first draw's value.
     #[test]
     fn i10_2_hardmode_jellyfish_always_pays_the_5302_or_5303() {
@@ -717,7 +718,7 @@ mod tests {
     }
 
     /// I10-3 — the money formula: truncate, ×1.5, truncate, then ×2 per
-    /// hardmode/expert (`Player.cs:56546-56554`). `Next(50,201) == 200`
+    /// hardmode/expert (`Player.cs:57295-57305`). `Next(50,201) == 200`
     /// with questsDone 0 gives 75 → 112 → one gold coin.
     #[test]
     fn i10_3_the_money_reward_applies_the_one_and_a_half_and_expert_doubles() {
@@ -743,7 +744,7 @@ mod tests {
     }
 }
 
-/// `Player.AccumulateGolfingScore` (`Player.cs:4932-4940`): the golf score
+/// `Player.AccumulateGolfingScore` (`Player.cs:4927-4935`): the golf score
 /// grows to the 1,000,000,000 ceiling — the only ported piece of the golf
 /// system (the balls/cups/scoring ride M4-GOLF-1); the Golfer's shop and
 /// chatter tier read it.

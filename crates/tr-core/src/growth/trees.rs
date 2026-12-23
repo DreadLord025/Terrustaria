@@ -808,7 +808,7 @@ pub fn grown_tree_tile_square(world: &World, i: i32, y: i32) -> Option<(i32, i32
     }
 }
 
-/// `WorldGen.GrowTreeSettings.Profiles.TryGetFromTreeId` (`:3853-3884`): the
+/// `WorldGen.GrowTreeSettings.Profiles.TryGetFromTreeId` (`:3898-3917`): the
 /// tree tile kind to its profile (the gem trees 583-589, the sakura 596, the
 /// willow 616, the ash 634).
 fn profile_for_tree(kind: u16) -> Option<GrowTreeSettings> {
@@ -831,12 +831,12 @@ fn profile_for_tree(kind: u16) -> Option<GrowTreeSettings> {
 }
 
 /// `WorldGen.TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
-/// (`:54802-54900`): the tree standing on the spread cell is re-grounded or
+/// (`:55356-55454`): the tree standing on the spread cell is re-grounded or
 /// killed when the new floor type fails the tree's ground test — a forest
 /// tree 5 survives only a grass/jungle/snow/mushroom ground, a palm 323 only
 /// sand, and the profile trees their `GroundTest`'s kind.
 ///
-/// The `!flag` switch (`:54844-54898`) runs the C7 `ConvertTreeAndGround`
+/// The `!flag` switch (`:55398-55452`) runs the C7 `ConvertTreeAndGround`
 /// cross-conversion arms (596/616 → 5/323 on a grass/sand floor, 5 → 323 on
 /// sand, 323 → 5 on grass) and otherwise `KillTile`. The frame rolls and the
 /// kill cascade draw from the caller's `genRand` stream (`rng`), like the
@@ -852,7 +852,7 @@ pub(crate) fn kill_invalid_tree_above(
     if new_floor as usize >= crate::tiledata::TILE_COUNT {
         return;
     }
-    // `InWorld(i, j, 2)` (`:54808`): reject within two tiles of any edge.
+    // `InWorld(i, j, 2)` (`:55362`): reject within two tiles of any edge.
     if i < 2 || j < 2 || i >= world.width - 2 || j >= world.height - 2 {
         return;
     }
@@ -869,7 +869,7 @@ pub(crate) fn kill_invalid_tree_above(
         return;
     }
     let tree_kind = above.kind;
-    // `WorldGen.IsTreeType` (`:86293-86300`) is `TileID.Sets.IsATreeTrunk`
+    // `WorldGen.IsTreeType` (`:87887-87894`) is `TileID.Sets.IsATreeTrunk`
     // (`TileID.cs:487`), which includes the giant-mushroom trunk 72 — the
     // drawing set `is_tree` omits 72 (`tree.rs:20-22`).
     if !crate::tree::is_tree_trunk(tree_kind) && tree_kind != 323 {
@@ -891,10 +891,10 @@ pub(crate) fn kill_invalid_tree_above(
         ground_ok = profile.ground.test(new_floor);
     }
     if !ground_ok {
-        // The `!flag` switch (`:54844-54898`): the cross-conversion arms, else
+        // The `!flag` switch (`:55398-55452`): the cross-conversion arms, else
         // the plain kill, both drawing from the caller's stream.
         let new_tree: Option<u16> = match tree_kind {
-            // `case 596: case 616:` (`:54855-54872`).
+            // `case 596: case 616:` (`:55409-55426`).
             596 | 616 => {
                 if grass_side {
                     Some(5)
@@ -904,7 +904,7 @@ pub(crate) fn kill_invalid_tree_above(
                     None
                 }
             }
-            // `case 5:` (`:54873-54884`).
+            // `case 5:` (`:55427-55438`).
             5 => {
                 if sand_side {
                     Some(323)
@@ -912,7 +912,7 @@ pub(crate) fn kill_invalid_tree_above(
                     None
                 }
             }
-            // `case 323:` (`:54885-54896`).
+            // `case 323:` (`:55439-55450`).
             323 => {
                 if grass_side {
                     Some(5)
@@ -920,7 +920,7 @@ pub(crate) fn kill_invalid_tree_above(
                     None
                 }
             }
-            // `default:` (`:54850-54854`).
+            // `default:` (`:55402-55408`).
             _ => None,
         };
         if let Some(new_tree) = new_tree {
@@ -940,7 +940,7 @@ pub(crate) fn kill_invalid_tree_above(
 }
 
 /// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:97`): the wall set
-/// `DefaultTreeWallTest` (`WorldGen.cs:30260-30267`) reads — the vanity and
+/// `DefaultTreeWallTest` (`WorldGen.cs:30562-30567`) reads — the vanity and
 /// ash profiles' `WallTest`. Hand-transcribed (the generated tables carry
 /// neither set). The overworld flower arm reads it too (`:60140`).
 pub(super) fn allows_plants_to_grow(wall: u16) -> bool {
@@ -952,9 +952,9 @@ pub(crate) const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
     264, 268, 265, 74, 80,
 ];
 
-/// `WorldGen.TryGrowingTreeByType` (`WorldGen.cs:30343-30387`): the
-/// tree-tile → profile dispatch. The kind-5 arm is `GrowTree` (`:30348-
-/// 30350`, W4-g42 G5 — the mushroom-grass trees the plants pass grows), the
+/// `WorldGen.TryGrowingTreeByType` (`WorldGen.cs:30645-30688`): the
+/// tree-tile → profile dispatch. The kind-5 arm is `GrowTree` (`:30650-
+/// 30652`, W4-g42 G5 — the mushroom-grass trees the plants pass grows), the
 /// kind-323 palm rides `grow_palm_tree`, the rest the settings profiles.
 /// Generic over [`WorldGenRand`] so the worldgen plants pass dispatches on
 /// the port's xorshift `Rng` / worldgen `UnifiedRandom`.
@@ -1002,7 +1002,7 @@ fn try_growing_tree_by_type_phase<R: WorldGenRand>(
     generating: bool,
 ) -> bool {
     let profile = match tree_tile_type {
-        // `case 5: result = GrowTree(...)` (`:30348-30350`).
+        // `case 5: result = GrowTree(...)` (`:30650-30652`).
         5 => {
             return grow_tree_phase(world, x, y, tree_height_addon, ignore_walls, rng, generating)
         }
@@ -1035,14 +1035,14 @@ fn try_growing_tree_by_type_phase<R: WorldGenRand>(
     )
 }
 
-/// `WorldGen.GrowTreeWithSettings` (`WorldGen.cs:30388-30847`): the
+/// `WorldGen.GrowTreeWithSettings` (`WorldGen.cs:30690-31150`): the
 /// settings-driven tree grow — the sapling-stack walk, the liquid/ground/
 /// wall gates, the height roll, the trunk frame table (the `num5` branch
 /// shapes with the `num4` column pick, the left/right branch arms), the
 /// side-ground caps and the top cap, closing with `RangeFrame`. The
 /// `TreeHeightAddon`/`ignoreWalls` thread into the height roll and the wall
 /// gate (`:30690`);
-/// the errorWorld height arm (`:30420-30423`) and the profile `WallTest`
+/// the errorWorld height arm (`:30722-30725`) and the profile `WallTest`
 /// delegates are verbatim (W4-g42 tail). The tenthAnniversary paint roll
 /// (`:30715-30719`) runs only for the runtime callers that reach
 /// [`grow_tree_with_settings_phase`] with `generating = false`, and only for
@@ -1072,7 +1072,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     rng: &mut R,
     generating: bool,
 ) -> bool {
-    // The sapling stack walk (`:30390-30393`).
+    // The sapling stack walk (`:30692-30695`).
     let mut num = checked_y;
     while world.tile(checked_x, checked_y).is_some_and(|t| t.active())
         && world
@@ -1081,7 +1081,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     {
         num += 1;
     }
-    // The liquid gate (`:30394-30398`): the three cells above the ground.
+    // The liquid gate (`:30697-30700`): the three cells above the ground.
     for dx in [-1i32, 0, 1] {
         if world
             .tile(checked_x + dx, num - 1)
@@ -1090,13 +1090,13 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
             return false;
         }
     }
-    // The ground tile (`:30399-30403`): `nactive()` (the active bit set, the
+    // The ground tile (`:30701-30705`): `nactive()` (the active bit set, the
     // inActive bit clear), unsloped, no half-brick.
     let ground = match world.tile(checked_x, num) {
         Some(t) if t.active() && !t.inactive() && !t.half_brick() && t.slope() == 0 => t,
         _ => return false,
     };
-    // The wall test (`:30404-30408`) — the profile's `WallTest` delegate
+    // The wall test (`:30706-30710`) — the profile's `WallTest` delegate
     // (`GemTreeWallTest` for the gem profiles, `DefaultTreeWallTest` for the
     // vanity/ash ones; W4-g42 tail — the old port ran the default set for
     // every profile, refusing gem saplings against the stone-wall family).
@@ -1107,7 +1107,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     if !settings.ground.test(ground.kind) || !wall_ok {
         return false;
     }
-    // The side grounds (`:30412-30417`): at least one must be tree soil.
+    // The side grounds (`:30711-30714`): at least one must be tree soil.
     let side_soil = |dx: i32| {
         world
             .tile(checked_x + dx, num)
@@ -1116,7 +1116,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     if !side_soil(-1) && !side_soil(1) {
         return false;
     }
-    // `BlockColorAndCoating` (`:30413`): the ground's paint rides onto every
+    // `BlockColorAndCoating` (`:30715`): the ground's paint rides onto every
     // written tile. The tenthAnniversary colour roll (`:30715-30719`) is
     // seed-gated, runtime-only (`!isGeneratingOrLoadingWorld`) and limited to
     // the sakura/willow profiles.
@@ -1130,7 +1130,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     let paint = tree_paint(ground.paint(), rng, generating, tenth);
     // The `BlockColorAndCoating` source cell (`:30715`).
     let src = world.index(checked_x, num);
-    // The height roll (`:30418-30423`): `Next(min, max+1) + addon`, then the
+    // The height roll (`:30720-30725`): `Next(min, max+1) + addon`, then the
     // errorWorld re-roll — `Next(errorWorldAdjustment(2.0)) == 0` picks
     // `Next(3, 15)` below the surface line or `Next(3, 50)` above it
     // (W4-g42 tail; the addon is the fertilizer call's `treeHeightAddon`).
@@ -1151,7 +1151,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
             };
         }
     }
-    // The clear box (`:30426-30430`).
+    // The clear box (`:30726-30730`).
     if !empty_tile_check(
         world,
         checked_x - 2,
@@ -1162,7 +1162,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     ) {
         return false;
     }
-    // The trunk loop (`:30431-30678`).
+    // The trunk loop (`:30734-30988`).
     let mut left_branch = false;
     let mut right_branch = false;
     for i in num - num3..num {
@@ -1171,14 +1171,14 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
         if i == num - 1 || i == num - num3 {
             num5 = 0;
         }
-        // The re-roll guard (`:30454-30458`): a shape that repeats the same
+        // The re-roll guard (`:30746-30749`): a shape that repeats the same
         // side re-rolls until it picks another.
         while (num5 == 5 || num5 == 7) && left_branch || (num5 == 6 || num5 == 7) && right_branch {
             num5 = rng.next_max(10);
         }
         left_branch = num5 == 5 || num5 == 7;
         right_branch = num5 == 6 || num5 == 7;
-        // The trunk cell's frames (`:30459-30592`): the shape table.
+        // The trunk cell's frames (`:30760-30896`): the shape table.
         let (fx, fy) = match num5 {
             1 => (0, 66 + 22 * num4),
             2 => (22, 22 * num4),
@@ -1197,7 +1197,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
         t.set_paint(paint);
         t.frame_x = fx as i16;
         t.frame_y = fy as i16;
-        // The left branch arm (`:30596-30637`).
+        // The left branch arm (`:30899-30942`).
         if left_branch {
             let num4 = rng.next_max(3);
             let (fx, fy) = if rng.next_max(3) < 2 {
@@ -1214,7 +1214,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
             t.frame_x = fx as i16;
             t.frame_y = fy as i16;
         }
-        // The right branch arm (`:30640-30678`).
+        // The right branch arm (`:30947-30987`).
         if right_branch {
             let num4 = rng.next_max(3);
             let (fx, fy) = if rng.next_max(3) < 2 {
@@ -1232,7 +1232,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
             t.frame_y = fy as i16;
         }
     }
-    // The side grounds (`:30686-30703`): `nactive()` + flat + tree-soil —
+    // The side grounds (`:30991-31006`): `nactive()` + flat + tree-soil —
     // the ACTIVE neighbours seed the side caps (W4-g42 tail: the old port
     // read `!t.active()`, the inverted polarity, so the caps landed on the
     // wrong side of the roll).
@@ -1249,7 +1249,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     if rng.next_max(3) == 0 {
         flag5 = false;
     }
-    // The side caps (`:30704-30746`).
+    // The side caps (`:31007-31050`).
     if flag5 {
         let num4 = rng.next_max(3);
         write_tree_frame(world, checked_x + 1, num - 1, settings.tree_tile_type, paint, 22, 132 + 22 * num4, src);
@@ -1258,7 +1258,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
         let num4 = rng.next_max(3);
         write_tree_frame(world, checked_x - 1, num - 1, settings.tree_tile_type, paint, 44, 132 + 22 * num4, src);
     }
-    // The centre cap (`:30748-30783`).
+    // The centre cap (`:31052-31105`).
     let num4 = rng.next_max(3);
     let (fx, fy) = if flag4 && flag5 {
         (88, 132 + 22 * num4)
@@ -1272,7 +1272,7 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     if flag4 || flag5 {
         write_tree_frame(world, checked_x, num - 1, settings.tree_tile_type, paint, fx, fy, src);
     }
-    // The top cap (`:30803-30840`): the `Next(13)` gate draws FIRST, then the
+    // The top cap (`:31106-31143`): the `Next(13)` gate draws FIRST, then the
     // taken branch's `Next(3)` column pick (W4-g42 tail: the old port drew
     // the column before the gate — one draw of the wrong modulus early).
     let canopy = rng.next_max(13) != 0;
@@ -1320,7 +1320,7 @@ fn write_tree_frame(
     t.frame_y = fy as i16;
 }
 
-/// `WorldGen.GrowPalmTree` (`WorldGen.cs:27116-27202`) — the palm trunk on
+/// `WorldGen.GrowPalmTree` (`WorldGen.cs:27391-27481`) — the palm trunk on
 /// tile 323 (the kind-20 styles 6-9 sapling arm's target). The twin port
 /// `worldgen::ocean::grow_palm_tree` rides the worldgen `Rng` stream
 /// (`oceancave`/`AddTrees`); the growth pass rides its own `UnifiedRandom`
@@ -1332,7 +1332,7 @@ fn write_tree_frame(
 /// and the wall gate (`:27428/27437/27419`); `RangeFrame` runs at the tail
 /// through [`reframe_tree_span`] and the `NetMessage` closing arm is MP's job
 /// (the `grow_tree` convention). The lean walk's `num5 != num4`
-/// gate (`:27185`) is verbatim (W4-g42 tail). The tenthAnniversary paint roll
+/// gate (`:27462`) is verbatim (W4-g42 tail). The tenthAnniversary paint roll
 /// (`:27408-27412`) draws BEFORE the ground gate (`:27415-27418`), so a palm
 /// refused on an invalid ground still burns its `Next(1, 13)` draw (c3059);
 /// it runs only for the runtime callers that reach [`grow_palm_tree_phase`]
@@ -1497,7 +1497,7 @@ fn grow_palm_tree_phase<R: WorldGenRand>(
     true
 }
 
-/// `WorldGen.GrowShroom` (`WorldGen.cs:31301-31362`), verbatim (W4-g42 G5):
+/// `WorldGen.GrowShroom` (`WorldGen.cs:31604-31666`), verbatim (W4-g42 G5):
 /// the giant glowing-mushroom tree — tile-72 trunk on the 18 px grid, the
 /// `Next(4, 11)` height, the three-cell lava gate (the C# reads `i-1` TWICE
 /// — the middle-cell check is a decompile typo, kept), the mushroom-grass
@@ -1904,7 +1904,7 @@ mod tests {
         assert!(!grow_with(2), "the forest grass full box refuses");
     }
 
-    /// W4-g42 G5: `GrowShroom` (`:31301-31362`) — the tile-72 trunk on the
+    /// W4-g42 G5: `GrowShroom` (`:31604-31666`) - the tile-72 trunk on the
     /// 18 px grid, the `Next(4,11)` height, the cap at frameX 36. The gates:
     /// both-side-70 + wall-0 + the 71-ignore clear boxes.
     #[test]

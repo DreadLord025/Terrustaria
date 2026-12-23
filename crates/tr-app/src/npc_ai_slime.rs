@@ -2369,8 +2369,11 @@ fn ai_001_slimes_impl(
         let (cw, ch) = npc.size();
         let cwi = cw as i32;
         let chi = ch as i32;
-        let (lx, ly) = (((npc.x + (cwi / 2) as f32) / 16.0) as i32,
-                        ((npc.y + (chi / 2) as f32) / 16.0) as i32);
+        // `NPC.cs:62170` — `position += netOffset` before the AddLight.
+        let (lx, ly) = (
+            ((npc.x + npc.net_offset.x + (cwi / 2) as f32) / 16.0) as i32,
+            ((npc.y + npc.net_offset.y + (chi / 2) as f32) / 16.0) as i32,
+        );
         npc.wants_ai_light.push((lx, ly, [1.0, 0.3, 0.1]));
         fx.dust.push(SlimeDustSpawn {
             x: npc.x,

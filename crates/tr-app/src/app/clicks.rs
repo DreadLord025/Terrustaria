@@ -2771,8 +2771,8 @@ impl App {
         // `:866-881`).
         if self.crafting_open {
             if let Some(
-                craft::CraftingFilter::Station { tile }
-                | craft::CraftingFilter::WaterSource { tile },
+                craft::CraftingFilter::Station { tile, .. }
+                | craft::CraftingFilter::WaterSource { tile, .. },
             ) = self.craft_filter
             {
                 if !self.crafting_filter_can_remain_open(tile) {
@@ -3517,14 +3517,17 @@ impl App {
             &adj,
             &zones,
             &gates,
-            // c5019: C# draws both the alchemy discount (`Main.rand.Next(3)`,
-            // `Recipe.cs:221`) and the crafted item's `Item.Prefix(-1)` roll
-            // (`CraftingRequests.cs:104-105,129,139`) from the one `Main.rand`
-            // stream in that order; `try_craft` now draws both from
-            // `craft_rng` (the port's craft `Main.rand` stand-in). The second
-            // argument is the retained, unused compatibility parameter.
-            &mut self.craft_rng,
+            // c5019/c5020/c5024: C# draws the alchemy discount (`Main.rand.Next(3)`
+            // per required unit, `Recipe.cs:214-228`), the crafted item's
+            // `Item.Prefix(-1)` roll (`CraftingRequests.cs:104-105,129,139`) and
+            // the `OnCraft` pitch draw (`CraftingEffects.cs:51` ->
+            // `LegacySoundPlayer.cs:717-727`) from the one bare `Main.rand`
+            // stream, in that order; crafting runs in `UpdateInventory` outside
+            // every `SwapRandom` block, so the port's stand-in is
+            // `NamedRngs::global()` — the same stream the pitch draw below reads.
+            // The second argument is the retained, unused compatibility parameter.
             self.rngs.global(),
+            &mut tr_core::UnifiedRandom::default(),
             num,
         );
         // `CraftingRequests.CraftItem`'s tail (`CraftingRequests.cs:119`):
@@ -3843,21 +3846,17 @@ impl App {
             .iter()
             .position(|r| ui::in_rect(self.hud_pointer(), *r))
             .map_or(-1i32, |i| i as i32);
-        // `:157-160` — the hover-change tick (no gamepad in the port, so the
-        // `!UsingGamepad || num2 != -1` gate always passes).
-        if self.npc_chat_last_hovered != hovered {
-            crate::chest::play_menu_sound(self, 12);
-        }
-        self.npc_chat_last_hovered = hovered;
-        if hovered < 0 || !self.ui_left_press {
-            return;
-        }
-        let hit = hovered as usize;
-        let Some(&kind) = kinds.get(hit) else {
-            return;
-        };
-        self.ui_left_press = false; // `:152` — `Main.mouseLeftRelease = false`
-        match kind {
+        // `:145-155` — the button hit test is gated on
+        // `!PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`:
+        // using/reusing an item while not paused, c0596). The hovered index
+        // `num2` was already latched above (C# `:128-131`), so the hover tick
+        // below stays ungated.
+        if hovered >= 0 && self.ui_left_press && !self.ignoring_mouse_interface() {
+            let hit = hovered as usize;
+            if let Some(&kind) = kinds.get(hit) {
+                self.ui_left_press = false; // `:152` — `Main.mouseLeftRelease = false`
+                self.mine_released = false; // `:148` — `LocalPlayer.releaseUseItem = false`
+                match kind {
             // `OpenShop.Interact` (`NPCInteractions.cs:73-76`) → `Main.OpenShop`.
             ui::npc_chat::NpcChatInteraction::OpenShop(shop) => {
                 if let Some(i) = self.talk_npc {
@@ -4007,7 +4006,17 @@ impl App {
                 ui::npc_chat::do_npc_portrait_hop(self);
                 self.npc_chat_text = ui::npc_chat::request_home_text(&ctx);
             }
+            }
         }
+        // `:157-161` — the hover-change tick runs AFTER the interaction loop
+        // (no gamepad in the port, so `!UsingGamepad || num2 != -1` always
+        // passes). A Close click resets `_lastHovered = -1` inside `Interact`
+        // (`Close()`), so this tail compares -1 with the hovered row and plays
+        // sound 12 in the same frame after sound 11 (c0591).
+        if self.npc_chat_last_hovered != hovered {
+            crate::chest::play_menu_sound(self, 12);
+        }
+        self.npc_chat_last_hovered = hovered;
     }
 
     /// `FillInfoForEntry(null)` (`UIBestiaryEntryInfoPage.cs:111-119`) empties
@@ -5123,6 +5132,35 @@ impl App {
         );
         self.achievements_scroll =
             ui::achievements::scrollbar_drag(&panel, rows.len(), offset, pointer.y);
+    }
+
+    /// The emote wheel scrollbar's drag frame (`UIScrollbar.DrawSelf`'s
+    /// `_isDragging` arm, `UIScrollbar.cs:109-112`): while the handle is held
+    /// the view follows the pointer with the latched grab offset — the
+    /// in-world twin of the front screens' hold.
+    pub(crate) fn emote_scrollbar_drag(&mut self) {
+        let Some(offset) = self.emote_scroll_drag else {
+            return;
+        };
+        if !self.emotes.menu_open {
+            self.emote_scroll_drag = None;
+            return;
+        }
+        let (sw, sh) = self.hud_screen_size();
+        let pointer = self.hud_pointer();
+        let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
+        let sb = crate::ui::emotes::scrollbar_rect(&panel);
+        let list = crate::ui::emotes::list_rect(&panel, true);
+        let content = crate::ui::emotes::list_content_height(&self.emotes.groups);
+        let max = crate::ui::emotes::max_scroll(&self.emotes.groups, &list);
+        let value = crate::ui::panel::scrollbar_drag_value(sb, list[3], content, offset, pointer.y);
+        self.emotes.scroll_to(value, max);
+    }
+
+    /// `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`): the wheel bar's
+    /// drag latch clears on release.
+    pub(crate) fn emote_scrollbar_release(&mut self) {
+        self.emote_scroll_drag = None;
     }
 
     /// The achievements overlay's hover edge (`FadedMouseOver`,
@@ -10008,15 +10046,43 @@ impl App {
         // runs `WorldGen.serverLoadWorld` then joins its external server; the
         // port's synchronous swap stands in for the load ladder, so the
         // server starts on the live world.
+        // AUDIT-4 c0876/c0877: bind the server BEFORE the world swap so a bind
+        // failure (`Error.ServerStartFailed`, `Main.cs:49981-49984`) keeps the
+        // live HostPassword menu, the park and the current world. The old order
+        // swapped first; `swap_world` rebuilds the App and `enter_loaded_world`
+        // closes the menu, so the `Err` arm's `self.menu` was `None` and the
+        // player silently landed in the world single-player.
+        let host_path = if self.host_pending {
+            self.host_world.clone()
+        } else {
+            // A stale park from a password Back must not leak into a direct
+            // host of the live/boot world.
+            self.host_world = None;
+            None
+        };
+        let server = match net::Server::start(port, password) {
+            Ok(server) => server,
+            Err(e) => {
+                log::warn!("host failed: {e}");
+                if let Some(m) = self.menu.as_mut() {
+                    m.connecting = false;
+                    m.error = Some(format!("host failed: {e}"));
+                }
+                return;
+            }
+        };
         if self.host_pending {
-            if let Some(path) = self.host_world.clone() {
+            if let Some(path) = host_path {
                 // The swap must not re-open the password page; the submit is
                 // consuming the park (the fresh `App::new` defaults both).
                 self.host_pending = false;
                 if let Err(e) = self.swap_world(&path) {
                     log::warn!("host world load failed: {e:#}");
-                    // Keep the park so a retry loads the same world.
+                    // Keep the park so a retry loads the same world, and drop
+                    // the bound server so its port is released.
                     self.host_pending = true;
+                    server.stop();
+                    drop(server);
                     if let Some(m) = self.menu.as_mut() {
                         m.connecting = false;
                         m.error = Some(format!("world load failed: {e:#}"));
@@ -10028,25 +10094,11 @@ impl App {
                 // later host cannot see a stale password intent.
                 self.host_pending = false;
             }
-        } else {
-            // A stale park from a password Back must not leak into a direct
-            // host of the live/boot world.
-            self.host_world = None;
         }
-        match net::Server::start(port, password) {
-            Ok(server) => {
-                log::info!("hosting on {}", server.addr());
-                self.net = NetRole::Host(server);
-                self.audio.play_menu("Menu_Open"); // `WorldGen.cs:6867`
-                self.close_menu();
-            }
-            Err(e) => {
-                if let Some(m) = self.menu.as_mut() {
-                    m.connecting = false;
-                    m.error = Some(format!("host failed: {e}"));
-                }
-            }
-        }
+        log::info!("hosting on {}", server.addr());
+        self.net = NetRole::Host(server);
+        self.audio.play_menu("Menu_Open"); // `WorldGen.cs:6867`
+        self.close_menu();
     }
 
     /// Folds the open menu's live Settings clone back into `App.settings`
@@ -10237,16 +10289,35 @@ mod tests {
         app.mouse_pos.y += 120.0;
         app.achievements_scrollbar_drag();
         assert!(app.achievements_scroll > 0.0);
-        let dragged = app.achievements_scroll;
-        // The track jump: no latch, the handle centres under the pointer.
+        // The track jump (`UIScrollbar.cs:138-142`): no latch, the handle
+        // centres under the pointer — a deterministic value
+        // `(mouseY - innerY - (handleH >> 1)) / innerH * maxView`, clamped.
         app.achievements_scroll_drag = None;
         app.achievements_scroll = 0.0;
+        let max = ui::achievements::max_scroll(137, &list);
+        let handle_h = ui::panel::scrollbar_handle_at(bar, list[3], content, 0.0)[3];
         app.mouse_pos = Vec2::new(bar[0] + 10.0, bar[1] + bar[3] - 8.0);
         app.ui_left_press = true;
         app.handle_achievements_clicks();
         assert_eq!(app.achievements_scroll_drag, None);
-        assert!(app.achievements_scroll > dragged.min(1.0));
-        assert!(app.achievements_scroll <= ui::achievements::max_scroll(137, &list));
+        let my = app.hud_pointer().y.trunc();
+        let inner_y = bar[1] + 5.0;
+        let inner_h = bar[3] - 10.0;
+        let expect = ((my - inner_y - ((handle_h as i32) >> 1) as f32) / inner_h * content)
+            .clamp(0.0, max);
+        assert!(
+            (app.achievements_scroll - expect).abs() < 0.01,
+            "track jump got {} want {expect}",
+            app.achievements_scroll
+        );
+        assert!(app.achievements_scroll <= max);
+        // At max scroll the handle sits at the bottom, so a press at the top
+        // of the track clamps the jump to 0.
+        app.achievements_scroll = max;
+        app.mouse_pos = Vec2::new(bar[0] + 10.0, bar[1] + 2.0);
+        app.ui_left_press = true;
+        app.handle_achievements_clicks();
+        assert_eq!(app.achievements_scroll, 0.0, "the top clamp");
     }
 
     /// Final-confirm P1 witness: the achievements overlay draws on the
@@ -10299,8 +10370,11 @@ mod tests {
         app.mouse_pos = list_point * scale;
         app.achievements_scroll = 0.0;
         app.achievements_scroll_drag = None;
-        app.scroll_achievements(-120);
-        assert!(app.achievements_scroll > 0.0, "the logical wheel scrolls");
+        app.scroll_achievements(-1); // one detent = 120 raw px
+        assert_eq!(
+            app.achievements_scroll, 120.0,
+            "the logical wheel walks 120 px per detent (`UIList.cs:109-115`)"
+        );
     }
 
     /// W4-g53 witness: `FilterList` (`UIAchievementsMenu.cs:163-175`) plays
@@ -10471,19 +10545,20 @@ mod tests {
         assert!(app.emotes.menu_open);
         assert!(app.emotes.bubbles.is_empty());
         assert!(!app.ui_left_press, "the press was consumed");
-        // The drag math (`DrawSelf` `:109-112`): pointer y 400 with offset
-        // 63 → (400 − 140 − 63)/448 × 696 ≈ 306, clamped to 268; pointer
+        // The drag frame (`DrawSelf` `:109-112`) through the production
+        // handler: pointer y 400 with the latched offset 63 →
+        // (400 − 140 − 63)/448 × 696 ≈ 306, clamped to 268; pointer
         // y 250 → (250 − 140 − 63)/448 × 696 ≈ 73.02 lands mid-range.
-        let value = crate::ui::panel::scrollbar_drag_value(sb, list[3], content, 63.0, 400.0);
-        app.emotes.scroll_to(value, 268.0);
+        app.mouse_pos = Vec2::new(910.0, 400.0);
+        app.emote_scrollbar_drag();
         assert_eq!(app.emotes.scroll, 268.0, "clamped at maxView − view");
-        let value = crate::ui::panel::scrollbar_drag_value(sb, list[3], content, 63.0, 250.0);
+        app.mouse_pos = Vec2::new(910.0, 250.0);
+        app.emote_scrollbar_drag();
         let expect = (250.0f32 - 140.0 - 63.0) / 448.0 * 696.0;
-        assert!((value - expect).abs() < 0.01, "got {value}");
-        app.emotes.scroll_to(value, 268.0);
-        assert_eq!(app.emotes.scroll, value);
+        assert!((app.emotes.scroll - expect).abs() < 0.01, "got {}", app.emotes.scroll);
         // The release clears the latch (`LeftMouseUp` `:145-149` — loop.rs).
-        app.emote_scroll_drag = None;
+        app.emote_scrollbar_release();
+        assert_eq!(app.emote_scroll_drag, None, "the release drops the latch");
         // A track press off the handle jumps (`:137-141`): at scroll 268 the
         // handle spans y 309..591, so a press ABOVE it (y 160) jumps to
         // (160 − 140 − 141)/448 × 696 < 0 → clamped to 0.
@@ -10947,6 +11022,23 @@ mod tests {
         app2.start_hosting(port, String::new());
         assert!(matches!(app2.net, crate::app::NetRole::Off));
         assert_eq!(app2.audio.played_count(), before2, "the failure is silent");
+        // c0876/c0877: a bind failure with a parked Host-&-Play world keeps
+        // the live HostPassword menu, its error and the park (the server binds
+        // before the world swap, so the world stays untouched).
+        let mut app3 = flow_app(None, vec![], vec![]);
+        app3.menu = Some(menu::Menu::new(app3.settings.clone(), "host".into()));
+        app3.host_pending = true;
+        app3.host_world = Some(std::path::PathBuf::from("missing-host-world.trwld"));
+        app3.start_hosting(port, String::new());
+        assert!(matches!(app3.net, crate::app::NetRole::Off));
+        let m = app3.menu.as_ref().expect("the HostPassword menu stays live");
+        assert!(!m.connecting, "the connecting state drops");
+        assert!(
+            m.error.as_deref().unwrap_or("").starts_with("host failed:"),
+            "the bind error is surfaced: {:?}",
+            m.error
+        );
+        assert!(app3.host_pending, "the park survives for a retry");
     }
 
     /// Inside the chest grid's cell (0, 0) — the drawn 52·0.755 px cell at
@@ -12239,6 +12331,40 @@ mod tests {
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:42985`)");
+    }
+
+    /// c0815/c0816/c0817 — Quick Stack All must skip a favourited Void Vault
+    /// (`bank4`) stack: C# `AddQuickStackableItems` reads the vault item's own
+    /// `favorited` flag (`QuickStacking.cs:397`), which lives in
+    /// `Player.vault_favorites`, not `App.favorite_slots`.
+    #[test]
+    fn quick_stack_all_keeps_favorited_void_vault_stacks() {
+        let mut app = inv_app();
+        app.world_chests.push(WorldChest {
+            tile: (20, 10),
+            slots: vec![EMPTY_SLOT, EMPTY_SLOT],
+            name: String::new(),
+            max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        app.inventory[0] = slot(4131, 1); // Void Bag (uses the vault)
+        if let Some(p) = app.player.as_mut() {
+            p.x = 20.0 * 16.0;
+            p.y = 10.0 * 16.0;
+            p.void_vault_enabled = true;
+            p.banks[3][0] = slot(9, 40); // starred wood stays
+            p.vault_favorites[0] = true;
+            p.banks[3][1] = slot(9, 30); // unstarred wood packs
+        }
+        app.world = tr_core::World::new("qsg21".into(), 260, 200);
+        place_tile_chest(&mut app, 20, 10);
+        app.mouse_pos = Vec2::new(505.0, 250.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.banks[3][0], slot(9, 40), "the starred vault stack stayed");
+        assert_eq!(p.banks[3][1], EMPTY_SLOT, "the unstarred vault stack packed");
+        assert_eq!(app.world_chests[0].slots[0], slot(9, 30), "the chest took it");
     }
 
     /// F033/a13-064 — `Main.cs:42939`/`:42976` gate the Quick Stack All and
@@ -13700,9 +13826,11 @@ mod tests {
         );
     }
 
-    /// W4-g56 — the vault cell emptied by a left pickup clears its favorite
-    /// (the flag rides a non-air stack, `ItemSlot.cs:2152`'s `!item.IsAir &&
-    /// item.favorited` draw gate); a re-stocked cell starts plain.
+    /// W4-g56 / c0740-c0741: a ctx-32 left pickup (`MouseItemSwap` context 32,
+    /// `retainFavoriteOnMoveAt[32] = true`, `ItemSlot.cs:362-366`,
+    /// `:1227-1235`): the vault cell empties and its `favorited` bit rides the
+    /// cursor (`App.mouse_favorited`); placing the stack back onto the empty
+    /// vault cell re-attaches it to `vault_favorites[0]`.
     #[test]
     fn w4_g56_the_vault_favorite_clears_when_the_cell_empties() {
         let mut app = vault_app();
@@ -13718,6 +13846,111 @@ mod tests {
             !app.player.as_ref().unwrap().vault_favorites[0],
             "the emptied cell's favourite cleared"
         );
+        assert!(
+            app.mouse_favorited,
+            "c0740: the favorite rides the cursor (retainFavoriteOnMoveAt[32])"
+        );
+        // Place the stack back: the cursor's star returns to the vault cell.
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.player.as_ref().unwrap().banks[3][0], slot(9, 1));
+        assert!(
+            app.player.as_ref().unwrap().vault_favorites[0],
+            "c0740: re-placing restores the vault cell's favourite"
+        );
+        assert!(!app.mouse_favorited, "the empty cursor carries no favorite");
+    }
+
+    /// p01198 (c0719-c0721): a ctx-4 right-click `SwapEquip` never touches
+    /// the void vault's positional favourite (`Player.vault_favorites` is
+    /// bank4 only; C# clears favourited only on the swapped item instances,
+    /// `ItemSlot.cs:3644`/`:1237-1242`).
+    #[test]
+    fn p01198_ctx4_right_click_swap_equip_keeps_the_vault_favorite() {
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(54, 1); // Hermes Boots
+        app.player.as_mut().unwrap().vault_favorites[0] = true;
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0); // bank grid row 0
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[0][0].count,
+            0,
+            "the boots left the piggy bank"
+        );
+        assert!(
+            app.player.as_ref().unwrap().vault_favorites[0],
+            "the void vault's slot-0 star stays put"
+        );
+    }
+
+    /// p01198 (c0723/c0725/c0728): ctx 32 is in `retainFavoriteOnMoveAt`
+    /// (`ItemSlot.cs:365`) — lifting a starred vault stack onto the cursor
+    /// carries the bit with it and re-placing it restores the star.
+    #[test]
+    fn p01198_vault_favorite_travels_with_the_stack() {
+        let mut app = vault_app();
+        app.player.as_mut().unwrap().banks[3][0] = slot(9, 1);
+        app.player.as_mut().unwrap().vault_favorites[0] = true;
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(9, 1));
+        assert!(app.mouse_favorited, "the cursor item carries the favourite");
+        assert!(!app.player.as_ref().unwrap().vault_favorites[0]);
+        // Put it back: `MouseItemSwap` ctx 32 retains the cursor's flag.
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.player.as_ref().unwrap().banks[3][0], slot(9, 1));
+        assert!(
+            app.player.as_ref().unwrap().vault_favorites[0],
+            "the star came back"
+        );
+        assert!(!app.mouse_favorited);
+    }
+
+    /// p01198 (c0722/c0724/c0726/c0727): `ChestUI.IsBlockedFromTransferIntoChest`
+    /// (`ChestUI.cs:1283-1294`): a favourited Money Trough (3213) cannot be
+    /// placed into the piggy bank and a favourited Void Bag (4131) cannot be
+    /// placed into the void vault — a refused left click moves nothing.
+    #[test]
+    fn p01198_blocked_transfer_refuses_the_bank_left_click() {
+        let mut app = bank_app();
+        app.mouse_item = slot(3213, 1);
+        app.mouse_favorited = true;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.mouse_item,
+            slot(3213, 1),
+            "the favourited trough stayed on the cursor"
+        );
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0].count, 0);
+        // Without the favourite the transfer is allowed.
+        app.mouse_favorited = false;
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[0][0],
+            slot(3213, 1)
+        );
+
+        let mut app = vault_app();
+        app.mouse_item = slot(4131, 1);
+        app.mouse_favorited = true;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.mouse_item,
+            slot(4131, 1),
+            "the favourited void bag stayed on the cursor"
+        );
+        assert_eq!(app.player.as_ref().unwrap().banks[3][0].count, 0);
     }
 
     /// M7-UI-2c — shift+click on a coin/ammo cell transfers into the open
@@ -15077,7 +15310,7 @@ mod tests {
     /// drawn magnifier still toggles input and cues.
     #[test]
     fn crafting_search_hits_use_the_active_filter_title_layout() {
-        let filter = crate::craft::CraftingFilter::Station { tile: 18 };
+        let filter = crate::craft::CraftingFilter::Station { tile: 18, style: 0 };
         let mut app = flow_app(None, vec![], vec![]);
         app.crafting_open = true;
         app.inventory_open = true;
@@ -16215,7 +16448,7 @@ mod s1_h_7_tests {
     #[test]
     fn map_hide_closes_the_panel_and_the_next_open_clears_search_and_tabs() {
         let mut app = craft_app();
-        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 17 });
+        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 17, style: 0 });
         // Keep the station adjacent so `CanRemainOpen` does not close the panel
         // before the hidden-inventory edge (`NewCraftingUI.cs:655-665`).
         let (bx, by) = {
@@ -16313,7 +16546,7 @@ mod s1_h_7_tests {
         app.mouse_pos = Vec2::new(-100.0, -100.0);
         app.mine_down = false;
         app.ui_left_press = false;
-        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17 });
+        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17, style: 0 });
         // Keep the station adjacent so `CanRemainOpen` does not close the
         // panel before the toggle arm (`NewCraftingUI.cs:655-660`).
         let (bx, by) = {
@@ -16644,7 +16877,7 @@ mod s1_h_7_tests {
             prefix: 0,
         };
         let ti = add_adjacent_tile(&mut app, 18);
-        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 18 });
+        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 18, style: 0 });
         app.mouse_pos = Vec2::new(-100.0, -100.0);
         app.mine_down = false;
         app.ui_left_press = false;

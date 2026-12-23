@@ -121,20 +121,18 @@ fn pet_variants(npc_type: i32) -> Option<&'static [&'static str]> {
 /// `:144-147`/`:219-222`; the first draw is consumed and discarded). The
 /// legacy profiles roll variation 0 (`Profiles.cs:83-86`); the pet variant
 /// profiles roll `Main.rand.Next(6)` (`:214-217`) — `main_rand` is the
-/// caller's `SpawnNPC`-wrapper stream. Returns the drawn variation
-/// (`townNpcVariationIndex`; the port stores no field — the name is the only
-/// consumer the arrival announcements read).
+/// caller's `SpawnNPC`-wrapper stream. Writes the drawn variation to
+/// `npc.variation_index` (`townNpcVariationIndex`, `:81826`) and returns it.
 ///
-/// Deviation (ANALYSIS "Town naming (W4-f38)"): the `ShimmeredTownNPCs[Type]`
-/// override (`:80850-80853`) only rewrites the variation AFTER the name was
-/// drawn from the rolled variant, and the legacy shimmer profiles name
-/// through the same category — with no runtime shimmer transform ported the
-/// flag can only ride a loaded save, where the name is already restored;
-/// the override is inert for the name and skipped.
+/// `shimmered` carries the caller's `ShimmeredTownNPCs[Type]` table read:
+/// after the name draw it forces `townNpcVariationIndex = 1`
+/// (`NPC.cs:81829-81832`) — the name stays the one drawn from the rolled
+/// variant, only the stored variation is overridden.
 pub fn give_town_unique_data(
     npc: &mut Npc,
     main_rand: &mut UnifiedRandom,
     gen_rand: &mut UnifiedRandom,
+    shimmered: bool,
 ) -> i32 {
     let ty = npc.kind.net_id();
     // `nPC.isLikeATownNPC` — the bound/sleeping forms are not town-like and
@@ -142,15 +140,17 @@ pub fn give_town_unique_data(
     if !npc.kind.is_town_npc_like() {
         return 0;
     }
-    // `:80844`: the first draw, from the type's own (variant-0) category.
+    // `:81823`: the first draw, from the type's own (variant-0) category.
     npc.given_name = new_npc_name(ty, gen_rand);
     // Every town-like type the port ships has a profile
     // (`TownNPCProfiles.cs:20-180`); the slimes' legacy profiles roll 0.
-    let variation = match pet_variants(ty) {
+    let mut variation = match pet_variants(ty) {
         Some(variants) => main_rand.next_max(variants.len() as i32),
         None => 0,
     };
-    // `:80848` `GetNameForVariant`: the variant profile draws from
+    // `:81826` `townNpcVariationIndex = profile.RollVariation()`.
+    npc.variation_index = variation;
+    // `:81827` `GetNameForVariant`: the variant profile draws from
     // `<Base>Names_<variant>` (`Profiles.cs:221`), the legacy/transformable
     // profiles re-draw the type's own category (`:90`/`:146`).
     if let Some(variants) = pet_variants(ty) {
@@ -169,6 +169,11 @@ pub fn give_town_unique_data(
         npc.given_name = crate::lang::random_from_category(&category, index);
     } else {
         npc.given_name = new_npc_name(ty, gen_rand);
+    }
+    if shimmered {
+        // `:81829-81832` — `if (ShimmeredTownNPCs[Type]) townNpcVariationIndex = 1`.
+        variation = 1;
+        npc.variation_index = 1;
     }
     variation
 }
@@ -261,9 +266,10 @@ mod tests {
             let mut main_rand = UnifiedRandom::new(7);
             let mut rng = UnifiedRandom::new(7);
             let mut mirror = UnifiedRandom::new(7);
-            let variation = give_town_unique_data(&mut guide, &mut main_rand, &mut rng);
+            let variation = give_town_unique_data(&mut guide, &mut main_rand, &mut rng, false);
             assert_eq!(variation, 0, "the legacy profile rolls 0");
-            // Two draws: the first is discarded (`:80844` then `:80848`).
+            assert_eq!(guide.variation_index, 0, "`townNpcVariationIndex` stored");
+            // Two draws: the first is discarded (`:81823` then `:81827`).
             let count = crate::lang::category_size("GuideNames");
             let _first = mirror.next_max(count as i32);
             let second = mirror.next_max(count as i32) as usize;
@@ -271,11 +277,21 @@ mod tests {
                 guide.given_name,
                 crate::lang::random_from_category("GuideNames", second)
             );
+            // `ShimmeredTownNPCs[Type]` forces variation 1 (`:81829-81832`)
+            // after the name draw.
+            let mut shimmered = Npc::new(crate::npc::NpcKind::Guide, 0.0, 0.0, 1, 0.0);
+            let mut mr = UnifiedRandom::new(7);
+            let mut rng_s = UnifiedRandom::new(7);
+            let v = give_town_unique_data(&mut shimmered, &mut mr, &mut rng_s, true);
+            assert_eq!(v, 1);
+            assert_eq!(shimmered.variation_index, 1);
+            assert_eq!(shimmered.given_name, guide.given_name, "name stays the rolled one");
             // A non-town NPC is untouched (`isLikeATownNPC` false).
             let mut eye = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
             let before = eye.given_name.clone();
-            give_town_unique_data(&mut eye, &mut main_rand, &mut rng);
+            give_town_unique_data(&mut eye, &mut main_rand, &mut rng, true);
             assert_eq!(eye.given_name, before);
+            assert_eq!(eye.variation_index, 0);
         });
     }
 }

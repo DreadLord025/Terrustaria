@@ -1,8 +1,8 @@
 //! W4-f42 (sandstorm second half) — the Desert Djinn's curse projectile.
 //!
 //! `ProjectileID.DesertDjinnCurse` (596): the Djinn's `% 30` volley
-//! (`NPC.cs:21117-21162`) spawns it at a searched tile centre with
-//! `ai0 = this.target`; the flight is `AI()`'s aiStyle-107 arm
+//! (`NPC.cs:21203-21248`, the spawn `:21241`) spawns it at a searched tile
+//! centre with `ai0 = this.target`; the flight is `AI()`'s aiStyle-107 arm
 //! (`Projectile.cs:34115-34240`, the 596 branch `:34144-34214` + the shared
 //! homing tail `:34215-34239`), and the death burst is `Kill()`'s 596 arm
 //! (`Projectile.cs:73780-73814`).
@@ -17,24 +17,25 @@
 //!   from the whole AI (the homing tail included), so the gates are
 //!   behaviour, not just census;
 //! * the `timeLeft < 4` burst's ten `SelectRandom(27, 6)` picks
-//!   (`:34206`, one `Next(2)` each — `Utils.cs:2459-2462`);
+//!   (`:34206`, one `Next(2)` each — `Utils.cs:2620-2623`);
 //! * the Kill arm's `RotatedByRandom(π)` pairs (two `NextDouble` each,
-//!   `Utils.cs:1697-1700`) + the first two loops' radius `NextDouble`
+//!   `Utils.cs:1777-1780`) + the first two loops' radius `NextDouble`
 //!   (`:73796`/`:73801`; the third loop `:73809` has NO radius draw) —
 //!   each loop iteration's `Dust.NewDust(…, 60, 60, …)` internals come
 //!   FIRST (`Dust.cs:177-197`, six draws, the projection-arm
 //!   `new_dust_60_box`).
 //!
-//! c1928 KNOWN DEVIATION (cross-file BLOCKED): `curse_kill_draws` spends
-//! the six internals unconditionally. In C# `Dust.NewDust` (`Dust.cs:76-256`)
-//! can return 6000 BEFORE any internal draw: the menu/paused/generating
-//! guards (`:78-93`), the off-screen cull (`:102-108`) and the pool-pressure
-//! bands (`:121-155`). The Kill site `projectile.rs::djinn_curse_kill`
-//! (`:37870-37893`) only threads `rng`; fixing it needs `world` +
-//! `DustPool` + `SpawnCtx` passed from `update_dust` (`projectile.rs:41426`)
-//! into `curse_kill_draws`, which then must call `DustPool::new_dust`
-//! (types 31/27 are not ChildSafety-dangerous and have no per-type tweak,
-//! so the pool adds exactly guards -> cull -> pressure bands -> 6 internals).
+//! `curse_kill_draws` routes each loop iteration through
+//! `DustPool::new_dust` (called by `projectile.rs::djinn_curse_kill` with
+//! `world` + `DustPool` + `SpawnCtx` from `update_dust`), so the C# order
+//! runs: guards → off-screen cull → pressure bands → six internals
+//! (`Dust.cs:78-108`, `:121-155`, `:177-197`). The position expression
+//! (`:73796`/`:73801`/`:73809`) is evaluated unconditionally after the
+//! call — even when `NewDust` returns 6000 its `Main.dust[6000]` write is
+//! harmless — so the `RotatedByRandom` pairs (and the first two loops'
+//! radius roll) always draw, while the six internals draw only when the
+//! pool accepts the slot. Types 31/27 are not ChildSafety-dangerous and
+//! have no per-type tweak.
 //!
 //! `num805 = ai[1] / 180f * 2π` (`:34178`) is computed and never read in
 //! the 596 branch — dead, dropped with this citation.
@@ -82,59 +83,84 @@ pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng:
 
 /// `Kill()`'s 596 arm (`Projectile.cs:73780-73814`): the 60×60 recentre +
 /// damage 30/22 (the caller applies the boxed player hit and the Item14
-/// cue), then the three dust loops' draw census — each iteration opens with
-/// its `Dust.NewDust(position, 60, 60, …)` (`:73795`/`:73800`/`:73808`),
-/// whose internals spend six `Main.rand` draws (`Dust.cs:177-197`), and
-/// only then the `RotatedByRandom(π)` pairs. Census: 4×9 + 20×9 + 10×8 =
-/// 296 draws (the six NewDust internals + two `RotatedByRandom` rolls per
-/// iteration + the first two loops' radius roll; the third loop's placement
+/// cue), then the three dust loops. Each iteration opens with its
+/// `Dust.NewDust(position, 60, 60, …)` (`:73795`/`:73800`/`:73808`) through
+/// [`tr_core::particles::DustPool::new_dust`] — guards → off-screen cull →
+/// pressure bands → the six `Main.rand` internals (`Dust.cs:177-197`) —
+/// and only then the `RotatedByRandom(π)` pairs. The position expression
+/// is evaluated unconditionally (C# still reads `Main.dust[num]` when
+/// `NewDust` returned 6000, writing the never-scanned `Main.dust[6000]`),
+/// so the doubles always draw; the six internals draw only when the pool
+/// accepts the slot. Census on an on-screen, low-pool kill: 4×9 + 20×9 +
+/// 10×8 = 296 draws (the third loop's placement
 /// `UnitX.RotatedByRandom(π).RotatedBy(velocity.ToRotation()) * width/2`
-/// carries no radius draw). The dust bodies are the module-doc skip.
-///
-/// c1928 DEVIATION: no `SpawnCtx`/pool is threaded here, so the guards,
-/// off-screen cull and pressure bands of `Dust.NewDust` (`Dust.cs:78-108`,
-/// `:121-155`) are skipped and the six internals always draw (the C# call
-/// sites are `:73795`/`:73800`/`:73808`).
-pub fn curse_kill_draws(rng: &mut dyn DropRng) {
+/// carries no radius draw).
+pub fn curse_kill_draws(
+    p: &Projectile,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    ctx: &tr_core::particles::SpawnCtx,
+    world: &World,
+) {
+    // The C# `RotatedByRandom(3.1415927410125732)` argument.
+    const PI_RR: f64 = 3.1415927410125732;
+    let pos = p.pos;
+    let width = p.w as i32;
+    let height = p.h as i32;
+    let center = Vec2::new(pos.x + p.w * 0.5, pos.y + p.h * 0.5);
+    let color = tr_core::particles::Color::default();
+    use tr_core::particles::DUST_SENTINEL;
     // `:73793-73797` — the four alpha-100 scale-1.5 dust-31s.
     for _ in 0..4 {
-        new_dust_60_box(rng);
-        let _ = rng.next_double(); // RotatedByRandom's first roll
-        let _ = rng.next_double(); // …second roll
-        let _ = rng.next_double(); // `NextDouble() * width / 2` radius
+        let idx = dust.new_dust(
+            &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+            ctx, world, pos, width, height, 31, 0.0, 0.0, 100, color, 1.5,
+        );
+        let a = rng.next_double() * PI_RR - rng.next_double() * PI_RR;
+        let (sin, cos) = (a as f32).sin_cos();
+        let radius = rng.next_double() as f32;
+        let placed = center + Vec2::new(-sin, cos) * radius * width as f32 / 2.0;
+        if idx != DUST_SENTINEL {
+            dust.slot_mut(idx).position = placed;
+        }
     }
     // `:73798-73805` — the twenty noGravity scale-2.5 dust-27s (×2 vel).
     for _ in 0..20 {
-        new_dust_60_box(rng);
-        let _ = rng.next_double();
-        let _ = rng.next_double();
-        let _ = rng.next_double();
+        let idx = dust.new_dust(
+            &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+            ctx, world, pos, width, height, 27, 0.0, 0.0, 0, color, 2.5,
+        );
+        let a = rng.next_double() * PI_RR - rng.next_double() * PI_RR;
+        let (sin, cos) = (a as f32).sin_cos();
+        let radius = rng.next_double() as f32;
+        let placed = center + Vec2::new(-sin, cos) * radius * width as f32 / 2.0;
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.position = placed;
+            d.no_gravity = true;
+            d.velocity *= 2.0;
+        }
     }
     // `:73806-73813` — the ten noGravity scale-1.5 dust-31s (×2 vel), the
     // velocity-rotated ring — two rolls each, NO radius draw.
+    let vel_rot = p.vel.y.atan2(p.vel.x);
+    let (vsin, vcos) = vel_rot.sin_cos();
     for _ in 0..10 {
-        new_dust_60_box(rng);
-        let _ = rng.next_double();
-        let _ = rng.next_double();
+        let idx = dust.new_dust(
+            &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+            ctx, world, pos, width, height, 31, 0.0, 0.0, 0, color, 1.5,
+        );
+        let a = rng.next_double() * PI_RR - rng.next_double() * PI_RR;
+        let (sin, cos) = (a as f32).sin_cos();
+        let placed = center
+            + Vec2::new(cos * vcos - sin * vsin, cos * vsin + sin * vcos) * width as f32 / 2.0;
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.position = placed;
+            d.no_gravity = true;
+            d.velocity *= 2.0;
+        }
     }
-}
-
-/// The six `Main.rand` internals a `Dust.NewDust(position, 60, 60, type, …)`
-/// spends (`Dust.cs:177`/`178`/`179`/`180`/`182`/`197`, the
-/// `DustPool::new_dust` port order): position X/Y `Next(60 - 4)`, velocity
-/// X/Y `Next(-20, 21)`, frame.Y `Next(3)`, scale `Next(-20, 21)`. Types
-/// 31/27 are not `ChildSafety.DangerousDust` (`Disabled` anyway), so no
-/// extra redraw. c1928: these are the bare internals only — the
-/// `Dust.NewDust` guards (`:78-101`), the off-screen cull (`:102-108`) and
-/// the pool-pressure bands (`:121-155`) are NOT applied here (no ctx/pool;
-/// cross-file blocked, see the module doc).
-fn new_dust_60_box(rng: &mut dyn DropRng) {
-    let _ = rng.next_max(56); // position.X — `Next(width - 4)`, width 60
-    let _ = rng.next_max(56); // position.Y — `Next(height - 4)`, height 60
-    let _ = rng.next_range(-20, 21); // velocity.X
-    let _ = rng.next_range(-20, 21); // velocity.Y
-    let _ = rng.next_max(3); // frame.Y
-    let _ = rng.next_range(-20, 21); // scale
 }
 
 /// The Kill arm's resize + damage (`Projectile.cs:72472-72480`): the

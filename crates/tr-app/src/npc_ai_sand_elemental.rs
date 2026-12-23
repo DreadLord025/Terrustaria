@@ -1,5 +1,5 @@
 //! The Sand Elemental (541) — `NPC.AI()`'s `else if (this.aiStyle == 102)`
-//! arm (`NPC.cs:40588-40977`), the 541-only machine. a04-s042-11: the
+//! arm (`NPC.cs:40588-40984`), the 541-only machine. a04-s042-11: the
 //! pre-audit arm anchor `:40147-40542` was 441 lines low, so every inline
 //! `:4xxxx` cite below now carries the re-based (`+441`) line — the
 //! section heads and the single-line anchors were spot-verified against

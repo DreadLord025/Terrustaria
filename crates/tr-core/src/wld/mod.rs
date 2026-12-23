@@ -65,8 +65,8 @@ fn check_world_size(width: i32, height: i32) -> Result<()> {
 pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 
 /// The created world's identity stamp — `WorldFile.CreateMetadata`
-/// (`WorldFile.cs:604-608`): `CreationTime = DateTime.Now` (`:604`, the port stamps
-/// Utc — ANALYSIS "The save files' wall clock"), `WorldGeneratorVersion =
+/// (`WorldFile.cs:604-608`): `CreationTime = DateTime.Now` (`:604`, Local-kind
+/// `ToBinary`, bit 63 — `clock::local_now_binary`), `WorldGeneratorVersion =
 /// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:608`).
 ///
 /// `WorldId` is NOT stamped here: the C# rolls it mid-generation from
@@ -80,7 +80,9 @@ pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 /// deterministic port cannot reproduce; the shape and uniqueness-per-save
 /// contract are what the file format needs.
 pub fn stamp_created_identity(world: &mut World, rng: &mut crate::unified_random::UnifiedRandom) {
-    world.creation_time = crate::clock::utc_now_binary(); // `:604` (Utc stand-in)
+    // `:604` `DateTime.Now.ToBinary()`: Local-kind (bit 63) UTC ticks, unlike
+    // `LastPlayed`'s `DateTime.UtcNow` (`:1268`, bit 62).
+    world.creation_time = crate::clock::local_now_binary();
     world.generator_version = WORLD_GENERATOR_VERSION; // `:603`
     world.unique_id = new_identity_guid(rng); // `:604`
 }
@@ -421,7 +423,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // stand-in); with no path (in-memory parse) the C# cloud arm's
     // `DateTime.Now` stand-in applies (D1-13).
     if version < 141 {
-        world.creation_time = created.unwrap_or_else(crate::clock::utc_now_binary);
+        world.creation_time = created.unwrap_or_else(crate::clock::local_now_binary);
     }
     // D1-2: the seed text rides the header verbatim, so a text seed survives a
     // `.wld` re-save (`WorldFile.cs:1241` writes it back unchanged). The text
@@ -561,7 +563,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     // stand-in); old-format files store no seed/GUID/generator version, and
     // `GetAllMetadata:223-235` leaves them `SetSeedToEmpty` + `Guid.Empty` +
     // 0 (the old loader does not run `LoadHeader`'s `Guid.NewGuid`).
-    world.creation_time = created.unwrap_or_else(crate::clock::utc_now_binary);
+    world.creation_time = created.unwrap_or_else(crate::clock::local_now_binary);
     world.set_seed_text("");
 
     // `:3518-3527`: treeX/treeStyle from 44 (WorldGen.clearWorld runs before).
@@ -3960,7 +3962,7 @@ mod tests {
         // writer for either slot passed the round-trip).
         world.banner_claimable[1] = 3;
         world.banner_claimable[69] = 2;
-        world.tree_tops = std::array::from_fn(|i| i as u8 + 1);
+        world.tree_tops = std::array::from_fn(|i| i as i32 + 1);
         world.unlocked_slime_blue_spawn = true;
         world.unlocked_merchant_spawn = true;
         world.unlocked_demolitionist_spawn = true;
@@ -4723,7 +4725,7 @@ mod tests {
         // (`TreeTopsInfo.Save:44-48`, right after the i32 count at 1947 + d).
         for (i, &variation) in world.tree_tops.iter().enumerate() {
             let at = 1951 + d + 4 * i;
-            tail[at..at + 4].copy_from_slice(&i32::from(variation).to_le_bytes());
+            tail[at..at + 4].copy_from_slice(&variation.to_le_bytes());
         }
         // The pre-hardmode quartet at 2005 + d (`SaveWorldFlags:1405-1408`).
         let mut at = 2005 + d;

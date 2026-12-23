@@ -382,7 +382,10 @@ mod tests {
         p.ai[0] = 22.0; // ai[0]%45/45 ≈ 0.489, the spokes ~352 px out
         // A target far from the centre but on a spoke hits.
         let c = center(&p);
-        let spinningpoint = rotate(Vec2::new(0.0, -720.0), p.vel.to_angle()) * (p.ai[0] % 45.0 / 45.0);
+        let spinningpoint = crate::bow_launch::rotated_by(
+            Vec2::new(0.0, -720.0),
+            (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64,
+        ) * (p.ai[0] % 45.0 / 45.0);
         let spoke0 = c + spinningpoint;
         let target = tr_core::whip::Rect::new(spoke0.x as i32 - 5, spoke0.y as i32 - 5, 10, 10);
         assert!(ice_mist_colliding(&p, target), "a spoke offset hits");

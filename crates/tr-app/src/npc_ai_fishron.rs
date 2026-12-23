@@ -1323,7 +1323,7 @@ mod tests {
 
     #[test]
     fn the_set_defaults_row_matches_the_csharp() {
-        // `NPC.cs:13701-13718`.
+        // `NPC.cs:13741-13758`.
         assert_eq!(FISHRON_WIDTH, 150.0);
         assert_eq!(FISHRON_HEIGHT, 100.0);
         assert_eq!(FISHRON_DEF_DAMAGE, 100);
@@ -1336,14 +1336,14 @@ mod tests {
 
     #[test]
     fn the_first_tick_latches_the_materialize() {
-        // `:48877-48887`: localAI[0] 0 → 1, alpha 255, rotation 0,
-        // ai[0] = -1 (single-player).
+        // `:49462-49472`: localAI[0] 0 → 1, alpha 255, rotation 0,
+        // ai[0] = -1 (single-player netMode 0).
         let mut s = state_at(0.0, 0.0);
         let env = env_at(400.0, 0.0);
         let out = fishron_ai_step(&mut s, &env);
         assert_eq!(s.local_ai0, 1.0);
         assert_eq!(s.ai0, -1.0);
-        // The rise branch needs ai[2] > 20 (`:49005`) — tick 0 keeps
+        // The rise branch needs ai[2] > 20 (`:49590`) — tick 0 keeps
         // the latched 255 (the solid-alpha block skips state -1).
         assert_eq!(s.alpha, 255);
         assert!(out.net_update);
@@ -1351,8 +1351,24 @@ mod tests {
     }
 
     #[test]
+    fn the_first_tick_latch_on_a_client_skips_ai0_and_net_update() {
+        // `:49462-49472`: a client (Main.netMode == 1) sets localAI[0],
+        // alpha, rotation but leaves ai[0] and netUpdate untouched.
+        let mut s = state_at(0.0, 0.0);
+        s.ai0 = 10.0;
+        let mut env = env_at(400.0, 0.0);
+        env.net_mode = 1;
+        let out = fishron_ai_step(&mut s, &env);
+        assert_eq!(s.local_ai0, 1.0);
+        assert_eq!(s.alpha, 255);
+        assert_eq!(s.rotation, 0.0);
+        assert_eq!(s.ai0, 10.0);
+        assert!(!out.net_update);
+    }
+
+    #[test]
     fn the_materialize_hands_off_at_tick_75() {
-        // `:49036-49043`: ai[2] >= 75 → ai[0] = 0.
+        // `:49622-49628`: ai[2] >= 75 → ai[0] = 0.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = -1.0;
@@ -1361,13 +1377,13 @@ mod tests {
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 0.0);
         assert_eq!(s.ai2, 0.0);
-        // The rise runs past tick 20 (`:49005-49007`).
+        // The rise runs past tick 20 (`:49590-49592`).
         assert_eq!(s.vy, -2.0);
     }
 
     #[test]
     fn the_phase_stat_bands_match_the_csharp() {
-        // `:48783-48797`: phase 1 100/50; phase 2 (ai0 > 4)
+        // `:49368-49382`: phase 1 100/50; phase 2 (ai0 > 4)
         // 120/40 classic; phase 3 (ai0 > 9) 110/0 classic; expert
         // ×1.2 → 144 / 132.
         let env = env_at(400.0, 0.0);
@@ -1394,7 +1410,7 @@ mod tests {
 
     #[test]
     fn the_enrage_gate_doubles_the_stats_and_shortens_the_cycle() {
-        // `:48868-48875`: the player above y=800 → damage 200,
+        // `:49453-49460`: the player above y=800 → damage 200,
         // defense 100, num2 = 10, num6 = 22.
         let mut s = state_at(0.0, 2000.0);
         s.local_ai0 = 1.0;
@@ -1415,14 +1431,14 @@ mod tests {
 
     #[test]
     fn the_phase_one_cycle_runs_five_charges_then_bubbles_then_sharknado() {
-        // `:49101-49132` + `:49187-49195`: ai[3] steps 0,2,4,6,8 →
+        // `:49684-49717` + `:49772-49780`: ai[3] steps 0,2,4,6,8 →
         // charge; 10 → bubbles (ai[3] = 1); 11 → sharknado (ai[3] = 0).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         let env = env_at(400.0, 0.0);
         // Drive the picker directly at each counter value. num2:
-        // ai[3] < 10 → flag5 → 30 (`:48813-48816`); ai[3] >= 10 →
-        // the base 60 (`:48798`).
+        // ai[3] < 10 → flag5 → 30 (`:49398-49401`); ai[3] >= 10 →
+        // the base 60 (`:49383`).
         for (counter, next) in [
             (0.0f32, 1.0f32),
             (2.0, 1.0),
@@ -1453,7 +1469,7 @@ mod tests {
 
     #[test]
     fn the_half_hp_band_forces_the_transform() {
-        // `:48778` + `:49129-49132`: life <= 50 % → num27 = 4 on any
+        // `:49362` + `:49714-49717`: life <= 50 % → num27 = 4 on any
         // cycle boundary, whatever the counter says.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
@@ -1464,7 +1480,7 @@ mod tests {
         let env = env_at(400.0, 0.0);
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 4.0);
-        // The transform runs 180 ticks then phase 2 (`:49300-49308`).
+        // The transform runs 180 ticks then phase 2 (`:49886-49892`).
         s.ai2 = 179.0;
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 5.0);
@@ -1473,7 +1489,7 @@ mod tests {
 
     #[test]
     fn the_charge_launch_snaps_the_velocity_and_the_rotation() {
-        // `:49135-49150`: velocity = normalize(player − center) × 16,
+        // `:49720-49735`: velocity = normalize(player − center) × 16,
         // rotation = atan2(vy, vx) (+π when the sprite faced right).
         let mut s = state_at(0.0, 0.0); // centre (75, 50)
         s.local_ai0 = 1.0;
@@ -1485,7 +1501,7 @@ mod tests {
         assert_eq!(s.ai0, 1.0);
         assert!((s.vx - 16.0).abs() < 1e-4, "vx {}", s.vx);
         assert!(s.vy.abs() < 1e-4, "vy {}", s.vy);
-        // The charge holds num5 = 30 ticks then ai[3] += 2 (`:49188`).
+        // The charge holds num5 = 30 ticks then ai[3] += 2 (`:49772-49780`).
         s.ai2 = 29.0;
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 0.0);
@@ -1494,14 +1510,24 @@ mod tests {
 
     #[test]
     fn the_bubble_volley_spawns_every_four_ticks() {
-        // `:49240-49248`: ai[2] % 4 == 0 → one 371 at the aim muzzle,
-        // y + 45; 80 ticks total (`:49260`).
+        // `:49825-49832`: ai[2] % 4 == 0 → one 371 at the aim muzzle,
+        // y + 45; 80 ticks total (`:49845`). The sound cues precede
+        // the spawn: 29/20 at ai[2] == 0 (`:49823`), 4/19 every 4.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 2.0;
         s.ai2 = 0.0;
         let env = env_at(475.0, 50.0);
         let out = fishron_ai_step(&mut s, &env);
+        let sounds: Vec<_> = out
+            .requests
+            .iter()
+            .filter_map(|r| match r {
+                FishronRequest::Sound { id, style, .. } => Some((*id, *style)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sounds, vec![(29, 20), (4, 19)]);
         let bubbles: Vec<_> = out
             .requests
             .iter()
@@ -1523,7 +1549,8 @@ mod tests {
 
     #[test]
     fn the_sharknado_bolt_fires_two_bolts_at_tick_60() {
-        // `:49276-49281`: at ai[2] == 60, two 385s at ±direction·2 / 8.
+        // `:49861-49866`: at ai[2] == 60, two 385s at ±direction·2 / 8
+        // after the sound 29 style 9 (`:49859`).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 3.0;
@@ -1531,6 +1558,10 @@ mod tests {
         s.direction = 1;
         let env = env_at(475.0, 50.0);
         let out = fishron_ai_step(&mut s, &env);
+        assert!(out.requests.iter().any(|r| matches!(
+            r,
+            FishronRequest::Sound { id: 29, style: 9, .. }
+        )));
         let bolts: Vec<_> = out
             .requests
             .iter()
@@ -1540,7 +1571,7 @@ mod tests {
             })
             .collect();
         assert_eq!(bolts, vec![(2.0, 8.0), (-2.0, 8.0)]);
-        // 90 ticks then back to the hover (`:49283`).
+        // 90 ticks then back to the hover (`:49868`).
         s.ai2 = 89.0;
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 0.0);
@@ -1548,8 +1579,8 @@ mod tests {
 
     #[test]
     fn the_enrage_swaps_the_bubble_pick_for_the_sharknado() {
-        // `:49125-49128`: flag6 && num27 == 2 → 3, and the enraged
-        // sharknado entry starts at tick 50 (`:49160-49163`).
+        // `:49710-49713`: flag6 && num27 == 2 → 3, and the enraged
+        // sharknado entry starts at tick 50 (`:49745-49748`).
         let mut s = state_at(0.0, 2000.0);
         s.local_ai0 = 1.0;
         s.ai0 = 0.0;
@@ -1564,7 +1595,7 @@ mod tests {
 
     #[test]
     fn the_phase_two_cycle_runs_three_charges_then_cthulunado_then_sharknado() {
-        // `:49366-49393`: ai[3] 0..5 → charge (6), 6 → spin (7, reset
+        // `:49949-49978`: ai[3] 0..5 → charge (6), 6 → spin (7, reset
         // 1), 7 → aimed sharknado (8, reset 0).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
@@ -1585,7 +1616,7 @@ mod tests {
             fishron_ai_step(&mut s, &env);
             assert_eq!(s.ai0, next, "counter {counter}");
         }
-        // The Cthulunado launch snaps 20 (`:49413`).
+        // The Cthulunado launch snaps 20 (`:49998`).
         s.ai0 = 5.0;
         s.ai2 = 59.0;
         s.ai3 = 6.0;
@@ -1597,11 +1628,11 @@ mod tests {
 
     #[test]
     fn the_expert_fifteen_percent_band_forces_the_vanish() {
-        // `:48779` + `:49386-49389`: expert && life <= 15 % → 9.
+        // `:49363` + `:49971-49974`: expert && life <= 15 % → 9.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 5.0;
-        s.ai2 = 39.0; // expert flag3&flag5 → num2 = 40 (`:48811`)
+        s.ai2 = 39.0; // expert flag3&flag5 → num2 = 40 (`:49396`)
         s.ai3 = 0.0;
         s.life = 9000; // 15 % of 60000
         let mut env = env_at(400.0, 0.0);
@@ -1615,7 +1646,7 @@ mod tests {
         s.ai3 = 0.0;
         fishron_ai_step(&mut s, &env);
         assert_eq!(s.ai0, 6.0);
-        // The vanish runs 180 ticks then phase 3 (`:49553-49559`).
+        // The vanish runs 180 ticks then phase 3 (`:50138-50144`).
         s.ai0 = 9.0;
         s.ai2 = 179.0;
         fishron_ai_step(&mut s, &env);
@@ -1625,8 +1656,8 @@ mod tests {
 
     #[test]
     fn the_cthulunado_spins_and_trails_bubbles() {
-        // `:49471-49485`: a trail bubble every 4 ticks, the velocity
-        // rotates by −num19·direction (num19 = 2π/60), 120 ticks.
+        // `:50056-50070`: a trail bubble every 4 ticks, the velocity
+        // rotates by −num20·direction (num20 = 2π/60), 120 ticks.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 7.0;
@@ -1648,7 +1679,7 @@ mod tests {
             assert!((vy - 6.0).abs() < 1e-4);
             assert_eq!(*target, 0);
         }
-        // The spin step: rotation −= 2π/60 (`:49485`).
+        // The spin step: rotation −= 2π/60 (`:50070`).
         let step = PI * 2.0 / 60.0;
         assert!((s.rotation + step).abs() < 1e-5, "rot {}", s.rotation);
         // The velocity rotated by −step: (20cos, −20sin).
@@ -1658,8 +1689,9 @@ mod tests {
 
     #[test]
     fn the_aimed_sharknado_carries_the_target_and_the_enrage() {
-        // `:49503-49506`: one still 385 at the centre, ai[0] = 1,
-        // ai[1] = target + 1, localAI[0] = flag6.
+        // `:50088-50091`: one still 385 at the centre, ai[0] = 1,
+        // ai[1] = target + 1, ai[2] = flag6 (the NewProjectile floats
+        // fill projectile ai[0..2], NOT localAI[0]).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 8.0;
@@ -1678,8 +1710,8 @@ mod tests {
                     vy,
                     ai0,
                     ai1,
-                    local_ai0,
-                } => Some((*x, *y, *vx, *vy, *ai0, *ai1, *local_ai0)),
+                    ai2,
+                } => Some((*x, *y, *vx, *vy, *ai0, *ai1, *ai2)),
                 _ => None,
             })
             .collect();
@@ -1690,14 +1722,37 @@ mod tests {
         let out = fishron_ai_step(&mut s, &env);
         assert!(out.requests.iter().any(|r| matches!(
             r,
-            FishronRequest::Sharknado { local_ai0, .. } if *local_ai0 == 1.0
+            FishronRequest::Sharknado { ai2, .. } if *ai2 == 1.0
         )));
     }
 
     #[test]
+    fn the_phase_three_hover_first_tick_flip_resets_the_trail() {
+        // `:50167-50174`: ai[2] == 0 and the facing differs from the
+        // current direction → rotation += π and oldPos is wiped.
+        let mut s = state_at(0.0, 0.0);
+        s.local_ai0 = 1.0;
+        s.ai0 = 10.0;
+        s.ai2 = 0.0;
+        s.direction = 1;
+        let env = env_at(-400.0, 0.0);
+        let out = fishron_ai_step(&mut s, &env);
+        assert!(out.reset_trail);
+        assert_eq!(s.direction, -1);
+        // ai[2] == 1 does not fire the flip/wipe.
+        let mut s2 = state_at(0.0, 0.0);
+        s2.local_ai0 = 1.0;
+        s2.ai0 = 10.0;
+        s2.ai2 = 1.0;
+        s2.direction = 1;
+        let out2 = fishron_ai_step(&mut s2, &env);
+        assert!(!out2.reset_trail);
+    }
+
+    #[test]
     fn the_phase_three_cycle_picks_charge_and_teleport() {
-        // `:49599-49615`: 0/2/3/5/6/7 → charge (11), 1/4/8 → teleport
-        // (12); num2 = 30 in phase 3 (`:48801-48806`).
+        // `:50186-50201`: 0/2/3/5/6/7 → charge (11), 1/4/8 → teleport
+        // (12); num2 = 30 in phase 3 (`:49386-49391`).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         let env = env_at(400.0, 0.0);
@@ -1718,7 +1773,7 @@ mod tests {
             fishron_ai_step(&mut s, &env);
             assert_eq!(s.ai0, next, "counter {counter}");
         }
-        // The phase-3 hover is unchaseable and fades (+25, `:49564-49572`).
+        // The phase-3 hover is unchaseable and fades (+25, `:50150-50157`).
         s.ai0 = 10.0;
         s.ai2 = 0.0;
         s.alpha = 0;
@@ -1726,13 +1781,13 @@ mod tests {
         fishron_ai_step(&mut s, &env);
         assert!(!s.chaseable);
         assert_eq!(s.alpha, 25);
-        // The phase-3 side offset is ±360 (`:49575`).
+        // The phase-3 side offset is ±360 (`:50160`).
         assert_eq!(s.ai1.abs(), 360.0);
     }
 
     #[test]
     fn the_phase_three_charge_restores_chaseable_and_counts() {
-        // `:49648-49675`: chaseable = true, alpha −25, num5 = 25 ticks
+        // `:50234-50261`: chaseable = true, alpha −25, num5 = 25 ticks
         // then ai[3]++ (no wrap).
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
@@ -1751,7 +1806,7 @@ mod tests {
 
     #[test]
     fn the_teleport_recentres_over_the_player_and_wraps_at_nine() {
-        // `:49691-49733`: at tick 15 the centre snaps to
+        // `:50277-50321`: at tick 15 the centre snaps to
         // player + (−ai[1], −200); at tick 30 ai[3]++ wraps 9 → 0.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
@@ -1759,11 +1814,17 @@ mod tests {
         s.ai2 = 15.0; // the C# checks ai[2] == 15 BEFORE the increment
         s.ai1 = 300.0;
         let env = env_at(475.0, 50.0);
-        fishron_ai_step(&mut s, &env);
+        let out = fishron_ai_step(&mut s, &env);
         // centre = (475 − 300, 50 − 200) = (175, −150).
         assert_eq!(s.x, 175.0 - 75.0);
         assert_eq!(s.y, -150.0 - 50.0);
-        assert!(out_dont_take_damage(&s, &env));
+        // The teleport tick itself is invulnerable (flag7 = false).
+        assert!(out.dont_take_damage);
+        // The sound 29/20 at tick 15 (`:50279`).
+        assert!(out.requests.iter().any(|r| matches!(
+            r,
+            FishronRequest::Sound { id: 29, style: 20, .. }
+        )));
         // The wrap: run to tick 30 with ai[3] = 8.
         s.ai2 = 29.0;
         s.ai3 = 8.0;
@@ -1772,14 +1833,9 @@ mod tests {
         assert_eq!(s.ai3, 0.0);
     }
 
-    fn out_dont_take_damage(s: &FishronState, env: &FishronEnv) -> bool {
-        let mut c = *s;
-        fishron_ai_step(&mut c, env).dont_take_damage
-    }
-
     #[test]
     fn the_dead_player_arms_the_despawn_and_resets_the_phase() {
-        // `:48854-48867`: vy −= 0.4, EncourageDespawn(10), ai[0] > 4 →
+        // `:49439-49452`: vy −= 0.4, EncourageDespawn(10), ai[0] > 4 →
         // 5 else 0, ai[2] = 0.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
@@ -1802,7 +1858,7 @@ mod tests {
 
     #[test]
     fn the_simple_fly_movement_double_adds_on_the_sign_reversal() {
-        // `NPC.cs:77397-77431`: crossing zero adds the accel twice —
+        // `NPC.cs:78350-78384`: crossing zero adds the accel twice —
         // but only when the FIRST add leaves the velocity still past
         // zero (−0.6 + 0.45 = −0.15 < 0 → the second add fires).
         let (mut vx, mut vy) = (-0.6f32, 0.6f32);
@@ -1823,7 +1879,7 @@ mod tests {
 
     #[test]
     fn the_rotation_tracking_snaps_inside_the_step_band() {
-        // `:48938-48975`: the 0.04 step, the ±step snap band.
+        // `:49523-49560`: the 0.04 step, the ±step snap band.
         let mut s = state_at(0.0, 0.0);
         s.local_ai0 = 1.0;
         s.ai0 = 0.0;
@@ -1839,7 +1895,7 @@ mod tests {
         s.rotation = 0.0;
         fishron_ai_step(&mut s, &env_up);
         // rotation < aim and (aim − rotation) > π → rotation −= 0.04,
-        // then the < 0 wrap adds 2π (`:48964-48967`).
+        // then the < 0 wrap adds 2π (`:49549-49552`).
         assert!(
             (s.rotation - (PI * 2.0 - 0.04)).abs() < 1e-4,
             "rot {}",
@@ -1858,7 +1914,7 @@ mod tests {
     #[test]
     fn the_machine_draws_no_rng() {
         // By construction: AI_069's `Main.rand` draws are the three
-        // charge dust loops (`:49180`, `:49448`, `:49660`) and the
+        // charge dust loops (`:49765`, `:50033`, `:50246`) and the
         // state-7 bubble scale (`:50066`) — the dust loops ride
         // `fishron_dust_sites`, the scale rides the wiring, so the pure
         // `fishron_ai_step` core takes no RNG parameter at all. A full

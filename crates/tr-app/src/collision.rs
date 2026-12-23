@@ -1118,6 +1118,71 @@ fn block_type(t: &Tile) -> u8 {
     }
 }
 
+/// `Collision.GetTileRotation` (`Collision.cs:3801-3880`): the tile-slope
+/// rotation under a world position (the Drill mount 8's foot-line average,
+/// `Mount.cs:3838-3847`).
+pub fn get_tile_rotation(world: &World, position: [f32; 2]) -> f32 {
+    let num = position[1] % 16.0;
+    let num2 = (position[0] / 16.0) as i32;
+    let mut num3 = (position[1] / 16.0) as i32;
+    let Some(mut tile) = world.tile(num2, num3) else {
+        return 0.0;
+    };
+    let mut flag = false;
+    for _ in 0..3 {
+        if tile.active() {
+            if solid_kind(tile.kind) {
+                let num5 = block_type(tile);
+                if tile.kind != 19 {
+                    return match num5 {
+                        1 => 0.0,
+                        2 => std::f32::consts::PI / 4.0,
+                        3 => -std::f32::consts::PI / 4.0,
+                        _ => 0.0,
+                    };
+                }
+                let num6 = tile.frame_x as i32 / 18;
+                if ((0..=7).contains(&num6) || (12..=16).contains(&num6))
+                    && (num == 0.0 || flag)
+                {
+                    return 0.0;
+                }
+                match num6 {
+                    8 | 19 | 21 | 23 => return -std::f32::consts::PI / 4.0,
+                    10 | 20 | 22 | 24 => return std::f32::consts::PI / 4.0,
+                    25 | 26 => {
+                        if !flag {
+                            match num5 {
+                                2 => return std::f32::consts::PI / 4.0,
+                                3 => return -std::f32::consts::PI / 4.0,
+                                _ => {}
+                            }
+                        }
+                        return 0.0;
+                    }
+                    _ => {}
+                }
+            } else if (tile.kind as usize) < td::TILE_COUNT
+                && td::TILE_SOLID_TOP.has(tile.kind)
+                && tile.frame_y == 0
+                && flag
+            {
+                return 0.0;
+            }
+        }
+        num3 += 1;
+        if num3 >= world.height as i32 {
+            return 0.0;
+        }
+        let Some(next) = world.tile(num2, num3) else {
+            return 0.0;
+        };
+        tile = next;
+        flag = true;
+    }
+    0.0
+}
+
 /// `Collision.DrownCollision` (`Collision.cs:1383-1432`): the head box's
 /// water test — the 10x12 probe at the head (`vector`), the liquid's surface
 /// offset (`(256 - liquid) / 32 * 2`, `:1421-1423`) and the solid-floor

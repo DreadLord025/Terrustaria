@@ -120,7 +120,7 @@
 //! - 88913 — the Wyvern 87-92 (`:88909-88919`): ×50 dust 16, (0,0),
 //!   scale 1.5, velocity ×1.5, noGravity.
 //! - 87362 — the Wall of Flesh 113/114 (`:87358-87366`): FLAT 20 dust 5
-//!   (the every-segment death fan `:81476-81484` is g60's).
+//!   (the every-segment death fan `:82470-82476` is g60's).
 //! - 87414 — the Hungry 115/116 (`:87410-87418`): FLAT 5 dust 5.
 //! - 87440 — the Leech 117-119 (`:87436-87444`): FLAT 5 dust 5.
 //! - 87485 — Queen Bee 222 (`:87481-87489`): ×100 dust 18,
@@ -789,7 +789,7 @@ pub fn replay_hit_dust(
     let dir = s.hit_dir as f32;
     // `NPC.cs:82336-82339` — 346 Santa-NK1: ONE gore 517 at position with
     // the strike velocity on the half-hp crossing, before the HitEffect
-    // dust (`:81488`).
+    // dust (`:82480`).
     if s.santa_half_hp_gore {
         gore.new_gore(rng, world, Vec2::new(s.x, s.y), Vec2::new(s.vx, s.vy), 517, 1.0);
     }
@@ -1308,7 +1308,7 @@ pub fn replay_hit_dust(
         }
         // `:87358-87366` — the Wall of Flesh + Eye: FLAT 20 dust 5 (no
         // dmg bound). The killing blow's every-segment fan
-        // (`:81476-81484`) is g60's death lane.
+        // (`:82470-82476`) is g60's death lane.
         113 | 114 => {
             for _ in 0..20 {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);

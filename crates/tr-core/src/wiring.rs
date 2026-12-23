@@ -188,6 +188,18 @@ impl WireState {
     /// packed into the tile stream (`Tile.cs:623-657`) — the port's side table
     /// needs its own section. Recorded in docs/ANALYSIS.md.
     pub fn write(&self, w: &mut crate::binio::Writer) {
+        self.write_filtered(w, |_, _| true);
+    }
+
+    /// The world-save write: C# stores wires as per-tile `sTileHeader` bits
+    /// serialized strictly over `0..maxTilesX-1` x `0..maxTilesY-1`
+    /// (`SaveWorldTiles`, `WorldFile.cs:1453-1460`; `Tile.cs:623-672`), so
+    /// cells outside the world grid are dropped instead of persisted.
+    pub fn write_in_bounds(&self, w: &mut crate::binio::Writer, width: i32, height: i32) {
+        self.write_filtered(w, |x, y| x >= 0 && x < width && y >= 0 && y < height);
+    }
+
+    fn write_filtered(&self, w: &mut crate::binio::Writer, keep: impl Fn(i32, i32) -> bool) {
         for color in Self::COLORS {
             let set = match color {
                 WireColor::Red => &self.red,
@@ -195,7 +207,11 @@ impl WireState {
                 WireColor::Green => &self.green,
                 WireColor::Yellow => &self.yellow,
             };
-            let mut cells: Vec<(i32, i32)> = set.iter().copied().collect();
+            let mut cells: Vec<(i32, i32)> = set
+                .iter()
+                .copied()
+                .filter(|&(x, y)| keep(x, y))
+                .collect();
             // (x, y) ascending: `HashSet` order is unspecified, the file bytes
             // must not be.
             cells.sort_unstable();
@@ -211,6 +227,23 @@ impl WireState {
     /// into the set exactly as [`Self::set`] would, and a count larger than the
     /// stream can supply is a short read, not a hang.
     pub fn read(r: &mut crate::binio::Reader<'_>) -> Option<Self> {
+        Self::read_filtered(r, |_, _| true)
+    }
+
+    /// The world-save read: consumes every record but keeps only the cells
+    /// inside the world grid, matching the C# tile loop (`WorldFile.cs:1453-1460`).
+    pub fn read_in_bounds(
+        r: &mut crate::binio::Reader<'_>,
+        width: i32,
+        height: i32,
+    ) -> Option<Self> {
+        Self::read_filtered(r, |x, y| x >= 0 && x < width && y >= 0 && y < height)
+    }
+
+    fn read_filtered(
+        r: &mut crate::binio::Reader<'_>,
+        keep: impl Fn(i32, i32) -> bool,
+    ) -> Option<Self> {
         let mut state = Self::default();
         for color in Self::COLORS {
             let count = r.u32()?;
@@ -223,7 +256,9 @@ impl WireState {
             for _ in 0..count {
                 let x = r.i32()?;
                 let y = r.i32()?;
-                set.insert((x, y));
+                if keep(x, y) {
+                    set.insert((x, y));
+                }
             }
         }
         Some(state)
@@ -2049,11 +2084,13 @@ impl Wiring {
             4 | 5 => (601, 3.0),
             _ => (162, 14.0),
         };
-        // `:50609-50613`: the bunny carries `ai0 = 1`, the explosives `ai1 = owner + 1`.
+        // `:51136-51145`: the cannonball (ammo 5) carries `ai0 = 1`, the bunny (ammo 2) `ai1 = owner + 1`.
         let ai0 = if ammo == 5 { 1.0 } else { 0.0 };
         let ai1 = if ammo == 2 { self.current_user as f32 + 1.0 } else { 0.0 };
-        // `:50614-50656`: the angle table (0..8), the fixed row of 9 values.
+        // `:51146-51190`: the angle table (0..8); only exact 0..8 assign, any
+        // other angle leaves (0, 0) as in the C# (14/0 = +Inf → 0*Inf = NaN vel).
         let (num2, num3): (f32, f32) = match angle {
+            0 => (10.0, 0.0),
             1 => (7.5, -2.5),
             2 => (5.0, -5.0),
             3 => (2.75, -6.0),
@@ -2062,7 +2099,7 @@ impl Wiring {
             6 => (-5.0, -5.0),
             7 => (-7.5, -2.5),
             8 => (-10.0, 0.0),
-            _ => (10.0, 0.0),
+            _ => (0.0, 0.0),
         };
         let mut vector_x = (x + 2) as f32 * 16.0;
         let mut vector_y = (y + 2) as f32 * 16.0;

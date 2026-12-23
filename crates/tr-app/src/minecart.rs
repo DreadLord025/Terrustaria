@@ -1129,7 +1129,7 @@ pub(crate) struct CartCue {
 
 /// One queued spark spawn request — the pre-`NewDust` half of the cart's
 /// `MinecartDust` delegate (`DelegateMethods.Minecart.Sparks`
-/// `DelegateMethods.cs:225-227` and its four variants): the ±13 side offset
+/// `DelegateMethods.cs:226-228` and its four variants): the ±13 side offset
 /// rotated by `Minecart.rotation` (the `Dust.NewDust` position argument) and
 /// the two `Next(-2,3)` speed arguments the C# evaluates before the call. The
 /// `world_sim` drain turns it into the pool slot ([`spawn_spark`]); as of
@@ -1203,7 +1203,7 @@ enum SparkBody {
 /// The 6 `Dust.NewDust` defaults-block rolls (`Dust.cs:177-197`) plus the
 /// widest delegate body: 7 rolls (`SparksTerraFart`'s green arm: the colour
 /// `NextFloat`, two alpha `Next(2)`, gravity `Next(3)`, three velocity rolls;
-/// `DelegateMethods.cs:357-370`).
+/// `DelegateMethods.cs:358-371`).
 const SPARK_BODY_ROLLS: usize = 13;
 
 /// The results of one spark's drain-time body calls, recorded inline at queue
@@ -1308,7 +1308,7 @@ impl tr_core::particles::DustRng for SparkReplayRand<'_> {
         // band divisor). It draws on the live stream with the real
         // `max_dust_to_draw`; a refusal skips the recorded six defaults.
         if self.pos == self.band_at && max != 1 {
-            let v = self.live.next_max(max);
+            let v = tr_core::particles::DustRng::next_max(&mut *self.live, max);
             let fi = self.first_free as f64;
             let maxd = self.max_dust_to_draw as f64;
             let refused = if fi > maxd * 0.9 {
@@ -1436,11 +1436,12 @@ pub(crate) fn spawn_spark<R: tr_core::particles::DustRng>(
             // and the live `ctx.max_dust_to_draw`; a refusal before the loop
             // (or a full scan) skips the recorded six defaults.
             let precheck_ok = pool.new_dust_precheck(ctx, spawn.pos, dust_type);
-            let first_free = pool
+            let scan = pool
                 .slots()
-                .iter()
-                .take(tr_core::particles::DUST_SENTINEL)
-                .position(|d| !d.active);
+                .len()
+                .saturating_sub(1)
+                .min(tr_core::particles::DUST_SENTINEL);
+            let first_free = pool.slots()[..scan].iter().position(|d| !d.active);
             let mut replay = SparkReplayRand {
                 rolls: &rolls,
                 pos: 0,
@@ -2070,7 +2071,7 @@ fn next_range(rng: &mut dyn tr_core::loot::DropRng, min: i32, max_exclusive: i32
 
 /// `Minecart.WheelSparks` (`Minecart.cs:1640-1648`): the magnet-formula spark
 /// point, then `spark_count` delegate calls. Each call records the full
-/// delegate body inline (`DelegateMethods.cs:225-242` and the `Dust.NewDust`
+/// delegate body inline (`DelegateMethods.cs:226-243` and the `Dust.NewDust`
 /// draws): the C# runs `DustAction` synchronously per iteration, so every
 /// spark's 11/12/13 body rolls sit before the next spark's rolls (c0781).
 /// `variant` is the row's delegate ([`spark_variant_of`]); the TerraFart 50%
@@ -2132,7 +2133,7 @@ pub(crate) fn wheel_sparks_with(
                 }
             }
         };
-        // `DelegateMethods.cs:225`: `(Main.rand.Next(2) == 0) ? 13 : (-13)`
+        // `DelegateMethods.cs:226`: `(Main.rand.Next(2) == 0) ? 13 : (-13)`
         // side offset rotated by `Minecart.rotation` (`Vector2.RotatedBy`:
         // (x cosθ − y sinθ, x sinθ + y cosθ)).
         let side: f32 = if next_int(rng, 2) == 0 { 13.0 } else { -13.0 };
@@ -4917,7 +4918,7 @@ mod tests {
         }
         assert_eq!(
             rng, twin,
-            "one 213 spark = 14 inline draws: side + 2 speeds + 6 NewDust + 5 Sparks (Player.cs:19988 → Minecart.cs:1644 → DelegateMethods.cs:226-242)"
+            "one 213 spark = 14 inline draws: side + 2 speeds + 6 NewDust + 5 Sparks (Player.cs:19988 → Minecart.cs:1644 → DelegateMethods.cs:227-243)"
         );
     }
 
@@ -5015,7 +5016,7 @@ mod tests {
     /// c0781 — the gate rolls and each spark's full body consume ONE stream in
     /// C# order: after an accepted gate (`Player.cs:19988-19999`) the C# runs
     /// `Minecart.WheelSparks` → the `MinecartDust` delegate → `Dust.NewDust`
-    /// synchronously (`Minecart.cs:1644`, `DelegateMethods.cs:226-242`), i.e.
+    /// synchronously (`Minecart.cs:1644`, `DelegateMethods.cs:227-243`), i.e.
     /// 14 rolls (side + 2 speeds + 6 `NewDust` internals + 5 `Sparks` arms)
     /// before the next gate roll.
     #[test]

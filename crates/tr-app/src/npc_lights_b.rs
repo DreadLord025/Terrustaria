@@ -38,19 +38,19 @@
 //! | 65 | `:61832` | ShimmerSlime 676 torch 23 | `npc_lights::shimmer_slime_light` (draw feed; not [`slime_lights`]) |
 //! | 66 | `:62171` | LavaSlime 59 | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`); not draw-fed here |
 //! | 67 | `:63168` | HeadlessHorseman gallop | landed W-10 (`npc_ai_unicorn_b::horseman_light`) — no double-feed |
-//! | 68 | `:92097` | trail mode 4 (120/137/138) | [`trail_light`] |
-//! | 69 | `:92507` | OnFire! 24 | [`buff_vfx_lights`] |
-//! | 70 | `:92524` | Hellfire 323 | [`buff_vfx_lights`] |
-//! | 71 | `:92540` | Daybreak 189 | [`buff_vfx_lights`] |
-//! | 72 | `:92555` | Betsy's Curse 203 | [`buff_vfx_lights`] |
-//! | 73 | `:92740` | Frostburn 44 | [`buff_vfx_lights`] |
-//! | 74 | `:92756` | Frostfire 324 | [`buff_vfx_lights`] |
-//! | 75 | `:92772` | Cursed Inferno 39 | [`buff_vfx_lights`] |
+//! | 68 | `:92097` | trail mode 4 (120/137/138) | [`trail_light`] (draw feed; `Npc::update_trails` queues no light) |
+//! | 69 | `:92507` | OnFire! 24 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`, pre-AI flags) |
+//! | 70 | `:92524` | Hellfire 323 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 71 | `:92540` | Daybreak 189 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 72 | `:92555` | Betsy's Curse 203 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 73 | `:92740` | Frostburn 44 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 74 | `:92756` | Frostfire 324 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 75 | `:92772` | Cursed Inferno 39 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
 //! | 76 | `:93653` | Truffle 160 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
-//! | 77 | `:93670` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 routed via key 635 in `Npc::cast_flicker_lights`, `npc.rs:8448-8467`; 261 rides `fungi_spore_light`) |
+//! | 77 | `:93670` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-261 routed via key 635 in `Npc::cast_flicker_lights`, sim-side) |
 //! | 78 | `:93683` | Cyborg 209 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
-//! | 79 | `:93686` | Cyborg 209 rocket pose | [`cast_lights`] |
-//! | 80 | `:93691` | UndeadMiner 44 helmet lamp | [`cast_lights`] |
+//! | 79 | `:93686` | Cyborg 209 rocket pose | [`cast_lights`] via `Npc::cast_flicker_lights` (sim-side, pre-AI) |
+//! | 80 | `:93691` | UndeadMiner 44 helmet lamp | [`cast_lights`] via `Npc::cast_flicker_lights` (sim-side, pre-AI) |
 //!
 //! ## RNG census — why the feed is draw-side
 //!
@@ -66,10 +66,12 @@
 //! (160/254-261+634/635/209) draw `Main.rand.Next(28, 42)` UNCONDITIONALLY
 //! every tick; [`cast_flicker_light`] consumes it at the C#'s
 //! `UpdateNPC_CastLights` position (called from `Npc::update_style_axis`'s
-//! head for the ported 160/209/634/635 kinds, and the 254-260 mushroom
-//! kinds route through it too via key 635 in `Npc::cast_flicker_lights`,
-//! `npc.rs:8448-8467`; the 261 FungiSpore keeps its
-//! `npc_ai_style50::fungi_spore_light` call in `ai_050_spore_family`). The
+//! head for the ported 160/209/634/635 kinds; the 254-261 mushroom kinds
+//! (FungiSpore 261 included) route through it too via key 635 in
+//! `Npc::cast_flicker_lights` in `npc.rs`, one `Next(28, 42)` each at the
+//! UpdateNPC head before the preamble/DoT and the `life <= 0` return). The
+//! `npc_ai_style50::fungi_spore_light` helper is no longer called from
+//! `ai_050_spore_family`. The
 //! gold-critter sparkle (`:93612-93635`) has no `AddLight`.
 //!
 //! ## netOffset conventions (verbatim per site)
@@ -633,10 +635,14 @@ fn can_display_buffs(_n: &Npc) -> bool {
 /// `((int)(position.X / 16f), (int)(position.Y / 16f + 1f))` — the +1
 /// rides INSIDE the truncation. The C# adds `netOffset` once at the
 /// method head (`:92409`) and the `canDisplayBuffs` gate (`:92405`)
-/// returns early (the fold above). The buff flags are derived from the
-/// live buff slots (`npc_buffs.rs`'s `set_flags_tick` map,
-/// `NPC.cs:93227-93412` `UpdateNPC_BuffSetFlags`); every dust arm is the
-/// wholesale skip.
+/// returns early (the fold above). The buff flags are this tick's
+/// `UpdateNPC_BuffSetFlags` snapshot (`Npc::last_buff_flags`, stamped by
+/// `Npc::update_preamble_with` from `npc_buffs.rs`'s `set_flags_tick` map,
+/// `NPC.cs:93227-93412`): in C# `ApplyVFX` (`:91612`) runs AFTER
+/// `BuffClearExpiredBuffs` (`:91610`), and a slot whose `buffTime` went
+/// 1->0 this tick already set its flag before the decrement, so its final
+/// tick still adds the light (audit 4 c12658). Live `has_buff` is NOT the
+/// gate (it dropped that expiry tick). Every dust arm is the wholesale skip.
 pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     if !can_display_buffs(n) {
@@ -645,26 +651,26 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
     let pos = n_pos(n) + n.net_offset;
     let x = (pos.x / 16.0) as i32;
     let y = (pos.y / 16.0 + 1.0) as i32;
-    let b = &n.buffs;
-    if b.has_buff(24) {
+    let b = &n.last_buff_flags;
+    if b.on_fire {
         out.push((x, y, [1.0, 0.3, 0.1])); // `:92507`
     }
-    if b.has_buff(323) {
+    if b.on_fire3 {
         out.push((x, y, [1.0, 0.3, 0.1])); // `:92524`
     }
-    if b.has_buff(189) {
+    if b.daybreak {
         out.push((x, y, [1.0, 0.3, 0.1])); // `:92540`
     }
-    if b.has_buff(203) {
+    if b.betsys_curse {
         out.push((x, y, [0.6, 0.1, 0.9])); // `:92555`
     }
-    if b.has_buff(44) {
+    if b.on_frost_burn {
         out.push((x, y, [0.1, 0.6, 1.0])); // `:92740`
     }
-    if b.has_buff(324) {
+    if b.on_frost_burn2 {
         out.push((x, y, [0.1, 0.6, 1.0])); // `:92756`
     }
-    if b.has_buff(39) {
+    if b.on_fire2 {
         out.push((x, y, [1.0, 0.3, 0.1])); // `:92772`
     }
     out
@@ -679,15 +685,20 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
 /// (the method's only netOffset wrap is the gold-critter block's,
 /// `:93614`/`:93634`). The 160/254-261/634/635/209 flicker arms draw
 /// `Main.rand.Next(28, 42)` every tick — [`cast_flicker_light`] consumes it
-/// at the tick head for 160/209/634/635 and the 254-260 mushroom kinds
-/// via `Npc::cast_flicker_lights` (`npc.rs:8448-8467`; 261 rides
-/// `fungi_spore_light`).
+/// at the tick head for 160/209/634/635 and the 254-261 mushroom kinds
+/// (FungiSpore 261 included) via `Npc::cast_flicker_lights` in `npc.rs`.
+///
+/// State-gated arms read the tick's snapshots, not the post-AI state
+/// (audit 4 c12662): the Cyborg 209 rocket pose (`ai[0] == 12`) checks
+/// `Npc::pre_ai_ai0` (the value at `AI()` entry — C# evaluates `:93684`
+/// in `UpdateNPC_CastLights` at `:91585`, before `AI()` at `:91657` writes
+/// `ai[0] = 12` in the town attack ladder, `:56122`).
 pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
     let (w, h) = n.size();
     let pos = n_pos(n);
-    if t == 209 && n.ai[0] == 12.0 {
+    if t == 209 && n.pre_ai_ai0 == 12.0 {
         out.push((
             tile_x(pos, w, XAnchor::Top),
             tile_y(pos, h, XAnchor::Top),
@@ -710,14 +721,15 @@ pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
 ///   `townNpcVariationIndex == 1` red/blue swap;
 /// * the `(type >= 254 && type <= 261) || type == 634 || type == 635` band
 ///   (`:93655-93670`) — the same triple, `0.65` for 634 else `0.35`
-///   (this helper covers 254-260; 261 keeps
-///   `npc_ai_style50::fungi_spore_light`);
+///   (covers 254-261 including the FungiSpore 261, which routes through
+///   key 635 in `Npc::cast_flicker_lights`);
 /// * Cyborg 209 (`:93672-93683`) — `(0.1, 0.3+n/2, 0.4+n/2) * 0.35`.
 /// `n = Next(28, 42) * 0.005f + (270 - mouseTextColor) / 500f`; the anchor is
 /// `(int)Center.X / 16` (`XAnchor::CenterTruncated`). The caller runs it at
-/// the C#'s `UpdateNPC_CastLights` position (BEFORE `AI()`, the 261
-/// `fungi_spore_light` precedent); `mouse_text_color` is the caller's
-/// stand-in where `Main.mouseTextColor` is unplumbed.
+/// the C#'s `UpdateNPC_CastLights` position (BEFORE `AI()`); `mouse_text_color`
+/// is the live `Main.mouseTextColor` snapshot (`App::mouse_text_color`,
+/// oscillating 190..255 per `Main.cs:18496-18503`; stamped onto the NPC at
+/// the slot head — audit 4 c12663/c12664/c12666/c12667/c12670/c12671).
 pub(crate) fn cast_flicker_light(
     t: i32,
     x: f32,
@@ -728,9 +740,9 @@ pub(crate) fn cast_flicker_light(
     rng: &mut tr_core::UnifiedRandom,
 ) -> Option<Light> {
     let scale = match t {
-        160 | 209 | 635 | 254..=260 => 0.35,
+        160 | 209 | 635 | 254..=261 => 0.35,
         634 => 0.65,
-        _ => return None, // 261 keeps npc_ai_style50::fungi_spore_light
+        _ => return None,
     };
     let num = rng.next_range(28, 42) as f32 * 0.005
         + (270 - mouse_text_color as i32) as f32 / 500.0;
@@ -761,7 +773,10 @@ pub(crate) fn cast_flicker_light(
 /// gates on the PRE-tick `ai[2]` snapshot (`Npc::pre_ai_ai2`) because the
 /// type-480 AI arm is still deferred (`npc_ai_style3.rs` header); when
 /// that arm lands it can instead push at `NPC.cs:57066`/`:57073` — the
-/// pre-tick gate is exact tick-for-tick either way.
+/// pre-tick gate is exact tick-for-tick either way. The Cyborg 209 rocket
+/// pose gates on `Npc::pre_ai_ai0` (audit 4 c12662) and the buff-VFX lights
+/// read the tick's `Npc::last_buff_flags` snapshot (audit 4 c12658/c12662),
+/// so no arm here reads a post-AI state transition.
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));

@@ -461,9 +461,11 @@ pub fn title_text() -> String {
 /// `TileBasedRecipeFilter` describes itself as
 /// `Lang.GetMapObjectName(MapHelper.TileToLookup(tileType, tileStyle))`
 /// formatted through `CombineFormat.Crafting` (`:102-106`) — en-US
-/// `"{0} {$LegacyInterface.25}"` → "Work Bench Crafting". The port's
-/// [`crate::craft::CraftingFilter`] carries no tile style, so style 0 is read
-/// (the station open builds the same `(tile, 0)`). The draw pass and the
+/// `"{0} {$LegacyInterface.25}"` → "Work Bench Crafting". The
+/// [`crate::craft::CraftingFilter`] carries the clicked tile's `style`
+/// (`MapHelper.GetTileBaseOption`, `Player.cs:33633`/`:33639`), read here so
+/// style-split stations (tile 26 style 0/1, 133, 134) get their own legend
+/// name (`Lang.cs:644-645`). The draw pass and the
 /// App-side layout builders thread `App.craft_filter` in here, so an open
 /// station filter retitles the panel and re-insets the search bar
 /// (a10-s08-1 / a10-s09-3).
@@ -471,13 +473,13 @@ pub(crate) fn title_text_for(filter: Option<&crate::craft::CraftingFilter>) -> S
     let Some(filter) = filter else {
         return crate::lang::inter(25);
     };
-    let tile = match *filter {
-        crate::craft::CraftingFilter::Station { tile }
-        | crate::craft::CraftingFilter::WaterSource { tile } => tile,
+    let (tile, style) = match *filter {
+        crate::craft::CraftingFilter::Station { tile, style }
+        | crate::craft::CraftingFilter::WaterSource { tile, style } => (tile, style),
     };
     crate::lang::text_args(
         "CombineFormat.Crafting",
-        &[crate::lang::map_object_name_for_tile(tile, 0)],
+        &[crate::lang::map_object_name_for_tile(tile, style)],
     )
 }
 
@@ -3267,7 +3269,7 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let filter = crate::craft::CraftingFilter::Station { tile: 18 };
+        let filter = crate::craft::CraftingFilter::Station { tile: 18, style: 0 };
         let plain = layout(screen, title_width(&lookups, None), false);
         let filtered = layout(screen, title_width(&lookups, Some(&filter)), false);
         assert!(

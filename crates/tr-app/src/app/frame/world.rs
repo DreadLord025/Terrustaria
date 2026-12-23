@@ -485,12 +485,6 @@ impl App {
     // state and the projectiles it spawns are advanced this tick.
     self.phase("editing");
     self.update_editing(dt, screen);
-    // `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): the journey
-    // godmode player's pools refill AFTER `Player.Update` (including the
-    // ItemCheck/mana-payment port), not inside `update_player`.
-    if let Some(p) = self.player.as_mut() {
-        p.refill_creative_god_mode();
-    }
     // `ItemCheck`'s per-tick use-visual arms (`Player.cs:44059-44062` —
     // `ItemCheck_EmitUseVisuals`): the melee sparkle, the use-visual gore
     // ladder and the lantern mote run every tick the item is in use, i.e.
@@ -505,6 +499,12 @@ impl App {
     // (`:28498`) -> `PlayerFrame` (`:28499`) order: drain them here, after
     // `update_editing` (the ItemCheck port).
     crate::world_sim::player::drain_player_frame_dust(self);
+    // `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): the journey
+    // godmode player's pools refill AFTER `Player.Update` (including the
+    // ItemCheck/mana-payment port and PlayerFrame), not inside `update_player`.
+    if let Some(p) = self.player.as_mut() {
+        p.refill_creative_god_mode();
+    }
     // `Main.UpdateWorld_Players` (`Main.cs:18112-18137`) + `UpdateTimeRate`
     // (`:6492`): `ActivePlayersCount`/`SleepingPlayersCount` span every
     // active non-ghost slot, and the rate is ×5 only when
@@ -1008,9 +1008,9 @@ impl App {
     // (`Main.cs:18063-18066`): every `Main.rand` draw in the pool pass -
     // the per-type physics rolls and the sand/snow spawns - reads the
     // `UpdateDust` named stream (`app/rng.rs`), matching the C#'s swap.
-    // The riding player's `spark_rng` is the separate wheel-spark
-    // *producer* (`world_sim/player.rs`, the `DelegateMethods.Minecart.Sparks`
-    // rolls) and must not be double-booked as the dust-physics stream.
+    // The wheel-spark producer rolls (`world_sim/player.rs`, the
+    // `DelegateMethods.Minecart.Sparks` rolls) ride the shared `UpdatePlayers`
+    // stream, not this dust-physics stream.
     let max_dust = self.gfx_quality.max_dust_to_draw;
     let show_sand = self.sandstorm.show_sandstorm_visuals(
         self.scene_metrics.zone_sandstorm,
@@ -2045,16 +2045,37 @@ impl App {
     /// `Chest.UpdateChestFrames()` (`Main.cs:18090`): the lid animation ticks
     /// after `UpdateWorld_ServerOrClient` (`:18088`) and before
     /// `_ambientWindSys.Update()` (`:18091`) — the C# order. The eat chime
-    /// (`Chest.cs:3628-3631`, `PlaySound(7, chest centre)`)
+    /// (`Chest.cs:3662-3665`, `PlaySound(7, chest centre)`)
     /// plays for every cue the walk reports — the int overload
     /// consumes one case-7 `Next(-10, 11)` pitch draw on the
     /// BARE stream (the `:18090` call site sits outside every
     /// SwapRandom block, the Lead's faithful-cue decision).
     /// Dormant until the eat timer's producer lands.
     fn chest_frames_phase(&mut self) {
-                    let open = self.open_container();
+                    // c1881 — `Chest.cs:3632-3648`: `inUseByPlayer` is set for
+                    // EVERY active player's open chest (`player.chest` in
+                    // `0..8000`), not only the local one. Collect the local
+                    // player's `open_container()` plus every remote peer's
+                    // synced `PlayerNet.chest` (`SyncPlayerChestIndex`); the
+                    // banks (`< 0`) are excluded like the C# gate.
+                    let local = self.open_container();
+                    let mut open: Vec<i32> = Vec::with_capacity(1 + self.remote_players.len());
+                    if local >= 0 {
+                        open.push(local);
+                    }
+                    for (&id, peer) in self.remote_players.iter() {
+                        if id == self.local_id {
+                            continue;
+                        }
+                        if let Some(idx) = peer.chest {
+                            let idx = idx as i32;
+                            if idx >= 0 {
+                                open.push(idx);
+                            }
+                        }
+                    }
                     let eat_cues =
-                        crate::chest::update_chest_frames(&mut self.world_chests, open);
+                        crate::chest::update_chest_frames(&mut self.world_chests, &open);
                     for j in eat_cues {
                         let (cx, cy) = self.world_chests[j].tile;
                         self.audio.play_chest_eat_sound(
@@ -2065,8 +2086,8 @@ impl App {
                     }
     }
 
-    /// The world-branch tail's camera walks (`Main.cs:17814-17815`, S1-B-4)
-    /// and `SceneState.Update` (`:17816`) — they freeze with the world step.
+    /// The world-branch tail's camera walks (`Main.cs:18094-18095`, S1-B-4)
+    /// and `SceneState.Update` (`:18096`) — they freeze with the world step.
     fn camera_scene_tail(&mut self, dt: f32, screen: Vec2) {
                     let mut camera_state = std::mem::take(&mut self.camera_state);
                     crate::world_sim::camera::update_camera_pan(self, &mut camera_state);
@@ -2075,7 +2096,7 @@ impl App {
                     // S1-B-3 Phase 2 (decision #5): `Main.SceneState.Update` rides
                     // the same gated tail — `DoUpdateInWorld_Inner`'s order is
                     // `UpdateCameraPan`, `UpdateCameraLerp`, `SceneState.Update`
-                    // (`Main.cs:17814-17816`), so the fades freeze with the world
+                    // (`Main.cs:18094-18096`), so the fades freeze with the world
                     // step. M1.4-BG-18 phase 3: the fused
                     // `Main.UpdateSceneMetrics` + `Main.SceneState.Update` — the
                     // scan, the fades and the `ApplyVisuals` driver; the post
@@ -2092,7 +2113,8 @@ impl App {
     /// timers — the `!paused` arm. The front-end/focus returns
     /// (`:17441-17447`, `:17402-17413`) skip the whole branch already.
     /// The INPUT half (`DoUpdate_HandleChat`, `Main.cs:17434`) is a separate call
-    /// at the top of [`Self::update_world_frame`], before the pause gates.
+    /// in [`Self::update_world_frame`]'s pre-gate cluster (after
+    /// `DoUpdate_AnimateItemIcons`, `:17426`), before the pause gates.
     fn chat_phase(&mut self) {
     self.phase("chat");
     // `RemadeChatMonitor.Update` (`:115-129`): every container's
@@ -2138,18 +2160,20 @@ impl App {
         self.game_mode_difficulty_override = self
             .creative_powers
             .game_mode_difficulty_override(self.world.game_mode == 3);
-        // `DoUpdate_HandleChat` (`Main.cs:17434`) runs before the
-        // `CanPauseGame` return (`:17469-17475`): the scroll poll and the
-        // Backspace repeat machine keep ticking under an auto-pause (F8).
-        // The chat blinker rides the draw (`DrawPlayerChat`, `Main.cs:
-        // 42017-42031`), not this update. The container decay stays in
-        // `chat_phase`.
-        self.chat.input_tick();
-        // `RemadeChatMonitor.DrawChat`'s hover/click tail (`:98-107`): the
-        // chat snippet under the pointer sets mouseInterface / HoverItem and
-        // opens an achievement on a click.
-        self.update_chat_interaction();
-        self.in_world_click_cluster();
+        // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
+        // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&
+        // !mouseRight && mouseRightRelease)`) sits in `Main.DoUpdate`'s head,
+        // ahead of the capture/pause gates (c1885 — it ran after
+        // `UpdateWindyDayState` before). The port's `place_down` is
+        // `Main.mouseRight` and `ui_right_release_latch` is
+        // `Main.mouseRightRelease` (the interface-draw tail latch,
+        // `Main.cs:62458-62465`).
+        if self.block_interaction_with_projectiles > 0
+            && !self.place_down
+            && self.ui_right_release_latch
+        {
+            self.block_interaction_with_projectiles -= 1;
+        }
         // F-09a: `Main.Update()`'s `UpdateAudio()` (`Main.cs:17319`) runs in
         // the update head, BEFORE the entity phases and before
         // `AnimateBackgrounds` — the music ladder's `Main.rand` draws keep
@@ -2182,12 +2206,39 @@ impl App {
         // the 5644 scrying orb's `DrawAnimationScryingOrb.Update` on
         // `Main.rand`, right after `AnimateTiles` (`:17425`).
         self.animate_item_icons_phase();
+        // c1884/c1885 — `DoUpdate_HandleInput` / `DoUpdate_HandleChat`
+        // (`Main.cs:17433-17434`) run AFTER `AnimateTiles` (`:17425`) /
+        // `DoUpdate_AnimateItemIcons` (`:17426`) and BEFORE
+        // `CheckInvasionProgressDisplay` (`:17458`). The scroll poll and the
+        // Backspace repeat machine keep ticking under an auto-pause (F8): the
+        // chat blinker rides the draw (`DrawPlayerChat`, `Main.cs:42017-42031`),
+        // not this update; the container decay stays in `chat_phase`.
+        self.chat.input_tick();
+        // `RemadeChatMonitor.DrawChat`'s hover/click tail (`:98-107`): the
+        // chat snippet under the pointer sets mouseInterface / HoverItem and
+        // opens an achievement on a click.
+        self.update_chat_interaction();
+        // The interface handlers (`Main.Draw`'s `DrawInterface` / `DrawMap`)
+        // are DoDraw-side in C# (`Main.cs:63536`-`:64188`), i.e. after the
+        // whole `DoUpdate`, so `UpdateAudio`'s `Main.rand` draws (`:17319`)
+        // and the pre-gate animate cluster's draws precede the click
+        // handlers' `rngs.global()` draws (c1884 — the cluster used to run
+        // before `music_phase`, reversing the global stream order).
+        self.in_world_click_cluster();
         // `Main.CheckInvasionProgressDisplay()` (`Main.cs:17458`): the
         // near-scan + the report refresh run ABOVE the pause gate and BEFORE
         // `UpdateWindyDayState` (`:17460`).
         crate::world_sim::npcs::check_invasion_progress_display(self);
         // F-03: `Main.UpdateWindyDayState` (`Main.cs:17460`) is pre-gate too.
         self.windy_day_phase();
+        // c1892 — `Main.cs:17461-17464`: `if (netMode == 2) { cloudAlpha =
+        // maxRaining; }` runs right after `UpdateWindyDayState` (`:17460`)
+        // and before `CanPauseGame` (`:17469`): the host (`NetRole::Host` =
+        // netMode 2) snaps its visible cloud intensity to the event target
+        // every update (the draw-side ramp never runs on a server).
+        if matches!(self.net, crate::app::NetRole::Host(_)) {
+            self.rain.snap_cloud_alpha_to_max_raining();
+        }
         // c1898 — `Main.cs:17465-17468`: `if (netMode == 1)
         // TrySyncingMyPlayer();` runs every update BEFORE `CanPauseGame`
         // (`:17469`) and BEFORE the `ShouldUpdateEntities()` /
@@ -2196,27 +2247,14 @@ impl App {
         // stepper-blocked client frames still sync the clone like the C#;
         // `net_tick` skips its own copy for the frame consumed below.
         self.client_player_presync(dt);
-        // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
-        // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&
-        // !mouseRight && mouseRightRelease)`) sits in `Main.DoUpdate`'s head,
-        // ahead of the capture/pause gates. The port's `place_down` is
-        // `Main.mouseRight` and `ui_right_release_latch` is
-        // `Main.mouseRightRelease` (the interface-draw tail latch,
-        // `Main.cs:62458-62465`).
-        if self.block_interaction_with_projectiles > 0
-            && !self.place_down
-            && self.ui_right_release_latch
-        {
-            self.block_interaction_with_projectiles -= 1;
-        }
         // `Main.CanPauseGame` (`Main.cs:17469`): the pause gate AFTER the
         // sky/windy pre-gate cluster, exactly as the C#.
         let paused = self.in_world_pause_gates();
         let step_allowed = self.in_world_step_gate(paused);
         if !paused {
-            // F-05: `AmbienceServer.Update` (`Main.cs:17214`) runs BEFORE the
-            // flash decay / MakeRain / updateCloudLayer / UpdateWeather
-            // (`:17218-17231`).
+            // F-05: `AmbienceServer.Update` (`Main.cs:17489`, body `:17491`)
+            // runs BEFORE the flash decay / LocalGolfState.Update / MakeRain /
+            // updateCloudLayer / UpdateWeather (`:17493-17506`).
             self.ambience_phase(dt);
             // F-06a: `Rain.MakeRain`/`updateCloudLayer`/`UpdateWeather`/clouds
             // are pre-gate and now BEFORE the entity step, so the players/NPCs
@@ -2241,13 +2279,26 @@ impl App {
             // F-08/F-14 run inside `update_npcs`'s head (spawn, then the
             // pressure-plate wake-up) before the AI cycle.
             self.npcs_phase(dt);
-            self.gores_phase();
+            // c1892 — `Main.cs:18253-18256` / `:18328-18331` / `:18354`: the
+            // host (`netMode == 2`, `NetRole::Host`) early-outs — `UpdateWorld_Gores`
+            // and `UpdateWorld_Dust` return before any pool tick and
+            // `UpdateWorld_FloatingText` skips `CombatText.UpdateCombatText` /
+            // `PopupText.UpdateItemText`; only a client (or single-player)
+            // walks the visual pools.
+            let is_host = matches!(self.net, crate::app::NetRole::Host(_));
+            if !is_host {
+                self.gores_phase();
+            }
             self.projectiles_phase(dt);
             self.items_phase(dt);
-            self.dust_phase(dt);
+            if !is_host {
+                self.dust_phase(dt);
+            }
             // F-02: `UpdateWorld_FloatingText` (`Main.cs:18073`) after Dust,
             // before `UpdateWorld_Time` (`:18077`).
-            self.floating_text_phase(screen);
+            if !is_host {
+                self.floating_text_phase(screen);
+            }
             self.time_phase(dt);
             // `Main.cs:18079`: `tileSolid[379] = true` after `UpdateWorld_Time`
             // and BEFORE the `if (!gameMenu || netMode == 2)` WorldGen gate
@@ -2273,7 +2324,7 @@ impl App {
                 // `netMode == 1`. Moved out of the UpdateNPCs pass.
                 crate::world_sim::npcs::update_invasion_state(self);
             }
-            // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806-17808`): the
+            // `Main.UpdateWorld_ServerOrClient` (`Main.cs:18086-18089`): the
             // net sync after `WorldGen.UpdateWorld`, on the step gate.
             self.net_phase(dt);
             // `Main.cs:18090`: `Chest.UpdateChestFrames()` runs after the
@@ -3032,14 +3083,21 @@ mod fix_f573_tests {
         app.map_phase(0.25);
         let a3 = age(&app);
         assert!((a3 - 5.0).abs() < 0.5, "fullscreen map ages pings ({a3})");
-        // A ping older than 15 s wall-clock drops on the drawn map.
+        // A ping older than 15 s gets its final drawn frame, then drops on the
+        // next drawn update (`PingMapLayer.cs:41-45`: draw first, remove after).
         let old = std::time::Instant::now() - std::time::Duration::from_secs(16);
         app.map.as_mut().unwrap().add_ping_at([20.0, 20.0], old);
         app.map_phase(0.25);
         assert_eq!(
             app.map.as_ref().unwrap().pings.len(),
+            2,
+            "the >15 s marker is still drawn on its final frame"
+        );
+        app.map_phase(0.25);
+        assert_eq!(
+            app.map.as_ref().unwrap().pings.len(),
             1,
-            "the >15 s marker drops on a drawn map"
+            "the >15 s marker drops on the next drawn map"
         );
         assert!(
             (app.map.as_ref().unwrap().pings[0].0[0] - 10.0).abs() < 1e-6,

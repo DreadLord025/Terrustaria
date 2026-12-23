@@ -1196,8 +1196,12 @@ mod tests {
             .map(|(_, age)| ((age * 10.0) as usize) % 5)
             .collect();
         assert_eq!(rows[0], 4, "14.9 s -> row 4");
+        // c6399: `PingMapLayer.cs:41-45` draws the ping first and removes it
+        // only AFTER the draw when `totalSeconds > 15.0` — one final drawn frame.
         m.age_pings_at(t0 + std::time::Duration::from_millis(15_100));
-        assert!(m.pings.is_empty(), "the 15 s expiry");
+        assert_eq!(m.pings.len(), 100, "the >15 s frame is still drawn once");
+        m.age_pings_at(t0 + std::time::Duration::from_millis(15_100));
+        assert!(m.pings.is_empty(), "the 15 s expiry after that frame");
     }
 
     /// S1-L-4 — `TeleportPylonsMapLayer.cs:73-79`: the marker anchor is

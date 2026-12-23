@@ -1,42 +1,42 @@
 //! W4-d9 aiStyle 90 — the MagicLantern 492 light pet (`AI()`'s inline arm
-//! `Projectile.cs:32387-32514`). Census: aiStyles 82/83/84/85/88 were armed
+//! `Projectile.cs:32910-33038`). Census: aiStyles 82/83/84/85/88 were armed
 //! on main; 90 was a gap (the id constant landed with the W4-d9 census).
 //!
 //! The lantern machine:
-//! * `:32389-32396` — the owner-death kill (NO return — the C# keeps walking
+//! * `:32912-32919` — the owner-death kill (NO return — the C# keeps walking
 //!   the arm on the dead slot) and the `magicLantern` keep-alive
 //!   (`timeLeft = 2`).
-//! * `:32397-32407` — the tileCollide flip: `!CanHit(owner)` drops it;
+//! * `:32920-32930` — the tileCollide flip: `!CanHit(owner)` drops it;
 //!   `!SolidCollision && CanHitLine(owner)` restores it.
-//! * `:32408-32409` — direction/spriteDirection pin to the owner's.
-//! * `:32411-32434` — the 10-tick spelunker scan: the local-player distance
+//! * `:32931-32932` — direction/spriteDirection pin to the owner's.
+//! * `:32934-32958` — the 10-tick spelunker scan: the local-player distance
 //!   gate (`screenWidth + 17*16`), the ±17-tile window, the per-cell
 //!   `Next(4)` roll FIRST (the `&&` head — consumed for EVERY cell), the
 //!   17-tile radius, the world bounds, the active + `IsTileSpelunkable`
 //!   tile test, the dust 204 spark (skipped body, its six NewDust draws
 //!   consumed).
-//! * `:32435-32460` — the hover: the owner-centre offset (+40·direction,
+//! * `:32959-32984` — the hover: the owner-centre offset (+40·direction,
 //!   −40), the >1000 teleport (the stale vector/length keep driving the
 //!   accel — the C# does not recompute), the >200 speed ramp +
 //!   tileCollide drop, the near-brake (×0.25), the (vel·2 + aim)/3 blend.
-//! * `:32461-32491` — the flying rotation (atan2 + 1.57, the ±3.14 wrap,
+//! * `:32985-33014` — the flying rotation (atan2 + 1.57, the ±3.14 wrap,
 //!   the (rot·4 + target)/5 lerp) + the 4..7 frame cycle; the `return`
 //!   exits `AI()` only — `Update` still runs HandleMovement
 //!   (`Projectile.cs:16775` calls `AI()`, `:17015` the movement), so the
 //!   dispatch runs `kill_step` after the arm either way.
-//! * `:32492-32513` — the idle rotation decay (the >3.14 unwrap, the
+//! * `:33016-33037` — the idle rotation decay (the >3.14 unwrap, the
 //!   ±0.01 zero-snap, the ×0.9 decay) + the 0..3 frame cycle.
 //!
-//! `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the `tileSpelunker`
-//! bitset (the `Main.Initialize` census `:9420-9467` + `:9651`, 49 ids)
+//! `Main.IsTileSpelunkable` (`Main.cs:22197-22217`): the `tileSpelunker`
+//! bitset (the `Main.Initialize` census `:9706-9753` + `:9937`, 49 ids)
 //! plus the 185/186 frame exceptions. The words are built at compile time
 //! from the census id list below, so the set holds exactly those 49 ids
 //! (no hand-transcribed hex, no possible stray bit); the witness below
 //! asserts every listed id.
 //!
 //! Documented deviations (W4-d9, code-only):
-//! * the light (`:32410`) is skipped — the ProjLight seam owns lights;
-//! * the scan's dust 204 body (`:32426-32429`) is a skipped visual (no dust
+//! * the light (`:32933`) is skipped — the ProjLight seam owns lights;
+//! * the scan's dust 204 body (`:32949-32953`) is a skipped visual (no dust
 //!   layer), but its `Dust.NewDust` six-draw default block IS consumed, in C#
 //!   order after the cell's explicit `Main.rand.Next(4)` roll (the style-81/86
 //!   `new_dust_draws` shape);
@@ -63,7 +63,7 @@ use tr_core::World;
 
 use crate::projectile::{can_hit, can_hit_line, solid_collision, Projectile};
 
-/// `Main.tileSpelunker` (`Main.cs:9420-9467` + `:9651`): the 49 ids in
+/// `Main.tileSpelunker` (`Main.cs:9706-9753` + `:9937`): the 49 ids in
 /// source order, one row per `Main.tileSpelunker[id] = true;`.
 const TILE_SPELUNKER_IDS: [u16; 49] = [
     6, 7, 8, 9, 12, 21, 467, 441, 468, 28, 107, 108, 111, 63, 64, 65, 66, 67, 68, 566, 166, 167,
@@ -90,23 +90,23 @@ static TILE_SPELUNKER_WORDS: [u64; 12] = spelunker_words(&TILE_SPELUNKER_IDS);
 pub static TILE_SPELUNKER: TileSet = TileSet::from_words(&TILE_SPELUNKER_WORDS);
 
 /// `Main.IsTileSpelunkable(typeCache, tileFrameX, tileFrameY)`
-/// (`Main.cs:21783-21798`): the bitset, then the 185/186 frame exceptions.
+/// (`Main.cs:22197-22217`): the bitset, then the 185/186 frame exceptions.
 pub fn is_tile_spelunkable(kind: u16, frame_x: i16, frame_y: i16) -> bool {
     if TILE_SPELUNKER.has(kind) {
         return true;
     }
-    // `:21789-21792` — the 185 statue frames (frameY 18, frameX 576..=882).
+    // `:22208-22211` — the 185 statue frames (frameY 18, frameX 576..=882).
     if kind == 185 && frame_y == 18 && (576..=882).contains(&frame_x) {
         return true;
     }
-    // `:21793-21796` — the 186 pile frames (frameX 864..=1170).
+    // `:22212-22215` — the 186 pile frames (frameX 864..=1170).
     if kind == 186 && (864..=1170).contains(&frame_x) {
         return true;
     }
     false
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -120,22 +120,22 @@ fn center(p: &Projectile) -> Vec2 {
 }
 
 /// `Dust.NewDust(new Vector2(num754 * 16, num755 * 16), 16, 16, 204, 0f, 0f,
-/// 150, default, 0.3f)` (`Projectile.cs:32426`) — its six default-block draws
-/// (`Dust.cs:170-175`, `:190`) for the 16×16 box (dimensions clamped to ≥ 5,
-/// `:155-162`). The dust-204 body is a skipped visual and draws nothing
-/// itself: `fadeIn`, `velocity *= 0.1f` and `noLight` (`:32427-32429`) are
+/// 150, default, 0.3f)` (`Projectile.cs:32949`) — its six default-block draws
+/// (`Dust.cs:177-180`, `:182`, `:197`) for the 16×16 box (dimensions clamped to ≥ 5,
+/// `:160-169`). The dust-204 body is a skipped visual and draws nothing
+/// itself: `fadeIn`, `velocity *= 0.1f` and `noLight` (`:32950-32953`) are
 /// plain writes; `ChildSafety.Disabled` is true (`ChildSafety.cs:33`), so the
 /// dangerous-dust re-roll is skipped; type 204 hits none of the later
-/// per-type draw branches (`Dust.cs:214-252`). The pool-pressure band rolls
+/// per-type draw branches (`Dust.cs:221-259`). The pool-pressure band rolls
 /// (`Dust.cs:114-152`) depend on unmodelled `Main.dust` occupancy and stay
 /// with the dust layer (the style-81/86 assumption).
 fn style90_lantern_spark_492(rng: &mut dyn DropRng) {
-    let _ = rng.next_max(12); // `:170` position.X (`Next(16 - 4)`)
-    let _ = rng.next_max(12); // `:171` position.Y (`Next(16 - 4)`)
-    let _ = rng.next_range(-20, 21); // `:172` velocity.X
-    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
-    let _ = rng.next_max(3); // `:175` frame.Y
-    let _ = rng.next_range(-20, 21); // `:190` scale
+    let _ = rng.next_max(12); // `:177` position.X (`Next(16 - 4)`)
+    let _ = rng.next_max(12); // `:178` position.Y (`Next(16 - 4)`)
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
 /// The arm's `Main.player[owner]` snapshot (the `SpearOwner` seam shape):
@@ -150,7 +150,7 @@ pub(crate) struct LanternOwner {
     pub magic_lantern: bool,
 }
 
-/// `AI()`'s aiStyle-90 arm (`Projectile.cs:32387-32514`). `screen_width` is
+/// `AI()`'s aiStyle-90 arm (`Projectile.cs:32910-33038`). `screen_width` is
 /// `Main.screenWidth` (the pool's `set_screen_width` seam), `rng` the
 /// `UpdateProjectiles` stream.
 pub(crate) fn ai_magic_lantern(
@@ -160,16 +160,16 @@ pub(crate) fn ai_magic_lantern(
     screen_width: i32,
     rng: &mut dyn DropRng,
 ) {
-    // `:32389-32392` — the owner-death kill. NO return: the C# keeps
+    // `:32912-32915` — the owner-death kill. NO return: the C# keeps
     // walking the arm on the dead slot (the writes are harmless).
     if owner.dead {
         kill(p);
     }
-    // `:32393-32396` — the magicLantern keep-alive.
+    // `:32916-32919` — the magicLantern keep-alive.
     if owner.magic_lantern {
         p.time_left = 2;
     }
-    // `:32397-32407` — the tileCollide flip against the owner's 1x1 centre.
+    // `:32920-32930` — the tileCollide flip against the owner's 1x1 centre.
     if p.tile_collide {
         if !can_hit(
             world, p.pos.x, p.pos.y, p.w, p.h, owner.center.x, owner.center.y, 1.0, 1.0,
@@ -183,24 +183,24 @@ pub(crate) fn ai_magic_lantern(
             p.tile_collide = true;
         }
     }
-    // `:32408-32409` — the direction pin.
+    // `:32931-32932` — the direction pin.
     p.direction = owner.direction;
     p.sprite_direction = p.direction;
-    // `:32410` — the light (skipped: the ProjLight seam owns lights).
-    // `:32411-32434` — the 10-tick spelunker scan.
+    // `:32933` — the light (skipped: the ProjLight seam owns lights).
+    // `:32934-32958` — the 10-tick spelunker scan.
     p.local_ai[0] += 1.0;
     if p.local_ai[0] >= 10.0 {
         p.local_ai[0] = 0.0;
         let num751 = 17;
         let c = center(p);
-        // `:32416` — the local-player distance gate (the owner snapshot
+        // `:32939` — the local-player distance gate (the owner snapshot
         // stands in for Main.myPlayer, the module doc).
         if (c - owner.center).length() < (screen_width + num751 * 16) as f32 {
             let num752 = c.x as i32 / 16;
             let num753 = c.y as i32 / 16;
             for num754 in (num752 - num751)..=(num752 + num751) {
                 for num755 in (num753 - num751)..=(num753 + num751) {
-                    // `:32424` — the Next(4) roll is the && HEAD: consumed
+                    // `:32947` — the Next(4) roll is the && HEAD: consumed
                     // for EVERY cell, before the radius/bounds/tile tests.
                     let roll = rng.next_range(0, 4);
                     let radius =
@@ -214,7 +214,7 @@ pub(crate) fn ai_magic_lantern(
                     {
                         if let Some(t) = world.tile(num754, num755) {
                             if t.active() && is_tile_spelunkable(t.kind, t.frame_x, t.frame_y) {
-                                // `:32426-32429` — the dust 204 spark. The
+                                // `:32949-32953` — the dust 204 spark. The
                                 // body is a skipped visual; the six NewDust
                                 // draws ride the stream after the cell roll.
                                 style90_lantern_spark_492(rng);
@@ -225,7 +225,7 @@ pub(crate) fn ai_magic_lantern(
             }
         }
     }
-    // `:32435-32442` — the hover offset + the >1000 teleport. The C# keeps
+    // `:32959-32966` — the hover offset + the >1000 teleport. The C# keeps
     // the STALE vector/length driving the accel below (no recompute).
     let mut vector103 = owner.center - center(p);
     vector103.x += 40.0 * p.direction as f32;
@@ -235,7 +235,7 @@ pub(crate) fn ai_magic_lantern(
         // `base.Center = owner.Center` — the top-left re-centres.
         p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
     }
-    // `:32443-32459` — the speed ramp / near-brake / aim scale.
+    // `:32967-32983` — the speed ramp / near-brake / aim scale.
     let num758 = 3.0f32;
     let mut num759 = 4.0f32;
     if num757 > 200.0 {
@@ -250,9 +250,9 @@ pub(crate) fn ai_magic_lantern(
         vector103 = vector103.normalize();
         vector103 *= num759;
     }
-    // `:32460` — the (vel·(3−1) + aim)/3 blend.
+    // `:32984` — the (vel·(3−1) + aim)/3 blend.
     p.vel = (p.vel * (num758 - 1.0) + vector103) / num758;
-    // `:32461-32491` — the flying rotation + frame cycle. The C# literals
+    // `:32985-33014` — the flying rotation + frame cycle. The C# literals
     // are the truncated 1.57/3.14/6.28 floats, NOT PI/TAU.
     if p.vel.length() > 6.0 {
         let num760 = p.vel.y.atan2(p.vel.x) + 1.57;
@@ -275,7 +275,7 @@ pub(crate) fn ai_magic_lantern(
         if p.frame < 4 {
             p.frame = 7;
         }
-        // `:32490`'s return exits AI() only — Update still moves the slot
+        // `:33014`'s return exits AI() only — Update still moves the slot
         // (the dispatch runs kill_step after the arm either way).
         return;
     }
@@ -291,7 +291,7 @@ pub(crate) fn ai_magic_lantern(
     } else {
         p.rot *= 0.9;
     }
-    // `:32504-32513` — the idle frame cycle.
+    // `:33028-33037` — the idle frame cycle.
     p.frame_counter += 1;
     if p.frame_counter > 6 {
         p.frame_counter = 0;
@@ -349,20 +349,20 @@ mod tests {
         World::new("t".into(), 64, 64)
     }
 
-    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5645-5654`).
+    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5683-5692`).
     #[test]
     fn w4_d9_the_lantern_row_matches_set_defaults() {
         let d = proj_data(MAGIC_LANTERN).unwrap();
         assert_eq!((d.w, d.h), (18.0, 32.0));
         assert_eq!(d.ai_style, 90);
         assert_eq!(d.penetrate, -1);
-        assert_eq!(d.time_left, 3600 * 5, "the timeLeft *= 5 (:5653)");
+        assert_eq!(d.time_left, 3600 * 5, "the timeLeft *= 5 (:5691)");
         assert!(d.net_important);
-        assert!(d.tile_collide, "the stock tileCollide true (:775) stands");
+        assert!(d.tile_collide, "the stock tileCollide true (:790) stands");
     }
 
     /// The hand-transcribed bitset carries every census id, and the
-    /// 185/186 frame exceptions match `Main.cs:21789-21796`.
+    /// 185/186 frame exceptions match `Main.cs:22208-22215`.
     #[test]
     fn w4_d9_the_spelunker_set_and_frame_exceptions() {
         for id in [
@@ -388,7 +388,7 @@ mod tests {
         assert!(!is_tile_spelunkable(186, 1172, 0));
     }
 
-    /// The owner-death kill (`:32389-32392`).
+    /// The owner-death kill (`:32912-32915`).
     #[test]
     fn w4_d9_the_lantern_dies_with_its_owner() {
         let mut p = proj();
@@ -400,7 +400,7 @@ mod tests {
         assert!(!p.active, "the dead owner kills the lantern");
     }
 
-    /// The magicLantern keep-alive pins timeLeft = 2 (`:32393-32396`).
+    /// The magicLantern keep-alive pins timeLeft = 2 (`:32916-32919`).
     #[test]
     fn w4_d9_the_lantern_keep_alive_pins_time_left() {
         let mut p = proj();
@@ -413,8 +413,8 @@ mod tests {
         assert!(p.active);
     }
 
-    /// The >1000 teleport re-centres on the owner (`:32439-32442`) and the
-    /// >200 ramp drops tileCollide (`:32445-32449`).
+    /// The >1000 teleport re-centres on the owner (`:32963-32966`) and the
+    /// >200 ramp drops tileCollide (`:32969-32973`).
     #[test]
     fn w4_d9_the_lantern_teleports_when_far() {
         let mut p = proj();

@@ -1,6 +1,6 @@
 //! The aiStyle-39 family arm — the tortoises / giant shellies / Solar
 //! Sroller (`NPC.AI()`'s `else if (this.aiStyle == 39)` block,
-//! `NPC.cs:29145-29665`).
+//! `NPC.cs:29361-29887`).
 //!
 //! The faithful 1:1 port of the arm as a pure function over `Npc` + a small
 //! context seam. WIRED: `npc.rs::update_solar_sroller` (the `39 =>` dispatch
@@ -31,7 +31,7 @@
 //! (`new_dust`) on that SAME stream, exactly like the C#'s `Main.dust`.
 //! The four gore bodies (`:29564`) stay W4-d55's lane: their ARGUMENT
 //! draws run here in order, and the two `NewGore`-internal draws
-//! (`Gore.cs:1327-1328`) are replayed ONLY when `Gore.NewGore` would reach
+//! (`Gore.cs:1401-1402`) are replayed ONLY when `Gore.NewGore` would reach
 //! them — its early-outs (the pure server `Main.netMode == 2`, paused,
 //! generating, a free 600-slot pool slot, `Gore.cs:1362-1394`) consume
 //! zero draws. The paused/generating pair is read off the dust
@@ -49,7 +49,7 @@
 //!   32 dust PAIRS (each: a scale-2.5 spawn then a scale-1.5 spawn, both
 //!   type 6 → 8 draws each, `:29555-29559`), THEN the 4 gores — each
 //!   `Next(100)` ×2 (the spawn offsets), `Next(61, 64)` (the type), the
-//!   `NewGore` body's `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1327-1328`;
+//!   `NewGore` body's `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1401-1402`;
 //!   61-63 are safe/sticky/drip-free types — no further draws), then
 //!   `Next(-10, 11)` ×2 (the velocity nudges) — 7 draws ×4 when NewGore
 //!   accepts, 5 ×4 when its early-outs fire (the body pair is skipped).
@@ -335,7 +335,7 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
     }
 }
 
-/// `NPC.AI()`'s aiStyle-39 arm (`NPC.cs:29145-29665`), one tick.
+/// `NPC.AI()`'s aiStyle-39 arm (`NPC.cs:29361-29887`), one tick.
 /// `players` is the slot-indexed target-scan slice and may be shorter than
 /// `npc.target` (or empty); every `Main.player[target]` read falls back to
 /// the [`NO_TARGET`] dummy slot (`npc_target.rs:282`), so a stale/sentinel
@@ -352,15 +352,34 @@ pub fn style39_step(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
+    style39_step_live(npc, world, ctx, players, rng, dust, dust_ctx, None, 0);
+}
+
+/// The live entry: threads the shared `Main.gore` pool and `Main.netMode`
+/// so the bounce burst's four `Gore.NewGore` spawns and their early-outs
+/// (`Gore.cs:1362-1394`) match the C#; the pool-less wrapper above keeps the
+/// solo/test RNG replay.
+#[allow(clippy::too_many_arguments)]
+pub fn style39_step_live(
+    npc: &mut Npc,
+    world: &World,
+    ctx: &mut Style39Context,
+    players: &[TargetCandidate],
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
+    net_mode: i32,
+) {
     let ty = ctx.kind;
     // `Gore.NewGore`'s early-outs (`Gore.cs:1362-1394`) consume ZERO draws:
     // the pure server (`Main.netMode == 2`), `Main.gamePaused`,
     // `WorldGen.isGeneratingOrLoadingWorld`, `Type == -1` and a full
     // 600-slot pool all return before the body's `Next(10, 31)` /
-    // `Next(-20, 21)`. The paused/generating pair is on the dust ctx; the
-    // pool/netMode pair is not reachable from this arm yet (the gore
-    // bodies themselves are still W4-d55's lane).
-    let gore_body_draws = !dust_ctx.game_paused && !dust_ctx.generating;
+    // `Next(-20, 21)` (`Gore.cs:1401-1402`). With a live pool `new_gore`
+    // applies the paused/generating/type/full-pool guards itself; the
+    // pool-less route replays the pair only when these gates allow it.
+    let gore_body_draws = net_mode != 2 && !dust_ctx.game_paused && !dust_ctx.generating;
     // `:29147-29150` — retarget when untargeted / the target died / the
     // facing is zero. The C# indexes `Main.player[this.target]` (the 256
     // slots); a slot absent from the port's slice stands for the inactive
@@ -766,26 +785,42 @@ pub fn style39_step(
                     d.velocity *= 2.0; // `:29559`
                     d.no_gravity = true; // `:29560`
                 }
-                // `:29562-29568` — the 4 gores: per gore, in C# order:
-                // Next(100) ×2 (the offset), Next(61, 64) (the type), the
-                // NewGore body's Next(10, 31) then Next(-20, 21)
-                // (Gore.cs:1327-1328), then Next(-10, 11) ×2 (the
-                // velocity nudges) — 7 draws. The gore BODIES stay
-                // W4-d55's lane; their internal draws are replayed here as
-                // stubs so the shared stream stays aligned with C#.
+                // `:29783-29790` — the 4 gores: per gore, in C# order:
+                // Next(100) ×2 (the offset), Next(61, 64) (the type), then
+                // `Gore.NewGore` (`Gore.cs:1360-1462`): its early-outs
+                // (`:1362-1394`) return before the body's Next(10, 31) /
+                // Next(-20, 21) pair (`:1401-1402`), then the caller scales
+                // the slot velocity ×0.3 (`:29787`) and adds the two
+                // Next(-10, 11) ×0.05 nudges (`:29788-29789`).
                 for _ in 0..4 {
-                    let _ox = (50 * rng.next_max(100)) as f32 / 100.0;
-                    let _oy = (50 * rng.next_max(100)) as f32 / 100.0;
-                    let _gore_type = rng.next_range(61, 64);
-                    // `Gore.NewGore`'s body draws run only past its
-                    // early-outs (`Gore.cs:1362-1394`): a paused game or a
-                    // generating world returns with zero draws consumed.
-                    if gore_body_draws {
-                        let _body_vy = rng.next_range(10, 31); // Gore.cs:1327
-                        let _body_vx = rng.next_range(-20, 21); // Gore.cs:1328
+                    let ox = (50 * rng.next_max(100)) as f32 / 100.0;
+                    let oy = (50 * rng.next_max(100)) as f32 / 100.0;
+                    let gore_type = rng.next_range(61, 64);
+                    let pos = vector68 + Vec2::new(ox, oy) - Vec2::new(10.0, 10.0);
+                    if let Some(g) = gore.as_deref_mut() {
+                        // `Main.gore[600]` is the sentinel `NewGore` returns
+                        // on a refusal (`Gore.cs:1362-1394`); the C# still
+                        // writes the ×0.3 scale and the nudges to it.
+                        let idx = if net_mode == 2 {
+                            tr_core::gore::GORE_SENTINEL
+                        } else {
+                            g.new_gore(rng, world, pos, Vec2::ZERO, gore_type, 1.0)
+                        };
+                        let nvx = rng.next_range(-10, 11) as f32 * 0.05;
+                        let nvy = rng.next_range(-10, 11) as f32 * 0.05;
+                        let slot = g.slot_mut(idx);
+                        slot.velocity *= 0.3;
+                        slot.velocity.x += nvx;
+                        slot.velocity.y += nvy;
+                    } else {
+                        // Pool-less route: replay the draws in C# order.
+                        if gore_body_draws {
+                            let _ = rng.next_range(10, 31); // Gore.cs:1401
+                            let _ = rng.next_range(-20, 21); // Gore.cs:1402
+                        }
+                        let _ = rng.next_range(-10, 11); // `:29788`
+                        let _ = rng.next_range(-10, 11); // `:29789`
                     }
-                    let _nvx = rng.next_range(-10, 11) as f32 * 0.05;
-                    let _nvy = rng.next_range(-10, 11) as f32 * 0.05;
                 }
             }
             // W4-e2 (site 29572) — `:29570-29574`: the 5 trailing type-31
@@ -1244,7 +1279,7 @@ mod tests {
         assert_eq!(n3.facing, -1, "the flip (:29280)");
     }
 
-    /// `NPC.cs:29161-29202` — the step-up probe: a one-tile ledge ahead
+    /// `NPC.cs:29377-29418` — the step-up probe: a one-tile ledge ahead
     /// lifts the hitbox (≤16.1), gfxOffY absorbs the lift, stepSpeed is
     /// 1.5 for a ≥9-px lift and 0.75 for the halfbrick's 8-px one.
     #[test]
@@ -1301,7 +1336,7 @@ mod tests {
     /// on a pass the type-6 body (7 default draws + the Next(-10,6) vy
     /// re-roll), then on ai[3] == 1 the 32 type-6 pairs, the 4 gores'
     /// Next(100)×2 / Next(61,64) / the two NewGore body kicks
-    /// (Gore.cs:1327-1328) / Next(-10,11)×2 each, then the 5 type-31
+    /// (Gore.cs:1401-1402) / Next(-10,11)×2 each, then the 5 type-31
     /// spawns each + its NextFloat scale; ai[3] counts to 10 and wraps.
     /// The mirror replays every cited draw through the same pool calls
     /// and compares full stream state.

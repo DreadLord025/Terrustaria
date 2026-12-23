@@ -1,7 +1,7 @@
 //! W4-d1 wave 3 — the aiStyle-10 falling-block family (`AI_010`,
-//! `Projectile.cs:57826-58100`, dispatched from `AI()`'s
-//! `else if (this.aiStyle == 10)` `:24367-24370`). The kinds
-//! `WorldGen.GetSandfallProjData` (`WorldGen.cs:86514-86570`) spawns when a
+//! `Projectile.cs:58801-59075`, dispatched from `AI()`'s
+//! `else if (this.aiStyle == 10)` `:24585-24588`). The kinds
+//! `WorldGen.GetSandfallProjData` (`WorldGen.cs:88110-88156`) spawns when a
 //! `TileID.Sets.Falling` tile loses its support, the Dirt Rod's DirtBall
 //! 17, the player Mud Ball 1081, and the rowed-but-inert sandgun balls
 //! 42/65/68/354 (the S1-D-5 "42-row gap" — the rows existed but the
@@ -23,54 +23,54 @@
 //! −1 rows, the blocked-move kill + centre-cell place, the player-damage
 //! pass, the tile-cut chain, the dust-gate draws).
 //!
-//! C# sources read WHOLE (the golden rule): `AI_010` (`:57826-58100`),
-//! `HandleMovement`'s aiStyle-10 block (`:17592-17610`) + the blocked-move
-//! chain's 1081 arm (`:19829-19847`) and default (`:19849-19853`),
-//! `Kill_ExplodeTiles`'s aiStyle-10 death placement (`:77387-77570`, the
-//! owner gate `:77267`, the `!noDropItem` gate `:77367`),
-//! `Collision.AnyCollisionWithSpecificTiles` (`Collision.cs:2813-2913`),
-//! `WorldGen.SolidTile3` (`WorldGen.cs:70465-70485`),
+//! C# sources read WHOLE (the golden rule): `AI_010` (`:58801-59075`),
+//! `HandleMovement`'s aiStyle-10 block (`:17606-17625`) + the blocked-move
+//! chain's 1081 arm (`:19849-19868`) and default (`:19869-19873`),
+//! `Kill_ExplodeTiles`'s aiStyle-10 death placement (`:79126-79310`, the
+//! owner gate `:79005`, the `!noDropItem` gate `:79106`),
+//! `Collision.AnyCollisionWithSpecificTiles` (`Collision.cs:2826-2926`),
+//! `WorldGen.SolidTile3` (`WorldGen.cs:71226-71244`),
 //! `ProjectileID.Sets.FallingBlockDoesNotFallThroughPlatforms`
-//! (`ProjectileID.cs:433`).
+//! (`ID/ProjectileID.cs:295`).
 //!
 //! The machine, in the C#'s own order (`AI_010`):
-//! 1. The per-kind dust gate (`:57828-57941`): the `Next(2)`/`Next(3)`
+//! 1. The per-kind dust gate (`:58803-58916`): the `Next(2)`/`Next(3)`
 //!    rolls STAY on the `UpdateProjectiles` stream (the dust bodies skip —
 //!    the `projectile_ai_misc` convention); the generic tail is `Next(20)`
 //!    (the 17 rides it; the 109/debris exclusions never reach this arm).
-//! 2. `tileCollide = true; localAI[1] = 0` every tick (`:57951-57952`).
-//! 3. The owner's first tick (`ai[0] == 0`, `:57953-57996`): tileCollide
+//! 2. `tileCollide = true; localAI[1] = 0` every tick (`:58926-58927`).
+//! 3. The owner's first tick (`ai[0] == 0`, `:58928-58970`): tileCollide
 //!    drops for the tick; the channel branch aim-steers toward the mouse
-//!    at speed 12 (the 40 excluded, `:57956`), else `ai[0] = 1`.
-//! 4. The 1081's own age/gravity (`:57997-58004`): `ai[0]++`, from 20
-//!    `vy += 0.3`, `vx *= 0.98`. Else `ai[0] == 1` (`:58006-58021`): the
+//!    at speed 12 (the 40 excluded, `:58931`), else `ai[0] = 1`.
+//! 4. The 1081's own age/gravity (`:58972-58980`): `ai[0]++`, from 20
+//!    `vy += 0.3`, `vx *= 0.98`. Else `ai[0] == 1` (`:58981-58996`): the
 //!    sandgun balls 42/65/68/354 count `ai[1]` to 60 BEFORE gravity
 //!    (`vy += 0.2` only at the cap), every other kind `vy += 0.41`.
-//!    Else `ai[0] == 2` (`:58022-58037`): `vy += 0.2`, the X damp ±0.04→0.
-//! 5. The owner's tile walk (`:58038-58072`): breakables die, a top slope
+//!    Else `ai[0] == 2` (`:58997-59012`): `vy += 0.2`, the X damp ±0.04→0.
+//! 5. The owner's tile walk (`:59013-59047`): breakables die, a top slope
 //!    flattens and lifts the block 16 px — the shared
 //!    [`ai010_owner_tile_walk`] (the `ai_dungeon_debris` body, extracted).
-//! 6. `rotation += 0.1`, the 10 px/tick fall cap (`:58092-58099`).
+//! 6. `rotation += 0.1`, the 10 px/tick fall cap (`:59069-59073`).
 //!
 //! Movement (`HandleMovement`): `flag6 = false` for the
-//! `FallingBlockDoesNotFallThroughPlatforms` set (`:17544-17547`), the
-//! plain `TileCollision(pos, vel, w, h, flag6, flag6)` (`:17609`); the
+//! `FallingBlockDoesNotFallThroughPlatforms` set (`:17558-17561`), the
+//! plain `TileCollision(pos, vel, w, h, flag6, flag6)` (`:17623`); the
 //! 411-414 chain the `AnyCollisionWithSpecificTiles(TileID.Sets.Falling,
-//! evenActuated: true)` pass after it (`:17601`). A blocked move runs the
+//! evenActuated: true)` pass after it (`:17612-17616`). A blocked move runs the
 //! tile-cut chain in the C#'s order (W4-d1 retire — the bodies PORTED,
-//! `cut_tiles_in_flight_box`): the 484 rolling-cactus block (`:17910-17947`) on
-//! every blocked move, THEN the tile-cut `Next(3)` (`:17948` — the draw
+//! `cut_tiles_in_flight_box`): the 484 rolling-cactus block (`:17926-17962`) on
+//! every blocked move, THEN the tile-cut `Next(3)` (`:17964` — the draw
 //! is the first `&&` operand, the ai026_c precedent), THEN the
-//! cracked-brick block (`:17948-17985`) on the `== 0` roll.
-//! The 1081's blocked arm (`:19829-19847`): a Y-block while falling steps
+//! cracked-brick block (`:17964-18001`) on the `== 0` roll.
+//! The 1081's blocked arm (`:19849-19868`): a Y-block while falling steps
 //! and kills; any other block zeroes a negative vy and latches
 //! `localAI[0]` with the one-shot Dig cue (`PlaySound(0)`). Every other
-//! kind takes the default `position += velocity; Kill()` (`:19849-19853`).
+//! kind takes the default `position += velocity; Kill()` (`:19869-19873`).
 //! That one step is the C# `Kill()`'s placement position: every falling
-//! kind runs `Kill_ExplodeTiles`'s aiStyle-10 block (`:77258-77262`,
-//! `:77387-77390`) synchronously at the one-step, collision-corrected
-//! position (`:17609`), and only THEN does `UpdatePosition` (`:19858` →
-//! `:20445`) add the velocity again. The port's death hook is deferred to
+//! kind runs `Kill_ExplodeTiles`'s aiStyle-10 block (`:78997-78999`,
+//! `:79126-79131`) synchronously at the one-step, collision-corrected
+//! position (`:17623`), and only THEN does `UpdatePosition` (`:19878` →
+//! `:20454`) add the velocity again. The port's death hook is deferred to
 //! the pool but reads that same one-step `pos` (the `death_place` call at
 //! `projectile.rs:43563-43569`), so the landing cell, the placed tile and
 //! the item drop are exact. The post-death second step is unobservable
@@ -238,43 +238,66 @@ pub(crate) fn step(
     // stream, the `Dust.NewDust` bodies and their internal draws skip
     // (the dust-skip convention). The else-if chain order is the C#'s.
     if p.kind == SAND_BALL_FALLING && p.ai[0] != 2.0 {
-        // `:57828-57835` — the 31's falling dust 32.
-        let _ = rng.next_range(0, 2);
+        // `:57828-57835` — the 31's falling dust 32; the passing gate runs
+        // the `Dust.NewDust` body's six draws (`Dust.cs:177-197`, c18146).
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == MUD_BALL_FALLING {
         // `:57836-57843` — dust 38.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == MUD_BALL_PLAYER {
         // `:57844-57852` — dust 38, scale 0.8.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if COIN_PILE_KINDS.contains(&p.kind) {
         // `:57853-57870` — the 1-in-3 gate, dust 9/11/19 per coin.
-        let _ = rng.next_range(0, 3);
+        if rng.next_range(0, 3) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == ASH_BALL_FALLING {
         // `:57871-57878` — dust 36.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == 42 || p.kind == SAND_BALL_FALLING {
         // `:57879-57886` — the 42 + the settled 31 (`ai[0] == 2`), dust 32.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == EBONSAND_BALL_FALLING || p.kind == 65 {
         // `:57887-57894` — dust 14.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == PEARLSAND_BALL_FALLING || p.kind == 68 {
         // `:57895-57902` — dust 51.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == SILT_BALL_FALLING {
         // `:57903-57910` — dust 53.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == SLUSH_BALL_FALLING {
         // `:57911-57918` — dust 149.
-        let _ = rng.next_range(0, 2);
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
     } else if p.kind == CRIMSAND_BALL_FALLING || p.kind == 354 {
         // `:57919-57926` — dust 36.
-        let _ = rng.next_range(0, 2);
-    } else {
+        if rng.next_range(0, 2) == 0 {
+            new_dust_draws(rng, p.w as i32, p.h as i32);
+        }
+    } else if rng.next_range(0, 20) == 0 {
         // `:57938-57941` — the generic `type != 109 && Next(20) == 0`
         // dust-0 tail (the 17 rides it; the 109 and the 736-738 trio never
         // reach this arm — the dispatch gates them to their own).
-        let _ = rng.next_range(0, 20);
+        new_dust_draws(rng, p.w as i32, p.h as i32);
     }
     // `:57951-57952` — the per-tick reset.
     p.tile_collide = true;
@@ -440,6 +463,24 @@ pub(crate) fn step(
     p.pos += p.vel;
 }
 
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`,
+/// c18146) — the `projectile_ai_style86.rs::new_dust_draws` shape for the
+/// `AI_010` dust-gate bodies. `Width`/`Height` clamp to >= 5 (`:160-169`);
+/// none of the gate dust types (0/9/11/14/19/32/36/38/51/53/149) hits the
+/// per-type tweak arms (`:201-259`), `ChildSafety` is disabled, and the
+/// pool-pressure band rolls (`:121-155`) stay the documented pool
+/// assumption (on-screen cull assumed, as in the sibling helpers).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
 /// `HandleMovement`'s two tile-cut blocks (`Projectile.cs:17910-17947`
 /// the 484 rolling-cactus block, `:17948-17985` the cracked-brick block — the
 /// second-copy helper rule: one walk, the kind test is the parameter).
@@ -520,18 +561,27 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 
 /// `Kill_ExplodeTiles`'s aiStyle-10 death placement
 /// (`Projectile.cs:77387-77570`): the centre-cell tile place + the item
-/// drop when the cell refuses. Returns `(drop, place_cue)` — `drop` is
-/// the `Item.RequestNewItem` intent `(item, x, y)` (the pool parks it on
-/// `pending_block_drops`, the pass drains it on the `UpdateItems`
-/// stream); `place_cue` is the successful forced placement's
-/// `PlaceTile` tail sound `(cue, tx, ty)` (`:60263-60282`, the pool
-/// queues it on the sound intent). The owner gate is the caller's
-/// (`:77267`); the `!noDropItem` gate (`:77367`) folds true (the stock
-/// false, no served row sets it).
+/// drop when the cell refuses. Returns `(drop, place_cue, flatten_cue)` —
+/// `drop` is the `Item.RequestNewItem` intent `(item, x, y)` (the pool
+/// parks it on `pending_block_drops`, the pass drains it on the
+/// `UpdateItems` stream); `place_cue` is the successful forced
+/// placement's `PlaceTile` tail sound `(cue, tx, ty)` (`:60263-60282`, the
+/// pool queues it on the sound intent); `flatten_cue` is the
+/// `WorldGen.SlopeTile` Dig 0 cue `(cue, tx, ty + 1)` for the below-tile
+/// flatten tail (`Projectile.cs:79290` -> `WorldGen.cs:82291`, queued
+/// AFTER `place_cue`). `player` is the local player (`Main.player[k]`)
+/// for the `slope == 0` flatten lift (`WorldGen.cs:82294-82305`). The
+/// owner gate is the caller's (`:77267`); the `!noDropItem` gate
+/// (`:77367`) folds true (the stock false, no served row sets it).
 pub(crate) fn death_place(
     p: &Projectile,
     world: &mut World,
-) -> (Option<(u16, f32, f32)>, Option<(tr_core::edit::SoundCue, i32, i32)>) {
+    player: Option<&mut crate::player::Player>,
+) -> (
+    Option<(u16, f32, f32)>,
+    Option<(tr_core::edit::SoundCue, i32, i32)>,
+    Option<(tr_core::edit::SoundCue, i32, i32)>,
+) {
     // `:77389-77392` — the centre cell, the default (tile 0, item 2): the
     // DirtBall 17 has NO map entry, so it places dirt and drops the dirt
     // block item — verbatim.
@@ -666,6 +716,7 @@ pub(crate) fn death_place(
         }
         let mut placed = false;
         let mut place_cue = None;
+        let mut flatten_cue: Option<(tr_core::edit::SoundCue, i32, i32)> = None;
         if !skip_place {
             // `:77545` — `WorldGen.PlaceTile(..., mute: false, forced:
             // true)`. W4-d1 retire: the forced flag's exact bypass set is
@@ -698,28 +749,49 @@ pub(crate) fn death_place(
                             t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
                             t.set_slope(0);
                         }
-                        // c1932 BLOCKED cross-file: `WorldGen.SlopeTile`
-                        // then plays `SoundEngine.PlaySound(0, tx * 16,
-                        // (ty + 1) * 16)` (`WorldGen.cs:82291`) AFTER the
-                        // `PlaceTile` `mute: false` tail cue. `death_place`
-                        // returns a single `place_cue`, and its consumer
-                        // (`projectile.rs:49727-49748`) pushes one sound
-                        // intent, so the extra Dig cue cannot be enqueued
-                        // without editing that call site (e.g. a second
-                        // `Option<SoundCue>`/cue list).
+                        // `WorldGen.cs:82291` — the `SlopeTile` Dig 0 cue at
+                        // `(i*16, j*16)` AFTER the `PlaceTile` `mute: false`
+                        // tail cue (`Projectile.cs:79284` -> `:79290`); the
+                        // pool pushes it after `place_cue` (c18147-c18151).
+                        flatten_cue = Some(((0u16, 0u16), tx, ty + 1));
+                        // `WorldGen.cs:82292` — `SquareTileFrame(i, j)`: the
+                        // 3×3 reframe (the legacy genRand stand-in: this
+                        // helper carries no live `Main.rand` stream). The
+                        // `KillTile(fail, effectOnly)` dust (`:82289`) stays
+                        // the documented dust-skip.
+                        let _ = tr_core::edit::square_tile_frame_default_legacy(
+                            world,
+                            tx,
+                            ty + 1,
+                        );
+                        // `WorldGen.cs:82294-82305` — slope == 0: lift every
+                        // living player intersecting the cell's 16×16 box.
+                        if let Some(pl) = player {
+                            let rect_x = tx as f32 * 16.0;
+                            let rect_y = (ty + 1) as f32 * 16.0;
+                            if !pl.dead
+                                && pl.x + crate::player::WIDTH > rect_x
+                                && pl.x < rect_x + 16.0
+                                && pl.y + pl.height > rect_y
+                                && pl.y < rect_y + 16.0
+                            {
+                                pl.gfx_off_y += pl.y + pl.height - rect_y;
+                                pl.y = rect_y - pl.height;
+                            }
+                        }
                     }
                 }
             }
         } else if !placed && item > 0 {
             // `:77562-77565` — the refused placement drops the item at
             // `Center + (0, -2)`.
-            return (Some((item, center.x, center.y - 2.0)), place_cue);
+            return (Some((item, center.x, center.y - 2.0)), place_cue, flatten_cue);
         }
-        (None, place_cue)
+        (None, place_cue, flatten_cue)
     } else if item > 0 {
         // `:77567-77570` — the occupied cell drops the item at `Center`.
-        (Some((item, center.x, center.y)), None)
+        (Some((item, center.x, center.y)), None, None)
     } else {
-        (None, None)
+        (None, None, None)
     }
 }

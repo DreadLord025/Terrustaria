@@ -461,17 +461,19 @@ pub(crate) struct BgStyleBytes {
 }
 
 impl BgStyleBytes {
-    /// Snapshot the world's eight biome style bytes.
+    /// Snapshot the world's eight biome style bytes (the runtime render
+    /// styles: a slot the atlas-overflow guard reverted for packing reads 0,
+    /// while the persisted `*_bg_style` fields stay untouched).
     pub(crate) fn from_world(world: &World) -> Self {
         Self {
-            corrupt: world.corrupt_bg_style,
-            jungle: world.jungle_bg_style,
-            snow: world.snow_bg_style,
-            hallow: world.hallow_bg_style,
-            crimson: world.crimson_bg_style,
-            desert: world.desert_bg_style,
-            ocean: world.ocean_bg_style,
-            mushroom: world.mushroom_bg_style,
+            corrupt: world.surface_bg_style(1),
+            jungle: world.surface_bg_style(2),
+            snow: world.surface_bg_style(3),
+            hallow: world.surface_bg_style(4),
+            crimson: world.surface_bg_style(5),
+            desert: world.surface_bg_style(6),
+            ocean: world.surface_bg_style(7),
+            mushroom: world.surface_bg_style(8),
         }
     }
 
@@ -543,7 +545,8 @@ const BG_BUDGET_SLOTS: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 /// empty when even the all-slot-0 set still overflows — the static/world half
 /// alone is over budget, so a revert cannot help; keeping the world's look is
 /// the lossless choice, the caller logs the overflow). The caller
-/// applies the reverts to the `World` and rebuilds the atlas — the same
+/// applies the reverts to the render lookups only (`World::revert_surface_bg_for_atlas`,
+/// never the persisted style bytes) and rebuilds the atlas — the same
 /// revert-then-repack the C# avoids by drawing surface bgs outside the tile
 /// atlas (the S1-G-13 background-target family, the long-term fix).
 ///

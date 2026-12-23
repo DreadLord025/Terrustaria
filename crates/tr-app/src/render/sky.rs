@@ -1309,7 +1309,7 @@ fn draw_hallow_holy_pair(
     // 900 (1100 when `hallowBG == 3`), num16 = (int)(2100 * num12 * 1.05).
     let num11 = 0.17f32;
     let num12 = 1.1f32 * 2.0;
-    let num14 = if world.hallow_bg_style == 3 { 1100.0 } else { 900.0 };
+    let num14 = if world.surface_bg_style(4) == 3 { 1100.0 } else { 900.0 };
     let mut num15 = magic * 1400.0 + num14 + sc_adj + mountain_hack;
     let num16 = (2100.0 * num12 * 1.05) as i32;
     let screen_left = camera.x - screen.x * 0.5 / zoom;
@@ -2892,7 +2892,7 @@ pub(crate) fn draw_surface_bg(
         // `DrawSurfaceBG_BackMountainsStep1` desert row (`Main.cs:59847-59854`):
         // `Background_23` is skipped when `WorldGen.desertBG == 4` (the oasis
         // style brings its own far rows).
-        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.surface_bg_style(6) != 4 {
             if let Some(far) = sky.desert_far_mnt {
                 draw_bg_layer(
                     r,
@@ -2950,7 +2950,7 @@ pub(crate) fn draw_surface_bg(
         // `Main.cs:59865-59877`: far slot 5 (crimson) draws `Background_24`
         // unless `crimsonBG == 5`; far slot 6 draws `Background_246` when
         // `hallowBG == 3`.
-        if hills_visible && bg_alpha_far[5] > 0.0 && world.crimson_bg_style != 5 {
+        if hills_visible && bg_alpha_far[5] > 0.0 && world.surface_bg_style(5) != 5 {
             if let Some(far) = sky.crimson_far {
                 draw_bg_layer(
                     r,
@@ -3152,7 +3152,7 @@ pub(crate) fn draw_surface_bg(
         }
         // Step2's desert row skips `Background_22` for desertBG == 4
         // (`Main.cs:59903-59910`), like Step1's 23.
-        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.surface_bg_style(6) != 4 {
             if let Some(near) = sky.desert_near_mnt {
                 draw_bg_layer_x(
                     r,
@@ -3244,7 +3244,7 @@ pub(crate) fn draw_surface_bg(
         // `Main.cs:59926-59938`: far slot 5 (crimson) draws `Background_42`
         // unless `crimsonBG == 5`; far slot 6 draws `Background_247` when
         // `hallowBG == 3`.
-        if hills_visible && bg_alpha_far[5] > 0.0 && world.crimson_bg_style != 5 {
+        if hills_visible && bg_alpha_far[5] > 0.0 && world.surface_bg_style(5) != 5 {
             if let Some(near) = sky.crimson_near {
                 draw_bg_layer_x(
                     r,

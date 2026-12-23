@@ -709,12 +709,12 @@ pub(crate) fn best_prefix_value(kind: u16) -> f32 {
     best
 }
 
-/// The reforge entry (`Main.ReforgeItemInReforgeSlot`, `Main.cs:41902-41933`):
+/// The reforge entry (`Main.ReforgeItemInReforgeSlot`, `Main.cs:43000-43031`):
 /// the caller resets the stats first (the port recomputes from the defaults,
 /// so the reset is the prefix field write), then rolls `Prefix(-2)`; the
 /// bool is `rolledPrefixIsTopTier` — the rolled value multiplier equals the
-/// table's best (`Item.cs:575`), which drives the BestReforge sound and the
-/// 60-tick cooldown (`Main.cs:41907-41910`).
+/// table's best (`Item.cs:570`), which drives the BestReforge sound and the
+/// 60-tick cooldown (`Main.cs:43007-43008`).
 ///
 /// The `best > 0.0` guard is the port's safety net for a non-prefixable kind
 /// (best 0, rolled 0): the C# never reaches `ReforgeItemInReforgeSlot` with
@@ -733,7 +733,7 @@ pub(crate) fn reforge_roll(kind: u16, rng: &mut impl PrefixRandom) -> (u16, bool
 
 // --- The reforge presentation tail (S1-P-i45) -------------------------------
 //
-// `Main.ReforgeItemInReforgeSlot` (`Main.cs:41902-41933`) plays a sound and
+// `Main.ReforgeItemInReforgeSlot` (`Main.cs:43000-43031`) plays a sound and
 // spawns particles AFTER the `Prefix(-2)` roll, all drawing the shared
 // `Main.rand`. The port consumes those draws on the bare-`Main.rand` stand-in
 // (`NamedRngs::global`) in the C#'s order so the shared-stream interleave
@@ -749,48 +749,52 @@ pub(crate) fn reforge_roll(kind: u16, rng: &mut impl PrefixRandom) -> (u16, bool
 // KEEPS this count-only drain as its ONE draw path — the two are disjoint by
 // call site, so no site double-draws (the "keep ONE" reconciliation). The
 // count-only form is exact under the documented empty-pool / on-screen
-// assumption: `Dust.NewDust`'s cull (`Dust.cs:97-101`) and pressure bands
-// (`:114-152`) draw NOTHING when the pool is empty and the spawn is on-screen
+// assumption: `Dust.NewDust`'s cull (`Dust.cs:102-108`) and pressure bands
+// (`:121-155`) add no draws when the pool is empty and the spawn is on-screen
 // (the reforge anchors at `LocalPlayer.MountedCenter`, always on-screen), so
-// the 272-draw body is the pool-free contract. A pool-aware fold would make
-// the reforge stream occupancy-dependent and re-pin the frozen 602 witness
+// the 272-draw body is the pool-free contract. With the first free slot past
+// `0.5 * maxDustToDraw` the C# takes a band `Next(5/4/2/3/4)` and can return
+// 6000 before the six draws — an accepted, documented RNG desync (ANALYSIS,
+// S1-P-i45). A pool-aware fold would make the reforge stream
+// occupancy-dependent and re-pin the frozen 602 witness
 // (`the_reforge_tail_consumes_the_cited_draws` + `flow.rs`'s replay), so the
-// tail stays count-only — the recorded deviation (ANALYSIS, S1-P-i45).
+// tail stays count-only.
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): the unit draw
 /// (`NextVector2Unit`, one `NextFloat`) THEN a second `NextFloat` radius
 /// scale — two gameplay draws. The vector value is unused (the visuals are
 /// skipped); only the stream advances.
 fn reforge_circular_draws(rng: &mut UnifiedRandom) {
-    rng.next_float(); // NextVector2Unit's angle, Utils.cs:1261-1264
-    rng.next_float(); // the radius scale, Utils.cs:1268
+    rng.next_float(); // NextVector2Unit's angle, Utils.cs:1288-1291
+    rng.next_float(); // the radius scale, Utils.cs:1295
 }
 
-/// `Dust.NewDust`'s RNG consumption (`Dust.cs:170-175`, `:190`) under the
+/// `Dust.NewDust`'s RNG consumption (`Dust.cs:177-182`, `:197`) under the
 /// documented pool assumption (no skip draws, no early-out): `Next(max(w,5)-4)`,
 /// `Next(max(h,5)-4)`, `Next(-20,21)` ×2, `Next(3)`, `Next(-20,21)` — six
 /// draws, in order. `NewDustPerfect` forwards w/h = 0 → clamped 5
-/// (`Dust.cs:54-63`); `CloneDust` re-rolls a fresh `NewDust` (`Dust.cs:269`).
+/// (`Dust.cs:55-64`); `CloneDust` re-rolls a fresh `NewDust` (`Dust.cs:270-276`).
 fn reforge_new_dust_draws(rng: &mut UnifiedRandom) {
-    rng.next_max(1); // :170 — position.X, max(0,5)-4 = 1
-    rng.next_max(1); // :171 — position.Y
-    rng.next_range(-20, 21); // :172 — velocity.X
-    rng.next_range(-20, 21); // :173 — velocity.Y
-    rng.next_max(3); // :175 — frame.Y
-    rng.next_range(-20, 21); // :190 — scale
+    rng.next_max(1); // :177 — position.X, max(0,5)-4 = 1
+    rng.next_max(1); // :178 — position.Y
+    rng.next_range(-20, 21); // :179 — velocity.X
+    rng.next_range(-20, 21); // :180 — velocity.Y
+    rng.next_max(3); // :182 — frame.Y
+    rng.next_range(-20, 21); // :197 — scale
 }
 
 /// `ParticleOrchestrator.Spawn_RainbowRodHit`'s RNG consumption
-/// (`ParticleOrchestrator.cs:3444-3492`): 2 head floats (`:3446`/`:3448`),
-/// then 6 sparkle iterations (`num2 = 6`, `:3447`/`:3449`) each drawing
-/// `NextFloatDirection` (`:3451`) + `NextFloat` scale (`:3452`) + `NextFloat`
-/// angle (`:3453`) + `NextVector2Circular(8,8)` (`:3457`, 2) + 2 colour
-/// `NextFloat`s (`:3461`) = 7, then 12 dust iterations (`:3476`) each drawing
-/// 2 colour `NextFloat`s (`:3478`) + `NewDust`'s 6 + `NextVector2Circular(1,1)`
-/// (`:3479`, 2) + `NextFloatDirection` (`:3480`) + `NextFloat` scale (`:3482`)
-/// + `NextFloat` fadeIn (`:3483`) + `CloneDust`'s `NewDust` 6 (`:3486`) = 19.
+/// (`GameContent/Drawing/ParticleOrchestrator.cs:3462-3511`): 2 head floats
+/// (`:3464`/`:3466`), then 6 sparkle iterations (`num2 = 6`, `:3465`/`:3467`)
+/// each drawing `NextFloatDirection` (`:3469`) + `NextFloat` scale (`:3470`)
+/// + `NextFloat` angle (`:3471`) + `NextVector2Circular(8,8)` (`:3475`, 2) +
+/// 2 colour `NextFloat`s (`:3479`) = 7, then 12 dust iterations (`:3494`)
+/// each drawing 2 colour `NextFloat`s (`:3496`) + `NewDust`'s 6 (`:3497`) +
+/// `NextVector2Circular(1,1)` (`:3498`, 2) + `NextFloatDirection` (`:3499`) +
+/// `NextFloat` scale (`:3501`) + `NextFloat` fadeIn (`:3502`) + `CloneDust`'s
+/// `NewDust` 6 (`:3505`) = 19.
 /// Total 2 + 6×7 + 12×19 = 272 draws (the settings' own circular is drawn by
-/// the caller, `Main.cs:41914`/`:41919`, BEFORE this spawn).
+/// the caller, `Main.cs:43012`/`:43017`, BEFORE this spawn).
 ///
 /// KEEP-ONE (the W4-e4 wiring fold, research/66): this count-only drain is
 /// the reforge tail's ONE RainbowRodHit draw path; the full emitter
@@ -799,35 +803,36 @@ fn reforge_new_dust_draws(rng: &mut UnifiedRandom) {
 /// module note above) — the reforge never culls or hits a pressure band.
 /// `pub(crate)` so the wiring witness can pin the stream equivalence.
 pub(crate) fn reforge_rainbow_rod_hit_draws(rng: &mut UnifiedRandom) {
-    rng.next_float(); // :3446 — num
-    rng.next_float(); // :3448 — num3
+    rng.next_float(); // :3464 — num
+    rng.next_float(); // :3466 — num3
     for _ in 0..6 {
-        rng.next_float_direction(); // :3451
-        rng.next_float(); // :3452 — vector2 scale
-        rng.next_float(); // :3453 — f angle
-        reforge_circular_draws(rng); // :3457 — NextVector2Circular(8,8)
-        rng.next_float(); // :3461 — colour hue
-        rng.next_float(); // :3461 — colour lightness
+        rng.next_float_direction(); // :3469
+        rng.next_float(); // :3470 — vector2 scale
+        rng.next_float(); // :3471 — f angle
+        reforge_circular_draws(rng); // :3475 — NextVector2Circular(8,8)
+        rng.next_float(); // :3479 — colour hue
+        rng.next_float(); // :3479 — colour lightness
     }
     for _ in 0..12 {
-        rng.next_float(); // :3478 — colour hue
-        rng.next_float(); // :3478 — colour lightness
-        reforge_new_dust_draws(rng); // :3478 — NewDust(..., 0, 0, 267)
-        reforge_circular_draws(rng); // :3479 — NextVector2Circular(1,1)
-        rng.next_float_direction(); // :3480
-        rng.next_float(); // :3482 — scale
-        rng.next_float(); // :3483 — fadeIn
-        reforge_new_dust_draws(rng); // :3486 — CloneDust → NewDust
+        rng.next_float(); // :3496 — colour hue
+        rng.next_float(); // :3496 — colour lightness
+        reforge_new_dust_draws(rng); // :3497 — NewDust(..., 0, 0, 267)
+        reforge_circular_draws(rng); // :3498 — NextVector2Circular(1,1)
+        rng.next_float_direction(); // :3499
+        rng.next_float(); // :3501 — scale
+        rng.next_float(); // :3502 — fadeIn
+        reforge_new_dust_draws(rng); // :3505 — CloneDust → NewDust
     }
 }
 
 /// `ParticleOrchestrator.Spawn_BestReforge`'s RNG consumption
-/// (`ParticleOrchestrator.cs:3069-3087`): 8 iterations (`:3073`) each drawing
-/// `NextVector2Circular(3,4)` (`:3075`, 2) = 16 draws. The settings' own
-/// circular is drawn by the caller (`Main.cs:41925`) BEFORE this spawn.
+/// (`GameContent/Drawing/ParticleOrchestrator.cs:3084-3102`): 8 iterations
+/// (`:3088`) each drawing `NextVector2Circular(3,4)` (`:3090`, 2) = 16 draws.
+/// The settings' own circular is drawn by the caller (`Main.cs:43023`) BEFORE
+/// this spawn.
 fn reforge_best_reforge_particle_draws(rng: &mut UnifiedRandom) {
     for _ in 0..8 {
-        reforge_circular_draws(rng); // :3075
+        reforge_circular_draws(rng); // :3090
     }
 }
 
@@ -856,20 +861,20 @@ pub(crate) fn secret_seed_particle_draws(rng: &mut UnifiedRandom, two_sided: boo
 }
 
 /// The reforge presentation tail (`Main.ReforgeItemInReforgeSlot`,
-/// `Main.cs:41906-41932`): the draws + sounds that follow the `Prefix(-2)`
+/// `Main.cs:43000-43031`): the draws + sounds that follow the `Prefix(-2)`
 /// roll, in the C#'s order on the shared `Main.rand` (the port's `global()`).
 /// `top_tier` selects the branch:
-/// - top: `BestReforge` sound (`:41909`, a trackable — no gameplay draw), the
-///   60-tick cooldown (`:41910`, set by the caller), then two `RainbowRodHit`
-///   spawns (settings circular `:41914`/`:41919` + the spawn body) and three
-///   `BestReforge` spawns (settings circular `:41925` + the spawn body);
-/// - non-top: `Item37` sound (`:41931`, case-2's one `Next(-6,7)` pitch draw).
-/// `PopupText.NewText` (`:41906`) draws no `Main.rand` at spawn for the reforge
+/// - top: `BestReforge` sound (`:43007`, a trackable — no gameplay draw), the
+///   60-tick cooldown (`:43008`, set by the caller), then two `RainbowRodHit`
+///   spawns (settings circular `:43012`/`:43017` + the spawn body) and three
+///   `BestReforge` spawns (settings circular `:43023` + the spawn body);
+/// - non-top: `Item37` sound (`:43029`, case-2's one `Next(-6,7)` pitch draw).
+/// `PopupText.NewText` (`:43004`) draws no `Main.rand` at spawn for the reforge
 /// contexts (`PopupText.cs:194-412` — the effects are `ItemCraft`-only), so it
 /// adds no draw. The particle visuals are the documented skip.
 pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom, audio: &mut crate::audio::Audio) {
     if top_tier {
-        // `:41909` — SoundID.BestReforge (trackable id 42, no gameplay draw;
+        // `:43007` — SoundID.BestReforge (trackable id 42, no gameplay draw;
         // the GetRandomPitch NextFloat rides the audio-only stream).
         if let Some(idx) = crate::soundid::SOUND_STYLES
             .iter()
@@ -877,20 +882,20 @@ pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom,
         {
             audio.play_use_sound(idx as u16, -1.0, -1.0, 0.0, rng);
         }
-        // `:41911-41915` — RainbowRodHit #1: the settings' MovementVector
-        // circular (`:41914`) then the spawn body.
-        reforge_circular_draws(rng); // :41914 — NextVector2Circular(16,16)
+        // `:43009-43013` — RainbowRodHit #1: the settings' MovementVector
+        // circular (`:43012`) then the spawn body.
+        reforge_circular_draws(rng); // :43012 — NextVector2Circular(16,16)
         reforge_rainbow_rod_hit_draws(rng);
-        // `:41916-41920` — RainbowRodHit #2.
-        reforge_circular_draws(rng); // :41919 — NextVector2Circular(5,5)
+        // `:43014-43018` — RainbowRodHit #2.
+        reforge_circular_draws(rng); // :43017 — NextVector2Circular(5,5)
         reforge_rainbow_rod_hit_draws(rng);
-        // `:41921-41927` — three BestReforge spawns.
+        // `:43019-43025` — three BestReforge spawns.
         for _ in 0..3 {
-            reforge_circular_draws(rng); // :41925 — NextVector2Circular(16,16)
+            reforge_circular_draws(rng); // :43023 — NextVector2Circular(16,16)
             reforge_best_reforge_particle_draws(rng);
         }
     } else {
-        // `:41931` — SoundID.Item37 (case 2: the GetRandomPitch audio draw,
+        // `:43029` — SoundID.Item37 (case 2: the GetRandomPitch audio draw,
         // then ONE Main.rand.Next(-6,7) pitch roll after the attenuation gate).
         if let Some(idx) = crate::soundid::SOUND_STYLES
             .iter()
@@ -903,7 +908,7 @@ pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom,
 
 // --- The equipment pass -----------------------------------------------------
 
-/// `Player.GrantPrefixBenefits` (`Player.cs:13953-14044`): the accessory
+/// `Player.GrantPrefixBenefits` (`Player.cs:14040-14134`): the accessory
 /// prefixes 62-80 grant flat player stats on equip. The caller gates on the
 /// slot holding an accessory (the grant pass loops the accessory slots).
 pub(crate) fn grant_prefix_benefits(prefix: u16, p: &mut Player) {
@@ -973,7 +978,7 @@ mod tests {
 
     /// The exact C# stream: 20 natural rolls of the Iron Pickaxe (kind 1) from
     /// `UnifiedRandom::new(seed)` land the ids the decompiled `Item.Prefix`
-    /// draws (`Item.cs:529-574`). Generated by a `dotnet` oracle that runs the
+    /// draws (`Item.cs:535-568`). Generated by a `dotnet` oracle that runs the
     /// decompiled `UnifiedRandom` through the same `Next(4)` / `Next(len)` /
     /// `Next(3)` order with the vanilla Iron Pickaxe tables — this is the
     /// test that fails if the engine ever goes back to a stand-in stream.

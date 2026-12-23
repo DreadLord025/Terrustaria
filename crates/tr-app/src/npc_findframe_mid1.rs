@@ -232,6 +232,19 @@ impl Default for FrameInput {
 
 /// `NPC.FindFrame` (`NPC.cs:67548`) for the mid-1 kinds — one tick.
 pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInput) {
+    find_frame_mid1_with(kind, s, i, &FrameEnv::default());
+}
+
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the mid-1 kinds — one tick with the
+/// non-`FrameInput` `Main.netMode` read supplied by `env` (audit 4 c12279:
+/// the humanoid talk/nod ladders' client arms at `NPC.cs:70130`/`:70142`/
+/// `:70154`, `:70232`/`:70260`/`:70288`).
+pub fn find_frame_mid1_with(
+    kind: FindFrameMid1Kind,
+    s: &mut FrameState,
+    i: &FrameInput,
+    env: &FrameEnv,
+) {
     match kind {
         // The bat flap group (`case 150/151/152/158/226`,
         // `NPC.cs:75734-75770`): the velocity-sign flip (0 leaves it),
@@ -317,6 +330,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 attack_time,
                 can_talk,
                 air_row0,
+                env,
             );
         }
         // `case 163` (`NPC.cs:74175-74215`): the BlackRecluse. The air
@@ -802,6 +816,7 @@ fn humanoid_frame_mid1(
     attack_time: i32,
     can_talk: bool,
     air_row0: bool,
+    env: &FrameEnv,
 ) {
     if i.vy == 0.0 {
         if i.direction == 1 {
@@ -823,7 +838,7 @@ fn humanoid_frame_mid1(
             attack,
             attack_time,
             can_talk,
-            &FrameEnv::default(),
+            env,
         ) {
             s.row = row;
             s.counter = counter as f64;
@@ -856,6 +871,206 @@ fn humanoid_frame_mid1(
         s.counter = 0.0;
         s.row = if air_row0 { 0 } else { 1 };
     }
+}
+
+/// The pose-chain side effects that need the live world: the `ai[0] == 6`
+/// eight-dust burst (`NPC.cs:69879-69893`), the explicit
+/// `EmoteBubble.NewBubble` arms (`:69850`, `:70078`, `:70082`) and the
+/// `ai[0] == 16` partner emote picker (`:70296-70397`). Runs in the sim
+/// right after the slot's `FindFrame` so every `Main.rand` draw and bubble
+/// lands on the shared `UpdateNPCs` stream in slot order. `prev_row` is the
+/// row BEFORE this tick's `FindFrame`; `self_index` is `whoAmI`.
+#[derive(Default)]
+pub(crate) struct TownPoseFx {
+    /// `(emote, npc slot anchor, lifetime)` in C# call order.
+    pub bubbles: Vec<(i32, u32, i32)>,
+    /// `(partner slot, localAI index 2|3)` increment (one per tick).
+    pub partner_inc: Option<(u32, usize)>,
+}
+
+/// Audit 4 c12273-c12278/c12280 — the live side-effect pass of the humanoid
+/// town pose chain ([`humanoid_town_pose_full`]). The machine itself stays
+/// pure; this reads its post-tick state and emits the C# effects. The
+/// `NewBubbleNPC` arms (`:69917`, `:69933`, `:70182`, `:70186`) depend on
+/// `EmoteBubble.PickNPCEmote` (an emote-id probe over the world, not ported
+/// yet) and are left to the emote system.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn town_pose_fx_tail(
+    npc: &crate::npc::Npc,
+    self_index: u32,
+    prev_row: u32,
+    rng: &mut tr_core::UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    world: &tr_core::World,
+    npcs: &[crate::npc::Npc],
+) -> TownPoseFx {
+    let mut fx = TownPoseFx::default();
+    if npc.vy != 0.0 {
+        return fx;
+    }
+    let count = npc.kind.humanoid_frame_count();
+    if count == 0 {
+        return fx;
+    }
+    let num60 = count.saturating_sub(npc.kind.attack_frame_count());
+    let ai0 = npc.ai[0];
+    let counter = npc.frame_counter;
+    let net_mode = npc.buffs.net_mode as i32;
+    if ai0 == 6.0 {
+        // `:69870`/`:69878-69893`: num69 is the row BEFORE this tick, num70
+        // the post-increment wave row. The burst fires only on the
+        // num60-5 -> num60-4 edge, BEFORE the row is written.
+        let num70 = crate::npc_findframe_extra3::humanoid_wave_row(counter, num60);
+        if num70 == num60.saturating_sub(4) && prev_row == num60.saturating_sub(5) {
+            let (w, h) = npc.size();
+            let dir = npc.facing as f32;
+            let pos = glam::Vec2::new(npc.x + w * 0.5 + 10.0 * dir, npc.y + h * 0.5 - 4.0);
+            for _ in 0..8 {
+                let dust_type = rng.next_range(139, 143);
+                let idx = dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    pos,
+                    0,
+                    0,
+                    dust_type,
+                    npc.vx + dir,
+                    npc.vy - 2.5,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.2,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity.x += dir * 1.5;
+                d.position -= glam::Vec2::new(4.0, 4.0);
+                d.velocity *= 2.0;
+                d.scale = 0.7 + rng.next_float() * 0.3;
+            }
+        }
+        return fx;
+    }
+    if net_mode == 1 {
+        return fx;
+    }
+    if ai0 == 11.0 {
+        // `:69846-69850`: row 0 -> num60-1 with the counter reset, then
+        // `EmoteBubble.NewBubble(89, new WorldUIAnchor(this), 90)`.
+        if prev_row == 0 && npc.frame == num60.saturating_sub(1) && counter == 0.0 {
+            fx.bubbles.push((89, self_index, 90));
+        }
+        return fx;
+    }
+    if ai0 == 24.0 {
+        // `:70074-70083`: NewBubble(87, this, 60) at 60 and
+        // NewBubble(3, this, 90) at 150.
+        if counter == 60.0 {
+            fx.bubbles.push((87, self_index, 60));
+        }
+        if counter == 150.0 {
+            fx.bubbles.push((3, self_index, 90));
+        }
+        return fx;
+    }
+    let can_talk = npc.kind.is_town_npc_like()
+        && npc.kind.ai_style() == 7
+        && !npc.kind.is_town_pet();
+    if !can_talk {
+        return fx;
+    }
+    if ai0 == 16.0 && (counter == 40.0 || counter == 100.0 || counter == 160.0) {
+        // `:70232`/`:70260`/`:70288` numbers and `:70296-70397` picker.
+        let num98 = if counter == 160.0 { 75 } else { 45 };
+        let partner_f = npc.ai[2];
+        let partner_index = if partner_f >= 0.0 && partner_f < npcs.len() as f32 {
+            partner_f as usize
+        } else {
+            usize::MAX
+        };
+        let partner = npcs.get(partner_index);
+        let num99 = npc.local_ai[2] as i32;
+        let num100 = npc.local_ai[3] as i32;
+        let (mut num101, mut num102) = match partner {
+            Some(p) => (p.local_ai[3] as i32, p.local_ai[2] as i32),
+            None => (0, 0),
+        };
+        let num103 = 3 - num99 - num100;
+        let num104 = if counter == 40.0 {
+            1
+        } else if counter == 100.0 {
+            2
+        } else {
+            3
+        };
+        let num105 = 3 - num104;
+        let mut num106: i32 = -1;
+        let mut num107: i32 = 0;
+        while num106 < 0 {
+            num107 += 1;
+            if num107 >= 100 {
+                break;
+            }
+            num106 = rng.next_max(2);
+            if num106 == 0 && num102 >= num100 {
+                num106 = -1;
+            }
+            if num106 == 1 && num101 >= num99 {
+                num106 = -1;
+            }
+            if num106 == -1 && num105 <= num103 {
+                num106 = 2;
+            }
+        }
+        if num106 == 0 {
+            if partner.is_some() {
+                fx.partner_inc = Some((partner_index as u32, 3));
+            }
+            num101 += 1;
+        }
+        if num106 == 1 {
+            if partner.is_some() {
+                fx.partner_inc = Some((partner_index as u32, 2));
+            }
+            num102 += 1;
+        }
+        // `Utils.SelectRandom<int>(Main.rand, 38, 37, 36)` (`Utils.cs:2620-2623`).
+        let mut num108 = match rng.next_max(3) {
+            0 => 38,
+            1 => 37,
+            _ => 36,
+        };
+        let mut num109 = num108;
+        match num106 {
+            0 => {
+                num109 = match num108 {
+                    38 => 37,
+                    37 => 36,
+                    _ => 38,
+                };
+            }
+            1 => {
+                num109 = match num108 {
+                    38 => 36,
+                    37 => 38,
+                    _ => 37,
+                };
+            }
+            _ => {}
+        }
+        if num105 == 0 {
+            if num101 >= 2 {
+                num108 -= 3;
+            }
+            if num102 >= 2 {
+                num109 -= 3;
+            }
+        }
+        fx.bubbles.push((num108, self_index, num98));
+        let partner_anchor = if partner_f >= 0.0 { partner_f as u32 } else { 0 };
+        fx.bubbles.push((num109, partner_anchor, num98));
+    }
+    fx
 }
 
 #[cfg(test)]
@@ -923,7 +1138,10 @@ mod tests {
 
     /// The bat flap group (`NPC.cs:75734-75770`): the velocity-sign flip
     /// (0 leaves it), the 0.1 tilt, the 6-tick strip over the full 4
-    /// rows. The dust spawns are count-only skips (no RNG).
+    /// rows. The flap rows here are pure/RNG-free; the Lavabat's
+    /// unconditional dust (`:75741-75743`) and the IceBat's
+    /// `Main.rand.Next(10) == 0`-gated dust (`:75744-75751`) are drawn in
+    /// `npc.rs::Npc::find_frame_bat_dust` (the live `UpdateNPCs` stream).
     #[test]
     fn the_bat_group_flaps_four_rows_every_six_ticks() {
         for kind in [

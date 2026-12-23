@@ -985,20 +985,20 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.velocity *= 1.3;
             }
         }
-        // `NPC.cs:87745-87751` — Hellhound: 50×5; three constant gores.
+        // `NPC.cs:88881-88898` — Hellhound: 50×5; three constant gores.
         329 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:89038-89051` — the Headless Horseman: the 20×54
+        // `NPC.cs:90214-90246` — the Headless Horseman: the 20×54
         // smoke loop, then three gore-99 calls + gore 446 — ALL
         // constant-argument (`(hitDirection, 0)` velocities).
         315 => fx.smoke54(20),
-        // `NPC.cs:88971-88982` — Angry Nimbus (250; the 82/158/159/253
+        // `NPC.cs:90140-90169` — Angry Nimbus (250; the 82/158/159/253
         // rows share the arm, g59's half / no port kinds): the 20×54
         // smoke loop; three constant gore-99 calls.
         250 => fx.smoke54(20),
-        // `NPC.cs:89065-89079` — Fungi Spore (261; the 254-260/634/635
+        // `NPC.cs:90247-90279` — Fungi Spore (261; the 254-260/634/635
         // spore rows share the arm, no port kinds): 20×165 at (0,0),
         // alpha 50, scale 1.5, velocity ×2 + noGravity. The three
-        // gores are `type != 261`-gated (`:89071`) — 261 spawns NONE.
+        // gores are `type != 261`-gated (`:90267`) — 261 spawns NONE.
         261 => {
             for _ in 0..20 {
                 let i = fx.d_full(fx.pos, fx.w, fx.h, 165, 0.0, 0.0, 50, Color::default(), 1.5);
@@ -1007,7 +1007,7 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:85000-85009` — the Dungeon Spirit's death burst (the
+        // `NPC.cs:86115-86125` — the Dungeon Spirit's death burst (the
         // `npc_ai_style56.rs` cited skip, now drawn): `life <= 0`
         // condition-gated arm; 50×180 at `(velocity.X, velocity.Y)`,
         // then velocity ×2 + noGravity + scale = 1.4 (OVERWRITE — the
@@ -1021,18 +1021,18 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.scale = 1.4;
             }
         }
-        // `NPC.cs:84876-84890` — Everscream: 60×196 at `(2×hd, -2)`;
+        // `NPC.cs:85982-86006` — Everscream: 60×196 at `(2×hd, -2)`;
         // the two gore loops (508-512, 509-512, velocity ×0) are
         // constant-argument.
         344 => fx.burst(60, 196, 2.0 * hd, -2.0),
-        // `NPC.cs:87186-87218` — the Plantera family (262/263/264):
+        // `NPC.cs:88304-88358` — the Plantera family (262/263/264):
         // 150 iterations; the `type == 265 && Next(3) != 0` gate is
         // FALSE for every family type (265 short-circuits — NO gate
         // draw), so all 150 are type-167 at `(2×hd, -2)`. The scatter
-        // gores' `Next(width)`/`Next(height)` pairs (`:87199-87217`)
+        // gores' `Next(width)`/`Next(height)` pairs (`:88338-88357`)
         // are the gore lane's — not pre-consumed here.
         262..=264 => fx.burst(150, 167, 2.0 * hd, -2.0),
-        // `NPC.cs:87226-87236` — the Spore: `life >= 0` returns (the
+        // `NPC.cs:88359-88376` — the Spore: `life >= 0` returns (the
         // death half is life < 0); 15 iterations of `Next(3) != 0` →
         // type-166 else type-167, at `(hitDirection, -1)`. The gate
         // draws EVERY iteration (the `npc_ai_style50.rs` count plan's
@@ -1046,18 +1046,18 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 }
             }
         }
-        // `NPC.cs:87248-87257` — the Brain of Cthulhu: 150×5 at
+        // `NPC.cs:88377-88397` — the Brain of Cthulhu: 150×5 at
         // `(2×hd, -2)`; the six gores' `Next(-30,31)*0.2` velocity pairs
-        // (`:87252-87257`) are the gore lane's — not pre-consumed here.
+        // (`:88391-88396`) are the gore lane's — not pre-consumed here.
         266 => fx.burst(150, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:87269-87273` — the Creeper: 20×5 at `(2×hd, -2)`;
+        // `NPC.cs:88398-88413` — the Creeper: 20×5 at `(2×hd, -2)`;
         // one constant gore (402).
         267 => fx.burst(20, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:84267-84279` — Duke Fishron: 150×5 at `(2×hd, -2)`;
+        // `NPC.cs:85369-85391` — Duke Fishron: 150×5 at `(2×hd, -2)`;
         // the six gores (576/574/575/573/574/575) are constant-
         // argument (the direction offsets are data).
         370 => fx.burst(150, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:84216-84227` — the Sharkron pair (372/373): 75×5
+        // `NPC.cs:85317-85339` — the Sharkron pair (372/373): 75×5
         // from `Center - (25,25)`, box 50×50, at `(2×hd, -2)`, then
         // velocity /= 2 (the `npc_ai_style71.rs` death plan's draws).
         // The four gores (583/577/578/579) are constant-argument.
@@ -1072,10 +1072,10 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.dust.slot_mut(i).velocity /= 2.0;
             }
         }
-        // `NPC.cs:84138-84159` — the Ancient Cultist: 30×5 at
+        // `NPC.cs:85229-85266` — the Ancient Cultist: 30×5 at
         // `(2.5×hd, -2.5)`, then 10×16 at (0,0) scale 1.5 with
         // velocity ×2 + noGravity. The bone-spatter `Next(1,4)` count +
-        // per-gore `Next(11,14)` type picks (`:84150-84153`) are the
+        // per-gore `Next(11,14)` type picks (`:85254-85257`) are the
         // gore lane's — not pre-consumed here.
         439 => {
             fx.burst(30, 5, 2.5 * hd, -2.5);

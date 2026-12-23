@@ -652,15 +652,15 @@ pub(crate) fn update_chest_frames(chests: &mut [WorldChest], open_chests: &[i32]
         } else {
             chest.frame_counter -= 1;
         }
-        // `:3628-3631` — the eat chime fires BEFORE the timer decrements.
+        // `:3662-3665` — the eat chime fires BEFORE the timer decrements.
         if chest.eating_animation_time == 9 && chest.frame == 1 {
             eat_cues.push(j);
         }
-        // `:3632-3635` — the eat timer decays.
+        // `:3666-3669` — the eat timer decays.
         if chest.eating_animation_time > 0 {
             chest.eating_animation_time -= 1;
         }
-        // `:3636-3647` — the floor at the eat timer, then 0, then the 10 cap.
+        // `:3670-3681` — the floor at the eat timer, then 0, then the 10 cap.
         if chest.frame_counter < chest.eating_animation_time {
             chest.frame_counter = chest.eating_animation_time;
         }
@@ -670,7 +670,7 @@ pub(crate) fn update_chest_frames(chests: &mut [WorldChest], open_chests: &[i32]
         if chest.frame_counter > 10 {
             chest.frame_counter = 10;
         }
-        // `:3648-3659` — the draw frame from the counter.
+        // `:3682-3693` — the draw frame from the counter.
         chest.frame = if chest.frame_counter == 0 {
             0
         } else if chest.frame_counter == 10 {
@@ -2512,17 +2512,17 @@ pub(crate) fn use_void_bag(app: &App) -> bool {
         .any(|s| s.count > 0 && s.kind == 4131)
 }
 
-/// `Player.ItemSpace(item).CanTakeItem` (`Player.cs:39153-39197`,
+/// `Player.ItemSpace(item).CanTakeItem` (`Player.cs:39542-39586`,
 /// S1-P-i47) for the shift-out cursor: the full predicate — the
 /// `IsAPickup` bypass, the grid scan with the favorited one-per-inventory
-/// guard (`CanItemSlotAcceptPickup`, `:39220-39235`), the `ammo > 0`
-/// FillAmmo arm (`:39175-39184`), the ungated ammo merge scan
-/// (`:39185-39191`) and the Cofveve void scan (`:39192-39195`).
+/// guard (`CanItemSlotAcceptPickup`, `:39609-39624`), the `ammo > 0`
+/// FillAmmo arm (`:39564-39572`), the ungated ammo merge scan
+/// (`:39574-39580`) and the Cofveve void scan (`:39581-39584`).
 /// `prefix` is the item's own prefix (`Item.prefix`): `CanItemSlotAcceptPickup`
 /// only merges into a slot with the SAME prefix (`slot.prefix == prefix`,
 /// item.rs:657), so an unprefixed probe under-reports room for a prefixed
 /// source. [`inventory_has_room_for`] is the kind-only wrapper.
-/// S1-P-i43's coin half (`:39163-39167`): a coin's `ItemSpace` scans the
+/// S1-P-i43's coin half (`:39552-39563`): a coin's `ItemSpace` scans the
 /// coin rows too (pInv 50-53), so a free coin row answers true even with
 /// a full grid.
 pub(crate) fn inventory_has_room_for_prefixed(app: &App, kind: u16, prefix: u16) -> bool {
@@ -5556,7 +5556,7 @@ mod tests {
         chests[1].frame = 2;
         // Chest 0 open: 10 ticks reach the cap, frame 2 (`:3652-3654`).
         for _ in 0..10 {
-            update_chest_frames(&mut chests, 0);
+            update_chest_frames(&mut chests, &[0]);
         }
         assert_eq!(chests[0].frame_counter, 10);
         assert_eq!(chests[0].frame, 2, "the fully open lid");
@@ -5564,22 +5564,22 @@ mod tests {
         assert_eq!(chests[1].frame_counter, 0);
         assert_eq!(chests[1].frame, 0, "the closed lid");
         // The cap holds (`:3644-3647`): another open tick stays at 10.
-        update_chest_frames(&mut chests, 0);
+        update_chest_frames(&mut chests, &[0]);
         assert_eq!(chests[0].frame_counter, 10);
         // One close tick: 9 → frame 1 (`:3656-3658`).
-        update_chest_frames(&mut chests, -1);
+        update_chest_frames(&mut chests, &[]);
         assert_eq!(chests[0].frame_counter, 9);
         assert_eq!(chests[0].frame, 1, "the half-open band");
         // The floor at 0 (`:3640-3643`): nine more idle ticks, never below.
         for _ in 0..20 {
-            update_chest_frames(&mut chests, -1);
+            update_chest_frames(&mut chests, &[]);
         }
         assert_eq!(chests[0].frame_counter, 0);
         assert_eq!(chests[0].frame, 0);
         // A removed slot never animates (`:3618`).
         remove_chest(&mut chests, 1);
         chests[1].frame_counter = 5;
-        update_chest_frames(&mut chests, 1);
+        update_chest_frames(&mut chests, &[1]);
         assert_eq!(chests[1].frame_counter, 5, "the null slot is skipped");
     }
 
@@ -5593,17 +5593,39 @@ mod tests {
         chests[0].frame = 1;
         // Tick 1: timer 10 → 9, counter floors at 9, frame 1 — no cue yet
         // (the check reads the PRE-decrement timer, 10).
-        let cues = update_chest_frames(&mut chests, -1);
+        let cues = update_chest_frames(&mut chests, &[]);
         assert!(cues.is_empty(), "timer 10 is not the chime tick");
         assert_eq!(chests[0].eating_animation_time, 9);
         assert_eq!(chests[0].frame_counter, 9, "the floor at the timer");
         assert_eq!(chests[0].frame, 1);
         // Tick 2: the check reads timer 9 + frame 1 — the cue fires, then
         // the timer decays to 8 and the counter floors at 8.
-        let cues = update_chest_frames(&mut chests, -1);
+        let cues = update_chest_frames(&mut chests, &[]);
         assert_eq!(cues, vec![0], "the :3628-3631 chime");
         assert_eq!(chests[0].eating_animation_time, 8);
         assert_eq!(chests[0].frame_counter, 8);
+    }
+
+    /// c1881 — `Chest.cs:3632-3648`: every active player's open chest is in
+    /// use, not only the local player's. A remote peer's synced chest index
+    /// climbs its `frameCounter`/`frame` like the local one while both are
+    /// in the open set; an idle chest outside the set still decays.
+    #[test]
+    fn c1881_every_players_open_chest_animates() {
+        let mut chests = vec![
+            chest_at(10, 18, "A"),
+            chest_at(30, 40, "B"),
+            chest_at(50, 60, "C"),
+        ];
+        for _ in 0..10 {
+            update_chest_frames(&mut chests, &[0, 1]);
+        }
+        assert_eq!(chests[0].frame_counter, 10, "the local player's chest (0)");
+        assert_eq!(chests[0].frame, 2);
+        assert_eq!(chests[1].frame_counter, 10, "the remote peer's chest (1)");
+        assert_eq!(chests[1].frame, 2);
+        assert_eq!(chests[2].frame_counter, 0, "the idle chest (2) stays shut");
+        assert_eq!(chests[2].frame, 0);
     }
 
     // --- W4-d58: the draw-side frame-state witnesses --------------------------
@@ -5660,12 +5682,12 @@ mod tests {
         };
         assert_eq!(row(&chests, &mut positions), 0, "tick 0: closed");
         for tick in 1..=10 {
-            update_chest_frames(&mut chests, 0);
+            update_chest_frames(&mut chests, &[0]);
             let want = if tick == 10 { 76 } else { 38 };
             assert_eq!(row(&chests, &mut positions), want, "open tick {tick}");
         }
         for tick in 1..=10 {
-            update_chest_frames(&mut chests, -1);
+            update_chest_frames(&mut chests, &[]);
             let want = if tick == 10 { 0 } else { 38 };
             assert_eq!(row(&chests, &mut positions), want, "close tick {tick}");
         }
@@ -5680,7 +5702,7 @@ mod tests {
         let mut chests = vec![chest_at(10, 18, "A"), chest_at(30, 40, "B")];
         let k0 = chest_frame_key(&chests);
         assert_eq!(k0, chest_frame_key(&chests.clone()), "no RNG, same state");
-        update_chest_frames(&mut chests, 0);
+        update_chest_frames(&mut chests, &[0]);
         let k1 = chest_frame_key(&chests);
         assert_ne!(k0, k1, "the lid tick rides the key");
         assert_eq!(k1, chest_frame_key(&chests), "a still store hashes equal");

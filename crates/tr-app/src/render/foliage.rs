@@ -10,11 +10,12 @@
 //! (a 400-cap Vec with its own fall/rest approximation) is retired.
 //! RNG: the C# `TileDrawing` owns ONE `UnifiedRandom _rand` (`TileDrawing.cs:104`,
 //! `:191`) that both the leaf/mushroom-light gates (`:7983`, `:8283`) and the
-//! liquid-drip gate (`:7756`) step. The port still SPLITS that stream: the
-//! leaf/light gates take the caller's per-frame `FastRandom` (`render/tiles.rs`'s
-//! `leaf_rng`), the drip gate takes the App's persistent `UnifiedRandom`
-//! stand-in (`app/mod.rs:1234`, `frame/draw.rs:2868`). Known deviation (B1):
-//! unifying them needs callers outside this module. Separately, the `Main.rand`
+//! liquid-drip gate (`:7756`) step. The port unifies them on the App's
+//! persistent `UnifiedRandom` stand-in (`tile_draw_rand`): `draw_tree_foliage`
+//! (leaf + mushroom-light gates) and `emit_liquid_drops_area` (drip gate) both
+//! take that one stream (c20045-c20057). The per-frame `FastRandom leaf_rng`
+//! stays only for the other tile-draw rolls in `render/tiles.rs`. Separately,
+//! the `Main.rand`
 //! draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at `TileDrawing.cs:8038` and
 //! every `NewGore` internal roll) ride the injected `UnifiedRandom main_rand` —
 //! two streams, kept separate (the W4-d60 census precedent).
@@ -22,7 +23,6 @@ use crate::assets;
 use glam::Vec2;
 use tr_core::gore::GorePool;
 use tr_core::lighting::{LightMap, LightStyle};
-use tr_core::tile_light::FastRandom;
 use tr_core::tiledata as td;
 use tr_core::wind;
 use tr_core::{tree, UnifiedRandom, World, TILE_PX};
@@ -35,8 +35,15 @@ use tr_render::SpriteRenderer;
 /// pass (`WorldGen.cs:16708`) is a worldgen-time temporary the later Piles
 /// pass restores (`WorldGen.cs:19609`), so the living-leaf block is solid here
 /// (the generated `TILE_SOLID` already has bit 192 set).
-fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
-    let Some(t) = tile else { return true };
+fn solid_tile(world: &World, tx: i32, ty: i32) -> bool {
+    let Some(t) = world.tile(tx, ty) else {
+        // `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70893`):
+        // an in-bounds null `Main.tile[i, j]` returns true (`:70876-70878`);
+        // an out-of-bounds index throws inside the `try`, the bare `catch`
+        // swallows it and it falls through to `return false`. The dense port
+        // grid has no in-bounds nulls, so `None` is out-of-bounds -> false.
+        return world.in_bounds(tx, ty);
+    };
     t.active()
         && !t.inactive()
         && td::TILE_SOLID.has(t.kind)
@@ -181,10 +188,8 @@ pub(crate) fn emit_liquid_drops(
 ///
 /// RNG: `rand` is the App's PERSISTENT `UnifiedRandom` stand-in for
 /// `TileDrawing._rand` (`TileDrawing.cs:104/:191`). C# steps that one stream
-/// for the leaf/light gates and these drip gates alike; the port splits the
-/// leaf/light arm onto a per-frame `FastRandom` (`render/tiles.rs`'s
-/// `leaf_rng`) — the recorded B1 deviation (this scan is the `_rand`
-/// consumer that keeps the persistent stream).
+/// for the leaf/light gates and these drip gates alike; the foliage pass
+/// (`draw_tree_foliage`) now takes the same object (c20045-c20057).
 /// `main_rand` is the bare global `Main.rand` — the emission runs outside
 /// every `SwapRandom` block (`Main.cs:18012-18086`; draw path `:65046-65081`).
 #[allow(clippy::too_many_arguments)]
@@ -261,7 +266,7 @@ pub(crate) fn emit_liquid_drops_area(
 /// itself is gated on `!Main.gamePaused` (`Lighting.cs:163`).
 #[allow(clippy::too_many_arguments)]
 fn tree_marker_light(
-    rng: &mut FastRandom,
+    rng: &mut UnifiedRandom,
     x: i32,
     y: i32,
     paint: u8,
@@ -353,7 +358,7 @@ pub(crate) fn draw_tree_foliage(
     anim_time: f32,
     wind: &tr_core::wind::Wind,
     tree_counter: f32,
-    rng: &mut FastRandom,
+    rng: &mut UnifiedRandom,
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
     // `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:7934-7937`).
@@ -658,7 +663,7 @@ fn emit_tree_leaves(
     tile_x: i32,
     tile_y: i32,
     grass_x: i32,
-    rng: &mut FastRandom,
+    rng: &mut UnifiedRandom,
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
     emit_effects: bool,
@@ -742,7 +747,7 @@ fn emit_tree_leaves(
     // (`Utils.cs:1891-1895`).
     let tx = (pos.x as i32) >> 4;
     let ty = (pos.y as i32) >> 4;
-    if !solid_tile(world.tile(tx, ty)) {
+    if !solid_tile(world, tx, ty) {
         // `Gore.NewGoreDirect(vector, Utils.RandomVector2(Main.rand, -2, 2),
         // passStyle, 0.7f + Main.rand.NextFloat() * 0.6f)` (`:8043`): the
         // argument draws fire in order — velocity X, velocity Y, then the
@@ -925,19 +930,20 @@ mod tests {
     #[test]
     fn the_mushroom_tree_marker_emits_add_light() {
         // A non-mushroom style neither rolls nor lights.
-        let mut rng = FastRandom::new(7);
-        let mut ref_rng = FastRandom::new(7);
+        let mut rng = UnifiedRandom::new(7);
+        let ref_rng = UnifiedRandom::new(7);
         let mut lights = Vec::new();
         tree_marker_light(&mut rng, 10, 20, 0, 13, 225, true, &mut lights);
         assert!(lights.is_empty());
-        assert_eq!(rng.next_range(0, 1000), ref_rng.next_range(0, 1000));
+        assert_eq!(rng, ref_rng, "style != 14 draws nothing from _rand");
 
         // Style 14, unpainted, live: the light lands on the marker cell.
-        let mut rng = FastRandom::new(7);
-        let mut ref_rng = FastRandom::new(7);
+        let mut rng = UnifiedRandom::new(7);
+        let mut ref_rng = UnifiedRandom::new(7);
         let n = ref_rng.next_range(28, 42) as f32 * 0.005 + (270.0 - 225.0) / 1000.0;
         let mut lights = Vec::new();
         tree_marker_light(&mut rng, 10, 20, 0, 14, 225, true, &mut lights);
+        assert_eq!(rng, ref_rng, "one `_rand.Next(28, 42)` draw");
         assert_eq!(lights.len(), 1);
         let l = lights[0];
         assert_eq!((l.x, l.y), (10, 20));
@@ -946,7 +952,7 @@ mod tests {
         assert!((l.rgb[2] - (0.7 + n)).abs() < EPS, "{:?}", l.rgb);
 
         // Painted: `WorldGen.paintColor(1)` = red (255,0,0)/255.
-        let mut rng = FastRandom::new(7);
+        let mut rng = UnifiedRandom::new(7);
         let mut lights = Vec::new();
         tree_marker_light(&mut rng, 1, 2, 1, 14, 225, true, &mut lights);
         assert_eq!(lights.len(), 1);
@@ -954,13 +960,13 @@ mod tests {
 
         // Paused: `AddLight` is skipped (`Lighting.cs:163`) but the roll still
         // advances `_rand` (DrawTrees is not inside the emit gate).
-        let mut rng = FastRandom::new(7);
-        let mut ref_rng = FastRandom::new(7);
+        let mut rng = UnifiedRandom::new(7);
+        let mut ref_rng = UnifiedRandom::new(7);
         let _ = ref_rng.next_range(28, 42);
         let mut lights = Vec::new();
         tree_marker_light(&mut rng, 1, 2, 0, 14, 225, false, &mut lights);
         assert!(lights.is_empty());
-        assert_eq!(rng.next_range(0, 1000), ref_rng.next_range(0, 1000));
+        assert_eq!(rng, ref_rng);
     }
 
     /// `WorldGen.GetGemTreeFoliageData` / `GetVanityTreeFoliageData` /
@@ -1192,27 +1198,24 @@ mod tests {
         let mut wind = tr_core::wind::Wind::new(7);
         wind.speed_current = 0.0;
         wind.world_surface = f64::INFINITY;
-        // The gate: leaf_frequency(0) = 14000; find a FastRandom seed whose
+        // The gate: leaf_frequency(0) = 14000; find a UnifiedRandom seed whose
         // first next_range(0, 14000) == 0 so the spawn fires deterministically.
-        let mut gate_seed = None;
-        for seed in 0..200_000u64 {
-            let mut probe = FastRandom::new(seed);
-            if probe.next_range(0, wind::leaf_frequency(0.0)) == 0 {
-                gate_seed = Some(seed);
-                break;
-            }
-        }
-        let mut rng = FastRandom::new(gate_seed.expect("a gate-hit seed"));
-        let rng_before = rng.seed;
+        let gate_seed = (0..200_000i32)
+            .find(|&seed| {
+                UnifiedRandom::new(seed).next_range(0, wind::leaf_frequency(0.0)) == 0
+            })
+            .expect("a gate-hit seed");
+        let mut rng = UnifiedRandom::new(gate_seed);
+        let rng_before = rng.clone();
         let mut main_rand = UnifiedRandom::new(7);
         let main_before = main_rand.clone();
         let mut pool = GorePool::new();
         emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
         // The gate consumed exactly one `_rand` draw; nothing else.
-        let mut twin = FastRandom::new(gate_seed.unwrap());
+        let mut twin = UnifiedRandom::new(gate_seed);
         twin.next_range(0, wind::leaf_frequency(0.0));
-        assert_eq!(rng.seed, twin.seed, "_rand: only the gate draw");
-        assert_ne!(rng.seed, rng_before);
+        assert_eq!(rng, twin, "_rand: only the gate draw");
+        assert_ne!(rng, rng_before);
         // Main.rand advanced (the spawn's rolls), and a leaf gore exists.
         assert_ne!(main_rand, main_before, "Main.rand rolled the spawn");
         let live = live_leaves(&pool);
@@ -1239,10 +1242,9 @@ mod tests {
         let mut wind = tr_core::wind::Wind::new(7);
         wind.speed_current = 0.0;
         wind.world_surface = f64::INFINITY;
-        let gate_seed = (0..200_000u64)
+        let gate_seed = (0..200_000i32)
             .find(|&seed| {
-                let mut probe = FastRandom::new(seed);
-                probe.next_range(0, wind::leaf_frequency(0.0)) == 0
+                UnifiedRandom::new(seed).next_range(0, wind::leaf_frequency(0.0)) == 0
             })
             .expect("a leaf gate-hit seed");
         for (top, ground, want_style) in [
@@ -1257,7 +1259,7 @@ mod tests {
             w.tiles[i].frame_x = 22;
             w.tiles[i].frame_y = 198;
             place(&mut w, 10, 24, ground);
-            let mut rng = FastRandom::new(gate_seed);
+            let mut rng = UnifiedRandom::new(gate_seed);
             let mut main_rand = UnifiedRandom::new(7);
             let mut pool = GorePool::new();
             emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
@@ -1280,7 +1282,7 @@ mod tests {
         place(&mut w, 10, 24, 1);
         let g = w.index(10, 24);
         w.tiles[g].flags &= !tr_core::tile::FLAG_ACTIVE;
-        let mut rng = FastRandom::new(gate_seed);
+        let mut rng = UnifiedRandom::new(gate_seed);
         let mut main_rand = UnifiedRandom::new(7);
         let mut pool = GorePool::new();
         emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
@@ -1293,12 +1295,12 @@ mod tests {
         w.tiles[i].frame_x = 22;
         w.tiles[i].frame_y = 198;
         place(&mut w, 10, 24, 633);
-        let mut rng = FastRandom::new(gate_seed);
-        let rng_before = rng.seed;
+        let mut rng = UnifiedRandom::new(gate_seed);
+        let rng_before = rng.clone();
         let mut main_rand = UnifiedRandom::new(7);
         let mut pool = GorePool::new();
         emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
-        assert_eq!(rng.seed, rng_before, "the 1278 gate precedes the roll");
+        assert_eq!(rng, rng_before, "the 1278 gate precedes the roll");
         assert_eq!(live_leaves(&pool).len(), 0);
     }
 
@@ -1358,13 +1360,13 @@ mod tests {
         place(&mut w, 10, 20, 5);
         let mut wind = tr_core::wind::Wind::new(7);
         wind.world_surface = f64::INFINITY;
-        let mut rng = FastRandom::new(3);
-        let before = rng.seed;
+        let mut rng = UnifiedRandom::new(3);
+        let before = rng.clone();
         let mut main_rand = UnifiedRandom::new(7);
         let main_before = main_rand.clone();
         let mut pool = GorePool::new();
         emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, false);
-        assert_eq!(rng.seed, before, "the gate precedes every draw");
+        assert_eq!(rng, before, "the gate precedes every draw");
         assert_eq!(main_rand, main_before);
         assert_eq!(live_leaves(&pool).len(), 0);
     }
@@ -1535,5 +1537,24 @@ mod tests {
             &mut rand, &mut main_rand, &mut pool,
         );
         assert_ne!(rand, before, "the per-draw cadence re-rolls every call");
+    }
+
+    /// c20048: `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70893`):
+    /// an out-of-bounds index throws and the bare catch returns false, so a
+    /// leaf whose spawn point lands outside the world (e.g. a non-branch leaf
+    /// at tile_x 0: pos.x = -8 -> tx = -1) still spawns in C#. Only in-bounds
+    /// null cells are solid (the dense port grid has none).
+    #[test]
+    fn c20048_solid_tile_out_of_bounds_is_not_solid() {
+        let mut w = leaf_world();
+        place(&mut w, 10, 10, 1); // active stone: solid
+        assert!(super::solid_tile(&w, 10, 10));
+        assert!(!super::solid_tile(&w, 11, 10), "inactive cell is not solid");
+        for (tx, ty) in [(-1, 10), (10, -1), (64, 10), (10, 64), (-8, -8)] {
+            assert!(
+                !super::solid_tile(&w, tx, ty),
+                "out of bounds ({tx}, {ty}) is non-solid (C# catch -> false)"
+            );
+        }
     }
 }

@@ -62,6 +62,14 @@ impl InvPulse {
         let b = self.alpha as i64 as u8;
         super::color::tint([b, b, b, b])
     }
+
+    /// The RAW `Main.invAlpha / 255f` (`ItemSlot.cs:2289, 2299`
+    /// `float num6 = Main.invAlpha / 255f;`): the slot glow arms scale both
+    /// `Color.Lerp` endpoints by this un-truncated float before the byte-space
+    /// lerp — not by the byte-quantised `inventory_back` above.
+    pub fn inv_alpha(&self) -> f32 {
+        self.alpha / 255.0
+    }
 }
 
 #[cfg(test)]
@@ -121,6 +129,9 @@ mod tests {
         // The byte truncation: 180.6 -> 180, 239.8 -> 239 (`(byte)` cast).
         p.alpha = 180.6;
         assert_eq!(p.inventory_back(), [180.0 / 255.0; 4]);
+        // The RAW float `Main.invAlpha / 255f` the slot glow arms read keeps
+        // the fraction (`ItemSlot.cs:2289, 2299`).
+        assert_eq!(p.inv_alpha(), 180.6 / 255.0);
         p.alpha = 239.8;
         assert_eq!(p.inventory_back(), [239.0 / 255.0; 4]);
     }

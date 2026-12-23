@@ -363,6 +363,32 @@ mod tests {
             "the wave-5 completion enters the wave-6 win sentinel"
         );
     }
+
+    #[test]
+    fn the_dead_goblin_spots_gate_and_consume_at_the_c_sharp_radii() {
+        // `AnnounceGoblinDeath` / `CanRaiseGoblinsHere` / `RaiseGoblins`
+        // (`DD2Event.cs:695-752`).
+        let mut spots = Vec::new();
+        announce_goblin_death(&mut spots, (100.0, 100.0));
+        announce_goblin_death(&mut spots, (300.0, 100.0));
+        assert!(
+            !can_raise_goblins_here(&spots, (150.0, 150.0)),
+            "two spots < 3"
+        );
+        announce_goblin_death(&mut spots, (100.0, 300.0));
+        assert!(can_raise_goblins_here(&spots, (150.0, 150.0)));
+        // The 850-px `RaiseGoblins` filter (`722500f`) takes every spot
+        // within it and the consumed spots leave the list (`:727-730`).
+        let taken = take_raiseable_goblin_spots(&spots, (150.0, 150.0));
+        assert_eq!(taken.len(), 3);
+        for spot in &taken {
+            assert!(!spots.contains(spot), "the consumed spot leaves the list");
+        }
+        // 850 px exactly (`722500f`) is inside; 850.5 px is outside.
+        let mut edge = vec![(100.0, 100.0), (100.0, 950.5)];
+        let taken = take_raiseable_goblin_spots(&edge, (100.0, 100.0));
+        assert_eq!(taken, vec![(100.0, 100.0)]);
+    }
 }
 
 /// `DD2Event.Difficulty_2_GetEnemiesForWave` (`DD2Event.cs:1134-1162`) —

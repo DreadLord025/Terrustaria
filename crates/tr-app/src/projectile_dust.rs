@@ -1142,9 +1142,8 @@ pub(crate) fn style8_default(
 /// then the dust-172 (977) / dust-229 (1045) at the centre (noGravity, the
 /// `NextVector2Circular(1,1)` + 0.5·vel velocity). The caller owns the
 /// ×0.96 drag.
-// STAGED (the W4-d16 lane owns the machine): the witnesses are the only
-// caller until the merge feeds d16's skip block — the style73 precedent.
-#[allow(dead_code)]
+// WIRED: called by `projectile_ai_misc::ai_super_star_slash` on the live
+// pool (the dispatch threads `DustPool` + `SpawnCtx`).
 pub(crate) fn star_slash_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     let dust_type = if p.kind == 977 { 172 } else { 229 };
     if d.rng.next_range(0, 8) == 0 {
@@ -1168,13 +1167,12 @@ pub(crate) fn star_slash_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     }
 }
 
-/// `:22334-22347` — the 976 Terraprisma slash's dust: the `Next(3)` dust-40
+/// `:22471-22484` — the 976 Terraprisma slash's dust: the `Next(3)` dust-40
 /// trail (noGravity, ×0.5 velocity), then the `localAI[1] == 0` one-shot
 /// 10-dust burst (each with the two `NextFloat` velocity draws). The latch is
 /// the emitter's own (C# `localAI[1] = 1f;` before the loop,
-/// `:22477-22480`).
-// STAGED (the W4-d16 lane owns the machine) — see `star_slash_dust`.
-#[allow(dead_code)]
+/// `:22477-22479`).
+// WIRED: called by `projectile_ai_misc::ai_super_star_slash` (:2113).
 pub(crate) fn star_slash_976(p: &mut Projectile, world: &World, d: &mut ProjDust) {
     if d.rng.next_range(0, 3) == 0 {
         let idx = d.new_dust_direct(
@@ -1208,7 +1206,7 @@ pub(crate) fn star_slash_976(p: &mut Projectile, world: &World, d: &mut ProjDust
                 Color::default(),
                 0.7,
             );
-            // `:22345` — the velocity: SafeNormalize(UnitY).RotatedBy(
+            // `:22482` — the velocity: SafeNormalize(UnitY).RotatedBy(
             // NextFloat·2π·0.25) · (NextFloat·3). TWO NextFloat draws.
             let angle = d.rng.next_float() * (std::f32::consts::PI * 2.0) * 0.25;
             let mag = d.rng.next_float() * 3.0;
@@ -1223,7 +1221,8 @@ pub(crate) fn star_slash_976(p: &mut Projectile, world: &World, d: &mut ProjDust
 
 // ---------------------------------------------------------------------------
 // Coverage phase — the `Kill_Bombs_DoUsualKillCode` dust tail
-// (`Projectile.cs:78211-78533`, 15 sites :78227-78508). THE smallest
+// (`Projectile.cs:79387-80282`, the bomb dust/gore sites :79958-80282,
+// bomb family :80078-80132). THE smallest
 // genuinely unclaimed window (docs/research/231-proj-dust-coverage.md,
 // was 125 — the registry-150 rename):
 // g65's Kill() span ends at :77262, g16 owns only the GORE sites here
@@ -1239,21 +1238,20 @@ pub(crate) fn star_slash_976(p: &mut Projectile, world: &World, d: &mut ProjDust
 // `scarab_bomb_gores` replace the TYPE-only draws at the merge, the same
 // stream slot; the `Next(10,31)`/`Next(-20,21)` kicks join there).
 //
-// `Resize` (`Projectile.cs:22353-22359`) recentres on the OLD centre; the
+// `Resize` (`Projectile.cs:22490-22496`) recentres on the OLD centre; the
 // callers resize BEFORE these emitters (the box the dust reads is the
 // resized one). The C#'s `(float)(base.width / 2)` is INTEGER division
 // widened — the port's `((p.w as i32) / 2) as f32` keeps it.
 // ---------------------------------------------------------------------------
 
-/// `:78338-78350` — the bomb family's dust (the C# `:78329` kind list
-/// 28/30/37/75/102/164/397/517/516/519): 20× dust-31 (scale 1.5, ×1.4
+/// `:80087-80099` — the bomb family's dust (the C# `:80078` kind list
+/// 28/1136/30/37/75/102/164/397/517/516/519): 20× dust-31 (scale 1.5, ×1.4
 /// velocity), then 10× the pair (dust-`num84` scale 2.5 noGravity ×5 +
-/// scale 1.5 ×3). `num84` is 6 (the C#'s `type == 773` override at `:78334`
-/// is DEAD inside this arm — 773 takes the `:78211` branch first; kept as
-/// the caller's constant). The caller ran `Resize(22, 22)` (`:78332`).
+/// scale 1.5 ×3). `num84` is 6 (the C#'s `type == 773` override at `:80083`
+/// is DEAD inside this arm — 773 takes the `:79958` branch first; kept as
+/// the caller's constant). The caller ran `Resize(22, 22)` (`:80081`).
 /// WIRED through `explode_bomb_wired` (the port's kind gate admits
-/// 28/37/516/519 + the grenades 30/397/517; the 75/102/164 halves are
-/// cited — 75 unrowed, 102/164 are blast rows the gate refuses).
+/// 28/37/516/519/1136 bombs, the grenades 30/397/517, and 102/75/164).
 pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..20 {
         let idx = d.new_dust(
@@ -1300,22 +1298,22 @@ pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) 
         );
         d.pool.slot_mut(idx).velocity *= 3.0;
     }
-    // `:78351-78366` — the four corner gores' TYPE + kick rows belong to
-    // `projectile_gore_f::goblin_bomb_gores`, which the Kill-host's
+    // `:80100-80115` — the four corner gores' TYPE + kick rows belong to
+    // `projectile_gore_o::bomb_corner_gores`, which the Kill-host's
     // `gore_death_arms` runs after this dust lane (same tick, same pass
     // stream). Drawing them here too would double-consume the four
-    // `Next(61,64)` values, so the dust lane stops at the `:78350` pair.
+    // `Next(61,64)` values, so the dust lane stops at the `:80099` pair.
 }
 
-/// `:78405-78417` — the big bomb's dust (the C# `:78384` kind list
+/// `:80154-80166` — the big bomb's dust (the C# `:80133` kind list
 /// 29/108/470/637/1002/1086/1087): 50× dust-31 (scale 2, ×1.4 velocity),
 /// then 80× the pair (dust-6 scale 3 noGravity ×5 + scale 2 ×3). The caller
-/// resized first (the 29: 200×200 `:78389-78394`; the 1086/1087: 240×240
-/// `:78398-78403`; the rest keep the `PrepareBombToBlow` box). WIRED through
-/// `explode_bomb_wired` for the dynamite 29 (the arm's 200×200 resize lands
-/// before the burst and the 10×10 shrink after it); the 108/470/637/1002/
-/// 1086/1087 halves cited (108 rowed but the gate refuses it, the rest
-/// unrowed).
+/// resized first (the 29: 200×200 `:80136-80144`; the 1086/1087: 240×240
+/// `:80145-80153`; the rest keep the `PrepareBombToBlow` box). WIRED through
+/// `explode_bomb_wired` for the dynamite 29 and the 108 (EXPLOSIVES_BLAST)
+/// (the 29's 200×200 resize lands before the burst and the 10×10 shrink
+/// after it); the 470/637/1002/1086/1087 halves cited (the gate refuses
+/// them).
 pub(crate) fn big_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..50 {
         let idx = d.new_dust(
@@ -1362,21 +1360,22 @@ pub(crate) fn big_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
         );
         d.pool.slot_mut(idx).velocity *= 3.0;
     }
-    // `:78418-78436` — the 2×4 boulder gores' TYPE + kick rows belong to
-    // `projectile_gore_f::dynamite_boulder_gores`, which the Kill-host's
+    // `:80167-80185` — the 2×4 boulder gores' TYPE + kick rows belong to
+    // `projectile_gore_o::big_bomb_gores`, which the Kill-host's
     // `gore_death_arms` runs after this dust lane (same tick, same pass
     // stream). Drawing the eight `Next(61,64)` values here too would
     // double-consume them.
 }
 
 // ---------------------------------------------------------------------------
-// Coverage batch B — the STAGED nine (the window's unrowed / host-gap half).
-// The e3 `star_slash_dust` precedent: emitters + draw-mirror witnesses land
-// now, the wiring rides the rows/host wave. Keep-one: g16 wave-O's
-// `scarab_bomb_gores`/`confetti_bomb_gores` replace the TYPE-only draws.
+// Coverage batch B — the scarab/confetti/acorn bomb-kill emitters.
+// WIRED: `projectile.rs`'s `gore_death_arms` runs `scarab_bomb_dust` /
+// `confetti_bomb_dust` ahead of their gore rows, and the death hook's 1088
+// arm runs `acorn_bomb_dust` ahead of the plant/drop tail (C# body order).
+// Keep-one: the gore rows (`projectile_gore_o`) own the gore TYPE draws.
 // ---------------------------------------------------------------------------
 
-/// `GetScarabBombDigDirectionSnap8` (`Projectile.cs:70502-70515`) — the
+/// `GetScarabBombDigDirectionSnap8` (`Projectile.cs:71596-71610`) — the
 /// 8-way dig snap from the owner's centre: the sign pair (X/Y each −1 when
 /// the direction component is > 0, else +1), then the dominant-axis zeroing
 /// (|X| > 2|Y| → Y = 0; |Y| > 2|X| → X = 0). `dir` is
@@ -1395,15 +1394,16 @@ pub(crate) fn scarab_dig_snap(dir: Vec2) -> Vec2 {
     snap
 }
 
-/// `:78224-78284` — the 773 scarab bomb's dust (STAGED — 773 unrowed, the
+/// `:79958-80077` — the 773 scarab bomb's dust (WIRED: `gore_death_arms`
+/// runs it after `Resize(80, 80)` and before `scarab_bomb_gores`; the
 /// `GetScarabBombDigDirectionSnap8` player seam is the caller's). The caller
-/// ran `Resize(80, 80)` (`:78224`). `num70` = the snap's rotation + π/2
-/// (`:78215` — the `:78213` DirectionTo+π line is DEAD, overwritten before
-/// any read). Three blocks:
+/// ran `Resize(80, 80)` (`:79973`). `num70` = the snap's rotation + π/2
+/// (`:79964` — the `:79961-79962` DirectionTo+π line is DEAD, overwritten
+/// before any read). Three blocks:
 /// 1. 60× dust-31 Direct scale 2: Y −0.5, ×1.2, Black×0.9; the `Next(2)`
 ///    gate → scale 0.5 + fadeIn `1 + Next(10)·0.1` + Black×0.8.
 /// 2. 30× the dust-59 triple: the first noGravity + the BASE velocity-X
-///    clamp (`:78242-78245` — a behaviour write, kept per-iteration; after
+///    clamp (`:79991-79994` — a behaviour write, kept per-iteration; after
 ///    the first clamp |X| = 0.25 so the rest no-op), Y −0.5, fadeIn 1.2,
 ///    ×8, RotatedBy(num70); the second scale 1.5 ×2 rotated Y −1.5; the
 ///    third scale 1.5 noGravity Y−− fadeIn 2 ×4 rotated.
@@ -1416,18 +1416,17 @@ pub(crate) fn scarab_dig_snap(dir: Vec2) -> Vec2 {
 ///    internals, fadeIn 2 + noGravity, `vel *= num73 + NextFloat·0.6`,
 ///    `Y -= num73·0.8`, rotated, then the dig push — the axis-aligned snap
 ///    (|X|+|Y| == 1) takes `NextFloat·11 + 6`, the diagonal `NextFloat·7 + 5`.
-/// The four gore TYPE draws (`:78292`) stay; the `Resize(10,10)` + the
-/// owner-gated dig walk (`:78298-78327`) are the host wave's.
-// STAGED (773 unrowed) — the witnesses are the only caller until the row +
-// the player-centre seam land (the star_slash_dust precedent).
-#[allow(dead_code)]
+/// The four gore TYPE draws (`:80041`) stay on the gore row
+/// (`scarab_bomb_gores`); the `Resize(10,10)` + the owner-gated dig walk
+/// (`:80047-80077`) are the host's.
+// WIRED — see the batch-B header.
 pub(crate) fn scarab_bomb_dust(
     p: &mut Projectile,
     world: &World,
     d: &mut ProjDust,
     dig_snap: Vec2,
 ) {
-    // `:78215` — num70 = snap.ToVector2().ToRotation() + π/2. ToRotation is
+    // `:79964` — num70 = snap.ToVector2().ToRotation() + π/2. ToRotation is
     // the DOUBLE atan2 cast to f32 (`Utils.cs:1655-1658`).
     let num70 = (dig_snap.y as f64).atan2(dig_snap.x as f64) as f32
         + std::f32::consts::FRAC_PI_2;
@@ -1455,7 +1454,7 @@ pub(crate) fn scarab_bomb_dust(
             0.0, 0.0, 100, Color::default(), 1.0,
         );
         d.pool.slot_mut(idx).no_gravity = true;
-        // `:78242-78245` — the BASE velocity clamp (behaviour, per dust).
+        // `:79991-79994` — the BASE velocity clamp (behaviour, per dust).
         if p.vel.x.abs() > 0.25 {
             p.vel.x *= 0.25 / p.vel.x.abs();
         }
@@ -1483,11 +1482,11 @@ pub(crate) fn scarab_bomb_dust(
         dust.velocity *= 4.0;
         dust.velocity = crate::bow_launch::rotated_by(dust.velocity, num70 as f64);
     }
-    // `:78261` — the axis-aligned flag for the dig push.
+    // `:80010` — the axis-aligned flag for the dig push.
     let flag = dig_snap.x.abs() + dig_snap.y.abs() == 1.0;
     for num73 in 1..=3 {
         let num74 = std::f32::consts::PI * 2.0 * d.rng.next_float();
-        // `:78265` — the C#'s f32 `num75 += 1f/12f` accumulation: 1/12
+        // `:80014` — the C#'s f32 `num75 += 1f/12f` accumulation: 1/12
         // rounds UP in f32, so the 12th sum stays below 1.0 — the loop runs
         // THIRTEEN iterations (the drift included; the cluster-ring
         // convention, the witness pins it).
@@ -1515,24 +1514,21 @@ pub(crate) fn scarab_bomb_dust(
             t += 1.0f32 / 12.0f32;
         }
     }
-    // `:78292` — the four gores' TYPE arguments (g16 wave-O's
-    // `scarab_bomb_gores`, the keep-one; the dig-push vector3 is its seam).
-    for _ in 0..4 {
-        let _ = d.rng.next_range(61, 64);
-    }
+    // `:80041` — the four gores' TYPE draws belong to `scarab_bomb_gores`
+    // (the gore row runs right after this emitter, the keep-one).
 }
 
-/// `:78455-78469` — the 588 confetti bomb's dust (STAGED — 588 unrowed).
+/// `:80198-80218` — the 588 confetti bomb's dust (WIRED: `gore_death_arms`
+/// runs it after `Resize(22, 22)` and before `confetti_bomb_gores`).
 /// The caller recentered (`position = Center; width = height = 22;
-/// Center = position`, `:78452-78454` — `p.pos` IS the pre-resize centre,
+/// Center = position`, `:80201-80203` — `p.pos` IS the pre-resize centre,
 /// the g16 wave-O note). 8× dust `219 + Next(5)` (the TYPE argument draw
 /// BEFORE the internals; ×1.4 velocity, fadeIn 1, noGravity), then 15× the
 /// pair `139 + Next(4)` (scale 1.6 noGravity ×5 / scale 1.9 ×3, alpha 0).
-/// The four INDEPENDENT `Next(2)` gore gates follow (`:78470-78497`), each
-/// taken → one `Next(276,283)` confetti TYPE draw (g16's
+/// The four INDEPENDENT `Next(2)` gore gates follow (`:80219-80246`), each
+/// taken → one `Next(276,283)` confetti TYPE draw (owned by
 /// `confetti_bomb_gores`, the keep-one — NOT the corner 61-64 range).
-// STAGED (588 unrowed) — see `scarab_bomb_dust`.
-#[allow(dead_code)]
+// WIRED — see the batch-B header.
 pub(crate) fn confetti_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..8 {
         let dust_type = 219 + d.rng.next_range(0, 5);
@@ -1561,25 +1557,20 @@ pub(crate) fn confetti_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust
         );
         d.pool.slot_mut(idx).velocity *= 3.0;
     }
-    // `:78470-78497` — the four independent gates (the bodies are g16's).
-    for _ in 0..4 {
-        if d.rng.next_range(0, 2) == 0 {
-            let _ = d.rng.next_range(276, 283);
-        }
-    }
+    // `:80219-80246` — the four independent `Next(2)` gates + `Next(276,283)`
+    // confetti TYPE draws belong to `confetti_bomb_gores` (the gore row runs
+    // right after this emitter, the keep-one).
 }
 
-/// `:78506-78513` — the 1088 acorn's dust (STAGED — the row exists, but the
-/// port's generic `kill()` does not run the aiStyle-16 `Kill_Bombs` tail for
-/// non-detonated deaths: the host gap is the wiring wave's). 10× dust-2 at
-/// the Centre in a 10×10 box: noGravity, `vel ×2 −= oldVel·0.3`, then the
+/// `:80250-80262` — the 1088 acorn's dust (WIRED: the kill pass's 1088 arm
+/// in `projectile.rs` calls it before the owner-gated plant/drop). 10× dust-2
+/// at the Centre in a 10×10 box: noGravity, `vel ×2 −= oldVel·0.3`, then the
 /// POST-spawn scale draw `+= Next(150)·0.001`. `old_vel` is
 /// `base.oldVelocity` (the last sub-step's start velocity — the pass's
 /// `old_velocity` latch, the `special_arrow_kill` precedent). The
-/// `SoundEngine.PlaySound(0, Center)` cue (`:78505`) is the sound lane's
-/// skip; the owner-gated acorn plant (`:78514-78531`) is the host wave's.
-// STAGED (the host gap) — see `scarab_bomb_dust`.
-#[allow(dead_code)]
+/// `SoundEngine.PlaySound(0, Center)` cue (`:80254`) is the sound lane's
+/// skip; the owner-gated acorn plant (`:80263-80281`) is the host's.
+// WIRED — see the batch-B header.
 pub(crate) fn acorn_bomb_dust(
     p: &Projectile,
     world: &World,
@@ -1638,7 +1629,7 @@ fn hsl_color(h: f32, s: f32, l: f32) -> Color {
 // activation-order table).
 // ---------------------------------------------------------------------------
 
-/// `:56042-56055` — the 1006 ShimmerArrow's rainbow sparkle (AI_001, WIRED
+/// `:57005-57018` — the 1006 ShimmerArrow's rainbow sparkle (AI_001, WIRED
 /// on this base — `special_arrows::step`'s flight-counter tail): the
 /// `Next(8)` gate every tick, the wet-halved ×1.25 velocity, the
 /// `NextVector2Circular(4,4)` point (TWO draws), the hue `NextFloat`
@@ -1668,9 +1659,10 @@ pub(crate) fn ai001_shimmer_sparkle_1006(p: &Projectile, world: &World, d: &mut 
     cd.scale -= 0.3;
 }
 
-/// `:56746-56752` — the 981 SilverBullet's 1-in-6 dust-279 drip (AI_001,
-/// STAGED — no row on this base; the bullet-side row wave activates it at
-/// the fade-chain slot AFTER the 265/355 arms, BEFORE the 357 trail):
+/// `:57709-57715` — the 981 SilverBullet's 1-in-6 dust-279 drip (AI_001,
+/// WIRED — `projectile_special_bullets::step_dust` calls this at the
+/// fade-chain slot, between the 265/355 arms and the 357 trail, replacing
+/// the count-only `Next(6)` skip):
 /// `noLightEmittance` (the pool carries the field), noGravity, ×0.2.
 pub(crate) fn ai001_silver_bullet_drip_981(p: &Projectile, world: &World, d: &mut ProjDust) {
     if p.kind != 981 || d.rng.next_range(0, 6) != 0 {
@@ -1694,9 +1686,9 @@ pub(crate) fn ai001_silver_bullet_drip_981(p: &Projectile, world: &World, d: &mu
     dust.velocity *= 0.2;
 }
 
-/// `:29238-29303` — the 1042 ShimmerGunStream's six-point dust-324 trail
-/// (aiStyle-60's `type == 1042` tail, STAGED — the row + machine are W4-d6's
-/// `projectile_ai_guns` side, dust-skipped there; the g63 doc-66 census row
+/// `:29638-29716` — the 1042 ShimmerGunStream's six-point dust-324 trail
+/// (aiStyle-60's `type == 1042` tail, WIRED — `projectile_ai_guns.rs`
+/// calls this at the live 1042 tail; the g63 doc-66 census row
 /// mis-lists these two sites under the 358 — the emitter census correction
 /// is in research/231, was 125). Per point: THREE independent Next(2) alpha+25
 /// gates, noGravity, vel×0.3 + vel×0.5, position = Centre − v·i/6, vel×0.2,
@@ -1873,7 +1865,7 @@ pub(crate) fn style86_ice_mist_ring_464(p: &Projectile, world: &World, d: &mut P
     let (cx, cy) = p.center();
     let spin = crate::bow_launch::rotated_by(
         Vec2::new(0.0, -720.0),
-        p.vel.y.atan2(p.vel.x) as f64,
+        (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64,
     ) * (p.ai[0] % 45.0 / 45.0);
     for k in 0..6 {
         // `:31892` — `(float)num706 * ((float)Math.PI * 2f) / 6f` is FLOAT
@@ -5852,10 +5844,11 @@ mod tests {
         assert_eq!(scarab_dig_snap(Vec2::new(-1.0, 1.0)), Vec2::new(1.0, -1.0));
     }
 
-    /// W4-e3 coverage batch B — `:79974-80046`: the scarab's 60 smoke +
+    /// W4-e3 coverage batch B — `:79974-80033`: the scarab's 60 smoke +
     /// 30×3 triple + 3×13 ring dusts (the f32 1/12 drift runs THIRTEEN per
-    /// ring) + the four gore TYPE draws. The base velocity-X clamp fires
-    /// once (|4| > 0.25 → 0.25, the rest no-op). Mirrored on a twin stream.
+    /// ring). The four gore TYPE draws belong to `scarab_bomb_gores` (the
+    /// keep-one). The base velocity-X clamp fires once (|4| > 0.25 → 0.25,
+    /// the rest no-op). Mirrored on a twin stream.
     /// WRITTEN NOT RUN.
     #[test]
     fn w4_e3_cov_scarab_bomb_dust_full_sequence() {
@@ -5954,9 +5947,6 @@ mod tests {
             }
             assert_eq!(steps, 13, "the f32 1/12 drift runs thirteen");
         }
-        for _ in 0..4 {
-            let _ = mirror.next_range(61, 64);
-        }
         assert_eq!(active(&pool).len(), 60 + 90 + 39, "60 + 30×3 + 3×13");
         for i in 0..active(&pool).len() {
             assert_eq!(pool.slot(i).position, mpool.slot(i).position);
@@ -5970,10 +5960,10 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage batch B — `:80198-80247`: the confetti's 8 type-rolled
+    /// W4-e3 coverage batch B — `:80204-80218`: the confetti's 8 type-rolled
     /// (219+Next(5)) + 15×2 pair (139+Next(4)) dusts, the type arg BEFORE
-    /// the internals, then the four independent Next(2) gates each with a
-    /// Next(276,283) when taken. Mirrored. WRITTEN NOT RUN.
+    /// the internals; the four independent Next(2) gates + Next(276,283)
+    /// types belong to `confetti_bomb_gores` (the keep-one). Mirrored.
     #[test]
     fn w4_e3_cov_confetti_bomb_dust_type_rolls_and_gates() {
         let w = world();
@@ -6013,11 +6003,6 @@ mod tests {
                 0.0, 0.0, 0, Color::default(), 1.9,
             );
             mpool.slot_mut(idx).velocity *= 3.0;
-        }
-        for _ in 0..4 {
-            if mirror.next_range(0, 2) == 0 {
-                let _ = mirror.next_range(276, 283);
-            }
         }
         assert_eq!(active(&pool).len(), 38, "8 + 15×2");
         for i in 0..8 {

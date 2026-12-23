@@ -808,6 +808,12 @@ impl App {
             // `Main.musicVolume` — the tracked `SoundType.Music` slider
             // (`ActiveSound.cs:160-162`), mirrored next to the listener.
             self.audio.set_music_volume(self.settings.music_volume);
+            // `Main.starGame` — the Everything seed (`WorldGen.cs:11238-11241`,
+            // the port's `SeedFlags::ZENITH`, same derivation as
+            // `world_sim/weather.rs`), read by the case-37/38 volume arms
+            // (`LegacySoundPlayer.cs:1340`/`:1350-1353`). AUDIT-4 c3938-c3940.
+            self.audio
+                .set_star_game(self.world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
 
             // `SoundEngine.Update` (`SoundEngine.cs:48-68`, S1-E-23): the pause
             // edge (`FocusHelper.PauseSounds` = `!GameplayActive && netMode == 0`,

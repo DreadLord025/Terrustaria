@@ -623,13 +623,13 @@ mod tests {
         assert_eq!(t.extra_updates, 2, "`MaxUpdates = 3` (`:6938`)");
         assert_eq!(t.time_left, 90);
         assert_eq!(t.alpha, 255);
-        // The TrailingMode-0 ring entries (`ProjectileID.cs:521`).
+        // The TrailingMode-0 ring entries (`ProjectileID.cs:385`).
         for k in MOONLORD_SHOT_KINDS {
             assert_eq!(crate::projectile::trailing_mode(k), 0, "kind {k}");
         }
     }
 
-    /// The flag3 membership (`:56018`/`:56019`): the 638/639 rest, the 640
+    /// The flag3 membership (`:56981`/`:56982`): the 638/639 rest, the 640
     /// counts. The 639's ai[0] must hold the latched velocity X, not a
     /// counter — one tick at (10, 0) leaves ai = [10, 0].
     #[test]
@@ -637,19 +637,19 @@ mod tests {
         let w = air();
         let mut b = shot(MOONLORD_BULLET);
         tick(&mut b, &w);
-        assert_eq!(b.ai[0], 0.0, "the 638 rests (`:56018`)");
+        assert_eq!(b.ai[0], 0.0, "the 638 rests (`:56981`)");
         let mut a = shot(MOONLORD_ARROW);
         tick(&mut a, &w);
-        assert_eq!(a.ai[0], 10.0, "the latched vx (`:55421`)");
+        assert_eq!(a.ai[0], 10.0, "the latched vx (`:56370`)");
         assert_eq!(a.ai[1], 0.0);
-        assert_eq!(a.local_ai[0], 1605.0, "the latched Centre.X (`:55419`)");
+        assert_eq!(a.local_ai[0], 1605.0, "the latched Centre.X (`:56368`)");
         assert_eq!(a.local_ai[1], 805.0);
         let mut t = shot(MOONLORD_ARROW_TRAIL);
         tick(&mut t, &w);
         assert_eq!(t.ai[0], 1.0, "the 640 counts (not on the C# list)");
     }
 
-    /// 638 (`:55866-55874`): the byte-truncated speed fade — speed 10 →
+    /// 638 (`:56829-56837`): the byte-truncated speed fade — speed 10 →
     /// `(byte)(10.0 * 0.3)` = 3 per tick; 255 → 252 after one tick.
     #[test]
     fn the_bullet_fades_by_the_truncated_speed_product() {
@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(p.alpha, 0);
     }
 
-    /// 639 (`:57542-57548`): the gravity starts at `timeLeft <= 76` — at
+    /// 639 (`:58507-58513`): the gravity starts at `timeLeft <= 76` — at
     /// the 90 spawn it flies straight; the latch fires once only.
     #[test]
     fn the_arrow_drops_only_after_fourteen_sub_steps() {
@@ -675,19 +675,19 @@ mod tests {
         let mut p = shot(MOONLORD_ARROW);
         tick(&mut p, &w); // timeLeft 90 > 76 — no gravity
         assert_eq!(p.vel.y, 0.0);
-        assert_eq!(p.alpha, 230, "the fade 25 (`:55424`)");
+        assert_eq!(p.alpha, 230, "the fade 25 (`:56373`)");
         p.time_left = 76;
         p.vel = Vec2::new(10.0, 0.0);
         tick(&mut p, &w);
-        assert_eq!(p.vel.y, 0.1, "`timeLeft <= 76` → +0.1 (`:57546`)");
+        assert_eq!(p.vel.y, 0.1, "`timeLeft <= 76` → +0.1 (`:58511`)");
         // The latch does not re-fire (localAI non-zero).
         assert_eq!(p.local_ai[0], 1605.0);
     }
 
-    /// 640 (`:18308-18316`): the first blocked move sticks — localAI[1]
-    /// jumps to 2, one last `TileCollision`-clipped step (`:17849`: the move
+    /// 640 (`:18324-18332`): the first blocked move sticks — localAI[1]
+    /// jumps to 2, one last `TileCollision`-clipped step (`:17865`: the move
     /// shrinks to the gap left in front of the wall), velocity zeroed. The
-    /// subsequent steps integrate freely (the `:17590` collision skip).
+    /// subsequent steps integrate freely (the `:17604` collision skip).
     #[test]
     fn the_trail_sticks_on_the_first_blocked_move() {
         let mut w = air();
@@ -701,13 +701,13 @@ mod tests {
         let mut p = shot(MOONLORD_ARROW_TRAIL);
         p.pos = Vec2::new(1620.0, 800.0);
         tick(&mut p, &w);
-        assert_eq!(p.local_ai[1], 2.0, "the stick latch (`:18312`)");
-        // `:17849` clips `velocity` to `tile.X - (pos.X + width)` = 1632 - 1630
-        // = 2, and `:18313` adds THAT (not the requested 10, not a zeroed
+        assert_eq!(p.local_ai[1], 2.0, "the stick latch (`:18328`)");
+        // `:17865` clips `velocity` to `tile.X - (pos.X + width)` = 1632 - 1630
+        // = 2, and `:18329` adds THAT (not the requested 10, not a zeroed
         // axis): 1620 + 2. (The old boolean `collides_rect` zeroed the axis
         // and lost the 2 px residual the original keeps.)
-        assert_eq!(p.pos, Vec2::new(1622.0, 800.0), "the clipped last step (`:18313`)");
-        assert_eq!(p.vel, Vec2::ZERO, "the velocity zeroes (`:18314`)");
+        assert_eq!(p.pos, Vec2::new(1622.0, 800.0), "the clipped last step (`:18329`)");
+        assert_eq!(p.vel, Vec2::ZERO, "the velocity zeroes (`:18330`)");
         assert!(p.active);
         // At rest: the hook resets ai[0] then the counter increments (→ 1,
         // never 15 — a stuck trail takes no gravity); the ring is not yet
@@ -734,10 +734,10 @@ mod tests {
         p.old_pos[..p.trail_len].fill(Vec2::new(1600.0, 800.0));
         tick(&mut p, &w);
         assert!(!p.active, "the all-equal Kill (`:56399`)");
-        assert_eq!(p.kill_time_left, 90, "the Kill() `num` capture (`:70649`)");
+        assert_eq!(p.kill_time_left, 90, "the Kill() `num` capture (`:71798`)");
     }
 
-    /// The pool seam: the 640's `ai[1]` countdown (`:16679-16683`) skips
+    /// The pool seam: the 640's `ai[1]` countdown (`:16713-16717`) skips
     /// whole sub-steps — a trail spawned with ai[1] = 3 runs NO AI and pays
     /// NO timeLeft until the counter drains (3 sub-steps = 1 update at
     /// extraUpdates 2).
@@ -769,10 +769,10 @@ mod tests {
         assert!(pool.slots()[slot].pos.x > 1600.0, "the AI runs after the wait");
     }
 
-    /// The 639's death hook (`:73431-73452`): a tile-killed arrow spawns
+    /// The 639's death hook (`:74827-74850`): a tile-killed arrow spawns
     /// its 640 ghost at the latched centre with the latched velocity and
     /// `ai1 = timeLeft + 1` (+1 more when the free slot sits above the
-    /// update loop index, `:73446-73449`).
+    /// update loop index, `:74843-74846`).
     #[test]
     fn the_arrow_death_spawns_its_trail() {
         let mut w = air();
@@ -798,7 +798,7 @@ mod tests {
             .slots()
             .iter()
             .find(|p| p.active && p.kind == MOONLORD_ARROW_TRAIL)
-            .expect("the Kill() trail spawn (`:73451`)");
+            .expect("the Kill() trail spawn (`:74848`)");
         // The C# passes the latched Centre (`localAI[0..1]`, `:74848`) and
         // `NewProjectile` recentres it to the top-left
         // (`position = X - width * 0.5f`, `Projectile.cs:10943-10944`), so the
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(trail.ai[1], 89.0, "`num + 1` + the bump − 3 same-tick sub-steps");
     }
 
-    /// The on-hit decay (`:14177-14180`): every landed hit multiplies the
+    /// The on-hit decay (`:14169-14172`): every landed hit multiplies the
     /// shot's damage by 0.96 with the C# `(int)` truncation — 100 → 96.
     #[test]
     fn the_landed_hit_decays_the_damage() {

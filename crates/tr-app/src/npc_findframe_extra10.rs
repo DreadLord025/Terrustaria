@@ -930,6 +930,13 @@ mod tests {
         i.direction = -1;
         find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
         assert_eq!((s.row, s.counter), (2, 0.0));
+        // The mirrored backpedal pin: direction +1 + vx -2 → row 2
+        // (both operands of NPC.cs:77310).
+        let mut s = FrameState { row: 1, counter: 9.0, ..Default::default() };
+        let mut i = input(-2.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
+        assert_eq!((s.row, s.counter), (2, 0.0));
         // The idle snap resets BOTH the row and a non-zero counter.
         let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &input(0.0, 0.0));

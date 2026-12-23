@@ -5337,6 +5337,7 @@ fn player_draw_layers_with_shadow(
         c_front: acc.c_front,
         c_waist: acc.c_waist,
         c_shoe: acc.c_shoe,
+        c_flame_waker: acc.c_flame_waker,
         c_balloon: acc.c_balloon,
         c_balloon_front: acc.c_balloon_front,
         c_floating_tube: acc.c_floating_tube,
@@ -14361,6 +14362,24 @@ pub(crate) fn draw_npcs(
 #[cfg(test)]
 mod anchor_tests {
     use super::*;
+
+    /// Audit 4 p01665 — the generic glow pass consumes `npc_glow::NPC_GLOW_RECORDS`:
+    /// every census plan's mask resolves to its `Glow_{mask}` sheet key, and the
+    /// dedicated arms (427/426/416/520/541) stay outside the generic pass.
+    #[test]
+    fn p01665_npc_glow_overlays_consume_the_census() {
+        for npc in [
+            24u16, 392, 395, 394, 399, 405, 411, 412, 413, 414, 415, 417, 418, 419, 518, 533,
+            639, 646, 653, 654, 160, 209, 344, 346, 315, 437, 472,
+        ] {
+            let plan = crate::npc_glow::body_glow_plan(npc, 0).unwrap();
+            let name = npc_glow_sheet_name(plan.mask).expect("census mask has a Glow_ key");
+            assert_eq!(name, format!("Glow_{}", plan.mask), "npc {npc}");
+        }
+        for npc in [427u16, 426, 416, 520, 541, 568, 548] {
+            assert!(crate::npc_glow::body_glow_plan(npc, 0).is_none(), "npc {npc}");
+        }
+    }
 
     /// W4-d42 rotation census (research/238 §7) — the draw gate CONSUMES
     /// the writers: the seven IN kinds' ported machines write `rotation`

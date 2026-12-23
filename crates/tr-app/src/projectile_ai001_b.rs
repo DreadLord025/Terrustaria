@@ -255,6 +255,21 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Dormant reference-arm dust helper (the 259/270/325/389/436/438 arms are
+/// owned by slice A — [`covers`] never dispatches them): the six `Main.rand`
+/// draws `Dust.NewDust`'s default block spends after a successful allocation
+/// (`Dust.cs:153-193`). Kept only so the dead reference arms compile; every
+/// LIVE slice-B kind spawns through [`spawn_dust`] on the real `DustPool`
+/// (off-screen cull + pressure bands + per-type tweaks included).
+pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(1); // position.X (`num2 - 4`)
+    let _ = rng.next_max(1); // position.Y (`num3 - 4`)
+    let _ = rng.next_range(-20, 21); // velocity.X
+    let _ = rng.next_range(-20, 21); // velocity.Y
+    let _ = rng.next_max(3); // frame.Y
+    let _ = rng.next_range(-20, 21); // scale
+}
+
 /// `PortalHelper.GetPortalColor(owner, (int)ai[0])` (`PortalHelper.cs:380-394`)
 /// with the alpha forced to 255 (`Projectile.cs:55015`/`:55052`): the
 /// single-player `netMode == 0` colour through the teleport-dust helper.
@@ -500,15 +515,15 @@ pub(crate) fn step_dust(
             }
         }
     }
-    // `:54150-54174` — the Brain Scrambler (436): the ai[1] sound latch
+    // `:55090-55114` — the Brain Scrambler (436): the ai[1] sound latch
     // (Item12 skipped), the alpha fade 40, `spriteDirection = direction`,
-    // the 4-frame cycle at 3 ticks/frame, the light (`:54173`, skipped).
+    // the 4-frame cycle at 3 ticks/frame, the light (`:55113`, skipped).
     // `base.direction` is the persisted facing (updated after each
     // `HandleMovement`); the AI reads the PREVIOUS tick's value.
     if p.kind == BRAIN_SCRAMBLER {
         if p.ai[1] == 0.0 {
             p.ai[1] = 1.0;
-            // SoundID.Item12 (`:54155`) — no sound layer, skipped.
+            // SoundID.Item12 (`:55095`) — no sound layer, skipped.
         }
         p.alpha -= 40;
         if p.alpha < 0 {
@@ -524,29 +539,19 @@ pub(crate) fn step_dust(
             }
         }
     }
-    // `:54772-54828` — the Martian laser group (440/449/606); 449 is the
-    // slice-B member: the alpha fade 25, the light (`:54788`, skipped), the
-    // localAI[0] flight-time ramp — +3/tick while ai[1] == 0 (the cap 100,
-    // `num54`/`num55` at `:54794-54795`), −3/tick once ai[1] != 0 with the
-    // `Kill(); return` at ≤ 0 (`:54822-54826`).
-    // W4-d8 DOC-SWEEP (3): the 606 Scutlix beam joins the group — the same
-    // fade 25, its light (`:54792`, skipped), the ramp at `num54 = 150` /
-    // `num55 = 5` (`:54796-54800`), and the one-shot `localAI[0] == 5`
-    // four-dust-182 burst (`:54804-54813`; the dust BODIES stay skipped,
-    // the four `NewDust` six-draw blocks are consumed — 24 draws once per
-    // life, audit a06-x113-1).
-    // `:54772-54828` — the Martian laser group (440/449/606); 449 and 606
+    // `:55720-55776` — the Martian laser group (440/449/606); 449 and 606
     // are the slice-B members (M2-MOUNT-4 adds the Scutlix mount's 606):
-    // the alpha fade 25, the light (`:54784-54793`, skipped), the
-    // localAI[0] flight-time ramp — +num55/tick while ai[1] == 0 (the cap
-    // num54, `:54794-54800`: 449 → 100/3, 606 → 150/5), −num55/tick once
-    // ai[1] != 0 with the `Kill(); return` at ≤ 0 (`:54822-54826`). The
-    // 606's first-tick 4× dust-182 (`:54804-54812`, `localAI[0] == num55`)
-    // keeps its bodies skipped but consumes each `NewDust`'s six draws (24
-    // once per life, audit a06-x113-1); its
-    // `Kill()` dust census (`:73563-73572`, the `Next(3, 7)` count + the
-    // dust-182 loop) rides the same skip (the 449 sibling's `:73573` arm
-    // is skipped identically — the port's death is `active = false`).
+    // the alpha fade 25, the light (`:55732-55740`, skipped), the
+    // localAI[0] flight-time ramp — +num57/tick while ai[1] == 0 (the cap
+    // num56, `:55742-55748`: 449 → 100/3, 606 → 150/5), −num57/tick once
+    // ai[1] != 0 with the `Kill(); return` at ≤ 0 (`:55770-55774`). The
+    // 606's first-tick 4× dust-182 (`:55752-55761`, `localAI[0] == num57`)
+    // spawns its four bodies through the dust pool (`Dust.NewDust(Center -
+    // velocity / 2f, 0, 0, 182, ...)`, audit a06-x113-1). The `Kill()`
+    // dust census (606: `:74970-74979` `Next(3, 7)` + dust-182 loop; 449:
+    // `:74981-74990` `Next(3, 7)` + dust-228 loop) is owned by the
+    // death-dust lane (`projectile_death_dust.rs`), which replays it once
+    // per death at the pool's `!active` hook — no draws here.
     if p.kind == SAUCER_LASER || p.kind == SCUTLIX_LASER {
         if p.alpha > 0 {
             p.alpha -= 25;
@@ -555,9 +560,9 @@ pub(crate) fn step_dust(
             p.alpha = 0;
         }
         let (cap, step) = if p.kind == SCUTLIX_LASER {
-            (150.0f32, 5.0f32) // `:54798-54799`
+            (150.0f32, 5.0f32) // `:55746-55747`
         } else {
-            (100.0, 3.0) // `:54794-54795`
+            (100.0, 3.0) // `:55742-55743`
         };
         if p.ai[1] == 0.0 {
             p.local_ai[0] += step;
@@ -652,24 +657,24 @@ pub(crate) fn step_dust(
             // is queued by the live slice-A arm (projectile_ai001_a.rs).
         }
     }
-    // `:55209-55330` — the ai[1] == 0 sound-latch else-if chain. The
-    // slice-B members: 259 (`:55239-55243`, Item33), 438 (`:55254-55258`,
-    // Item12), 462 (`:55269-55290`: its `Main.rand.Next(2)` cue pick
+    // `:56158-56279` — the ai[1] == 0 sound-latch else-if chain. The
+    // slice-B members: 259 (`:56188-56192`, Item33), 438 (`:56203-56207`,
+    // Item12), 462 (`:56218-56239`: its `Main.rand.Next(2)` cue pick
     // Item124/125 is PORTED, S1-E-21h d76; the `Next(5, 10)` dust-count
-    // draw + each of the `num81` `Dust.NewDust`s' 6 internal draws are
-    // consumed every latch, the dust 229 bodies stay skipped — B483-3), 389
-    // (`:55296-55300`, Item12), 980 (`:55326-55330`, Item17). Each kind
+    // draw + each of the `num83` `Dust.NewDust`s are consumed every latch —
+    // B483-3), 389
+    // (`:56245-56249`, Item12), 980 (`:56275-56279`, Item17). Each kind
     // appears once in the chain, so a per-kind match is exact. The cues
     // queue at `base.position` (the pre-movement position).
     if p.ai[1] == 0.0 {
         match p.kind {
             GOLEM_EYE_BEAM => {
                 p.ai[1] = 1.0;
-                p.wants_sound = Some((2, 33, p.pos.x, p.pos.y, 0.0, 1.0)); // :55242
+                p.wants_sound = Some((2, 33, p.pos.x, p.pos.y, 0.0, 1.0)); // :56191
             }
             RAY_GUNNER => {
                 p.ai[1] = 1.0;
-                p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0)); // :55257
+                p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0)); // :56206
             }
             PHANTASMAL_BOLT => {
                 p.ai[1] = 1.0;
@@ -700,16 +705,27 @@ pub(crate) fn step_dust(
             }
             MINI_RETINA_LASER => {
                 p.ai[1] = 1.0;
-                p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0)); // :55299
+                p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0)); // :56248
             }
             TRAP_VENOM_DART => {
                 p.ai[1] = 1.0;
-                p.wants_sound = Some((2, 17, p.pos.x, p.pos.y, 0.0, 1.0)); // :55329
+                p.wants_sound = Some((2, 17, p.pos.x, p.pos.y, 0.0, 1.0)); // :56278
             }
             _ => {}
         }
     }
-    // `:55660-55671` — the speed-scaled alpha fade group (242/302/438/
+    // `:56552-56599` — the switch's fade-15 cases: the slice-B member is
+    // the Mini Retina Laser (389) — `if (alpha > 0) alpha -= 15;` then the
+    // floor at 0 (`:56574-56583`). Reference arm: slice A owns 389.
+    if p.kind == MINI_RETINA_LASER {
+        if p.alpha > 0 {
+            p.alpha -= 15;
+        }
+        if p.alpha < 0 {
+            p.alpha = 0;
+        }
+    }
+    // `:56609-56620` — the speed-scaled alpha fade group (242/302/438/
     // 462/592); the slice-B members are 438 + 462.
     // `alpha -= (byte)((double)speed * 0.9)` — the double product is
     // truncated toward zero then wrapped mod 256 by the byte cast; a
@@ -724,17 +740,17 @@ pub(crate) fn step_dust(
         }
     }
 
-    // ---- 2. The flight counter (`:55945-56041`) ---------------------------
+    // ---- 2. The flight counter (`:56908-57004`) ---------------------------
     if counts_flight(p.kind) {
         p.ai[0] += 1.0;
     }
 
     // ---- 3. The hook group below the counter ------------------------------
-    // `:56056-56089` — the Skull (270): `Player.FindClosest` (`:56059`,
+    // `:57019-57052` — the Skull (270): `Player.FindClosest` (`:57022`,
     // the owner-centre stand-in), the ai[1] age, the 31..109 homing window
     // (the (vel×24 + dir×speed)/25 blend renormalised to the old speed),
     // the < 18 speed-up ×1.02, the localAI[0] one-shot (Item8 + the 10×
-    // dust 5, `:56078-56087`, skipped).
+    // dust 5, `:57042-57050`, six draws each).
     if p.kind == SKULL {
         p.ai[1] += 1.0;
         if p.ai[1] < 110.0 && p.ai[1] > 30.0 {
@@ -754,21 +770,42 @@ pub(crate) fn step_dust(
         }
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
-            // `:56078` — SoundID.Item8 at base.position (S1-E-21h d76); the
-            // 10× dust 5 burst stays skipped (reference arm — slice A owns 270).
+            // `:57038-57051` — the localAI[0] one-shot: SoundID.Item8 at
+            // base.position (S1-E-21h d76) then the 10× dust-5 burst
+            // (`Dust.NewDust(position, width, height, 5, velocity.X,
+            // velocity.Y, 0, default, 2f)`, `:57042-57050`): the bodies stay
+            // unspawned (reference arm — slice A owns 270), but each
+            // `NewDust`'s six default draws are consumed.
             p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
+            for _ in 0..10 {
+                consume_new_dust_draws(rng);
+            }
         }
     }
-    // `:56165-56183` — the Blowup Smoke (622): the dust 229 gate/body
-    // (`Main.rand.Next(3)` then a `NewDust`, `:56168-56176`; the body stays
-    // skipped, both draws are consumed — B483-5), the ai[1] age and the
-    // `23 * MaxUpdates` kill (`MaxUpdates = 1 + extraUpdates`, the port's
-    // `sub_steps` convention, projectile.rs:10963).
+    // `:57128-57146` — the Blowup Smoke (622): the dust 229 gate/body
+    // (`Main.rand.Next(3)` then `Dust.NewDust(position + (4,4), width - 8,
+    // height - 8, 229, velocity * 0.2f, 0, default, 1.2f)`, `:57130-57139`),
+    // the ai[1] age and the `23 * MaxUpdates` kill (`MaxUpdates = 1 +
+    // extraUpdates`, the port's `sub_steps` convention).
     if p.kind == BLOWUP_SMOKE_MOONLORD {
-        // `:56168` — the `Next(3)` gate is rolled every tick; the body's six
+        // `:57131` — the `Next(3)` gate is rolled every tick; the body's six
         // internal draws follow only when the gate hits.
         if rng.next_range(0, 3) != 0 {
-            consume_new_dust_draws(rng);
+            let pos = Vec2::new(p.pos.x + 4.0, p.pos.y + 4.0);
+            let w = p.w as i32 - 8;
+            let h = p.h as i32 - 8;
+            let sx = p.vel.x * 0.2;
+            let sy = p.vel.y * 0.2;
+            let idx = spawn_dust(
+                dust, dust_ctx, world, rng, pos, w, h, 229, sx, sy, 0, Color::default(), 1.2,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.position -= p.vel * 2.0;
+                d.no_light = true;
+                d.no_gravity = true;
+                d.velocity.x *= 0.3;
+                d.velocity.y *= 0.3;
+            }
         }
         p.ai[1] += 1.0;
         if p.ai[1] > (23 * (1 + p.extra_updates)) as f32 {
@@ -777,33 +814,49 @@ pub(crate) fn step_dust(
             return;
         }
     }
-    // `:56309-56326` — the Vortex Dart (581): the localAI[0] sound latch
-    // (Item17 at base.Center, `:56314`, S1-E-21h d76), the 2× dust
-    // `Utils.SelectRandom(Main.rand, 229, 161, 161)` + `Dust.NewDust`
-    // (`:56316-56325`; the bodies stay skipped, the draws are consumed —
-    // B483-5). No other state: the kind flies the counting generic flight.
+    // `:57272-57289` — the Vortex Dart (581): the localAI[0] sound latch
+    // (Item17 at Center, `:57277`, S1-E-21h d76), the 2× dust
+    // `Utils.SelectRandom(Main.rand, 229, 161, 161)` + `Dust.NewDust(position,
+    // width, height, num155, velocity.X, velocity.Y, 100)` (`:57279-57288`).
+    // No other state: the kind flies the counting generic flight.
     if p.kind == VORTEX_DART {
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
             let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             p.wants_sound = Some((2, 17, cx, cy, 0.0, 1.0));
         }
-        // `:56316-56325` — two iterations: `SelectRandom` rolls `Next(3)`,
-        // then the `NewDust` body spends its six internal draws.
+        // `:57279-57288` — two iterations: `SelectRandom` rolls `Next(3)`
+        // (0 → 229, else 161), then the `NewDust` body (position/width/height,
+        // velocity args) with velocity = velocity / 4f + velocity / 2f,
+        // noGravity, scale 1.2, position = Center, noLight.
+        let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+        let w = p.w as i32;
+        let h = p.h as i32;
+        let sx = p.vel.x;
+        let sy = p.vel.y;
         for _ in 0..2 {
-            let _ = rng.next_range(0, 3);
-            consume_new_dust_draws(rng);
+            let num155 = if rng.next_range(0, 3) == 0 { 229 } else { 161 };
+            let idx = spawn_dust(
+                dust, dust_ctx, world, rng, p.pos, w, h, num155, sx, sy, 100,
+                Color::default(), 1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.velocity = d.velocity / 4.0 + p.vel / 2.0;
+                d.no_gravity = true;
+                d.scale = 1.2;
+                d.position = center;
+                d.no_light = true;
+            }
         }
     }
-    // `:56504-56531` — Betsy's fireball (686): the localAI[0] one-shot
-    // plays ONLY the `DD2_BetsyFireballShot` tracked cue (`:56509`,
+    // `:57467-57495` — Betsy's fireball (686): the localAI[0] one-shot
+    // plays ONLY the `DD2_BetsyFireballShot` tracked cue (`:57472`,
     // W4-d80). The `if (ai[1] != 2f) { Item20 ... }` block belongs to
-    // type 1097 (`:56538-56541`), not 686 — do not emit Item20 here.
+    // type 1097 (`:57501-57505`), not 686 — do not emit Item20 here.
     // Then the alpha fade 25 from ai[0] >= 2 (BEFORE this tick's gravity —
-    // the counter already rode above) and the two dust-gate rolls
+    // the counter already rode above) and the two dust-55 gates
     // (`Main.rand.Next(4)` / `Next(3)` + the `oldPos[9]` gate,
-    // `:56519-56531`): the dust-55 bodies stay unspawned, but both gate
-    // draws ride every tick and a hit consumes the body's six draws.
+    // `:57482-57494`).
     if p.kind == BETSY_FIREBALL {
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
@@ -815,22 +868,41 @@ pub(crate) fn step_dust(
                 p.alpha = 0;
             }
         }
-        // `:56519` / `:56525` — both gates roll unconditionally each tick
+        // `:57482-57494` — both gates roll unconditionally each tick
         // (`Next(4)`/`Next(3)` precede the `oldPos[9] != Vector2.Zero`
-        // test); the FIRST arm has no oldPos gate, the SECOND's body (six
-        // `NewDust` draws) only runs once the ring's 9-back entry is
-        // filled (a06-x113-3: the C# `:57488` `&& oldPos[9] != Zero`).
+        // test); the FIRST arm has no oldPos gate, the SECOND's
+        // `NewDustDirect(oldPos[9], ...)` only runs once the ring's 9-back
+        // entry is filled (a06-x113-3: the C# `:57488` `&& oldPos[9] != Zero`).
         if rng.next_range(0, 4) == 0 {
-            consume_new_dust_draws(rng);
+            let idx = spawn_dust_direct(
+                dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, 55, 0.0, 0.0,
+                200, Color::default(), 1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.scale *= 0.7;
+                d.velocity += p.vel * 1.0;
+            }
         }
         if rng.next_range(0, 3) == 0 && p.old_pos[9] != Vec2::ZERO {
-            consume_new_dust_draws(rng);
+            let old = p.old_pos[9];
+            let idx = spawn_dust_direct(
+                dust, dust_ctx, world, rng, old, p.w as i32, p.h as i32, 55, 0.0, 0.0,
+                50, Color::default(), 1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.scale *= 0.85;
+                d.velocity += p.vel * 0.85;
+                // `Color.Purple` (XNA: 160, 32, 240).
+                d.color = Color::new(160, 32, 240, 255);
+            }
         }
     }
-    // `:56657-56698` — the skull pair (270/837); the slice-B member is
-    // 270: the forced alpha = 0 (`:56659-56662`), the fade/clamp (a no-op
+    // `:57620-57661` — the skull pair (270/837); the slice-B member is
+    // 270: the forced alpha = 0 (`:57622-57625`), the fade/clamp (a no-op
     // after the force, kept for shape), the 3-frame cycle (`frame > 2`
-    // wraps), the 2× dust 5 (`:56678-56685`, skipped). 837 keeps its own
+    // wraps), the 2× dust 5 (`:57639-57649`: the bodies stay unspawned,
+    // but each `Dust.NewDust(position + (4,4), width - 8, height - 8, 5,
+    // ...)` spends its six default draws). 837 keeps its own
     // `ai_book_of_skulls` arm on main.
     if p.kind == SKULL {
         p.alpha = 0;
@@ -844,8 +916,11 @@ pub(crate) fn step_dust(
         if p.frame > 2 {
             p.frame = 0;
         }
+        for _ in 0..2 {
+            consume_new_dust_draws(rng);
+        }
     }
-    // `:56699-56709` — the Golem Eye Beam (259): the alpha fade 10.
+    // `:57662-57672` — the Golem Eye Beam (259): the alpha fade 10.
     if p.kind == GOLEM_EYE_BEAM {
         if p.alpha > 0 {
             p.alpha -= 10;
@@ -856,70 +931,72 @@ pub(crate) fn step_dust(
     }
 
     // ---- 4. The pre-rotation/gravity else-if chain ------------------------
-    // The C#'s chain (`:56753` `if 357` … `else if` …) is mutually
+    // The C#'s chain (`:57716` `if 357` … `else if` …) is mutually
     // exclusive: the 962 arm (`:57876-57901`) sits in it, so the 962 never
-    // reaches the gravity tail (`:57187`/`:57520`); the 680 arm
-    // (`:57471-57478`) and the 686 ladder (`:57522-57541`) sit in the
-    // tail's inner chain and exclude the generic `:57568` arm.
+    // reaches the gravity tail (`:58151`/`:58485`); the 680 arm
+    // (`:58436-58442`) and the 686 ladder (`:58487-58506`) sit in the
+    // tail's inner chain and exclude the generic `:58533` arm.
     if p.kind == DEERCLOPS_ICE_CHUNK {
         // `:57876-57901`: the frame picks ai[1], the localAI[0] one-shot
-        // pins the rotation to the spawn velocity and spends the two 5×
-        // dust 16 bursts' draws (`Main.rand.NextVector2Circular` /
-        // `NextFloat` / `Lerp` around each `NewDust`, `:57883-57895`): the
-        // dust BODIES stay unspawned, the stream step is reproduced —
-        // 6 explicit ×5 + 8 explicit ×5 + the 10 `NewDust` bodies' six =
+        // pins the rotation to the spawn velocity and spawns the two 5×
+        // dust 16 `NewDustPerfect` bursts (`Main.rand.NextVector2Circular` /
+        // `NextFloat` / `Lerp` around each, `:57883-57895`): 6 explicit ×5 +
+        // 8 explicit ×5 + the 10 `NewDustPerfect` bodies' six default draws =
         // 130 draws on the first tick. The +0.15 gravity from ai[0] >= 5
-        // has NO counter pin (unlike the 174/605/920/921/926 arm at
-        // `:56896`). The rotation pin is overwritten by the default
-        // rotation tail (`:57750`) later in the SAME C# tick — kept for
+        // has NO counter pin (unlike the 605/920/921/926/937 arm at
+        // `:57860-57875`). The rotation pin is overwritten by the default
+        // rotation tail (`:58715`) later in the SAME C# tick — kept for
         // order fidelity.
         p.frame = p.ai[1] as i32;
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
             p.rot = p.vel.y.atan2(p.vel.x);
+            let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
             // `:57883-57888` — per body: `NextVector2Circular(24, 24)` (2),
             // the `Lerp`'s `NextFloat` (1), `NewDustPerfect`'s six,
             // `NextVector2Circular(0.5, 0.5)` (2) and the scale `NextFloat`
             // (1).
             for _ in 0..5 {
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                consume_new_dust_draws(rng);
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
+                let pos = center + next_vector2_circular(rng, 24.0, 24.0);
+                let t = rng.next_float();
+                let vel = p.vel * lerp(0.2, 0.7, t);
+                let idx = spawn_dust_perfect(dust, dust_ctx, world, rng, pos, 16, vel);
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity += next_vector2_circular(rng, 0.5, 0.5);
+                    d.scale = 0.8 + rng.next_float() * 0.5;
+                }
             }
             // `:57889-57895` — the second burst adds the
-            // `NextVector2Circular(2, 2)` velocity term (`fadeIn` has no
-            // draw): 8 explicit + the six.
+            // `NextVector2Circular(2, 2)` velocity term and `fadeIn = 1`
+            // (no draw): 8 explicit + the six.
             for _ in 0..5 {
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                consume_new_dust_draws(rng);
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                let _ = rng.next_float();
+                let pos = center + next_vector2_circular(rng, 24.0, 24.0);
+                let rand_vel = next_vector2_circular(rng, 2.0, 2.0);
+                let t = rng.next_float();
+                let vel = rand_vel + p.vel * lerp(0.2, 0.5, t);
+                let idx = spawn_dust_perfect(dust, dust_ctx, world, rng, pos, 16, vel);
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity += next_vector2_circular(rng, 0.5, 0.5);
+                    d.scale = 0.8 + rng.next_float() * 0.5;
+                    d.fade_in = 1.0;
+                }
             }
         }
         if p.ai[0] >= 5.0 {
             p.vel.y += 0.15;
         }
     } else if p.kind == BALLISTA_SHOT {
-        // `:57471-57478` (the 507/508/662/680/685 arm): from ai[0] > 60,
+        // `:58436-58442` (the 507/508/662/680/685 arm): from ai[0] > 60,
         // the X drag 0.98 and the +0.3 gravity. No counter pin.
         if p.ai[0] > 60.0 {
             p.vel.x *= 0.98;
             p.vel.y += 0.3;
         }
     } else if p.kind == BETSY_FIREBALL {
-        // `:57522-57541` (the 686/711 arm): +0.1 from ai[0] >= 10, another
+        // `:58487-58506` (the 686/711 arm): +0.1 from ai[0] >= 10, another
         // +0.1 from >= 20, the counter pinned at 20, the X drag 0.99 and
         // the Y cap 32 (the upper-bound clamp below still caps Y afterwards,
-        // as in the C# `:57764-57767` — kept verbatim for order).
+        // as in the C# `:58730-58733` — kept verbatim for order).
         if p.ai[0] >= 10.0 {
             p.vel.y += 0.1;
         }
@@ -934,7 +1011,7 @@ pub(crate) fn step_dust(
             p.vel.y = 32.0;
         }
     } else if p.ai[0] >= 15.0 {
-        // The generic arm (`:57568-57579`): the counter pinned at 15, the
+        // The generic arm (`:58533-58544`): the counter pinned at 15, the
         // +0.1 gravity (flag4's −0.1 is the 1006-only reverse — no slice-B
         // kind sets it). The resting-counter kinds sit at ai[0] = 0 and
         // never reach this; 581/622 count into it. NOTE: the C# pins
@@ -946,17 +1023,17 @@ pub(crate) fn step_dust(
     }
 
     // ---- 5/6. The shared tail + the per-kind rotation overwrite -----------
-    // `:57582-57752` — the rotation tail reads the PRE-clamp velocity (the
-    // `:57753` clamp follows it in the C#), so capture y here for the
+    // `:58547-58717` — the rotation tail reads the PRE-clamp velocity (the
+    // `:58718` clamp follows it in the C#), so capture y here for the
     // per-kind overwrites below: `finish_flight` clamps it.
     let pre_clamp_y = p.vel.y;
-    // `:17016-17026` — the C# `Update` runs `AI()` BEFORE `HandleMovement`,
+    // `:17025-17036` — the C# `Update` runs `AI()` BEFORE `HandleMovement`,
     // so the rotation tails read the PREVIOUS tick's `direction`;
     // `finish_flight` writes this tick's sign at its tail, hence the
     // snapshot here (a06-x113-6).
     let pre_direction = p.direction;
-    finish_flight(p, world, rng);
-    // `:57597-57608` — the 270/601 group: `spriteDirection = direction`,
+    finish_flight(p, world, npcs, immune, rng);
+    // `:58562-58573` — the 270/601 group: `spriteDirection = direction`,
     // the rotation faces the flight (the direction < 0 flip).
     if p.kind == SKULL || p.kind == CANNON_EXPLOSIVE {
         p.sprite_direction = if pre_direction < 0 { -1 } else { 1 };
@@ -966,22 +1043,49 @@ pub(crate) fn step_dust(
             pre_clamp_y.atan2(p.vel.x)
         };
     } else if p.kind == BRAIN_SCRAMBLER {
-        // `:57662-57670` — the velocity angle + π, plus another π when
+        // `:58627-58635` — the velocity angle + π, plus another π when
         // direction == −1.
         p.rot = pre_clamp_y.atan2(p.vel.x) + std::f32::consts::PI;
         if pre_direction < 0 {
             p.rot += std::f32::consts::PI;
         }
     } else if p.kind == FLAMING_WOOD {
-        // `:57744-57747` — the velocity angle − π/2.
+        // `:58709-58712` — the velocity angle − π/2.
         p.rot = pre_clamp_y.atan2(p.vel.x) - std::f32::consts::FRAC_PI_2;
     } else if p.kind == BETSY_FIREBALL || p.kind == BALLISTA_SHOT {
-        // `:57658-57661` (the 680/684/686/711/712/1097 arm) — the velocity
+        // `:58623-58626` (the 680/684/686/711/712/1097 arm) — the velocity
         // angle + π/2.
         p.rot = pre_clamp_y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
     }
     // 259/389/438/449/462/581/606/622/962/980 keep the default rotation
-    // (`:57750`) the shared tail already wrote.
+    // (`:58715`) the shared tail already wrote.
+}
+
+/// TEST-ONLY scratch entry (the slice-A `ai001_slice_a` precedent): the
+/// witness tests keep their one-call shape with a throwaway `DustPool`, a
+/// world-sized on-screen `SpawnCtx` and empty `npcs`/`immune` slices. The
+/// live sim (`ProjectilePool::update_dust`) calls [`step_dust`] with the real
+/// pool + frame ctx; this wrapper must never be the dispatch target.
+#[cfg(test)]
+pub(crate) fn step(
+    p: &mut Projectile,
+    world: &World,
+    owner: Option<(f32, f32)>,
+    rng: &mut dyn DropRng,
+) {
+    let mut dust = DustPool::new();
+    let ctx = SpawnCtx {
+        game_menu: false,
+        game_paused: false,
+        generating: false,
+        screen_position: Vec2::ZERO,
+        screen_size: Vec2::new(
+            world.width as f32 * tr_core::TILE_PX,
+            world.height as f32 * tr_core::TILE_PX,
+        ),
+        max_dust_to_draw: 6000,
+    };
+    step_dust(p, world, owner, rng, &[], &[], &mut dust, &ctx);
 }
 
 // ---------------------------------------------------------------------------

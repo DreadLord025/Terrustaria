@@ -307,6 +307,9 @@ fn hover_half(w: u32, h: u32, head_scale: f32) -> [f32; 2] {
 /// One centered, rotated, optionally flipped UI quad — the
 /// `OutlinedTextureRenderer` blit's body pass (`OutlinedTextureRenderer.cs:38`:
 /// origin `target.Size()/2`, the head content centred inside the 4 px pad).
+/// `silhouette` rides the flat `ColorOnly` pass ([`SpriteRenderer::push_ui_sprite_silhouette`])
+/// the outline target's radius-2 border ring is baked under
+/// (`AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`).
 fn push_centered(
     r: &mut SpriteRenderer,
     pos: [f32; 2],
@@ -315,9 +318,10 @@ fn push_centered(
     tint: [f32; 4],
     rotation: f32,
     flip: bool,
+    silhouette: bool,
 ) {
     let uv = crate::render::player_layers::flip_uv(uv, flip);
-    if rotation == 0.0 {
+    if rotation == 0.0 && !silhouette {
         r.push_ui_sprite(
             [pos[0] - size[0] * 0.5, pos[1] - size[1] * 0.5],
             size,
@@ -334,7 +338,11 @@ fn push_centered(
         pos[0] - (ox * c - oy * s),
         pos[1] - (ox * s + oy * c),
     ];
-    r.push_ui_sprite_rot(tl, size, uv, tint, rotation);
+    if silhouette {
+        r.push_ui_sprite_silhouette(tl, size, uv, tint, rotation);
+    } else {
+        r.push_ui_sprite_rot(tl, size, uv, tint, rotation);
+    }
 }
 
 /// `OutlinedTextureRenderer.DrawWithOutlines` over the baked

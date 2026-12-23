@@ -1446,6 +1446,7 @@ impl App {
     /// `CraftingRequests.Clear()` has no port store. L6-12.
     pub(crate) fn clear_player_temp_info(&mut self) {
         self.mouse_item = crate::item::EMPTY_SLOT;
+        self.mouse_favorited = false;
         self.reforge_slot = crate::item::EMPTY_SLOT;
         self.journey.sacrifice = crate::item::EMPTY_SLOT;
         self.guide_item = crate::item::EMPTY_SLOT;
@@ -1948,9 +1949,9 @@ mod tests {
         );
         assert_eq!(
             by_id(8),
-            Some(tr_core::wld::sections::WldCreativeValue::F32(12.0)),
-            "the rate round-trips — the bag holds the ported value, the wire
-             its [0,1] cache (pinned by creative_powers::test_DW_7_6_*)"
+            Some(tr_core::wld::sections::WldCreativeValue::F32(11.0 / 23.0)),
+            "the raw cache is written verbatim (c5074): Slider(12.0) set
+             directly keeps the canonical inverse 11/23 (x12)"
         );
         assert_eq!(
             by_id(13),
@@ -1970,9 +1971,9 @@ mod tests {
         );
         assert_eq!(
             by_id(12),
-            Some(tr_core::wld::sections::WldCreativeValue::F32(1.0)),
-            "the difficulty strength — the bag holds the ported value, the
-             wire its [0,1] cache (the codec's canonical inverse)"
+            Some(tr_core::wld::sections::WldCreativeValue::F32(0.33)),
+            "the raw cache verbatim: Slider(1.0) set directly keeps the
+             canonical inverse 0.33 (the segment seam)"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2459,7 +2460,7 @@ mod tests {
         app.save_and_quit();
         assert!(
             path.exists(),
-            "single-player Save & Exit writes the world (:6673)"
+            "single-player Save & Exit writes the world (:6621-6622)"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -4223,7 +4224,7 @@ mod chest_save_tests {
             creative_powers: WldCreativePowers {
                 records: vec![
                     (0, WldCreativeValue::Bool(true)),     // FreezeTime
-                    (8, WldCreativeValue::F32(12.0)),      // ModifyTimeRate
+                    (8, WldCreativeValue::F32(0.5)),       // ModifyTimeRate cache 0.5 → x12
                     (13, WldCreativeValue::Bool(true)),    // StopBiomeSpread
                 ],
             },

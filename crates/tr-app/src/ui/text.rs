@@ -6,6 +6,21 @@ use tr_render::SpriteRenderer;
 
 use crate::assets;
 
+/// The two UTF-16 code units the font walkers compare literally (C# `char`
+/// constants `'\n'` / `'\r'`).
+const LF: u16 = b'\n' as u16;
+const CR: u16 = b'\r' as u16;
+
+/// `DynamicSpriteFont.GetCharacterData(char)` (`DynamicSpriteFont.cs:267-270`):
+/// a UTF-16 code unit looks up its BMP scalar; a lone surrogate (half of a
+/// non-BMP scalar) misses the table and maps to the fallback glyph — the same
+/// rule as `text_wrap::glyph_for_unit`.
+fn glyph_for_unit(font: &assets::UiFont, u: u16) -> Option<&assets::FontGlyph> {
+    char::from_u32(u as u32)
+        .and_then(|c| font.glyphs.get(&c))
+        .or_else(|| font.glyphs.get(&font.fallback))
+}
+
 /// `DynamicSpriteFont.MeasureString` (`DynamicSpriteFont.cs:272-318`): the
 /// **widest** line of the whole text. A `\n` commits the current line's width
 /// (including its trailing `z`) into the running maximum and resets the pen

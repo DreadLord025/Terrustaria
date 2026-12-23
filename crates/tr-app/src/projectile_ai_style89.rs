@@ -46,8 +46,9 @@
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the alpha-0 burst's
 //! per-dust `Next(2,4)`/`Next(-10,11)`×2 + `Dust.NewDust`'s six draws
-//! (`Dust.cs:170-190`: `Next(width-4)`, `Next(height-4)`, `Next(-20,21)`×2,
-//! `Next(3)`, `Next(-20,21)`) + the type-228 family draw (`:216`,
+//! (`Dust.cs:177-197`, the min-5 dimensions clamp `:160-169`: `Next(width-4)`,
+//! `Next(height-4)`, `Next(-20,21)`×2,
+//! `Next(3)`, `Next(-20,21)`) + the type-228 family draw (`:223`,
 //! `Next(-10,6)`) + `Next(8)` (`:32830-32835`), and the `ai[0] >= 60`
 //! per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same six `NewDust`
 //! draws + the same family draw + `Next(2)` (`:32856-32866`). Dust-only,
@@ -64,7 +65,7 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::projectile::Projectile;
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -80,11 +81,14 @@ fn center(p: &Projectile) -> Vec2 {
 /// `AI()`'s aiStyle-89 arm (`Projectile.cs:32783-32909`). `npcs` is the live
 /// NPC list (the host-validity read), `any_dragon` is `NPC.AnyNPCs(454)`;
 /// the dust draws ride the dispatch emitters, so this arm consumes no RNG.
-/// The dragon/squid spawn rides `p.wants_ritual_npc_spawn`.
+/// The dragon/squid spawn rides `p.wants_ritual_npc_spawn`; `hostile_local`
+/// is the pool's `!is_client()` authority flag — the C# `Main.netMode != 1`
+/// gate on the 300-tick spawn (`:32869`).
 pub(crate) fn ai_cultist_ritual(
     p: &mut Projectile,
     npcs: &[Npc],
     any_dragon: bool,
+    hostile_local: bool,
     _rng: &mut dyn DropRng,
 ) {
     // `:32785-32807` — the alpha/scale/rotation ramp.
@@ -110,14 +114,16 @@ pub(crate) fn ai_cultist_ritual(
     // / `style89_ritual_puff_490`), between this call and the `kill_step`, in
     // the C# order (ring first, then puff). Nothing is drawn here.
     p.ai[0] += 1.0;
-    // `:32869-32879` — the 300-tick dragon/squid spawn.
-    if p.ai[0] == 300.0 && p.ai[1] != -1.0 {
+    // `:32869-32879` — the 300-tick dragon/squid spawn. The C#'
+    // `Main.netMode != 1` guard: a client skips the spawn (and its Next(3)
+    // draw in the pool drain); the 320-tick kill stays independent.
+    if p.ai[0] == 300.0 && p.ai[1] != -1.0 && hostile_local {
         let c = center(p);
         // NPC.NewNPC receives `(int)base.Center.X/Y` (`:32873`/`:32877`) —
         // the C# integer cast truncates before the Bottom placement.
         let spawn_x = c.x as i32 as f32;
         let spawn_y = c.y as i32 as f32;
-        // NPC.NewNPC's Bottom = (X, Y) (`NPC.cs:80770`); the dragon head
+        // NPC.NewNPC's Bottom = (X, Y) (`NPC.cs:81729`/`:81749`); the dragon head
         // (454) if none alive, else the squidhead (521). The spawn rides
         // wants_ritual_npc_spawn (the pool's NPC-vec drain).
         let npc_type = if !any_dragon { 454u16 } else { 521u16 };
@@ -210,7 +216,7 @@ mod tests {
         n
     }
 
-    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5655-5666`).
+    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5693-5704`).
     #[test]
     fn w4_d9_the_ritual_row_matches_set_defaults() {
         let d = proj_data(crate::projectile::CULTIST_RITUAL).unwrap();
@@ -231,12 +237,12 @@ mod tests {
         let npcs = vec![host()];
         let mut rng = Recorder { draws: Vec::new() };
         for _ in 0..300 {
-            ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+            ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         }
         let req = p.wants_ritual_npc_spawn.expect("the 300-tick spawn");
         assert_eq!(req.0, 454, "the dragon head");
         for _ in 0..20 {
-            ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+            ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         }
         assert!(!p.active, "the ritual dies at 320");
     }
@@ -249,9 +255,29 @@ mod tests {
         let npcs = vec![host()];
         let mut rng = Recorder { draws: Vec::new() };
         for _ in 0..300 {
-            ai_cultist_ritual(&mut p, &npcs, true, &mut rng);
+            ai_cultist_ritual(&mut p, &npcs, true, true, &mut rng);
         }
         assert_eq!(p.wants_ritual_npc_spawn.expect("the 300-tick spawn").0, 521, "the squidhead");
+    }
+
+    /// c18677 — `Projectile.cs:32869`: the `Main.netMode != 1` guard skips
+    /// the 300-tick spawn on a client (`hostile_local == false`) while the
+    /// 320-tick kill stays independent.
+    #[test]
+    fn c18677_the_ritual_spawn_requires_authority() {
+        let mut p = proj();
+        p.ai[1] = 0.0;
+        let npcs = vec![host()];
+        let mut rng = Recorder { draws: Vec::new() };
+        for _ in 0..300 {
+            ai_cultist_ritual(&mut p, &npcs, false, false, &mut rng);
+        }
+        assert!(p.wants_ritual_npc_spawn.is_none(), "a client never queues the spawn");
+        assert!(p.active, "the client marker survives past 300");
+        for _ in 0..20 {
+            ai_cultist_ritual(&mut p, &npcs, false, false, &mut rng);
+        }
+        assert!(!p.active, "the 320 kill still fires on a client");
     }
 
     /// The host-validity kill: a dead host kills the marker.
@@ -263,7 +289,7 @@ mod tests {
         h.hp = 0;
         let npcs = vec![h];
         let mut rng = Recorder { draws: Vec::new() };
-        ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         assert!(!p.active, "a dead host kills the marker");
     }
 
@@ -276,7 +302,7 @@ mod tests {
         h.hp = h.max_hp;
         let npcs = vec![h];
         let mut rng = Recorder { draws: Vec::new() };
-        ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         assert!(!p.active, "a non-cultist host kills the marker");
     }
 
@@ -292,7 +318,7 @@ mod tests {
         boss.uid = 17;
         let npcs = vec![filler, boss];
         let mut rng = Recorder { draws: Vec::new() };
-        ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         assert!(p.active, "the uid host keeps the marker alive");
     }
 
@@ -303,7 +329,7 @@ mod tests {
         p.ai[1] = 99.0;
         let npcs = vec![host()];
         let mut rng = Recorder { draws: Vec::new() };
-        ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         assert!(!p.active, "a missing uid host kills the marker");
     }
 
@@ -317,7 +343,7 @@ mod tests {
         let mut rng = Recorder { draws: Vec::new() };
         // +12/tick from 0: 22 ticks reach 264 → clamp 255 → kill.
         for _ in 0..22 {
-            ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+            ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         }
         assert!(!p.active, "the cancel form dies at alpha 255");
     }
@@ -329,7 +355,7 @@ mod tests {
         p.ai[1] = 0.0;
         let npcs = vec![host()];
         let mut rng = Recorder { draws: Vec::new() };
-        ai_cultist_ritual(&mut p, &npcs, false, &mut rng);
+        ai_cultist_ritual(&mut p, &npcs, false, true, &mut rng);
         assert_eq!(p.wants_sound, Some((2, 123, p.pos.x, p.pos.y, 0.0, 1.0)));
         assert_eq!(p.local_ai[1], 1.0);
     }

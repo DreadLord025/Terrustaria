@@ -61,44 +61,44 @@
 //!
 //! Everscream (aiStyle 57, type-344 paths):
 //! * idle (`ai[0] == 0`): the pick at `ai[1] >= 300` draws `Next(1, 3)`
-//!   (`:32812`) — ALWAYS, even below 25% hp (the `:32806`
+//!   (`:33104`) — ALWAYS, even below 25% hp (the `:33098`
 //!   `this.type != 344` guard short-circuits the `Next(3, 5)` arm).
-//! * phase 1 (`ai[0] == 1`): EVERY tick `Next(5)` (`:32821`); when it
+//! * phase 1 (`ai[0] == 1`): EVERY tick `Next(5)` (`:33113`); when it
 //!   returns 0 the dust arm draws `NextVector2Square(0, 1)` = 2 ×
 //!   `NextDouble` (`Utils.cs:1253`) then `Dust.NewDust` rolls the pool
 //!   (on an empty pool: `Next(6)`, `Next(10)`, `Next(-20,21)` ×2,
 //!   `Next(3)`, `Next(-20,21)` — `Dust.cs:170-190`; the off-screen /
 //!   pressure-band refusals draw LESS — the pool port is verbatim).
 //!   Then, when `ai[1] % 5 == 0`: origin `Next(width-40)` then
-//!   `Next(height-40)` (`:32830` — X then Y), aim `Next(-50,51)` then
-//!   `Next(-50,51)` then `Next(0,21)` (`:32833-32834` — the Y-jitter
+//!   `Next(height-40)` (`:33123` — X then Y), aim `Next(-50,51)` then
+//!   `Next(-50,51)` then `Next(0,21)` (`:33126-33128` — the Y-jitter
 //!   BEFORE the |dx| slope roll), then the `NewProjectile` named args
 //!   evaluate in TEXTUAL order: SpeedX jitter `Next(-20,21)`, SpeedY
-//!   jitter `Next(-20,21)`, …, `ai0: Next(0,31)` LAST (`:32838`).
+//!   jitter `Next(-20,21)`, …, `ai0: Next(0,31)` LAST (`:33136`).
 //! * phase 2 (`ai[0] == 2`): when `60 < ai[1] < 240 && ai[1] % 15 == 0`:
-//!   origin `Next(width-40)` then `Next(height-80)` (`:32876`), aim
-//!   `Next(-50,51)` then `Next(50,201)` (`:32880-32881`), SpeedX/SpeedY
-//!   jitters `Next(-30,31)` ×2 then `ai1: Next(2)` LAST (`:32885`).
+//!   origin `Next(width-40)` then `Next(height-80)` (`:33178`), aim
+//!   `Next(-50,51)` then `Next(50,201)` (`:33183-33184`), SpeedX/SpeedY
+//!   jitters `Next(-30,31)` ×2 then `ai1: Next(2)` LAST (`:33191`).
 //!   `Type: 346` is a constant — no kind draw (unlike the 325 arms).
 //! * the day flee and the movement tail draw NOTHING.
 //!
 //! SantaNK1 (aiStyle 61), per tick in textual order:
-//! * the idle/volley state machine draws NOTHING (`:33720-33767`); the
+//! * the idle/volley state machine draws NOTHING (`:34057-34108`); the
 //!   volley shot, when `flag64` and the hp-tiered cadence fires:
-//!   origin-Y `Next(15,36)` (`:33752`), aim `Next(-40,41)` ×2
-//!   (`:33755-33756`), SpeedX/SpeedY jitters `Next(-20,21)` ×2
-//!   (`:33760`; `Type: 180` constant, no ai0/ai1 args).
-//! * then the attack block (`Main.netMode != 1`, `:33769-33847`) —
+//!   origin-Y `Next(15,36)` (`:34089`), aim `Next(-40,41)` ×2
+//!   (`:34092-34093`), SpeedX/SpeedY jitters `Next(-20,21)` ×2
+//!   (`:34099-34100`; `Type: 180` constant, no ai0/ai1 args).
+//! * then the attack block (`Main.netMode != 1`, `:34110-34201`) —
 //!   these draws fire EVERY tick regardless of `ai[0]` (even by day):
-//!   `Next(num927)` (`:33792`; 600 hp-scaled) — on 0 the 352 Spike
-//!   draws `Next(1,100)` (`:33795`); then `Next(num928)` (`:33800`;
+//!   `Next(num927)` (`:34133`; 600 hp-scaled) — on 0 the 352 Spike
+//!   draws `Next(1,100)` (`:34136`); then `Next(num928)` (`:34145`;
 //!   1200) — on 0 `localAI[1] = 1`; when `localAI[1] >= 1` it increments
 //!   and, if `flag64` and `% 12 == 0`, the 350 Missile draws aim
-//!   `Next(-50,51)` ×2 (`:33813-33814`) then SpeedX/SpeedY jitters
-//!   `Next(-20,21)` ×2 (`:33818`); then `Next(num929)` (`:33825`;
+//!   `Next(-50,51)` ×2 (`:34158-34159`) then SpeedX/SpeedY jitters
+//!   `Next(-20,21)` ×2 (`:34165-34166`); then `Next(num929)` (`:34174`;
 //!   2700) — on 0 `localAI[2] = 2`; when `localAI[2] > 0` it increments
 //!   and, if `% 9 == 0`, the 351 Present draws `Next(-100,101)`
-//!   (`:33835`) then SpeedX/SpeedY jitters `Next(-20,21)` ×2 (`:33840`).
+//!   (`:34185`) then SpeedX/SpeedY jitters `Next(-20,21)` ×2 (`:34192-34193`).
 //!   The Missile/Present cadence draws are gated on `flag64` /
 //!   `localAI[2] > 0` respectively — the trigger rolls themselves are
 //!   unconditional.
@@ -120,7 +120,7 @@ use crate::player::Player;
 
 /// `NPCID.Everscream` — `NPCID.cs:11365`.
 pub const EVERSCREAM_TYPE: u16 = 344;
-/// The C#'s `this.aiStyle` for 344 — `NPC.cs:13359` (shared with the
+/// The C#'s `this.aiStyle` for 344 — `NPC.cs:13399` (shared with the
 /// pumpkin MourningWood 325; the type-344 branches are this module's).
 #[cfg_attr(
     not(test),
@@ -129,7 +129,7 @@ pub const EVERSCREAM_TYPE: u16 = 344;
 pub const EVERSCREAM_AI_STYLE: u8 = 57;
 /// `NPCID.SantaNK1` — `NPCID.cs:11369`.
 pub const SANTA_NK1_TYPE: u16 = 346;
-/// The C#'s `this.aiStyle` for 346 — `NPC.cs:13390`.
+/// The C#'s `this.aiStyle` for 346 — `NPC.cs:13430`.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "pinned to the C# aiStyle; read by the defaults test")
@@ -137,7 +137,7 @@ pub const SANTA_NK1_TYPE: u16 = 346;
 pub const SANTA_NK1_AI_STYLE: u8 = 61;
 
 /// The AI-relevant `SetDefaults` inputs `(width, height, lifeMax)` —
-/// `NPC.cs:13357-13362` (172×130, 13000). The full stat row (damage
+/// `NPC.cs:13395-13408` (172×130, 13000). The full stat row (damage
 /// 110/defense 38/value/knockBackResist 0/npcSlots 3) is the defaults
 /// worker's table.
 pub fn everscream_ai_defaults() -> (f32, f32, i32) {
@@ -145,7 +145,7 @@ pub fn everscream_ai_defaults() -> (f32, f32, i32) {
 }
 
 /// The AI-relevant `SetDefaults` inputs `(width, height, lifeMax)` —
-/// `NPC.cs:13388-13393` (112×140, 18000). The full stat row (damage
+/// `NPC.cs:13426-13439` (112×140, 18000). The full stat row (damage
 /// 120/defense 56/value/knockBackResist 0/npcSlots 4) is the defaults
 /// worker's table.
 pub fn santa_nk1_ai_defaults() -> (f32, f32, i32) {
@@ -156,7 +156,7 @@ pub fn santa_nk1_ai_defaults() -> (f32, f32, i32) {
 /// machines read/write — the sibling `npc_ai_frost_boss.rs`
 /// `FrostBossState` shape widened with `direction` (`base.direction`,
 /// the floater approach), `local_ai` (Santa's attack windows) and
-/// `time_left` (`EncourageDespawn`, `NPC.cs:7249-7256`). The wiring
+/// `time_left` (`EncourageDespawn`, `NPC.cs:7283-7290`). The wiring
 /// worker copies these in/out of `Npc`.
 #[derive(Clone, Copy, Debug)]
 pub struct FrostBossBState {
@@ -180,10 +180,10 @@ pub struct FrostBossBState {
     pub width: f32,
     pub height: f32,
     /// `NPC.timeLeft` — `EncourageDespawn` only ever LOWERS it
-    /// (`NPC.cs:7251-7254`); the field default is `NPC.activeTime = 750`
-    /// (`NPC.cs:95186`, written at `:8542`).
+    /// (`NPC.cs:7285-7288`); the field default is `NPC.activeTime = 750`
+    /// (`NPC.cs:6195`, written at `:8582`).
     pub time_left: i32,
-    /// `NPC.despawnEncouraged` (`NPC.cs:7255`) — written by the day
+    /// `NPC.despawnEncouraged` (`NPC.cs:7289`) — written by the day
     /// arms; no rand impact.
     pub despawn_encouraged: bool,
 }
@@ -239,7 +239,7 @@ impl FrostBossBState {
         (self.x + self.width * 0.5, self.y + self.height * 0.5)
     }
 
-    /// `NPC.EncourageDespawn` (`NPC.cs:7249-7256`): only ever LOWERS
+    /// `NPC.EncourageDespawn` (`NPC.cs:7283-7290`): only ever LOWERS
     /// the `timeLeft` window; `despawnEncouraged = true`.
     fn encourage_despawn(&mut self, despawn_time: i32) {
         if self.time_left > despawn_time {
@@ -250,10 +250,10 @@ impl FrostBossBState {
 }
 
 /// The resolved `Main.player[this.target]` box. `TargetClosest()` call
-/// sites: `NPC.cs:32768` (Everscream, night only), `:33688` (Santa,
-/// night only), `:33725` (Santa's idle→volley flip). The wiring worker
+/// sites: `NPC.cs:33060` (Everscream, night only), `:34025` (Santa,
+/// night only), `:34062` (Santa's idle→volley flip). The wiring worker
 /// runs `npc_target::target_closest` at those points and passes the
-/// picked slot here. Santa's `flag64` (`:33692`) reads `active`/`dead`.
+/// picked slot here. Santa's `flag64` (`:34029`) reads `active`/`dead`.
 #[derive(Clone, Copy, Debug)]
 pub struct FrostBossBTarget {
     /// `Player.position.X`/`Y`.
@@ -262,7 +262,7 @@ pub struct FrostBossBTarget {
     /// `Player.width`/`height` (the 20×42 box).
     pub width: f32,
     pub height: f32,
-    /// `Player.active` (`flag64`, `NPC.cs:33692`).
+    /// `Player.active` (`flag64`, `NPC.cs:34029`).
     pub active: bool,
     /// `Player.dead` (`flag64`).
     pub dead: bool,
@@ -279,7 +279,7 @@ impl FrostBossBTarget {
 /// `(X, Y, SpeedX, SpeedY, Type, Damage, KnockBack, ai0, ai1)` payload.
 /// KnockBack is 0f at every call site ported here, so it is not carried.
 /// The non-zero extras: Everscream's pine-needle `ai0 = Next(0,31)`
-/// (`:32838`) and ornament `ai1 = Next(2)` (`:32885`). The C# draws no
+/// (`:33136`) and ornament `ai1 = Next(2)` (`:33191`). The C# draws no
 /// rand inside `NewProjectile`/`NewProjectileSetup`/`SetDefaults` for
 /// the types spawned here (180/345/346/350/351/352 — the slot scan's
 /// `DebugOptions.Shared_RandomizeProjectileSlots` arm is default-off,
@@ -298,7 +298,7 @@ pub struct FrostBossBShot {
 }
 
 /// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70132`) — Santa's
-/// light gate (`NPC.cs:33707`): active, solid, not solid-top, not
+/// light gate (`NPC.cs:34044`): active, solid, not solid-top, not
 /// half-brick, slopeless and not actuated off. An out-of-world index
 /// throws in the C# and the empty `catch` returns false
 /// (`:70128-70131`); an in-world null tile returns TRUE (`:70115-70117`)
@@ -325,7 +325,7 @@ fn solid_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
 }
 
 /// The shared floater movement tail — the aiStyle-57 block's
-/// `:32970-33042` and the aiStyle-61 block's `:33848-33920` are
+/// `:33288-33360` and the aiStyle-61 block's `:34202-34274` are
 /// BYTE-IDENTICAL in the C# (the damp flag, the `(vx*20 ± speed)/21`
 /// approach, the 80×20 solid probe, the fall/rise ramps, the 10f cap).
 /// `flag` is the arm's accumulated damp flag (`flag61`/`flag63`);
@@ -339,11 +339,11 @@ fn floater_movement(
 ) {
     let (cx, _cy) = s.center();
     let (pcx, _pcy) = target.center();
-    // `:32970-32973` / `:33848-33851` — damp above the player.
+    // `:33288-33291` / `:34202-34205` — damp above the player.
     if (cx - pcx).abs() < 50.0 {
         flag = true;
     }
-    // `:32974-32992` / `:33852-33870` — the damp or the approach.
+    // `:33292-33310` / `:34206-34224` — the damp or the approach.
     if flag {
         s.vx *= 0.9;
         if (s.vx as f64) > -0.1 && (s.vx as f64) < 0.1 {
@@ -357,7 +357,7 @@ fn floater_movement(
             s.vx = (s.vx * 20.0 - speed) / 21.0;
         }
     }
-    // `:32993-33000` / `:33871-33878` — the 80×20 probe and the
+    // `:33311-33318` / `:34225-34232` — the 80×20 probe and the
     // player-overlap drop (the C#'s int div `num865 / 2` = 40).
     let num865 = 80;
     let num866 = 20;
@@ -366,7 +366,7 @@ fn floater_movement(
     let over_player = s.x < target.x
         && s.x + s.width > target.x + target.width
         && s.y + s.height < target.y + target.height - 16.0;
-    // `:33001-33038` / `:33879-33916` — the vertical ramps.
+    // `:33319-33356` / `:34233-34270` — the vertical ramps.
     if over_player {
         s.vy += 0.5;
     } else if solid_collision(world, probe_x, probe_y, num865 as f32, num866 as f32) {
@@ -391,16 +391,16 @@ fn floater_movement(
             s.vy += 0.5;
         }
     }
-    // `:33039-33042` / `:33917-33920`.
+    // `:33357-33360` / `:34271-34274`.
     if s.vy > 10.0 {
         s.vy = 10.0;
     }
 }
 
 /// **Everscream (344)** — the `aiStyle == 57` arm's type-344 branches
-/// (`NPC.cs:32761-33043`), verbatim. The shared movement tail is
+/// (`NPC.cs:33053-33361`), verbatim. The shared movement tail is
 /// [`floater_movement`]; the type-325 arms stay in S1-F-13b2's module.
-/// `TargetClosest()` (`:32768`) is the caller's seam. The dust arm
+/// `TargetClosest()` (`:33060`) is the caller's seam. The dust arm
 /// rolls the caller's `Main.rand` through the verbatim
 /// `DustPool::new_dust` (`Dust.cs:75-256`) — `dust_ctx` carries the
 /// `Main` statics it reads (the wiring worker fills them; the tests use
@@ -415,26 +415,26 @@ pub fn everscream_ai(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
-    // `:32763-32765` — `num836 = 2f`; the gravity/tile flags off (the
+    // `:33055-33057` — `num836 = 2f`; the gravity/tile flags off (the
     // caller integrates the raw velocity).
     let mut num836 = 2.0f32;
-    // `:32766-32769` — retarget only at night (the caller's seam).
+    // `:33058-33061` — retarget only at night (the caller's seam).
     let mut flag61 = false;
-    // `:32771-32778` — the hp bands (the C#'s double compares).
+    // `:33063-33070` — the hp bands (the C#'s double compares).
     if (s.life as f64) < (s.life_max as f64) * 0.75 {
         num836 = 3.0;
     }
     if (s.life as f64) < (s.life_max as f64) * 0.5 {
         num836 = 4.0;
     }
-    // `:32779-32782` — the type-344 `Lighting.AddLight` is skipped
+    // `:33071-33078` — the type-344 `Lighting.AddLight` is skipped
     // (module docs; no rand).
     if world.day_time {
-        // `:32787-32791` — dawn: the despawn window and the flee speed.
+        // `:33079-33083` — dawn: the despawn window and the flee speed.
         s.encourage_despawn(10);
         num836 = 8.0;
     } else if s.ai[0] == 0.0 {
-        // `:32792-32816` — the idle: the counter runs faster the lower
+        // `:33084-33108` — the idle: the counter runs faster the lower
         // the hp; at 300 the next attack is picked. `Main.netMode != 1`
         // is the port's single-player truth.
         s.ai[1] += 1.0;
@@ -446,15 +446,15 @@ pub fn everscream_ai(
         }
         if s.ai[1] >= 300.0 {
             s.ai[1] = 0.0;
-            // `:32806-32813` — type 344 FAILS the `this.type != 344`
+            // `:33098-33105` — type 344 FAILS the `this.type != 344`
             // guard, so the pick is ALWAYS Next(1, 3) — even below 25%
             // hp (the Next(3, 5) arm is the 325-only path).
             s.ai[0] = rng.next_range(1, 3) as f32;
-            // `:32814` — netUpdate (no rand; single-player port).
+            // `:33106` — netUpdate (no rand; single-player port).
         }
     } else if s.ai[0] == 1.0 {
-        // `:32819-32845` — the type-344 pine-needle spray.
-        // `:32821-32825` — the per-tick dust roll: Next(5) EVERY tick;
+        // `:33109-33143` — the type-344 pine-needle spray.
+        // `:33113-33117` — the per-tick dust roll: Next(5) EVERY tick;
         // on 0 the 245-dust spawn (NextVector2Square = 2 NextDouble,
         // Utils.cs:1253, then the verbatim NewDust pool draws).
         if rng.next_max(5) == 0 {
@@ -478,18 +478,18 @@ pub fn everscream_ai(
                 Color::TRANSPARENT,
                 0.25,
             );
-            // `:32824` — the velocity damp; the sentinel slot exists
+            // `:33117` — the velocity damp; the sentinel slot exists
             // (`Main.dust[6000]`) and the C# writes it too.
             dust.slot_mut(num837).velocity *= 0.2;
         }
         flag61 = true;
         s.ai[1] += 1.0;
         if s.ai[1] % 5.0 == 0.0 {
-            // `:32830` — the origin: X + 20 + Next(width - 40), Y + 20
+            // `:33123` — the origin: X + 20 + Next(width - 40), Y + 20
             // + Next(height - 40) — X drawn first.
             let ox = s.x + 20.0 + rng.next_max(s.width as i32 - 40) as f32;
             let oy = s.y + 20.0 + rng.next_max(s.height as i32 - 40) as f32;
-            // `:32831-32834` — the aim at the player's centre-X / TOP-Y
+            // `:33124-33128` — the aim at the player's centre-X / TOP-Y
             // (`position.Y`, not the centre), the X jitter, then the Y
             // jitter MINUS the |dx| slope roll (the Y-jitter draws
             // BEFORE the Next(0, 21)).
@@ -499,11 +499,11 @@ pub fn everscream_ai(
             num838 += rng.next_range(-50, 51) as f32;
             num839 = num839 + rng.next_range(-50, 51) as f32
                 - num838.abs() * (rng.next_range(0, 21) as f32 * 0.01);
-            // `:32835-32837` — the 12.5f normalisation.
+            // `:33129-33133` — the 12.5f normalisation.
             let num840 = 12.5 / ((num838 * num838 + num839 * num839) as f64).sqrt() as f32;
             num838 *= num840;
             num839 *= num840;
-            // `:32838` — the named args evaluate in TEXTUAL order:
+            // `:33136` — the named args evaluate in TEXTUAL order:
             // SpeedX jitter, SpeedY jitter, …, ai0 LAST. Type 345
             // (PineNeedleHostile, `ProjectileID.cs:1244`), Damage 43,
             // KnockBack 0f.
@@ -521,37 +521,37 @@ pub fn everscream_ai(
                 ai1: 0.0,
             });
         }
-        // `:32840-32844` — the 180-tick phase end.
+        // `:33138-33142` — the 180-tick phase end.
         if s.ai[1] >= 180.0 {
             s.ai[1] = 0.0;
             s.ai[0] = 0.0;
         }
     } else if s.ai[0] == 2.0 {
-        // `:32869-32892` — the type-344 ornament lob.
+        // `:33169-33192` — the type-344 ornament lob.
         flag61 = true;
         s.ai[1] += 1.0;
         if s.ai[1] > 60.0 && s.ai[1] < 240.0 && s.ai[1] % 15.0 == 0.0 {
-            // `:32875-32876` — the 4.5f base speed and the origin:
+            // `:33177-33178` — the 4.5f base speed and the origin:
             // X + 20 + Next(width - 40), Y + 60 + Next(height - 80).
             let mut num846 = 4.5f32;
             let ox = s.x + 20.0 + rng.next_max(s.width as i32 - 40) as f32;
             let oy = s.y + 60.0 + rng.next_max(s.height as i32 - 80) as f32;
-            // `:32877-32879` — the aim at the player's centre-X / TOP-Y
+            // `:33179-33182` — the aim at the player's centre-X / TOP-Y
             // with the |dx|*0.3 lift and the |dx|*0.004 speed gain
             // (NO cap — unlike the 325 arm's 14f).
             let (pcx, _pcy) = target.center();
             let mut num847 = pcx - ox;
             let mut num848 = target.y - oy - num847.abs() * 0.3;
             num846 += num847.abs() * 0.004;
-            // `:32880-32881` — the aim jitters: X then the DOWNWARD
+            // `:33183-33184` — the aim jitters: X then the DOWNWARD
             // Next(50, 201) lob.
             num847 += rng.next_range(-50, 51) as f32;
             num848 -= rng.next_range(50, 201) as f32;
-            // `:32882-32884`.
+            // `:33185-33188`.
             let num849 = num846 / ((num847 * num847 + num848 * num848) as f64).sqrt() as f32;
             num847 *= num849;
             num848 *= num849;
-            // `:32885` — the textual-order draws: SpeedX jitter, SpeedY
+            // `:33191` — the textual-order draws: SpeedX jitter, SpeedY
             // jitter, …, ai1 LAST. Type 346 (OrnamentHostile,
             // `ProjectileID.cs:1246`) is a CONSTANT — no kind draw;
             // Damage 57, KnockBack 0f, ai0 0f.
@@ -569,21 +569,21 @@ pub fn everscream_ai(
                 ai1,
             });
         }
-        // `:32887-32891` — the 300-tick phase end.
+        // `:33193-33197` — the 300-tick phase end.
         if s.ai[1] >= 300.0 {
             s.ai[1] = 0.0;
             s.ai[0] = 0.0;
         }
     }
-    // Phases 3/4 (`:32922-32969`) are the 325-only paths — the 344 idle
+    // Phases 3/4 (`:33232-33287`) are the 325-only paths — the 344 idle
     // pick only ever yields 1/2, so they are unreachable here and stay
     // unported (module docs).
-    // `:32970-33042` — the shared floater movement tail.
+    // `:33288-33360` — the shared floater movement tail.
     floater_movement(s, world, target, flag61, num836);
 }
 
-/// **SantaNK1 (346)** — the `aiStyle == 61` arm (`NPC.cs:33681-33921`),
-/// verbatim. `TargetClosest()` sites (`:33688` night, `:33725` the
+/// **SantaNK1 (346)** — the `aiStyle == 61` arm (`NPC.cs:34018-34275`),
+/// verbatim. `TargetClosest()` sites (`:34025` night, `:34062` the
 /// idle→volley flip) are the caller's seam. The three attack rolls fire
 /// EVERY tick (the `Main.netMode != 1` block is the port's always-true
 /// path) — even by day and in the idle state.
@@ -594,11 +594,11 @@ pub fn santa_nk1_ai(
     rng: &mut UnifiedRandom,
     shots: &mut Vec<FrostBossBShot>,
 ) {
-    // `:33683-33685` — `num921 = 2f`; the gravity/tile flags off.
+    // `:34020-34022` — `num921 = 2f`; the gravity/tile flags off.
     let mut num921 = 2.0f32;
-    // `:33686-33689` — retarget only at night (the caller's seam).
+    // `:34023-34026` — retarget only at night (the caller's seam).
     let mut flag63 = false;
-    // `:33691-33692` — flag64: the target live and within 2000px
+    // `:34027-34029` — flag64: the target live and within 2000px
     // (`Entity.Distance` = `Vector2.Distance(Center, other)`,
     // `Entity.cs:195-198` — the float sqrt).
     let (cx, cy) = s.center();
@@ -607,7 +607,7 @@ pub fn santa_nk1_ai(
     let dy = cy - pcy;
     let flag64 =
         target.active && !target.dead && ((dx * dx + dy * dy) as f64).sqrt() as f32 <= 2000.0;
-    // `:33693-33704` — the hp bands (four tiers here, unlike 57's two).
+    // `:34030-34041` — the hp bands (four tiers here, unlike 57's two).
     if (s.life as f64) < (s.life_max as f64) * 0.75 {
         num921 = 3.0;
     }
@@ -617,7 +617,7 @@ pub fn santa_nk1_ai(
     if (s.life as f64) < (s.life_max as f64) * 0.25 {
         num921 = 5.0;
     }
-    // `:33705-33710` — the centre light: `InWorld` + `!SolidTile` gate
+    // `:34042-34047` — the centre light: `InWorld` + `!SolidTile` gate
     // (`WorldGen.cs:9688-9695`, `:70111-70132`). The AddLight itself is
     // skipped (module docs; no rand) but the probe is kept for the 1:1
     // shape. `ToTileCoordinates` = `(int)x >> 4` (`Utils.cs:1807-1810`
@@ -630,7 +630,7 @@ pub fn santa_nk1_ai(
         && ty < world.height
         && !worldgen_solid_tile(world, tx, ty);
     if world.day_time {
-        // `:33711-33719` — dawn: the despawn window, the flee speed and
+        // `:34048-34056` — dawn: the despawn window, the flee speed and
         // the 0.1f X nudge (no rand).
         s.encourage_despawn(10);
         num921 = 8.0;
@@ -638,21 +638,21 @@ pub fn santa_nk1_ai(
             s.vx = 0.1;
         }
     } else if s.ai[0] == 0.0 {
-        // `:33720-33730` — the idle: 300 ticks, then retarget + the
+        // `:34057-34067` — the idle: 300 ticks, then retarget + the
         // volley state. `Main.netMode != 1` is the port's truth.
         s.ai[1] += 1.0;
         if s.ai[1] >= 300.0 {
-            // `:33725` — TargetClosest() (the caller's seam).
+            // `:34062` — TargetClosest() (the caller's seam).
             s.ai[1] = 0.0;
             s.ai[0] = 1.0;
-            // `:33728` — netUpdate (no rand).
+            // `:34065` — netUpdate (no rand).
         }
     } else if s.ai[0] == 1.0 {
-        // `:33731-33768` — the bullet volley.
+        // `:34068-34108` — the bullet volley.
         s.ai[1] += 1.0;
         flag63 = true;
         if flag64 {
-            // `:33737-33749` — the hp-tiered cadence (the else-if chain
+            // `:34074-34087` — the hp-tiered cadence (the else-if chain
             // picks the LOWEST matching tier first).
             let mut num922 = 16;
             if (s.life as f64) < (s.life_max as f64) * 0.25 {
@@ -663,23 +663,23 @@ pub fn santa_nk1_ai(
                 num922 = 14;
             }
             if s.ai[1] % num922 as f32 == 0.0 {
-                // `:33752` — the origin: Centre.X + direction*50,
+                // `:34089` — the origin: Centre.X + direction*50,
                 // Centre.Y + Next(15, 36) (the Y draw FIRST — it sits
                 // inside the Vector2 ctor).
                 let ox = cx + (s.direction * 50) as f32;
                 let oy = cy + rng.next_range(15, 36) as f32;
-                // `:33753-33756` — the aim at the player's centre-X /
+                // `:34090-34093` — the aim at the player's centre-X /
                 // centre-Y (Santa aims at the CENTRE, unlike the Wood),
                 // then the two ±40 jitters.
                 let mut num923 = pcx - ox;
                 let mut num924 = pcy - oy;
                 num923 += rng.next_range(-40, 41) as f32;
                 num924 += rng.next_range(-40, 41) as f32;
-                // `:33757-33759` — the 15f normalisation.
+                // `:34094-34098` — the 15f normalisation.
                 let num925 = 15.0 / ((num923 * num923 + num924 * num924) as f64).sqrt() as f32;
                 num923 *= num925;
                 num924 *= num925;
-                // `:33760` — SpeedX/SpeedY jitters (×0.015); Type 180
+                // `:34099-34100` — SpeedX/SpeedY jitters (×0.015); Type 180
                 // (BulletDeadeye, `ProjectileID.cs:914`) constant,
                 // Damage 36, no ai0/ai1 args.
                 let sx = num923 * (1.0 + rng.next_range(-20, 21) as f32 * 0.015);
@@ -696,16 +696,16 @@ pub fn santa_nk1_ai(
                 });
             }
         }
-        // `:33763-33767` — the 240-tick volley end (strictly >).
+        // `:34104-34108` — the 240-tick volley end (strictly >).
         if s.ai[1] > 240.0 {
             s.ai[0] = 0.0;
             s.ai[1] = 0.0;
         }
     }
-    // `:33769-33847` — the three independent attack rolls, EVERY tick
+    // `:34110-34201` — the three independent attack rolls, EVERY tick
     // (`Main.netMode != 1` — the port's always-true path).
     {
-        // `:33771-33791` — the hp-scaled denominators (the else-if
+        // `:34112-34132` — the hp-scaled denominators (the else-if
         // chain; the (int)(double * k) truncations are exact for these
         // values: 600/1200/2700 → ×0.5 = 300/600/1350, ×0.75 =
         // 450/900/2025, ×0.9 = 540/1080/2430).
@@ -725,9 +725,9 @@ pub fn santa_nk1_ai(
             num928 = (num928 as f64 * 0.9) as i32;
             num929 = (num929 as f64 * 0.9) as i32;
         }
-        // `:33792-33799` — the Spike roll (drawn unconditionally).
+        // `:34133-34144` — the Spike roll (drawn unconditionally).
         if rng.next_max(num927) == 0 {
-            // `:33794-33798` — the origin BEHIND the boss (−direction*24,
+            // `:34135-34143` — the origin BEHIND the boss (−direction*24,
             // −64), the Next(1, 100)*direction X speed, the 1f Y, the
             // normalisation. Type 352 (Spike, `ProjectileID.cs:1258`),
             // Damage 80, KnockBack 0f, no ai args.
@@ -747,17 +747,17 @@ pub fn santa_nk1_ai(
                 ai1: 0.0,
             });
         }
-        // `:33800-33803` — the Missile-window trigger (drawn
+        // `:34145-34148` — the Missile-window trigger (drawn
         // unconditionally).
         if rng.next_max(num928) == 0 {
             s.local_ai[1] = 1.0;
         }
-        // `:33804-33824` — the Missile salvo window.
+        // `:34149-34173` — the Missile salvo window.
         if s.local_ai[1] >= 1.0 {
             s.local_ai[1] += 1.0;
             let num934 = 12;
             if flag64 && s.local_ai[1] % num934 as f32 == 0.0 {
-                // `:33810-33818` — the same behind-origin, the centre
+                // `:34155-34167` — the same behind-origin, the centre
                 // aim + ±50 jitters, the 12.5f normalisation, the ×0.015
                 // speed jitters. Type 350 (Missile,
                 // `ProjectileID.cs:1254`), Damage 42.
@@ -787,17 +787,17 @@ pub fn santa_nk1_ai(
                 s.local_ai[1] = 0.0;
             }
         }
-        // `:33825-33828` — the Present-window trigger (drawn
+        // `:34174-34177` — the Present-window trigger (drawn
         // unconditionally).
         if rng.next_max(num929) == 0 {
             s.local_ai[2] = 2.0;
         }
-        // `:33829-33846` — the Present rain window (NOT gated on
+        // `:34178-34200` — the Present rain window (NOT gated on
         // flag64 — the C# rains presents at a dead/far target too).
         if s.local_ai[2] > 0.0 {
             s.local_ai[2] += 1.0;
             if s.local_ai[2] % 9.0 == 0.0 {
-                // `:33834-33840` — the behind-origin, the Next(-100,101)
+                // `:34184-34194` — the behind-origin, the Next(-100,101)
                 // X aim against the fixed −300f Y, the 11f
                 // normalisation, the ×0.01 speed jitters. Type 351
                 // (Present, `ProjectileID.cs:1256`), Damage 50.
@@ -826,7 +826,7 @@ pub fn santa_nk1_ai(
             }
         }
     }
-    // `:33848-33920` — the shared floater movement tail.
+    // `:34202-34274` — the shared floater movement tail.
     floater_movement(s, world, target, flag63, num921);
 }
 
@@ -834,7 +834,7 @@ pub fn santa_nk1_ai(
 /// the sibling module's `frost_boss_ai_step`; the non-boss Frost set is
 /// `npc_ai_frost_mob.rs`'s, worker D). Keyed on the vanilla type ids;
 /// the machines are the C# `aiStyle` 57/61 arms ([`EVERSCREAM_AI_STYLE`]
-/// / [`SANTA_NK1_AI_STYLE`], `NPC.cs:13359`/`:13390`). Returns `false`
+/// / [`SANTA_NK1_AI_STYLE`], `NPC.cs:13399`/`:13430`). Returns `false`
 /// for every other id. `rng` rides the caller's `Main.rand` stream in
 /// the module-header order; the witness tests pin it.
 #[allow(clippy::too_many_arguments)]
@@ -861,7 +861,7 @@ pub fn frost_boss_b_ai_step(
     }
 }
 
-/// `NPC.TargetClosest` (`NPC.cs:77652-77781`) through the shared selection
+/// `NPC.TargetClosest` (`NPC.cs:78605-78619`) through the shared selection
 /// (`npc_target.rs`, S1-D-3p) — one session player, the zombie/pumpkin
 /// wiring's candidate shape (`npc_ai_pumpkin_boss.rs::target_closest`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
@@ -872,13 +872,13 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// The live wiring seam (S1-F-13c) — the style axis (`npc.rs`) claims the
 /// Everscream (344, aiStyle 57) and the SantaNK1 (346, aiStyle 61) here.
 /// Copies the AI-visible `Npc` fields into [`FrostBossBState`], runs
-/// `TargetClosest` where the C# arms call it (`:32768` / `:33688` night,
-/// `:33725` Santa's idle→volley flip), runs the dispatch
+/// `TargetClosest` where the C# arms call it (`:33060` / `:34025` night,
+/// `:34062` Santa's idle→volley flip), runs the dispatch
 /// ([`frost_boss_b_ai_step`]) on the caller's `UpdateNPCs` stream (the
 /// Everscream dust arm rolls the live pool through it), copies the state
 /// back, drains the shot requests into `wants_hostile_shot(_ai)` and
 /// integrates the raw velocity (both bosses set `noGravity`/`noTileCollide`
-/// inside the arm, `:32764-32765` / `:33684-33685` — `NPC.cs:91729-91742`
+/// inside the arm, `:33056-33057` / `:34021-34022` — `NPC.cs:91729-91742`
 /// via `Npc::integrate_no_tile_collide`).
 ///
 /// The day flee's `EncourageDespawn(10)` maps onto the port's
@@ -894,11 +894,11 @@ pub fn frost_boss_b_step(
 ) {
     let type_id = npc.kind.to_u16();
     let ai_style = npc.kind.ai_style() as i32;
-    // `:32766-32769` / `:33686-33689` — retarget only at night.
+    // `:33058-33061` / `:34023-34026` — retarget only at night.
     if !world.day_time {
         target_closest(npc, world, player, ai_style);
     }
-    // Santa's idle→volley flip retargets again (`:33725`): the C# calls
+    // Santa's idle→volley flip retargets again (`:34062`): the C# calls
     // `TargetClosest()` INSIDE the `ai[1] >= 300` arm, before the state
     // write. The port pre-runs it here on the flip tick (the same stream
     // position — `TargetClosest` draws no rand, so the order is exact).
@@ -930,7 +930,7 @@ pub fn frost_boss_b_step(
         despawn_encouraged: false,
     };
     // The resolved target box — the session player (the `target_closest`
-    // pick above; Santa's `flag64` reads `active`/`dead`, `:33692`).
+    // pick above; Santa's `flag64` reads `active`/`dead`, `:34029`).
     let target = FrostBossBTarget {
         x: player.x,
         y: player.y,
@@ -948,14 +948,15 @@ pub fn frost_boss_b_step(
     npc.local_ai = s.local_ai;
     npc.rotation = s.rotation;
     // `EncourageDespawn` only ever lowers the window; map a written 10 back
-    // onto the port's `despawn_timer` (the day arms, `:32789` / `:33713`).
+    // onto the port's `despawn_timer` (the day arms, `:33081` / `:34050`).
     if s.despawn_encouraged {
         npc.encourage_despawn(s.time_left);
     }
     // Drain the shot requests into the sim's hostile-shot lanes. The
     // zero-ai0/ai1 shots ride the plain lane; the Everscream's needle
     // (`ai0 = Next(0,31)`) and ornament (`ai1 = Next(2)`) carry their payload
-    // on the ai lane (`Projectile.cs:10862-10863`).
+    // on the ai lane (`Projectile.cs:10859`/`:10929` — the `ai0`/`ai1`
+    // parameters of the `NewProjectile` overloads).
     for shot in shots {
         if shot.ai0 == 0.0 && shot.ai1 == 0.0 {
             npc.wants_hostile_shot
@@ -1020,11 +1021,11 @@ mod tests {
         }
     }
 
-    // ---- Everscream (NPC.cs:32761-33043, the type-344 branches) ----
+    // ---- Everscream (NPC.cs:33053-33361, the type-344 branches) ----
 
-    /// `:32806-32813` — the idle pick is ALWAYS Next(1, 3) for 344,
+    /// `:33098-33105` — the idle pick is ALWAYS Next(1, 3) for 344,
     /// even below 25% hp (the `type != 344` guard kills Next(3, 5));
-    /// the counter runs 3× at <25% hp (`:32794-32802`).
+    /// the counter runs 3× at <25% hp (`:33086-33094`).
     #[test]
     fn everscream_idle_pick_is_always_one_or_two() {
         let w = air();

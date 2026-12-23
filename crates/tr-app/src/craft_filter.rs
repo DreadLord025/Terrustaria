@@ -8,10 +8,11 @@
 //! available recipe through the board, and `:604-607` shows only the survivors in
 //! the grid.
 //!
-//! Deliberate deviations (docs/ANALYSIS.md): the `BySearch` tooltip scan is not
-//! carried here (see the arm below), and the search box keeps no text because
-//! the port has no keyboard text field. W6-UI-CRAFT: `Item.tileWand` is now a
-//! generated `ItemDef` field, so the three `ItemFilters` arms that consult it
+//! `ItemFilters.BySearch` (`ItemFilters.cs:16-69`) lives in `ui::crafting`
+//! (`search_text` / `search_shown_with` / `search_shown`) and is applied by the
+//! callers (`app/clicks.rs`, `ui/mod.rs`) after [`FilterBoard::shown`]; the
+//! search text is edited in `app/loop.rs`. W6-UI-CRAFT: `Item.tileWand` is now
+//! a generated `ItemDef` field, so the three `ItemFilters` arms that consult it
 //! (BuildingBlock/Tools/Consumables) are 1:1.
 
 use crate::itemdata::ItemDef;
@@ -270,10 +271,14 @@ impl FilterBoard {
         }
     }
 
-    /// `NewCraftingUI.UpdateContents`'s grid pass (`NewCraftingUI.cs:596-611`):
-    /// the available recipes whose product passes `FitsFilter`. Only the *shown*
-    /// list narrows — `Main.focusRecipe` stays an `availableRecipe` index
-    /// (`:610`, `:622`), which is what the port's `focus_recipe` already holds.
+    /// `NewCraftingUI.UpdateContents`'s grid pass (`NewCraftingUI.cs:596-611`)
+    /// for a freshly reset grid (`ResetRecipes` clears the persistent lists):
+    /// the available recipes whose product passes `FitsFilter`. The live
+    /// persistent `_recipes` / `_filteredRecipes` model is `App::craft_grid_sync`
+    /// (`ui::crafting_grid::update_contents`), so lapsed recipes stay grey.
+    /// Only the *shown* list narrows — `Main.focusRecipe` stays an
+    /// `availableRecipe` index (`:610`, `:622`), which is what the port's
+    /// `focus_recipe` already holds.
     pub fn shown(&self, available: Vec<usize>) -> Vec<usize> {
         if self.active.is_none() {
             return available;

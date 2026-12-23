@@ -556,7 +556,7 @@ pub(crate) fn fairy_weapon_tick(
 
 /// W4-d18 tail — the 931/1039 movement: `HandleMovement`'s blocked-move arm
 /// (`Projectile.cs:18609-18619`) reflects EACH blocked axis at full speed
-/// (−1×lastVelocity), then `UpdatePosition` integrates (`:20445`). The
+/// (−1×lastVelocity), then `UpdatePosition` integrates (`:20466`). The
 /// collision box is the 4×4 centre inset (`GetCollisionParams`
 /// `:20037-20041`, resizeAnchor 0.5/0.5 → the box centres on the sprite).
 /// The tile pass is the C# generic `tileCollide` arm (`:17490-17910`,
@@ -569,7 +569,7 @@ pub(crate) fn fairy_weapon_tick(
 /// `TileCollision` + `SlopeCollision` (`:17865-17907`). `flag` (any
 /// slope/velocity change, `:17912-17915`) gates the `if (flag)` chain whose
 /// 931/1039 arm reflects the blocked axes (`:18609-18619`). `UpdatePosition`
-/// then adds the resolved velocity (`:20445`).
+/// then adds the resolved velocity (`:20466`).
 /// `HandleMovement`'s generic `if (flag)` chain also runs before the
 /// 931/1039 arm: the type-484 cut (`:17926-17963`), the unconditional
 /// `Main.rand.Next(3)` draw (`:17964`) and the CrackedBricks cut on 0
@@ -771,7 +771,7 @@ pub(crate) fn fairy_weapon_bounce(
             velocity.y = last.y * -1.0;
         }
     }
-    // `UpdatePosition` (`:20445`) — the resolved velocity integrates.
+    // `UpdatePosition` (`:20466`) — the resolved velocity integrates.
     p.pos = position + velocity;
     p.vel = velocity;
     // `:19879-19884` — the tail SwitchTiles (objType 4): `!flag2` (the sweep
@@ -1326,8 +1326,8 @@ mod tests {
         tr_core::World::new("t".into(), 300, 200)
     }
 
-    /// The two rows carry their `SetDefaults` slices (`:8826-8841` /
-    /// `:9807-9820`): 30x30, aiStyle 171, alpha 255, timeLeft 240,
+    /// The two rows carry their `SetDefaults` slices (`:8880-8895` /
+    /// `:9861-9874`): 30x30, aiStyle 171, alpha 255, timeLeft 240,
     /// tileCollide TRUE, ignoreWater, extraUpdates 1; 931 penetrate 3 +
     /// local(30) + magic, 1039 penetrate 1 + local(-1) + no class flag.
     #[test]
@@ -1343,7 +1343,7 @@ mod tests {
         assert!(d.magic && !d.melee && !d.ranged);
         let d = proj_data(CONSTELLATION_STAR).expect("1039 row");
         assert_eq!((d.w, d.h, d.ai_style), (30.0, 30.0, 171));
-        assert_eq!(d.penetrate, 1, "the stock penetrate (`:774`)");
+        assert_eq!(d.penetrate, 1, "the stock penetrate (`:789`)");
         assert_eq!(d.time_left, 240);
         assert!(d.tile_collide && d.ignore_water);
         assert_eq!(d.extra_updates, 1);
@@ -1467,7 +1467,7 @@ mod tests {
     /// `HandleMovement`'s generic tileCollide arm sweeps in ≤4-px
     /// `TileCollision` steps (`:17728-17861`) / a single step for short
     /// velocities (`:17865-17907`) with `SlopeCollision` after each, then
-    /// `UpdatePosition` integrates (`:20445`).
+    /// `UpdatePosition` integrates (`:20466`).
     #[test]
     fn w4_d18_the_bounce_reflects_the_blocked_axis() {
         // Open air: straight integrate (the 5.83 speed takes the sweep).
@@ -1485,7 +1485,7 @@ mod tests {
         // = px (496..512, 320..336) — moving +5 the sweep resolves it to the
         // 1-px wall contact (`:17756-17809`), `last != velocity` sets `flag`
         // (`:17912-17915`), the 931/1039 arm reflects (`:18612-18613`) and
-        // `UpdatePosition` adds the reflected velocity (`:20445`).
+        // `UpdatePosition` adds the reflected velocity (`:20466`).
         let mut w2 = open_world();
         let i = w2.index(31, 20);
         w2.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
@@ -1496,7 +1496,7 @@ mod tests {
         let mut rng2 = RecordRng::default();
         fairy_weapon_bounce(&mut p2, &mut w2, 0, &mut rng2);
         assert_eq!(p2.vel.x, -5.0, "the X reflection (`:18613`)");
-        assert_eq!(p2.pos, Vec2::new(473.0, 320.0), "integrate the reflected velocity (`:20445`)");
+        assert_eq!(p2.pos, Vec2::new(473.0, 320.0), "integrate the reflected velocity (`:20466`)");
         assert_eq!(rng2.draws, vec!["range(0,3)"], "the blocked move draws Next(3) (`:17964`)");
         assert!(p2.wants_boulder_switches.is_empty(), "foreign owner (255) parks no switch");
         // The short-velocity branch (`:17865`): |v| = 2 ≤ 4 runs one

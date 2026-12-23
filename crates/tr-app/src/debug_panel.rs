@@ -49,6 +49,21 @@ fn matches(filter: &str, name: &str) -> bool {
     filter.is_empty() || name.to_lowercase().contains(&filter.to_lowercase())
 }
 
+/// The recipe rows whose result item name matches the filter (the Recipes
+/// tab shows the search field and accepts its input like the other tabs).
+fn filtered_recipes(filter: &str) -> Vec<&'static crate::craft::Recipe> {
+    crate::craft::RECIPES
+        .iter()
+        .filter(|r| {
+            let name = crate::itemdata::ITEMS
+                .get(r.create.0 as usize)
+                .map(|d| d.name)
+                .unwrap_or("");
+            matches(filter, name)
+        })
+        .collect()
+}
+
 const NPC_LIST: [(NpcKind, &str, &str); 35] = [
     (NpcKind::Slime, "Blue Slime", "NPC_1"),
     (NpcKind::Zombie, "Zombie", "NPC_3"),
@@ -71,7 +86,7 @@ const NPC_LIST: [(NpcKind, &str, &str); 35] = [
     (NpcKind::Deerclops, "Deerclops", "NPC_668"),
     (NpcKind::GoblinTinkerer, "Gob. Tinkerer", "NPC_107"),
     (NpcKind::BoundGoblin, "Bound Goblin", "NPC_105"),
-    (NpcKind::TravellingMerchant, "Travel Merchant", "NPC_368"),
+    (NpcKind::TravellingMerchant, "Traveling Merchant", "NPC_368"),
     (NpcKind::Angler, "Angler", "NPC_369"),
     (NpcKind::SleepingAngler, "Sleeping Angler", "NPC_376"),
     (NpcKind::Wizard, "Wizard", "NPC_108"),
@@ -95,8 +110,8 @@ const NPC_LIST: [(NpcKind, &str, &str); 35] = [
 /// multi-part bosses list their *root* part and [`spawn_boss`] adds the rest.
 ///
 /// C# sources: the per-kind `SetDefaults` ids in `NPCID.cs` and the boss
-/// roster itself — the progression bosses (`Main.cs:64992` Moon Lord = type
-/// 398, `NPC.cs:80475+` `SpawnOnPlayer`) plus the event/invasion bosses
+/// roster itself — the progression bosses (`Main.cs:66830` Moon Lord = type
+/// 398, `NPC.cs:81451-81612` `SpawnOnPlayer`) plus the event/invasion bosses
 /// (`NPCID.cs` 315/325/327/344/345/346/491/551/565/577/618).
 const BOSS_LIST: &[(NpcKind, &str, &str)] = &[
     // Pre-hardmode.
@@ -121,7 +136,7 @@ const BOSS_LIST: &[(NpcKind, &str, &str)] = &[
     // 46x64 rows); the old row stood on NPC_422's Vortex-tower art.
     (NpcKind::AncientCultist, "Lunatic Cultist", "NPC_439"),
     (NpcKind::EmpressOfLight, "Empress of Light", "NPC_636"),
-    // `Main.cs:64992`'s `SpawnOnPlayer(…, 398)` — the core spawns the head and
+    // `Main.cs:66830`'s `SpawnOnPlayer(…, 398)` — the core spawns the head and
     // the two hands on its own first ticks.
     (NpcKind::MoonLordCore, "Moon Lord", "NPC_398"),
     // Event bosses (Pumpkin Moon / Frost Moon / Halloween).
@@ -137,8 +152,8 @@ const BOSS_LIST: &[(NpcKind, &str, &str)] = &[
     (NpcKind::DD2Betsy, "Betsy", "NPC_551"),
     (NpcKind::DD2OgreT3, "Ogre", "NPC_577"),
     (NpcKind::DD2DarkMageT3, "Dark Mage", "NPC_565"),
-    // Blood Moon fishing boss (`NPCID.BloodNautilus`, 618). The sheet is not
-    // packed yet (the draw falls through to no-art), so the row draws no icon.
+    // Blood Moon fishing boss (`NPCID.BloodNautilus`, 618). The sheet is in
+    // `STATIC_SHEET_NAMES` (`assets.rs`), so the row draws its icon.
     (NpcKind::BloodNautilus, "Dreadnautilus", "NPC_618"),
 ];
 
@@ -156,7 +171,7 @@ pub(crate) fn row_count(panel: &Panel, tab: Tab) -> usize {
             .filter(|(_, name, _)| matches(&panel.filter, name))
             .count(),
         Tab::World => 17,
-        Tab::Recipes => crate::craft::RECIPES.len(),
+        Tab::Recipes => filtered_recipes(&panel.filter).len(),
     }
 }
 
@@ -251,24 +266,40 @@ pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
 
 /// Pixel-measured fit: the string, or the longest ".."-terminated prefix
 /// whose measured width fits `max_w`. This is the port's trim for the
-/// `DrawBorderStringMeasured` `maxCharactersDisplayed` arm (`Utils.cs:2500-2503`);
-/// `Utils.TrimUserString` (`Utils.cs:2839-2850`) is a character-count
+/// `DrawBorderStringMeasured` `maxCharactersDisplayed` arm (`Utils.cs:2659-2669`);
+/// `Utils.TrimUserString` (`Utils.cs:3002-3013`) is a character-count
 /// `Substring` with no ellipsis, not this helper.
 fn fit(r: &SpriteRenderer, l: &Lookups, text: &str, max_w: f32, scale: f32) -> String {
     use crate::ui::text::hud_text_width;
     if hud_text_width(r, l, text, scale) <= max_w {
         return text.to_string();
     }
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut probe = out.clone();
-        probe.push(ch);
-        probe.push_str("..");
-        if hud_text_width(r, l, &probe, scale) > max_w {
-            break;
-        }
-        out.push(ch);
+    if hud_text_width(r, l, "..", scale) > max_w {
+        return String::new();
     }
+    let slice = |chars: usize| {
+        text.char_indices()
+            .nth(chars)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len())
+    };
+    let mut lo = 0usize;
+    let mut hi = text.chars().count();
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let cut = slice(mid);
+        let mut probe = String::with_capacity(cut + 2);
+        probe.push_str(&text[..cut]);
+        probe.push_str("..");
+        if hud_text_width(r, l, &probe, scale) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let cut = slice(lo);
+    let mut out = String::with_capacity(cut + 2);
+    out.push_str(&text[..cut]);
     out.push_str("..");
     out
 }
@@ -295,44 +326,61 @@ fn row_bg(focused: bool) -> Option<[f32; 4]> {
     focused.then_some(SEL)
 }
 
-/// The first-frame source rect for a row icon. The table's legacy thumbnails
-/// sample a 100x100 square; fix15 H34's cultist strip is only 46 px wide and
-/// sixteen rows tall, so a 100x100 read would spill into the atlas neighbours
-/// (and 1.5 frames down). NPC_439 samples exactly one 46x64 frame.
-fn icon_frame(sheet_name: &str) -> (f32, f32) {
+/// The source rect size for a row icon: a packed sheet samples its own packed
+/// rect, clamped to the sheet, and NPC_439's cultist strip samples exactly
+/// one 46x64 frame of its 46x1024 column. The old fixed 100x100 default
+/// overran every sheet narrower or shorter than 100 px into the atlas
+/// neighbours.
+fn icon_frame(sheet_name: &str, sheet_w: f32, sheet_h: f32) -> (f32, f32) {
     match sheet_name {
         "NPC_439" => (46.0, 64.0),
-        _ => (100.0, 100.0),
+        _ => (sheet_w, sheet_h),
     }
 }
 
 /// Draws the item/NPC icon from the atlas (the 18x18 thumbnail). The panel
 /// lives in interface space, so the quad goes into the UI batch like `fill`.
-fn icon(r: &mut SpriteRenderer, sheet_name: &str, x: f32, y: f32, size: f32) {
+/// `Item_<id>` resolves through `Lookups::item_icon` (with the
+/// `TextureCopyLoad` aliases) and the item's `DrawAnimationVertical` first
+/// frame (`item_anim_frame`), so animated strips show one frame.
+fn icon(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    sheet_name: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+) {
+    if let Some(id) = sheet_name
+        .strip_prefix("Item_")
+        .and_then(|s| s.parse::<u16>().ok())
+    {
+        let frame = crate::item::item_anim_frame(id, 0)
+            .and_then(|(fy, rows, trim)| lookups.item_icon_frame(id, fy, rows, trim))
+            .or_else(|| lookups.item_icon(id));
+        if let Some((uv, _, _)) = frame {
+            r.push_ui_sprite([x, y], [size, size], uv, [1.0; 4]);
+        }
+        return;
+    }
     let (fw, fh) = sample_frame(r, sheet_name);
     if let Some(uv) = r.uv(sheet_name, 0.0, 0.0, fw, fh) {
         r.push_ui_sprite([x, y], [size, size], uv, [1.0; 4]);
     }
 }
 
-/// The source rect size to sample for an icon.
-///
-/// `Item_<id>` sheets are the item's native texture (a single frame such as
-/// 16x18 for `Mushroom` or 24x28 for a weapon). The old fixed 100x100 crop
-/// read past such a sheet into its atlas neighbours, so an item samples its
-/// packed native size. NPC sheets keep the legacy 100x100 thumbnail (the
-/// cultist strip keeps its 46x64 frame) because those sheets hold many frames.
+/// The source rect size to sample for a non-item icon: the sheet's own packed
+/// rect (`r.sheets`) through [`icon_frame`]; an unpacked sheet returns zero,
+/// which `r.uv` rejects.
 fn sample_frame(r: &SpriteRenderer, sheet_name: &str) -> (f32, f32) {
-    if sheet_name.starts_with("Item_") {
-        if let Some(rect) = r.sheets.get(sheet_name) {
-            let aw = r.atlas_size.0 as f32;
-            let ah = r.atlas_size.1 as f32;
-            let w = ((rect[2] - rect[0]) * aw).max(1.0);
-            let h = ((rect[3] - rect[1]) * ah).max(1.0);
-            return (w, h);
-        }
-    }
-    icon_frame(sheet_name)
+    let Some(rect) = r.sheets.get(sheet_name) else {
+        return (0.0, 0.0);
+    };
+    let aw = r.atlas_size.0 as f32;
+    let ah = r.atlas_size.1 as f32;
+    let w = ((rect[2] - rect[0]) * aw).max(1.0);
+    let h = ((rect[3] - rect[1]) * ah).max(1.0);
+    icon_frame(sheet_name, w, h)
 }
 
 // ---- The draw ----
@@ -460,6 +508,11 @@ pub fn draw(
 
     let items = if panel.tab == Tab::Items {
         Some(filtered_items(&panel.filter))
+    } else {
+        None
+    };
+    let recipes = if panel.tab == Tab::Recipes {
+        Some(filtered_recipes(&panel.filter))
     } else {
         None
     };

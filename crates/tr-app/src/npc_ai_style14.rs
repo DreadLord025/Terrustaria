@@ -202,10 +202,12 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
     // landed). The host-path gate: the target's centre within 200 px,
     // the NPC's bottom above the player's bottom, and a clear sight line
     // — then the bat becomes the Vampire. The request rides the NPC's
-    // `wants_transform` seam (the vanilla type 159); the sim's drain
-    // applies `transform_to_kind` after the tick (the aiStyle-75
-    // precedent). The C# transforms IN-TICK; the port's one-tick-later
-    // drain is the established request-seam granularity (ANALYSIS).
+    // `wants_transform` seam (the vanilla type 159); the sim's same-tick
+    // post-pass drain applies `transform_to_kind` after the per-NPC step.
+    // The C# transforms IN-TICK (before the drift cycle/tail); the port's
+    // kind swap is visible only after the drain (end-of-tick state matches,
+    // mid-tick observers still see 158). Accepted deviation —
+    // ANALYSIS "Audit 4 aiStyle-14 / wyvern deviations (p01595: c10625, c10630)".
     if net_id == 158 && env.net_mode != 1 {
         let p = target_player(env.players, npc.target);
         let (cx, cy) = npc.center();
@@ -726,7 +728,7 @@ fn drift(npc: &mut Npc, env: &Style14Env<'_>) {
 /// (the Point overload — int centre − size/2), `Inflate(-50, -50)`
 /// (x += 50, width −= 100), `Contains(shootPos.ToPoint())` — XNA's
 /// half-open rect test. `Main.MaxWorldViewSize` = 1920×1200
-/// (`Main.cs:677-681`). `ToPoint` truncates both centres to ints.
+/// (`Main.cs:758-762`). `ToPoint` truncates both centres to ints.
 pub fn global_firing_distance_check(shoot_x: f32, shoot_y: f32, target_x: f32, target_y: f32) -> bool {
     let rx = target_x as i32 - 1920 / 2 + 50;
     let ry = target_y as i32 - 1200 / 2 + 50;
@@ -1131,8 +1133,18 @@ mod tests {
             !global_firing_distance_check(1910.0, 1000.0, 1000.0, 1000.0),
             "the right edge is exclusive (XNA Contains)"
         );
-        // The truncation: a .9 centre floors before the rect is built.
+        // The truncation: a .9 centre floors before the rect is built
+        // (1000.9 → 1000 → x window [90, 1910)). The boundaries discriminate
+        // truncation from rounding (1001 would give [91, 1911)).
         assert!(global_firing_distance_check(1909.0, 1000.0, 1000.9, 1000.0));
+        assert!(
+            !global_firing_distance_check(1910.0, 1000.0, 1000.9, 1000.0),
+            "1910 is outside only if 1000.9 TRUNCATES to 1000"
+        );
+        assert!(
+            global_firing_distance_check(90.0, 1000.0, 1000.9, 1000.0),
+            "90 is inside only if 1000.9 TRUNCATES to 1000"
+        );
     }
 
     /// W4-g8 machine round — `NPC.cs:23558-23561`: the Harpy's feather
@@ -1333,6 +1345,32 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "exactly one Next(250)");
     }
 
+    /// `NPC.cs:23596`/`:23570`/`:23625` — the reset-to-zero arm: an ai[0]
+    /// above `threshold + max roll` flips back to 0 and still draws exactly
+    /// one `Next(300/400/250)` (VoodooDemon / Harpy / RedDevil).
+    #[test]
+    fn w4_g8_s14_the_reset_roll_zeroes_ai0_past_the_threshold() {
+        let w = air();
+        let players = [cand(1100.0, 1000.0)];
+        let wet = [false];
+        let cases = [
+            (NpcKind::VoodooDemon, 300, 600.0),
+            (NpcKind::Harpy, 400, 800.0),
+            (NpcKind::RedDevil, 250, 500.0),
+        ];
+        for (kind, max, start) in cases {
+            let mut n = Npc::new(kind, 1000.0, 1000.0, 1, 0.0);
+            n.ai[0] = start;
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let _roll = witness.next_max(max);
+            let shot = bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
+            assert!(shot.is_none(), "{kind:?}: no shot past the cadence");
+            assert_eq!(n.ai[0], 0.0, "{kind:?}: the reset-to-zero arm");
+            assert_eq!(rng.peek(), witness.peek(), "{kind:?}: exactly one Next({max})");
+        }
+    }
+
     /// `NPC.cs:23625`'s `&&` short-circuit — out of the firing window the
     /// RedDevil's roll is never drawn.
     #[test]
@@ -1432,17 +1470,27 @@ mod tests {
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
         assert_eq!(n.wants_transform, Some(159), "the bat becomes the vampire (:23486)");
+        assert_eq!(n.wants_transform_ai1, 1.0, "the post-Transform ai[1] argument");
         // Beyond 200 px: no transform.
         let far = [cand(1400.0, 1000.0)];
         let mut n2 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut n2, &env(&w, &far, &wet), &mut rng);
         assert_eq!(n2.wants_transform, None, "the 200px gate (:23484)");
-        // A wall blocks the sight line: no transform.
+        // A wall blocks the sight line: no transform. The player sits inside
+        // 200 px (centre (1090, 1011) vs bat (1011, 1011), dist 79) and its
+        // bottom is below the bat's (1032 > 1022), so ONLY the CanHit
+        // conjunct can reject — the wall column at px 1056..1072 crosses the
+        // sight line.
         let ww = walled();
-        let blocked = [cand(1300.0, 979.0)];
+        let blocked = [cand(1080.0, 990.0)];
         let mut n3 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut n3, &env(&ww, &blocked, &wet), &mut rng);
         assert_eq!(n3.wants_transform, None, "the CanHit gate (:23484)");
+        // Clear-air twin at the same position: the other two gates pass, so
+        // CanHit is the sole difference → Some(159).
+        let mut n4 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
+        bat_ai(&mut n4, &env(&w, &blocked, &wet), &mut rng);
+        assert_eq!(n4.wants_transform, Some(159), "the wall is the only blocker");
     }
 
     /// `NPC.cs:23490-23493` — the VampireBat's drift counter climbs TWICE

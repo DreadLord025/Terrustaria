@@ -1,6 +1,6 @@
 //! `SoundEffectReader`: decodes the PCM payload of a `Sounds/*.xnb` cue.
 //! Layout (XNA `SoundEffectWriter`): format size + `WAVEFORMATEX`, data size + PCM,
-//! loop start/length and duration in milliseconds.
+//! then loop start/length and duration in milliseconds (three trailing i32).
 
 use std::path::Path;
 
@@ -15,6 +15,9 @@ pub struct Sound {
     pub bits_per_sample: u16,
     /// Raw PCM bytes (`SoundEffect` data).
     pub data: Vec<u8>,
+    pub loop_start: i32,
+    pub loop_length: i32,
+    pub duration_ms: i32,
 }
 
 /// Validates the `WAVEFORMATEX` fields against the consumer contract:
@@ -56,12 +59,37 @@ pub fn load_sound(path: impl AsRef<Path>) -> Result<Sound> {
     let sample_rate = u32::from_le_bytes([format[4], format[5], format[6], format[7]]);
     let bits_per_sample = u16::from_le_bytes([format[14], format[15]]);
     validate_pcm_format(format_tag, channels, bits_per_sample)?;
+    if sample_rate == 0 {
+        bail!("bad sample rate 0");
+    }
+    let frame_size = channels as usize * (bits_per_sample as usize / 8);
+    if data.is_empty() {
+        bail!("empty PCM data");
+    }
+    if data.len() % frame_size != 0 {
+        bail!(
+            "PCM data size {} is not a multiple of the {frame_size}-byte frame size",
+            data.len()
+        );
+    }
+    if r.remaining() < 12 {
+        bail!(
+            "truncated SoundEffectReader payload: {} bytes left, need 12 for loop/duration",
+            r.remaining()
+        );
+    }
+    let loop_start = r.read_i32()?;
+    let loop_length = r.read_i32()?;
+    let duration_ms = r.read_i32()?;
     Ok(Sound {
         format_tag,
         channels,
         sample_rate,
         bits_per_sample,
         data,
+        loop_start,
+        loop_length,
+        duration_ms,
     })
 }
 
@@ -87,6 +115,10 @@ mod tests {
     }
 
     fn xnb_with_sound(format: &[u8], data: &[u8]) -> Vec<u8> {
+        xnb_with_sound_trailing(format, data, &[0u8; 12])
+    }
+
+    fn xnb_with_sound_trailing(format: &[u8], data: &[u8], trailing: &[u8]) -> Vec<u8> {
         let mut body = Vec::new();
         body.push(1u8); // reader count
         let reader = b"Microsoft.Xna.Framework.Content.SoundEffectReader";
@@ -99,6 +131,7 @@ mod tests {
         body.extend_from_slice(format);
         body.extend_from_slice(&(data.len() as i32).to_le_bytes());
         body.extend_from_slice(data);
+        body.extend_from_slice(trailing);
         let mut raw = Vec::new();
         raw.extend_from_slice(b"XNB");
         raw.push(b'w');
@@ -133,6 +166,30 @@ mod tests {
                 );
             });
         }
+        // AUDIT 4 c27196: sample_rate 0, empty data and data not aligned to the
+        // channels*2 frame size are rejected too.
+        let format = wave_format(1, 1, 22050, 16);
+        let cases: [(&[u8], &[u8]); 4] = [
+            (&wave_format(1, 1, 0, 16), &[0u8; 8]),
+            (&format, &[]),
+            (&wave_format(1, 2, 22050, 16), &[0u8; 6]),
+            (&format, &[0u8; 3]),
+        ];
+        for (format, data) in cases {
+            let raw = xnb_with_sound(format, data);
+            with_temp_xnb(&raw, |path| {
+                assert!(
+                    load_sound(path).is_err(),
+                    "rate=0/empty/misaligned PCM (data {} bytes) must be rejected",
+                    data.len()
+                );
+            });
+        }
+        // AUDIT 4 c27197: payload truncated before the three trailing i32 is rejected.
+        let raw = xnb_with_sound_trailing(&format, &[0u8; 8], &[]);
+        with_temp_xnb(&raw, |path| {
+            assert!(load_sound(path).is_err(), "payload without loop/duration must be rejected");
+        });
     }
 
     #[test]

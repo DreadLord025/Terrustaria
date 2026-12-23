@@ -307,6 +307,10 @@ pub struct UiPulse {
     /// new-and-shiny `Back15` arm multiplies by `mouseTextColor/255*0.2+0.8`
     /// (`ItemSlot.cs:2163-2164`).
     pub inventory_back: [f32; 4],
+    /// `Main.invAlpha / 255f` (RAW float, `ItemSlot.cs:2289, 2299`): the slot
+    /// grid/chest glow arms scale both `Color.Lerp` endpoints by it before the
+    /// byte-space lerp. `1.0` means unscaled (`255/255`) in the stock pulse.
+    pub inv_alpha: f32,
     /// `ItemSlot.Options.HighlightNewItems` (`ItemSlot.cs:2160`, K1-6).
     pub highlight_new_items: bool,
     /// `Item.newAndShiny` (`Item.cs:316`) for the full `Player.inventory`
@@ -338,6 +342,7 @@ impl Default for UiPulse {
             mana_potion_delay: 0,
             expert_mode: false,
             inventory_back: [1.0; 4],
+            inv_alpha: 1.0,
             highlight_new_items: false,
             new_and_shiny: [false; crate::inv::INV_SLOTS],
             player_colors: PlayerColors::default(),
@@ -2452,11 +2457,12 @@ pub fn draw_hud(
                 let (y, advance, _) = slot::closed_hotbar_metrics(scale);
                 // K1-12: the `num22` remaining ammo / placeable count over the
                 // whole inventory (`ItemSlot.cs:2612-2696`).
-                let hotbar_count = slot::hotbar_ammo_count(
+                let hotbar_count = slot::hotbar_ammo_count_with_mouse(
                     inventory[i].kind,
                     inventory,
                     &equip.coins,
                     &equip.ammo,
+                    Some(mouse_item),
                 );
                 slot::draw_closed_hotbar_slot_notify(
                     r,
@@ -2495,8 +2501,13 @@ pub fn draw_hud(
             // it draws like the selected hotbar slot at scale 1.
             let held = &inventory[selected];
             if (selected_override || selected >= HOTBAR) && selected != 58 && !held.is_air() {
-                let hotbar_count =
-                    slot::hotbar_ammo_count(held.kind, inventory, &equip.coins, &equip.ammo);
+                let hotbar_count = slot::hotbar_ammo_count_with_mouse(
+                    held.kind,
+                    inventory,
+                    &equip.coins,
+                    &equip.ammo,
+                    Some(mouse_item),
+                );
                 slot::draw_closed_hotbar_slot_notify(
                     r,
                     lookups,

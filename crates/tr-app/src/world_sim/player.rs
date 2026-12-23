@@ -2814,6 +2814,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     mouse_has_football: app.mouse_item.count > 0
                         && app.mouse_item.kind == 4743,
                 }),
+                // `PlayerFrame` (`Player.cs:28499`) is deferred to
+                // `update_player_frames` after the ItemCheck port.
+                false,
             );
             // `UpdateEquips`' stressBall edge (`Player.cs:13036-13040`):
             // `controlUseItem = false` when `stressBall` changed this tick;
@@ -3103,6 +3106,8 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // pitch must draw before the next NPC's `OnHit` / text. The
                 // sink runs those seam draws right after each landed strike,
                 // inside the scan (`NPC.cs:82480`, `:82543-82546`).
+                // `NPC.cs:90487` — the probe block is host-only (`Main.netMode != 1`).
+                let probe_net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
                 let audio = &mut app.audio;
                 let mut drain = move |npcs: &mut [crate::npc::Npc],
                                        idx: usize,
@@ -3114,7 +3119,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     let mech_queen_up =
                         crate::world_sim::npcs::mech_queen_anchor(npcs).is_some();
                     if let Some(anchor) =
-                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up)
+                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up, probe_net_mode)
                     {
                         npcs[idx].wants_probe = Some(anchor);
                     }
@@ -3233,7 +3238,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // `UpdateMaxTurrets` sweep (the lowest-`timeLeft` wipable sentry
             // dies while the budget holds); Phase 5's pool method runs it.
             // S1-P-i26: the `DD2Event.Ongoing` read is the world's live flag,
-            // not the `event_ongoing()` stub (the O'A towers persist through
+            // not a constant-false stub (the O'A towers persist through
             // the sweep while the event runs).
             if p.max_turrets_old != p.max_turrets {
                 app.projectiles.update_max_turrets(
@@ -5051,6 +5056,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // — the `mapStyle == 1` minimap zoom keys (W4-f46 closeout census).
         app.update_minimap_zoom_keys();
     }
+    // c2081 — `Player.cs:25369-25377`: while `Main.mapFullscreen`, the
+    // fullscreen map scale takes ONE multiplier per update from the summed
+    // `PlayerInput.ScrollWheelDelta`. Consume the queued wheel deltas once
+    // here (and clear them when the map is closed).
+    app.flush_map_wheel_zoom();
     // W4-d80 — `Player.cs:25815`: the live path's sizzle play/follow (the
     // counter ticked in `update_with_grapple`'s `UpdateSunScorch` position).
     update_sizzle_audio(app);
@@ -5431,6 +5441,7 @@ mod tests {
             None,
             None,
             None,
+            true,
         );
         assert!(p.rabid, "the accessory arm ran in-tick");
         assert!(
@@ -5475,6 +5486,7 @@ mod tests {
             None,
             None,
             None,
+            true,
         );
         assert!(
             p.regen.mana_regen > 0 || p.regen.mana_regen_count > 0,
@@ -6995,21 +7007,32 @@ mod tests {
         let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
         assert_eq!(flight + attached, 0, "Cursed + noItems refuses the fire");
 
-        // The dismounts-on-item-use mount's flag3 escape (`:6312-6315`).
+        // The dismounts-on-item-use mount's flag3 escape (`:6312-6315`):
+        // the real Rat mount (55, `Mount.cs:2376` dismountsOnItemUse; its
+        // `UpdateEffects` sets `noItems` without Cursed) — no test override.
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
-        {
-            let p = app.player.as_mut().unwrap();
-            p.set_mount(54, false);
-            p.mount.set_test_dismount_on_item_use(Some(true));
-            p.no_items = true;
-        }
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 84,
+            name: "Grappling Hook",
+            count: 1,
+            prefix: 0,
+        };
+        app.player.as_mut().unwrap().set_mount(55, false);
+        // Key-up tick arms `releaseHook` and runs the Rat's `noItems` grant.
+        update_player(&mut app, 1.0 / 60.0);
         assert!(
-            app.player
-                .as_ref()
-                .unwrap()
-                .can_use_item_past_no_items(&app.world, false),
-            "the dismountable mount widens flag3"
+            app.player.as_ref().unwrap().no_items
+                && !app.player.as_ref().unwrap().cursed,
+            "the Rat's transformation lock sets noItems, not Cursed"
+        );
+        app.keys.insert(KeyCode::KeyE);
+        update_player(&mut app, 1.0 / 60.0);
+        let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
+        assert_eq!(flight + attached, 1, "the dismountable mount widens flag3");
+        assert!(
+            !app.player.as_ref().unwrap().mount.is_active(),
+            "the Rat early-dismounts on the item-use hook fire (`:6390-6393`)"
         );
     }
 
@@ -7017,15 +7040,16 @@ mod tests {
     /// consumption (`Player.cs:28447-28450` + `Minecart.HitTrackSwitch`,
     /// `Minecart.cs:1298-1305`): riding across a pressure track fires
     /// `Wiring::hit_switch` at the magnet tile exactly once per pass. The
-    /// seeded red line flips the lamp once — a second trip would flip it
-    /// back. The `TR_CART` env-pin half stays screenshot-covered like
+    /// seeded red line flips the conveyor belt once — a second trip would flip
+    /// it back. The `TR_CART` env-pin half stays screenshot-covered like
     /// `TR_HOOK` (a same-process env test is order-fragile with `OnceLock`).
     #[test]
     fn update_player_trips_the_pressure_track_through_wiring() {
         let mut app = flow_app(None, vec![], vec![]);
         // A 32x32 ride world: a straight rail on row 12 with the pressure
         // tile (frame 21, `_trackType == 1`) at x 14; a red wire on its own
-        // tile runs down to a lamp (422) — the trip's flood flips it to 421.
+        // tile runs down to a ConveyorBeltRight (422) — the wire hit toggles
+        // it to ConveyorBeltLeft (421) (`Wiring.cs:1017-1032`).
         app.world = World::new("cart".into(), 32, 32);
         for x in 4..=24 {
             let i = app.world.index(x, 12);
@@ -7068,8 +7092,8 @@ mod tests {
         for _ in 0..20 {
             update_player(&mut app, 1.0 / 60.0);
         }
-        let lamp = app.world.tile(14, 15).unwrap().kind;
-        assert_eq!(lamp, 421, "the trip fired once through app.wiring");
+        let belt = app.world.tile(14, 15).unwrap().kind;
+        assert_eq!(belt, 421, "the trip fired once through app.wiring");
         assert!(
             app.player
                 .as_ref()
@@ -7082,10 +7106,10 @@ mod tests {
     /// in the App's shared `particles::DustPool` (the `Main.dust` analog) and the
     /// queued cues go out through `app.audio.play_at` (a silent no-op without
     /// an output device) — both pendings end up empty.
-    /// The rig body: `seed` seeds the spark stream, the camera rides the
-    /// player (the pool's C# cull spans the view, `Dust.cs:102-108`), and the
-    /// pool is reset after the settle ticks so the braking burst's landings
-    /// count alone.
+    /// The rig body: `seed` seeds the shared `UpdatePlayers` stream (the spark
+    /// gates + pool draws), the camera rides the player (the pool's C# cull
+    /// spans the view, `Dust.cs:102-108`), and the pool is reset after the
+    /// settle ticks so the braking burst's landings count alone.
     fn braking_pool_count(seed: u64) -> usize {
         let mut app = flow_app(None, vec![], vec![]);
         // A straight rail on row 12 (frame 1) — the ride fixture.
@@ -7107,11 +7131,13 @@ mod tests {
         p.prev_x = p.x;
         p.prev_y = p.y;
         p.vx = 12.0;
-        p.spark_rng = tr_core::UnifiedRandom::new(seed as i32);
         // The camera rides the player: the pool's C# cull spans the view
         // (`Dust.cs:102-108`), so every drain's spawn passes it.
         app.camera = Vec2::new(p.x + 10.0, p.y + 26.0);
         app.player = Some(p);
+        // The spark gates, the queued body rolls and the pool draws all ride
+        // the shared `UpdatePlayers` stream (the C# `Main.rand`).
+        *app.rngs.stream(RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(seed as i32);
         // The settle tick brings the previous tick's `onTrack` up.
         for _ in 0..2 {
             update_player(&mut app, 1.0 / 60.0);
@@ -7194,8 +7220,8 @@ mod tests {
             app.keys.insert(KeyCode::KeyA);
             update_player(&mut app, 1.0 / 60.0);
             // Re-seed AFTER the settle so both runs start from the same
-            // stream state. The producer's spark gate rolls ride the SEPARATE
-            // spark_rng (Splitmix, `player.rs`'s `rolling_wheel_sparks` call).
+            // stream state. The spark gate rolls and the queued body rolls
+            // ride the shared UpdatePlayers stream (the C# Main.rand).
             *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(77);
             let before = app.audio.played_count();
             update_player(&mut app, 1.0 / 60.0);
@@ -7221,6 +7247,7 @@ mod tests {
     /// exactly `want` sparks — the gate rolls interleave with the per-spark
     /// request rolls (the rain.rs seed-search idiom, run against the same
     /// emitter constants the tick passes).
+    #[allow(dead_code)]
     fn seed_with_spark_count(vel_x: f32, want: usize) -> tr_core::UnifiedRandom {
         for s in 1u64.. {
             let seed = tr_core::UnifiedRandom::new(s as i32);
@@ -7249,8 +7276,10 @@ mod tests {
     /// last-point chunk queues the flag; the drain plays the unpositioned
     /// case-25 chime (no draws) and spawns 5 type-45 dust — each with the
     /// scale `Next(20, 26)` draw BEFORE `NewDust`'s six internals, all on
-    /// `UpdatePlayers`. The muted listener: no chime, but the C# dust still
-    /// spawns (the sound gate does not wrap the dust loop) — the chime is
+    /// `UpdatePlayers`. In C# both the chime and the five-dust loop sit under
+    /// the same `(whoAmI == Main.myPlayer) & flag4` gate (`flag4` = a mana
+    /// point was actually added, `Player.cs:19647-19671`); a muted listener
+    /// only makes the chime inaudible, so the dust still spawns. The chime is
     /// draw-free, so both listeners end on the same UpdatePlayers stream.
     ///
     /// The witness compares the audible and muted runs of the SAME seeded

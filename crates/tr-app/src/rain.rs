@@ -427,6 +427,14 @@ impl Rain {
         self.intensity
     }
 
+    /// `Main.cs:17461-17464`: `if (netMode == 2) { cloudAlpha = maxRaining; }`
+    /// — the host (`netMode == 2`) snaps its visible cloud intensity to the
+    /// event target right after `UpdateWindyDayState` every update (the
+    /// draw-half `cloudAlpha` ramp only runs on a client; c1892).
+    pub(crate) fn snap_cloud_alpha_to_max_raining(&mut self) {
+        self.intensity = self.target;
+    }
+
     /// `Main.lightning` (`Main.cs:2685`): the flash brightness the sky tint's
     /// lerp-to-white reads (`SetBackColor`, `:65624-65633`). W4-g70 lane 8.
     pub fn flash(&self) -> f32 {

@@ -6013,7 +6013,7 @@ mod tests {
             // page panicked. Its derived slot must be a real row, not the
             // one-past-the-end 174 the literal read.
             if net_id == 419 {
-                assert_eq!(slot, 135);
+                assert_eq!(slot, 98);
                 assert!(slot + 1 < crate::assets::BESTIARY_NPC_SHEET_IDS.len());
             }
             // The catalog may not carry an entry for every sheet (the port
@@ -6093,11 +6093,11 @@ mod tests {
             .find(|e| e.net_id == 439)
             .expect("the cultist bestiary entry");
         // `NPCID.CultistBoss = 439` (`ID/NPCID.cs:11947`) is the Lunatic
-        // Cultist. The port table puts it at base-roster slot 440 — `assets.rs`
-        // pins `BESTIARY_NPC_SHEET_IDS[440] == 439`; the 172 appended rows
-        // follow it, so the table's `len() - 1` is the appended tail, not this
-        // slot.
-        assert_eq!(lk.bestiary_sheet_index(439), Some(440));
+        // Cultist. The port table puts it at positive-roster slot 364
+        // (`assets.rs` pins `BESTIARY_NPC_SHEET_IDS[364] == 439`); the 172
+        // appended rows follow it, so the table's `len() - 1` is the appended
+        // tail, not this slot.
+        assert_eq!(lk.bestiary_sheet_index(439), Some(364));
         let sheet = entry_sheet(&lk, entry).expect("the NPC_439 sheet");
         assert_eq!((sheet.width, sheet.height), (46, 1024));
         // The portrait arm: frame height 1024/16 = 64, frame width 46.
@@ -7744,9 +7744,8 @@ fn trim_percent(s: &str) -> String {
         );
     }
 
-    /// W4-c10 — the waterfowl family's portrait arms: the eight entries
-    /// resolve their own sheet slot (the `BESTIARY_NPC_SHEET_IDS` table
-    /// grew 181 → 189 to match the vec) and draw the sheet's own frame —
+    /// W4-c10 — the waterfowl family's portrait arms: the four visible entries
+    /// resolve their own sheet slot and draw the sheet's own frame —
     /// `SetFrameSize` sets `(texture.Width, texture.Height /
     /// npcFrameCount)` (`NPC.cs:66661-66669`), an INTEGER division, so the
     /// 22x448 fixture gives 22x29. The 22x26/28x22 SetDefaults rects
@@ -7756,25 +7755,18 @@ fn trim_percent(s: &str) -> String {
         let lk = full_bestiary_lookups();
         for (net_id, bw, bh, kind) in [
             (362, 22.0, 29.0, NpcKind::Duck),
-            (363, 22.0, 29.0, NpcKind::Duck2),
             (364, 22.0, 29.0, NpcKind::DuckWhite),
-            (365, 22.0, 29.0, NpcKind::DuckWhite2),
             (602, 22.0, 29.0, NpcKind::Seagull),
-            (603, 22.0, 29.0, NpcKind::Seagull2),
             (608, 22.0, 29.0, NpcKind::Grebe),
-            (609, 22.0, 29.0, NpcKind::Grebe2),
         ] {
-            // 603/609 lack `ENTRIES` rows (the merge dropped the Seagull2/
-            // Grebe2 variants); the sheet table still carries the ids, so
-            // feed the same ctor a synthetic entry.
-            let entry = crate::bestiary::BestiaryEntryDef {
-                credit_id: "",
-                net_id,
-                kind,
-                variant: None,
-                quick_unlock: false,
-                name: "",
-            };
+            // Only the four visible cards have slots; 363/365/603/609 are
+            // `Hide = true` folds onto them (`NPCID.cs:8186-8202`, c3823) and
+            // carry no bestiary card or sheet slot.
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net_id)
+                .unwrap_or_else(|| panic!("net {net_id} waterfowl entry"));
+            assert_eq!(entry.kind, kind, "net {net_id} waterfowl kind");
             // The sheet slot resolves (the table carries the id now).
             let slot = lk
                 .bestiary_sheet_index(net_id as u16)
@@ -7862,17 +7854,7 @@ fn trim_percent(s: &str) -> String {
         // (net id, kind, sheet w, sheet h, C# frame w, C# frame h)
         let rows: &[(i32, NpcKind, u32, u32, f32, f32)] = &[
             (4, NpcKind::EyeOfCthulhu, 110, 996, 110.0, 166.0),
-            (36, NpcKind::SkeletronHand, 58, 156, 58.0, 78.0),
-            (114, NpcKind::WallOfFleshEye, 130, 212, 130.0, 106.0),
-            (128, NpcKind::PrimeCannon, 38, 76, 38.0, 76.0),
-            (129, NpcKind::PrimeSaw, 38, 156, 38.0, 78.0),
-            (130, NpcKind::PrimeVice, 40, 140, 40.0, 70.0),
-            (131, NpcKind::PrimeLaser, 40, 62, 40.0, 62.0),
             (245, NpcKind::Golem, 186, 1218, 186.0, 174.0),
-            (246, NpcKind::GolemHead, 112, 708, 112.0, 118.0),
-            (247, NpcKind::GolemFistLeft, 50, 40, 50.0, 40.0),
-            (248, NpcKind::GolemFistRight, 50, 40, 50.0, 40.0),
-            (249, NpcKind::GolemHeadFree, 112, 276, 112.0, 138.0),
             (668, NpcKind::Deerclops, 1090, 1200, 1090.0, 150.0),
             (355, NpcKind::Firefly, 10, 64, 10.0, 16.0),
             (358, NpcKind::LightningBug, 14, 64, 14.0, 16.0),
@@ -7882,7 +7864,6 @@ fn trim_percent(s: &str) -> String {
             (406, NpcKind::StardustCellSmall, 30, 60, 30.0, 30.0),
             (407, NpcKind::StardustJellyfishBig, 70, 370, 70.0, 74.0),
             (409, NpcKind::StardustSpiderBig, 46, 420, 46.0, 38.0),
-            (410, NpcKind::StardustSpiderSmall, 26, 100, 26.0, 20.0),
             (411, NpcKind::StardustSoldier, 46, 726, 46.0, 66.0),
             (415, NpcKind::SolarDrakomire, 102, 560, 102.0, 56.0),
             (416, NpcKind::SolarDrakomireRider, 138, 800, 138.0, 80.0),
@@ -8021,11 +8002,13 @@ fn trim_percent(s: &str) -> String {
         // portrait_data now reports `SetFrameSize` (600x972 / 9 = 600x108),
         // not the stale 34x48.6.
         let mut lk = full_bestiary_lookups();
-        for net in [564i32, 565] {
+        // 564 is `Hide = true` (c3823 — no bestiary card/slot); 565 is the
+        // visible T3 Dark Mage card.
+        for net in [565i32] {
             let slot = lk.bestiary_sheet_index(net as u16).expect("sheet slot");
             lk.bestiary_npc_sheets[slot] = Some(sheet);
         }
-        for (net, kind) in [(564i32, NpcKind::DD2DarkMage), (565, NpcKind::DD2DarkMageT3)] {
+        for (net, kind) in [(565i32, NpcKind::DD2DarkMageT3)] {
             let entry = crate::bestiary::BestiaryEntryDef {
                 credit_id: "",
                 net_id: net,

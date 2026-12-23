@@ -251,6 +251,14 @@ pub const DYE_TABLE_LEN: usize = 128;
 /// maps `n` to `FONT_LAYER | (n - 1)` (0-based array index).
 pub const FONT_LAYER: u32 = 0x8000_0000;
 
+/// Bit 31 of [`SpriteInstance::dye`]: the flat `ColorOnly` silhouette pass
+/// (`sprite.wgsl`): the fragment outputs the tint rgb × the texture alpha
+/// instead of the textured sample — XNA's `ColorOnly` pass draws
+/// `color.rgb * tex.a` (`ContentSamples.DyeShaderIDs.ColorOnlyShaderIndex`,
+/// `AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`).
+/// [`SpriteRenderer::push_ui_sprite_silhouette`] sets it.
+pub const DYE_SILHOUETTE: u32 = 0x8000_0000;
+
 #[derive(Default, Clone, Copy, Debug)]
 pub struct RenderStats {
     pub instances: u32,
@@ -1921,6 +1929,41 @@ impl SpriteRenderer {
             rot,
             paint: 0.0,
             dye: 0,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners: [color; 4],
+            sort: [0, 0],
+        };
+        self.push_ui_instance(inst);
+    }
+
+    /// Rotated screen-space sprite under the flat `ColorOnly` silhouette pass
+    /// (`AnOutlinedDrawRenderTargetContent.cs:25/:37`: the outlined map
+    /// targets bake their radius-2 border ring with `_borderColor = Color.White`
+    /// under that pass, i.e. the tint rgb times the texture alpha only —
+    /// `sprite.wgsl`'s `DYE_SILHOUETTE` bit in `Instance.dye`). Same top-left
+    /// convention as [`Self::push_ui_sprite_rot`]; `color` is the silhouette
+    /// colour × the final alpha (`[alpha; 4]` renders a white silhouette
+    /// premultiplied by `alpha`).
+    pub fn push_ui_sprite_silhouette(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        color: [f32; 4],
+        rot: f32,
+    ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        let inst = SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            color,
+            rot,
+            paint: 0.0,
+            dye: DYE_SILHOUETTE,
             layer,
             clip: self.clip.current(),
             blend: 0,

@@ -1612,5 +1612,12 @@ mod tests {
             menu_pointer(glam::Vec2::new(1280.0, 800.0), 1600.0),
             glam::Vec2::new(720.0, 450.0)
         );
+        // c2078 — `Main.UIScale`'s setter clamps to `UIScaleMax`
+        // (`Main.cs:2762-2782`): 800x1200 -> max(1, min(2.0, 1.0)) = 1.0
+        // (not 1200/900 = 1.333), logical grid stays 800x1200.
+        let (w, h, s) = front_grid(800.0, 1200.0);
+        assert_eq!(s, 1.0, "a narrow tall window clamps to UIScaleMax 1");
+        assert!((w - 800.0).abs() < 1e-4);
+        assert!((h - 1200.0).abs() < 1e-4);
     }
 }

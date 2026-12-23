@@ -16,10 +16,10 @@ use tr_render::SpriteRenderer;
 use crate::assets;
 use crate::player::Player;
 
-/// `Main.cs:41101`: the scale the fullscreen map opens at.
+/// `Main.cs:42187-42190`: the scale the fullscreen map opens at.
 pub const MAP_FULLSCREEN_SCALE_DEFAULT: f32 = 2.5;
 
-/// `Main.DrawMap` scale clamp (`Main.cs:55387-55395`): floor
+/// `Main.DrawMap` scale clamp (`Main.cs:56894-56902`): floor
 /// `screen_w / world_w * 0.599`, and anything above `31.2` becomes `31.18`.
 pub fn map_scale_clamp(screen_w: f32, world_w: i32, proposed: f32) -> f32 {
     let min = screen_w / world_w as f32 * 0.599;
@@ -97,7 +97,7 @@ pub fn overlay_icon_scale(overlay_scale: f32) -> f32 {
     ((overlay_scale * 0.2 * 2.0 + 1.0) / 3.0).min(1.0)
 }
 
-/// `Main.cs:55398-55413`: X into `10..=maxTilesX-10`, Y into `10..=maxTilesY-19`.
+/// `Main.cs:56905-56920`: X into `10..=maxTilesX-10`, Y into `10..=maxTilesY-19`.
 pub fn map_clamp_pos(pos: [f32; 2], world: &World) -> [f32; 2] {
     [
         pos[0].clamp(10.0, (world.width - 10) as f32),
@@ -117,11 +117,11 @@ pub fn map_drag_delta(delta: [f32; 2], scale: f32) -> [f32; 2] {
     [-(n0 * inv), -(n1 * inv)]
 }
 
-/// The pylon right-click's map view fit (`Player.cs:32188-32212`): start from
+/// The pylon right-click's map view fit (`Player.cs:32482-32513`): start from
 /// the clicked pylon's anchor as a zero-size rect, `Including` every revealed
 /// pylon, `Inflate(20, 20)`, recentre on the rect's centre and clamp the scale
 /// so the whole rect fits inside `screen - 40`. Returns `(pos, scale)`; the
-/// caller also clears `PanTargetMapFullscreen`/`resetMapFull` (`:32199-32200`).
+/// caller also clears `PanTargetMapFullscreen`/`resetMapFull` (`:32500-32501`).
 ///
 /// `Rectangle.Including` (`Utils.cs:957-963`) grows the rect to contain the
 /// point; `Inflate(20, 20)` adds 20 to every side (XNA semantics: x -= 20,
@@ -161,7 +161,7 @@ pub fn pylon_view_fit(
     (pos, scale)
 }
 
-/// `Main.cs:55361-55385`'s pan-target step, pure: while
+/// `Main.cs:56868-56892`'s pan-target step, pure: while
 /// `PanTargetMapFullscreen` is armed, a left press cancels it; else the map
 /// position lerps toward the target by 0.15 (or snaps when within 1 tile,
 /// or when `dist*0.15 < 1` the amount is `1/dist`). Returns the new
@@ -170,7 +170,7 @@ pub fn pylon_view_fit(
 /// W4-f29 fix F6 (research/140 §3) — relocated from the retired
 /// `map_pylons.rs`; `WorldMap::prepare`'s inline block delegates here.
 pub fn pan_target_step(pos: [f32; 2], target: [f32; 2], left_press: bool) -> ([f32; 2], bool) {
-    // `:55363-55366`: a press cancels the pan.
+    // `:56870-56873`: a press cancels the pan.
     if left_press {
         return (pos, true);
     }
@@ -638,12 +638,12 @@ pub fn draw_map_background(r: &mut SpriteRenderer, bg: MapBg, screen: Vec2, sky:
     r.push_map_back_sprite([0.0, 0.0], [screen.x, screen.y], uv, color);
 }
 
-/// `Main.DrawMap`'s fullscreen tile-hover text (`Main.cs:55782-55913`): the
+/// `Main.DrawMap`'s fullscreen tile-hover text (`Main.cs:57305-57380`): the
 /// hovered map cell's name — the chest/dresser style rows with the stored
-/// name suffix (`DrawMap_FindChestName`, `Main.cs:56631-56643`), else
+/// name suffix (`DrawMap_FindChestName`, `Main.cs:58236-58248`), else
 /// `Lang.GetMapObjectName(type)`. `None` when the cursor is outside the
-/// drawable window (`flag2`, `:55786-55802`), the map cell is dark
-/// (`Light > 40`, `:55809`) or the row has no name. The icon layers' hover
+/// drawable window (`flag2`, `:57310-57325`), the map cell is dark
+/// (`Light > 40`, `:57332`) or the row has no name. The icon layers' hover
 /// text overrides this one (`:55922`'s `ref text`), so the caller reads it
 /// as the fallback.
 pub(crate) fn fullscreen_hover_name(
@@ -658,7 +658,7 @@ pub(crate) fn fullscreen_hover_name(
     let origin = map_origin(map.pos, map.scale, screen);
     let x = ((mouse.x - origin[0]) / map.scale + 10.0) as i32;
     let y = ((mouse.y - origin[1]) / map.scale + 10.0) as i32;
-    // `Main.cs:55295-55304,55601-55608,55787-55802`: the fullscreen draw
+    // `Main.cs:55295-55304,55601-55608,57310-57325`: the fullscreen draw
     // window is `[10, maxTilesX-11) x [10, maxTilesY-20)` — the post-`num14`
     // /`num15` bounds (`num14 = num8 - 1` then `num8 = min(num8, num14)`), not
     // the minimap's `width-10`/`height-19`.
@@ -676,7 +676,7 @@ pub(crate) fn fullscreen_hover_name(
     // `:55820-55821`: the legacy style tables. `Lang.cs:503-506` aliases
     // `chestType[52..]` to `chestType[0]`.
     let chest_row = |style: i32| crate::lang::chest_type(if style >= 52 { 0 } else { style as usize });
-    // `DrawMap_FindChestName` (`:56631-56643`): no chest -> row 0; a named
+    // `DrawMap_FindChestName` (`:58236-58248`): no chest -> row 0; a named
     // chest appends ": <name>".
     let find_name = |row: String, ax: i32, ay: i32| match crate::chest::find_chest(chests, ax, ay) {
         None => crate::lang::chest_type(0),
@@ -792,11 +792,11 @@ pub struct WorldMap {
     /// `b = (byte)(255 * alpha)` (`:55568`) tints the overlay tile pass and
     /// the icon block (`:55625`).
     pub overlay_alpha: f32,
-    /// `Main.mapTime` (`Main.cs:803`) — the countdown that gates the
+    /// `Main.mapTime` (`Main.cs:886`) - the countdown that gates the
     /// _legacy_ lighting → map export (`LegacyLighting.cs:349`); the modern
     /// engine never reads it (`LightingEngine.cs:79-112`).
     map_time: i32,
-    /// `Main.mapTimeMax` (`Main.cs:801`) — the refresh budget the countdown
+    /// `Main.mapTimeMax` (`Main.cs:884`) - the refresh budget the countdown
     /// re-arms from; the gfx-quality loop writes it (`Main.cs:16995-17000`).
     pub map_time_max: i32,
     /// `Main.mapDelay` (`Main.cs:229`, static ctor `= 2` at `:66504`,
@@ -828,10 +828,10 @@ pub struct WorldMap {
     /// (`Main.cs:849-851`, seeds false / (-1,-1) `:66758-66759`): an
     /// offscreen pylon marker click pans the fullscreen map toward the
     /// target (`TeleportPylonsMapLayer.cs:105-107`, the 0.15 lerp
-    /// `Main.cs:55361-55385`). `None` = the C# flag false. The step itself
+    /// `Main.cs:56868-56892`). `None` = the C# flag false. The step itself
     /// rides the overlay pick (f29 `map_pylons.rs::pan_target_step` / e17
     /// `prepare`); the union carries the state so the input-side cancels
-    /// (`Player.cs:24776-24791` movement keys, `Main.cs:55418`
+    /// (`Player.cs:24776-24791` movement keys, `Main.cs:56925`
     /// resetMapFull, `Player.cs:32199` door close) have their seam —
     /// W4-f46 shared-gap close (research/84 §10).
     pub pan_target: Option<[f32; 2]>,
@@ -898,8 +898,8 @@ pub struct WorldMap {
     pub load_map_last_x: i32,
     /// `Main.MapPylonTile` (`Main.cs`, default `Point16(-1, -1)`): the pylon
     /// whose network lines the fullscreen map draws — set by the pylon tile
-    /// right-click (`Player.cs:32187`), cleared by `TryOpeningFullscreenMap`
-    /// (`:29113`) and the inventory map icon (`Main.cs:41102`).
+    /// right-click (`Player.cs:32479-32488`), cleared by `TryOpeningFullscreenMap`
+    /// (`:29356`) and the inventory map icon (`Main.cs:41102`).
     pub pylon_tile: (i32, i32),
     /// `Main.mouseLeft && Main.mouseLeftRelease` (`Main.cs:55363`): the press
     /// edge that cancels an in-progress pan, sampled by the frame before
@@ -1042,7 +1042,7 @@ impl WorldMap {
         // (its only reader is `LegacyLighting.cs:349`). The old gate re-armed
         // `mapTime` from the gfx-quality budget (`Main.cs:16995-17000`), so it
         // stalled the reveal up to `mapTimeMax + 1` frames at quality < 0.8 and
-        // ran 4× too often when `mapTimeMax == 0` (`Main.cs:61818-61821`).
+        // ran 4× too often when `mapTimeMax == 0` (`Main.cs:63522-63525`).
         if self.minimap_state != 0 {
             self.minimap_state = (self.minimap_state + 1) % 4;
             return;
@@ -1162,8 +1162,8 @@ impl WorldMap {
         )
     }
 
-    /// `WorldMap.ClearEdges` (`WorldMap.cs:260-285`) — the map load's edge
-    /// clear (`WorldMap.cs:210`).
+    /// `WorldMap.ClearEdges` (`WorldMap.cs:261-291`) — the map load's edge
+    /// clear (`WorldMap.cs:211`).
     pub fn clear_edges(&mut self, world: &World) {
         crate::map::clear_edges(&mut self.tiles, world.width, world.height);
     }
@@ -1280,18 +1280,18 @@ impl WorldMap {
         let w = (x1 - x0) as u32;
         let h = (y1 - y0) as u32;
         let mut rgba = vec![[0u8; 4]; (w * h) as usize];
-        // `:328-335`: row-major over the section, `GetMapTileXnaColor` per
-        // tile. The C# blits the colour unconditionally (`:350`) and the
-        // alpha rides `colorLookup[0] = Color.Transparent`
-        // (`MapHelper.cs:1714`); the port's alpha convention is the
-        // reveal's (`prepare`'s two upload paths): a revealed tile
-        // (`light > 0`) is opaque, an unrevealed one transparent — a dark
-        // tile never carries a non-zero type in practice (every
-        // `CreateMapTile` arm that sets a type forces light > 0).
+        // `:340-348`: row-major over the section, `GetMapTileXnaColor` per
+        // tile. The C# blits the colour unconditionally (`:363`) and the
+        // alpha rides `colorLookup[Type].A`: only index 0 is
+        // `Color.Transparent` (`MapHelper.cs:1714-1715`), every other entry
+        // keeps A=255 (`GetMapTileXnaColor` scales only R,G,B,
+        // `MapHelper.cs:1889-1892`) — so a tile is transparent exactly when
+        // `ty == 0`, independent of `light` (c6397). Unrevealed tiles are
+        // `ty == 0, light == 0` and stay transparent.
         for y in y0..y1 {
             for x in x0..x1 {
                 let t = self.tiles[world.index(x, y)];
-                if t.light > 0 {
+                if t.ty != 0 {
                     let [cr, cg, cb] = get_map_tile_color(t, x, y);
                     rgba[((y - y0) as u32 * w + (x - x0) as u32) as usize] = [cr, cg, cb, 255];
                 }
@@ -1386,7 +1386,11 @@ impl WorldMap {
 
     /// `PingMapLayer.Draw`'s expiry against the wall clock
     /// (`PingMapLayer.cs:34-45`): `totalSeconds = (DateTime.Now - Time)
-    /// .TotalSeconds`, drawn while `<= 15.0`, removed only when `> 15.0`.
+    /// .TotalSeconds`; the ping is DRAWN first (`context.Draw`, `:41`) and
+    /// only then removed when `> 15.0` (`:42-45`), so it keeps one final
+    /// drawn frame past the 15 s mark (c6399). `pings[i].1` carries the age
+    /// of the previous drawn frame: once it is already `> 15.0` the ping was
+    /// shown on that frame, and this call performs the removal.
     pub fn age_pings(&mut self) {
         self.age_pings_at(std::time::Instant::now());
     }
@@ -1396,7 +1400,7 @@ impl WorldMap {
         let mut i = 0;
         while i < self.pings.len() {
             let elapsed = now.duration_since(self.ping_times[i]).as_secs_f64();
-            if elapsed > 15.0 {
+            if elapsed > 15.0 && self.pings[i].1 > 15.0 {
                 self.pings.remove(i);
                 self.ping_times.remove(i);
             } else {
@@ -1411,7 +1415,7 @@ impl WorldMap {
         std::mem::take(&mut self.dirty)
     }
 
-    /// `Main.mapTime` (`Main.cs:803`).
+    /// `Main.mapTime` (`Main.cs:886`).
     pub fn map_time(&self) -> i32 {
         self.map_time
     }
@@ -1518,24 +1522,42 @@ impl WorldMap {
         // `WorldMap.Load`'s `Lighting.Clear()` head (`WorldMap.cs:178`) is the
         // lighting engine's reset — the port's world-load path builds a fresh
         // engine, so there is nothing to clear here.
-        let outcome =
-            load_map_file_outcome(world, &mut self.tiles, path).unwrap_or(MapLoadOutcome::Rejected);
+        let outcome = match load_map_file_outcome(world, &mut self.tiles, path) {
+            Ok(outcome) => outcome,
+            // `WorldMap.cs:190`: `FileUtilities.ReadAllBytes` runs BEFORE the
+            // `try` (`:192`) — a read IO failure (locked/sharing/permission)
+            // propagates out of `Load` and never enters the catch arm that
+            // copies `.bad` and calls `Clear()` (c6401/c6402). An absent file
+            // (`TryGetMapPath` false, `:185-189`) is the same: no side effects.
+            Err(_) => return false,
+        };
         if !matches!(outcome, MapLoadOutcome::Loaded) {
-            // `WorldMap.Load`'s catch arm (`WorldMap.cs:217-230`): a CORRUPT
-            // file (present but unreadable/truncated/foreign) is copied to
-            // `<path>.bad` and the map is cleared. The absent-file arm
-            // (`TryGetMapPath` false, `:184-188`) returns BEFORE the try —
-            // no `.bad` copy, no clear. A release the C# ignores
-            // (`UnsupportedVersion`, `:196`) also skips both side effects;
-            // the file's existence splits the `Rejected` arm.
+            // `WorldMap.Load`'s catch arm (`WorldMap.cs:218-231`): a CORRUPT
+            // file (read OK, but truncated/foreign/bad decode) appends to
+            // `client-crashlog.txt`, is copied to `<path>.bad` and the map is
+            // cleared. The absent-file arm (`TryGetMapPath` false, `:185-189`)
+            // returns BEFORE the try — no `.bad` copy, no clear. A release the
+            // C# ignores (`UnsupportedVersion`, `:197`) also skips all side
+            // effects; `Rejected` is the only catch-equivalent outcome.
             if matches!(outcome, MapLoadOutcome::Rejected) && path.exists() {
+                // `WorldMap.cs:220-225`: append `DateTime.Now`, the error and
+                // a blank line to `client-crashlog.txt` (c6403).
+                let msg = format!(
+                    "WorldMap.Load: corrupt or foreign map file {}",
+                    path.display()
+                );
+                let entry = crate::crash_log_entry(crate::crash_log_now_unix_secs(), &msg);
+                let _ = crate::append_crash_log(
+                    std::path::Path::new("client-crashlog.txt"),
+                    &entry,
+                );
                 let bad = path.with_extension("map.bad");
-                let _ = std::fs::copy(path, &bad); // `:227` (overwrite: true)
-                self.clear(); // `:229` — `this.Clear()`
+                let _ = std::fs::copy(path, &bad); // `:228` (overwrite: true)
+                self.clear(); // `:230` — `this.Clear()`
             }
             return false;
         }
-        // `WorldMap.Load`'s edge clear (`WorldMap.cs:210`): the 40-tile
+        // `WorldMap.Load`'s edge clear (`WorldMap.cs:211`): the 40-tile
         // world border bands come back unrevealed.
         self.clear_edges(world);
         // Drop any pending single-tile writes; the full upload replaces them.
@@ -1554,7 +1576,7 @@ impl WorldMap {
 
     /// `KeyM`: opening also arms the recentre (`Main.resetMapFull = true`) and
     /// resets the scale (`Main.mapFullscreenScale = 2.5`, `Main.cs:41101`).
-    /// `TryOpeningFullscreenMap` (`Player.cs:29113`) also clears
+    /// `TryOpeningFullscreenMap` (`Player.cs:29346-29361`) also clears
     /// `Main.MapPylonTile` — the pylon network lines reset on every open.
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
@@ -1593,7 +1615,7 @@ impl WorldMap {
         center_tile: [f32; 2],
         map_enabled: bool,
     ) {
-        // `Main.cs:55361-55385`: the offscreen-pylon pan runs BEFORE the
+        // `Main.cs:56868-56892`: the offscreen-pylon pan runs BEFORE the
         // scale/position clamps. A held left press cancels it; otherwise the
         // position lerps toward the target at 0.15 (or `1/dist` when that
         // would overshoot), snapping when within 1 tile. The step itself is
@@ -1634,7 +1656,9 @@ impl WorldMap {
                 continue;
             }
             let t = self.tiles[world.index(x, y)];
-            let rgba = if t.light > 0 {
+            // c6397: opacity is `colorLookup[Type].A` (transparent iff `ty == 0`),
+            // not `light > 0`; RGB already scales by light in get_map_tile_color.
+            let rgba = if t.ty != 0 {
                 let [r, g, b] = get_map_tile_color(t, x, y);
                 [[r, g, b, 255]]
             } else {
@@ -1674,20 +1698,25 @@ impl WorldMap {
             for y in 0..world.height {
                 for x in 0..world.width {
                     let t = self.tiles[world.index(x, y)];
-                    if t.light > 0 {
+                    if t.ty != 0 {
                         let [cr, cg, cb] = get_map_tile_color(t, x, y);
                         rgba[(y as u32 * w + x as u32) as usize] = [cr, cg, cb, 255];
                     }
                 }
             }
             r.write_map_region(gpu, 0, 0, w, h, &rgba);
-            // `Main.cs:61746-61750`: the `loadMap` head consume —
-            // `refreshMap = false; DrawToMap(default)` — whose tail
-            // (`MapRenderer.cs:196-199`) clears `loadMap`/`loadMapLock`
-            // once the staged upload draws. The port's bulk write IS
-            // that draw, so the gate lifts here.
+            // `Main.cs:63431-63435`: the `loadMap` head —
+            // `if (loadMap) { refreshMap = false; DrawToMap(default); }` —
+            // whose tail (`MapRenderer.cs:197-200`) clears
+            // `loadMap`/`loadMapLock` once the staged upload draws. The port's
+            // bulk write IS that draw, so the gate lifts here. `refresh_map`
+            // is NOT cleared here: the C# clears it only in the `loadMap` head
+            // (`:63433`, the reveal driver's `if (m.load_map)` arm and
+            // `WorldMap::load` `:215`) and in the `updateMap` consume together
+            // with `ClearMapDraw` (`:63592-63595`) — clearing it on every
+            // full upload swallowed `/map`'s refresh before that consume
+            // (`c6406`-`c6408`).
             if map_enabled {
-                self.refresh_map = false;
                 self.draw_to_map_queues();
             }
         }
@@ -1869,7 +1898,7 @@ pub fn save_map_file(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // D4-3 — `MapHelper.cs:3051` `Main.MapFileMetadata.IncrementAndWrite`:
+    // D4-3 — `MapHelper.cs:3079` `Main.MapFileMetadata.IncrementAndWrite`:
     // read the existing file's revision (0 when absent/pre-135) and write
     // `old + 1`; the favourite bit rides along (`FileMetadata.cs:22-33`).
     let (revision, favourite) = std::fs::read(path)
@@ -1907,9 +1936,10 @@ enum MapLoadOutcome {
 
 /// Loads a `.map` sidecar into `map`.
 ///
-/// `Ok(false)` when the file is absent, unreadable, truncated, has a release
-/// word C# ignores, or its world id/size do not match `world`
-/// (`MapHelper.cs:3763`).
+/// `Err` when the file cannot be read (absent or IO failure — `c6401`/`c6402`:
+/// C#'s `ReadAllBytes` runs before the `try`), `Ok(false)` when the bytes were
+/// read but the file is truncated, has a release word C# ignores, or its world
+/// id/size do not match `world` (`MapHelper.cs:3395`/`:3627`/`:3800`).
 pub fn load_map_file(
     world: &World,
     map: &mut [MapTile],
@@ -1927,9 +1957,11 @@ fn load_map_file_outcome(
     path: &std::path::Path,
 ) -> std::io::Result<MapLoadOutcome> {
     use std::io::Read;
-    let Ok(bytes) = std::fs::read(path) else {
-        return Ok(MapLoadOutcome::Rejected);
-    };
+    // `WorldMap.cs:190`: `FileUtilities.ReadAllBytes` runs BEFORE the `try`
+    // (`:192`), so an IO read failure is NOT a corrupt file (c6401/c6402): it
+    // propagates as `Err` and `WorldMap::load` returns `false` without the
+    // catch arm's `.bad` copy and `Clear`.
+    let bytes = std::fs::read(path)?;
     // `WorldMap.cs:193-208`: mask the compressed bit, accept `release <= 329`,
     // `<= 91` -> LoadMapVersion1, compressed -> LoadMapVersionCompressed,
     // otherwise LoadMapVersion2. `release < 93` Version2 bodies are raw.
@@ -1974,7 +2006,7 @@ fn load_map_file_outcome(
             // `MapHelper.cs:3588`: `ptr2[n].Type = array7[ptr2[n].Type]` is
             // unguarded, so an out-of-table `Type` throws
             // `IndexOutOfRangeException` and `WorldMap.Load` takes the
-            // `.bad` + `Clear` catch arm (`WorldMap.cs:218-230`). tr-core's
+            // `.bad` + `Clear` catch arm (`WorldMap.cs:218-231`). tr-core's
             // remap decode returns `Err` there; this maps it to `Rejected`
             // (AUDIT 3 c0731).
             Err(_) => return Ok(MapLoadOutcome::Rejected),
@@ -2010,7 +2042,7 @@ fn load_map_file_outcome(
     let Some(raw_body) = bytes.get(prefix.body_offset..) else {
         return Ok(MapLoadOutcome::Rejected);
     };
-    // `MapHelper.cs:3929`: release < 93 is the uncompressed body.
+    // `MapHelper.cs:3966`: release < 93 is the uncompressed body.
     let body = if release < 93 {
         raw_body.to_vec()
     } else {
@@ -2060,7 +2092,7 @@ fn outcome_of(loaded: bool) -> MapLoadOutcome {
     }
 }
 
-/// `MapHelper.cs:3763` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
+/// `MapHelper.cs:3395/3627/3800` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
 /// not the worldgen seed (D4-1), plus the size pair.
 fn same_world(world: &World, header: &tr_core::map::MapHeader) -> bool {
     header.world_id == world.world_id
@@ -2261,7 +2293,7 @@ mod tests {
         save_map_file(&world, &original, &path).unwrap();
 
         let mut other = World::new("Other".into(), 40, 40);
-        // `MapHelper.cs:3763` compares `Main.worldID` (D4-1), not the seed.
+        // `MapHelper.cs:3800` compares `Main.worldID` (D4-1), not the seed.
         other.world_id = world.world_id ^ 0xff;
         let mut loaded = vec![MapTile::default(); original.len()];
         assert!(!load_map_file(&other, &mut loaded, &path).unwrap());
@@ -2270,7 +2302,7 @@ mod tests {
 
     // ---- Task 9: `.map` persistence (`WorldMap::load` + `persist::map_path`) ----
 
-    /// D4-3 — `MapHelper.cs:3051` `MapFileMetadata.IncrementAndWrite`: the
+    /// D4-3 — `MapHelper.cs:3079` `MapFileMetadata.IncrementAndWrite`: the
     /// first save writes revision 1, each re-save reads the old one and writes
     /// `old + 1`.
     #[test]
@@ -2851,11 +2883,11 @@ mod tests {
         }
     }
 
-    /// S1-L-3 — `mapTime`/`mapTimeMax` (`Main.cs:801-803`, `:61818-61821`):
+    /// S1-L-3 - `mapTime`/`mapTimeMax` (`Main.cs:884-886`, `:63522-63525`):
     /// the LEGACY engine's export gate (`LegacyLighting.cs:349-373`). The
     /// modern `LightingEngine.ProcessArea` never reads or re-arms it (its
     /// `MinimapUpdate` state is the 4-state cadence below); `Main.mapTime`
-    /// is only ticked by `Main.Update` (`:61818-61821`) and re-armed by
+    /// is only ticked by `Main.Update` (`:63522-63525`) and re-armed by
     /// `LegacyLighting.TryUpdatingMapWithLight` (`:373`), which the port
     /// drives through [`WorldMap::legacy_light_export`]/[`WorldMap::tick_map_time`].
     #[test]
@@ -2876,11 +2908,21 @@ mod tests {
         );
         // The modern engine exports on its `MinimapUpdate` state regardless
         // of `mapTime`. `mapDelay` starts armed, so drain it first (`:82-89`,
-        // its own witness below pins the skip).
+        // its own witness below pins the skip). With `map_delay` forced to 0
+        // the port exports on the FIRST tick; C# would still return at
+        // `LightingEngine.cs:253` because `_activeProcessedArea` stays
+        // `Rectangle.Empty` until `Present()` runs at the end of the `Blur`
+        // state (`:138-142`, `Rebuild` `:241-247`), so its first effective
+        // export with mapDelay=0 is call #5. The simplified cadence is a
+        // deliberate deviation recorded in docs/ANALYSIS.md (c6437); under
+        // the real `mapDelay = 2` both sides first export on call #9.
         m.map_time_max = 3;
         m.map_delay = 0;
         m.update(&world, Some(&p), &light, true, 0.016);
-        assert!(m.tiles.iter().any(|t| t.light > 0), "the first frame exports");
+        assert!(
+            m.tiles.iter().any(|t| t.light > 0),
+            "the forced map_delay=0 tick exports (port cadence, docs/ANALYSIS.md)"
+        );
         let _ = m.take_dirty();
         // The next three calls advance the 4-state cycle without exporting.
         for _ in 0..3 {
@@ -2926,8 +2968,8 @@ mod tests {
         let world = ground_world();
         let mut m = WorldMap::new(&world);
         m.map_time_max = 5;
-        // Arm the countdown through the seam (`Main.mapTime`, `Main.cs:803`),
-        // then tick it per frame (`Main.cs:61818-61821`) — it floors at 0.
+        // Arm the countdown through the seam (`Main.mapTime`, `Main.cs:886`),
+        // then tick it per frame (`Main.cs:63522-63525`) — it floors at 0.
         {
             let mut e = m.legacy_light_export(true);
             *e.map_time = 2;
@@ -3013,9 +3055,15 @@ mod tests {
         assert!(update_map_lighting(&world, &mut m.tiles, 100, 70, 200));
         world.tiles[i] = Tile::default(); // the edit
         let mut q = MapUpdateQueue::default();
-        // Fill the tile queue to the cap with out-of-bounds dummies (the
-        // drain's `UpdateType` bounds-check refuses them, `WorldMap.cs:65`).
-        q.tiles = vec![(-1, -1); MAX_QUEUED_UPDATES];
+        // Fill the tile queue to the cap with in-bounds dark dummies ((0, 0)
+        // is dark and never armed, so the drain's `UpdateType` returns false
+        // without changing the map). C# has NO bounds check at
+        // `WorldMap.UpdateType` (`WorldMap.cs:65-68` indexes `_tiles[x, y]`
+        // unchecked and would throw on (-1, -1)); the out-of-bounds refusal
+        // is a port-only guard in tr-core
+        // (`crates/tr-core/src/map/mod.rs:363-365`, `queue_update` at
+        // `:395-397`).
+        q.tiles = vec![(0, 0); MAX_QUEUED_UPDATES];
         q.add_tile(&mut m, 100, 70);
         assert_eq!(q.tiles.len(), MAX_QUEUED_UPDATES, "the entry dropped");
         assert!(m.tiles[i].update_queued(), "the flag armed before the cap");
@@ -3028,18 +3076,20 @@ mod tests {
         assert!(!m.tiles[i].update_queued());
     }
 
-    /// W4-c35 — `WorldGen.RangeFrame` (`WorldGen.cs:80400-80413`): the
-    /// vanilla rect width `startX - endX + 4` (`:80402`) is inverted for a
+    /// W4-c35 — `WorldGen.RangeFrame` (`WorldGen.cs:81909-81922`): the
+    /// vanilla rect width `startX - endX + 4` (`:81911`) is inverted for a
     /// range wider than 4, so the clamped area walk runs empty; the refresh
     /// rides the per-tile walk, which covers `[start-1, end+1]` inclusive
-    /// (`:80403`'s `num = endX + 1` compared `< num + 1`).
+    /// (`:81912`'s `num = endX + 1` compared `< num + 1`, `:81914-81916`).
     #[test]
     fn w4_c35_range_frame_walks_start_minus_1_to_end_plus_1() {
         let mut world = ground_world();
         let mut m = WorldMap::new(&world);
-        // The two extreme corners of the walk, plus a tile the "fixed"
-        // (positive-width) rect would have covered at (95, 70).
-        for (x, y) in [(99, 69), (111, 81), (95, 70)] {
+        // The two extreme corners of the walk, plus a tile inside the
+        // "fixed" (positive-width) rect [98, 112) x [68, 82) but OUTSIDE the
+        // per-tile walk [99, 111] x [69, 81]: (98, 68) discriminates the
+        // inverted rect from a corrected one.
+        for (x, y) in [(99, 69), (111, 81), (98, 68)] {
             assert!(update_map_lighting(&world, &mut m.tiles, x, y, 200));
         }
         for (x, y) in [(99, 69), (111, 81)] {
@@ -3049,8 +3099,8 @@ mod tests {
         let mut q = MapUpdateQueue::default();
         q.add_range_frame(&mut m, 100, 70, 110, 80);
         assert!(
-            !m.tiles[world.index(95, 70)].update_queued(),
-            "the inverted rect's area walk ran empty"
+            !m.tiles[world.index(98, 68)].update_queued(),
+            "the inverted rect's area walk ran empty (a positive-width rect would arm (98, 68))"
         );
         assert_eq!(
             q.update(&world, &mut m),
@@ -3059,7 +3109,7 @@ mod tests {
         );
     }
 
-    /// W4-c35 — `WorldGen.TileFrame`'s border gate (`WorldGen.cs:81330-81334`):
+    /// W4-c35 — `WorldGen.TileFrame`'s border gate (`WorldGen.cs:82839-82843`):
     /// the 5-tile world border skips BEFORE the `Add`, so a border tile
     /// never arms its flag even inside the range walk.
     #[test]
@@ -3180,8 +3230,18 @@ mod tests {
         let world = ground_world();
         let light = LightMap::compute(&world, 0, 0, 63, 127, &LightParams::default());
         let mut m = WorldMap::new(&world);
+        // Default `map_delay` is 2, which short-circuits at the head of
+        // `update_with_scene` before the `player == None` arm — drain it so
+        // the no-player arm is actually reached (c6443/c6444).
+        m.map_delay = 0;
         m.update(&world, None, &light, true, 1.0);
         assert!(m.tiles.iter().all(|t| t.light == 0));
+        assert_eq!(
+            m.update_map,
+            Some([0, 0, 0, 0]),
+            "the empty sceneArea intersect still arms updateMap (LightingEngine.cs:261/:275)"
+        );
+        assert!(m.take_dirty().is_empty(), "nothing revealed");
     }
 
     /// c6391: with no player `MapHelper.sceneArea` is `Rectangle.Empty`, the
@@ -4735,16 +4795,16 @@ impl MapUpdateQueue {
         self.tiles.push((x, y));
     }
 
-    /// `WorldGen.RangeFrame`'s map enqueue (`WorldGen.cs:80399-80411`, the
+    /// `WorldGen.RangeFrame`'s map enqueue (`WorldGen.cs:81909-81922`, the
     /// `MessageBuffer.cs:1438` net-`20` tail): the area add plus the
     /// `TileFrame` walk's per-tile adds. The vanilla rect width is
-    /// `startX - endX + 4` (`:80402`) — inverted for a normal range, so the
+    /// `startX - endX + 4` (`:81911`) — inverted for a normal range, so the
     /// clamped area walk runs empty and the refresh rides the per-tile adds
     /// alone; the expression is kept verbatim. The walk covers
-    /// `[start-1, end+1]` inclusive — `:80403` sets `num = endX + 1` and the
-    /// loops compare `i < num + 1` (`:80405-80407`) — and each `TileFrame`
+    /// `[start-1, end+1]` inclusive — `:81912` sets `num = endX + 1` and the
+    /// loops compare `i < num + 1` (`:81914-81916`) — and each `TileFrame`
     /// gates the 5-tile world border BEFORE its `Add`
-    /// (`WorldGen.cs:81329-81334`).
+    /// (`WorldGen.cs:82839-82843`).
     pub fn add_range_frame(
         &mut self,
         map: &mut WorldMap,
@@ -4764,7 +4824,7 @@ impl MapUpdateQueue {
         for i in (start_x - 1)..(end_x + 2) {
             for j in (start_y - 1)..(end_y + 2) {
                 if i <= 5 || j <= 5 || i >= mw - 5 || j >= mh - 5 {
-                    continue; // `WorldGen.cs:81329-81332`
+                    continue; // `WorldGen.cs:82839-82842`
                 }
                 self.add_tile(map, i, j);
             }

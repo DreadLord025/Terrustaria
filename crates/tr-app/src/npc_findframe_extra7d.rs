@@ -32,7 +32,7 @@
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //!
 //! RNG: the flare arm is the ONE exception to the extra waves'
-//! zero-RNG rule — `NPC.cs:70744-70745` draws `Main.rand.Next(3)`
+//! zero-RNG rule — `NPC.cs:71659-71660` (`case 516` at `:71655-71672`) draws `Main.rand.Next(3)`
 //! TWICE (the init row, then the counter kick) inside the one-time
 //! `localAI[1] == 0` latch. The module stays PURE: the two draws ride
 //! [`FrameInput`] as RESOLVED seams (the 7b `slope`/`frame_x36`
@@ -161,7 +161,7 @@ pub struct FrameInput {
     pub vx: f32,
     pub vy: f32,
     /// The RESOLVED `Main.rand.Next(3)` init-row draw
-    /// (`NPC.cs:70744`, `frame.Y = num * Main.rand.Next(3)`). Only the
+    /// (`NPC.cs:71659`, `frame.Y = num * Main.rand.Next(3)`). Only the
     /// flare's latch tick consumes it; the wiring round draws it from
     /// the caller's stream FIRST.
     pub flare_row_draw: u32,

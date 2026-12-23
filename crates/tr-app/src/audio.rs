@@ -5054,7 +5054,8 @@ impl Audio {
             // (`sonar_potion` 311, `rainbow_boulder` 274), so the gate is
             // the union — the same set `sound_type` reports as id 42.
             if !(PROJ_CUSTOM_CUES.contains(&cue.as_str())
-                || ITEM_CUSTOM_CUES.contains(&cue.as_str()))
+                || ITEM_CUSTOM_CUES.contains(&cue.as_str())
+                || all_trackable_cue(&cue).is_some())
             {
                 return None;
             }
@@ -5174,6 +5175,8 @@ impl Audio {
                 sound::get_random_pitch(def.pitch_variance, draw)
             }
         };
+        let x = x.trunc();
+        let y = y.trunc();
         let cue = net_sound_cue(def, style)?;
         // The attenuation gate first (it is pure, so `emit` re-running it is
         // idempotent); a refused play must not look successful.
@@ -5534,9 +5537,9 @@ impl Audio {
     /// bounce cue, `Projectile.cs:18209`: `PlaySound(37, (int)X, (int)Y,
     /// 5 + (int)ai[0])` — the INT overload, NO GetRandomPitch draw).
     /// Case 37 (`LegacySoundPlayer.cs:1337-1347`): the `Next(57, 59)`
-    /// slot pick FIRST, the `Style * 0.05` volume scale (the starGame
-    /// ×0.15 arm folds off — the seed is unported, the case-38
-    /// precedent), then the ONE `Next(-40, 41) * 0.01` pitch — both on
+    /// slot pick FIRST, the `Style * 0.05` volume scale (or the ×0.15
+    /// `Main.starGame` arm when `self.star_game` is set — AUDIT-4
+    /// c3940), then the ONE `Next(-40, 41) * 0.01` pitch — both on
     /// the caller's `UpdateProjectiles` stream, attenuation gate first.
     /// Returns the cue; `None` when the gate refused.
     pub fn play_star_chime(
@@ -5730,8 +5733,9 @@ impl Audio {
     /// (`SoundEngine.cs:102-108`) draws NO `GetRandomPitch` NextFloat.
     ///
     /// Case 37 (`LegacySoundPlayer.cs:1337-1347`): the `Next(57, 59)` slot
-    /// pick (`Item_57`/`Item_58`), the `Style * 0.05` volume scale (the
-    /// non-starGame arm) and the `Next(-40, 41) * 0.01` pitch - TWO draws
+    /// pick (`Item_57`/`Item_58`), the `Style * 0.05` volume scale (or the
+    /// ×0.15 `Main.starGame` arm when `self.star_game` is set) and the
+    /// `Next(-40, 41) * 0.01` pitch - TWO draws
     /// on the caller's `UpdatePlayers` stream (the cart ride runs in
     /// `Player.Update`, `Main.cs:18034`), only AFTER the attenuation gate
     /// passed. Returns the cue played; `None` when the gate refused.
@@ -6787,8 +6791,9 @@ pub const GENERIC_BOSS_MUSIC: u32 = 5;
 /// `None` means the type is not a mapped boss — the caller applies
 /// [`GENERIC_BOSS_MUSIC`] when the NPC has `boss == true` (the C# slot-1 arm),
 /// and skips the NPC otherwise. Three arms need state the type does not carry
-/// and are therefore the caller's: 438 (`ai[1] == 1`), 379 (`ai[3] >= 0`) —
-/// both slot 20 → 94 — and the remix/For-the-Worthy override
+/// and are therefore the caller's (handled in `frame/world.rs::music_phase`):
+/// 438 (`ai[1] == 1`), 379 (`ai[3] >= 0`) — both slot 20 → 94 with a 1600-px
+/// box — and the remix/For-the-Worthy override
 /// (`remixWorld && getGoodWorld` re-slots 127/134/125/126 to slot 17 → 25,
 /// `Main.cs:12623-12626`, `:12815-12818`).
 pub fn boss_music_track(npc_kind: i32) -> Option<u32> {
@@ -10491,6 +10496,25 @@ mod tests {
         // `s1_e_21h_the_proj_sound_draws_ride_the_passed_stream_only_when_audible`.
     }
 
+    /// AUDIT-4 c3941 — the live id-42 trackable cues (`SoundID.AbigailUpgrade`
+    /// style 260, `SoundID.PalDigtoise` style 288, both `CreateTrackable` rows
+    /// in `soundid.rs:476/497`) pass the id-42 gate instead of falling into
+    /// the unlanded-cue refusal; C# case 42 plays every `TrackableSounds[num]`
+    /// (`LegacySoundPlayer.cs:1387-1392`).
+    #[test]
+    fn a4_id42_gate_accepts_abigail_upgrade_and_pal_digtoise() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        let mut rng = UnifiedRandom::new(7);
+        let cue = audio.play_proj_sound((42, 260), 0.0, 0.0, 0.0, 1.0, &mut rng);
+        assert!(
+            cue.is_some_and(|c| c.starts_with("abigail_upgrade_")),
+            "AbigailUpgrade (42, 260) plays: {cue:?}"
+        );
+        let cue = audio.play_proj_sound((42, 288), 0.0, 0.0, 0.0, 1.0, &mut rng);
+        assert_eq!(cue, Some("pal_digtoise"), "PalDigtoise (42, 288) plays");
+    }
+
     /// S1-E-21h d76 — the second wave's bank gaps resolve (the cannon portal
     /// pair 114/115, the phantasmal pick 124/125, the golf strike 126, the
     /// drill hum 132, the whip tip 153/193, the sun dance 159, the missile
@@ -12105,6 +12129,36 @@ mod tests {
             assert_eq!(audio.play_pickup_sound(coin, &mut rng), None);
             assert_eq!(rng.peek(), peek);
         }
+    }
+
+    /// AUDIT-4 c3938-c3940 — `Main.starGame` (the Everything seed's
+    /// `SeedFlags::ZENITH`, mirrored through [`Audio::set_star_game`]) cuts
+    /// the case-38 coin volume ×0.15 (`LegacySoundPlayer.cs:1350-1353`) and
+    /// flips the case-37 arm from `Style * 0.05` to ×0.15 (`:1340`).
+    #[test]
+    fn a4_star_game_cuts_case38_coins_and_case37_meowcart_to_0_15() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        audio.set_star_game(true);
+        let mut rng = UnifiedRandom::new(7);
+        assert!(audio.play_coin_ping(0.0, 0.0, &mut rng).is_some());
+        let (name, volume, _) = last_emit().expect("the coin emits");
+        assert!(name.starts_with("Coin_"), "{name}");
+        assert!((volume - 0.15).abs() < 1e-6, "starGame coin x0.15");
+        let mut rng = UnifiedRandom::new(7);
+        assert!(audio.play_pickup_sound(true, &mut rng).is_some());
+        let (_, volume, _) = last_emit().expect("the pickup emits");
+        assert!((volume - 0.15).abs() < 1e-6, "starGame pickup x0.15");
+        // Case 37 style 5: 0.25 normally, 0.15 while starGame.
+        let mut rng = UnifiedRandom::new(7);
+        assert!(audio.play_meowcart_sound(5, 0.0, 0.0, &mut rng).is_some());
+        let (_, volume, _) = last_emit().expect("the cart emits");
+        assert!((volume - 0.15).abs() < 1e-6, "starGame case-37 x0.15");
+        audio.set_star_game(false);
+        let mut rng = UnifiedRandom::new(7);
+        assert!(audio.play_meowcart_sound(5, 0.0, 0.0, &mut rng).is_some());
+        let (_, volume, _) = last_emit().expect("the cart emits");
+        assert!((volume - 0.25).abs() < 1e-6, "non-star case-37 style*0.05");
     }
 
     /// S1-P-i43 — the chest eat-animation chime (`Chest.cs:3664`,

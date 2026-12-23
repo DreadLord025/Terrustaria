@@ -12,9 +12,9 @@
 //! decompiler kept the reads, dropped nothing observable). The port cites
 //! the loops and skips them (zero state, zero draws either way).
 //!
-//! Deviations (the standing pool precedents, ANALYSIS): `gravDir` folds to
-//! 1 (no flipped gravity in the port — the bow-launch precedent), so the
-//! `:36321-36324` mouse-Y flip never fires; `player.mouseInterface = true`
+//! Deviations (the standing pool precedents, ANALYSIS): the `:36321-36324`
+//! mouse-Y flip runs in the world-sim feed on `player.grav_dir == -1`
+//! (gravDir is normally 1 in the port); `player.mouseInterface = true`
 //! (`:36307`) has no port field — the use-input gates fold it (the
 //! S1-P-i09 `use_input_live` precedent); `Main.blockMouse = true`
 //! (`:36308`) rides the pool's `take_block_mouse` drain; the
@@ -32,25 +32,22 @@
 //! local player would corrupt the host. The local gate is the documented
 //! deferral.
 //!
-//! **c2002 MassWireOperation ordering deferral**: `Kill()` (`:36316`) is
+//! **MassWireOperation pre-tail facing**: `Kill()` (`:36316`) is
 //! synchronous in the C#, so `Kill_Inner`'s type-651 arm (`:73330-73346`)
 //! runs `Wiring.MassWireOperation(ps, pe, master)` (`:73343`) with
 //! `master.direction == 1` (`Wiring.cs:436`) read BEFORE the arm's tail
 //! `ChangeDir(Math.Sign(player.velocity.X))` (`:36419-36423`). The port
-//! queues the op from the pool death hook (`kill_hooks_a`) and applies it
-//! in the world-sim pass tail (`world_sim/projectiles.rs`), AFTER this
-//! arm already wrote the tail facing — so `mass_wire_operation` reads the
-//! post-`ChangeDir` facing when the sign differs. Fixing needs the
-//! pre-tail facing captured in the queued op tuple (pool hook +
-//! `world_sim` drain + `wiring::mass_wire_operation` direction input):
-//! cross-file, documented deferral (F394 c2002 PARTIAL).
+//! snapshots the owner's facing at arm entry (`kite_pre_tail_facing`),
+//! carries it in the queued op tuple (`world_sim/projectiles.rs` drain)
+//! and passes it as `mass_wire_operation`'s `dir` input, so the drain
+//! never reads the post-`ChangeDir` facing.
 //!
 //! The `Kill()` hook's `Wiring.MassWireOperation` (`Projectile.cs:73330-
 //! 73346`, the `localAI[0] == 1` release latch this arm sets at `:36312-
 //! 36315`) is WIRED end to end: the pool's death hook queues the tile pair
 //! (`drain_mass_wire_ops`) and the world-sim pass applies it AT THE DRAIN
 //! SITE (`world_sim/projectiles.rs`, `mass_wire_operation(app, ps, pe,
-//! app.wire_tool_mode, RngKey::UpdateProjectiles)` — the 58-slot stock
+//! app.wire_tool_mode, RngKey::UpdateProjectiles, dir)` — the 58-slot stock
 //! census + the core L-walk + the ConsumeItem bill + the cut-cache drops on
 //! the CALLER's stage stream), matching the C# `else` arm; on a client
 //! (`Main.netMode == 1`) the drain sends msg 109 instead and applies
@@ -68,22 +65,21 @@ use crate::projectile::{Projectile, csign};
 /// borrow the App): `Main.mouseRight` / `Main.mouseRightRelease`
 /// (`Projectile.cs:36304`). The release flag lags one frame in the C#
 /// (`Main.cs:62458-62465` runs after Draw), so the pair's `true && true`
-/// is the PRESS tick — the world sim feeds `place_down && !place_prev_down`
-/// (the golf context's same-edge convention). `mouse_world` is the raw
+/// is the PRESS tick — the world sim feeds the raw right-press edge
+/// (`App::raw_right_press`, `place_down && !place_prev_down`, without the
+/// `!over_ui_slot` drop-item gate). `mouse_world` is the raw
 /// screen-space point `Main.screenPosition + (Main.mouseX, Main.mouseY)`
 /// (`Projectile.cs:36320`) converted to world coordinates with the
 /// world-view `RenderZoom = ForcedMinimumZoom * Clamp(GameZoomTarget,1,2)`
 /// (`PlayerInput.SetZoom_MouseInWorld`, `PlayerInput.cs:2563-2574`; the
-/// canonical `App::mouse_world` math, `app/mod.rs`), `gravDir = 1` — the
-/// kite assigns it to `Center` directly, so it must NOT be the normalized
-/// player→mouse direction (`a07-kite-01-1`).
+/// canonical `App::mouse_world` math, `app/mod.rs`, plus the `:36321-36324`
+/// Y flip when `grav_dir == -1`) — the kite assigns it to `Center`
+/// directly, so it must NOT be the normalized player→mouse direction
+/// (`a07-kite-01-1`).
 ///
-/// F055/c2001: `world_sim/projectiles.rs` still feeds `inputs.aim`
-/// computed with the bare `app.zoom` (`world_sim/projectiles.rs:338-343`,
-/// `:700-707`), which drifts from the cursor by `ForcedMinimumZoom` on
-/// displays above 1920×1200. Fixing that needs the cross-file call-site
-/// edit (not in F055's files); `ai_wire_kite` itself is faithful once
-/// `mouse_world` is computed with `RenderZoom`.
+/// The world view computes `mouse_world` through `App::mouse_world`
+/// (`RenderZoom` + the `(int)` truncation, the `:36321-36324` Y-flip when
+/// `grav_dir == -1`); `ai_wire_kite` itself is faithful to the arm.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WireKiteInputs {
     pub mouse_right: bool,
@@ -134,6 +130,10 @@ impl Projectile {
         let Some(pl) = player else {
             return tick;
         };
+        // Snapshot the owner's `direction` BEFORE the `:36419-36423` tail
+        // ChangeDir: C#'s synchronous Kill() reads `master.direction` inside
+        // MassWireOperation (`Wiring.cs:436`) ahead of the tail write.
+        self.kite_pre_tail_facing = pl.facing as i8;
         // `:36294` — `Main.myPlayer == this.owner`: the pool only simulates
         // local-owned slots, so the gate folds true for every simulated
         // kite; kept explicit for the owner-255 shape.
@@ -154,7 +154,7 @@ impl Projectile {
             } else if !pl.channel {
                 // `:36310-36316` — the channel release: the localAI[0]
                 // latch arms the Kill hook's MassWireOperation (the
-                // wiring deferral, the module doc), then the kill.
+                // pre-tail facing snapshot, the module doc), then the kill.
                 if self.local_ai[0] == 0.0 {
                     self.local_ai[0] = 1.0;
                 }
@@ -162,7 +162,8 @@ impl Projectile {
             } else if self.local_ai[1] == 0.0 {
                 // `:36318-36338` - the mouse follow. `vector150 =
                 // screenPosition + (mouseX, mouseY)`; the gravDir == -1
-                // Y-flip (`:36321-36324`) folds away (gravDir = 1).
+                // Y-flip (`:36321-36324`) is applied in the world-sim
+                // `WireKiteInputs` feed when `player.grav_dir == -1`.
                 if let Some(point) = aim {
                     let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                     if point != center {
@@ -363,14 +364,13 @@ mod w4_d13_style125_tests {
         assert!(!tick.dummy_hold, "no local SetDummyItemTime(2) hold");
     }
 
-    /// `:36310-36316` + `:36419-36426` (c2002) — C#'s `Kill()` is
+    /// `:36310-36316` + `:36419-36426` — C#'s `Kill()` is
     /// synchronous: `Kill_Inner`'s type-651 arm (`:73330-73346`) reads
     /// `master.direction` (`Wiring.cs:436`) BEFORE the tail
     /// `ChangeDir(Math.Sign(player.velocity.X))` (`:36419-36423`) runs.
     /// The port's tail still runs on the kill tick (the C# has no return
-    /// after `Kill()`), so facing changes; the deferred MassWireOperation
-    /// drain reads that post-tail facing — the documented cross-file
-    /// ordering deferral (the queued op tuple carries no facing).
+    /// after `Kill()`), so facing changes; the pre-tail facing is
+    /// snapshotted in `kite_pre_tail_facing` for the deferred drain.
     #[test]
     fn w4_d13_the_kill_tick_still_runs_the_owner_tail_change_dir() {
         let w = world();
@@ -388,7 +388,11 @@ mod w4_d13_style125_tests {
         assert!(tick.dummy_hold, "SetDummyItemTime(2) still runs");
         // C# ORDER: `master.direction` was 1 when MassWireOperation ran
         // (`:36316` -> `:73343`), THEN ChangeDir flipped facing to -1
-        // (`:36422`). The port's drain sees the post-tail -1 (deferral).
+        // (`:36422`). The snapshot keeps the pre-tail 1 for the drain.
+        assert_eq!(
+            p.kite_pre_tail_facing, 1,
+            "pre-tail facing snapshotted before ChangeDir"
+        );
     }
 
     /// `Kill()`'s type-651 arm (`Projectile.cs:73330-73346`): the
@@ -427,8 +431,9 @@ mod w4_d13_style125_tests {
         assert!(!pool.slots()[slot].active, "the lifetime kill fired");
         let ops = pool.take_mass_wire_ops();
         assert_eq!(ops.len(), 1, "the latched death queues one request");
-        // Centre = (105, 105) → (105 >> 4, 105 >> 4) = (6, 6).
-        assert_eq!(ops[0], (0, 12, 34, 6, 6), "ps from ai, pe from Centre");
+        // Centre = (105, 105) → (105 >> 4, 105 >> 4) = (6, 6); default
+        // pre-tail facing 1 → dir true.
+        assert_eq!(ops[0], (0, 12, 34, 6, 6, true), "ps from ai, pe from Centre");
         assert!(pool.take_mass_wire_ops().is_empty(), "the drain empties");
         // A latch-free death (the right-click press kill leaves
         // localAI[0] == 0) queues nothing.
@@ -458,7 +463,7 @@ mod w4_d13_style125_tests {
     /// against f11's retire (`14ca0a8d`, research/235 §2): the queued
     /// tuple destructures straight into f11's
     /// `mass_wire_operation(app, ps: (i32, i32), pe: (i32, i32),
-    /// mode: u8, drop_rng: RngKey)` (its branch `24fa39f1` + `84ed6342b`,
+    /// mode: u8, drop_rng: RngKey, dir: bool)` (its branch `24fa39f1` + `84ed6342b`,
     /// `Wiring.cs:419-453`): ps/pe are TILE coords on both sides
     /// (`Utils.cs:1807-1810`'s `(int)X >> 4`), the owner gate folds to
     /// the local player, the mode is the RAW ToolMode (`Wiring.cs:3241`
@@ -468,9 +473,9 @@ mod w4_d13_style125_tests {
     /// closed: the fn rolls the cut-cache drops on the CALLER's stream).
     #[test]
     fn w4_d13_the_queued_tuple_composes_with_the_f11_apply_shape() {
-        // The tuple the drain parks: (owner, ps_x, ps_y, pe_x, pe_y).
-        let queued: (u8, i32, i32, i32, i32) = (0, 12, 34, 6, 6);
-        let (owner, ps_x, ps_y, pe_x, pe_y) = queued;
+        // The tuple the drain parks: (owner, ps_x, ps_y, pe_x, pe_y, dir).
+        let queued: (u8, i32, i32, i32, i32, bool) = (0, 12, 34, 6, 6, true);
+        let (owner, ps_x, ps_y, pe_x, pe_y, dir) = queued;
         // f11's parameter shapes (the compile-level composition — the fn
         // itself is unmerged; the merge wave calls it with these).
         let ps: (i32, i32) = (ps_x, ps_y);
@@ -481,6 +486,7 @@ mod w4_d13_style125_tests {
         assert_eq!(owner, 0, "the local-owner gate passes");
         assert_eq!(ps, (12, 34), "ps = (ai[0], ai[1]).ToPoint()");
         assert_eq!(pe, (6, 6), "pe = Center.ToTileCoordinates()");
+        assert!(dir, "pre-tail facing 1 → mass_wire_operation dir true");
         // The kite passes the mode UNMASKED — the Actuator bit survives
         // (the 3625 arm's mask would strip it; this path must not).
         assert_ne!(mode & tr_core::smart_cursor::multi_tool_mode::ACTUATOR, 0);

@@ -181,8 +181,8 @@ fn on_off(b: bool, on: &str, off: &str) -> String {
 }
 
 /// One line of the credits page's author list — the `LocalizedTextSegment`s
-/// the vanilla credits roll scrolls (`CreditsRollComposer.cs:278-291`), plus
-/// the port's own credit. `title` marks a category row (`…_Creator.1`), which
+/// the vanilla credits roll scrolls (`CreditsRollComposer.cs:278-291`).
+/// `title` marks a category row (`…_Creator.1`), which
 /// is the category name itself in the resource files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CreditsLine {
@@ -217,23 +217,15 @@ pub(super) const CREDITS_CATEGORY_KEYS: [&str; 18] = [
 ];
 
 /// The credits page's body rows: every `CreditsRollCategory_*` line in the
-/// composer's order (`CreditsRollComposer.cs:75-121`), with the port's own
-/// credit inserted before `CreditsRollCategory_EndingNotes` so the roll still
-/// ends on vanilla's "Thank you for playing!" (`:121`, then `num6`/`endTime`
-/// at `:161-163`). The retail rows come straight from the active culture's
+/// composer's order (`CreditsRollComposer.cs:75-121`), ending on vanilla's
+/// "Thank you for playing!" (`:121`, then `num6`/`endTime` at `:161-163`).
+/// The retail rows come straight from the active culture's
 /// resource file through `Language.FindAll` semantics — `dialog_row` preserves
 /// the file's insertion order, so `Playtesting` stays 1, 2, … 79 instead of a
 /// lexical mis-sort. No name is invented here.
 pub(super) fn credits_lines() -> Vec<CreditsLine> {
     let mut lines = Vec::new();
     for key in CREDITS_CATEGORY_KEYS {
-        // The Rust port's own credit — the owner, from README.md's Author
-        // section. Kept visibly separate from the retail roll, but before
-        // the final `EndingNotes` segment (vanilla's roll ends there).
-        if key == "CreditsRollCategory_EndingNotes" {
-            lines.push(CreditsLine { text: "Terrustaria".to_string(), title: true });
-            lines.push(CreditsLine { text: "DreadLord025".to_string(), title: false });
-        }
         let prefix = format!("{key}.");
         let count = crate::lang::dialog_count(&prefix);
         for i in 0..count {
@@ -248,8 +240,27 @@ pub(super) fn credits_lines() -> Vec<CreditsLine> {
 }
 
 impl Menu {
+    /// The menuMode 14 / 15 connecting overlay (`Main.cs:49948-49985`,
+    /// `:50155-50171`): the page's rows are replaced by two rows — the
+    /// status line (header, `array[0] = true`, `:49951-49952`) and the
+    /// Cancel row (`Lang.menu[6]`, `:49958`; slot 1 is the only active row,
+    /// `:49961`). Every other click is inert (`Menu::activate`).
+    fn connecting_items(&self) -> Vec<Item> {
+        let status = self
+            .status
+            .clone()
+            .unwrap_or_else(|| "Connecting…".to_string());
+        vec![
+            Item::new(status, Act::None).heading(),
+            Item::new(crate::lang::menu(6), Act::None).at(28.0),
+        ]
+    }
+
     /// The rows of the current screen, in `Main.DrawMenu` order.
     pub(super) fn items(&self) -> Vec<Item> {
+        if self.connecting {
+            return self.connecting_items();
+        }
         match self.page {
             Page::Main => self.main_items(),
             Page::Settings => self.settings_items(),

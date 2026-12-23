@@ -3,28 +3,28 @@
 //! The C# arms ported here, keyed by the vanilla `NPC.type` / `aiStyle`:
 //!
 //! * **Flocko (352, aiStyle 63)** — the spinning snowflake chaser
-//!   (`NPC.cs:33971-34018`, the `aiStyle == 63` arm of `NPC.AI`).
+//!   (`NPC.cs:34329-34376`, the `aiStyle == 63` arm of `NPC.AI`).
 //! * **ElfCopter (347, aiStyle 62)** — the hover-and-shoot helicopter
-//!   (`NPC.cs:33922-33969`); its six `Main.rand` draws ride the caller's
+//!   (`NPC.cs:34276-34328`); its six `Main.rand` draws ride the caller's
 //!   stream in the C# order (the RNG witness tests below).
 //! * **PresentMimic (341, aiStyle 25)** — the disguised-present hopper
-//!   (`NPC.cs:25538-25630`, the `aiStyle == 25` arm; the type-341 terms
+//!   (`NPC.cs:25708-25800`, the `aiStyle == 25` arm; the type-341 terms
 //!   `flag40`/`ai[3] = 1f` are kept verbatim).
 //! * **The aiStyle-3 walkers** — ZombieElf/Beard/Girl (338/339/340),
 //!   GingerbreadMan (342), Yeti (343), Nutcracker (348),
 //!   NutcrackerSpinning (349), Krampus (351): the per-type velocity arms
-//!   of `AI_003_Fighters` (`NPC.cs:57403-57440` the 349 spin arm,
-//!   `:57554-57578` the cap-2 group, `:57606-57740` the `num83` group)
-//!   plus the Nutcracker's 55%-hp transform gate (`NPC.cs:57031-57034`).
+//!   of `AI_003_Fighters` (`NPC.cs:58081-58118` the 349 spin arm,
+//!   `:58232-58257` the cap-2 group, `:58284-58418` the `num84` group)
+//!   plus the Nutcracker's 55%-hp transform gate (`NPC.cs:57707-57710`).
 //!
 //! **Deferred (documented in docs/ANALYSIS.md, S1-F-13c slice D):**
 //! ElfArcher (350)'s stop-and-fire machine (the shared shooter block
-//! `NPC.cs:59069-59629` — the same block the martian shooters ride), the
-//! AI_003 shared stuck/jump/collision core (`:57120-57402` + the movement
+//! `NPC.cs:59759-60493` — the same block the martian shooters ride), the
+//! AI_003 shared stuck/jump/collision core (`:56496-58080` + the movement
 //! tail — it lands with the full AI_003 migration, S1-D-3p's note), the
-//! `FindFrame` animation arms (`:75733-75824` Krampus/Yeti, `:76099+`
-//! ElfArcher, `:76276-76380` Nutcracker/GingerbreadMan, `:72357+`
-//! ElfCopter, `:72413+` Flocko, `:73444+` PresentMimic), and the three
+//! `FindFrame` animation arms (cases 351:76685 / 343:76731 Krampus/Yeti,
+//! 350:77051 ElfArcher, 348/349/342:77228-77295 Nutcracker/GingerbreadMan,
+//! 347:73303 ElfCopter, 352:73359 Flocko, 341:74392 PresentMimic), and the three
 //! bosses Everscream (344) / IceQueen (345) / SantaNK1 (346) — worker C's
 //! `task/S1-F-13c-boss-ai` row.
 //!
@@ -56,39 +56,39 @@ use crate::player::Player;
 use tr_core::{UnifiedRandom, World, TILE_PX};
 
 /// The non-boss Frost Moon kinds this module owns, with their vanilla
-/// `NPCID` values (`NPCID.cs:11353-11381`).
+/// `NPCID` values (`NPCID.cs:11747-11775`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrostMobKind {
-    /// `NPCID.ZombieElf` (338) — `NPCID.cs:11353`.
+    /// `NPCID.ZombieElf` (338) — `NPCID.cs:11747`.
     ZombieElf,
-    /// `NPCID.ZombieElfBeard` (339) — `NPCID.cs:11355`.
+    /// `NPCID.ZombieElfBeard` (339) — `NPCID.cs:11749`.
     ZombieElfBeard,
-    /// `NPCID.ZombieElfGirl` (340) — `NPCID.cs:11357`.
+    /// `NPCID.ZombieElfGirl` (340) — `NPCID.cs:11751`.
     ZombieElfGirl,
-    /// `NPCID.PresentMimic` (341) — `NPCID.cs:11359`.
+    /// `NPCID.PresentMimic` (341) — `NPCID.cs:11753`.
     PresentMimic,
-    /// `NPCID.GingerbreadMan` (342) — `NPCID.cs:11361`.
+    /// `NPCID.GingerbreadMan` (342) — `NPCID.cs:11755`.
     GingerbreadMan,
-    /// `NPCID.Yeti` (343) — `NPCID.cs:11363`.
+    /// `NPCID.Yeti` (343) — `NPCID.cs:11757`.
     Yeti,
-    /// `NPCID.ElfCopter` (347) — `NPCID.cs:11371`.
+    /// `NPCID.ElfCopter` (347) — `NPCID.cs:11765`.
     ElfCopter,
-    /// `NPCID.Nutcracker` (348) — `NPCID.cs:11373`.
+    /// `NPCID.Nutcracker` (348) — `NPCID.cs:11767`.
     Nutcracker,
-    /// `NPCID.NutcrackerSpinning` (349) — `NPCID.cs:11375`.
+    /// `NPCID.NutcrackerSpinning` (349) — `NPCID.cs:11769`.
     NutcrackerSpinning,
-    /// `NPCID.ElfArcher` (350) — `NPCID.cs:11377`. The shooter machine is
-    /// deferred (the shared block `NPC.cs:59069-59629`); only the kind
+    /// `NPCID.ElfArcher` (350) — `NPCID.cs:11771`. The shooter machine is
+    /// deferred (the shared block `NPC.cs:59759-60493`); only the kind
     /// row + aiStyle exist here so the dispatch can name it.
     ElfArcher,
-    /// `NPCID.Krampus` (351) — `NPCID.cs:11379`.
+    /// `NPCID.Krampus` (351) — `NPCID.cs:11773`.
     Krampus,
-    /// `NPCID.Flocko` (352) — `NPCID.cs:11381`.
+    /// `NPCID.Flocko` (352) — `NPCID.cs:11775`.
     Flocko,
 }
 
 impl FrostMobKind {
-    /// The vanilla `NPC.type` (`NPCID.cs:11353-11381`). The bosses
+    /// The vanilla `NPC.type` (`NPCID.cs:11747-11775`). The bosses
     /// 344/345/346 are NOT in this map — worker C owns them.
     pub fn type_id(self) -> u16 {
         match self {
@@ -128,10 +128,10 @@ impl FrostMobKind {
     }
 
     /// The C#'s `this.aiStyle` — the `SetDefaults` assignment lines:
-    /// 338-340 `NPC.cs:13285` (3), 341 `:13318` (25), 342 `:13331` (3),
-    /// 343 `:13344` (3), 347 `:13404` (62), 348 `:13420` (3),
-    /// 349 `:13434` (3), 350 `:13448` (3), 351 `:13461` (3),
-    /// 352 `:13475` (63).
+    /// 338-340 `NPC.cs:13325` (3), 341 `:13358` (25), 342 `:13371` (3),
+    /// 343 `:13384` (3), 347 `:13444` (62), 348 `:13460` (3),
+    /// 349 `:13474` (3), 350 `:13488` (3), 351 `:13501` (3),
+    /// 352 `:13515` (63).
     pub fn ai_style(self) -> u8 {
         match self {
             Self::PresentMimic => 25,
@@ -142,10 +142,10 @@ impl FrostMobKind {
     }
 
     /// The AI-relevant `SetDefaults` inputs: `(width, height, scale,
-    /// lifeMax)` — `NPC.cs:13281-13312` (338-340), `:13314-13326` (341),
-    /// `:13327-13339` (342), `:13340-13354` (343), `:13400-13415` (347),
-    /// `:13416-13443` (348/349), `:13444-13456` (350), `:13457-13470`
-    /// (351), `:13471-13487` (352). The full stat rows (damage/defense/
+    /// lifeMax)` — `NPC.cs:13321-13353` (338-340), `:13354-13366` (341),
+    /// `:13367-13379` (342), `:13380-13394` (343), `:13440-13455` (347),
+    /// `:13456-13483` (348/349), `:13484-13496` (350), `:13497-13510`
+    /// (351), `:13511-13527` (352). The full stat rows (damage/defense/
     /// value/knockBackResist/…) are workers A/B's tables.
     pub fn ai_defaults(self) -> (f32, f32, f32, i32) {
         match self {
@@ -194,7 +194,7 @@ pub struct FrostMobState {
     pub scale: f32,
     /// `NPC.timeLeft` — the port's `despawn_timer` convention: -1 = the
     /// unset window, `EncourageDespawn` only ever lowers it
-    /// (`NPC.cs:7249-7256`, `npc.rs`'s `encourage_despawn`).
+    /// (`NPC.cs:7283-7290`, `npc.rs`'s `encourage_despawn`).
     pub despawn_timer: i32,
 }
 
@@ -227,7 +227,7 @@ impl FrostMobState {
         (self.x + self.width * 0.5, self.y + self.height * 0.5)
     }
 
-    /// `NPC.EncourageDespawn` (`NPC.cs:7249-7256`): only ever LOWERS the
+    /// `NPC.EncourageDespawn` (`NPC.cs:7283-7290`): only ever LOWERS the
     /// `timeLeft` window (the port's -1 = unset convention).
     fn encourage_despawn(&mut self, ticks: i32) {
         if self.despawn_timer < 0 || self.despawn_timer > ticks {
@@ -237,8 +237,8 @@ impl FrostMobState {
 }
 
 /// The resolved `Main.player[this.target]` box. The C# arms call
-/// `TargetClosest()` at their top (Flocko `NPC.cs:33973`, ElfCopter
-/// `:33924`, PresentMimic `:25550`/`:25566`/`:25601` under `!flag40`);
+/// `TargetClosest()` at their top (Flocko `NPC.cs:34331`, ElfCopter
+/// `:34278`, PresentMimic `:25720`/`:25736`/`:25771` under `!flag40`);
 /// the wiring worker runs `npc_target::target_closest` at those points
 /// and passes the picked slot here.
 #[derive(Clone, Copy, Debug)]
@@ -246,7 +246,7 @@ pub struct FrostTarget {
     /// `Player.position.X`/`Y`.
     pub x: f32,
     pub y: f32,
-    /// `Player.width`/`height` (the 20×42 box).
+    /// `Player.width`/`height` (the live player hitbox).
     pub width: f32,
     pub height: f32,
 }
@@ -260,7 +260,7 @@ impl FrostTarget {
 
 /// A hostile-shot request — `Projectile.NewProjectile`'s
 /// `(X, Y, SpeedX, SpeedY, Type, Damage, KnockBack)` payload
-/// (`NPC.cs:33967` for the copter's 180). KnockBack is 0f at every call
+/// (`NPC.cs:34325` for the copter's 180). KnockBack is 0f at every call
 /// site ported here, so it is not carried.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrostShot {
@@ -272,34 +272,34 @@ pub struct FrostShot {
     pub damage: i32,
 }
 
-/// **Flocko (352)** — the `aiStyle == 63` arm (`NPC.cs:33971-34018`),
+/// **Flocko (352)** — the `aiStyle == 63` arm (`NPC.cs:34329-34376`),
 /// verbatim: the 11f aim from `Center + (direction*20, 6)`, the day
 /// reversal, the `ai[0]` spin latch (20 ticks inside 200px), the
 /// 50/51 → 10/11 → 7/8 chase lerps by distance and the `velocity.X*0.15`
-/// tilt. `TargetClosest()` (`:33973`) is the caller's job (see
+/// tilt. `TargetClosest()` (`:34331`) is the caller's job (see
 /// [`FrostTarget`]). No RNG draws, no gravity (`noGravity` +
-/// `noTileCollide`, `NPC.cs:13483-13484`) — the caller integrates.
+/// `noTileCollide`, `NPC.cs:13523-13524`) — the caller integrates.
 pub fn flocko_ai(s: &mut FrostMobState, target: &FrostTarget, day_time: bool) {
-    // `:33974-33981` — num953 = 11f; vector120 = Center + (dir*20, +6).
+    // `:34332-34333` — num953 = 11f; vector120 = Center + (dir*20, +6).
     let num953 = 11.0f32;
     let (cx, cy) = s.center();
     let v_x = cx + (s.direction * 20) as f32;
     let v_y = cy + 6.0;
     let (pcx, pcy) = target.center();
     let mut num954 = pcx - v_x;
-    // `:33977` — the aim's Y uses the player's CENTER (unlike the
+    // `:34335` — the aim's Y uses the player's CENTER (unlike the
     // copter's chase, which uses position.Y).
     let mut num955 = pcy - v_y;
     let num956 = (num954 * num954 + num955 * num955).sqrt();
     let num957 = num953 / num956;
     num954 *= num957;
     num955 *= num957;
-    // `:33982-33986` — the day reversal.
+    // `:34340-34344` — the day reversal.
     if day_time {
         num954 = 0.0 - num954;
         num955 = 0.0 - num955;
     }
-    // `:33987-34004` — the spin latch.
+    // `:34345-34362` — the spin latch.
     s.ai[0] -= 1.0;
     if num956 < 200.0 || s.ai[0] > 0.0 {
         if num956 < 200.0 {
@@ -309,7 +309,7 @@ pub fn flocko_ai(s: &mut FrostMobState, target: &FrostTarget, day_time: bool) {
         s.rotation += s.direction as f32 * 0.3;
         return;
     }
-    // `:34005-34016` — the distance-tiered chase lerps.
+    // `:34363-34374` — the distance-tiered chase lerps.
     s.vx = (s.vx * 50.0 + num954) / 51.0;
     s.vy = (s.vy * 50.0 + num955) / 51.0;
     if num956 < 350.0 {
@@ -320,18 +320,18 @@ pub fn flocko_ai(s: &mut FrostMobState, target: &FrostTarget, day_time: bool) {
         s.vx = (s.vx * 7.0 + num954) / 8.0;
         s.vy = (s.vy * 7.0 + num955) / 8.0;
     }
-    // `:34017`.
+    // `:34375`.
     s.rotation = s.vx * 0.15;
 }
 
-/// **ElfCopter (347)** — the `aiStyle == 62` arm (`NPC.cs:33922-33969`),
-/// verbatim. The six `Main.rand` draws of the shot arm (`:33960-33967`)
+/// **ElfCopter (347)** — the `aiStyle == 62` arm (`NPC.cs:34276-34328`),
+/// verbatim. The six `Main.rand` draws of the shot arm (`:34314-34325`)
 /// ride `rng` in the C# order: `Next(-35,36)` ×2 (aim jitter),
 /// `Next(-20,21)` ×2 (aim scale, ×0.015), `Next(-20,21)` ×2 (speed
-/// scale, ×0.0125). The `Main.netMode != 1` gate (`:33952`) is the
-/// port's always-true server/local path. `TargetClosest()` (`:33924`)
+/// scale, ×0.0125). The `Main.netMode != 1` gate (`:34306`) is the
+/// port's always-true server/local path. `TargetClosest()` (`:34278`)
 /// is the caller's job. `Collision.CanHit(Center,1,1, player.Center,1,1)`
-/// (`:33935`) rides the shared `projectile::can_hit` walk.
+/// (`:34289`) rides the shared `projectile::can_hit` walk.
 pub fn elf_copter_ai(
     s: &mut FrostMobState,
     world: &World,
@@ -340,25 +340,25 @@ pub fn elf_copter_ai(
     rng: &mut UnifiedRandom,
     shots: &mut Vec<FrostShot>,
 ) {
-    // `:33925-33926` — the tilt + sprite flip BEFORE the velocity update.
+    // `:34279-34280` — the tilt + sprite flip BEFORE the velocity update.
     s.rotation = s.vx.abs() * s.direction as f32 * 0.1;
     s.sprite_direction = s.direction;
-    // `:33927-33934` — num945 = 7f; vector119 = Center + (dir*20, +6).
+    // `:34281-34288` — num945 = 7f; vector119 = Center + (dir*20, +6).
     let num945 = 7.0f32;
     let (cx, cy) = s.center();
     let v_x = cx + (s.direction * 20) as f32;
     let v_y = cy + 6.0;
     let (pcx, pcy) = target.center();
     let mut num946 = pcx - v_x;
-    // `:33930` — the CHASE aim's Y uses position.Y (the top), not Center.
+    // `:34284` — the CHASE aim's Y uses position.Y (the top), not Center.
     let mut num947 = target.y - v_y;
     let num948 = (num946 * num946 + num947 * num947).sqrt();
     let num949 = num945 / num948;
     num946 *= num949;
     num947 *= num949;
-    // `:33935` — the 1×1 centre LOS walk.
+    // `:34289` — the 1×1 centre LOS walk.
     let flag66 = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0);
-    // `:33936-33943` — the day flee + EncourageDespawn(10).
+    // `:34290-34297` — the day flee + EncourageDespawn(10).
     if day_time {
         let num950 = 60.0f32;
         s.vx = (s.vx * (num950 - 1.0) - num946) / num950;
@@ -366,34 +366,34 @@ pub fn elf_copter_ai(
         s.encourage_despawn(10);
         return;
     }
-    // `:33944-33950` — the far/no-LOS approach.
+    // `:34298-34304` — the far/no-LOS approach.
     if num948 > 600.0 || !flag66 {
         let num951 = 60.0f32;
         s.vx = (s.vx * (num951 - 1.0) + num946) / num951;
         s.vy = (s.vy * (num951 - 1.0) + num947) / num951;
         return;
     }
-    // `:33951-33968` — the hover + the 15-tick shot cadence.
+    // `:34305-34326` — the hover + the 15-tick shot cadence.
     s.vx *= 0.98;
     s.vy *= 0.98;
     if s.vx.abs() < 1.0 && s.vy.abs() < 1.0 {
         s.local_ai[0] += 1.0;
         if s.local_ai[0] >= 15.0 {
             s.local_ai[0] = 0.0;
-            // `:33958-33959` — the shot aim re-derives from the player's
+            // `:34312-34313` — the shot aim re-derives from the player's
             // CENTER.Y (the chase used position.Y).
             num946 = pcx - v_x;
             num947 = pcy - v_y;
-            // `:33960-33963` — draws 1-4, in order.
+            // `:34314-34317` — draws 1-4, in order.
             num946 += rng.next_range(-35, 36) as f32;
             num947 += rng.next_range(-35, 36) as f32;
             num946 *= 1.0 + rng.next_range(-20, 21) as f32 * 0.015;
             num947 *= 1.0 + rng.next_range(-20, 21) as f32 * 0.015;
-            // `:33964-33966` — the 10f normalisation.
+            // `:34318-34322` — the 10f normalisation.
             let num949b = 10.0 / (num946 * num946 + num947 * num947).sqrt();
             num946 *= num949b;
             num947 *= num949b;
-            // `:33967` — draws 5-6 ride the SpeedX/SpeedY arguments;
+            // `:34323-34325` — draws 5-6 ride the SpeedX/SpeedY arguments;
             // Type 180 (Ice Spike), Damage 32, KnockBack 0f.
             shots.push(FrostShot {
                 kind: 180,
@@ -407,16 +407,16 @@ pub fn elf_copter_ai(
     }
 }
 
-/// **PresentMimic (341)** — the `aiStyle == 25` arm (`NPC.cs:25538-25630`)
+/// **PresentMimic (341)** — the `aiStyle == 25` arm (`NPC.cs:25708-25800`)
 /// with the type-341 terms kept: `flag40 = type == 341 && !Main.snowMoon`
-/// (`:25540` — outside the event the mimic never re-targets) and the
-/// forced `ai[3] = 1f` (`:25558-25561`). The one-time `ai[3] == 0` block
-/// (`:25541-25557`) still runs its `position.X += 8f` nudge and the
-/// layer pick (whose `TargetClosest` at `:25550` the caller mirrors when
+/// (`:25710` — outside the event the mimic never re-targets) and the
+/// forced `ai[3] = 1f` (`:25728-25731`). The one-time `ai[3] == 0` block
+/// (`:25711-25727`) still runs its `position.X += 8f` nudge and the
+/// layer pick (whose `TargetClosest` at `:25720` the caller mirrors when
 /// the wiring lands); `Main.UnderworldLayer` is `maxTilesY - 200`
-/// (`Main.cs:2790`). The hop cycle: 12 ticks then 20 (`:25588-25592`),
-/// the alternating (3.5, -4) / (2.5, -8) hops (`:25608-25619`), the
-/// airborne ±0.1 drift (`:25622-25629`). Gravity/collision integration
+/// (`Main.cs:3000`). The hop cycle: 12 ticks then 20 (`:25757-25766`),
+/// the alternating (3.5, -4) / (2.5, -8) hops (`:25778-25789`), the
+/// airborne ±0.1 drift (`:25792-25799`). Gravity/collision integration
 /// is the caller's (the mimic is a grounded walker).
 pub fn present_mimic_ai(
     s: &mut FrostMobState,
@@ -428,8 +428,8 @@ pub fn present_mimic_ai(
 }
 
 /// The wired form (S1-D-3 W-6): `retarget` runs at each C# `TargetClosest()`
-/// site (`NPC.cs:25550` the layer pick, `:25566` the idle arm under
-/// `!flag40`, `:25601` the hop launch under `!flag40`) and syncs the picked
+/// site (`NPC.cs:25720` the layer pick, `:25736` the idle arm under
+/// `!flag40`, `:25771` the hop launch under `!flag40`) and syncs the picked
 /// facing back into `s.direction`. The pure [`present_mimic_ai`] passes a
 /// no-op so the module tests keep the resolved-target form.
 pub fn present_mimic_ai_retarget(
@@ -439,36 +439,36 @@ pub fn present_mimic_ai_retarget(
     snow_moon: bool,
     retarget: &mut dyn FnMut(&mut FrostMobState),
 ) {
-    // `:25540`.
+    // `:25710`.
     let flag40 = !snow_moon;
-    // `:25541-25557` — the one-time placement nudge + layer pick.
+    // `:25711-25727` — the one-time placement nudge + layer pick.
     if s.ai[3] == 0.0 {
         s.x += 8.0;
         let underworld_layer = (world.height - 200) as f32;
         if s.y / 16.0 > underworld_layer {
             s.ai[3] = 3.0;
         } else if (s.y / 16.0) as f64 > world.world_surface {
-            // `:25550` — TargetClosest().
+            // `:25720` — TargetClosest().
             retarget(s);
             s.ai[3] = 2.0;
         } else {
             s.ai[3] = 1.0;
         }
     }
-    // `:25558-25561` — the 341/629 override.
+    // `:25728-25731` — the 341/629 override.
     s.ai[3] = 1.0;
     if s.ai[0] == 0.0 {
-        // `:25562-25566` — the idle arm re-targets under !flag40.
+        // `:25732-25737` — the idle arm re-targets under !flag40.
         if !flag40 {
             retarget(s);
         }
-        // `:25567-25584` — the disguised idle: wake on movement, on the
+        // `:25742-25753` — the disguised idle: wake on movement, on the
         // ±100px inflated overlap, or on any damage.
         if s.vx != 0.0 || s.vy < 0.0 || s.vy as f64 > 0.3 {
             s.ai[0] = 1.0;
             return;
         }
-        // `:25578-25579` — the int-truncated rectangles.
+        // `:25748-25749` — the int-truncated rectangles.
         let (mx, my, mw, mh) = (
             s.x as i32 - 100,
             s.y as i32 - 100,
@@ -486,7 +486,7 @@ pub fn present_mimic_ai_retarget(
             s.ai[0] = 1.0;
         }
     } else if s.vy == 0.0 {
-        // `:25585-25621` — the grounded hop cycle.
+        // `:25755-25791` — the grounded hop cycle.
         s.ai[2] += 1.0;
         let num335 = if s.ai[1] == 0.0 { 12.0 } else { 20.0 };
         if s.ai[2] < num335 {
@@ -494,16 +494,16 @@ pub fn present_mimic_ai_retarget(
             return;
         }
         s.ai[2] = 0.0;
-        // `:25599-25602` — TargetClosest() under !flag40.
+        // `:25769-25772` — TargetClosest() under !flag40.
         if !flag40 {
             retarget(s);
         }
-        // `:25603-25607`.
+        // `:25773-25777`.
         if s.direction == 0 {
             s.direction = -1;
         }
         s.sprite_direction = s.direction;
-        // `:25608-25619` — the alternating hops.
+        // `:25778-25789` — the alternating hops.
         s.ai[1] += 1.0;
         if s.ai[1] == 2.0 {
             s.vx = s.direction as f32 * 2.5;
@@ -514,24 +514,24 @@ pub fn present_mimic_ai_retarget(
             s.vy = -4.0;
         }
     } else if s.direction == 1 && s.vx < 1.0 {
-        // `:25622-25625`.
+        // `:25792-25795`.
         s.vx += 0.1;
     } else if s.direction == -1 && s.vx > -1.0 {
-        // `:25626-25629`.
+        // `:25796-25799`.
         s.vx -= 0.1;
     }
 }
 
 /// The `AI_003_Fighters` per-type velocity arms for the Frost walkers —
-/// the exact C# branch order: the 349 spin arm first (`NPC.cs:57403-57440`,
-/// the type-159-only 0.95 brake at `:57405-57408` does not fire for 349),
-/// then the cap-2 group (`:57554-57578`: 343/348/351), then the `num83`
-/// group (`:57606-57740`: 338→1.75 `:57637-57640`, 339→1.25 `:57641-57644`,
-/// 340→2f `:57645-57648`, 342→1.5×(1+(1-scale)) `:57693-57696`). Returns
+/// the exact C# branch order: the 349 spin arm first (`NPC.cs:58081-58118`,
+/// the type-159-only 0.95 brake at `:58083-58086` does not fire for 349),
+/// then the cap-2 group (`:58232-58257`: 343/348/351), then the `num84`
+/// group (`:58284-58418`: 338→1.75 `:58315-58318`, 339→1.25 `:58319-58322`,
+/// 340→2f `:58323-58326`, 342→1.5×(1+(1-scale)) `:58371-58374`). Returns
 /// `None` for kinds whose walk is not a plain velocity arm (350's walk
-/// rides the deferred shooter block, `:58322`'s exclusion list).
+/// rides the deferred shooter block, `:59759-60493`).
 ///
-/// The shared stuck-counter/jump core (`:57120-57402`) and the collision
+/// The shared stuck-counter/jump core (`:56496-58080`) and the collision
 /// tail are the full AI_003 migration's scope (S1-D-3p) — this fn is the
 /// per-type velocity delta only, the part that differs between the mobs.
 pub fn fighter_walk_velocity(
@@ -544,7 +544,7 @@ pub fn fighter_walk_velocity(
     let (mut vx, mut vy) = (vx, vy);
     match kind {
         FrostMobKind::NutcrackerSpinning => {
-            // `:57409-57439` — the cap-6 spin arm (the 0.99 counter-drift
+            // `:58087-58117` — the cap-6 spin arm (the 0.99 counter-drift
             // brake on the ground is THIS arm's own, not the cap-2 group's).
             if vx < -6.0 || vx > 6.0 {
                 if vy == 0.0 {
@@ -570,7 +570,7 @@ pub fn fighter_walk_velocity(
             }
         }
         FrostMobKind::Yeti | FrostMobKind::Nutcracker | FrostMobKind::Krampus => {
-            // `:57556-57578` — the cap-2 group, 0.07 accel, no counter brake.
+            // `:58234-58256` — the cap-2 group, 0.07 accel, no counter brake.
             if vx < -2.0 || vx > 2.0 {
                 if vy == 0.0 {
                     vx *= 0.8;
@@ -592,18 +592,18 @@ pub fn fighter_walk_velocity(
         | FrostMobKind::ZombieElfBeard
         | FrostMobKind::ZombieElfGirl
         | FrostMobKind::GingerbreadMan => {
-            // `:57608-57696` — the num83 caps.
+            // `:58286-58374` — the num84 caps.
             let mut num83 = match kind {
                 FrostMobKind::ZombieElf => 1.75,
                 FrostMobKind::ZombieElfBeard => 1.25,
                 FrostMobKind::ZombieElfGirl => 2.0,
                 _ => 1.5,
             };
-            // `:57693-57696` — the scale term (342 is in the list).
+            // `:58371-58374` — the scale term (342 is in the list).
             if kind == FrostMobKind::GingerbreadMan {
                 num83 *= 1.0 + (1.0 - scale);
             }
-            // `:57697-57735` — the shared accel/clamp (the 466/586 brakes
+            // `:58375-58413` — the shared accel/clamp (the 466/586 brakes
             // are other types').
             if vx < 0.0 - num83 || vx > num83 {
                 if vy == 0.0 {
@@ -622,14 +622,14 @@ pub fn fighter_walk_velocity(
                 }
             }
         }
-        // 350's walk is the shooter block's (`:59715+`, deferred); the
+        // 350's walk is the shooter block's (`:59759-60493`, deferred); the
         // flyers/mimic never reach AI_003.
         _ => return None,
     }
     Some((vx, vy))
 }
 
-/// The Nutcracker's transform gate (`NPC.cs:57031-57034`):
+/// The Nutcracker's transform gate (`NPC.cs:57707-57710`):
 /// `Main.netMode != 1 && type == 348 && life <= lifeMax * 0.55` →
 /// `Transform(349)`. The `(double)` cast comparison is kept. The port's
 /// netMode is the always-!=1 server/local path. Returns the new type id
@@ -728,7 +728,7 @@ fn state_from_npc(npc: &Npc) -> FrostMobState {
 }
 
 /// Copy the machine's writes back onto the `Npc`. The position write is
-/// kept (the mimic's one-time +8 nudge, `NPC.cs:25543`); the flyers'
+/// kept (the mimic's one-time +8 nudge, `NPC.cs:25713`); the flyers'
 /// integration happens in the machine caller below.
 fn state_to_npc(npc: &mut Npc, s: &FrostMobState) {
     npc.x = s.x;
@@ -743,14 +743,14 @@ fn state_to_npc(npc: &mut Npc, s: &FrostMobState) {
     npc.despawn_timer = s.despawn_timer;
 }
 
-/// The session player as the module's resolved target box (the 20×42
-/// `Player` box, `player.rs`'s WIDTH/HEIGHT).
+/// The session player as the module's resolved target box (the live
+/// `Player.width`/`height` hitbox, `player.rs`'s live fields).
 fn frost_target(player: &Player) -> FrostTarget {
     FrostTarget {
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH,
-        height: crate::player::HEIGHT,
+        width: player.width,
+        height: player.height,
     }
 }
 
@@ -830,7 +830,7 @@ pub(crate) fn frost_mob_step(
             state_to_npc(npc, &s);
             for shot in shots {
                 npc.wants_hostile_shot.push((
-                    crate::projectile::PIRATE_ARROW,
+                    shot.kind,
                     shot.x,
                     shot.y,
                     shot.vx,
@@ -1060,8 +1060,8 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
     let target = FrostArcherTarget {
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH,
-        height: crate::player::HEIGHT,
+        width: player.width,
+        height: player.height,
         dead: player.dead,
         stealth,
         // `Player.itemAnimation` is a TICK count; `swing_anim` holds the

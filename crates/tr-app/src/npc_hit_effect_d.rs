@@ -4005,8 +4005,8 @@ fn witch_doctor_death(
     gore.new_gore(rng, world, pos, vel, head, 1.0); // :88113
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid1, 1.0); // :88114
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid2, 1.0); // :88115
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88116
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88117
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :89263
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :89264
 }
 
 /// The 229 Pirate death (`NPC.cs:89266-89300`, sites 550-554): the
@@ -4657,7 +4657,7 @@ fn skeleton_family_death(
         gore.new_gore(rng, world, p34, vel, 468, s); // :89768
         return;
     }
-    // `:88623-88639` вЂ” the generic skeleton tail: the 42 head, the
+    // `:89771-89787` вЂ” the generic skeleton tail: the 42 head, the
     // 77/110 extras, the 43x2 mid, the 110's 131 legs slot, the 44x2
     // legs вЂ” all in SOURCE order (the extras interleave with the tail).
     gore.new_gore(rng, world, pos, vel, 42, s); // :89771
@@ -4737,8 +4737,10 @@ fn skeleton_merchant_death(
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:89826-89829` - the head, gated on `altTexture == 0` (a town party
-    // raises altTexture to 1; the dispatcher's `party_hat` closes the gate).
+    // `:89826-89829` - the head, gated on `altTexture == 0` (453, like
+    // 441/633, is excluded from the party altTexture roll at
+    // `NPC.cs:91480-91483` and has no townNPC flag, so the gate is always
+    // open in C#; the port's `party_hat` / uses_party_hat is false for 453).
     if !party_hat {
         gore.new_gore(rng, world, pos, vel, if shimmer { 1342 } else { 638 }, s); // :89828
     }
@@ -5248,7 +5250,7 @@ fn possessed_armor_death(
     }
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
-    // `:89091-89096` — the three gore-99 + the ×0.3 post.
+    // `:90291-90299` - the three gore-99 + the ×0.3 post.
     for dy in [-10.0, half_i(h) - 15.0, h - 20.0] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, 99, s);
         gore.slot_mut(idx).velocity *= 0.3;
@@ -9694,7 +9696,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the queen bee mirrors the C# draws");
     }
 
-    /// `NPC.cs:87518-87534` вЂ” the Eater family: 94 Corruptor
+    /// `NPC.cs:88648-88682` вЂ” the Eater family: 94 Corruptor
     /// 108/108/109/110, 166 Swamp Thing 209/210/211, the 6 EoS
     /// fallthrough 14/15 with the post alpha writes (this.alpha).
     #[test]
@@ -9735,7 +9737,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87551-87554` вЂ” the Clinger four 110/114/114/115.
+    /// `NPC.cs:88683-88701` вЂ” the Clinger four 110/114/114/115.
     #[test]
     fn w4_f5d_the_clinger_spawns_the_four() {
         let w = air();
@@ -9758,7 +9760,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the clinger mirrors the C# draws");
     }
 
-    /// `NPC.cs:87570-87620` вЂ” the worm singles: Devourer 18/19/20 (alpha
+    /// `NPC.cs:88702-88767` вЂ” the worm singles: Devourer 18/19/20 (alpha
     /// post write), Bone Serpent 110 (alpha post write), Giant Worm
     /// 21/22/23, Digger 111/112/113 вЂ” the per-segment arithmetic pinned.
     #[test]
@@ -9823,7 +9825,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87638-87649` вЂ” the EoW segment pairs: 13в†’24/25, 14в†’26/27,
+    /// `NPC.cs:88768-88797` вЂ” the EoW segment pairs: 13в†’24/25, 14в†’26/27,
     /// 15в†’28/29, scale 1f, after the 50x dust-18 dye census.
     #[test]
     fn w4_f5d_the_eater_of_worlds_segment_pairs() {
@@ -9860,7 +9862,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87668-87673` вЂ” the Guide ladder: normal 30/31x2/32x2,
+    /// `NPC.cs:88798-88820` вЂ” the Guide ladder: normal 30/31x2/32x2,
     /// shimmer 1320/1322x2/1323x2 (variation_index==1 + the town
     /// transform set); the head's altTexture gate is the default-0
     /// stand-in (always taken).
@@ -9894,7 +9896,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87689-87693` вЂ” the Tax Collector ladder: normal
+    /// `NPC.cs:88821-88840` вЂ” the Tax Collector ladder: normal
     /// 768/769/770/771x2 vs shimmer 1358/1359/1361/1360x2 (the mid/legs
     /// swap: 1361 at +20, 1360 at +34).
     #[test]
@@ -9931,8 +9933,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87709-87715` вЂ” the Unicorn SEVEN all at position;
-    /// `:87731-87733` вЂ” the Wolf triple 181/182/183.
+    /// `NPC.cs:88841-88862` вЂ” the Unicorn SEVEN all at position;
+    /// `:88863-88880` вЂ” the Wolf triple 181/182/183.
     #[test]
     fn w4_f5d_the_unicorn_seven_and_the_wolf_triple() {
         let w = air();
@@ -9968,7 +9970,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87767-87791` вЂ” the spider fives: 163/238 Black Recluse
+    /// `NPC.cs:88899-88938` вЂ” the spider fives: 163/238 Black Recluse
     /// 205/206x4, 164/165 Wall Creeper 207/208x4, all at position after
     /// the 50x dust-18 burst.
     #[test]
@@ -10009,7 +10011,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87807-87831` вЂ” the Blood Crawler five 351/352x2/353x2
+    /// `NPC.cs:88939-88978` вЂ” the Blood Crawler five 351/352x2/353x2
     /// (dust-5, NOT 18) and the Jungle Creeper five 332/333/334/335x2
     /// (dust-18).
     #[test]
@@ -10042,7 +10044,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87749-87751`/`:87847-87848`/`:87864-87868` вЂ” the
+    /// `NPC.cs:88881-88898`/`:88979-88995`/`:88996-89015` вЂ” the
     /// Hellhound triple 485/486/487, the Blood Feeder pair 354/355, the
     /// Blood Jelly five 356/357x2/358x2.
     #[test]
@@ -10078,7 +10080,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87886-87890` вЂ” the goblin ladder: 105/107 normal
+    /// `NPC.cs:89030-89037` вЂ” the goblin ladder: 105/107 normal
     /// 124/125x2/126x2 vs shimmer 1308/1309x2/1310x2.
     #[test]
     fn w4_f5d_the_goblin_town_ladder_splits_on_shimmer() {
@@ -10110,7 +10112,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87895-87900` вЂ” the wizard ladder: normal 127/128/128/
+    /// `NPC.cs:89039-89046` вЂ” the wizard ladder: normal 127/128/128/
     /// 129x2 vs shimmer 1373/1374/1375/1376x2 (the two +20 slots DIFFER
     /// in shimmer).
     #[test]
@@ -10284,7 +10286,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:87916-87940` вЂ” the Mechanic ladder 151/152x2/153x2
+    /// `NPC.cs:89048-89087` вЂ” the Mechanic ladder 151/152x2/153x2
     /// (shimmer 1317/1318x2/1319x2) and the town Guide ladder
     /// 73/74x2/75x2 (shimmer 1314/1315x2/1316x2).
     #[test]
@@ -10318,7 +10320,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87956-87960`/`:87978-87983` вЂ” the Bartender ladder
+    /// `NPC.cs:89088-89107`/`:89108-89130` вЂ” the Bartender ladder
     /// 967/968x2/969x2 (shimmer 1355/1356/1357) and the Golfer ladder
     /// 1109/1110x2/1111x2 (shimmer 1311/1312/1313), both with the +8 X
     /// second-column offsets.
@@ -10357,7 +10359,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88016-88021` вЂ” the Zoologist SIX: normal
+    /// `NPC.cs:89131-89168` вЂ” the Zoologist SIX: normal
     /// 1219/1220x2/1221/1222x2 vs shimmer 1377/1379x2/1382/1381x2 (the
     /// legs' first slot differs from the pair).
     #[test]
@@ -10391,7 +10393,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88039-88044` вЂ” the Travelling Merchant ladder
+    /// `NPC.cs:89169-89191` вЂ” the Travelling Merchant ladder
     /// 567/568x2/569x2 (shimmer 1362/1364x2/1365x2).
     #[test]
     fn w4_f5d_the_travelling_merchant_ladder() {

@@ -1182,7 +1182,7 @@ fn read_legacy_stack_item(
 /// legacy ids -1..-48 name the same items the modern ids do. The port used to
 /// carry the negative id verbatim; a re-save now writes the real type, as the
 /// C# does (D3-8).
-fn net_defaults_id(id: i32) -> Option<i32> {
+pub(crate) fn net_defaults_id(id: i32) -> Option<i32> {
     match id {
         -18..=-1 => Some(3522 + id), // -1 -> 3521, -18 -> 3504
         -24..=-19 => Some(3745 - id), // -19 -> 3764, -24 -> 3769

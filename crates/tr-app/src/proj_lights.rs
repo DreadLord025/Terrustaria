@@ -22,28 +22,23 @@
 //! slot at spawn, and the aiStyle-24 arm rewrites its shard's amount every
 //! tick (`:25953`, `ai_crystal_storm`).
 //!
-//! **Feed cadence — documented deviation (c1508).** In C# `ProjLight()` sits
-//! inside `Update`'s `while (numUpdates >= 0)` sub-step loop
+//! **Feed cadence (c1508 closed — c1574).** In C# `ProjLight()` sits inside
+//! `Update`'s `while (numUpdates >= 0)` sub-step loop
 //! (`Projectile.cs:16710-17041`, one `numUpdates--` at `:16712`), so a
 //! projectile with `extraUpdates > 0` appends one `AddLight` **per sub-step**
 //! at each sub-step's post-movement box; `LightingEngine` max-merges the whole
 //! per-frame list (`LightingEngine.cs:208-235`), so the multi-step trail
-//! lights its intermediate tile cells. The port's only caller
-//! (`crates/tr-app/src/app/frame/draw.rs`, the `Projectile.ProjLight` feed
-//! after the step) walks the active slots once per frame at the **final**
-//! post-step `pos` and emits a single entry per slot — the same one-frame
-//! `EntityLights` feed as the item/NPC families. A sub-stepped projectile
-//! therefore lights only its last sub-step cell (the trail footprint is
-//! narrower than the C#). Closing this needs a per-sub-step capture inside
-//! `projectile.rs::update`'s `while num_updates >= 0` body (after the active
-//! re-check, beside `HandleMovement`/`kill_step`) plus a drain into
-//! `EntityLights`; both files are outside this module, which stays the pure
-//! per-call `proj_light` function (`:17041` call payload) ready for that
-//! hook. Recorded as a deviation in the F519 report (c1508, LOW).
+//! lights its intermediate tile cells. The port matches this: `projectile.rs`
+//! (its `while num_updates >= 0` loop) captures [`proj_light`] per sub-step
+//! right after `HandleMovement` and the `if (!active) return;` re-check into
+//! the pool's `pending_proj_lights`, and `world_sim/projectiles.rs::step`
+//! drains those entries into `EntityLights` (`drain_proj_lights`); `draw.rs`
+//! no longer feeds `proj_light` once per frame. This module stays the pure
+//! per-call function (`:17041` call payload).
 //!
-//! **Which arms are absent, exactly** (of the 107 `Projectile.cs` call
-//! sites, this chain's `:16659` is the one ported — see ANALYSIS "Entity
-//! lights (S1-E-5)" for the full drop register):
+//! **Absent arms** (of the 107 `Projectile.cs` call sites, this chain's
+//! `:16659` is the one ported — see ANALYSIS "Entity lights (S1-E-5)" for
+//! the full drop register):
 //!
 //! * `:16655` — the Jack 'O Lantern (870)'s `FloodFillTile` + `AddLight`
 //!   pair: the kind has no `proj_data` row, and the flood fill has no port.
@@ -51,6 +46,12 @@
 //!   `Main.rand.Next(28, 42)` inside the chain — neither kind has a
 //!   `proj_data` row, so no slot can carry their light; the arms are not
 //!   ported and the stream is untouched.
+//! * The eight arms 876 (`:16231`), 1114 (`:16312`), 257 (`:16329`), 9
+//!   (`:16334`), 92 (`:16345`), 19 (`:16389`), 22 (`:16399`) and 209
+//!   (`:16639`, the `(255-alpha)/255` fade) ARE ported in the chain below
+//!   (the `alpha` parameter is 209's). Of these only 92 (FALLING_STAR,
+//!   light 0.9 from the aiStyle-5 tick), 1114 and 209 (Truffle pet, light
+//!   0.5) have `proj_data` rows.
 //! * The `switch` bobbers 987-993 (`:16186-16220`) are ported: each of the
 //!   seven arms scales the amount per channel, and the 993 disco arm
 //!   multiplies by `Main.DiscoR/G/B / 255f`. The 251 RainbowBack
@@ -78,7 +79,8 @@
 //!   is ported: the feed passes the world's For-the-Worthy flag.
 //! * The per-tick `light` writers outside `ProjLight`: the aiStyle-24 shard
 //!   (`:25953`) is live (`projectile.rs::ai_crystal_storm`); the aiStyle-5
-//!   writers (`:23982`/`:24053` — kinds 12/955/92, none with rows) and the
+//!   writer (`:24247-24257` — kind 92 `light = 0.9f`, live in
+//!   `special_arrows.rs`; 12/955 have no row) and the
 //!   FlameArrow's water transform (`:16822-16826` — `TransformType(1)` +
 //!   `light = 0f`, the projectile-water work) are dropped with their
 //!   systems. Until the transform lands, a wet FlameArrow keeps its light
@@ -95,7 +97,7 @@ use crate::projectile::{
     DEMON_SICKLE,
     DESTROYER_LASER, DUAL_HOOK_BLUE, DUAL_HOOK_RED, ENCHANTED_BEAM, EXPLODING_BULLET, EYE_LASER,
     FLAMELASH,
-    FLAME_ARROW, FLAMING_SCYTHE, FROST_HYDRA, GOLDEN_BULLET, GOLEM_EYE_BEAM, GREEN_FAIRY,
+    FALLING_STAR, FLAME_ARROW, FLAMING_SCYTHE, FROST_HYDRA, GOLDEN_BULLET, GOLEM_EYE_BEAM, GREEN_FAIRY,
     GREEN_LASER, HIGH_VELOCITY_BULLET,
     ICE_BLOCK, ICE_BOOMERANG, ICHOR_ARROW, ICHOR_BULLET,
     ILLUMINANT_HOOK, LIGHT_BEAM, LIGHT_DISC, MAGIC_MISSILE, MAGNET_SPHERE_BALL, METEOR_SHOT,
@@ -110,13 +112,13 @@ use crate::projectile::{
 
 /// `Projectile.ProjLight` (`Projectile.cs:16175-16686`): the `AddLight`
 /// source this projectile contributes for one movement sub-step, or `None`.
-/// (The port's frame feed calls it once per active slot per frame at the
-/// final post-step box — see the module doc's c1508 deviation note.)
+/// `projectile.rs` calls it once per sub-step (the c1574 capture).
 ///
 /// `light` is the slot's current amount (`SetDefaults` at spawn, rewritten
 /// per tick by the aiStyle-24 arm); `pos`/`width`/`height` are the slot's
 /// post-movement box; `good_world` is `Main.getGoodWorld` (the 259 blackout);
-/// `p` carries `Main.DiscoR/G/B` for the disco arms (79/251/993/1089). Pure — no arm draws RNG
+/// `alpha` is the slot's `alpha` (the 209 fade); `p` carries
+/// `Main.DiscoR/G/B` for the disco arms (79/251/993/1089). Pure — no arm draws RNG
 /// (the rand-bearing 867/1000 arms have no ported rows and are absent), so
 /// the feed's placement cannot move any stream.
 ///
@@ -134,6 +136,7 @@ pub(crate) fn proj_light(
     width: f32,
     height: f32,
     good_world: bool,
+    alpha: i32,
     p: &LightParams,
 ) -> Option<(i32, i32, [f32; 3])> {
     // `:16155-16158` — `if (!(this.light > 0f)) return;`.
@@ -194,6 +197,11 @@ pub(crate) fn proj_light(
     } else if kind == CRYSTAL_VILE_HEAD || kind == CRYSTAL_VILE_SHAFT {
         // `:16227-16230` — 493/494: `num2 *= 0.3f;`.
         g *= 0.3;
+    } else if kind == 876 {
+        // `:16231-16236` — 876: `num *= 0.1f; num2 *= 0.7f; num3 *= 1f;`.
+        r *= 0.1;
+        g *= 0.7;
+        b *= 1.0;
     } else if kind == FLAMING_SCYTHE {
         // `:16268-16271` — 329: `num3 *= 0.1f; num2 *= 0.9f;`.
         b *= 0.1;
@@ -210,6 +218,43 @@ pub(crate) fn proj_light(
         // `:16298-16301` — 274: `num2 *= 0.1f; num *= 0.7f;`.
         g *= 0.1;
         r *= 0.7;
+    } else if kind == 1114 {
+        // `:16312-16317` — 1114: `num *= 0.6f; num2 *= 0.45f; num3 *= 0.2f;`.
+        r *= 0.6;
+        g *= 0.45;
+        b *= 0.2;
+    } else if kind == 257 {
+        // `:16329-16333` — 257: `num2 *= 0.9f; num *= 0.1f;`.
+        g *= 0.9;
+        r *= 0.1;
+    } else if kind == 9 {
+        // `:16334-16338` — 9: `num2 *= 0.1f; num3 *= 0.6f;`.
+        g *= 0.1;
+        b *= 0.6;
+    } else if kind == FALLING_STAR {
+        // `:16345-16349` — 92: `num2 *= 0.6f; num *= 0.8f;` (the blue channel
+        // keeps the amount — no `num3` line).
+        g *= 0.6;
+        r *= 0.8;
+    } else if kind == 19 {
+        // `:16389-16393` — 19: `num2 *= 0.5f; num3 *= 0.1f;`.
+        g *= 0.5;
+        b *= 0.1;
+    } else if kind == 22 {
+        // `:16399-16403` — 22: `num = 0f; num2 = 0f;` (blue keeps the amount).
+        r = 0.0;
+        g = 0.0;
+    } else if kind == 209 {
+        // `:16639-16648` — 209: `num6 = (255f - alpha) / 255f`, then
+        // `num *= 0.3f; num2 *= 0.4f; num3 *= 1.75f;` and each channel times
+        // `num6` (the statement order below keeps the C# f32 rounding).
+        let fade = (255.0 - alpha as f32) / 255.0;
+        r *= 0.3;
+        g *= 0.4;
+        b *= 1.75;
+        b *= fade;
+        r *= fade;
+        g *= fade;
     } else if kind == 93 {
         // `:16350-16354` — 93: `num2 *= 1f; num *= 1f; num3 *= 0.01f;`.
         g *= 1.0;
@@ -243,8 +288,8 @@ pub(crate) fn proj_light(
             g = 0.0;
             b = 0.0;
         }
-    } else if kind == FLAME_ARROW {
-        // `:16249-16253` — 2/82 (the hostile 82 has no row): `num2 *=
+    } else if kind == FLAME_ARROW || kind == crate::projectile::FLAMING_ARROW_HOSTILE {
+        // `:16249-16253` — 2/82 (hostile 82 shares the arm): `num2 *=
         // 0.75f; num3 *= 0.55f;`.
         g *= 0.75;
         b *= 0.55;
@@ -354,9 +399,10 @@ pub(crate) fn proj_light(
         b *= 0.85;
     } else if kind == crate::projectile::FAIRY_GLOWSTICK {
         // `:16418-16422` — 870: `num *= 0.9f; num2 = 0.35f;`. The
-        // `FloodFillTile` spread (`:16648-16655`) is the documented skip
-        // (the entity-list `AddLight` at the centre lands, the flood-fill
-        // light-map write has no port — the player_lights 4776 precedent).
+        // `FloodFillTile` spread (`:16673-16681`, radius 4.5) rides the
+        // per-sub-step feed in `projectile.rs` (`tile_lights::
+        // flood_fill_light_open_stop`); this pure chain returns the centre
+        // `AddLight(Center)` entry.
         r *= 0.9;
         g = 0.35;
     } else if kind == crate::projectile::STICKY_GLOWSTICK {
@@ -508,7 +554,8 @@ pub(crate) fn proj_light(
         // `:16625-16638` — 211 Wisp: `num *= 0.5f; num2 *= 0.9f;
         // num3 *= 1f;`. The C# tail (`:16630-16637`) then rewrites
         // `this.light` to `1.5f` (`localAI[0] == 0f`) or `1f` for the next
-        // tick — a slot write outside this pure feed (module docs).
+        // call — that slot write runs in the per-sub-step feed after this
+        // call (`projectile.rs`).
         r *= 0.5;
         g *= 0.9;
         b *= 1.0;
@@ -535,8 +582,9 @@ pub(crate) fn proj_light(
     // 13/32 and their riders) keep num/num2/num3 at the amount on all three
     // channels — the C# fall-through leaves them untouched.
     //
-    // `:16648-16660` — the 870 flood-fill pair is absent (module docs); the
-    // common tail is the integer-halved centre (`:16659`,
+    // `:16673-16681` — the 870 flood-fill spread runs in the feed
+    // (`projectile.rs`); this pure chain returns the centre `AddLight`
+    // (the common integer-halved tail `:16684`,
     // `(int)((position.X + (float)(width / 2)) / 16f)`).
     let half_w = (width as i32 / 2) as f32;
     let half_h = (height as i32 / 2) as f32;
@@ -560,6 +608,7 @@ mod tests {
             16.0,
             16.0,
             false,
+            0,
             &LightParams::default(),
         )
     }
@@ -567,8 +616,9 @@ mod tests {
     #[test]
     fn the_harp_notes_and_mushroom_spore_scale_the_amount() {
         // `:16523-16528` — 76/77/78: `num *= 1f; num2 *= 0.3f; num3 *= 0.6f;`.
-        let l = 0.3f32; // the SetDefaults light, `Projectile.cs:1607`
         for kind in [QUARTER_NOTE, EIGHTH_NOTE, TIED_EIGHTH_NOTE] {
+            let l = crate::projectile::set_defaults_light(kind); // `:1607` — 0.3
+            assert_eq!(l, 0.3f32, "kind {kind} SetDefaults light");
             assert_eq!(
                 at(kind, l).unwrap().2,
                 [l, l * 0.3, l * 0.6],
@@ -577,7 +627,8 @@ mod tests {
         }
         // `:16593-16597` — 131: `num *= 0.1f; num2 *= 0.4f;` — blue keeps
         // the amount (no `num3` line).
-        let m = 0.5f32; // the SetDefaults light, `Projectile.cs:2238`
+        let m = crate::projectile::set_defaults_light(MUSHROOM_SPORE); // `:2238` — 0.5
+        assert_eq!(m, 0.5f32);
         assert_eq!(
             at(MUSHROOM_SPORE, m).unwrap().2,
             [m * 0.1, m * 0.4, m]
@@ -592,6 +643,12 @@ mod tests {
         let l = 1.0f32;
         let (x, y, rgb) = at(WISP, l).expect("the wisp lights");
         assert_eq!(rgb, [l * 0.5, l * 0.9, l]);
+        // The C# tail (`:16630-16637`) rewrites the slot's `light` to 1.5
+        // (`localAI[0] == 0f`) or 1.0 in the sub-step feed; the next call
+        // then emits the 1.5-scaled (0.75, 0.9*1.5, 1.5).
+        let b = 1.5f32;
+        let (_, _, bright) = at(WISP, b).expect("the wisp lights");
+        assert_eq!(bright, [b * 0.5, b * 0.9, b]);
         // The helper box centres on (168, 184) → tile (10, 11); the C#'s
         // 24×24 Wisp box ((172, 188)) lands on the same tile.
         assert_eq!((x, y), (10, 11));
@@ -627,6 +684,10 @@ mod tests {
         // `:16249-16253` — 2/82: (l, 0.75l, 0.55l).
         let l = 1.0f32; // `Projectile.cs:824`
         assert_eq!(at(FLAME_ARROW, l).unwrap().2, [l, l * 0.75, l * 0.55]);
+        assert_eq!(
+            at(crate::projectile::FLAMING_ARROW_HOSTILE, l).unwrap().2,
+            [l, l * 0.75, l * 0.55]
+        );
         // The 6 Enchanted Boomerang has NO chain arm — the amount rides
         // all three channels (`:16159-16161`'s start values).
         let e = 0.4f32; // `:872`
@@ -673,6 +734,7 @@ mod tests {
             32.0,
             32.0,
             false,
+            0,
             &p,
         )
         .expect("the rainbow rod bullet lights");
@@ -694,6 +756,7 @@ mod tests {
             8.0,
             8.0,
             true,
+            0,
             &LightParams::default(),
         )
         .expect("the zeroed light is still appended");
@@ -786,6 +849,7 @@ mod tests {
             6.0,
             6.0,
             false,
+            0,
             &p,
         )
         .expect("the rainbow glowstick lights");
@@ -803,6 +867,7 @@ mod tests {
             16.0,
             16.0,
             false,
+            0,
             &LightParams::default(),
         )
         .unwrap();
@@ -830,10 +895,61 @@ mod tests {
                 d.w,
                 d.h,
                 false,
+                0,
                 &LightParams::default(),
             )
             .unwrap_or_else(|| panic!("kind {kind} lights"));
             assert_eq!((got.0, got.1), (ix, iy), "kind {kind}");
         }
+    }
+
+    #[test]
+    fn the_209_1114_257_9_19_22_876_arms_match_the_csharp_colours() {
+        // `:16345-16349` — the Falling Star (92): `num2 *= 0.6f; num *= 0.8f;`
+        // (blue keeps the amount). The aiStyle-5 tick sets light 0.9.
+        let l = 0.9f32;
+        assert_eq!(
+            at(FALLING_STAR, l).unwrap().2,
+            [l * 0.8, l * 0.6, l]
+        );
+        // `:16231-16236` — 876: `num *= 0.1f; num2 *= 0.7f; num3 *= 1f;`.
+        assert_eq!(at(876, l).unwrap().2, [l * 0.1, l * 0.7, l]);
+        // `:16312-16317` — 1114: `0.6 / 0.45 / 0.2`.
+        assert_eq!(at(1114, l).unwrap().2, [l * 0.6, l * 0.45, l * 0.2]);
+        // `:16329-16333` — 257: `num2 *= 0.9f; num *= 0.1f;`.
+        assert_eq!(at(257, l).unwrap().2, [l * 0.1, l * 0.9, l]);
+        // `:16334-16338` — 9: `num2 *= 0.1f; num3 *= 0.6f;`.
+        assert_eq!(at(9, l).unwrap().2, [l, l * 0.1, l * 0.6]);
+        // `:16389-16393` — 19: `num2 *= 0.5f; num3 *= 0.1f;`.
+        assert_eq!(at(19, l).unwrap().2, [l, l * 0.5, l * 0.1]);
+        // `:16399-16403` — 22: `num = 0f; num2 = 0f;`.
+        assert_eq!(at(22, l).unwrap().2, [0.0, 0.0, l]);
+        // `:16639-16648` — 209: `num6 = (255 - alpha) / 255` times
+        // `0.3 / 0.4 / 1.75`; alpha 0 leaves the full colour.
+        let full = proj_light(
+            209,
+            0.5,
+            Vec2::new(160.0, 176.0),
+            12.0,
+            32.0,
+            false,
+            0,
+            &LightParams::default(),
+        )
+        .unwrap();
+        assert_eq!(full.2, [0.5 * 0.3, 0.5 * 0.4, 0.5 * 1.75]);
+        let faded = proj_light(
+            209,
+            0.5,
+            Vec2::new(160.0, 176.0),
+            12.0,
+            32.0,
+            false,
+            102,
+            &LightParams::default(),
+        )
+        .unwrap();
+        let f = (255.0f32 - 102.0) / 255.0;
+        assert_eq!(faded.2, [0.5 * 0.3 * f, 0.5 * 0.4 * f, 0.5 * 1.75 * f]);
     }
 }

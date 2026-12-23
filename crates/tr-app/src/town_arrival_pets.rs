@@ -657,18 +657,18 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
     crate::lang::random_from_category(category, index)
 }
 
-/// `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:80839-80856`) — the
+/// `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81818-81835`) — the
 /// arrival arm `NewNPC` runs for every `isLikeATownNPC` (`:80769`):
-/// 1. `GivenName = getNewNPCName(Type)` (`:80844`) — the plain-category
+/// 1. `GivenName = getNewNPCName(Type)` (`:81823`) — the plain-category
 ///    genRand draw (the pets draw their VARIANT-0 category here,
 ///    `NPC.cs:7312-7314`).
-/// 2. With a `TownNPCProfiles` entry (`:80845-80849`):
+/// 2. With a `TownNPCProfiles` entry (`:81824-81828`):
 ///    `townNpcVariationIndex = profile.RollVariation()` — the
 ///    `Main.rand.Next(6)` VariantNPCProfile draw for the three license
 ///    pets, the constant 0 for every Legacy/Stacked/Transformable profile
 ///    (ZERO draws) — then `GivenName = profile.GetNameForVariant(npc)`,
 ///    a SECOND genRand draw on the rolled variant's category.
-/// 3. `ShimmeredTownNPCs[Type]` forces variation 1 (`:80850-80853`).
+/// 3. `ShimmeredTownNPCs[Type]` forces variation 1 (`:81829-81832`).
 ///
 /// `rng` is the ACTIVE stage stream at the spawn site — the C#
 /// `UpdateTime_SpawnTownNPCs` → `SpawnTownNPC` → `NewNPC` chain runs under
@@ -686,7 +686,7 @@ pub(crate) fn spawn_town_tail_unique_data(
         return; // `:80842` — the isLikeATownNPC gate.
     }
     let npc_type = npc.kind.net_id();
-    // `:80844` — the plain-category name (pets: variant 0's category).
+    // `:81823` — the plain-category name (pets: variant 0's category).
     if let Some(category) =
         name_category_for(npc_type, 0).or_else(|| town_name_category(npc_type).map(str::to_string))
     {
@@ -695,13 +695,13 @@ pub(crate) fn spawn_town_tail_unique_data(
         npc.given_name = String::new(); // `NPC.cs:7323` — unknown types "".
     }
     if has_town_profile(npc_type) {
-        // `:80847` — RollVariation: Next(6) for the VariantNPCProfile trio,
+        // `:81826` — RollVariation: Next(6) for the VariantNPCProfile trio,
         // the constant 0 (no draw) for every other profile.
         npc.variation_index = match variant_count_for(npc_type) {
             Some(count) => rng.next_max(count),
             None => 0,
         };
-        // `:80848` — GetNameForVariant: the pets key on the ROLLED variant
+        // `:81827` — GetNameForVariant: the pets key on the ROLLED variant
         // (`Profiles.cs:219-222`), every other profile re-draws the plain
         // category (`Profiles.cs:88-91`/`:144-147` → `getNewNPCName` —
         // the slimes' colour categories included).
@@ -715,7 +715,7 @@ pub(crate) fn spawn_town_tail_unique_data(
         }
     }
     if shimmered {
-        // `:80850-80853`.
+        // `:81829-81832`.
         npc.variation_index = 1;
     }
 }
@@ -1150,7 +1150,7 @@ mod tests {
         assert_eq!(TAIL_KINDS.len(), 11);
     }
 
-    /// `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:80839-80856`): the
+    /// `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81818-81835`): the
     /// license pets draw TWICE on the plain stream (the variant-0 name,
     /// then the Next(6) roll + the rolled-variant name — three draws);
     /// the town slimes draw the plain name only (LegacyNPCProfile rolls
@@ -1192,7 +1192,7 @@ mod tests {
             crate::lang::random_from_category("SlimeNames_Blue", renamed as usize)
         );
         assert_eq!(rng, twin, "two draws, no Next(6)");
-        // The shimmer override (`:80850-80853`) lands AFTER the rolls.
+        // The shimmer override (`:81829-81832`) lands AFTER the rolls.
         let mut shimmered = Npc::new(NpcKind::TownCat, 0.0, 0.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(42);
         spawn_town_tail_unique_data(&mut shimmered, true, &mut rng);

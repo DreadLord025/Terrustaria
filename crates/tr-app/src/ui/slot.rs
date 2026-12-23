@@ -625,17 +625,17 @@ fn item_source_rect(
     Some(frame_rect(uv, w, h, frames, frame, 2))
 }
 
-/// `DrawItem_GetColorAndScale`'s size clamp (`ItemSlot.cs:2966-2970`): the
+/// `DrawItem_GetColorAndScale`'s size clamp (`ItemSlot.cs:2978-2981`): the
 /// longest side over `size_limit` scales by `size_limit / longest`, under it
-/// stays 1. The slot draws pass 32 (`ItemSlot.cs:2515`), the cursor icon pass
-/// 9999 (`Main.cs:45092` — effectively no clamp).
+/// stays 1. The slot draws pass 32 (`ItemSlot.cs:2506`), the cursor icon pass
+/// 9999 (`Main.cs:46257` — effectively no clamp).
 pub(crate) fn icon_size_limit_scale(w: f32, h: f32, size_limit: f32) -> f32 {
     let longest = w.max(h);
     if longest > size_limit { size_limit / longest } else { 1.0 }
 }
 
 /// `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2854-2963`, 1.4.6.2) with the live HUD
-/// pulse (essScale/disco/gFade) and the global `Main.itemAnimations` frame
+/// pulse (essScale/disco/gFade) and the monotonic `Main.itemAnimations` frame
 /// clock ([`item_anim_tick`]). The item's own texture is centred on `center`,
 /// its longest side clamped to `size_limit` px before the inventory scale
 /// ([`icon_size_limit_scale`]), tinted through the full
@@ -1067,20 +1067,22 @@ pub(crate) fn item_glow_active(kind: u16) -> bool {
     crate::registry::get(kind).is_some_and(|d| d.glow_mask != -1)
 }
 
-/// `Item.GetPhaseColorDirect` (`Item.cs:49111-49168`): the nine-entry
-/// `_phaseColors` ramp (`:49057-49068` — 1059-1064, 1071, 1075, 1059 again).
-/// `Color(float, float, float)` scales by 255 and clamps to the byte range
-/// (the 1.2/1.05 channels saturate at 255), A = 255.
+/// `Item.GetPhaseColorDirect` (`Item.cs:41302-41359`): the nine-entry
+/// `_phaseColors` ramp (`:41247-41258` — 1059-1064, 1071, 1075, 1059 again).
+/// `new Color(float, float, float)` (`Item.cs:41358`) is FNA's
+/// `Math.Round(MathHelper.Clamp(v, 0f, 1f) * 255f)` — **banker's rounding**
+/// (0.1 → 25.5 → 26, 0.5 → 127.5 → 128, 0.9 → 229.5 → 230; the 1.2/1.05
+/// channels clamp to 255), A = 255. Same palette as `proj_lights_a.rs:1123`.
 const PHASE_COLORS: [[u8; 4]; 9] = [
-    [25, 127, 255, 255],  // 1059: (0.1, 0.5, 1.2)
-    [255, 51, 25, 255],   // 1060: (1, 0.2, 0.1)
-    [25, 255, 51, 255],   // 1061: (0.1, 1, 0.2)
-    [204, 25, 255, 255],  // 1062: (0.8, 0.1, 1)
-    [204, 229, 255, 255], // 1063: (0.8, 0.9, 1)
+    [26, 128, 255, 255],  // 1059: (0.1, 0.5, 1.2)
+    [255, 51, 26, 255],   // 1060: (1, 0.2, 0.1)
+    [26, 255, 51, 255],   // 1061: (0.1, 1, 0.2)
+    [204, 26, 255, 255],  // 1062: (0.8, 0.1, 1)
+    [204, 230, 255, 255], // 1063: (0.8, 0.9, 1)
     [204, 204, 0, 255],   // 1064: (0.8, 0.8, 0)
-    [229, 127, 0, 255],   // 1071: (0.9, 0.5, 0)
-    [255, 25, 102, 255],  // 1075: (1.05, 0.1, 0.4)
-    [25, 127, 255, 255],  // 1059 again
+    [230, 128, 0, 255],   // 1071: (0.9, 0.5, 0)
+    [255, 26, 102, 255],  // 1075: (1.05, 0.1, 0.4)
+    [26, 128, 255, 255],  // 1059 again
 ];
 
 /// `Utils.MultiLerp` (`Utils.cs:292-303`) over [`PHASE_COLORS`]: the segment
@@ -1103,20 +1105,32 @@ fn phase_multi_lerp(percent: f32) -> [u8; 4] {
     [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2]), l(a[3], b[3])]
 }
 
-/// `Item.GetPhaseColor` (`Item.cs:49053-49109`): the rainbow phaseblade /
-/// phasersaber pair (1101/1102 — the item's `shoot`) reads the MultiLerp;
-/// `drawColor: true` forces A = 127 (`:49102`). Every other id keeps White.
+/// `Item.GetPhaseColor` (`Item.cs:41243-41300`): the fixed-colour arms for the
+/// phaseblades / phasesabers (1059/1065, 1060/1066, 1061/1067, 1062/1068,
+/// 1063/1069, 1064/1070, 1071/1072, 1075/1076 → `PHASE_COLORS[0..7]`); the
+/// rainbow pair (1101/1102) reads the MultiLerp and `drawColor: true` forces
+/// A = 127 (`:41290-41294`). Every other id keeps White (`:41297-41298`).
 pub(crate) fn phase_color(shoot: u16, misc_counter: u32, draw_color: bool) -> [u8; 4] {
-    if !matches!(shoot, 1101 | 1102) {
-        return [255, 255, 255, 255];
+    match shoot {
+        1059 | 1065 => PHASE_COLORS[0],
+        1060 | 1066 => PHASE_COLORS[1],
+        1061 | 1067 => PHASE_COLORS[2],
+        1062 | 1068 => PHASE_COLORS[3],
+        1063 | 1069 => PHASE_COLORS[4],
+        1064 | 1070 => PHASE_COLORS[5],
+        1071 | 1072 => PHASE_COLORS[6],
+        1075 | 1076 => PHASE_COLORS[7],
+        1101 | 1102 => {
+            // `Player.miscCounter` resets at 300 (`:29295-29301`); the port's
+            // counter keeps incrementing, so `% 300` recovers the C# normaliser.
+            let mut c = phase_multi_lerp((misc_counter % 300) as f32 / 300.0);
+            if draw_color {
+                c[3] = 127;
+            }
+            c
+        }
+        _ => [255, 255, 255, 255],
     }
-    // `Player.miscCounter` resets at 300 (`:29295-29301`); the port's counter
-    // keeps incrementing, so `% 300` recovers the C# normaliser.
-    let mut c = phase_multi_lerp((misc_counter % 300) as f32 / 300.0);
-    if draw_color {
-        c[3] = 127;
-    }
-    c
 }
 
 /// `Utils.WrappedLerp` (`Utils.cs:305-313`): the percent folds at 0.5.
@@ -1490,6 +1504,21 @@ pub(crate) fn hotbar_ammo_count(
     coins: &[ItemSlot],
     ammo: &[ItemSlot],
 ) -> i64 {
+    hotbar_ammo_count_with_mouse(kind, inv, coins, ammo, None)
+}
+
+/// [`hotbar_ammo_count`] with `Player.inventory[58]` — the C#
+/// `dropItemCheck` clones `Main.mouseItem` there (`Player.cs:5125`).
+/// `TryGetPlacementOption` (`FlexibleTileWand.cs:182`) scans `i < 58 + 1`, so
+/// slot 58 (the held cursor stack) takes part in the flexible-wand kind
+/// choice; the `CountItem` total still stops at `i != 58` (`Player.cs:9324`).
+pub(crate) fn hotbar_ammo_count_with_mouse(
+    kind: u16,
+    inv: &[ItemSlot],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
+    mouse: Option<&ItemSlot>,
+) -> i64 {
     let def = crate::registry::get(kind);
     let mut num22: i64 = -1;
     // `:2615-2628` - the DD2 sentry summon counts the 3822 crystals, then
@@ -1534,19 +1563,25 @@ pub(crate) fn hotbar_ammo_count(
         }
     }
     // `:2664-2671` - `TryGetFlexibleWandAvailableUsageCount` picks the
-    // first accepted non-air item (slots 50..53 skipped) and counts that
+    // first accepted non-air item (slots 50..53 skipped; slot 58 = the held
+    // mouse item, `FlexibleTileWand.cs:182` `i < 58 + 1`) and counts that
     // kind; when no option exists the `ShowsHoverAmmoIcon` else-arm sets 0.
     if let Some((types, shows_hover_icon)) = flexible_wand_consumables(kind) {
         let chosen = inventory58(inv, coins, ammo)
             .enumerate()
+            .chain(mouse.into_iter().map(|m| (58usize, m)))
             .find(|(i, s)| !(50..54).contains(i) && s.count > 0 && types.contains(&s.kind))
             .map(|(_, s)| s.kind);
         match chosen {
+            // `Player.cs:41970` `amount = CountItem(itemToConsume.type)` with
+            // the default `stopCountingAt = 0` (`Player.cs:9321-9333`): the
+            // first matching stack already trips `num >= 0`, so CountItem
+            // returns that single stack's count — not the sum of all stacks.
             Some(t) => {
                 num22 = inventory58(inv, coins, ammo)
-                    .filter(|s| s.kind == t)
+                    .find(|s| s.count > 0 && s.kind == t)
                     .map(|s| s.count as i64)
-                    .sum();
+                    .unwrap_or(0);
             }
             // `:2668-2671` - the `ShowsHoverAmmoIcon` else-arm only zeroes
             // the count for icon-showing wands. The SandCastle Bucket (4460)
@@ -1756,9 +1791,9 @@ pub(crate) fn draw_slot_grid_glow(
 /// `t²/2`; `inv_alpha` is `num6 = Main.invAlpha / 255f` and BOTH endpoints are
 /// byte-scaled by it BEFORE the Lerp (`new Color(63,65,151,255) * num6`,
 /// `Main.hslToRgb(...) * num6`, XNA truncation; `Color.Lerp(value2, value3,
-/// num7 / 2f)` after). `inv_alpha` is `pulse.inventory_back[0]`, the
-/// byte-truncated `(byte)invAlpha / 255` the port's pulse carries until
-/// `UiPulse` exposes the raw float `Main.invAlpha`.
+/// num7 / 2f)` after). `inv_alpha` is the RAW `pulse.inv_alpha` =
+/// `Main.invAlpha / 255f` (`ui/inv_pulse.rs::inv_alpha`), not the
+/// byte-truncated `inventory_back[0]`.
 fn grid_glow_tint(context: i32, time: i32, hue: f32, inv_alpha: f32) -> Option<[f32; 4]> {
     if !matches!(context, 0 | 2) || time <= 0 {
         return None;
@@ -2825,6 +2860,19 @@ mod tests {
         // (`ItemSlot.cs:2198-2201`), index 11.
         assert_eq!(context_texture_index(4, 0), 11);
         assert_eq!(context_texture_index(32, 0), 11);
+        // c23197/c23203 — `ItemSlot.cs:2174-2180`: equipment / display-doll
+        // contexts 23/24/26/38/39 are `Inventory_Back8` (index 12).
+        for c in [23, 24, 26, 38, 39] {
+            assert_eq!(context_texture_index(c, 0), 12, "context {c}");
+        }
+        // `ItemSlot.cs:2186-2190`: misc dyes 25/27 join 33 on `Inventory_Back12`.
+        for c in [25, 27] {
+            assert_eq!(context_texture_index(c, 0), 6, "context {c}");
+        }
+        // `ItemSlot.cs:2156-2160`: context 28 is `Inventory_Back7` (index 3).
+        assert_eq!(context_texture_index(28, 0), 3);
+        // `ItemSlot.cs:2268-2278`: context 35 is `Inventory_Back2` (index 11).
+        assert_eq!(context_texture_index(35, 0), 11);
     }
 
     #[test]
@@ -2840,6 +2888,8 @@ mod tests {
         lk.ui_back3 = Some(rect(15));
         lk.ui_back12 = Some(rect(16));
         lk.ui_back5 = Some(rect(17));
+        lk.ui_back8 = Some(rect(18));
+        lk.ui_back2 = Some(rect(19));
 
         let pick = |c, i| background_for(&lk, c, i).map(|r| r.x);
         assert_eq!(pick(0, 5), Some(11)); // hotbar row
@@ -2854,6 +2904,12 @@ mod tests {
         assert_eq!(pick(20, 0), Some(15)); // misc equip
         assert_eq!(pick(22, 0), Some(12)); // crafting material (`Inventory_Back4`)
         assert_eq!(pick(33, 0), Some(16)); // misc dye
+        assert_eq!(pick(23, 0), Some(18)); // equipment (`Inventory_Back8`)
+        assert_eq!(pick(39, 0), Some(18)); // loadout 3 accessory
+        assert_eq!(pick(25, 0), Some(16)); // misc dye 25 (`Inventory_Back12`)
+        assert_eq!(pick(27, 0), Some(16)); // misc dye 27
+        assert_eq!(pick(28, 0), Some(13)); // context 28 (`Inventory_Back7`)
+        assert_eq!(pick(35, 0), Some(19)); // context 35 (`Inventory_Back2`)
     }
 
     #[test]
@@ -2969,12 +3025,31 @@ mod tests {
         );
 
         // The Rubblemaker Small (5324) accepts 9 (Wood) and 3 (Dirt): the
-        // first accepted slot wins and the whole kind's count prints.
+        // first accepted slot picks the kind [CountItem(type, 0)] returns the
+        // FIRST matching stack (4), not the sum of every Wood stack
+        // (`Player.cs:9321-9333`: stopCountingAt = 0 returns at the first hit).
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
         inv[0] = slot(9, 4); // accepted first (Wood)
         inv[1] = slot(3, 60); // accepted but later
-        inv[2] = slot(9, 6); // the second Wood stack counts too
-        assert_eq!(hotbar_ammo_count(5324, &inv, &none, &none), 10);
+        inv[2] = slot(9, 6); // a second Wood stack does not add
+        assert_eq!(hotbar_ammo_count(5324, &inv, &none, &none), 4);
+        // `FlexibleTileWand.cs:182` scans `i < 58 + 1`: slot 58 is the held
+        // mouse item (`Player.cs:5125` `inventory[58] = Main.mouseItem.Clone()`),
+        // so a cursor consumable with no stack in 0..57 still selects the kind;
+        // CountItem sweeps only 0..58, so the total is 0. Visible on the
+        // icon-less SandCastleBucket (4460): 0 prints where a miss leaves -1.
+        let plain_hold = [crate::item::EMPTY_SLOT; crate::item::INV];
+        let held_sand = slot(169, 2);
+        assert_eq!(
+            hotbar_ammo_count_with_mouse(4460, &plain_hold, &none, &none, Some(&held_sand)),
+            0,
+            "slot 58 selects Sand Block; CountItem(169) over 0..58 = 0"
+        );
+        assert_eq!(
+            hotbar_ammo_count_with_mouse(4460, &plain_hold, &none, &none, None),
+            -1,
+            "no slot 58 and no sand => the sentinel stays"
+        );
         // No accepted item: the `ShowsHoverAmmoIcon` else-arm sets 0.
         let plain = [crate::item::EMPTY_SLOT; crate::item::INV];
         assert_eq!(hotbar_ammo_count(5324, &plain, &none, &none), 0);
@@ -3262,12 +3337,13 @@ mod tests {
 
     #[test]
     fn w4_g35_the_phase_colour_ramp_matches_get_phase_color_direct() {
-        // `Item.cs:41302-41359` — the nine `Color(num, num2, num3)` rows
-        // (×255, clamped): the 1.2/1.05 channels saturate at 255.
-        assert_eq!(PHASE_COLORS[0], [25, 127, 255, 255]);
-        assert_eq!(PHASE_COLORS[3], [204, 25, 255, 255]);
-        assert_eq!(PHASE_COLORS[6], [229, 127, 0, 255]);
-        assert_eq!(PHASE_COLORS[7], [255, 25, 102, 255]);
+        // `Item.cs:41302-41359` — the nine `Color(num, num2, num3)` rows:
+        // FNA `Math.Round(Clamp(v,0,1)*255)` banker's rounding (0.1→26,
+        // 0.5→128, 0.9→230), the 1.2/1.05 channels clamping to 255.
+        assert_eq!(PHASE_COLORS[0], [26, 128, 255, 255]);
+        assert_eq!(PHASE_COLORS[3], [204, 26, 255, 255]);
+        assert_eq!(PHASE_COLORS[6], [230, 128, 0, 255]);
+        assert_eq!(PHASE_COLORS[7], [255, 26, 102, 255]);
         assert_eq!(PHASE_COLORS[8], PHASE_COLORS[0], "the 1059 repeat");
         // `MultiLerp(0)` = the first colour; `MultiLerp(1)` = the last.
         assert_eq!(phase_multi_lerp(0.0), PHASE_COLORS[0]);
@@ -3276,9 +3352,13 @@ mod tests {
         // (`Utils.cs:297`'s `num3 < colors.Length - 2` guard): 1.25 lands
         // amount 3 on the 1075→1059 pair, the byte cast wrapping negative.
         let over = phase_multi_lerp(1.25);
-        assert_eq!(over, [77, 75, 49, 255], "amount 3 past the 1075→1059 pair");
-        // `GetPhaseColor`: only the 1101/1102 shoot pair reads the ramp;
-        // `drawColor: true` forces A = 127 (`Item.cs:41290-41294`).
+        assert_eq!(over, [80, 76, 49, 255], "amount 3 past the 1075→1059 pair");
+        // `GetPhaseColor`: the fixed-colour arms return `_phaseColors[0..7]`
+        // (`Item.cs:41262-41285`), the 1101/1102 pair reads the ramp and
+        // `drawColor: true` forces A = 127 (`:41290-41294`).
+        assert_eq!(phase_color(1059, 0, false), PHASE_COLORS[0]);
+        assert_eq!(phase_color(1070, 0, false), PHASE_COLORS[5]);
+        assert_eq!(phase_color(1076, 0, false), PHASE_COLORS[7]);
         assert_eq!(phase_color(1101, 0, false), PHASE_COLORS[0]);
         assert_eq!(phase_color(1102, 0, true)[3], 127);
         assert_eq!(phase_color(1, 0, false), [255, 255, 255, 255]);
@@ -3493,29 +3573,40 @@ mod tests {
         assert_eq!(item_color(5136, stock), [255, 125, 90, 255]);
     }
 
-    /// c2591 — `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`):
+    /// c2591/c23218 — `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`):
     /// `Main.itemAnimations[*].Frame` advances once per game update from load,
     /// independent of `Player.miscCounter` (which resets at 300,
-    /// `Player.cs:29538-29544`); the port's global clock is `pulse.global_time`
-    /// (`Main.GlobalTimeWrappedHourly` seconds at 60 Hz).
+    /// `Player.cs:29538-29544`) and of the 3600 s-wrapped
+    /// `Main.GlobalTimeWrappedHourly`; the pulse carries the monotonic update
+    /// tick in `item_anim_ticks` ([`item_animation_tick`]).
     #[test]
-    fn c2591_the_item_animation_clock_is_global_not_misc_counter() {
+    fn c2591_the_item_animation_clock_is_monotonic_not_wrapped() {
         let at = |global_time: f32, misc_counter: u32| crate::ui::UiPulse {
             global_time,
             misc_counter,
             ..Default::default()
         };
+        // Only the monotonic tick field moves the animation; neither the
+        // wrapped global clock nor the 300-reset miscCounter drives it.
         assert_eq!(item_anim_tick(at(0.0, 0)), 0);
-        assert_eq!(item_anim_tick(at(1.0, 0)), 60);
-        assert_eq!(item_anim_tick(at(1.1, 7)), 66);
-        assert_eq!(item_anim_tick(at(2.5, 0)), 150);
-        // `misc_counter` no longer drives the frame when the global clock is
-        // live: at 5 s the tick is 300 (the old %300 reset point) -> the 3580
-        // `(6, 4)` animation is row (300/6)%4 = 2, not the reset row 0.
-        assert_eq!(item_anim_tick(at(5.0, 1)), 300);
+        assert_eq!(item_anim_tick(at(1.0, 0)), 0);
+        assert_eq!(item_anim_tick(at(3600.0, 7)), 0);
+        let pulse = crate::ui::UiPulse {
+            global_time: 3600.0,
+            misc_counter: 1,
+            item_anim_ticks: 66,
+            ..Default::default()
+        };
+        assert_eq!(item_anim_tick(pulse), 66);
+        // The monotonic tick advances once per game update.
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let before = item_animation_tick();
+        update_item_animations(&mut rng);
+        assert!(item_animation_tick() != before, "one increment per update");
+        // 3580 `DrawAnimationVertical(6, 4)` (`Main.cs:3855`): 6 ticks/row;
+        // at tick 300 (the old %300 reset point) row (300/6)%4 = 2.
         assert_eq!(item_anim_frame(3580, 300), Some(2));
         assert_eq!(item_anim_frame(3580, 0), Some(0));
-        // 3580 `DrawAnimationVertical(6, 4)` (`Main.cs:3855`): 6 ticks/row.
         assert_eq!(item_anim_frame(3580, 5), Some(0));
         assert_eq!(item_anim_frame(3580, 6), Some(1));
         assert_eq!(item_anim_frame(3580, 18), Some(3));
@@ -3525,10 +3616,11 @@ mod tests {
         assert_eq!(item_anim_frame(75, 35), Some(7));
         assert_eq!(item_anim_frame(75, 40), Some(6));
         assert_eq!(item_anim_frame(75, 70), Some(0));
-        // A pulse that only filled the legacy `misc_counter` clock (the
-        // `interact_icon::draw` compatibility wrapper) keeps that clock until
-        // its live pulse is threaded in.
-        assert_eq!(item_anim_tick(at(0.0, 37)), 37);
+        // 3600 s wrap witness: tick 216000 is not a multiple of the 70-tick
+        // period (216000 % 70 = 50), so C# keeps frame 4 (folded from 10)
+        // while a 3600 s-wrapped clock would jump to frame 0.
+        assert_eq!(item_anim_frame(75, 215_999), Some(5));
+        assert_eq!(item_anim_frame(75, 216_000), Some(4));
     }
 
     /// c2594 — `ItemSlot.cs:2862-2871`: the 5644 scrying orb forces
@@ -3547,9 +3639,10 @@ mod tests {
         assert_eq!(item_anim_frame_ctx(3580, 6, 31), Some(1));
         assert_eq!(item_anim_frame_ctx(3580, 6, 13), Some(1));
         // The live pulse (`UIItemIcon`'s seam, `draw_item_icon_32_pulse`)
-        // drives the context-31 frame off the global 60 Hz clock.
+        // drives the context-31 frame off the monotonic item-animation tick.
         let pulse = crate::ui::UiPulse {
-            global_time: 1.1,
+            global_time: 3600.0,
+            item_anim_ticks: 66,
             ess_scale: 1.25,
             disco: [10, 20, 30],
             ..Default::default()
@@ -3668,5 +3761,21 @@ mod tests {
             highlight_frame_tint(lk.ui_back, &lk, bg, None),
             [1.0, 0.5, 1.0, 1.0]
         ));
+    }
+
+    /// c23210 — `Texture2D.Frame` (`Utils.cs:1383-1385`) truncates the row
+    /// height with INTEGER division; `Height -= trim` loses the trim off the
+    /// bottom without re-deriving the UV row pitch.
+    #[test]
+    fn c23210_frame_rect_uses_integer_row_height() {
+        let uv = [0.0, 0.0, 1.0, 1.0];
+        // 17 px / 3 rows = 5 px (not 5.667); food row 1 starts at 5 px.
+        let (r_uv, w, h) = frame_rect(uv, 16.0, 17.0, 3, 1, 0);
+        assert_eq!((w, h), (16.0, 5.0));
+        approx((r_uv[1], r_uv[3]), (5.0 / 17.0, 10.0 / 17.0));
+        // Animated vertical row: 16 / 4 = 4, Height -= 2 -> 2 px tall.
+        let (r_uv, _, h) = frame_rect(uv, 16.0, 16.0, 4, 2, 2);
+        assert_eq!(h, 2.0);
+        approx((r_uv[1], r_uv[3]), (8.0 / 16.0, 10.0 / 16.0));
     }
 }

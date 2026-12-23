@@ -14,20 +14,20 @@ pub enum Action {
     Host { port: u16, password: String },
     Join { addr: String, password: String },
     Quit,
-    /// The confirm pages' Yes row (`selectedMenu == 1`, `Main.cs:49431`,
-    /// `:49681`, `:49454`) — the App runs the erase and reopens the screen the
+    /// The confirm pages' Yes row (`selectedMenu == 1`, `Main.cs:50773`,
+    /// `:50820`, `:51046`) — the App runs the erase and reopens the screen the
     /// confirm came from.
     ConfirmYes,
     /// The confirm pages' No row (`selectedMenu == 2`) — also the target of
     /// the screens' gamepad Back, which the port maps to Escape (`flag5`
-    /// ORs into the No branch, `Main.cs:49435-49438`, `:49687-49690`,
-    /// `:49464-49467`).
+    /// ORs into the No branch, `Main.cs:50779-50784`, `:50826-50832`,
+    /// `:51052-51056`).
     ConfirmNo,
-    /// `Lang.menu[131]`'s row (`Main.cs:48928-48935`): `menuMode = 888` +
+    /// `Lang.menu[131]`'s row (`Main.cs:50275-50281`): `menuMode = 888` +
     /// `Main.MenuUI.SetState(Main.AchievementsMenu)` — the port opens the
     /// `UIAchievementsMenu` overlay over the live menu (M6-ACH-2).
     Achievements,
-    /// menuMode 11 row 4's no-Steam branch (`Main.cs:48949-48957`):
+    /// menuMode 0 row 3's no-Workshop branch (`Main.cs:50297-50302`):
     /// `UI.ResourcePacks` → `Main.OpenResourcePacksMenu(null)` — the port
     /// opens `FrontScreen::ResourcePackSelection` (W4-d84 row 5).
     ResourcePacks,
@@ -43,11 +43,15 @@ pub enum Action {
     Multiplayer,
     /// Retained legacy "Host & Play" row (row 2 of the removed pre-1.4.6.2
     /// mode-12 table; DEVIATION c0753, AUDIT 4 c6700 — 1.4.6.2 mode 12 only
-    /// redirects into the character select, `Main.cs:52047-52054`): the port
-    /// keeps `Main.menuServer = true` intent and opens `FrontScreen::CharSelect`;
-    /// the rest of the chain is `SelectPlayer`'s `menuServer` arm to the
-    /// world select and `UIWorldListItem.PlayGame`'s password park
-    /// (`UIWorldListItem.cs:368-375`).
+    /// redirects into the character select, `Main.cs:52047-52054`, and the
+    /// world card's `PlayGame` calls `Main.OpenMPHost()` when
+    /// `menuMultiplayer`, `UIWorldListItem.cs:366-376`, `Main.cs:53767-53773`,
+    /// opening the `UIMultiplayerHostOptions` UIState whose Host button runs
+    /// `Main.HostAndPlay`, `UIMultiplayerHostOptions.cs:511-514`,
+    /// `Main.cs:53359-53417`): the port keeps `Main.menuServer = true` intent
+    /// and opens `FrontScreen::CharSelect`; its `HostPassword` page is the
+    /// accepted stand-in for the unported `UIMultiplayerHostOptions`
+    /// (docs/ANALYSIS.md a13-042).
     HostAndPlay,
     /// menuMode 131 Back / `flag5` (`Main.cs:52333-52338`): `PlaySound(11)`
     /// + `menuMode = 1` (OpenCharacterSelectUI — the character select).
@@ -68,17 +72,17 @@ pub enum Action {
     /// (`clicks.rs::apply_menu_action`) owns the pending snapshot and this
     /// arm queues 12 (`:51550`).
     CycleResolution,
-    /// menuMode 111 row 1 (`Main.cs:50196-50205`): toggles
+    /// menuMode 111 row 1 (`Main.cs:51565-51574`): toggles
     /// `Main.PendingBorderlessState` through
-    /// `ui::ingame_options::toggle_borderless` (sound 12, `:50201`).
+    /// `ui::ingame_options::toggle_borderless` (sound 12, `:51570`).
     ToggleBorderless,
-    /// menuMode 111 row 2 (`Main.cs:50206-50210`): `Main.ToggleFullScreen`
+    /// menuMode 111 row 2 (`Main.cs:51575-51579`): `Main.ToggleFullScreen`
     /// through `ui::ingame_options::toggle_fullscreen`; `SetDisplayMode`
-    /// has NO `PlaySound` (`:66253-66432`).
+    /// has NO `PlaySound` (`:68117-68281`).
     ToggleFullscreen,
-    /// menuMode 111 row 3 (`Main.cs:50212-50227`): Apply — the App calls
+    /// menuMode 111 row 3 (`Main.cs:51581-51596`): Apply — the App calls
     /// `ui::ingame_options::apply_display` (`Main.SetResolution` with the
-    /// pending borderless flag), plays 11 (`:50225`) and opens 1111.
+    /// pending borderless flag), plays 11 (`:51594`) and opens 1111.
     ApplyDisplay,
     /// The in-world keybinds screen's Back/Escape (`IngameFancyUI.Close`,
     /// `IngameFancyUI.cs:162-188`): the menu closes and gameplay resumes —
@@ -107,12 +111,12 @@ pub enum Action {
     /// keeps the lobby, while this one returns to the title (menuMode 0).
     CancelGivingPassword,
     /// W4-g22 DOC-SWEEP — menuMode 200's "Load Backup" row
-    /// (`Main.cs:48837-48853`): the `.bak` probe decides — restore + 10 +
-    /// `WorldGen.playWorld` (`:48843-48845`) or 11 + menuMode 0
-    /// (`:48849-48851`). The App owns the file moves.
+    /// (`Main.cs:50182-50198`): the `.bak` probe decides — restore + 10 +
+    /// `WorldGen.playWorld` (`:50188-50190`) or 11 + menuMode 0
+    /// (`:50194-50196`). The App owns the file moves.
     LoadBackup,
     /// W4-g22 DOC-SWEEP — menuMode 200's Cancel / 201's Back
-    /// (`Main.cs:48854-48860`, `:48873-48879`): 11 + menuMode 0 +
+    /// (`Main.cs:50199-50205`, `:50218-50224`): 11 + menuMode 0 +
     /// netMode 0. The `flag5` OR rides the same branch.
     CancelLoadFailed,
 }
@@ -138,22 +142,22 @@ pub(super) enum Toggle {
     Blood,
     MinersWobble,
     TilesSway,
-    // The menuMode 1125 rows (`Main.cs:50269-50308`).
+    // The menuMode 1125 rows (`Main.cs:51612-51687`).
     SmartCursorToggle,
     SmartAxeFirst,
     SmartBlocks,
     LockOnPriority,
-    // The menuMode 2008 rows (`Main.cs:50113-50162`).
+    // The menuMode 2008 rows (`Main.cs:51466-51537`).
     UseStormEffects,
     ForegroundSunlight,
     UseHeatDistortion,
     WaveQuality,
     UseScreenShake,
     FlashyEffectsWorld,
-    // The menuMode 1127 rows (`Main.cs:50647-50687`).
+    // The menuMode 1127 rows (`Main.cs:51986-52046`).
     ReversedArmorBonuses,
     QuickTrash,
-    // The menuMode 1112 selector rows (`Main.cs:49941-49979`).
+    // The menuMode 1112 selector rows (`Main.cs:51236-51355`).
     MinimapFrame,
     ResourceSets,
     PortraitPreference,
@@ -171,22 +175,22 @@ pub(super) enum Toggle {
 pub(super) enum Act {
     None,
     Nav(Page),
-    /// The menuMode 1125 colour rows (`Main.cs:50253-50268`): seed
+    /// The menuMode 1125 colour rows (`Main.cs:51623-51639`): seed
     /// `Main.selColor` from the stored colour, then open 25 or 252.
     PickColor(Page),
     Out(Action),
     Toggle(Toggle),
-    /// The menuMode 27/272727 bind rows (`Main.cs:50565-50568`,
-    /// `:50460-50463`): `Main.setKey = this.selectedMenu` — the row shows
+    /// The menuMode 27/272727 bind rows (`Main.cs:51913-51916`,
+    /// `:51820-51823`): `Main.setKey = this.selectedMenu` — the row shows
     /// `"_"` and [`Menu::key`] fills the capture. The map twin is told apart
     /// by the page the row lives on.
     BindKey { index: usize },
-    /// The "Reset to Default" rows (`Main.cs:50559-50564` / `:50449-50459`):
+    /// The "Reset to Default" rows (`Main.cs:51907-51912` / `:51809-51819`):
     /// restore the default binds and close the capture.
     ResetKeys { map: bool },
     /// A vanilla screen that is not ported yet: clicking shows the reason.
     Hint(&'static str),
-    /// The language rows (`Main.cs:48519-48523`, `:48484-48490`):
+    /// The language rows (`Main.cs:49864-49870`, `:49830-49837`):
     /// `LanguageManager.SetLanguage(legacy id)` + `Main.SaveSettings()`, the
     /// row index being the `GameCulture` legacy id (1..=12).
     SetLanguage(i32),
@@ -218,10 +222,10 @@ impl Menu {
             // The confirms have no Back row and no parent: their nav happens
             // through the Yes/No actions, Escape included — vanilla's
             // gamepad Back (`flag5`) ORs into the No branch
-            // (`Main.cs:49435-49438`, `:49687-49690`, `:49464-49467`).
+            // (`Main.cs:50779-50784`, `:50826-50832`, `:51052-51056`).
             Page::ConfirmDeletePlayer | Page::ConfirmDeleteWorld | Page::ConfirmDiscard => None,
             // menuMode 3000's Back row (`flag5` included) returns to
-            // menuMode 0 (`Main.cs:49700-49703`).
+            // menuMode 0 (`Main.cs:51064-51069`).
             Page::Credits => Some(Page::Main),
             // W4-g22 DOC-SWEEP — 200/201 walk no parent: the gamepad Back
             // ORs into the Cancel/Back row (the `activate(2)` arm above).
@@ -240,9 +244,9 @@ impl Menu {
         // `array[0] = true` (`:49951-49952`, a header the mouse hit-test
         // skips, `:53176-53180`), row 1 is `Lang.menu[6]` Cancel, and only
         // `(selectedMenu == 1) | flag5` (`:49961`) disconnects and plays 11
-        // (`:49967`). Every other row is inert. The port keeps the page's
-        // rows drawn under the overlay (deviation) but routes the overlay's
-        // own two-row layout.
+        // (`:49967`). Every other row is inert; `Menu::items` swaps the page
+        // rows for the overlay's own two-row layout (`connecting_items`,
+        // `Main.cs:49951-49958`).
         if self.connecting {
             if index == 1 {
                 self.pending_cue = Some("Menu_Close"); // `:49967`/`:48822`
@@ -255,8 +259,8 @@ impl Menu {
         }
         self.hint = None;
         // W4-g22 — every activation starts cue-less; the arms below queue
-        // the C# site's own `PlaySound` (the g22 window `Main.cs:48489-
-        // 49727`). The App drains `pending_cue` after the click/key.
+        // the C# site's own `PlaySound` (the g22 window `Main.cs:49785-
+        // 53474`). The App drains `pending_cue` after the click/key.
         self.pending_cue = None;
         match &item.act {
             Act::None => Action::None,
@@ -278,25 +282,25 @@ impl Menu {
                     return Action::ReturnToWorld;
                 }
                 // W4-g22 — the nav cue is the C# site's own `PlaySound`:
-                // forward opens play 10 (`:48917`/`:48925`/`:48962`/
-                // `:49720`/`:49727`/`:48802`), Back rows play 11 (`:48516`/
-                // `:48806`/`:49200`/`:49265`/`:49702`). A Back row is
+                // forward opens play 10 (`:50263`/`:50271`/`:50278`/
+                // `:50300`/`:51085`/`:51113`), Back rows play 11 (`:51135`/
+                // `:51067`/`:51533`/`:52336`/`:50221`). A Back row is
                 // `Act::Nav(parent)` — the CURRENT page's parent is the
                 // target. The exceptions are per-site, not per-relation:
-                //  * the Settings→Volume row plays 11 (`:49741`, the C#
+                //  * the Settings→Volume row plays 11 (`:51106`, the C#
                 //    quirk — a forward open with the close cue);
                 //  * the input screens' Accept rows play NOTHING
-                //    (`OnSubmitServerPort` `:52047-52054` and the password
-                //    submits `:51944-51948`/`HostAndPlay` `:51972-52018`
+                //    (`OnSubmitServerPort` `:53446-53455` and the password
+                //    submits `:53331-53335`/`HostAndPlay` `:53359-53417`
                 //    have no `PlaySound`) — EXCEPT the IP Accept, below;
                 //  * the input screens' Back rows play 11 in vanilla
-                //    (`:50862`/`:50957`, `CanceledGivingServerPassword`
-                //    `:51952`, `ExitServerPasswordMenu` `:53419-53430` is
+                //    (`:52185`/`:52336`, `CanceledGivingServerPassword`
+                //    `:53339`, `ExitServerPasswordMenu` `:53419-53430` is
                 //    SILENT) — the port's Back targets are documented
                 //    deviations but the cue follows the vanilla row.
-                // W4-g23 union — the IP Accept row (`:50865-50868`,
+                // W4-g23 union — the IP Accept row (`:52188-52191`,
                 // `selectedMenu == 9`) calls `OnSubmitServerIP`, whose
-                // `PlaySound(12)` (`:52059`) is g23's tail site. g22 left
+                // `PlaySound(12)` (`:53460`) is g23's tail site. g22 left
                 // this arm cue-less for g23's seam; the union lands it on
                 // THIS queue (one activation drain), the Enter twin queues
                 // the same id in `submit_join_ip`.
@@ -307,14 +311,14 @@ impl Menu {
                 // so `back` covers it.
                 let password_back = matches!((self.page, *page), (Page::JoinIp, Page::Multiplayer));
                 // W4-g23 union — the two Video-page forward opens that play
-                // the CLOSE cue in vanilla: Parallax (`:50002`) and Effects
-                // (`:50075`), the `:49741` Volume quirk's twins the g22
+                // the CLOSE cue in vanilla: Parallax (`:51370`) and Effects
+                // (`:51443`), the `:51106` Volume quirk's twins the g22
                 // census diff surfaced (the 75-site replay).
                 let close_quirk = (self.page == Page::Settings && *page == Page::Volume)
                     || (self.page == Page::Video
                         && matches!(*page, Page::Parallax | Page::Effects));
                 self.pending_cue = if ip_submit {
-                    Some("Menu_Tick") // sound 12, `:52059`
+                    Some("Menu_Tick") // sound 12, `:53460`
                 } else if back || password_back || close_quirk {
                     Some("Menu_Close") // sound 11
                 } else {
@@ -325,11 +329,11 @@ impl Menu {
             }
             Act::PickColor(page) => {
                 // `Main.selColor = Main.mouseColor; ... Main.menuMode = 25;`
-                // (`Main.cs:50254-50258`) / `Main.selColor =
+                // (`Main.cs:51626-51630`) / `Main.selColor =
                 // Main.MouseBorderColor; ... Main.menuMode = 252;`
-                // (`:50263-50267`). The `ColorSlidersSet.SetHSL` calls there
+                // (`:51635-51639`). The `ColorSlidersSet.SetHSL` calls there
                 // are gamepad chrome and are not ported.
-                // W4-g22 — both opens play 10 (`:50256`/`:50265`).
+                // W4-g22 — both opens play 10 (`:51626`/`:51635`).
                 self.pending_cue = Some("Menu_Open");
                 self.sel_color = match page {
                     Page::CursorColor => self.settings.mouse_color,
@@ -339,14 +343,14 @@ impl Menu {
                 Action::None
             }
             Act::Out(action) => match action {
-                // W4-g22 — `Main.cs:48915-48919`: the Singleplayer row plays
+                // W4-g22 — `Main.cs:50260-50266`: the Singleplayer row plays
                 // 10 BEFORE `menuMode = 1` (the char-select open).
                 Action::Singleplayer => {
                     self.pending_cue = Some("Menu_Open");
                     Action::Singleplayer
                 }
-                // `Main.cs:48973-48978`: the Quit row sets
-                // `GameAskedToQuit = true` — NO `PlaySound`.
+                // `Main.cs:50320-50324`: the Quit row sets
+                // `GameAskedToQuit = true` (`:50323`) — NO `PlaySound`.
                 Action::Quit => Action::Quit,
                 Action::Host { port, password } => {
                     Action::Host { port: *port, password: password.clone() }
@@ -387,16 +391,16 @@ impl Menu {
                 }
                 // `Lang.menu[131]`'s row: the App opens the
                 // `UIAchievementsMenu` overlay (M6-ACH-2).
-                // W4-g22 — `Main.cs:48930-48934`: the row plays 10.
+                // W4-g22 — `Main.cs:50278`: the row plays 10.
                 Action::Achievements => {
                     self.pending_cue = Some("Menu_Open");
                     Action::Achievements
                 }
-                // menuMode 11 row 4 (`Main.cs:48951-48956`): `SoundEngine.
+                // menuMode 0 row 3 (`Main.cs:50297-50302`): `SoundEngine.
                 // PlaySound(10)` then `OpenResourcePacksMenu(null)` — the App
                 // opens the pack-selection screen (W4-d84).
                 Action::ResourcePacks => {
-                    self.pending_cue = Some("Menu_Open"); // `:48954`
+                    self.pending_cue = Some("Menu_Open"); // `:50300`
                     Action::ResourcePacks
                 }
                 // `UIMultiplayerLobby.GoBackClick` (`UIMultiplayerLobby.cs:1543-
@@ -420,21 +424,21 @@ impl Menu {
                     self.pending_cue = Some("Menu_Open");
                     Action::HostAndPlay
                 }
-                // menuMode 111's display rows (`Main.cs:50177-50239`): the
-                // two pending edits play 12 (`:50181`/`:50201`), the
-                // fullscreen toggle is silent (`SetDisplayMode`, `:66253-
-                // 66432`), and Apply plays 11 (`:50225`).
+                // menuMode 111's display rows (`Main.cs:51538-51611`): the
+                // two pending edits play 12 (`:51550`/`:51570`), the
+                // fullscreen toggle is silent (`SetDisplayMode`, `:68117-
+                // 68281`), and Apply plays 11 (`:51594`).
                 Action::CycleResolution => {
-                    self.pending_cue = Some("Menu_Tick"); // `:50181`
+                    self.pending_cue = Some("Menu_Tick"); // `:51550`
                     Action::CycleResolution
                 }
                 Action::ToggleBorderless => {
-                    self.pending_cue = Some("Menu_Tick"); // `:50201`
+                    self.pending_cue = Some("Menu_Tick"); // `:51570`
                     Action::ToggleBorderless
                 }
                 Action::ToggleFullscreen => Action::ToggleFullscreen,
                 Action::ApplyDisplay => {
-                    self.pending_cue = Some("Menu_Close"); // `:50225`
+                    self.pending_cue = Some("Menu_Close"); // `:51594`
                     Action::ApplyDisplay
                 }
                 // No row carries it — only the in-game keybinds' Back/Escape
@@ -455,13 +459,13 @@ impl Menu {
                     Action::CancelGivingPassword
                 }
                 // W4-g22 DOC-SWEEP — menuMode 200's Load Backup
-                // (`Main.cs:48837-48853`): the cue is per-branch (10 when
+                // (`Main.cs:50182-50198`): the cue is per-branch (10 when
                 // the `.bak` exists, 11 when it does not) and the App
                 // owns the probe + the file moves, so the row queues
                 // NOTHING here — the App plays after the probe.
                 Action::LoadBackup => Action::LoadBackup,
                 // W4-g22 DOC-SWEEP — 200's Cancel / 201's Back play 11
-                // (`:48857`/`:48876`) before menuMode 0.
+                // (`:50202`/`:50221`) before menuMode 0.
                 Action::CancelLoadFailed => {
                     self.pending_cue = Some("Menu_Close");
                     Action::CancelLoadFailed
@@ -469,13 +473,13 @@ impl Menu {
             },
             Act::Toggle(toggle) => {
                 // W4-g22 — every settings toggle row plays 12 before the
-                // flip (the menuMode 112/1112/28/2008/1125/1127 arms, e.g.
-                // `Main.cs:49796`/`:49817`/`:50116`/`:50274`/`:50666`); the
-                // 889 lobby XORs are the same cue (`:48786`/`:48790`/
-                // `:48794`). The cycle rows that play NOTHING in the C#
-                // (`:49945` MinimapFrame, `:49951` ResourceSets, `:49970`
-                // BossBarText — the cycle helpers draw no sound) keep the
-                // cue-less activation.
+                // flip (the menuMode 1112/2008/1125/1127 arms, e.g.
+                // `Main.cs:51257`/`:51485`/`:51512`/`:51644`/`:51676`/
+                // `:52000`); the 889 lobby XORs are the same cue
+                // (`:50131`/`:50135`/`:50139`). The cycle rows that play
+                // NOTHING in the C# (`:51311` MinimapFrame, `:51319`
+                // ResourceSets, `:51338` BossBarText — the cycle helpers draw
+                // no sound) keep the cue-less activation.
                 if !matches!(
                     toggle,
                     Toggle::MinimapFrame | Toggle::ResourceSets | Toggle::BossBarText
@@ -485,18 +489,18 @@ impl Menu {
                 self.toggle(*toggle);
                 Action::None
             }
-            // The menuMode 27/272727 bind rows (`Main.cs:50565-50568`,
-            // `:50460-50463`): the clicked row opens the capture.
+            // The menuMode 27/272727 bind rows (`Main.cs:51913-51916`,
+            // `:51820-51823`): the clicked row opens the capture.
             Act::BindKey { index } => {
                 self.set_key = Some(*index);
                 Action::None
             }
             // The "Reset to Default" rows: `Main.ResetKeyBindings()` and
-            // `setKey = -1` (`Main.cs:50559-50564`), or the map twin restoring
-            // the `:67190-67195` seeds inline (`:50449-50459`).
+            // `setKey = -1` (`Main.cs:51907-51912`), or the map twin restoring
+            // the `:51811-51816` seeds inline (`:51809-51819`).
             Act::ResetKeys { map } => {
-                // W4-g23 union — BOTH Reset rows play 11 (`:50458` map /
-                // `:50563` gameplay — the 75-site census rows g22's window
+                // W4-g23 union — BOTH Reset rows play 11 (`:51818` map /
+                // `:51911` gameplay — the 75-site census rows g22's window
                 // ended before); the restore itself draws nothing.
                 self.pending_cue = Some("Menu_Close");
                 if *map {
@@ -515,12 +519,12 @@ impl Menu {
                 //  * ManageControls `:52034` plays 10. The `Page::Multiplayer`
                 //    Hint row is the retained legacy Steam-join stand-in
                 //    (DEVIATION c0753, AUDIT 4 c6700; 1.4.6.2 has no such
-                //    row — `:50726` is menuMode 23's pants-colour Back arm)
+                //    row — `:50727-50731` is mode 23's pants-colour Back arm)
                 //    and keeps the same 10 cue as its unported-body sibling.
                 // The `Page::Resolution` rows carry no `Hint` — their
                 // 12/12/11 cues ride the `Act::Out` arms above
                 // (`Action::CycleResolution`/`ToggleBorderless`/
-                // `ApplyDisplay`, `:50181`/`:50201`/`:50225`), so the old
+                // `ApplyDisplay`, `:51550`/`:51570`/`:51594`), so the old
                 // Resolution 11/12 arms here were dead and are gone.
                 match self.page {
                     Page::Controls | Page::Multiplayer => {
@@ -533,12 +537,12 @@ impl Menu {
             }
             Act::SetLanguage(legacy_id) => {
                 // `Main.changeTheTitle = true; SetLanguage; SaveSettings`
-                // (`Main.cs:48519-48523`). 1213 stays on the language page so
+                // (`Main.cs:49864-49870`). 1213 stays on the language page so
                 // the rows redraw in the new language; the first-launch 1212
-                // jumps to the title (`Main.cs:48484-48490`).
+                // jumps to the title (`Main.cs:49830-49837`).
                 // W4-g22 — the cue splits by page: the first-launch picker
-                // plays 10 (`:48489`), the settings language page plays 12
-                // (`:48522`).
+                // plays 10 (`:49835`), the settings language page plays 12
+                // (`:49868`).
                 self.pending_cue = Some(if self.page == Page::LanguageInitial {
                     "Menu_Open"
                 } else {
@@ -578,7 +582,7 @@ impl Menu {
     pub(super) fn nav_to(&mut self, page: Page) {
         self.page = page;
         self.selected = self.first_selectable();
-        // `Main.cs:51100`: `focusMenu = -1` is rebuilt from the pointer every
+        // `Main.cs:52479`: `focusMenu = -1` is rebuilt from the pointer every
         // `DrawMenu`, so the previous page's hovered row index must not survive
         // the page change - it names a different row (or none) on the new page
         // and, being `hover.or(selected)`, would shadow the keyboard cursor in
@@ -592,13 +596,13 @@ impl Menu {
         // synthesise a focus highlight on the new page's first row until the
         // keyboard (arrow keys) re-arms it.
         self.focus_keyboard = false;
-        // `Main.cs:51075-51092`: a `menuMode` change snaps every
+        // `Main.cs:52453-52472`: a `menuMode` change snaps every
         // `menuItemScale` slot back to 0.8 before the new page's rows draw, so
         // the previous page's focused index cannot carry full size/brightness
         // onto the new page.
         self.item_scale = [0.8; MAX_ITEMS];
         // menuMode 3000's credits roll starts at the top on every entry
-        // (`Main.cs:48967-48969` re-activates the sky event).
+        // (`Main.cs:50312-50318` re-activates the sky event at `:50317`).
         if page == Page::Credits {
             self.credits_scroll = 0.0;
         }
@@ -606,7 +610,7 @@ impl Menu {
         // 31 is entered only through the demand, which resets
         // `Netplay.ServerPassword` first (`MessageBuffer.cs:2212-2214`), and 30
         // only through the 889 Start row, which does the same
-        // (`Main.cs:48797-48799`).
+        // (`Main.cs:50142-50147`).
         match page {
             Page::HostPassword => self.server_password.clear(),
             Page::JoinPassword => self.join_password.clear(),
@@ -659,16 +663,16 @@ impl Menu {
             Toggle::Blood => s.blood = !s.blood,
             Toggle::MinersWobble => s.miners_wobble = !s.miners_wobble,
             Toggle::TilesSway => s.tiles_sway = !s.tiles_sway,
-            // The menuMode 1125 rows (`Main.cs:50269-50308`).
+            // The menuMode 1125 rows (`Main.cs:51612-51687`).
             // `Main.cSmartCursorModeIsToggleAndNotHold = !...` (`:50273-50275`).
             Toggle::SmartCursorToggle => s.smart_cursor_toggle = !s.smart_cursor_toggle,
             // `Player.SmartCursorSettings.SmartAxeAfterPickaxe = !...`
-            // (`Main.cs:50282-50284`).
+            // (`Main.cs:51648-51653`).
             Toggle::SmartAxeFirst => s.smart_axe_first = !s.smart_axe_first,
             // `Player.SmartCursorSettings.SmartBlocksEnabled = !...`
-            // (`Main.cs:50287-50289`).
+            // (`Main.cs:51655-51660`).
             Toggle::SmartBlocks => s.smart_blocks = !s.smart_blocks,
-            // `LockOnHelper.CycleUseModes()` (`Main.cs:50301-50303`): the
+            // `LockOnHelper.CycleUseModes()` (`Main.cs:51674-51678`): the
             // vanilla quirk — ThreeDS cycles back to TargetClosest, not
             // FocusTarget (`LockOnHelper.cs:103-116`).
             Toggle::LockOnPriority => {
@@ -691,7 +695,7 @@ impl Menu {
             Toggle::UseScreenShake => s.use_screen_shake = !s.use_screen_shake,
             // `Main.FlashyEffectsWorld = !...` (`:51526-51527`).
             Toggle::FlashyEffectsWorld => s.flashy_effects_world = !s.flashy_effects_world,
-            // The menuMode 1127 rows (`Main.cs:50647-50687`).
+            // The menuMode 1127 rows (`Main.cs:51986-52046`).
             // `Main.ReversedUpDownArmorSetBonuses = !...` (`:50652-50654`).
             Toggle::ReversedArmorBonuses => s.reversed_armor_bonuses = !s.reversed_armor_bonuses,
             // The three-state quick-trash cycle (`:50665-50684`): Left Control
@@ -707,7 +711,7 @@ impl Menu {
                     s.disable_left_shift_trash = false;
                 }
             }
-            // The menuMode 1112 selector rows (`Main.cs:49941-49979`).
+            // The menuMode 1112 selector rows (`Main.cs:51236-51355`).
             // `CycleSelection` activates the option *before* the current one,
             // wrapping the first to the last (`SelectionHolder.cs:44-58`); the
             // stored key feeds `ui::minimap::style_index` live.
@@ -719,7 +723,7 @@ impl Menu {
             Toggle::ResourceSets => {
                 s.resource_sets = cycle_previous(&RESOURCE_SET_KEYS, &s.resource_sets)
             }
-            // `Main.CycleNPCPortraitMode()` (`Main.cs:40297-40315`): Detailed
+            // `Main.CycleNPCPortraitMode()` (`Main.cs:41367-41386`): Detailed
             // -> CloseUp -> FullBodyRetro -> Disabled -> Detailed.
             Toggle::PortraitPreference => s.portrait_preference = (s.portrait_preference + 1) % 4,
             // `BigProgressBarSystem.ToggleShowText()`
@@ -859,15 +863,15 @@ impl Menu {
         alt: bool,
     ) -> Action {
         use winit::keyboard::KeyCode as K;
-        // The menuMode 27/272727 capture (`Main.cs:50569-50576`,
-        // `:50464-50471`): while `setKey` is open, the first pressed key is
+        // The menuMode 27/272727 capture (`Main.cs:51917-51985`,
+        // `:51824-51860`): while `setKey` is open, the first pressed key is
         // stored under its name and the capture closes. Navigation keys are
         // captured too — vanilla's `GetPressedKeys` sees them first (only
-        // XNA's `Keys.None` is skipped at `:50575`/`:50470`, which has no
+        // XNA's `Keys.None` is skipped at `:51923`/`:51830`, which has no
         // winit equivalent).
         //
         // The name is the XNA `Keys` spelling (`string.Concat(pressedKeys[0])`,
-        // `:50572`), not winit's debug name: the same string is what
+        // `:51922`), not winit's debug name: the same string is what
         // `config.json` carries and what [`crate::input_map`] matches against.
         if self.set_key.is_some() && matches!(self.page, Page::Keybindings | Page::MapKeys) {
             let index = self.set_key.unwrap();
@@ -936,7 +940,8 @@ impl Menu {
             }
             K::Backspace => {
                 // `Main.GetInputText` pops the last character of the string the
-                // screen edits (`Main.cs:50793`, `:50898`, `:48672`, `:48548`).
+                // screen edits (`Main.cs:20290-20395`, called at `:52114`,
+                // `:52277`, `:50017`, `:49894`).
                 if !self.connecting {
                     let target = match self.page {
                         Page::JoinIp => Some(&mut self.get_ip),
@@ -946,8 +951,8 @@ impl Menu {
                         _ => None,
                     };
                     if let Some(target) = target {
-                        // W4-g22 — the change-diff cue (`Main.cs:50794-50797`
-                        // / `:50899-50902` / `:48549-48552` / `:48673-48676`):
+                        // W4-g22 — the change-diff cue (`Main.cs:52115-52118`
+                        // / `:52278-52281` / `:50018-50021` / `:49895-49898`):
                         // 12 iff the pop CHANGED the string; an empty-string
                         // backspace is silent.
                         if target.pop().is_some() {
@@ -959,8 +964,8 @@ impl Menu {
             }
             K::Escape => {
                 // W4-g22 DOC-SWEEP — the connecting overlay's gamepad Back
-                // (`flag5` ORs into the Cancel branch, `Main.cs:48615`):
-                // disconnect + 11 (`:48621`), before every other arm.
+                // (`flag5` ORs into the Cancel branch, `Main.cs:49961`):
+                // disconnect + 11 (`:49965-49967`), before every other arm.
                 if self.connecting {
                     self.pending_cue = Some("Menu_Close");
                     return Action::CancelConnect;
@@ -982,8 +987,8 @@ impl Menu {
                     return Action::Multiplayer;
                 }
                 // The confirm pages walk no parent: vanilla's gamepad Back
-                // (`flag5`) ORs into the No branch (`Main.cs:49435-49438`,
-                // `:49687-49690`, `:49464-49467`), so Escape resolves the No
+                // (`flag5`) ORs into the No branch (`Main.cs:50779-50784`,
+                // `:50826-50832`, `:51052-51056`), so Escape resolves the No
                 // row and the App handles it per page.
                 if matches!(
                     self.page,
@@ -992,7 +997,7 @@ impl Menu {
                     return self.activate(2);
                 }
                 // W4-g22 DOC-SWEEP — 200/201's gamepad Back ORs into the
-                // Cancel/Back row (`Main.cs:48854`/`:48873`'s `| flag5`),
+                // Cancel/Back row (`Main.cs:50199`/`:50218`'s `| flag5`),
                 // the third row on both pages.
                 if matches!(self.page, Page::LoadFailedBackup | Page::LoadFailedNoBackup) {
                     return self.activate(2);
@@ -1028,8 +1033,8 @@ impl Menu {
                 }
                 if let Some(parent) = Self::parent(self.page) {
                     // W4-g22 — Escape stands in for the gamepad Back
-                    // (`flag5`, `Main.cs:48439`): every Back arm it ORs into
-                    // plays 11 (`:48516`/`:49702`/`:49770`/`:50085`/...) —
+                    // (`flag5`, `Main.cs:49785`): every Back arm it ORs into
+                    // plays 11 (`:51135`/`:50151`/`:52336`/`:51067`/...) —
                     // EXCEPT HostPassword, whose menuMode 30 Back/`flag5` arm
                     // calls `ExitServerPasswordMenu` (`Main.cs:50061-50065`
                     // -> `:53419-53430`) with NO `PlaySound` (AUDIT 3 c0752;
@@ -1058,11 +1063,11 @@ impl Menu {
                 }
                 // The input screens submit on Enter no matter which row the
                 // cursor sits on (`Main.inputTextEnter`): 13 calls
-                // `OnSubmitServerIP` (`:50865-50868` — the `!array2[2]` of the
+                // `OnSubmitServerIP` (`:52188-52191` — the `!array2[2]` of the
                 // guard is a vanilla quirk that never disables it, since
                 // `array2[2]` is only ever set on 131), 131 keeps its
-                // `!array2[2]` gate (`:50960-50963`), and 30/31 submit
-                // unconditionally (`:48721-48724`, `:48597-48600`).
+                // `!array2[2]` gate (`:52339`), and 30/31 submit
+                // unconditionally (`:50066`, `:49943`).
                 match self.page {
                     Page::JoinIp => {
                         self.submit_join_ip();
@@ -1104,21 +1109,21 @@ impl Menu {
         self.activate(self.selected)
     }
 
-    /// `Main.OnSubmitServerIP` (`Main.cs:52056-52062`): store the text, then
-    /// `menuMode = 131` and `clrInput()` (the key-state reset, `:20001-20004`).
+    /// `Main.OnSubmitServerIP` (`Main.cs:53457-53463`): store the text, then
+    /// `menuMode = 131` and `clrInput()` (the key-state reset, `:20281-20285`).
     /// No validation — the vanilla quirk above lets a blank IP through.
-    /// W4-g23 union: the `PlaySound(12)` (`:52059`) rides g22's `pending_cue`
-    /// (ONE activation drain) — the Enter path (`:50865-50868`) queues here;
+    /// W4-g23 union: the `PlaySound(12)` (`:53460`) rides g22's `pending_cue`
+    /// (ONE activation drain) — the Enter path (`:52188-52191`) queues here;
     /// the Accept row queues the same id in `activate`'s `Act::Nav` arm.
     fn submit_join_ip(&mut self) {
         // `main_sounds_batch3::on_submit_server_ip_cue()` pins the id (12).
-        self.pending_cue = Some("Menu_Tick"); // `:52059`
+        self.pending_cue = Some("Menu_Tick"); // `:53460`
         self.nav_to(Page::JoinPort);
     }
 
-    /// `Main.HostAndPlay` (`Main.cs:51972-52016`) as the port's host action:
-    /// the listen port is fixed at 7777 (`:52011`); the password travels with
-    /// the request (`:48677` seeds it from `Netplay.ServerPassword`).
+    /// `Main.HostAndPlay` (`Main.cs:53359-53417`) as the port's host action:
+    /// the listen port is fixed at 7777 (`:53411`); the password travels with
+    /// the request (`OnSubmitServerPassword`, `:53347-53348`).
     fn host_and_play(&mut self) -> Action {
         Action::Host { port: 7777, password: self.server_password.clone() }
     }

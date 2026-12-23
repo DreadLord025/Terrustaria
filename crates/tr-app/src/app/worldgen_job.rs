@@ -74,8 +74,8 @@ struct CreatedIdentity {
 }
 
 /// Takes the `CreateMetadata` stamp (`WorldFile.cs:594-608`) through the
-/// shared `tr_core::wld::stamp_created_identity` (single source for the Utc
-/// creation clock, the `1413044240385` generator-version literal and the
+/// shared `tr_core::wld::stamp_created_identity` (single source for the
+/// CreationTime Local-kind clock, the `1413044240385` generator-version literal and the
 /// v4-shaped `Guid.NewGuid` stand-in). A throwaway 1×1 `World` carries the
 /// stamp; the real world is built later by the pipeline and stamped from the
 /// captured values.
@@ -634,13 +634,22 @@ mod tests {
         assert_eq!(world.generator_version, tr_core::wld::WORLD_GENERATOR_VERSION);
         assert_ne!(world.unique_id, [0u8; 16], "the GUID is stamped");
         assert!(world.world_id >= 0, "the WorldId roll is in [0, int.MaxValue)");
-        assert!(world.creation_time > tr_core::clock::TICKS_AT_UNIX_EPOCH);
+        assert!(
+            tr_core::clock::from_binary_ticks(world.creation_time)
+                > tr_core::clock::TICKS_AT_UNIX_EPOCH
+        );
+        assert_ne!(
+            world.creation_time & (0x8000_0000_0000_0000u64 as i64),
+            0,
+            "DateTime.Now.ToBinary() carries the Local kind bit"
+        );
         assert_eq!(
             world.creation_time, job.created.creation_time,
             "the saved CreationTime is the pre-spawn stamp, not the worker tail"
         );
         assert!(
-            job.created.creation_time >= before,
+            tr_core::clock::from_binary_ticks(job.created.creation_time)
+                >= tr_core::clock::from_binary_ticks(before),
             "the stamp was taken after the pre-spawn clock read"
         );
         assert_eq!(world.unique_id, job.created.unique_id);

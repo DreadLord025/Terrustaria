@@ -3565,16 +3565,15 @@ impl App {
                     // world pass (`Main.cs:63822-63835`): never reuse the world
                     // range on a front screen, or the previous world frame would
                     // sit under the menu.
-                    // a13-draw-04-1 — `DrawBackGore`'s one-frame-late latch
-                    // (`Main.cs:64993` consumes it at `:65135`; this frame's
-                    // `DrawGore` re-latches at `:21876`/`:21883-21886`) is a
-                    // pixel input that the slot hash cannot express: on the
-                    // spawn frame the rebuild runs with the PREVIOUS (false)
-                    // latch and paints nothing, and a static drip keeps the
-                    // same slot hash, so a cached range would never paint it.
-                    // While the latch is set the world range must rebuild so
-                    // `draw_behind` gets its one post-spawn pass (it clears the
-                    // latch inside the tile pass).
+                    // a13-draw-04-1 / c2193 — `DrawBackGore`'s one-frame-late
+                    // latch (`Main.cs:64993` consumes it at `:65135`; this
+                    // frame's `DrawGore` re-latches at `Main.cs:22295-22305`)
+                    // is folded into `WorldFrameKey::back_gore` as its low bit
+                    // (`back_gore_key`): the onboarding frame keys false, the
+                    // next frame keys true (one rebuild that lets `draw_behind`
+                    // paint and clears the latch inside the tile pass), and
+                    // every steady drip frame re-latches the same key and
+                    // reuses the cached range instead of rebuilding forever.
                     // `:64260`/`:37819` — `Main.renderNow` (`Main.cs:63546-63558`):
                     // one forced fresh world rebuild + relight, then clear.
                     if *render_now {
@@ -3583,7 +3582,6 @@ impl App {
                     }
                     let reuse_world = !is_front
                         && !crate::env::no_cache()
-                        && !crate::render::gore::back_gore_latch()
                         && *world_key == Some(key);
                     if reuse_world {
                         renderer.begin_frame_keep_world();
@@ -3907,6 +3905,41 @@ impl App {
                             );
                         }
                     }
+                    // C# order: the Draw loop's `EmitLiquidDrops` gates
+                    // (`TileDrawing.cs:693-699`, `_rand.Next(num*2)` at
+                    // `:7756`) precede `PostDrawTiles(false)` → `DrawTrees`
+                    // (`:433`) whose leaf/light gates step the same `_rand`
+                    // (`:7983`, `:8283`). Draining the drips first keeps the
+                    // shared `tile_draw_rand` stream in that order
+                    // (c20045-c20057).
+                    if !crate::env::no_wind() {
+                        // `Main.waterStyle = CalculateWaterStyle()` (default
+                        // `ignoreFountains: false`, `Main.cs:59084`) — the
+                        // fountain colour drives the drip gore type
+                        // (`TileDrawing.cs:7779-7794`).
+                        let mut water_style = crate::biome::calculate_water_style_with_fountain(
+                            world,
+                            &self.scene_metrics,
+                            self.bg_style,
+                            self.scene_metrics.active_fountain_color,
+                        ) as i32;
+                        if let Some(n) = crate::env::water_style() {
+                            water_style = n.min(14) as i32;
+                        }
+                        crate::render::foliage::emit_liquid_drops_area(
+                            world,
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                            water_style,
+                            self.scene_metrics.zone_corrupt,
+                            self.scene_metrics.zone_crimson,
+                            self.scene_metrics.zone_hallow,
+                            &mut self.tile_draw_rand,
+                            self.rngs.global(),
+                            gore,
+                        );
+                    }
                     if !reuse_world && !layer_targets_on {
                         // W4-g85: the NewDust internals' `Main.rand`
                         // stand-in — the `frame_rng` clone snapshot (the
@@ -4125,6 +4158,10 @@ impl App {
                             &self.temporary_animations,
                             // The live path's perspective player is `player`.
                             None,
+                            // `TileDrawing._rand` stand-in: the foliage
+                            // leaf/light gates share this persistent stream
+                            // with the drip gate (c20045-c20057).
+                            &mut self.tile_draw_rand,
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -4375,56 +4412,6 @@ impl App {
                         &self.world_chests,
                         &self.temporary_animations,
                     );
-                    // W4-g68 wiring: `TileDrawing.EmitLiquidDrops`
-                    // (`TileDrawing.cs:7594-7674`, the `Draw` switch arm
-                    // `:688-694`) — the vine-tip/stalactite/shimmer-candle
-                    // drips. Like the crack overlay it rides the per-frame
-                    // world range OUTSIDE the G6-cached tile pass (the
-                    // `WorldFrameKey` is untouched): the C# rolls its
-                    // `Next(num*2)` gate per DRAW, so a cached rebuild
-                    // cadence would starve the drips in a calm world.
-                    // The gate stream is the App's persistent
-                    // `TileDrawing._rand` stand-in (`tile_draw_rand`); the
-                    // spawn internals ride the bare global `Main.rand`
-                    // (outside every SwapRandom block). The g30
-                    // tile-pass-attach contract (UNION-CONTRACT-tilepass
-                    // §5) feeds the same cells once the g-family lands —
-                    // until then the driver rescans the draw area.
-                    // Gate: `TileDrawing.cs:693-699` calls `EmitLiquidDrops`
-                    // unconditionally from the tile switch — no
-                    // `_isActiveAndNotPaused`/pause guard (that flag is first
-                    // read at `:919`), and `EmitLiquidDrops` itself only checks
-                    // `tileCache.liquid` + `_rand.Next(num * 2)` (`:7756`).
-                    // Runs on every drawn world frame; `TR_NO_WIND` stays only
-                    // as the documented port-only A/B switch.
-                    if !crate::env::no_wind() {
-                        // `Main.waterStyle = CalculateWaterStyle()` (default
-                        // `ignoreFountains: false`, `Main.cs:59084`) — the
-                        // fountain colour drives the drip gore type
-                        // (`TileDrawing.cs:7779-7794`).
-                        let mut water_style = crate::biome::calculate_water_style_with_fountain(
-                            world,
-                            &self.scene_metrics,
-                            self.bg_style,
-                            self.scene_metrics.active_fountain_color,
-                        ) as i32;
-                        if let Some(n) = crate::env::water_style() {
-                            water_style = n.min(14) as i32;
-                        }
-                        crate::render::foliage::emit_liquid_drops_area(
-                            world,
-                            draw_cam,
-                            world_zoom,
-                            screen,
-                            water_style,
-                            self.scene_metrics.zone_corrupt,
-                            self.scene_metrics.zone_crimson,
-                            self.scene_metrics.zone_hallow,
-                            &mut self.tile_draw_rand,
-                            self.rngs.global(),
-                            gore,
-                        );
-                    }
                     // S1-G-1 wave D: `TileDrawing.PostDrawTiles(solidLayer:
                     // false)`'s pylon / trophy / void-lens passes
                     // (`TileDrawing.cs:423-425`). The sprites ride the
@@ -6612,7 +6599,7 @@ impl App {
                                     global_time: anim_time % 3600.0,
                                     ess_scale: self.ess_scale,
                                     g_fade: crate::item::main_g_fade(anim_time),
-                                inventory_back: self.inv_pulse.inventory_back(),
+                                inventory_back: self.inv_pulse.inventory_back(), inv_alpha: self.inv_pulse.inv_alpha(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
                                     potion_delay: player
@@ -6977,7 +6964,7 @@ impl App {
                                         holding_item: !self.mouse_item.is_air(),
                                         ess_scale: self.ess_scale,
                                         g_fade: crate::item::main_g_fade(anim_time),
-                                        inventory_back: self.inv_pulse.inventory_back(),
+                                        inventory_back: self.inv_pulse.inventory_back(), inv_alpha: self.inv_pulse.inv_alpha(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
                                         potion_delay: p.potion_delay,
@@ -7378,7 +7365,7 @@ impl App {
                                 holding_item: !self.mouse_item.is_air(),
                                 ess_scale: self.ess_scale,
                                 g_fade: crate::item::main_g_fade(anim_time),
-                                inventory_back: self.inv_pulse.inventory_back(),
+                                inventory_back: self.inv_pulse.inventory_back(), inv_alpha: self.inv_pulse.inv_alpha(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
                                 potion_delay: player
@@ -7690,8 +7677,8 @@ impl App {
                                 world.moon_phase,
                             ),
                         // W4-f30 — the Dryad's Purify button gate.
-                            crate::dryad_stardew::can_dryad_play_stardew_animation(
-                                inventory.get(*selected).map_or(0, |s| s.kind),
+                            crate::dryad_stardew::can_dryad_play_stardew_animation_slot(
+                                inventory.get(*selected),
                                 self.talk_npc.and_then(|i| npcs.get(i)),
                             ),
                             // `Main.item[]` — the world-hover item walk.
@@ -7910,6 +7897,7 @@ impl App {
                                     .map_or(0, |p| p.misc_counter),
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
+                                item_anim_ticks: crate::ui::slot::item_animation_tick(),
                                 ess_scale: self.ess_scale,
                                 g_fade: crate::item::main_g_fade(anim_time),
                                 player_colors: ui::PlayerColors::from_player(player.as_ref()),
@@ -7944,13 +7932,14 @@ impl App {
                                     .map_or(0, |p| p.misc_counter),
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
+                                item_anim_ticks: crate::ui::slot::item_animation_tick(),
                                 // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
                                 ess_scale: self.ess_scale,
                                 g_fade: crate::item::main_g_fade(anim_time),
-                                inventory_back: self.inv_pulse.inventory_back(),
+                                inventory_back: self.inv_pulse.inventory_back(), inv_alpha: self.inv_pulse.inv_alpha(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
                                 potion_delay: player
@@ -8935,6 +8924,7 @@ impl App {
                                 orb_ctx: &layer_orb_ctx,
                                 game_paused: game_paused_for_specials,
                                 latest_filter_strength: filter_driver.latest_filter_strength,
+                                tile_draw_rand: &mut self.tile_draw_rand,
                                 tile_anim: &self.tile_anim,
                                 temporary_animations: &self.temporary_animations,
                                 camera: draw_cam,

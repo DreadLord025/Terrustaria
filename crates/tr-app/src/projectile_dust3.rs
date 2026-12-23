@@ -728,7 +728,7 @@ pub(crate) fn style23_eye_fire(
 // aiStyle 24 — the Crystal Storm / Crystal Shard (`Projectile.cs:26212-26296`).
 // ---------------------------------------------------------------------------
 
-/// `:25945-25951` — the 1134 Crystal Shard's first-tick 6x dust-70 burst
+/// `:26214-26230` — the 1134 Crystal Shard's first-tick 6x dust-70 burst
 /// (noGravity, ×2.5 velocity, ×0.9 scale). The caller owns the `localAI[0]`
 /// latch + the sound cue ahead of this. SINGLE SOURCE: the live caller is
 /// `ai_crystal_storm_dust`'s 1134 first-tick arm; no other lane calls it.
@@ -753,7 +753,7 @@ pub(crate) fn style24_shard_burst(p: &Projectile, world: &World, d: &mut ProjDus
     }
 }
 
-/// `:25958-25964` — the 94 Crystal Storm's 1-in-4 dust-70 puff (noGravity,
+/// `:26234-26244` — the 94 Crystal Storm's 1-in-4 dust-70 puff (noGravity,
 /// ×0.5 velocity, ×0.9 scale). SINGLE SOURCE: this delegates to the live
 /// `proj_trail_dust::trail_94`, so wiring this dust3 arm later cannot
 /// double-spawn the 94 puff.
@@ -770,10 +770,10 @@ pub(crate) fn style24_storm_puff(p: &Projectile, world: &World, d: &mut ProjDust
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 27 — the caster beams (`Projectile.cs:26420-26554`).
+// aiStyle 27 — the caster beams (`Projectile.cs:26707-26856`).
 // ---------------------------------------------------------------------------
 
-/// `:26449-26456` — the 114 Unholy Trident's fade dust: the
+/// `:26736-26747` — the 114 Unholy Trident's fade dust: the
 /// `Next(2) == 0 && NextFloat + 0.2 < num211` gate, then a dust-27 at
 /// `(position.X, position.Y + 4)`, 8×8, `oldVelocity` speed, alpha 100,
 /// scale `1 + 0.6·NextFloat`; post-arms ×−0.5 velocity, position += vel·5,
@@ -787,7 +787,7 @@ pub(crate) fn style27_trident_fade(
     num211: f32,
 ) {
     if d.rng.next_range(0, 2) == 0 && d.rng.next_float() + 0.2 < num211 {
-        // `:26451` — the scale argument's NextFloat draws BEFORE NewDust.
+        // `:26738` — the scale argument's NextFloat draws BEFORE NewDust.
         let scale = 1.0 + 0.6 * d.rng.next_float();
         let idx = d.new_dust(
             world,
@@ -809,7 +809,7 @@ pub(crate) fn style27_trident_fade(
     }
 }
 
-/// `:26461-26468` — the 115 hostile twin's first-hit 20-step dust-27 trail:
+/// `:26749-26763` — the 115 hostile twin's first-hit 20-step dust-27 trail:
 /// for `num213` in 5..25, a dust at `position − velocity·(30/num213)·80`,
 /// 8×8, `oldVelocity` speed, alpha 100, scale 0.9; post-arms ×0.25 velocity,
 /// velocity −= velocity·5. The caller owns the `localAI[1] < 5f` latch.
@@ -840,7 +840,7 @@ pub(crate) fn style27_hostile_trail(
     }
 }
 
-/// `:26470-26479` — the 173 Enchanted Beam's `localAI[1] > 7f` dust: the
+/// `:26765-26776` — the 173 Enchanted Beam's `localAI[1] > 7f` dust: the
 /// `Next(3)` type pick (0→15, 1→57, else→58) draws BEFORE NewDust, at
 /// `position − velocity·4 + (2,2)`, 8×8, alpha 100, scale 1.25; post-arm
 /// ×0.1 velocity.
@@ -865,7 +865,7 @@ pub(crate) fn style27_enchanted(p: &Projectile, world: &World, d: &mut ProjDust3
     d.pool.slot_mut(idx).velocity *= 0.1;
 }
 
-/// `:26480-26487` — the 132 Terra Beam's `localAI[1] > 7f` two dust-107: each
+/// `:26777-26787` — the 132 Terra Beam's `localAI[1] > 7f` two dust-107: each
 /// at `position − velocity·4 + (2,2)`, 8×8, `oldVelocity` speed, alpha 100,
 /// scale 1.25, ×−0.25 velocity; the second also position −= velocity·0.5.
 pub(crate) fn style27_terra(
@@ -883,7 +883,7 @@ pub(crate) fn style27_terra(
     dust.position -= p.vel * 0.5;
 }
 
-/// `:26494-26498` — the 114/115's `localAI[1] >= 15f` pulse dust-27: at
+/// `:26794-26799` — the 114/115's `localAI[1] >= 15f` pulse dust-27: at
 /// `(position.X, position.Y + 4)`, 8×8, `oldVelocity` speed, alpha 100,
 /// scale 0.6, ×−0.25 velocity.
 pub(crate) fn style27_trident_pulse(
@@ -907,7 +907,7 @@ pub(crate) fn style27_trident_pulse(
     d.pool.slot_mut(idx).velocity *= -0.25;
 }
 
-/// `:26499-26504` — the 116 Sword Beam's `localAI[1] >= 15f` pulse dust-64:
+/// `:26800-26806` — the 116 Sword Beam's `localAI[1] >= 15f` pulse dust-64:
 /// at `position − velocity·5 + (2,2)`, 8×8, `oldVelocity` speed, alpha 100,
 /// scale 1.5, ×−0.25 velocity, noGravity.
 pub(crate) fn style27_sword_pulse(
@@ -933,12 +933,12 @@ pub(crate) fn style27_sword_pulse(
     dust.no_gravity = true;
 }
 
-/// `:25195-25212` — the 450 Saucer Scrap's two dust-228: the 1-in-2 first
+/// `:25443-25463` — the 450 Saucer Scrap's two dust-228: the 1-in-2 first
 /// (position −2/+2, scale +Next(50)·0.01, noGravity, Y −2), then the 1-in-4
 /// second (scale +0.3+Next(50)·0.01, noGravity, ×0.1 velocity). The caller
 /// owns the `ai[1]` sound latch ahead of this.
 pub(crate) fn style14_saucer_450(p: &Projectile, world: &World, d: &mut ProjDust3) {
-    // `:25195-25203` — the 1-in-2 first dust-228.
+    // `:25443-25452` — the 1-in-2 first dust-228.
     if d.rng.next_range(0, 2) == 0 {
         let idx = d.new_dust(
             world,
@@ -959,7 +959,7 @@ pub(crate) fn style14_saucer_450(p: &Projectile, world: &World, d: &mut ProjDust
         dust.no_gravity = true;
         dust.velocity.y -= 2.0;
     }
-    // `:25204-25212` — the 1-in-4 second dust-228.
+    // `:25453-25463` — the 1-in-4 second dust-228.
     if d.rng.next_range(0, 4) == 0 {
         let idx = d.new_dust(
             world,
@@ -1249,7 +1249,8 @@ mod tests {
         let p = proj(crate::projectile::QUARTER_NOTE, 2.0, 1.0);
         let mut pool = DustPool::new();
         let ctx = test_dust_ctx(&w);
-        let mut s = Script::new(vec![0, 0,0,0,0,0,0], vec![]);
+        // gate(0,3)=0, then the 6 NewDust draws with vel.x jitter = 5.
+        let mut s = Script::new(vec![0, 0,0,5,0,0,0], vec![]);
         let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
         style21_note_puff(&p, &w, &mut d);
         assert_eq!(active(&pool), 1);
@@ -1257,7 +1258,8 @@ mod tests {
         assert_eq!(t.dust_type, 27);
         assert_eq!(t.alpha, 80);
         assert!(t.no_gravity);
-        assert!((t.velocity.x - 0.0 * 0.2).abs() < 1e-5);
+        // vel.x = (5*0.1) * 0.2 = 0.1.
+        assert!((t.velocity.x - 0.1).abs() < 1e-5);
     }
 
     /// `:25665-25667` - the Ice Rod standing dust-67 (noGravity, x0.3 vel).
@@ -1267,14 +1269,16 @@ mod tests {
         let p = proj(crate::projectile::ICE_BLOCK, 1.0, 1.0);
         let mut pool = DustPool::new();
         let ctx = test_dust_ctx(&w);
-        let mut s = Script::new(vec![0; 6], vec![]);
+        // 6 NewDust draws with vel.x jitter = 5.
+        let mut s = Script::new(vec![0, 0,5,0,0,0], vec![]);
         let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
         style22_standing(&p, &w, &mut d);
         assert_eq!(active(&pool), 1);
         let t = pool.slot(0);
         assert_eq!(t.dust_type, 67);
         assert!(t.no_gravity);
-        assert!((t.velocity.x - 0.0 * 0.3).abs() < 1e-5);
+        // vel.x = (5*0.1) * 0.3 = 0.15.
+        assert!((t.velocity.x - 0.15).abs() < 1e-5);
     }
 
     /// `:25672-25679` - the Ice Rod placement tick (ai[0] == -1): 10x dust-67
@@ -1305,17 +1309,19 @@ mod tests {
         p.ai[0] = -5.0;
         let mut pool = DustPool::new();
         let ctx = test_dust_ctx(&w);
-        let mut s = Script::new(vec![0, 0,0,0,0,0,0], vec![]);
+        // gate(0,30)=0, then the 6 NewDust draws with vel.x jitter = 5.
+        let mut s = Script::new(vec![0, 0,0,5,0,0,0], vec![]);
         let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
         style22_placed(&p, &w, &mut d);
         assert_eq!(active(&pool), 1);
         let t = pool.slot(0);
         assert_eq!(t.alpha, 100);
-        assert!((t.velocity.x - 0.0 * 0.2).abs() < 1e-5);
+        // vel.x = (5*0.1) * 0.2 = 0.1.
+        assert!((t.velocity.x - 0.1).abs() < 1e-5);
         assert_eq!(s.log[0], "range(0,30)");
     }
 
-    /// `:25945-25951` - the Crystal Shard first-tick burst: 6x dust-70
+    /// `:26214-26230` - the Crystal Shard first-tick burst: 6x dust-70
     /// (noGravity, x2.5 vel, x0.9 scale).
     #[test]
     fn w4_f5_style24_shard_burst_spawns_six() {
@@ -1323,18 +1329,23 @@ mod tests {
         let p = proj(crate::projectile::CRYSTAL_SHARD_MELEE, 2.0, 0.0);
         let mut pool = DustPool::new();
         let ctx = test_dust_ctx(&w);
-        let mut s = Script::new(vec![0; 36], vec![]);
+        // 6 dusts x 6 NewDust draws; the first dust's vel.x jitter = 5.
+        let mut ranges = vec![0; 36];
+        ranges[2] = 5;
+        let mut s = Script::new(ranges, vec![]);
         let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
         style24_shard_burst(&p, &w, &mut d);
         assert_eq!(active(&pool), 6);
         let t = pool.slot(0);
         assert_eq!(t.dust_type, 70);
+        assert_eq!(t.alpha, 0);
         assert!(t.no_gravity);
         assert!((t.scale - 0.9).abs() < 1e-5);
-        assert!((t.velocity.x - 0.0 * 2.5).abs() < 1e-5);
+        // vel.x = (5*0.1) * 2.5 = 1.25.
+        assert!((t.velocity.x - 1.25).abs() < 1e-5);
     }
 
-    /// `:25958-25964` - the Crystal Storm 1-in-4 dust-70 puff (noGravity,
+    /// `:26234-26244` - the Crystal Storm 1-in-4 dust-70 puff (noGravity,
     /// x0.5 vel, x0.9 scale).
     #[test]
     fn w4_f5_style24_storm_puff_on_fourth() {
@@ -1342,14 +1353,17 @@ mod tests {
         let p = proj(crate::projectile::CRYSTAL_STORM, 2.0, 0.0);
         let mut pool = DustPool::new();
         let ctx = test_dust_ctx(&w);
-        let mut s = Script::new(vec![0, 0,0,0,0,0,0], vec![]);
+        // gate(0,4)=0, then the 6 NewDust draws with vel.x jitter = 5.
+        let mut s = Script::new(vec![0, 0,0,5,0,0,0], vec![]);
         let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
         style24_storm_puff(&p, &w, &mut d);
         assert_eq!(active(&pool), 1);
         let t = pool.slot(0);
         assert_eq!(t.dust_type, 70);
+        assert!(t.no_gravity);
         assert!((t.scale - 0.9).abs() < 1e-5);
-        assert!((t.velocity.x - 0.0 * 0.5).abs() < 1e-5);
+        // vel.x = (5*0.1) * 0.5 = 0.25.
+        assert!((t.velocity.x - 0.25).abs() < 1e-5);
         assert_eq!(s.log[0], "range(0,4)");
     }
 
@@ -1483,5 +1497,177 @@ mod tests {
         assert!((t.scale - 1.05).abs() < 1e-5);
         // velocity.x = (3*0.3 [tweak] + 0)*-0.25 = -0.225.
         assert!((t.velocity.x - (-0.225)).abs() < 1e-5);
+    }
+
+    /// `:25443-25463` (1.4.6.2) - the 450 Saucer Scrap's two dust-228:
+    /// Next(2) gate -> first NewDust (6 + 1 type-228 tweak) + Next(50) scale,
+    /// Next(4) gate -> second NewDust (6 + 1 tweak) + Next(50) scale.
+    #[test]
+    fn w4_f5_style14_saucer_450_two_gates_and_tweak() {
+        let w = world();
+        let p = proj(crate::projectile::SAUCER_SCRAP, 1.0, 0.0);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        // gate(0,2)=0, dust1 [posx,posy,velx=5,vely,frame,scale,tweak], Next(50)=25,
+        // gate(0,4)=0, dust2 [posx,posy,velx=5,vely,frame,scale,tweak], Next(50)=25.
+        let mut s = Script::new(
+            vec![0, 0,0,5,0,0,0,0, 25, 0, 0,0,5,0,0,0,0, 25],
+            vec![],
+        );
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style14_saucer_450(&p, &w, &mut d);
+        assert_eq!(active(&pool), 2);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 228);
+        assert!(t.no_gravity);
+        // vel.x = (5*0.1)*0.3 [tweak] = 0.15; vel.y = 0 - 2; scale = 0.7 + 0.25.
+        assert!((t.velocity.x - 0.15).abs() < 1e-5);
+        assert!((t.velocity.y - (-2.0)).abs() < 1e-5);
+        assert!((t.scale - 0.95).abs() < 1e-5);
+        let u = pool.slot(1);
+        assert_eq!(u.dust_type, 228);
+        assert!(u.no_gravity);
+        // second: vel.x = 0.15 * 0.1 = 0.015; scale = 0.7 + 0.3 + 0.25 = 1.25.
+        assert!((u.velocity.x - 0.015).abs() < 1e-5);
+        assert!((u.scale - 1.25).abs() < 1e-5);
+        assert_eq!(s.log[0], "range(0,2)");
+        assert_eq!(s.log[9], "range(0,4)");
+        assert_eq!(s.log.len(), 18);
+    }
+
+    /// `:26736-26747` (1.4.6.2) - the 114 Unholy Trident's fade dust: the
+    /// Next(2) + NextFloat gate, the NextFloat scale arg, the dust-27 (6
+    /// draws) and the NextVector2Circular pair (2 floats).
+    #[test]
+    fn w4_f5_style27_trident_fade_live_gate_and_circular() {
+        let w = world();
+        let p = proj(crate::projectile::UNHOLY_TRIDENT, 0.0, 0.0);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        // floats: gate 0.5 (+0.2 < 1.0), scale 0.25, unit angle 0.0, radius 0.5.
+        let mut s = Script::new(vec![0, 0,0,0,0,0,0], vec![0.5, 0.25, 0.0, 0.5]);
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style27_trident_fade(&p, &w, &mut d, Vec2::new(2.0, 0.0), 1.0);
+        assert_eq!(active(&pool), 1);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 27);
+        // scale = 1 + 0.6*0.25 = 1.15.
+        assert!((t.scale - 1.15).abs() < 1e-5);
+        // vel.x = (2.0 + 0*0.1)*-0.5 = -1.0, then *-1 = 1.0.
+        assert!((t.velocity.x - 1.0).abs() < 1e-5);
+        // pos.x = 160 + 4 - 1.0*5 + (1*16*0.5) = 167.0.
+        assert!((t.position.x - 167.0).abs() < 1e-4);
+        assert_eq!(s.log[0], "range(0,2)");
+        assert_eq!(s.log[1], "float");
+        assert_eq!(s.log[2], "float");
+        assert_eq!(s.log[9], "float");
+        assert_eq!(s.log[10], "float");
+        assert_eq!(s.log.len(), 11);
+    }
+
+    /// `:26794-26799` (1.4.6.2) - the 114/115 pulse dust-27 (scale 0.6,
+    /// x-0.25 velocity).
+    #[test]
+    fn w4_f5_style27_trident_pulse_is_dust27_neg_quarter() {
+        let w = world();
+        let p = proj(crate::projectile::UNHOLY_TRIDENT, 0.0, 0.0);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        let mut s = Script::new(vec![0,0,5,0,0,0], vec![]);
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style27_trident_pulse(&p, &w, &mut d, Vec2::new(3.0, 0.0));
+        assert_eq!(active(&pool), 1);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 27);
+        assert!((t.scale - 0.6).abs() < 1e-5);
+        // vel.x = (3.0 + 5*0.1) * -0.25 = -0.875.
+        assert!((t.velocity.x - (-0.875)).abs() < 1e-5);
+    }
+
+    /// `:24834-24859` (1.4.6.2) - the Aqua Scepter trail: 3x dust-172 (inset
+    /// 6, noGravity, x0.3 vel + 0.5xvel, position backed off vel/3*i), then
+    /// the 1-in-8 dust-172 extra (scale 0.75, x0.5 vel + 0.5xvel).
+    #[test]
+    fn w4_f5_style12_aqua_trail_spawns_three_plus_extra() {
+        let w = world();
+        let p = proj(crate::projectile::AQUA_SCEPTER, 3.0, 0.0);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        // 3x6 NewDust draws, the Next(8) gate = 0, then the extra's 6 draws.
+        let mut ranges = vec![0; 25];
+        ranges[2] = 5;
+        ranges[21] = 5;
+        let mut s = Script::new(ranges, vec![]);
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style12_aqua_trail(&p, &w, &mut d);
+        assert_eq!(active(&pool), 4);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 172);
+        assert!(t.no_gravity);
+        // vel.x = (5*0.1)*0.3 + 3.0*0.5 = 1.65.
+        assert!((t.velocity.x - 1.65).abs() < 1e-5);
+        assert!((t.scale - 1.2).abs() < 1e-5);
+        let x = pool.slot(3);
+        assert_eq!(x.dust_type, 172);
+        // extra: vel.x = (5*0.1)*0.5 + 3.0*0.5 = 1.75; scale 0.75.
+        assert!((x.velocity.x - 1.75).abs() < 1e-5);
+        assert!((x.scale - 0.75).abs() < 1e-5);
+        assert_eq!(s.log[18], "range(0,8)");
+        assert_eq!(s.log.len(), 25);
+    }
+
+    /// `:25538-25555` (1.4.6.2) - the 400-402 / 1107-1109 fire dust: first
+    /// dust-6 unconditional (scale +Next(50)*0.01, noGravity, Y -2), the
+    /// 1-in-2 second (scale +0.3+Next(50)*0.01, noGravity, x0.1 velocity).
+    /// Type 6 carries the NewDust per-type tweak (a 7th draw).
+    #[test]
+    fn w4_f5_style14_fire_dust_spawns_two_on_taken_gate() {
+        let w = world();
+        let p = proj(crate::projectile::GREEK_FIRE_1, 2.0, 0.5);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        // dust1 (6 + 1 tweak) + Next(50) + Next(2) gate=0 + dust2 (6 + 1) + Next(50).
+        let mut s = Script::new(
+            vec![0,0,5,0,0,0,0, 25, 0, 0,0,5,0,0,0,0, 25],
+            vec![],
+        );
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style14_fire_dust(&p, &w, &mut d);
+        assert_eq!(active(&pool), 2);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 6);
+        assert!(t.no_gravity);
+        // vel.x = (5*0.1)*0.3 [tweak] = 0.15; vel.y = 0 - 2; scale = 0.7 + 0.25.
+        assert!((t.velocity.x - 0.15).abs() < 1e-5);
+        assert!((t.velocity.y - (-2.0)).abs() < 1e-5);
+        assert!((t.scale - 0.95).abs() < 1e-5);
+        let u = pool.slot(1);
+        assert_eq!(u.dust_type, 6);
+        assert!(u.no_gravity);
+        // second: vel.x = 0.15 * 0.1 = 0.015; scale = 0.7 + 0.3 + 0.25 = 1.25.
+        assert!((u.velocity.x - 0.015).abs() < 1e-5);
+        assert!((u.scale - 1.25).abs() < 1e-5);
+        assert_eq!(s.log[8], "range(0,2)");
+        assert_eq!(s.log.len(), 17);
+    }
+
+    /// `:26024-26027` (1.4.6.2) - the Ice Rod flying block's dust-67
+    /// (alpha 0, noGravity, x0.3 velocity).
+    #[test]
+    fn w4_f5_style22_flying_is_one_dust67() {
+        let w = world();
+        let p = proj(crate::projectile::ICE_BLOCK, 1.0, 1.0);
+        let mut pool = DustPool::new();
+        let ctx = test_dust_ctx(&w);
+        let mut s = Script::new(vec![0,0,5,0,0,0], vec![]);
+        let mut d = ProjDust3 { pool: &mut pool, ctx: &ctx, rng: &mut s };
+        style22_flying(&p, &w, &mut d);
+        assert_eq!(active(&pool), 1);
+        let t = pool.slot(0);
+        assert_eq!(t.dust_type, 67);
+        assert_eq!(t.alpha, 0);
+        assert!(t.no_gravity);
+        // vel.x = (5*0.1) * 0.3 = 0.15.
+        assert!((t.velocity.x - 0.15).abs() < 1e-5);
     }
 }

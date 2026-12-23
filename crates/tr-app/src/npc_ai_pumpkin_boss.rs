@@ -242,7 +242,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         }
     }
     // `:33288-33310` — the horizontal damp above the player and the
-    // `(vx*20 ± num836)/21` approach.
+    // `(vx*20 ± num891)/21` approach.
     if (cx - pcx).abs() < 50.0 {
         flag61 = true;
     }

@@ -1113,6 +1113,7 @@ pub(crate) fn player_lights(
     out.extend(magiluminescence_lights(p, world));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
     out.extend(mount_light(p, world));
+    out.extend(golf_cart_lights(p, world));
     out.extend(mount_aim_lights(p));
     if let Some((x, y, rgb)) = p.hover_light {
         // `Mount.Hover`'s type 7 tile light (`Mount.cs:3516-3531`), written by
@@ -1250,6 +1251,53 @@ fn mount_aim_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             }
         }
         _ => {}
+    }
+    out
+}
+
+/// `Mount.UpdateFrame_GolfCart` (`Mount.cs:4672`) — `EmitGolfCartlight`
+/// (`:4693-4711`): while the Golf Cart (17) is active, five `PlotTileLine`
+/// rays (8 px wide, 200 px long, angles `base + π/32 * (i - 2)` with base 0
+/// facing right / π facing left) start at `Bottom + (direction * 40, -20)`
+/// and cast `CastLightOpen_StopForSolids_ScaleWithDistance` with
+/// `v3_1 = (0.7, 0.7, 0.7)`, origin `worldLocation.ToTileCoordinates()`
+/// (`>> 4`) and `f_1 = 200 / 16 = 12.5`. Runs every tick (RNG-free).
+pub(crate) fn golf_cart_lights(
+    p: &Player,
+    world: &tr_core::world::World,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let mut out = Vec::new();
+    if !p.mount.is_active() || p.mount.kind() != 17 {
+        return out;
+    }
+    let dir = p.facing;
+    let bottom = Vec2::new(p.x + p.width * 0.5, p.y + p.height);
+    let location = bottom + Vec2::new(dir as f32 * 40.0, -20.0); // `:4672`/`:4693`
+    let base = if dir == -1 { std::f32::consts::PI } else { 0.0 }; // `:4695-4699`
+    let num2 = std::f32::consts::PI / 32.0; // `:4700`
+    let num3 = 5; // `:4701`
+    let num4 = 200.0f32; // `:4702`
+    let env = crate::tile_lights::CastLightEnv {
+        rgb: [0.7, 0.7, 0.7], // `:4705` — v3_1
+        // `:4703` — v2_1 = worldLocation.ToTileCoordinates().ToVector2() (`>> 4`).
+        origin: Vec2::new(
+            ((location.x as i32) >> 4) as f32,
+            ((location.y as i32) >> 4) as f32,
+        ),
+        range: num4 / 16.0, // `:4704` — f_1
+    };
+    for i in 0..num3 {
+        let angle = base + num2 * (i as f32 - (num3 / 2) as f32); // `:4708`
+        let vector = Vec2::new(angle.cos(), angle.sin());
+        let end = location + vector * num4;
+        crate::storm_lightning::plot_tile_line(
+            (location.x as f64, location.y as f64),
+            (end.x as f64, end.y as f64),
+            8.0, // `:4709`
+            &mut |tx, ty| {
+                crate::tile_lights::cast_light_open_stop_scale(world, tx, ty, &env, &mut out)
+            },
+        );
     }
     out
 }
@@ -1434,6 +1482,27 @@ mod tests {
         assert!(mount_light(&p, &w).is_none());
         p.y = 1761.0;
         assert_eq!(mount_light(&p, &w), Some((10, 111, [0.5, 0.1, 0.1])));
+    }
+
+    #[test]
+    fn the_golf_cart_headlight_casts_five_rays() {
+        // `Mount.cs:4672`/`:4693-4711` — the every-tick `EmitGolfCartlight`.
+        let w = World::new("t".into(), 64, 800);
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        assert!(golf_cart_lights(&p, &w).is_empty(), "no mount -> no light");
+        p.mount.set_mount(17, false);
+        let lights = golf_cart_lights(&p, &w);
+        assert!(!lights.is_empty(), "the Golf Cart headlight lights open tiles");
+        assert!(
+            lights.iter().all(|(_, _, c)| c[0] >= 0.7 * 0.65 - 1e-6 && c[0] <= 0.7 + 1e-6
+                && (c[0] - c[1]).abs() < 1e-6 && (c[0] - c[2]).abs() < 1e-6),
+            "CastLightOpen_StopForSolids_ScaleWithDistance scales (0.7, 0.7, 0.7) by 0.65..1"
+        );
+        p.mount.set_mount(5, false); // Bee: no headlight
+        assert!(golf_cart_lights(&p, &w).is_empty());
     }
 
     #[test]

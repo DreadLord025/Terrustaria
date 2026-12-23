@@ -137,8 +137,11 @@ pub struct World {
     pub tree_shakes: Vec<(i32, i32)>,
     /// Y of the first solid tile at the center of the map (approx. spawn altitude).
     pub spawn_y: i32,
-    /// The bed spawn override (`Player.SpawnX/SpawnY`, `Player.cs:54635`'s
-    /// `ChangeSpawn`) — `None` = the generated spawn (`RemoveSpawn` clears).
+    /// The bed spawn override (`Player.SpawnX/SpawnY`, `Player.cs:55358-55394`
+    /// `ChangeSpawn` / `:55334-55356` `RemoveSpawn`) — `None` = the generated
+    /// spawn. A port-only `.trwld` field: the C# keeps it in the *player*
+    /// file's `spX/spY` rows (`Player.cs:55607-55610`, `:56324-56335`); the
+    /// app syncs the two sides on save/load.
     pub bed_spawn: Option<(i32, i32)>,
     /// `ExtraSpawnPointManager.extraSpawnPoints` (`WorldFile.cs:1425` write /
     /// `:2501` read, v297+; `ExtraSpawnPointManager.cs:436-456`): the team-based
@@ -257,13 +260,15 @@ pub struct World {
     /// (`WorldFile.cs:1256-1259`). Distinct from `forest_bg_styles` (the treeBG1..4
     /// setBG styles) — the C# keeps them as two separate arrays.
     pub tree_style: [i32; 4],
-    /// `WorldGen.TreeTops._variations` (`TreeTopsInfo.cs:45`, 13 areas —
-    /// `AreaId.Count` `:41`). The network `7 WorldInfo` body carries one byte
-    /// per area (`SyncSend`, `:70-76`); `CopyExistingWorldInfo` (`:222-237`)
-    /// seeds 0..3 from `tree_style` and 4..12 from the biome `setBG` styles.
-    /// Recorded by R-L7-2 so the wire value survives on a client and is the
-    /// look-up source for [`crate::tree`]'s future variation render.
-    pub tree_tops: [u8; 13],
+    /// `WorldGen.TreeTops._variations` (`TreeTopsInfo.cs:40`, `int[]`, 13 areas —
+    /// `AreaId.Count` `:37`). The C# keeps arbitrary `int32` through `Load`/`Save`
+    /// (`:42-63`, no clamp), so the field is `[i32; 13]`; only the network
+    /// `7 WorldInfo` body casts to one byte per area (`SyncSend`, `:65-71`).
+    /// `CopyExistingWorldInfo` (`:217-232`) seeds 0..3 from `tree_style` and
+    /// 4..12 from the biome `setBG` styles. Recorded by R-L7-2 so the wire
+    /// value survives on a client and is the look-up source for
+    /// [`crate::tree`]'s future variation render.
+    pub tree_tops: [i32; 13],
     /// `WorldGen.treeBG1..4` (`setBG` slots 0/10/11/12): the four pairwise-distinct
     /// forest tree-set styles rolled by `RandomizeBackgrounds`
     /// (`WorldGen.cs:7949-7968`). `SetForestBGSet` (`WorldGen.cs:7639-7768`) expands
@@ -306,6 +311,15 @@ pub struct World {
     pub snow_bg_style: u8,
     pub desert_bg_style: u8,
     pub ocean_bg_style: u8,
+    /// Runtime-only atlas-overflow mask (`build_atlas_inner`'s 8192 guard):
+    /// bit `slot - 1` set means the surface bg slot was reverted to slot-0
+    /// for atlas packing/rendering because its sheets overflow the strict
+    /// 8192 px page layer. Never persisted: the `*_bg_style` bytes above stay
+    /// the world's real styles (save.rs / `.wld` / net info round-trip them
+    /// unchanged); only the render lookups fall back to the slot-0 sheets
+    /// (`surface_bg_style`), matching the C# where surface bgs draw outside
+    /// the tile atlas (S1-G-13).
+    pub bg_atlas_revert: u16,
     /// Y of the first solid tile in each column (background/sky horizon).
     pub column_surface: Vec<i32>,
     /// Chunk grid size (`ceil(width / CHUNK) * ceil(height / CHUNK)`).
@@ -944,6 +958,12 @@ pub struct World {
     /// Betsy summon latch (`SummonBetsy`, `:916`); `StartInvasion` clears
     /// it (`:270`).
     pub dd2_betsy_spawned: bool,
+    /// `DD2Event._deadGoblinSpots` (`DD2Event.cs:78`): the dead goblins'
+    /// `Bottom` points (`AnnounceGoblinDeath`, `:695-698`) that the Dark
+    /// Mage's `CanRaiseGoblinsHere` / `RaiseGoblins` (`:700-752`) consume.
+    /// Cleared at `StartInvasion` (`:268`), `StopInvasion` (`:303`) and on
+    /// the tier-1 wave-4 status lookup (`:992`). Runtime-only.
+    pub dd2_dead_goblin_spots: Vec<(f32, f32)>,
     pub invasion_type: i32,
     /// `Main.invasionSizeStart` (`Main.cs:64457`): the initial invasion
     /// points (`invasion_size` rides the Goblin Army block's field).
@@ -1475,6 +1495,7 @@ impl World {
             snow_bg_style: 0,
             desert_bg_style: 0,
             ocean_bg_style: 0,
+            bg_atlas_revert: 0,
             column_surface: Vec::new(),
             chunks_x: 0,
             chunks_y: 0,
@@ -1546,6 +1567,7 @@ impl World {
             dd2_downed_t3: false,
             dd2_crystal_drops: crate::dd2_victory::CrystalDropState::default(),
             dd2_betsy_spawned: false,
+            dd2_dead_goblin_spots: Vec::new(),
             tower_shield_solar: 0,
             tower_shield_vortex: 0,
             tower_shield_nebula: 0,
@@ -2963,40 +2985,71 @@ impl World {
         }
     }
 
+    /// The runtime `setBG` style this world renders with: the persisted byte,
+    /// or 0 when the atlas-overflow guard reverted the slot for this world
+    /// (`bg_atlas_revert`). The persisted `*_bg_style` fields are never
+    /// touched by the guard, so saves keep the real styles.
+    pub fn surface_bg_style(&self, slot: i32) -> u8 {
+        if (1..=8).contains(&slot) && self.bg_atlas_revert & (1 << (slot - 1)) != 0 {
+            return 0;
+        }
+        match slot {
+            1 => self.corrupt_bg_style,
+            2 => self.jungle_bg_style,
+            3 => self.snow_bg_style,
+            4 => self.hallow_bg_style,
+            5 => self.crimson_bg_style,
+            6 => self.desert_bg_style,
+            7 => self.ocean_bg_style,
+            8 => self.mushroom_bg_style,
+            _ => 0,
+        }
+    }
+
+    /// Applies the atlas-overflow guard's slot-0 revert to the render lookups
+    /// only (never the persisted style bytes).
+    pub fn revert_surface_bg_for_atlas(&mut self, slots: &[i32]) {
+        for &slot in slots {
+            if (1..=8).contains(&slot) {
+                self.bg_atlas_revert |= 1 << (slot - 1);
+            }
+        }
+    }
+
     /// The three `Background_<id>` textures of the corrupt surface style
     /// (`WorldGen.setBG` case 1).
     pub fn corrupt_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(1, self.corrupt_bg_style as i32).unwrap()
+        surface_bg_texture_ids(1, self.surface_bg_style(1) as i32).unwrap()
     }
     pub fn jungle_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(2, self.jungle_bg_style as i32).unwrap()
+        surface_bg_texture_ids(2, self.surface_bg_style(2) as i32).unwrap()
     }
     pub fn hallow_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(4, self.hallow_bg_style as i32).unwrap()
+        surface_bg_texture_ids(4, self.surface_bg_style(4) as i32).unwrap()
     }
     pub fn crimson_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(5, self.crimson_bg_style as i32).unwrap()
+        surface_bg_texture_ids(5, self.surface_bg_style(5) as i32).unwrap()
     }
     pub fn mushroom_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(8, self.mushroom_bg_style as i32).unwrap()
+        surface_bg_texture_ids(8, self.surface_bg_style(8) as i32).unwrap()
     }
     /// The three pine-line textures of the snow surface style
     /// (`WorldGen.setBG` case 3).
     pub fn snow_bg(&self) -> [i32; 3] {
-        surface_bg_texture_ids(3, self.snow_bg_style as i32).unwrap()
+        surface_bg_texture_ids(3, self.surface_bg_style(3) as i32).unwrap()
     }
     /// The snow far/near mountain pair (`Main.snowMntBG`).
     pub fn snow_mountains(&self) -> [i32; 2] {
-        snow_mountain_texture_ids(self.snow_bg_style as i32)
+        snow_mountain_texture_ids(self.surface_bg_style(3) as i32)
     }
     /// The four desert variants (`Main.desertBackgroundSet`): Pure, Corrupt,
     /// Crimson, Hallow.
     pub fn desert_bg_set(&self) -> [[i32; 3]; 4] {
-        desert_bg_set(self.desert_bg_style as i32)
+        desert_bg_set(self.surface_bg_style(6) as i32)
     }
     /// `Main.oceanBG` for this world's ocean style.
     pub fn ocean_bg(&self) -> i32 {
-        ocean_bg_texture_id(self.ocean_bg_style as i32)
+        ocean_bg_texture_id(self.surface_bg_style(7) as i32)
     }
 }
 

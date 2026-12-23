@@ -691,7 +691,7 @@ mod tests {
     }
 
     /// The 25 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer (the line/slot arithmetic in
+    /// the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc).
     #[test]
     fn the_wave_b_frame_counts_match_the_main_initializer() {
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(rows, [2, 2, 3, 3, 3, 4]);
         assert_eq!(s.counter, 0.0);
         assert_eq!(s.sprite_dir, 1);
-        // Row 15 + one step = 16 → the wrap to 2 (`:69581-69584`).
+        // Row 15 + one step = 16 → the wrap to 2 (`:70496-70499`).
         s.row = 15;
         s.counter = 6.0;
         find_frame_b(FindFrameKind::Mummy, &mut s, &i);
@@ -894,7 +894,7 @@ mod tests {
         let ground = FrameInput { vy: 0.0, ..open };
         find_frame_b(FindFrameKind::Mimic, &mut s, &ground);
         assert_eq!((s.row, s.counter), (4, 11.0));
-        // The biome banks (`:73507-73514`).
+        // The biome banks (`:74455-74462`).
         let mut hallow = FrameInput { vy: -1.0, ..open };
         hallow.ai[3] = 2.0;
         let mut s2 = FrameState::default();
@@ -972,7 +972,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The Skeleton Archer / Icy Merman (`NPC.cs:76017-76098`): the shot
+    /// The Skeleton Archer / Icy Merman (`NPC.cs:76969-77050`): the shot
     /// pose pins `(int)ai[2]`, the walk climbs rows 6..19 at `|vx| * 3`,
     /// the air holds row 0.
     #[test]

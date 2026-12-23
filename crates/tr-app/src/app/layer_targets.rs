@@ -100,6 +100,10 @@ pub(crate) struct LayerFrame<'a> {
     pub orb_ctx: &'a tr_core::particles::SpawnCtx,
     /// `Main.gamePaused` (`Main.cs:38427`).
     pub game_paused: bool,
+    /// `TileDrawing._rand` (`TileDrawing.cs:104/:191`): the App's persistent
+    /// `UnifiedRandom` stand-in, shared by the foliage leaf/light gates and
+    /// the drip gate (c20045-c20057).
+    pub tile_draw_rand: &'a mut tr_core::UnifiedRandom,
     /// The frame's world camera (the view centre) + zoom + backbuffer size.
     pub camera: Vec2,
     pub zoom: f32,
@@ -738,6 +742,7 @@ fn draw_tile_pass(
         frame.temporary_animations,
         // The live path's perspective player is `frame.player`.
         None,
+        frame.tile_draw_rand,
     )
 }
 

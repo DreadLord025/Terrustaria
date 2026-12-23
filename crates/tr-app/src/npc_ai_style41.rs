@@ -78,7 +78,7 @@
 //!   reached from `UpdateCollision` `:93809-93819`) is split across the
 //!   port: the sim's post-AI (`world_sim/npcs.rs:14339-14383`)
 //!   `ambient_sound::water_collision_sounds_with_effects` /
-//!   `water_collision_tail` pass (`ambient_sound.rs:1639-2130`) owns the
+//!   `water_collision_tail` pass (`ambient_sound.rs:1639-2126`) owns the
 //!   entry/exit `PlaySound(19)`
 //!   cue, the `wetCount` arm/decrement, the per-liquid latches and the
 //!   exit `velocity.X *= 0.5f` (one-tick-late residual, a05-S05-108-3);
@@ -207,7 +207,7 @@ pub fn style41_step(
     // and the exit `velocity.X *= 0.5f` (`:94462`) — is owned by the
     // sim's post-AI `ambient_sound::water_collision_sounds_with_effects`
     // / `water_collision_tail` pass (`world_sim/npcs.rs:14339-14383`,
-    // `ambient_sound.rs:1639-2130`), which runs for these kinds
+    // `ambient_sound.rs:1639-2126`), which runs for these kinds
     // (`no_tile_collide` is false) and spawns the dust bursts with the
     // `DustPool` + `water_style` seam on the caller's `UpdateNPCs` stream.
     let (w, h) = npc.size();
@@ -1446,5 +1446,23 @@ mod tests {
         let act: Vec<usize> = (0..6000).filter(|&i| pool.slot(i).active).collect();
         assert_eq!(act.len(), 72, "8 + 32×2 dusts (the permissive pool never culls)");
         assert_eq!(n.ai[2], 9.0, "the head decrement ran first");
+    }
+
+    /// c11023 — the windup distance and the Derpling hover use the LIVE
+    /// player hitbox (`NPC.cs:30262-30263`/`:30351`), not the stock
+    /// 20x42 constants: a mounted-size box (14x8) still yields the exact
+    /// 800 px distance → (int)(400/800 × 10) = 5 bonus.
+    #[test]
+    fn audit4_c11023_the_windup_distance_uses_the_live_player_box() {
+        let w = arena();
+        let mut n = hopper(174, 80.0 * 16.0);
+        let (cx, cy) = n.center();
+        let mut player = player_at(&w, cx + 800.0 - 14.0 * 0.5, cy - 8.0 * 0.5);
+        player.width = 14.0;
+        player.height = 8.0;
+        n.ai[2] = 1.0;
+        n.ai[0] = -1000.0;
+        style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.ai[0], -1000.0 + 5.0 + 5.0, "live 14x8 box: dist 800 → bonus 5");
     }
 }

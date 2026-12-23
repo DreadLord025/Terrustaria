@@ -14,13 +14,16 @@
 //! def 35). The port ships all three (`NpcKind::TheDestroyer/Body/Tail`);
 //! the machine stays **type-parameterised** (`DestroyerCtx::npc_type`).
 //!
-//! Determinism: the machine's only `Main.rand` draws are the body's laser
-//! cadence — `Next(4)` (`NPC.cs:50446`) and `Next(1400, 26000)` (`:50447`)
-//! **every tick** (the threshold comparison draws even when it fails), then
-//! four `Next(-20, 21)` draws (`:50454`, `:50455`, `:50460`, `:50461`) only
-//! inside the `Collision.CanHit` gate, in that order. All take the caller's
-//! [`UnifiedRandom`] (the exact `Main.rand` stream) in source order. The
-//! witness tests replay the stream draw-for-draw against a clone.
+//! Determinism: the machine's `Main.rand` draws are, in source order, the
+//! fade-in dust — two `Dust.NewDust` (type 182) draws per fading tick while
+//! `alpha != 0` (head always, link when parent `alpha < 128`; `NPC.cs:50387-
+//! 50392`) — then the body's laser cadence: `Next(4)` (`NPC.cs:50446`) and
+//! `Next(1400, 26000)` (`:50447`) **every tick** (the threshold comparison
+//! draws even when it fails), then four `Next(-20, 21)` draws (`:50454`,
+//! `:50455`, `:50460`, `:50461`) only inside the `Collision.CanHit` gate, in
+//! that order. All take the caller's [`UnifiedRandom`] (the exact
+//! `Main.rand` stream) in source order. The witness tests replay the stream
+//! draw-for-draw against a clone.
 //!
 //! Pool indices: the C# reads `Main.npc[(int)this.ai[1]]` (the previous
 //! segment) and walks the Mech Queen chain over the 200-slot `Main.npc`
@@ -82,8 +85,9 @@ pub struct MechQueenPose {
 /// difficulty-gated machines, `npc.rs`).
 #[derive(Clone, Debug)]
 pub struct DestroyerCtx {
-    /// `this.type` — 134 (head) / 135 (body) / 136 (tail). The port's only
-    /// family kind is `NpcKind::TheDestroyer` → 134.
+    /// `this.type` — 134 (head) / 135 (body) / 136 (tail), mapped from
+    /// `NpcKind::TheDestroyer` / `_Body` / `_Tail` by
+    /// [`family_npc_type`].
     pub npc_type: i32,
     /// `base.whoAmI` — this NPC's index in the pool slice.
     pub who_am_i: i32,
@@ -233,10 +237,11 @@ pub fn probe_launch_on_hit(
     n: &mut Npc,
     rng: &mut dyn tr_core::loot::DropRng,
     mech_queen_up: bool,
+    net_mode: i32,
 ) -> Option<(f32, f32)> {
-    // `:90487` — type 135, alive, host (`Main.netMode != 1`; the port is
-    // single-player).
-    if n.kind != NpcKind::TheDestroyerBody || n.hp <= 0 {
+    // `:90487` — type 135, alive, host (`Main.netMode != 1`): a client never
+    // draws, never sets `ai[2]` and never spawns the Probe.
+    if n.kind != NpcKind::TheDestroyerBody || n.hp <= 0 || net_mode == 1 {
         return None;
     }
     let max_value = if mech_queen_up { 50 } else { 25 };
@@ -286,7 +291,9 @@ pub fn rotated_by(px: f32, py: f32, radians: f64, cx: f32, cy: f32) -> (f32, f32
     let num2 = radians.sin() as f32;
     let vx = px - cx;
     let vy = py - cy;
-    (cx + vx * num - vy * num2, cy + vx * num2 + vy * num)
+    // `result.X += vector.X * num - vector.Y * num2` (`Utils.cs:1750-1751`):
+    // the rotated offset is computed first, then added to the centre.
+    (cx + (vx * num - vy * num2), cy + (vx * num2 + vy * num))
 }
 
 /// `NPC.GetMechQueenCenter` (`NPC.cs:51560-51567`): `IsMechQueenUp && type ==
@@ -449,7 +456,9 @@ pub fn destroyer_step(
             let link = usize::try_from(num3)
                 .ok()
                 .and_then(|i| npcs.get(i))
-                .and_then(|n| family_type(n).map(|t| (t, n.ai[1])));
+                // `:50353` — `active`: a dead/despawned link is not a chain
+                // member (the port models activity as `hp > 0`).
+                .and_then(|n| if n.hp > 0 { family_type(n).map(|t| (t, n.ai[1])) } else { None });
             match link {
                 Some((t, next)) => {
                     num += 1;
@@ -2179,7 +2188,7 @@ mod tests {
         let mut anchor = None;
         for _ in 0..1000 {
             let d = witness.next_max(25);
-            anchor = probe_launch_on_hit(&mut body, &mut rng, false);
+            anchor = probe_launch_on_hit(&mut body, &mut rng, false, 0);
             assert_eq!(rng, witness, "one Next(25) per gated roll");
             if anchor.is_some() {
                 assert_eq!(d, 0, "the launch fires on the 0 roll");
@@ -2195,12 +2204,12 @@ mod tests {
         assert_eq!(ay, (500.0 + 47.0) as i32 as f32);
         // After the launch: NO draws (the ai[2] gate short-circuits).
         let before = rng.clone();
-        assert!(probe_launch_on_hit(&mut body, &mut rng, false).is_none());
+        assert!(probe_launch_on_hit(&mut body, &mut rng, false, 0).is_none());
         assert_eq!(rng, before, "the launched body never draws");
         // The head and the tail never roll (`:90487`'s type gate).
         let mut h = head(500.0, 500.0);
         let before = rng.clone();
-        assert!(probe_launch_on_hit(&mut h, &mut rng, false).is_none());
+        assert!(probe_launch_on_hit(&mut h, &mut rng, false, 0).is_none());
         assert_eq!(rng, before);
     }
 
@@ -2504,9 +2513,17 @@ mod tests {
     fn s1_d_3_s37_the_driver_threads_the_session_difficulty() {
         let w = air();
         let players = [cand(1000.0, 500.0)];
-        let h = head(500.0, 500.0);
+        // The chain already spawned (ai[0] != 0) and the body is linked to
+        // the head (same worm_id, seg 1 -> parent seg 0): no 81-link spawn
+        // and no orphan branch, so only the difficulty remap is exercised.
+        let mut h = head(500.0, 500.0);
+        h.ai[0] = 1.0;
+        h.worm_id = 7;
+        h.seg_index = 0;
         let mut body = Npc::new(NpcKind::TheDestroyerBody, 500.0, 548.0, 1, 0.0);
         body.hp = body.max_hp;
+        body.worm_id = 7;
+        body.seg_index = 1;
         body.local_ai[0] = 30000.0; // above any cadence threshold
         let mut npcs = vec![h, body];
         let mut rng = UnifiedRandom::new(42);
@@ -2516,12 +2533,20 @@ mod tests {
         let events = destroyer_family_step_with_difficulty(
             &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 2.0,
         );
+        assert_eq!(npcs.len(), 2, "no chain spawn (ai[0] != 0)");
+        assert!(
+            events.iter().all(|(_, e)| e.spawn_segments.is_none()),
+            "no spawn_segments event"
+        );
         let ev = events
             .iter()
             .find(|(i, _)| *i == 1)
             .map(|(_, ev)| *ev)
             .expect("the struck body runs");
         assert_eq!(ev.laser.expect("the sight line is clear").damage, 18);
+        assert!(!ev.wants_death, "the linked body is not an orphan");
+        assert_eq!(npcs[1].hp, npcs[1].max_hp, "the linked body stays alive");
+        assert!(npcs[0].hp > 0, "the head stays alive");
     }
 
     /// `NPC.cs:50561-50569` + `:91541-91544` — the dawn loop sets
@@ -2709,6 +2734,7 @@ mod tests {
         // `ai[3] = 1` adds +2: 356 + 1 + 2 = 359 < 360 does not fire.
         let mut n = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
         n.hp = n.max_hp;
+        n.ai[2] = 1.0; // the live 134 head's slot (ProbeHead.index)
         n.ai[3] = 1.0;
         n.local_ai[0] = 356.0;
         assert!(probe_step_with_env(&mut n, &w, &players, &env).is_none());
@@ -2716,6 +2742,7 @@ mod tests {
         // 357 + 1 + 2 = 360 fires the lead-homing shot.
         let mut n2 = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
         n2.hp = n2.max_hp;
+        n2.ai[2] = 1.0;
         n2.ai[3] = 1.0;
         n2.local_ai[0] = 357.0;
         let env_home = ProbeEnv {
@@ -2727,6 +2754,19 @@ mod tests {
         assert_eq!(n2.local_ai[0], 0.0);
         assert_eq!(shot.proj_type, 84);
         assert_eq!(shot.damage, 25);
+        // Queen up but no live 134 head (ai[2] = 0): C# clears ai[3]
+        // before the cadence, so no +2: 356 -> 357 -> 358, no shot.
+        let env_nohead =
+            ProbeEnv { mech_queen_up: true, difficulty: 1.0, ..ProbeEnv::default() };
+        let mut nh = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        nh.hp = nh.max_hp;
+        nh.ai[3] = 1.0;
+        nh.local_ai[0] = 356.0;
+        assert!(probe_step_with_env(&mut nh, &w, &players, &env_nohead).is_none());
+        assert_eq!(nh.ai[3], 0.0, "no live head clears ai[3] (:51103-51110)");
+        assert_eq!(nh.local_ai[0], 357.0, "cleared ai[3] gets no +2");
+        assert!(probe_step_with_env(&mut nh, &w, &players, &env_nohead).is_none());
+        assert_eq!(nh.local_ai[0], 358.0, "1/tick after the clear, no shot");
         // targetData.Center (1010, 521) - probe Center (515, 515) - v * 20.
         let dx = 1010.0f32 - 515.0 - 1.5 * 20.0;
         let dy = 521.0f32 - 515.0 - (-0.5) * 20.0;
@@ -2873,7 +2913,7 @@ mod tests {
         let mut anchor = None;
         for _ in 0..1000 {
             let d = witness.next_max(50);
-            anchor = probe_launch_on_hit(&mut body, &mut rng, true);
+            anchor = probe_launch_on_hit(&mut body, &mut rng, true, 0);
             assert_eq!(rng, witness, "one Next(50) per gated roll under the Queen");
             if anchor.is_some() {
                 assert_eq!(d, 0, "the launch fires on the 0 roll");
@@ -2882,6 +2922,14 @@ mod tests {
         }
         assert!(anchor.is_some(), "a 0 rolls within 1000 tries");
         assert_eq!(body.ai[2], 1.0);
+        // `:90487` — a client (`Main.netMode == 1`) never draws or launches.
+        let mut client_body = head(500.0, 500.0);
+        client_body.kind = NpcKind::TheDestroyerBody;
+        let before = rng.clone();
+        assert!(probe_launch_on_hit(&mut client_body, &mut rng, true, 1).is_none());
+        assert_eq!(rng, before, "the client leaves the stream untouched");
+        assert_eq!(client_body.ai[2], 0.0);
+        assert!(!client_body.net_update);
     }
 
     /// `NPC.cs:51512-51515` + `Main.cs:64539-64546` — the Probe day sink

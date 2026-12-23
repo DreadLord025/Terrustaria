@@ -914,6 +914,12 @@ impl ApplicationHandler for App {
                 // drawn frames here (K8-21). The pressed keys feed the same
                 // pass on the event path.
                 self.front_keyboard_tick();
+                // The focused search bar / legacy-menu text field runs
+                // `Main.GetInputText` every frame too (`UISearchBar.cs:145-
+                // 167`, `Main.cs:49894`/`:50017`/`:52114`/`:52277`): its
+                // held-Backspace machine counts drawn frames here
+                // (c2099/c2100).
+                self.text_field_tick();
                 self.frame();
                 // `IssueReportsIndicator.Draw` checks the HELD `Main.mouseLeft`
                 // inside the hover every drawn frame (`:60-70`); the press-edge
@@ -1332,6 +1338,13 @@ impl ApplicationHandler for App {
                         p.y as f32 / 60.0 * crate::ui::char_select::WHEEL_STEP
                     }
                 };
+                // c2081 — `Player.Update`'s fullscreen-map zoom reads the
+                // per-update sum `PlayerInput.ScrollWheelDelta` and applies a
+                // single multiplier (`Player.cs:25369-25377`), so queue the
+                // raw delta here and flush it once per player update
+                // (`flush_map_wheel_zoom`); two notches in one update give
+                // `1 + 2*0.3 = 1.6`, not `1.3^2`.
+                self.map_wheel_pending += raw;
                 let (acc_frame, mut accum) = self.wheel_accum;
                 if acc_frame != self.frame_count {
                     accum = 0.0;
@@ -1535,9 +1548,12 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if self.map.as_ref().is_some_and(|m| m.open) {
-                    // `Player.cs:25190-25197`: while the map is fullscreen the wheel
-                    // zooms it instead of cycling the hotbar.
-                    self.map_wheel_zoom(d);
+                    // `Player.cs:25190-25197` / `:25369-25377`: while the map
+                    // is fullscreen the wheel zooms it instead of cycling the
+                    // hotbar. c2081 — the raw delta was queued above
+                    // (`map_wheel_pending`) and is applied once per player
+                    // update by `flush_map_wheel_zoom`, matching the C#
+                    // per-update `PlayerInput.ScrollWheelDelta` sum.
                 } else if self.capture.interface.active {
                     // `Player.cs:25199-25202`: Camera mode owns the wheel
                     // (`CaptureManager.Instance.Scrolling()` →
@@ -1672,7 +1688,7 @@ impl ApplicationHandler for App {
                             crate::debug_panel::end_drag(self);
                             // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`):
                             // the wheel bar's drag latch clears on release.
-                            self.emote_scroll_drag = None;
+                            self.emote_scrollbar_release();
                             // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`):
                             // the achievements bar's drag latch clears on
                             // release (the front screens' twin rides above).
@@ -1857,11 +1873,6 @@ impl ApplicationHandler for App {
                 }
                 // The menu reads the pinned pointer when `TR_MOUSE` is set, so
                 // its hover and value-bar drags stay deterministic.
-                let pointer = if self.menu.is_some() || self.front.is_some() {
-                    self.front_pointer()
-                } else {
-                    self.hud_pointer()
-                };
                 let menu_pointer = self.menu_pointer();
                 if let Some(m) = self.menu.as_mut() {
                     let before = m.hover;
@@ -1919,26 +1930,7 @@ impl ApplicationHandler for App {
                 // while the wheel's handle is held the view follows the
                 // pointer — the same latch the front screens use
                 // (`front_scrollbar_drag`).
-                if let Some(offset) = self.emote_scroll_drag {
-                    if self.emotes.menu_open {
-                        let (sw, sh) = self.hud_screen_size();
-                        let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
-                        let sb = crate::ui::emotes::scrollbar_rect(&panel);
-                        let list = crate::ui::emotes::list_rect(&panel, true);
-                        let content = crate::ui::emotes::list_content_height(&self.emotes.groups);
-                        let max = crate::ui::emotes::max_scroll(&self.emotes.groups, &list);
-                        let value = crate::ui::panel::scrollbar_drag_value(
-                            sb,
-                            list[3],
-                            content,
-                            offset,
-                            pointer.y,
-                        );
-                        self.emotes.scroll_to(value, max);
-                    } else {
-                        self.emote_scroll_drag = None;
-                    }
-                }
+                self.emote_scrollbar_drag();
                 // L3-8 — `Mouse3` is only pushed into `PlayerInput.MouseKeys`
                 // (`PlayerInput.cs:1445-1449`); the decompiled source has no
                 // camera consumer (`grep Mouse3`), so vanilla has no
@@ -2717,6 +2709,19 @@ impl App {
                 self.world.width,
                 map::map_wheel_scale(m.scale, notches * 120.0),
             );
+        }
+    }
+
+    /// c2081 — the per-update half of the fullscreen-map wheel zoom
+    /// (`Player.cs:25369-25377`): `PlayerInput.ScrollWheelDelta` is the sum of
+    /// the raw 120-unit detents since the last update
+    /// (`PlayerInput.cs:877-902`, `:1419`), consumed once by `Player.Update`.
+    /// Apply the queued sum with a single multiplier and clear it whatever the
+    /// map state, so nothing accumulates while the map is closed.
+    pub(crate) fn flush_map_wheel_zoom(&mut self) {
+        let pending = std::mem::take(&mut self.map_wheel_pending);
+        if pending != 0.0 && self.map.as_ref().is_some_and(|m| m.open) {
+            self.map_wheel_zoom(pending / crate::ui::char_select::WHEEL_STEP);
         }
     }
 
@@ -3589,65 +3594,52 @@ impl App {
             return;
         }
         if self.journey.search_writing && self.journey_search_drawn() {
-            // c2052 — a held Backspace repeats through `GetInputText`
-            // (`Main.cs:20369-20392`), so the auto-repeat trims like the
-            // press edge.
+            // Winit repeats feed the typed queue through `GetInputText`
+            // (`Main.cs:20347-20363`, 50 UTF-16-unit cap, `UISearchBar.cs:63`);
+            // the held-Backspace machine is polled per frame (`text_field_tick`,
+            // `Main.cs:20369-20387`), never from the OS repeat (c2052/c2100).
             if code == KeyCode::Backspace {
-                self.journey.search.pop();
+                return;
             }
-            if let Some(text) = text {
-                for ch in text.chars() {
-                    if !ch.is_control() && self.journey.search.chars().count() < 50 {
-                        self.journey.search.push(ch);
-                    }
-                }
+            let current = self.journey.search.clone();
+            if let Some(edited) =
+                search_bar_input(&self.physical_keys, &current, code, text, true)
+            {
+                self.journey.search = edited;
             }
             return;
         }
         if crate::ui::crafting::search_focused() {
-            // c2052 — held Backspace repeats (`Main.GetInputText`,
-            // `Main.cs:20369-20392`).
+            // Typed queue only (`text_field_tick` owns the held Backspace).
             if code == KeyCode::Backspace {
-                let mut s = crate::ui::crafting::search_text();
-                s.pop();
-                crate::ui::crafting::set_search_text(&s);
+                return;
             }
-            if let Some(text) = text {
-                let mut s = crate::ui::crafting::search_text();
-                for ch in text.chars() {
-                    if !ch.is_control() && s.chars().count() < 50 {
-                        s.push(ch);
-                    }
-                }
-                crate::ui::crafting::set_search_text(&s);
+            let current = crate::ui::crafting::search_text();
+            if let Some(edited) =
+                search_bar_input(&self.physical_keys, &current, code, text, true)
+            {
+                crate::ui::crafting::set_search_text(&edited);
             }
             return;
         }
         if self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text {
-            // c2052 — held Backspace repeats (`Main.GetInputText`,
-            // `Main.cs:20369-20392`).
+            // Typed queue only (`text_field_tick` owns the held Backspace).
             if code == KeyCode::Backspace {
-                self.bestiary_search_backspace();
+                return;
             }
-            if let Some(text) = text {
-                for ch in text.chars() {
-                    if !ch.is_control() {
-                        self.bestiary_search_character(ch);
-                    }
-                }
+            let current = self.bestiary_ui.search.bar.actual_contents.clone();
+            if let Some(edited) =
+                search_bar_input(&self.physical_keys, &current, code, text, true)
+            {
+                self.bestiary_search_set_text(&edited);
             }
             return;
         }
         if self.menu.is_some() {
-            // A held Backspace repeats into the menu's input screens (winit
-            // delivers auto-repeat as `KeyEvent.repeat`; AUDIT 4 c6568).
+            // The held-Backspace repeat machine is polled per frame
+            // (`text_field_tick`, `Main.cs:20369-20387`); the OS repeat of
+            // Backspace must not pop a second time.
             if code == KeyCode::Backspace {
-                if let Some(m) = self.menu.as_mut() {
-                    let _ = m.key(code);
-                }
-                if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
-                    self.audio.play(cue);
-                }
                 return;
             }
             if let Some(text) = text {
@@ -3706,19 +3698,45 @@ impl App {
         self.mouse_forward_held = false;
         // `TriggersSet.CopyInto`'s left-release arm (`TriggersSet.cs:844-847`).
         self.block_mouse = false;
+        // `Main.mouseLeft` (the legacy menu mirror) and the UI drag latches:
+        // while unfocused `MouseInfo` is all-`Released`
+        // (`PlayerInput.ResetInputsOnActiveStateChange`, `PlayerInput.cs:
+        // 507-529`), so `UserInterface.HandleClick` fires `LeftMouseUp` and
+        // `UIScrollbar.LeftMouseUp` clears `_isDragging`
+        // (`UIScrollbar.cs:145-149`). winit delivers no button-up across the
+        // switch, so clear the same latches here (c2101).
+        if let Some(m) = self.menu.as_mut() {
+            m.mouse_down = false;
+        }
+        self.front_scroll_drag = None;
+        self.achievements_scroll_drag = None;
+        self.emote_scroll_drag = None;
+        self.bestiary_ui.info_scroll_drag = None;
+        self.debug_commands_scroll_drag = None;
+        self.debug_loadouts_scroll_drag = None;
+        self.ingame_options.controls.release_drag();
+        self.craft_scrollbar_release();
+        #[cfg(feature = "debug")]
+        crate::debug_panel::end_drag(self);
+        self.ui_left_press = false;
+        self.ui_left_release = true;
         // `Main.inputText`/`oldInputText` (`PlayerInput.cs:515-516`) and the
         // held-repeat machine (`Main.cs:20089-20107`).
         self.chat.scroll_up_held = false;
         self.chat.scroll_down_held = false;
         self.chat.backspace_held = false;
         self.chat.backspace_held_old = false;
-        // The `release*` latches (`:18420-18423`, `:18450`, `:18471`, `:18512`,
-        // `:18398`) re-arm on the released key.
+        // The search-bar / legacy-menu held-Backspace pair (`Main.cs:20369-20387`).
+        self.text_backspace_old = false;
+        self.text_backspace_repeat = Default::default();
+        // The `release*` latches (`:18702`, `:18730`, `:18751`, `:18792`,
+        // `:18678`) re-arm on the released key.
         self.release_ui = true;
         self.draw_release = true;
         self.net_release = true;
         self.frame_release = true;
         self.alt_enter_latch = true;
+        self.release_inventory = true;
         // Toggle mode: `TryToToggleSmartCursor` returns without touching the
         // wanted flag while `controlSmart` is false (`Player.cs:29055-29062`).
         // Hold mode: the released use button clears it (`:29072-29078`).
@@ -3755,9 +3773,69 @@ impl App {
         self.window_focused
     }
 
+    /// The per-frame `Main.GetInputText` held-Backspace poll (`Main.cs:20369-
+    /// 20387`) for the surfaces whose editor calls `GetInputText` every frame:
+    /// the focused search bars (`UISearchBar.DrawSelf`, `UISearchBar.cs:145-
+    /// 167`: Journey, crafting, bestiary) and the legacy menu input pages
+    /// (`Main.cs:52111-52114`/`:52276-52281`/`:49891-49898`/`:50014-50021`).
+    /// Typed characters and the clipboard chords arrive on the winit event
+    /// edges (`search_bar_input` / `Menu::key_with_modifiers`); like
+    /// `front_keyboard_tick`, only the held-Backspace repeat machine counts
+    /// frames here (c2099/c2100). Returns early while unfocused
+    /// (`!FocusHelper.AllowInputProcessing` defers the whole pass,
+    /// `Main.cs:20016-20019`).
+    fn text_field_tick(&mut self) {
+        if !self.window_focused {
+            return;
+        }
+        let free = !self.chat.open && self.front.is_none();
+        let journey = free && self.journey.search_writing && self.journey_search_drawn();
+        let crafting = free && !journey && crate::ui::crafting::search_focused();
+        let bestiary = free
+            && !journey
+            && !crafting
+            && self.bestiary_open
+            && self.bestiary_ui.search.bar.is_writing_text;
+        let menu = free
+            && !journey
+            && !crafting
+            && !bestiary
+            && self.menu.as_ref().is_some_and(|m| m.editing_text());
+        if !journey && !crafting && !bestiary && !menu {
+            // No text field owns the keyboard: the next focus starts from the
+            // released state (`inputText` re-sampled, `PlayerInput.cs:515-516`).
+            self.text_backspace_old = false;
+            return;
+        }
+        let held = self.physical_keys.contains(&KeyCode::Backspace);
+        let old = self.text_backspace_old;
+        let fire = self.text_backspace_repeat.step(held, old);
+        self.text_backspace_old = held;
+        if !fire {
+            return;
+        }
+        if journey {
+            self.journey.search =
+                crate::ui::search_bar::trim_last_character(&self.journey.search);
+        } else if crafting {
+            let s = crate::ui::crafting::search_text();
+            let trimmed = crate::ui::search_bar::trim_last_character(&s);
+            crate::ui::crafting::set_search_text(&trimmed);
+        } else if bestiary {
+            self.bestiary_search_backspace();
+        } else if menu {
+            if let Some(m) = self.menu.as_mut() {
+                let _ = m.key(KeyCode::Backspace);
+            }
+            if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
+                self.audio.play(cue);
+            }
+        }
+    }
+
     /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18665-18680`): the
     /// Alt+Enter chord toggles fullscreen once while held (`toggleFullscreen`
-    /// `Main.cs:1853` is the press-edge latch) and clears `chatRelease` so the
+    /// `Main.cs:1961` is the press-edge latch) and clears `chatRelease` so the
     /// same Enter never opens the chat. `pressed` is the winit edge; the latch
     /// re-arms only when the chord is NOT held (the C# else-arm), and the Alt
     /// state comes from the raw [`App::physical_keys`] set so an open chat
@@ -4140,7 +4218,7 @@ impl App {
         }
     }
 
-    /// `Player.cs:28833-28839` hold mode (`SmartCursorHoldCanReleaseMidUse`
+    /// `Player.cs:29068-29082` hold mode (`SmartCursorHoldCanReleaseMidUse`
     /// false): once no Smart input is held (the joined `pressedKeys + MouseKeys`
     /// list, `PlayerInput.cs:1511-1539`) and the use button is up, the wanted
     /// state clears.
@@ -4330,28 +4408,73 @@ impl App {
             // text empties (`:33534`) and ONE `PlaySound(11)`
             // (`:33537`); no inventory toggle (W4-f22).
             crate::signs::close_sign(self, false);
-        } else if self.crafting_open && self.inventory_open {
+        } else if self.crafting_open {
             // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
-            // (`Player.cs:5025-5028`): `NewCraftingUI.Close()` drops
-            // `Main.playerInventory` AND hides the modern panel,
-            // playing 11 (`NewCraftingUI.cs:860-875`). Re-opening the
-            // inventory then shows the classic list until the panel is
-            // opened again. L3-14. (`App::new` seeds `crafting_open`
-            // as the preferred panel while the inventory is closed, so
-            // the boot state must fall through to the open arm below.)
+            // (`Player.cs:5020-5023`): the gate is `Visible` ALONE, no
+            // `playerInventory` condition (c2115). `NewCraftingUI.Close()`
+            // drops `Main.playerInventory` AND hides the modern panel,
+            // playing 11 (`NewCraftingUI.cs:866-881`).
             self.crafting_open = false;
             self.inventory_open = false;
             self.audio.play_menu("Menu_Close");
+        } else if self.inventory_open {
+            // `Player.ToggleInv`'s close arm (`Player.cs:5028-5067`):
+            // `Main.playerInventory = false`, `CraftingUI.ClearHacks()` (no
+            // port state), channel clear with a held cursor stack, the
+            // `ResetInventoryState()` hover/equip reset, sound 11, then the
+            // `HighlightNewItems` `newAndShiny` sweep (c2116/c2117).
+            self.inventory_open = false;
+            self.reset_inventory_state(); // `:5039` → `Main.cs:3429-3447`
+            // `CraftingUI.ClearHacks()` / `tileEntityAnchor.Clear()`: no port
+            // state (the anchor lives on the network player snapshot).
+            if let Some(p) = self.player.as_mut() {
+                if p.channel && !self.mouse_item.is_air() {
+                    p.channel = false; // `:5032-5035`
+                }
+            }
+            self.audio.play_menu("Menu_Close"); // `:5051`
+            if self.settings.highlight_new_items {
+                self.new_and_shiny = [false; crate::inv::INV_SLOTS]; // `:5052-5059`
+            }
         } else {
-            self.inventory_open = !self.inventory_open;
-            // W4-e10 — `ToggleInv`'s close arm plays 11
-            // (`Player.cs:5056`); the open arm's `OpenInventory()`
-            // plays 10 (`Player.cs:5087`, `quiet` false).
-            self.audio.play_menu(if self.inventory_open {
-                "Menu_Open"
-            } else {
-                "Menu_Close"
-            });
+            // `OpenInventory()` (`Player.cs:5074-5084`): `playerInventory =
+            // true`, `Main.ResetInventoryState()`, sound 10 (`quiet` false).
+            self.inventory_open = true;
+            self.reset_inventory_state(); // `:5077`
+            self.audio.play_menu("Menu_Open"); // `:5082`
+        }
+    }
+
+    /// `Main.ResetInventoryState` (`Main.cs:3429-3447`): clears the hover
+    /// latches and resets `EquipPageSelected = 0` on inventory open and close
+    /// (`Player.OpenInventory` `:5077`, `Player.ToggleInv` `:5039`, c2116).
+    fn reset_inventory_state(&mut self) {
+        self.all_chest_stack_hover = false;
+        self.inventory_sort_hover = false;
+        self.bestiary_button_mouse_over = false;
+        self.hotbar_lock_hover = false;
+        self.nearby_crafting_mouse_over = false;
+        self.toggle_acc_hover = -1;
+        self.loadout_mouse_over = -1;
+        self.equip_page_selected = 0;
+    }
+
+    /// `IngameFancyUI.Close` (`IngameFancyUI.cs:162-188`) for the achievements
+    /// overlay (`UIAchievementsMenu`): clears the category/scroll/hover state,
+    /// plays sound 11, and re-opens `Main.playerInventory` when not on a
+    /// menu/front screen (`:169-184`). Shared by the `ToggleInv` fancy arm and
+    /// the bound-key shortcut before the legacy menu (c2114).
+    fn close_achievements_panel(&mut self) {
+        self.achievements_open = false;
+        self.achievements_categories = [true; 4];
+        self.achievements_scroll = 0.0;
+        self.achievements_scroll_drag = None;
+        self.achievements_back_sounded = false;
+        self.achievements_back_faded = false;
+        self.achievements_handle_hover = false;
+        self.audio.play_menu("Menu_Close");
+        if self.menu.is_none() && self.front.is_none() {
+            self.inventory_open = true;
         }
     }
 
@@ -4490,6 +4613,27 @@ mod tests {
         // `G` (the rebound Hotbar2) buffers slot 1.
         app.world_key(KeyCode::KeyG);
         assert_eq!(app.selection.buffered, 1, "G picks slot 1 now");
+    }
+
+    /// c2085/c2086 — `PlayerInput.WritingText` (`UISearchBar.cs:134,150`,
+    /// `PlayerInput.cs:1516-1519`) clears the pressed list before the triggers
+    /// are built, so a held `Hotbar1` key must not poll while the bestiary /
+    /// Journey / crafting search field owns the keyboard.
+    #[test]
+    fn the_hotbar_poll_is_silent_while_search_writing_text() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.keys.insert(KeyCode::Digit5);
+        app.bestiary_open = true;
+        app.bestiary_ui.search.bar.is_writing_text = true;
+        assert!(app.text_input_active(), "the bestiary search is WritingText");
+        app.update_hotbar_digit_keys();
+        assert_eq!(app.selection.buffered, -1, "no hotbar select while WritingText");
+        // Once the search field closes the same held digit polls again.
+        app.bestiary_ui.search.bar.is_writing_text = false;
+        app.bestiary_open = false;
+        assert!(!app.text_input_active());
+        app.update_hotbar_digit_keys();
+        assert_eq!(app.selection.buffered, 4, "Hotbar5 selects once text input ends");
     }
 
     /// W4-g53 doc-sweep — `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`):
@@ -4663,6 +4807,38 @@ mod tests {
         assert!((app.map.as_ref().unwrap().scale - floor).abs() < 1e-5);
     }
 
+    /// c2081 — `Player.cs:25369-25377`: the wheel zoom uses the per-update
+    /// summed `PlayerInput.ScrollWheelDelta` with ONE multiplier, so two
+    /// notches in one update give `1 + 2*0.3 = 1.6` (not `1.3^2 = 1.69`) and
+    /// two half-notch events sum to one notch (1.3).
+    #[test]
+    fn the_fullscreen_map_wheel_sums_per_update() {
+        let mut app = map_app();
+        app.world = tr_core::World::new("map-wheel-sum".into(), 4200, 1200);
+        let start = app.map.as_ref().unwrap().scale;
+        // Two notches queued in one update: 1.6x, not 1.69x.
+        app.map_wheel_zoom(0.0); // no-op sanity
+        app.map_wheel_pending = 240.0;
+        app.flush_map_wheel_zoom();
+        let two = app.map.as_ref().unwrap().scale;
+        assert!((two - start * 1.6).abs() < 1e-4, "{start} -> {two}");
+        // Two half-notch (60-unit) events before one update sum to 120 -> 1.3x.
+        app.map.as_mut().unwrap().scale = start;
+        app.map_wheel_pending += 60.0;
+        app.map_wheel_pending += 60.0;
+        app.flush_map_wheel_zoom();
+        let one = app.map.as_ref().unwrap().scale;
+        assert!((one - start * 1.3).abs() < 1e-4, "{start} -> {one}");
+        // Closed map: the queued delta is consumed, never applied later.
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.map_wheel_pending = 240.0;
+        app.flush_map_wheel_zoom();
+        assert_eq!(app.map_wheel_pending, 0.0);
+        assert!((app.map.as_ref().unwrap().scale - one).abs() < 1e-4);
+    }
+
     #[test]
     fn escape_closes_the_ingame_options_window_in_the_close_chain() {
         // BUG-11 + HUD #26: `IngameOptions.Close` (`IngameOptions.cs:99-111`,
@@ -4751,6 +4927,69 @@ mod tests {
         assert!(app.map.as_ref().is_some_and(|m| m.open), "M opens the map");
         app.world_key(KeyCode::KeyM);
         assert!(!app.map.as_ref().is_some_and(|m| m.open), "M closes it");
+    }
+
+    /// AUDIT 4 p01270 (c2110/c2111/c2112/c2113/c2116/c2117/c2118) — the
+    /// ToggleInv anchors: `SetTalkNPC(-1)` resets the shop settings, one key
+    /// bound to both map-full and inventory runs only the map arm on open,
+    /// closing the inventory resets `EquipPageSelected` and clears
+    /// `new_and_shiny` (`HighlightNewItems`), a mouse-bound `MapFull` fires,
+    /// and F1/F2 are the Loadout1/2 rows.
+    #[test]
+    fn audit4_toggleinv_talk_shop_map_latch_inventory_reset_and_loadouts() {
+        // c2110/c2111: closing the talk arm resets shopping_settings/shop_mood.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.talk_npc = Some(0);
+        app.shop_mood = 0.8;
+        app.shopping_settings.price_adjustment = 0.8;
+        app.shopping_settings.happiness_report = "happy".into();
+        app.world_key(KeyCode::Escape);
+        assert!(app.talk_npc.is_none());
+        assert_eq!(app.shop_mood, 1.0, "SetTalkNPC(-1) resets shop_mood");
+        assert_eq!(app.shopping_settings.price_adjustment, 1.0, "NotInShop");
+        assert!(app.shopping_settings.happiness_report.is_empty());
+        // c2116/c2117: the close arm resets the inventory state and clears
+        // the new-item glow when HighlightNewItems is on.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.highlight_new_items = true;
+        app.inventory_open = true;
+        app.equip_page_selected = 2;
+        app.new_and_shiny[3] = true;
+        app.world_key(KeyCode::Escape);
+        assert!(!app.inventory_open);
+        assert_eq!(app.equip_page_selected, 0, "ResetInventoryState");
+        assert!(!app.new_and_shiny[3], "close clears newAndShiny");
+        // c2113: M bound to Inventory too: from closed, the map arm opens the
+        // map and TryOpeningFullscreenMap clears releaseInventory (no inventory).
+        let mut app = map_app();
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.settings.keybinds[crate::input_map::Action::Inventory.index()] = "M".into();
+        app.apply_settings();
+        app.world_key(KeyCode::KeyM);
+        assert!(app.map.as_ref().is_some_and(|m| m.open), "the map arm opens");
+        assert!(!app.inventory_open, "releaseInventory suppressed ToggleInv");
+        // From the open map the map block closes it first (`:25145` precedes
+        // the `controlInv` arm `:25253`).
+        app.world_key(KeyCode::KeyM);
+        assert!(!app.map.as_ref().is_some_and(|m| m.open), "the map closes");
+        // c2112: Mouse2 bound to MapFull fires on world_mouse_press.
+        let mut app = map_app();
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.settings.map_binds[crate::input_map::MapAction::Full.index()] = "Mouse2".into();
+        app.apply_settings();
+        app.world_mouse_press(MouseButton::Right);
+        assert!(app.map.as_ref().is_some_and(|m| m.open), "Mouse2 opens the map");
+        // c2118: F2 is the default Loadout2 row and switches the loadout.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.world_key(KeyCode::F1);
+        assert_eq!(app.player.as_ref().unwrap().current_loadout_index, 0, "F1 = Loadout1 (already current)");
+        app.world_key(KeyCode::F2);
+        assert_eq!(app.player.as_ref().unwrap().current_loadout_index, 1, "F2 = Loadout2");
     }
 
     /// W4-e18 final sweep (written, not run - code-only):
@@ -5315,12 +5554,20 @@ mod tests {
         assert!(!app.inventory_open);
         assert!(!app.crafting_open, "the panel latch clears");
         assert_eq!(app.audio.played_count(), before + 1, "one sound 11");
-        // With the inventory closed the boot's preferred-panel latch must not
-        // steal the open arm.
+        // `NewCraftingUI.Visible` alone gates the arm (c2115): a visible panel
+        // with `playerInventory` already false (map-open/talk arm) closes the
+        // panel (sound 11) and leaves the inventory shut, like `Close()`
+        // (`NewCraftingUI.cs:866-881`).
         app.crafting_open = true;
         app.inventory_open = false;
+        let before = app.audio.played_count();
         app.world_key(KeyCode::Escape);
-        assert!(app.inventory_open, "the closed inventory still opens");
+        assert!(!app.crafting_open, "the visible panel closes");
+        assert!(!app.inventory_open, "Close() keeps playerInventory false");
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 11");
+        // With the panel hidden the closed inventory opens as usual.
+        app.world_key(KeyCode::Escape);
+        assert!(app.inventory_open, "the closed inventory opens with no panel");
     }
 
     /// L3-14 remainder — the rebound `cInv` key runs the same
@@ -5786,9 +6033,10 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1);
     }
 
-    /// Item A2 — the port's F4 debug window is retired. F4 must leave the
-    /// legacy `debug_overlay` latch untouched; F1 (the remaining debug
-    /// overlay, another lane's restyle) still toggles `debug`.
+    /// Item A2 / AUDIT 4 c2118-c2119 — F4 must leave the legacy `debug_overlay`
+    /// latch untouched; F1 is vanilla's default `Loadout1` row, so it is no
+    /// longer a debug toggle (the debug overlay moved to F12 and is compiled
+    /// in only under `feature = "debug"`).
     #[test]
     fn f4_is_no_longer_a_debug_window_binding() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5797,7 +6045,12 @@ mod tests {
         assert!(!app.debug_overlay, "F4 must not open a debug window");
         app.debug = false;
         app.world_key(KeyCode::F1);
-        assert!(app.debug, "F1 remains the debug overlay");
+        assert!(!app.debug, "F1 is Loadout1, not a debug toggle");
+        #[cfg(feature = "debug")]
+        {
+            app.world_key(KeyCode::F12);
+            assert!(app.debug, "F12 toggles the debug overlay in debug builds");
+        }
     }
 
     /// f2 L3-5 — `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18665-18680`):

@@ -482,10 +482,10 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         if app.world.dd2_event_ongoing {
             // `DD2Event.IsStandActive(x, y)` (`DD2Event.cs:1767-1779`): the
-            // FIRST live 548's Bottom within 36 px of the clicked tile's
-            // centre.
+            // FIRST active 548's Bottom within 36 px of the clicked tile's
+            // centre (life ignored).
             if let Some(crystal) = app.npcs.iter().find(|n| {
-                n.hp > 0 && n.kind == crate::npc::NpcKind::DD2EterniaCrystal
+                n.kind == crate::npc::NpcKind::DD2EterniaCrystal
             }) {
                 let (cx, cy) = crystal.center();
                 let (_, h) = crystal.size();
@@ -1381,7 +1381,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // buff station that is also a recipe station (125/464/354/699 —
             // `TileUsedInRecipes`) grants the buff AND opens/filters the
             // crafting UI (a18-e2-1).
-            let _ = crafting_filter_tail(app, *kind);
+            let _ = crafting_filter_tail(app, *kind, tx, ty);
             app.world_key = None;
             return true;
         }
@@ -1487,7 +1487,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // filter (neither a station nor a water source) leaves the
             // panel/filter alone and the click unconsumed, so the place path
             // takes over.
-            let consumed = crafting_filter_tail(app, *kind);
+            let consumed = crafting_filter_tail(app, *kind, tx, ty);
             app.world_key = None;
             return consumed;
         }
@@ -1623,8 +1623,13 @@ fn within_snapping_range(p: &crate::player::Player, tx: i32, ty: i32, distance: 
 /// resolves no filter (neither station nor water source) leaves the UI state
 /// alone. Both the `StationInteract` probe and the `StationBuff`
 /// grant-fall-through call it (a18-e2-1).
-fn crafting_filter_tail(app: &mut App, kind: u16) -> bool {
-    let Some(filter) = crate::craft::get_crafting_filter_for_tile(kind) else {
+fn crafting_filter_tail(app: &mut App, kind: u16, tx: i32, ty: i32) -> bool {
+    // `Player.cs:33633`/`:33639`: `MapHelper.GetTileBaseOption(x, y, type,
+    // Main.tile[x, y], ref baseOption)` — the clicked tile's `tileStyle`.
+    let style = app.world.tile(tx, ty).map_or(0, |t| {
+        tr_core::map::get_tile_base_option(tx, ty, kind, t, &app.world)
+    });
+    let Some(filter) = crate::craft::get_crafting_filter_for_tile(kind, style) else {
         return false;
     };
     if !app.crafting_open {
@@ -2805,7 +2810,7 @@ mod tests {
         assert_eq!(app.audio.played_count(), played0 + 2, "Item4 + Menu_Open");
         assert_eq!(
             app.craft_filter,
-            Some(crate::craft::CraftingFilter::Station { tile: 125 }),
+            Some(crate::craft::CraftingFilter::Station { tile: 125, style: 0 }),
             "the fall-through station tail"
         );
         assert_eq!(app.world.tile(10, 19).unwrap().kind, 125, "no world write");
@@ -2825,7 +2830,7 @@ mod tests {
         assert!(app.inventory_open, "Open sets Main.playerInventory (`:885`)");
         assert_eq!(
             app.craft_filter,
-            Some(crate::craft::CraftingFilter::Station { tile: 17 })
+            Some(crate::craft::CraftingFilter::Station { tile: 17, style: 0 })
         );
         // Same station → `Close(returnToInventory: true)`.
         assert!(interact_tile(&mut app, 10, 19));
@@ -2852,7 +2857,7 @@ mod tests {
         assert!(app.crafting_open, "the first click keeps it open");
         assert_eq!(
             app.craft_filter,
-            Some(crate::craft::CraftingFilter::Station { tile: 17 })
+            Some(crate::craft::CraftingFilter::Station { tile: 17, style: 0 })
         );
         assert_eq!(app.audio.played_count(), played0 + 1, "sound 12");
         // `_openedWithoutFilter` → `SetFilter(null)` + 12 (`:949-953`).
@@ -2873,7 +2878,7 @@ mod tests {
         app.crafting_open = true;
         app.inventory_open = true;
         app.craft_opened_without_filter = false;
-        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17 });
+        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17, style: 0 });
         let played0 = app.audio.played_count();
         assert!(
             !interact_tile(&mut app, 10, 19),
@@ -2881,7 +2886,7 @@ mod tests {
         );
         assert_eq!(
             app.craft_filter,
-            Some(crate::craft::CraftingFilter::Station { tile: 17 }),
+            Some(crate::craft::CraftingFilter::Station { tile: 17, style: 0 }),
             "the existing filter survives the null tail"
         );
         assert!(app.crafting_open, "the panel stays open");
@@ -3683,7 +3688,7 @@ mod tests {
             );
             assert_eq!(
                 app.craft_filter,
-                recipe_station.then_some(crate::craft::CraftingFilter::Station { tile: kind }),
+                recipe_station.then_some(crate::craft::CraftingFilter::Station { tile: kind, style: 0 }),
                 "tile {kind}: the fall-through station filter (`:33597-33603`)"
             );
             let p = app.player.as_ref().unwrap();
@@ -3703,7 +3708,7 @@ mod tests {
         assert!(interact_tile(&mut app, 10, 19));
         assert_eq!(
             app.craft_filter,
-            Some(crate::craft::CraftingFilter::Station { tile: 699 }),
+            Some(crate::craft::CraftingFilter::Station { tile: 699, style: 0 }),
             "the unconditional station tail runs after the buff arm"
         );
         assert!(app.crafting_open, "the station tail opened the panel");

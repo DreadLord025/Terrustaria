@@ -66,16 +66,16 @@ fn hsl_bytes(h: f32, s: f32, l: f32) -> [u8; 4] {
     ]
 }
 
-/// `NPC.GetAlpha`'s 636 arm (`NPC.cs:93501-93505`):
+/// `NPC.GetAlpha`'s 636 arm (`NPC.cs:94787-94791`):
 /// `Color.Lerp(newColor, White, 0.25) * Opacity`. `newColor` is the light
 /// colour with A=255 (the `Lighting.GetColor` shape); `opacity` is
-/// `(255 - alpha)/255` (`NPC.cs:6820-6825`).
+/// `(255 - alpha)/255` (`NPC.cs:6851-6861`).
 pub(crate) fn empress_get_alpha(light: [u8; 3], opacity: f32) -> [u8; 4] {
     let lerped = lerp_bytes([light[0], light[1], light[2], 255], [255; 4], 0.25);
     xna_scale_color(lerped, opacity)
 }
 
-/// The arm's glow colour (`Main.cs:26611-26621`): the hue-cycled
+/// The arm's glow colour (`Main.cs:27226-27236`): the hue-cycled
 /// `hslToRgb((num14 * 0.08 + 0.6) % 1, 1, 0.5)` with A=0 ×0.6, or the
 /// enraged `OurFavoriteColor` A=0 ×0.3; then ×`num4 * Opacity`.
 /// `num14 = sin(GlobalTimeWrappedHourly * 2π * 0.5) * 0.5 + 0.5`.
@@ -101,7 +101,7 @@ pub(crate) fn empress_glow_pulse(global_time_wrapped_hourly: f32) -> f32 {
     (global_time_wrapped_hourly * std::f32::consts::TAU * 0.5).sin() * 0.5 + 0.5
 }
 
-/// `DrawNPCDirect_GetHallowBossArmFrame` (`Main.cs:26654-26807`) verbatim:
+/// `DrawNPCDirect_GetHallowBossArmFrame` (`Main.cs:27271-27494`) verbatim:
 /// `(armFrame_Count, armFrameToUseLeft, armFrameToUseRight)`. The frame
 /// constants are the C#'s num..num7 = 0..6; the count is always 7.
 pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) -> (i32, i32, i32) {
@@ -111,7 +111,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
     let num8 = ai1;
     match ai0 as i32 {
         6 => {
-            // `:26671` — both arms together.
+            // `:27287` — both arms together.
             let f = if num8 < 6.0 {
                 f2
             } else if num8 < 174.0 {
@@ -125,7 +125,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             right = f;
         }
         0 => {
-            // `:26674`.
+            // `:27307`.
             let f = if num8 < 106.0 {
                 f1
             } else if !(num8 < 110.0) {
@@ -137,7 +137,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             right = f;
         }
         2 | 11 => {
-            // `:26678` — left only.
+            // `:27323` — left only.
             left = if num8 < 5.0 {
                 f2
             } else if !(num8 < 65.0) {
@@ -147,7 +147,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             };
         }
         5 => {
-            // `:26681` — right only.
+            // `:27335` — right only.
             right = if num8 < 6.0 {
                 f2
             } else if !(num8 < 54.0) {
@@ -157,7 +157,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             };
         }
         4 | 10 => {
-            // `:26685`.
+            // `:27346`.
             let f = if num8 < 6.0 {
                 f2
             } else if !(num8 < 54.0) {
@@ -169,7 +169,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             right = f;
         }
         8 | 9 => {
-            // `:26687-26718` — the dash arms' ai[3]-sign swap. num16 = -1,
+            // `:27363-27405` — the dash arms' ai[3]-sign swap. num16 = -1,
             // so `num15 == -1 * num16` is ai3 == 1 and `num15 == num16` is
             // ai3 == -1 (the C#'s literal shape kept).
             let num9 = if num8 < 10.0 {
@@ -204,7 +204,7 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             right = num13;
         }
         7 => {
-            // `:26720-26802` — the sun dance's arm ladder. num10 = 40
+            // `:27407-27489` — the sun dance's arm ladder. num10 = 40
             // expert / 60 classic, num12 = 5; the running offset num11.
             let num10 = if expert { 40 } else { 60 };
             let num12 = 5;
@@ -267,13 +267,13 @@ pub(crate) fn hallow_boss_arm_frame(ai0: f32, ai1: f32, ai3: f32, expert: bool) 
             left = l;
             right = r;
         }
-        // case 1 / 3: no writes (`:26803-26805`); default: none.
+        // case 1 / 3: no writes (`:27490-27492`); default: none.
         _ => {}
     }
     (7, left, right)
 }
 
-/// The state-8/9/10 white-lerp + fade factors (`Main.cs:26504-26522`):
+/// The state-8/9/10 white-lerp + fade factors (`Main.cs:27116-27134`):
 /// `(num4, num7, num8, num9, num5, num6)` — the body colour lerps toward
 /// White by num7, num4 scales the glow, num5/num6 are the ghost counts.
 pub(crate) fn hallow_boss_state_factors(ai0: f32, ai1: f32) -> (f32, f32, f32, f32, i32, i32) {
@@ -281,7 +281,7 @@ pub(crate) fn hallow_boss_state_factors(ai0: f32, ai1: f32) -> (f32, f32, f32, f
     let (mut num7, mut num8, mut num9) = (0.0f32, 0.0f32, 0.0f32);
     let num = ai0 as i32;
     if num == 8 || num == 9 {
-        // `:26506-26512`.
+        // `:27116-27125`.
         num7 = get_lerp_value(0.0, 30.0, ai1, true) * get_lerp_value(90.0, 30.0, ai1, true);
         num8 = get_lerp_value(0.0, 30.0, ai1, true) * get_lerp_value(90.0, 70.0, ai1, true);
         num9 = get_lerp_value(0.0, 15.0, ai1, true) * get_lerp_value(45.0, 30.0, ai1, true);
@@ -290,7 +290,7 @@ pub(crate) fn hallow_boss_state_factors(ai0: f32, ai1: f32) -> (f32, f32, f32, f
         num6 = 3;
     }
     if num == 10 {
-        // `:26516-26521`.
+        // `:27126-27133`.
         num7 = get_lerp_value(30.0, 90.0, ai1, true) * get_lerp_value(165.0, 90.0, ai1, true);
         num8 = get_lerp_value(0.0, 60.0, ai1, true) * get_lerp_value(180.0, 120.0, ai1, true);
         num9 = get_lerp_value(0.0, 60.0, ai1, true) * get_lerp_value(180.0, 120.0, ai1, true);
@@ -300,13 +300,13 @@ pub(crate) fn hallow_boss_state_factors(ai0: f32, ai1: f32) -> (f32, f32, f32, f
     (num4, num7, num8, num9, num5, num6)
 }
 
-/// The body colour after the state white-lerp (`:26509`/`:26519`):
+/// The body colour after the state white-lerp (`:27121`/`:27131`):
 /// `Color.Lerp(color, White, num7)` over the GetAlpha result.
 pub(crate) fn hallow_boss_body_color(alpha_color: [u8; 4], num7: f32) -> [u8; 4] {
     lerp_bytes(alpha_color, [255; 4], num7)
 }
 
-/// One halo-ring ghost's offset (`Main.cs:26627-26629`/`:26636-26638`):
+/// One halo-ring ghost's offset (`Main.cs:27242-27246`/`:27252-27256`):
 /// `rotation.ToRotationVector2().RotatedBy(num15 * 2π + π/4) *
 /// MathHelper.Lerp(2, 8, num14)`. Returns the (dx, dy) added to the
 /// centre draw position. `num15` walks 0, 0.25, 0.5, 0.75.
@@ -318,7 +318,7 @@ pub(crate) fn empress_halo_offset(rotation: f32, num15: f32, num14: f32) -> [f32
     [c * radius, s * radius]
 }
 
-/// The state-8/9 ghost ring (`Main.cs:26533-26543`): the i-th ghost's
+/// The state-8/9 ghost ring (`Main.cs:27145-27157`): the i-th ghost's
 /// hue, luminance, colour and spin offset. `i` runs -num6..=num6+num5
 /// skipping 0. The 3-D spin (`Matrix.CreateRotationX/Y/Z` over
 /// `Vector3.Forward`) is reproduced as the composed rotation applied to
@@ -330,7 +330,7 @@ pub(crate) fn hallow_boss_dash_ghost(
     num7: f32,
     num8: f32,
 ) -> ([u8; 4], [f32; 2]) {
-    // `:26535-26542`.
+    // `:27147-27156`.
     let hue = (i as f32 + 5.0) / 10.0;
     let mut num10 = 200.0f32;
     let num11 = time_for_visual_effects / 60.0;
@@ -349,12 +349,12 @@ pub(crate) fn hallow_boss_dash_ghost(
         1.0,
         lerp_f(0.5, 1.0, get_lerp_value(90.0, 0.0, ai1, true)),
     );
-    // `:26541` `hslToRgb(...) * 0.8f * num8` — two truncating byte scales,
+    // `:27154` `hslToRgb(...) * 0.8f * num8` — two truncating byte scales,
     // not one fused multiply (J4-11).
     color2 = xna_scale_color(color2, 0.8);
     color2 = xna_scale_color(color2, num8);
     color2[3] /= 3; // `color2.A /= 3` — the byte integer divide.
-    // `position += spinningpoint.RotatedBy(ai[1] / 180 * 2π)` (`:26543`).
+    // `position += spinningpoint.RotatedBy(ai[1] / 180 * 2π)` (`:27156`).
     let ra = ai1 / 180.0 * std::f32::consts::TAU;
     let (s, c) = ra.sin_cos();
     let off = [spin[0] * c - spin[1] * s, spin[0] * s + spin[1] * c];
@@ -380,7 +380,7 @@ fn rot_xyz_forward(ax: f32, ay: f32, az: f32) -> [f32; 3] {
     [v2[0] * cz - v2[1] * sz, v2[0] * sz + v2[1] * cz, v2[2]]
 }
 
-/// The state-10 ghost ring (`Main.cs:26545-26562`): the i-th ghost's
+/// The state-10 ghost ring (`Main.cs:27158-27176`): the i-th ghost's
 /// position offset + colour. `i` runs -num6..=num6+num5 skipping 0.
 pub(crate) fn hallow_boss_sun_ghost(
     i: i32,
@@ -391,7 +391,7 @@ pub(crate) fn hallow_boss_sun_ghost(
     num4: f32,
 ) -> ([u8; 4], [f32; 2]) {
     let off = if ai1 >= 90.0 {
-        // `:26549-26555` — the elliptical orbit.
+        // `:27160-27170` — the elliptical orbit.
         let num12 = time_for_visual_effects / 90.0;
         let mut num13 = i;
         if num13 < 0 {
@@ -402,10 +402,10 @@ pub(crate) fn hallow_boss_sun_ghost(
         let (s, c) = angle.sin_cos();
         [c * 600.0 * num7, s * 150.0 * num7]
     } else {
-        // `:26559` — the horizontal fan.
+        // `:27173` — the horizontal fan.
         [200.0 * i as f32 * num7, 0.0]
     };
-    // `:26561-26562` — White * 0.8 * num8 * num4 (three truncating byte
+    // `:27175-27176` — White * 0.8 * num8 * num4 (three truncating byte
     // scales, J4-11), A /= 3.
     let mut color2 = xna_scale_color([255; 4], 0.8);
     color2 = xna_scale_color(color2, num8);
@@ -414,23 +414,23 @@ pub(crate) fn hallow_boss_sun_ghost(
     (color2, off)
 }
 
-/// The post-loop trail ghosts (`Main.cs:26564-26572`): the i-th ghost
+/// The post-loop trail ghosts (`Main.cs:27178-27187`): the i-th ghost
 /// (i > num6) rides `velocity * -3 * (i - 4) * lerpValue` and its colour
 /// scales by `1 - num9`. Returns the offset; the caller scales the
 /// ghost colour.
 pub(crate) fn hallow_boss_trail_offset(i: i32, ai1: f32, vx: f32, vy: f32) -> Option<[f32; 2]> {
     let lerp_value = get_lerp_value(30.0, 70.0, ai1, true);
     if lerp_value == 0.0 {
-        return None; // `continue` (`:26567-26570`).
+        return None; // `continue` (`:27180-27184`).
     }
     Some([vx * -3.0 * (i as f32 - 4.0) * lerp_value, vy * -3.0 * (i as f32 - 4.0) * lerp_value])
 }
 
 /// The whole state-8/9/10 ghost loop's survivor list
-/// (`Main.cs:26523-26594`): one `(colour, centre offset)` per drawn copy.
-/// `i` runs `-num6..=num6+num5` and skips 0 (`:26525-26530`); the
+/// (`Main.cs:27135-27209`): one `(colour, centre offset)` per drawn copy.
+/// `i` runs `-num6..=num6+num5` and skips 0 (`:27137-27142`); the
 /// `i > num6` copies are the velocity trail and are dropped when the
-/// 30..70 lerp is 0 (`:26564-26570`). The offset is added to the NPC
+/// 30..70 lerp is 0 (`:27178-27187`). The offset is added to the NPC
 /// centre; the colour carries every byte scale the loop applies.
 pub(crate) fn hallow_boss_ghost_ring(
     ai0: f32,
@@ -443,14 +443,14 @@ pub(crate) fn hallow_boss_ghost_ring(
     let num = ai0 as i32;
     let mut out = Vec::new();
     if num6 + num5 <= 0 {
-        return out; // `:26523` — the whole loop is gated on a positive count.
+        return out; // `:27135` — the whole loop is gated on a positive count.
     }
     for i in -num6..=(num6 + num5) {
         if i == 0 {
-            continue; // `:26527-26530`.
+            continue; // `:27139-27142`.
         }
-        let mut color2 = [255u8; 4]; // `Color.White` (`:26531`).
-        let mut offset = [0.0f32; 2]; // `position = vector` (`:26532`).
+        let mut color2 = [255u8; 4]; // `Color.White` (`:27143`).
+        let mut offset = [0.0f32; 2]; // `position = vector` (`:27144`).
         if num == 8 || num == 9 {
             let (c, off) = hallow_boss_dash_ghost(i, ai1, time_for_visual_effects, num7, num8);
             color2 = c;
@@ -463,7 +463,7 @@ pub(crate) fn hallow_boss_ghost_ring(
             offset = off;
         }
         if i > num6 {
-            // `:26564-26572` — the trail overwrites the position and scales
+            // `:27178-27187` — the trail overwrites the position and scales
             // the colour by `1 - num9`.
             let Some(trail) = hallow_boss_trail_offset(i, ai1, vx, vy) else {
                 continue;
@@ -476,7 +476,7 @@ pub(crate) fn hallow_boss_ghost_ring(
     out
 }
 
-/// The arm draw order (`Main.cs:26582-26592` ghost loop / `:26641-26651`
+/// The arm draw order (`Main.cs:27197-27207` ghost loop / `:27258-27268`
 /// final pair): the pair is emitted in `j = 0,1` order, left when
 /// `j == num2` (`num2 = left frame == 5`) and right when
 /// `j == num3` (`num3 = right frame == 5`). Both arms always draw exactly
@@ -502,7 +502,7 @@ pub(crate) fn hallow_boss_arm_draws(
     out
 }
 
-/// The `halfSize` the HallowBoss draw arms use as origin (`Main.cs:22994`):
+/// The `halfSize` the HallowBoss draw arms use as origin (`Main.cs:23434`):
 /// `(TextureAssets.Npc[type].Width() / 2,
 ///   TextureAssets.Npc[type].Height() / npcFrameCount / 2)`, i.e. the NPC
 /// frame half in source pixels, scaled by `npc.scale`. For 636 that is
@@ -525,8 +525,8 @@ pub(crate) fn hallow_boss_wing_frame(local_ai0: f32, rows: i32) -> i32 {
 /// `GetAlpha(Color(127-alpha, .., 0).MultiplyRGBA(hslToRgb(
 /// (GlobalTimeWrappedHourly + j/6) % 1, 1, 0.5))) * (1 - num56*0.5)`,
 /// A=0. `num56 = max(cos(t % 2.4 / 2.4 * 2π)/2 + 0.5,
-/// GetLerpValue(0, 60, ai[2]))`. Returns (num56, ring_angle, per-ghost
-/// colour bytes, radius) for j in 0..6.
+/// GetLerpValue(0, 60, ai[2]))`. Returns (colour, ring_angle, radius, num56)
+/// for j in 0..6 (the return order at the end of the fn).
 pub(crate) fn lacewing_afterimage(
     global_time_wrapped_hourly: f32,
     ai2: f32,
@@ -679,12 +679,64 @@ mod tests {
         assert_eq!(hallow_boss_arm_frame(7.0, 150.0, 0.0, false), (7, 4, 3));
         assert_eq!(hallow_boss_arm_frame(7.0, 200.0, 0.0, false), (7, 4, 4));
         assert_eq!(hallow_boss_arm_frame(7.0, 240.0, 0.0, false), (7, 2, 2));
+        // Classic boundaries (`Main.cs:27409-27487`, num10=60): each gate
+        // flips at 5/60/65/120/180/240.
+        assert_eq!(hallow_boss_arm_frame(7.0, 5.0, 0.0, false), (7, 3, 0));
+        assert_eq!(hallow_boss_arm_frame(7.0, 60.0, 0.0, false), (7, 3, 2));
+        assert_eq!(hallow_boss_arm_frame(7.0, 65.0, 0.0, false), (7, 3, 3));
+        assert_eq!(hallow_boss_arm_frame(7.0, 120.0, 0.0, false), (7, 4, 3));
+        assert_eq!(hallow_boss_arm_frame(7.0, 180.0, 0.0, false), (7, 4, 4));
         // Expert: the extra tail arms at 160..240.
         assert_eq!(hallow_boss_arm_frame(7.0, 162.0, 0.0, true), (7, 3, 4));
         assert_eq!(hallow_boss_arm_frame(7.0, 180.0, 0.0, true), (7, 1, 4));
         assert_eq!(hallow_boss_arm_frame(7.0, 202.0, 0.0, true), (7, 1, 3));
         assert_eq!(hallow_boss_arm_frame(7.0, 220.0, 0.0, true), (7, 1, 1));
         assert_eq!(hallow_boss_arm_frame(7.0, 240.0, 0.0, true), (7, 2, 2));
+        // Expert boundaries (num10=40): 5/40/45/80/120/160/165/200/205/240.
+        assert_eq!(hallow_boss_arm_frame(7.0, 4.9, 0.0, true), (7, 2, 0));
+        assert_eq!(hallow_boss_arm_frame(7.0, 5.0, 0.0, true), (7, 3, 0));
+        assert_eq!(hallow_boss_arm_frame(7.0, 40.0, 0.0, true), (7, 3, 2));
+        assert_eq!(hallow_boss_arm_frame(7.0, 45.0, 0.0, true), (7, 3, 3));
+        assert_eq!(hallow_boss_arm_frame(7.0, 80.0, 0.0, true), (7, 4, 3));
+        assert_eq!(hallow_boss_arm_frame(7.0, 120.0, 0.0, true), (7, 4, 4));
+        assert_eq!(hallow_boss_arm_frame(7.0, 160.0, 0.0, true), (7, 3, 4));
+        assert_eq!(hallow_boss_arm_frame(7.0, 165.0, 0.0, true), (7, 1, 4));
+        assert_eq!(hallow_boss_arm_frame(7.0, 200.0, 0.0, true), (7, 1, 3));
+        assert_eq!(hallow_boss_arm_frame(7.0, 205.0, 0.0, true), (7, 1, 1));
+    }
+
+    /// `hallow_boss_body_color` (`Main.cs:26509`/`:26519`): the state
+    /// white-lerp `Color.Lerp(colour, White, num7)` with the truncating cast.
+    #[test]
+    fn the_body_colour_lerps_toward_white() {
+        let c = [100, 150, 200, 255];
+        assert_eq!(hallow_boss_body_color(c, 0.0), c);
+        assert_eq!(hallow_boss_body_color(c, 1.0), [255, 255, 255, 255]);
+        // 100 + 155*0.5 = 177.5 -> 177; 150 + 105*0.5 = 202.5 -> 202;
+        // 200 + 55*0.5 = 227.5 -> 227.
+        assert_eq!(hallow_boss_body_color(c, 0.5), [177, 202, 227, 255]);
+    }
+
+    /// The arm pair's draw order (`Main.cs:27100-27109`, `:27197-27207`,
+    /// `:27258-27268`): the frame-5 fast arm takes slot `j == 1`, so it is
+    /// emitted second; when both are 5 they share `j == 1` left-then-right.
+    #[test]
+    fn the_arm_draw_order_follows_the_frame_five_slot() {
+        // Neither arm is 5 (state 0 ai1=50 -> (1, 1)): both at j == 0.
+        let d = hallow_boss_arm_draws(0.0, 50.0, 0.0, false);
+        assert_eq!(d, vec![(true, 1), (false, 1)]);
+        // State 8 ai1=30: num9 = 5. ai3=0 keeps (5, 5) -> both at j == 1.
+        assert_eq!(hallow_boss_arm_frame(8.0, 30.0, 0.0, false), (7, 5, 5));
+        let d = hallow_boss_arm_draws(8.0, 30.0, 0.0, false);
+        assert_eq!(d, vec![(true, 5), (false, 5)]);
+        // ai3=1 promotes the right 5 -> 6: right (j=0) then left (j=1).
+        assert_eq!(hallow_boss_arm_frame(8.0, 30.0, 1.0, false), (7, 5, 6));
+        let d = hallow_boss_arm_draws(8.0, 30.0, 1.0, false);
+        assert_eq!(d, vec![(false, 6), (true, 5)]);
+        // ai3=-1 promotes the left 5 -> 6: left (j=0) then right (j=1).
+        assert_eq!(hallow_boss_arm_frame(8.0, 30.0, -1.0, false), (7, 6, 5));
+        let d = hallow_boss_arm_draws(8.0, 30.0, -1.0, false);
+        assert_eq!(d, vec![(true, 6), (false, 5)]);
     }
 
     /// The state factors (`:26504-26522`): the dash's num5=4/num6=3, the
@@ -886,9 +938,39 @@ mod tests {
         // ai2=60 raises the ring angle to 3 and the radius to 62*num56+2.
         let (_, _, r60, _) = lacewing_afterimage(0.0, 60.0, 0, [255; 3], 0);
         assert_eq!(r60, 62.0 * 1.0 + 2.0);
-        // The alpha mask: alpha=255 → the 127-alpha base is 0 → black.
+        // All six j's walk the hue wheel (t=0, alpha=0, num56=1): 127 * hue
+        // * (1 - 0.5) -> the six 63/0 primary+secondary bytes, at 60° steps.
+        let six: Vec<[u8; 4]> = (0..6)
+            .map(|j| {
+                let (c, a, r, _) = lacewing_afterimage(0.0, 0.0, 0, [255; 3], j);
+                assert_eq!(c[3], 0, "j={j} A=0");
+                assert_eq!(r, 4.0, "j={j} radius");
+                assert!(
+                    (a - j as f32 / 6.0 * std::f32::consts::TAU).abs() < 1e-5,
+                    "j={j} angle {a}"
+                );
+                c
+            })
+            .collect();
+        assert_eq!(
+            six,
+            vec![
+                [63, 0, 0, 0],
+                [63, 63, 0, 0],
+                [0, 63, 0, 0],
+                [0, 63, 63, 0],
+                [0, 0, 63, 0],
+                [63, 0, 63, 0],
+            ]
+        );
+        // The alpha mask: alpha=255 -> the 127-alpha byte WRAPS to 128 (not
+        // 0); the zero RGB comes from GetAlpha's fade = (255-alpha)/255 = 0.
         let (c255, _, _, _) = lacewing_afterimage(0.0, 0.0, 255, [255; 3], 0);
         assert_eq!(&c255[..3], &[0, 0, 0]);
+        // alpha=200 wraps to base 183 (saturating_sub would give 0):
+        // 183 * 255/255 = 183; fade = 55/255 -> 39; * (1 - 1.0*0.5) -> 19.
+        let (c200, _, _, _) = lacewing_afterimage(0.0, 0.0, 200, [255; 3], 0);
+        assert_eq!(c200, [19, 0, 0, 0]);
     }
 
     /// The 3-D spin reproduces XNA's row-vector Forward transform: at

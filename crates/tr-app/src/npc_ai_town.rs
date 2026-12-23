@@ -3651,7 +3651,11 @@ pub fn town_npc_ai(
                 npc.ai[1] = 34.0;
                 npc.ai[2] = num116 as f32;
                 npc.local_ai[3] = 0.0;
-                let target_x = target_view(env, num116).map(|v| v.x).unwrap_or(npc.x);
+                let target_x = if num116 as usize == who_am_i {
+                    npc.x
+                } else {
+                    target_view(env, num116).map(|v| v.x).unwrap_or(npc.x)
+                };
                 npc.facing = if npc.x < target_x { 1 } else { -1 };
                 npc.net_update = true;
             }
@@ -4471,11 +4475,10 @@ fn town_social_ladder(
         // (NPC-texture lane), the bunny-statue swap (wiring lane) and the
         // NerdySlime spawn gate (town-spawn lane). This gate + state machine
         // are the S1-D-3 port. The aiStyle-7 axis WIRING is live: the
-        // dispatch arm `npc.rs:9183` (`7 => self.ai_007_town_family(...)`)
-        // -> the adapter `npc.rs:42692`, and the live `party_up` feed at
-        // the TownEnv build is `npc.rs:42762` (`party_up: self.town_party_up`,
-        // stamped from `world_events::party_is_up` at
-        // `world_sim/npcs.rs:12455`). The f41 party-center-FALSE census
+        // dispatch arm `7 => self.ai_007_town_family(...)` in `npc.rs`,
+        // the `ai_007_town_family` adapter's `party_up: self.town_party_up`,
+        // stamped from `world_events::party_is_up` into `npc.town_party_up`
+        // in `world_sim/npcs.rs`. The f41 party-center-FALSE census
         // (research/70 §8h/§9b) confirms this gate + the facing machine are
         // the ONLY party-position-adjacent town behavior the C# has.
         for (n, p) in env.players.iter().enumerate() {
@@ -6479,6 +6482,36 @@ mod tests {
             (want_x, want_y),
             "Teleport(position, 12) keeps the Centre"
         );
+    }
+
+    /// Audit 4 p01631 (c11541/c11542/c11553-c11557) — `NPC.cs:53613-53624`
+    /// + `:53745-53751`: the infected-seed Dryad's `defDefense = 99999` is a
+    /// PERSISTENT field write that lands AFTER `defense` was computed, so
+    /// tick 1 uses the kind-row base and 99999 applies from tick 2 on.
+    #[test]
+    fn p01631_infected_dryad_def_defense_lags_one_tick() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let mut e = env(&w, &players, &npcs);
+        e.infected_seed = true;
+        let (_, sh) = NpcKind::Dryad.size();
+        let mut n = Npc::new(NpcKind::Dryad, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        n.hp = n.max_hp;
+        n.home = Some((60, 120));
+        let base = n.base_defense();
+        let stats = TownKindStats { def_life_max: n.kind.max_hp(), def_defense: base };
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut rng = UnifiedRandom::new(51);
+        let mut out = TownOutputs::default();
+        town_npc_ai(&mut n, &e, stats, &mut door, &mut doors, 0, &mut rng, &mut out);
+        assert_eq!(n.defense_override, Some(base), "tick 1: the kind-row defDefense");
+        assert_eq!(n.def_defense_override, Some(99999), "persisted for tick 2");
+        assert!(n.immortal, ":53750");
+        let mut out2 = TownOutputs::default();
+        town_npc_ai(&mut n, &e, stats, &mut door, &mut doors, 0, &mut rng, &mut out2);
+        assert_eq!(n.defense_override, Some(99999), "tick 2: the persisted 99999");
     }
 
     /// F257 c1149 — `NPC.cs:54010`: `Collision.CanHit(this, player) &&

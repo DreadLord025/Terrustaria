@@ -333,6 +333,11 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // `WorldGen.cs:66392`); the Acorn 27 places 20, so the `by_tile`
         // fallback would wrongly return it.
         20 => None,
+        // The gem/vanity tree saplings 590/595/615 drop nothing too
+        // (`KillTile_GetItemDrops`' empty group, `WorldGen.cs:66649`/`:66653`/
+        // `:66672` → `:66726`); `by_tile` would leak the placing seeds
+        // 4851/4871/4907.
+        590 | 595 | 615 => None,
         // C3-O2: `case 225` (`WorldGen.cs:66101-66125`) is CONDITIONAL — a
         // 1/3 `Main.rand.Next(3)` arm leaves the cell full of honey and drops
         // NOTHING, otherwise it drops the Hive item 1124 (plus the 210/211
@@ -1250,6 +1255,14 @@ mod tests {
         }
         assert_eq!(tile_drop(82, 0), None, "by_tile(82) must not yield 307");
         assert_eq!(by_tile(82), Some(307), "the fallback itself is intact");
+        // c27678/c27679 - the gem/vanity saplings 590/595/615 sit in the
+        // empty group (`:66649`/`:66653`/`:66672` → `:66726`): neither the
+        // per-cell table nor `object_drop` may leak the placing seeds.
+        for (tile, seed) in [(590u16, 4851u16), (595, 4871), (615, 4907)] {
+            assert_eq!(by_tile(tile), Some(seed), "the fallback itself is intact");
+            assert_eq!(tile_drop(tile, 0), None, "tile_drop({tile})");
+            assert_eq!(object_drop(tile, 0), None, "object_drop({tile})");
+        }
     }
 
     // Audit-v2 kt4-2 / kt5-7: the multi-tile object checks spawn the break

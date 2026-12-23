@@ -3082,7 +3082,10 @@ mod tests {
         assert_ne!(world.unique_id, [0u8; 16]);
         assert_eq!(world.unique_id[7] & 0xF0, 0x40, "v4 GUID");
         assert!(world.world_id >= 0);
-        assert!(world.creation_time > tr_core::clock::TICKS_AT_UNIX_EPOCH);
+        assert!(
+            tr_core::clock::from_binary_ticks(world.creation_time)
+                > tr_core::clock::TICKS_AT_UNIX_EPOCH
+        );
         // a4 L6-4 — `SaveNewWorld`'s `resetTime: true` (`WorldFile.cs:851-855`)
         // via `ResetTempsToDayTime` (`:1006-1038`).
         assert_eq!(world.time, 13500.0, "the new-world 8:15 am clock");

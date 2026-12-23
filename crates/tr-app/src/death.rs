@@ -179,6 +179,7 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             let it = app.mouse_item;
             try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
             app.mouse_item = crate::item::EMPTY_SLOT;
+            app.mouse_favorited = false;
         }
         return;
     }
@@ -248,6 +249,7 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
         }
         app.mouse_item = crate::item::EMPTY_SLOT;
+        app.mouse_favorited = false;
     }
     // `:55054-55073`: armor → dye → miscEquips → miscDyes, each array in
     // slot order (the port's `EquipSlots` split; the arrays differ in
@@ -558,6 +560,7 @@ fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
             app.mouse_item = crate::item::EMPTY_SLOT;
+            app.mouse_favorited = false;
         } else {
             app.mouse_item.count = kept;
         }
@@ -1341,6 +1344,7 @@ fn death_pipeline(
         app.mouse_item.count = pending;
         if pending == 0 {
             app.mouse_item = crate::item::EMPTY_SLOT;
+            app.mouse_favorited = false;
         }
     }
     // `Player.DropTombstone` (`Player.cs:39489-39526`): the WHOLE body is

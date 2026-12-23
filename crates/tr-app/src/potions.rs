@@ -2776,6 +2776,30 @@ mod tests {
         assert!((got.y - (mcy - 4.0)).abs() < 1e-4, "no gfxOffY added: {got:?}");
     }
 
+    /// `Player.MouthPosition` (`Player.cs:4163-4170`): the active mount's
+    /// delegate overrides the default arm — Wolf (52) `(dir*22, -6)` and
+    /// Velociraptor (54) `(dir*24, -12)` (`DelegateMethods.cs:203-215`).
+    #[test]
+    fn mouth_position_uses_the_wolf_and_velociraptor_mount_overrides() {
+        let w = crate::test_world_helpers::ground();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(52, false), "the Wolf mount mounts");
+        p.full_rotation = 0.0;
+        let (mcx, mcy) = p.mounted_center();
+        let got = mouth_position(&p);
+        assert!((got.x - (mcx + p.facing as f32 * 22.0)).abs() < 1e-4, "{got:?}");
+        assert!((got.y - (mcy - 6.0)).abs() < 1e-4, "Wolf spin (dir*22, -6): {got:?}");
+        assert!(p.set_mount(54, false), "the Velociraptor mount mounts");
+        p.full_rotation = 0.0;
+        let (mcx, mcy) = p.mounted_center();
+        let got = mouth_position(&p);
+        assert!((got.x - (mcx + p.facing as f32 * 24.0)).abs() < 1e-4, "{got:?}");
+        assert!(
+            (got.y - (mcy - 12.0)).abs() < 1e-4,
+            "Velociraptor spin (dir*24, -12): {got:?}"
+        );
+    }
+
     #[test]
     fn use_is_blocked_while_the_sickness_clock_runs() {
         let mut app = drink_app();
@@ -3359,8 +3383,24 @@ mod tests {
         assert!(!quick_buff(&mut app));
         let mut app2 = drink_app();
         app2.inventory[0] = slot(292, 1);
-        app2.player.as_mut().unwrap().buffs.add_buff(23, 600);
-        assert!(!quick_buff(&mut app2));
+        {
+            let p = app2.player.as_mut().unwrap();
+            p.buffs.add_buff(23, 600);
+            p.no_items = true;
+            p.cursed = true;
+        }
+        assert!(!quick_buff(&mut app2), "cursed flag blocks (`:5765`)");
+        // `noItems` without Cursed blocks through TryStartUse (`:5870` ->
+        // `:52801-52809`) on both the ladder and the food arm.
+        let mut app2b = drink_app();
+        app2b.inventory[0] = slot(292, 1);
+        app2b.player.as_mut().unwrap().no_items = true;
+        assert!(!quick_buff(&mut app2b), "noItems blocks the ladder");
+        let mut app2c = drink_app();
+        app2c.inventory[0] = slot(4029, 1); // Pizza, food arm
+        app2c.player.as_mut().unwrap().no_items = true;
+        assert!(!quick_buff(&mut app2c), "noItems blocks the food arm");
+        assert_eq!(app2c.inventory[0].count, 1, "no consume on the refusal");
         let mut app3 = drink_app();
         app3.inventory[0] = slot(292, 1);
         app3.player.as_mut().unwrap().frozen = true;
@@ -3496,7 +3536,8 @@ mod tests {
     }
 
     /// The Carrot 603 refuses without the Collector's Edition (`:5880-5883`
-    /// / `:52781-52784` — the port's runningCollectorsEdition is false).
+    /// / `:52781-52784`): the port's `Main.runningCollectorsEdition` is the
+    /// `TR_CE` env stand-in, absent in this run.
     #[test]
     fn quick_buff_refuses_the_carrot_without_collectors() {
         let mut app = drink_app();

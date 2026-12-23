@@ -179,19 +179,26 @@ pub struct Style102Env<'a> {
     /// `npc_target.rs` seam).
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].velocity.X` per slot — the sandnado lead reads
-    /// it (`:40226`); `TargetCandidate` carries no velocity, so it
+    /// it (`:40667`); `TargetCandidate` carries no velocity, so it
     /// rides this parallel slice (the style14 `players_wet` precedent).
     pub players_vx: &'a [f32],
     /// The active type-658 marks' centres in `Main.projectile` slot
-    /// order (`:40270-40277` scans the 1000 slots) — the wiring caller
+    /// order (`:40712-40718` scans the 1000 slots) — the wiring caller
     /// gathers them; the pure module never touches the projectile pool.
-    /// This is the PRE-step snapshot: the step re-prepends its own
-    /// volley's marks (`Style102Outcome::shots`) ahead of it — a
-    /// documented ordering deviation from the C# post-spawn slot scan
-    /// (`:40711-40719`, see `sandnado_trail`; an interleave needs the
-    /// caller's pool slots).
+    /// This is the PRE-step snapshot; the step merges its own volley's
+    /// marks (`Style102Outcome::shots`) into it BY SLOT below.
     pub marks: &'a [Vec2],
-    /// `Main.netMode` — the placement fires on `!= 1` (`:40223`); the
+    /// The `Main.projectile` slot index of each `marks` entry (parallel,
+    /// ascending) — the C# `list2` scan order (`:40712-40718`). A
+    /// missing entry falls back to `u32::MAX` (tests / solo path).
+    pub mark_slots: &'a [u32],
+    /// The first FREE `Main.projectile` slots (`Projectile.GetNextSlot`,
+    /// `Projectile.cs:10845-10857`) the volley's marks take (`:40699`):
+    /// `free_slots[i]` is the slot of `shots[i]`. The step sorts the
+    /// existing + fresh marks by slot, reproducing the C# post-spawn
+    /// 0..999 scan (`:40711-40719`).
+    pub free_slots: &'a [u32],
+    /// `Main.netMode` — the placement fires on `!= 1` (`:40664`); the
     /// trail runs on clients too.
     pub net_mode: i32,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
@@ -199,8 +206,8 @@ pub struct Style102Env<'a> {
 }
 
 /// The `Projectile.NewProjectile` request of the placement
-/// (`NPC.cs:40257`): type 658 (`ProjectileID.SandnadoHostileMark`,
-/// `ID/ProjectileID.cs:1870`), ZERO velocity, damage and knockback,
+/// (`NPC.cs:40699`): type 658 (`ProjectileID.SandnadoHostileMark`,
+/// `ID/ProjectileID.cs:1768`), ZERO velocity, damage and knockback,
 /// owner `Main.myPlayer`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SandnadoMark {
@@ -214,12 +221,12 @@ pub struct SandnadoMark {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style102Outcome {
-    /// The placement's marks (`:40255-40258`), in list order (the roll
+    /// The placement's marks (`:40697-40700`), in list order (the roll
     /// order). Empty on every other tick.
     pub shots: Vec<SandnadoMark>,
 }
 
-/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2431-2434`): TWO
+/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2591-2594`): TWO
 /// `NextDouble` draws, X first — `(max-min) * (float)NextDouble() + min`
 /// per axis (the double is cast to f32 BEFORE the multiply).
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
@@ -236,22 +243,21 @@ fn distance(a: Vec2, b: Vec2) -> f32 {
     ((dx * dx + dy * dy) as f64).sqrt() as f32
 }
 
-/// The target slot's candidate — the style16 `target_of` fallback
-/// (`SetTargetTrackingValues`, `NPC.cs:77731-77734`). The C# reads the
-/// fixed 256-slot `Main.player` array, so an empty or short port slice
-/// reads the inactive dummy slot [`NO_TARGET`] instead of indexing
+/// The target slot's candidate — the style16 `target_of` shape. The C#
+/// reads the fixed 256-slot `Main.player` array (`Main.cs:1834`), so a
+/// `target` outside `0..players.len()` (the `ClearTarget` sentinel 255,
+/// or a short port slice) reads the inactive dummy slot [`NO_TARGET`]
+/// (`Main.player[255]`, centre `(10, 21)`) instead of indexing
 /// `players[0]` (the `npc_target` seam).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    players.get(i).unwrap_or(&NO_TARGET)
+    if npc.target < 0 {
+        return &NO_TARGET;
+    }
+    players.get(npc.target as usize).unwrap_or(&NO_TARGET)
 }
 
 /// `(int)((px) / 16f)`-style probe cell: solid (`nactive() &&
-/// tileSolid[type]`, NO solidTop term — `:40391`) OR any liquid. A null
+/// tileSolid[type]`, NO solidTop term — `:40833`) OR any liquid. A null
 /// tile is the C#'s fresh empty `Tile` — the port's `None` reads the
 /// same (out-of-bounds included).
 fn probe_blocked(world: &World, x: i32, y: i32) -> bool {
@@ -260,43 +266,46 @@ fn probe_blocked(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0)
 }
 
-/// The sandnado placement (`NPC.cs:40223-40265`) — the `ai[0] == 54 &&
+/// The sandnado placement (`NPC.cs:40664-40707`) — the `ai[0] == 54 &&
 /// netMode != 1` arm. Returns the marks; the out-of-range arm's
 /// `ai[0] = -200` + netUpdate writes the NPC in place. The headroom gate
 /// is the shared `tr_core::stray::can_spawn_sandstorm_hostile`
 /// (`StrayMethods.cs:47-63`, `stray.rs:184-225`).
 fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102Outcome) {
     let p = target_of(npc, env.players);
-    let pvx = if npc.target >= 0 && (npc.target as usize) < env.players_vx.len() {
-        env.players_vx[npc.target as usize]
+    // `Main.player[target].velocity.X` (`:40667`); the inactive dummy slot
+    // 255 carries 0, so an out-of-range `target` reads 0.
+    let pvx = if npc.target >= 0 && (npc.target as usize) < env.players.len() {
+        env.players_vx.get(npc.target as usize).copied().unwrap_or(0.0)
     } else {
-        env.players_vx.first().copied().unwrap_or(0.0)
+        0.0
     };
-    // `:40226` — the lead: the target's centre + (vx*30, 0).
+    // `:40667` — the lead: the target's Center (float `width`/`height`
+    // halves, `Entity.cs:54`) + (vx*30, 0).
     let lead = Vec2::new(
-        p.x + (p.width / 2) as f32 + pvx * 30.0,
-        p.y + (p.height / 2) as f32,
+        p.x + p.width as f32 / 2.0 + pvx * 30.0,
+        p.y + p.height as f32 / 2.0,
     );
     let (cx, cy) = npc.center();
-    // `:40227` — base.Distance = Vector2.Distance(Center, lead).
+    // `:40668` — base.Distance = Vector2.Distance(Center, lead).
     if distance(Vec2::new(cx, cy), lead) < 900.0 {
-        // `:40229` — ToTileCoordinates: (int) >> 4.
+        // `:40670` — ToTileCoordinates: (int) >> 4.
         let ptx = lead.x as i32 >> 4;
         let pty = lead.y as i32 >> 4;
         let mut list: Vec<(i32, i32)> = Vec::new();
-        // `:40230-40254` — up to 1000 rolls, max 3 marks.
+        // `:40671-40696` — up to 1000 rolls, max 3 marks.
         for _ in 0..1000 {
             if list.len() >= 3 {
                 break;
             }
             let col = env.rng.next_range(ptx - 30, ptx + 30 + 1);
-            // `:40238-40245` — the 10-tile separation rejection.
+            // `:40679-40686` — the 10-tile separation rejection.
             if list.iter().any(|&(x, _)| (x - col).abs() < 10) {
                 continue;
             }
-            // `:40248` — drop to the floor (1 up, 51 down).
+            // `:40690` — drop to the floor (1 up, 51 down).
             let (_, bottom_y) = expand_vertically(env.world, col, pty - 20, 1, 51);
-            // `:40249-40252` — the headroom gate at (col, bottomY-15).
+            // `:40691-40694` — the headroom gate at (col, bottomY-15).
             let spot = Vec2::new(col as f32, (bottom_y - 15) as f32) * 16.0;
             if tr_core::stray::can_spawn_sandstorm_hostile(
                 env.world,
@@ -307,7 +316,7 @@ fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102O
                 list.push((col, bottom_y - 15));
             }
         }
-        // `:40255-40258` — one 658 mark per accepted spot.
+        // `:40697-40700` — one 658 mark per accepted spot.
         for &(x, y) in &list {
             out.shots.push(SandnadoMark {
                 projectile_type: 658,
@@ -316,42 +325,35 @@ fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102O
             });
         }
     } else {
-        // `:40260-40264` — out of range: the short rest.
+        // `:40702-40706` — out of range: the short rest.
         npc.ai[0] = -200.0;
         npc.net_update = true;
     }
 }
 
-/// The sandnado trail (`NPC.cs:40266-40309`) — the `0 < ai[0] < 114`
-/// window. `mouth` is `vector217`; the dead `vector219` (`:40266`) and
-/// `num1397` (`:40286-40290`) locals are documented omissions (computed,
-/// never read). `marks` is the C#'s `list2`: the caller's snapshot of the
-/// active 658 centres PLUS this tick's fresh volley marks (`:40711-40719`
-/// rebuilds `list2` by scanning `Main.projectile` AFTER `:40697` spawns
-/// the volley, so the same-tick marks are already in it).
-///
-/// ORDERING DEVIATION (a09-040): the caller builds the merged slice as
-/// `[fresh shots..., env.marks...]`. C# spawns each fresh mark into the
-/// first FREE `Main.projectile` slot (`:40699`) and then scans slots
-/// 0..999 in slot order (`:40712-40719`), so an existing 658 in a slot
-/// lower than the first free slot comes BEFORE the fresh marks. When
-/// `env.marks` is non-empty on the volley tick the order (and thus the
-/// dust ownership and `RandomVector2` draw pairing) can differ. The
-/// pure module only sees centres, not slots; strict parity needs the
-/// caller (`npc.rs` / `world_sim/npcs.rs`) to pass slot indices.
+/// The sandnado trail (`NPC.cs:40709-40751`) — the `0 < ai[0] < 114`
+/// window. `mouth` is `vector214` (`:40663`); the dead `vector216`
+/// (`:40708`) and `num1478` (`:40728-40732`) locals are documented
+/// omissions (computed, never read). `marks` is the C#'s `list2`: the
+/// active 658 centres in `Main.projectile` slot order (`:40711-40719`
+/// rebuilds it by scanning slots 0..999 AFTER `:40699` spawns the
+/// volley, so the same-tick marks are already in it). `style102_step`
+/// merges the pre-existing marks (`env.mark_slots`) and the fresh volley
+/// marks (`env.free_slots`) by ascending slot before calling this — the
+/// C# post-spawn slot order.
 fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2, marks: &[Vec2]) {
-    // `:40278-40279` — the spline's vertical handle + the phase.
+    // `:40720-40721` — the spline's vertical handle + the phase.
     let handle = Vec2::new(0.0, 1500.0);
     let t = (npc.ai[0] - 54.0) / 30.0;
     if !(t < 0.95 && t >= 0.0) {
         return;
     }
-    // `:40282-40307` — one spline per active mark (the caller's slice
-    // keeps the C#'s projectile-slot order, this tick's volley first).
+    // `:40724-40749` — one spline per active mark (the C#'s `list2`
+    // slot order).
     for &mark in marks {
         let v3 = catmull_rom(mouth + handle, mouth, mark, mark + handle, t);
         let v4 = catmull_rom(mouth + handle, mouth, mark, mark + handle, t + 0.05);
-        // `:40291-40299` — the 2/3/4 density by the arc step.
+        // `:40733-40741` — the 2/3/4 density by the arc step.
         let mut count = 2.0f32;
         if distance(v3, v4) > 5.0 {
             count = 3.0;
@@ -359,7 +361,7 @@ fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2, marks: &[Ve
         if distance(v3, v4) > 10.0 {
             count = 4.0;
         }
-        // `:40300-40306` — the float-stepped dust line.
+        // `:40742-40748` — the float-stepped dust line.
         let mut i = 0.0f32;
         while i < count {
             let idx = env.dust.new_dust(
@@ -388,36 +390,36 @@ fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2, marks: &[Ve
     }
 }
 
-/// One fixed step of the aiStyle-102 arm (`NPC.cs:40147-40542`), in C#
+/// One fixed step of the aiStyle-102 arm (`NPC.cs:40588-40984`), in C#
 /// order. `npc_type` is the vanilla id (`cs_id()`, 541 —
 /// `npc/data.rs:12088`). The caller owns the movement
 /// integration after `AI()` and drains [`Style102Outcome`].
 pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) -> Style102Outcome {
     let mut out = Style102Outcome::default();
-    // `:40149-40167` — the C# locals, verbatim. flag111 is born false
-    // and never set (the stuck block always runs); flag114 (the ceiling
+    // `:40590-40608` — the C# locals, verbatim. flag113 is born false
+    // and never set (the stuck block always runs); flag116 (the ceiling
     // probe) is 541-gated off below.
-    let mut jump = false; // flag110
-    let mut gravity = true; // flag112
-    let mut ground_near = false; // flag113
-    let forward_depth = 4; // num1378
-    let ceiling_height = 3; // num1379
-    let mut foot_depth = 0; // num1380
-    let mut fall_accel = 0.2f32; // num1381
-    let fall_cap = 2.0f32; // num1382
-    let mut rise_accel = -0.2f32; // num1383
-    let rise_cap = -4.0f32; // num1384
-    let mut ceiling_probe = true; // flag114
-    let mut top_speed_x = 2.0f32; // num1385
-    let mut accel_x = 0.1f32; // num1386
-    let top_speed_y = 1.0f32; // num1387
-    let accel_y = 0.04f32; // num1388
-    let mut charging = false; // flag115
-    let charge_damp = 0.96f32; // num1389
-    let mut retarget = true; // flag116
+    let mut jump = false; // flag112
+    let mut gravity = true; // flag114
+    let mut ground_near = false; // flag115
+    let forward_depth = 4; // num1459
+    let ceiling_height = 3; // num1460
+    let mut foot_depth = 0; // num1461
+    let mut fall_accel = 0.2f32; // num1462
+    let fall_cap = 2.0f32; // num1463
+    let mut rise_accel = -0.2f32; // num1464
+    let rise_cap = -4.0f32; // num1465
+    let mut ceiling_probe = true; // flag116
+    let mut top_speed_x = 2.0f32; // num1466
+    let mut accel_x = 0.1f32; // num1467
+    let top_speed_y = 1.0f32; // num1468
+    let accel_y = 0.04f32; // num1469
+    let mut charging = false; // flag117
+    let charge_damp = 0.96f32; // num1470
+    let mut retarget = true; // flag118
     let (w, h) = npc.size();
     if npc_type == 541 {
-        // `:40170-40182` — the 541 tuning + the life ramp.
+        // `:40611-40623` — the 541 tuning + the life ramp.
         ceiling_probe = false;
         npc.rotation = npc.vx * 0.04;
         npc.sprite_dir = if npc.facing > 0 { 1 } else { -1 };
@@ -432,7 +434,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             // seam (the style39 precedent; never cleared, as in C#).
             npc.kb_resist_override = Some(0.0);
         }
-        // `:40183-40205` — the sand skirt under the netOffset shift.
+        // `:40624-40646` — the sand skirt under the netOffset shift.
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
         let bottom_left = Vec2::new(npc.x, npc.y + h) + Vec2::new(0.0, -12.0);
@@ -462,7 +464,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                 );
                 {
                     let d = env.dust.slot_mut(idx);
-                    // `:40194` — the Lerp re-seed draws TWO NextFloat
+                    // `:40635` — the Lerp re-seed draws TWO NextFloat
                     // (X first) on BOTH iterations, even when the
                     // iteration-1 overwrite below discards them.
                     let fx = env.rng.next_float();
@@ -472,7 +474,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                         bottom_left.y + (bottom_right.y - bottom_left.y) * fy,
                     ) + push;
                     if iter == 1 {
-                        // `:40197` — the overwrite: TWO NextDouble.
+                        // `:40638` — the overwrite: TWO NextDouble.
                         d.position = bottom + random_vector2(env.rng, -6.0, 6.0);
                     }
                     d.color = color;
@@ -484,12 +486,12 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
         }
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
-        // `:40206-40210` — the stuck reset + the negative count-up.
+        // `:40647-40651` — the stuck reset + the negative count-up.
         npc.local_ai[2] = 0.0;
         if npc.ai[0] < 0.0 {
             npc.ai[0] = (npc.ai[0] + 1.0).min(0.0);
         }
-        // `:40211-40312` — the charge arm.
+        // `:40652-40754` — the charge arm.
         if npc.ai[0] > 0.0 {
             retarget = false;
             charging = true;
@@ -498,34 +500,44 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                 npc.ai[0] = -300.0;
                 npc.net_update = true;
             }
-            // `:40221` — vector216 (Center + UnitX*direction*200) is
+            // `:40662` — vector213 (Center + UnitX*direction*200) is
             // computed and NEVER read — the documented dead local.
-            // `:40222` — vector217, the trail's mouth.
+            // `:40663` — vector214, the trail's mouth.
             let (cx, cy) = npc.center();
             let mouth = Vec2::new(cx + npc.facing as f32 * 50.0, cy - 6.0);
             if npc.ai[0] == 54.0 && env.net_mode != 1 {
                 place_sandnados(npc, env, &mut out);
             }
             if npc.ai[0] < 114.0 && npc.ai[0] > 0.0 {
-                // `:40697-40719` — the C# rebuilds `list2` from the LIVE
-                // projectile pool AFTER the volley, so the 658s spawned on
-                // this very tick are already trail marks. The port spawns
-                // nothing itself (it only queues `out.shots`), so the
-                // fresh requests are folded in here, ahead of the
-                // caller's pre-gathered snapshot. The fresh marks are
+                // `:40697-40719` — the C# spawns each fresh mark into the
+                // first FREE `Main.projectile` slot (`:40699`), then
+                // rebuilds `list2` by scanning slots 0..999 (`:40712-40718`),
+                // so the fresh 658s and the pre-existing ones interleave by
+                // slot. The port spawns nothing itself (it queues
+                // `out.shots`); the caller supplies each pre-existing mark's
+                // slot (`env.mark_slots`) and the first-free slots the
+                // volley takes (`env.free_slots`) so the merged list below
+                // is the C# post-spawn slot order. The fresh marks are
                 // already CENTRES: `NewProjectile` treats `(item2.X*16,
                 // item2.Y*16)` as the centre of the 14x14 type-658 row
                 // (`Projectile.cs:7115-7116`, position = X - 7, Y - 7),
                 // so the C# `projectile.Center` (`:40717`) is `(s.x, s.y)`
-                // — no +(7, 7). ORDERING DEVIATION
-                // (a09-040): C# uses the post-spawn slot order, where a
-                // pre-existing 658 in a slot lower than the first free
-                // slot precedes the fresh marks; the pure module has no
-                // slot indices (see `sandnado_trail`).
-                let mut marks: Vec<Vec2> =
+                // — no +(7, 7). Missing slot data falls back to `u32::MAX`,
+                // which keeps the pre-existing marks first and the volley
+                // after (the tests / solo path).
+                let mut merged: Vec<(u32, Vec2)> =
                     Vec::with_capacity(out.shots.len() + env.marks.len());
-                marks.extend(out.shots.iter().map(|s| Vec2::new(s.x, s.y)));
-                marks.extend_from_slice(env.marks);
+                for (j, &m) in env.marks.iter().enumerate() {
+                    merged.push((env.mark_slots.get(j).copied().unwrap_or(u32::MAX), m));
+                }
+                for (i, s) in out.shots.iter().enumerate() {
+                    merged.push((
+                        env.free_slots.get(i).copied().unwrap_or(u32::MAX),
+                        Vec2::new(s.x, s.y),
+                    ));
+                }
+                merged.sort_by_key(|&(slot, _)| slot);
+                let marks: Vec<Vec2> = merged.into_iter().map(|(_, c)| c).collect();
                 sandnado_trail(npc, env, mouth, &marks);
             }
             // `:40752-40753` — `_ = this.ai[0]; _ = 100f;` decompiler
@@ -542,11 +554,11 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
     if npc.just_hit {
         npc.local_ai[2] = 0.0;
     }
-    // `:40766-40817` — the stuck block (flag111 is always false).
+    // `:40766-40817` — the stuck block (flag113 is always false).
     if npc.local_ai[2] >= 0.0 {
-        let mut window = 16.0f32; // num1400
-        let mut near_x = false; // flag118
-        let mut near_y = false; // flag119
+        let mut window = 16.0f32; // num1481
+        let mut near_x = false; // flag120
+        let mut near_y = false; // flag121
         if npc.x > npc.local_ai[0] - window && npc.x < npc.local_ai[0] + window {
             near_x = true;
         } else if (npc.vx < 0.0 && npc.facing > 0) || (npc.vx > 0.0 && npc.facing < 0) {
@@ -582,7 +594,9 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
         npc.local_ai[2] += 1.0;
         let p = target_of(npc, env.players);
         let (cx, _) = npc.center();
-        let face = if p.x + (p.width / 2) as f32 > cx {
+        // `:40815` — `direction = (Main.player[target].Center.X > Center.X)
+        // ? 1 : -1`; `Entity.Center.X` is the float `width / 2f` half.
+        let face = if p.x + p.width as f32 / 2.0 > cx {
             1
         } else {
             -1
@@ -848,6 +862,7 @@ mod tests {
         n.hp = 2500; // exactly half — NOT below: no kb write yet
         n.ai[0] = -5.0; // no charge — the accel tail runs
         n.local_ai[2] = -5.0; // the cooldown arm — no retarget writes
+        n.target = 0; // the live slot-0 player (C# `Main.player[target]`)
         let mut env = Style102Env {
             world: &w,
             dust: &mut pool,
@@ -856,6 +871,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -877,6 +894,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -904,6 +923,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -951,6 +972,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -1011,6 +1034,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -1043,6 +1068,7 @@ mod tests {
         let mut oracle = UnifiedRandom::new(102);
         let mut n = elemental(280.0, 120.0 * 16.0 - 76.0);
         n.ai[0] = 53.0;
+        n.target = 0; // the live slot-0 player (C# `Main.player[target]`)
         // The trail mouth (`:40663`, vector214) — position is unchanged by
         // the head (a zero netOffset), so the pre-step centre is exact.
         let (cx, cy) = n.center();
@@ -1055,6 +1081,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -1148,6 +1176,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
@@ -1176,6 +1206,7 @@ mod tests {
         let mouth = Vec2::new(cx + 50.0, cy - 6.0);
         // v3 = mouth; v4 rides the 1500-px handle ~35.6 px up → the 4-band.
         let marks = [mouth + Vec2::new(200.0, 0.0), mouth + Vec2::new(200.0, 0.0)];
+        let mark_slots = [0u32, 1u32];
         let mut env = Style102Env {
             world: &w,
             dust: &mut pool,
@@ -1184,6 +1215,8 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &marks,
+            mark_slots: &mark_slots,
+            free_slots: &[],
             net_mode: 1,
             ticker: 7,
         };
@@ -1242,12 +1275,14 @@ mod tests {
             players: &players,
             players_vx: &vx,
             marks: &[],
+            mark_slots: &[],
+            free_slots: &[],
             net_mode: 0,
             ticker: 7,
         };
         let _ = style102_step(&mut n, 541, &mut env);
-        assert_eq!(n.vy, -2.0, "the clamp wrote -num1385, not -num1387");
-        // Half life: num1385 = 3 → the clamp lands on -3.
+        assert_eq!(n.vy, -2.0, "the clamp wrote -num1466, not -num1468");
+        // Half life: num1466 = 3 → the clamp lands on -3.
         let mut n = elemental(100.0, 100.0);
         n.ai[0] = -5.0;
         n.vy = -0.88;
@@ -1324,6 +1359,8 @@ mod tests {
                 players: &players,
                 players_vx: &vx,
                 marks: &[],
+                mark_slots: &[],
+                free_slots: &[],
                 net_mode: 0,
                 ticker: 7,
             };
@@ -1336,6 +1373,8 @@ mod tests {
                 players: &players,
                 players_vx: &vx,
                 marks: &[],
+                mark_slots: &[],
+                free_slots: &[],
                 net_mode: 0,
                 ticker: 7,
             };

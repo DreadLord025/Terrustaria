@@ -46,7 +46,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// Both are `World` fields the port already loaded from the C# `.wld`
 /// (M6-SAVE-1), so a `.trwld` round trip used to drop them.
 /// v15 appended `NPC.downedQueenSlime` (`WorldFile.cs:1413`'s flags byte —
-/// the Queen Slime's stock gate, `Chest.cs:3428`, reads it; S1-F-16); a
+/// the Queen Slime's stock gate, `Chest.cs:3431-3434`, reads it; S1-F-16); a
 /// pre-v15 file loads with the flag down.
 /// v14 appended the rain event's triple (`Main.raining`/`rainTime`/
 /// `maxRaining` — the C#'s flag block writes the save-time snapshot
@@ -1189,7 +1189,7 @@ fn write_world_at(
         w.write_all(&[byte])?;
     }
     // v4: the dial cooldowns (`Main.sundialCooldown`/`Main.moondialCooldown`,
-    // `Main.cs:2161`/`:2165`); 0..=8 each. The two fast-forward flags are
+    // `WorldFile.cs:1328`/`:1434`); 0..=8 each. The two fast-forward flags are
     // NOT runtime-only: the C# `.wld` writes `Main.fastForwardTimeToDawn`
     // (`WorldFile.cs:1359`) and `Main.fastForwardTimeToDusk` (`:1433`) in the
     // flags block, and the port persists them in the v23 world tail
@@ -1197,7 +1197,9 @@ fn write_world_at(
     // with the pre-264 dusk reset to false at `:2485`).
     w.write_all(&[world.sundial_cooldown, world.moondial_cooldown])?;
     // v5: the bed spawn (`ChangeSpawn`'s cell — the CheckSpawn-validated
-    // ground cell under the bed, `Player.cs:54635-54660`).
+    // ground cell under the bed, `Player.cs:55358-55394`; a port-only
+    // `.trwld` extension, the C# writes only `spawnTileX/Y` to the world
+    // file, `WorldFile.cs:1287-1288`).
     match world.bed_spawn {
         Some((x, y)) => {
             w.write_all(&[1u8])?;
@@ -1226,15 +1228,17 @@ fn write_world_at(
     let mut sec = crate::binio::Writer::new();
     world.tile_entities.write_all(&mut sec);
     w.write_all(&sec.into_inner())?;
-    // v7: the world chests — a port-native layout carrying `SaveChests`'s
-    // logical fields (`WorldFile.cs:1632-1702`): a u32 count, then per chest
-    // the anchor (i32 x/y), the name (the file's u32-length UTF-8 string
-    // convention) and the slot count (u32, the port's sparse length where
-    // the C# writes `chest.maxItems` at `:1680`). Each slot is the C# stack
-    // (`(short)item.stack`, `:1693`) widened to i32, then the u16 item kind
-    // (C# `int32`, `:1696`) and the u8 prefix (`:1697`) while the stack is
-    // positive; an empty slot is a four-byte i32 zero (C# writes a two-byte
-    // `(short)0`, `:1686`).
+    // v7: the world chests — the `.trwld` port-native layout (recorded
+    // deviation from the C# `SaveChests`, `WorldFile.cs:1632-1702`; the
+    // vanilla-shaped codec is `wld/sections/chests.rs`; the deltas are in
+    // docs/ANALYSIS.md ".trwld v7 — the world chests"): a u32 count, then per
+    // chest the anchor (i32 x/y), the name (the file's u32-length UTF-8 string
+    // convention), `max_items` (u32, v28 — C# `:1680` `chest.maxItems`) and
+    // the slot count (u32, the port's sparse length). Each slot is an i32 stack
+    // (C# `(short)item.stack`, `:1693`), then the u16 item kind (C# `int32`,
+    // `:1696`) and the u8 prefix (`:1697`) while the stack is positive; an
+    // empty slot is a four-byte i32 zero (C# writes a two-byte `(short)0`,
+    // `:1686`).
     let chests = &side.chests;
     w.write_all(&(chests.len() as u32).to_le_bytes())?;
     for chest in chests {
@@ -1728,8 +1732,11 @@ fn write_flags_v23(
     // before the thirteen `writer.Write(_variations[i])` values, and `Load`
     // (`:58-62`) reads that count first; the port-native v23 tail omits the
     // prefix (recorded deviation — v23..v26 files on disk share this layout).
+    // `TreeTopsInfo.Save` (`:42-49`) writes the count then each `_variations[i]`
+    // as a full `int32`; `World.tree_tops` is `[i32; 13]`, so the values
+    // round-trip unclamped (c28798-c28806).
     for v in world.tree_tops {
-        b.write_all(&(v as i32).to_le_bytes())?;
+        b.write_all(&v.to_le_bytes())?;
     }
     b.write_all(&[u8::from(world.downed_mech_boss_any)])?; // `:1306` (D5-8)
     // The seasonal force flags (`:1403-1404`) and the `WorldGen.Manifest`
@@ -2141,10 +2148,16 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         world.sundial_cooldown = r.u8()?;
         world.moondial_cooldown = r.u8()?;
     }
-    // v5: the bed spawn. A corrupt/out-of-range cell degrades to `None` —
-    // the payload rides disk reads (the load is a trust boundary) and a
-    // dropped spawn point only falls back to the world spawn
-    // (`Player.cs:37571-37575`'s `SpawnX = -1` arm).
+    // v5: the bed spawn. `World::bed_spawn` is a port-only `.trwld`
+    // extension (the C# keeps `Player.SpawnX/SpawnY` in the player save and
+    // writes only `spawnTileX/Y` to the world file, `WorldFile.cs:1287-1288`,
+    // `:2094-2095`). A corrupt/out-of-range cell degrades to `None` — the
+    // payload rides disk reads (the load is a trust boundary) and a dropped
+    // spawn point only falls back to the world spawn (`Player.cs:37918-37923`:
+    // `FindSpawn` then `CheckSpawn`, else `SpawnX = SpawnY = -1`). The guard
+    // below is only the first `CheckSpawn_Internal` bounds test
+    // (`Player.cs:55267-55270`); the full bed/obstruction/room check runs
+    // when the spawn is used (`bed_spawn_valid` in tr-app).
     if version >= 5 && r.u8()? != 0 {
         let x = r.i32()?;
         let y = r.i32()?;
@@ -2171,7 +2184,8 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     let mut side = WorldSide::default();
     if version >= 7 {
         read_flags_v6(&mut r, &mut world)?;
-        world.wires = WireState::read(&mut r.0).ok_or_else(|| eof(r.0.pos()))?;
+        world.wires = WireState::read(&mut r.0)
+            .ok_or_else(|| eof(r.0.pos()))?;
         let tes = TileEntities::read_all(&mut r.0, &world).ok_or_else(|| eof(r.0.pos()))?;
         world.tile_entities = tes;
         // v7: the world chests (`LoadChests`'s shape `WorldFile.cs:2754-2860` —
@@ -2179,7 +2193,7 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         // vanilla fixed `maxItems`). The `LoadWorld_LastMinuteFixes` ->
         // `FixAgainstExploits` -> `Chest.FixLoadedData` -> `Item.
         // FixAgainstExploit` banned `ItemsThatShouldNotBeInInventory` arm
-        // (`WorldFile.cs:1877-1904`, `Chest.cs:3698-3705`, `Item.cs:41680-41686`)
+        // (`WorldFile.cs:1890-1926`, `Chest.cs:3698-3705`, `Item.cs:41680-41686`)
         // runs inside `read_chests_v7`; the maxStack clamp and prefix reset need
         // the tr-app item tables and stay the app-side follow-up.
         side.chests = read_chests_v7(&mut r, version)?;
@@ -2525,14 +2539,13 @@ fn read_flags_v23(
         world.extra_spawn_points.push((r.i16()?, r.i16()?));
     }
     for variation in &mut world.tree_tops {
-        // `WorldGen.TreeTops.Load` reads C# `int`s (`TreeTopsInfo.cs:58-62`,
-        // `_variations` is `int[13]` at `:40`) with no range check. The port
-        // stores `u8` (`World.tree_tops`), so clamp instead of aborting the
-        // whole world parse on an out-of-range value (recorded deviation;
-        // the C# `TreeTopsInfo.Save` also writes an `int32` count prefix at
-        // `:44` that this port-native block omits — see the writer).
-        let v = r.i32()?;
-        *variation = v.clamp(0, 255) as u8;
+        // `TreeTopsInfo.Load` reads full C# `int`s (`TreeTopsInfo.cs:58-62`,
+        // `_variations` is `int[13]` at `:40`) with no range check; the field
+        // is `[i32; 13]`, so the values are stored unclamped and round-trip
+        // unchanged (c28798-c28806). The C# `TreeTopsInfo.Save` also writes an
+        // `int32` count prefix at `:44` that this port-native block omits —
+        // see the writer.
+        *variation = r.i32()?;
     }
     world.downed_mech_boss_any = r.u8()? != 0;
     world.force_halloween_for_today = r.u8()? != 0;
@@ -2759,7 +2772,7 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
             let kind = r.u16()?;
             let prefix = r.u8()?;
             // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits`
-            // (`WorldFile.cs:1877-1904`) -> `Chest.FixLoadedData`
+            // (`WorldFile.cs:1890-1926`) -> `Chest.FixLoadedData`
             // (`Chest.cs:3698-3705`) -> `Item.FixAgainstExploit`
             // (`Item.cs:41680-41686`): the banned
             // `ItemsThatShouldNotBeInInventory` arm calls `TurnToAir();
@@ -2797,7 +2810,7 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
     Ok(out)
 }
 
-/// `Main.tileSign` (`Main.cs:10081-10084`): the four tile kinds a sign text
+/// `Main.tileSign` (`Main.cs:10367-10370`): the four tile kinds a sign text
 /// may sit on (55 Sign, 85 Tombstones, 425 Announcement Box, 573 Tattered Wood
 /// Sign). Hand-transcribed exactly like `wld/sections/signs.rs:53-55` (that
 /// predicate is private to the module).
@@ -2888,9 +2901,9 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Rewrites a buffer written by the current writer (v20) as a pre-v19
-    /// file through the shared [`super::downgrade_trwld_header`] helper. The
-    /// older-tail tests below pin the byte layout, so the reader must not
+    /// Rewrites a buffer written by the current writer (v28) as an older
+    /// version through the shared [`super::downgrade_trwld_header`] helper.
+    /// The older-tail tests below pin the byte layout, so the reader must not
     /// mistake the GameMode bytes for `spawn_x`.
     fn downgrade(buf: &mut Vec<u8>, version: u32) {
         super::downgrade_trwld_header(buf, version);
@@ -3059,7 +3072,7 @@ mod tests {
 
     #[test]
     fn dw_1_4_dial_cooldowns_round_trip_v4() {
-        // DW-1.4: the v4 tail carries both cooldown bytes (`Main.cs:2161`/`:2165`).
+        // DW-1.4: the v4 tail carries both cooldown bytes (`WorldFile.cs:1328`/`:1434`).
         let mut w = World::new("Test".into(), 32, 32);
         w.sundial_cooldown = 5;
         w.moondial_cooldown = 8;
@@ -3103,12 +3116,11 @@ mod tests {
     #[test]
     fn dw_1_4_version_above_current_rejected() {
         // DW-1.4 (dirty): the existing loader rejects a version above the
-        // current one (`save.rs` version gate). v19 (the GameMode header field,
-        // K5-1) sits on top of v18 (the town-pet license flags, W4-g87, seated
-        // [57..60] of the head) AND the UNION fixed head (research/218
-        // §1-FULL.2 per 103 A3, land-MD 115-byte supersede), so the gate pins
-        // 19. The dungeonX/Y pair (W4-c31) and the framing-variants block
-        // (W4-d109) ride behind it.
+        // current one (`save.rs` `VERSION` gate, currently 28: v25 narrows
+        // `num_clouds` to i16, v26 widens the town-NPC `variation_index` to
+        // i32, v27 adds `homeless_despawn`, v28 adds the shimmered town-NPC
+        // list). The test patches the header to `VERSION + 1`, so the reader
+        // rejects it.
         let w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
@@ -3122,8 +3134,10 @@ mod tests {
 
     #[test]
     fn the_bed_spawn_round_trips_in_v5() {
-        // DW-3.1 — the v5 tail field: `World::bed_spawn` survives the save
-        // (both arms), and a `None` world stays `None`.
+        // DW-3.1 — the v5 tail field: `World::bed_spawn` (a port-only
+        // `.trwld` extension; the C# keeps `Player.SpawnX/SpawnY` in the
+        // player save) survives the save (both arms), and a `None` world
+        // stays `None`.
         let mut w = World::new("Test".into(), 64, 48);
         w.bed_spawn = Some((30, 20));
         let mut buf = Vec::new();
@@ -3157,7 +3171,11 @@ mod tests {
     fn a_corrupt_bed_spawn_degrades_to_none() {
         // DW-3.1 (dirty, the deserialization trust boundary): an
         // out-of-range bed cell degrades to `None` instead of erroring or
-        // poisoning the spawn (`Player.cs:37571-37575`'s fallback arm).
+        // poisoning the spawn. Port-format witness for the `.trwld`-only
+        // `bed_spawn` field: this parse guard mirrors only the first
+        // `CheckSpawn_Internal` bounds test (`Player.cs:55267-55270`); the
+        // full check (tile 79 at y-1, obstruction, room) is app-side
+        // (`bed_spawn_valid`), run when the spawn is used.
         let mut w = World::new("Test".into(), 64, 48);
         w.bed_spawn = Some((30, 20));
         let mut buf = Vec::new();
@@ -3310,7 +3328,7 @@ mod tests {
     fn m6_save_1b_the_signs_and_plates_round_trip_in_v13() {
         // M6-SAVE-1b: the signs and the weighted pressure plates are `World`
         // fields the C# `.wld` already loads (`LoadSigns`,
-        // `WorldFile.cs:2862-2905`; `LoadWeightedPressurePlates`, `:3373-3384`),
+        // `WorldFile.cs:2862-2905`; `LoadWeightedPressurePlates`, `:3435-3445`),
         // but the `.trwld` had no twin, so a native save dropped them.
         let mut w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
@@ -3555,9 +3573,13 @@ mod tests {
         w.invasion_x = 1234.5;
         w.slime_rain_time = 9876.25;
         w.dd2_wave_kills = 12.5;
-        // The wires — all four colours, the origin and negative coords.
+        // The wires — all four colours, the origin and the in-bounds far
+        // corner; the out-of-world cell at (-5, 7) is dropped (the C# wires
+        // are tile header bits serialized only over the world grid,
+        // `WorldFile.cs:1453-1460`).
         w.wires.set(3, 4, WireColor::Red, true);
         w.wires.set(0, 0, WireColor::Blue, true);
+        w.wires.set(63, 47, WireColor::Green, true);
         w.wires.set(-5, 7, WireColor::Green, true);
         w.wires.set(9, 9, WireColor::Yellow, true);
         w.wires.set(9, 9, WireColor::Yellow, false); // the clear round-trips too
@@ -3631,7 +3653,11 @@ mod tests {
         // The wires.
         assert!(back.wires.get(3, 4, WireColor::Red));
         assert!(back.wires.get(0, 0, WireColor::Blue));
-        assert!(back.wires.get(-5, 7, WireColor::Green));
+        assert!(back.wires.get(63, 47, WireColor::Green));
+        assert!(
+            !back.wires.get(-5, 7, WireColor::Green),
+            "an out-of-world wire cell is dropped"
+        );
         assert!(
             !back.wires.get(9, 9, WireColor::Yellow),
             "the clear round-trips"
@@ -3695,7 +3721,7 @@ mod tests {
     fn s1_f_16_the_queen_slime_flag_round_trips() {
         // `NPC.downedQueenSlime` rides the vanilla `.wld` flags block
         // (`WorldFile.cs:1413`) and the Skeleton Merchant's rank gate reads
-        // it (`Chest.cs:3428`); the port's v15 tail carries the same bit.
+        // it (`Chest.cs:3431-3434`); the port's v15 tail carries the same bit.
         let mut w = World::new("Test".into(), 64, 48);
         w.downed_queen_slime = true;
         let mut buf = Vec::new();
@@ -3703,12 +3729,25 @@ mod tests {
         let (back, _) = parse(&buf).unwrap();
         assert!(back.downed_queen_slime, "the flag survives the reload");
         // A pre-v15 file (the tail truncated, the version patched) loads
-        // with the flag down — the vanilla's own reset arm (`:2376`).
+        // with the flag down — the vanilla's own reset arm
+        // (`WorldFile.cs:2394-2403`; `downedQueenSlime = false` at `:2402`).
         // The v16 style bytes + the v17 fishron byte + the v18 UNION head
-        // (115 B, land-MD supersede) ride behind the v15 flag — the W4-g87
-        // pet-license flags included at [57..60].
+        // (115 B, land-MD supersede) + the dungeon pair + the v18+ trailers
+        // (claimable/creative/angler/v22/v23) ride behind the v15 flag — the
+        // W4-g87 pet-license flags included at [57..60]. Peeling the whole
+        // tail leaves a clean v14 payload ending after the rain block.
         let mut v14 = buf.clone();
-        let tail = v18_tail_len(&v14) + 1 + 5 + 1 + 8 + 115;
+        let tail = v18_tail_len(&v14)
+            + 1
+            + 5
+            + 1
+            + 8
+            + 115
+            + EMPTY_CLAIMABLE_TRAILER
+            + EMPTY_CREATIVE_TRAILER
+            + EMPTY_ANGLER_TRAILER
+            + V22_FLAGS_LEN
+            + v23_tail_len(&v14);
         v14.truncate(v14.len() - tail);
         downgrade(&mut v14, 14);
         let (back, _) = parse(&v14).unwrap();
@@ -3804,10 +3843,9 @@ mod tests {
     fn w4_c43_the_created_identity_stamp_follows_create_metadata() {
         // `WorldFile.CreateMetadata` (`WorldFile.cs:594-618`) sets the version
         // literal and a v4-shaped GUID; its CreationTime is `DateTime.Now`
-        // (`:604`, Kind Local → `ToBinary` bit 63), while `LastPlayed` is
-        // `DateTime.UtcNow` (`:1268`). The port's Utc-kind stamp (bit 62) is a
-        // documented deviation (`clock.rs:8-14`, ANALYSIS "The save files'
-        // wall clock"), not C# behaviour (a15-tw04-13).
+        // (`:604`, Kind Local → `ToBinary` bit 63 with the UTC ticks), while
+        // `LastPlayed` is `DateTime.UtcNow` (`:1268`, bit 62). The port stamps
+        // the same Local-kind long (`clock::local_now_binary`).
         let mut w = World::new("Test".into(), 32, 32);
         let mut rng = crate::unified_random::UnifiedRandom::new(1234);
         crate::wld::stamp_created_identity(&mut w, &mut rng);
@@ -3818,8 +3856,17 @@ mod tests {
         assert_eq!(w.generator_version, 1_413_044_240_385);
         assert_eq!(w.unique_id[7] & 0xF0, 0x40, "the GUID version nibble is 4");
         assert_eq!(w.unique_id[8] & 0xC0, 0x80, "the RFC-4122 variant bits");
-        assert_ne!(w.creation_time & (0x4000_0000_0000_0000u64 as i64), 0, "Utc kind");
-        assert!(w.creation_time > crate::clock::TICKS_AT_UNIX_EPOCH);
+        assert_ne!(
+            w.creation_time & (0x8000_0000_0000_0000u64 as i64),
+            0,
+            "Local kind (bit 63)"
+        );
+        assert_eq!(
+            w.creation_time & (0x4000_0000_0000_0000u64 as i64),
+            0,
+            "the Utc kind bit stays clear (DateTime.Now is Local)"
+        );
+        assert!(crate::clock::from_binary_ticks(w.creation_time) > crate::clock::TICKS_AT_UNIX_EPOCH);
         // The WorldId is NOT part of the stamp — the pipeline's Reset draw
         // owns it (`WorldGen.cs:11364`), so the stamp leaves it untouched.
         assert_eq!(w.world_id, 0);
@@ -3841,13 +3888,16 @@ mod tests {
         w.tile_entities.place_unchecked(TeKind::ItemFrame, 2, 2);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // The v6+ tail of an empty-wire/entity world: the seeds u16 (2) +
-        // the fixed flags block + four empty colour counts + one empty
-        // entity count + the five empty v7..v11 counts (20) + the ore
-        // presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
-        // + v14 rain + v15 + v16 + v17 + the v18 UNION head 115 + the v18+
-        // trailers (claimable/creative/angler/v22/v23)).
-        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL + EMPTY_CLAIMABLE_TRAILER + EMPTY_CREATIVE_TRAILER + EMPTY_ANGLER_TRAILER + V22_FLAGS_LEN + v23_tail_len(&buf)));
+        // The bytes after the v5 bed-spawn byte on this world: the v6 seeds
+        // u16 (2) + the fixed flags block + the wire section (four colour
+        // counts 16 B + one red cell 8 B) + the tile-entity section (count
+        // 4 B + one ItemFrame record: type 1 + id 4 + x/y 4 + presence 1 =
+        // 10 B) + the four empty chest/banner/bestiary/NPC counts (16) + the
+        // ore presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
+        // + v14 rain + v15 + v16 + v17 + the v18 UNION head 115 + the dungeon
+        // pair) + the v18+ trailers (claimable/creative/angler/v22/v23).
+        // Peeling the full body leaves a clean v5 payload.
+        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + V6_FLAGS_LEN + (4 * 4 + 8) + (4 + 10) + 4 * 4 + 1 + 10 + EMPTY_V16_TAIL + EMPTY_CLAIMABLE_TRAILER + EMPTY_CREATIVE_TRAILER + EMPTY_ANGLER_TRAILER + V22_FLAGS_LEN + v23_tail_len(&buf)));
         downgrade(&mut buf, 5);
         let (back, _chests) = parse(&buf).unwrap();
         assert!(!back.hard_mode);
@@ -3948,13 +3998,15 @@ mod tests {
         assert_eq!(back_chests, chests);
 
         // Pin the exact port-native v7 chests bytes (the old witness only
-        // checked the self-round-trip). Layout: u32 chest count; per chest
-        // i32 x, i32 y, u32 name length + UTF-8, u32 slot count; per slot
-        // i32 stack, then u16 kind + u8 prefix when the stack is non-zero.
-        // Differences from the C# `SaveChests` (`WorldFile.cs:1669-1699`):
-        // the stack is a widened i32 vs `(short)` (`:1693`), the kind is a
-        // u16 vs `int32` (`:1696`), an empty slot is 4 B vs `(short)0`
-        // (`:1686`), and the count is the store's slot list vs `chest.maxItems`.
+        // checked the self-round-trip). This is the `.trwld` native layout
+        // (docs/ANALYSIS.md ".trwld v7 — the world chests"), NOT the C#
+        // `SaveChests` byte contract (that codec is `wld/sections/chests.rs`):
+        // u32 chest count; per chest i32 x, i32 y, u32 name length + UTF-8,
+        // u32 max_items (v28), u32 slot count; per slot i32 stack, then u16
+        // kind + u8 prefix when the stack is non-zero. The deltas from
+        // `SaveChests` (`WorldFile.cs:1669-1699`) — widened i32 stack, u16
+        // kind, 4-byte empty slot, compressed slot list — are deliberate and
+        // recorded there.
         let name = b"Gold Chest";
         let at = buf
             .windows(name.len())
@@ -3989,7 +4041,7 @@ mod tests {
     #[test]
     fn c3128_the_chest_reader_turns_a_banned_item_to_air() {
         // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits` (`WorldFile.cs:
-        // 1877-1904`) -> `Chest.FixLoadedData` (`Chest.cs:3698-3705`) ->
+        // 1890-1926`) -> `Chest.FixLoadedData` (`Chest.cs:3698-3705`) ->
         // `Item.FixAgainstExploit` (`Item.cs:41680-41686`): the
         // `ItemsThatShouldNotBeInInventory` arm calls `TurnToAir(); return;`.
         // 58 is a Heart (`ItemID.Sets.ItemsThatShouldNotBeInInventory`), the
@@ -4389,13 +4441,16 @@ mod tests {
 
     #[test]
     fn dw_2_5_the_town_npcs_round_trip_in_v10() {
-        // DW-2.5: the v10 tail carries `SaveNPCs`'s block-B record shape
-        // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
-        // position, the homeless flag and the home tile — the vanilla's
-        // per-world town roster (the port's internal kind ids). The variation
-        // index is the full `int32` the C# writes (`WorldFile.cs:1758`; v26
-        // matched that width, c3123), so the fixtures use a non-zero value
-        // and one above 255 instead of the all-zero default.
+        // v10/v28: the town-NPC tail carries the port-native subset of
+        // `SaveNPCs`'s block-B record (`WorldFile.cs:1740-1761`): the kind,
+        // the given name, the pixel position, the homeless flag, the home tile
+        // and the variation index (full `int32`, `:1758`; v26 matched that
+        // width), plus the v27 `homeless_despawn` byte (`:1760`). Block A
+        // (`ShimmeredTownNPCs`, `:1731-1739`) and block C (`SavesAndLoads`,
+        // `:1763-1774`) ride the v28 world-tail section and round-trip here
+        // too. The fixtures use a non-zero variation index and one above 255
+        // instead of the all-zero default; the two NPCs cover both
+        // `homeless_despawn` values.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
             chests: Vec::new(),
@@ -4428,13 +4483,22 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
-            shimmered: Vec::new(),
+            shimmered: vec![5, 17],
+            towers: vec![TowerRecord {
+                kind: 7,
+                x: 100.0,
+                y: 200.0,
+            }],
             ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
         let (back, back_side) = parse(&buf).unwrap();
         assert_eq!(back_side.npcs, side.npcs);
+        assert!(!back_side.npcs[0].homeless_despawn);
+        assert!(back_side.npcs[1].homeless_despawn);
+        assert_eq!(back_side.shimmered, vec![5, 17]);
+        assert_eq!(back_side.towers, side.towers);
     }
 
     #[test]
@@ -4615,7 +4679,7 @@ mod tests {
             bestiary: Vec::new(),
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
-            ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
+            ore_tiers: Some([166, 167, 168, 169, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
             ..Default::default()
@@ -4625,10 +4689,26 @@ mod tests {
         let (back, back_side) = parse(&buf).unwrap();
         assert_eq!(back_side.ore_tiers, side.ore_tiers);
         // The World that comes back carries them too (the app reads
-        // `World.ore_tiers`).
+        // `World.ore_tiers`). The alternate-metal set is Copper 166, Iron 167,
+        // Silver 168, Gold 169 (`WorldFile.cs:816`, `:824-861`).
         assert_eq!(back.ore_tiers.copper, 166);
-        assert_eq!(back.ore_tiers.gold, 172);
+        assert_eq!(back.ore_tiers.iron, 167);
+        assert_eq!(back.ore_tiers.silver, 168);
+        assert_eq!(back.ore_tiers.gold, 169);
         assert_eq!(back.ore_tiers.cobalt, -1);
+        // The classic-metal set (Copper 7, Iron 6, Silver 9, Gold 8).
+        let classic = WorldSide {
+            ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
+            ..Default::default()
+        };
+        let mut buf2 = Vec::new();
+        write_world(&mut buf2, &w, &classic).unwrap();
+        let (back2, back_side2) = parse(&buf2).unwrap();
+        assert_eq!(back_side2.ore_tiers, classic.ore_tiers);
+        assert_eq!(back2.ore_tiers.copper, 7);
+        assert_eq!(back2.ore_tiers.iron, 6);
+        assert_eq!(back2.ore_tiers.silver, 9);
+        assert_eq!(back2.ore_tiers.gold, 8);
     }
 
     #[test]
@@ -4950,6 +5030,9 @@ mod tests {
 
     /// The same world written twice is byte-equal — the variants block is a
     /// dense row-major array, so no iteration order can leak into the stream.
+    /// Written at v23: the v24+ layout drops the block (C# `SaveWorldTiles`
+    /// never persists the runtime framing bits), so a current-version buffer
+    /// would not carry it.
     #[test]
     fn w4_d109_the_variants_block_is_deterministic() {
         let mut w = World::new("Test".into(), 16, 12);
@@ -4959,8 +5042,9 @@ mod tests {
         }
         let mut a = Vec::new();
         let mut b = Vec::new();
-        write_world(&mut a, &w, &WorldSide::default()).unwrap();
-        write_world(&mut b, &w, &WorldSide::default()).unwrap();
+        write_world_at(&mut a, &w, &WorldSide::default(), 23).unwrap();
+        write_world_at(&mut b, &w, &WorldSide::default(), 23).unwrap();
+        assert_eq!(v18_tail_len(&a), 16 * 12, "the v23 file carries the block");
         assert_eq!(a, b);
     }
 

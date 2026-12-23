@@ -439,7 +439,7 @@ impl Foliage {
                 } else {
                     2
                 };
-                let num4 = world.tree_tops[region] as i32;
+                let num4 = world.tree_tops[region];
                 f.style = match num4 {
                     0 => 0,
                     5 => 10,

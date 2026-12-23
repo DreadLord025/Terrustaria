@@ -70,10 +70,10 @@ pub(crate) fn collect_entity_boxes(
 /// The C#'s helper keeps the last position per player; the port takes it as
 /// a parameter (the sim captures the player's `prev_x`/`prev_y` before the
 /// tick's movement — the same position the C#'s `PlayerLastPosition` holds).
-/// `Wiring.IsHopperInRangeOf` (`Wiring.cs:2610-2636`, W4-g15 lane 5): the
+/// `Wiring.IsHopperInRangeOf` (`Wiring.cs:2690-2716`, W4-g15 lane 5): the
 /// drop's hitbox inflated by `HopperGrabHitboxSize/2` (192/2 = 96 per axis,
-/// `Wiring.cs:3429`) scanned for an active wired Hopper (tile 21/467 with
-/// `anyWire()`). A banned-in-inventory kind (`ItemID.cs:345`) never counts.
+/// `Wiring.cs:75`) scanned for an active wired Hopper (tile 21/467 with
+/// `anyWire()`). A banned-in-inventory kind (`ID/ItemID.cs:70`) never counts.
 /// The C#'s `FindOwner` (`WorldItem.cs:243`) uses it to drop the reservation
 /// when the nearest player's grab rect misses the drop but a hopper covers
 /// it — the MP ownership lane's input. The port's SP host owns every drop,
@@ -967,7 +967,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         } else {
             shot.kind
         };
-        // `WorldGen.cs:50683-50685`: `BunnyCannonCanFire` refuses only the
+        // `WorldGen.cs:51204-51207`: `BunnyCannonCanFire` refuses only the
         // spawn — the cooldowns were already assigned in the engine.
         if kind == crate::projectile::CANNON_BUNNY && !bunny_cannon_can_fire(app) {
             continue;
@@ -986,7 +986,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         );
     }
     // The switch-track flips (`HitWireSingle` case 314 → `Minecart.FlipSwitchTrack`,
-    // `Wiring.cs:1744-1748`/`Minecart.cs:1296-1319`): the engine's CheckMech(5)
+    // `Wiring.cs:1748-1753`/`Minecart.cs:1296-1319`): the engine's CheckMech(5)
     // already gated the request; the flip reads the track-frame table. The C#
     // then sends `NetMessage.SendTileSquare(-1, i, j)` after the type-0 swap
     // with a back (`Minecart.cs:1328`) and the type-2 reframe (`:1333`); the
@@ -997,8 +997,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         }
     }
     // The hopper pulls (`HitWireSingle` cases 21/467 → `Wiring.Hopper`,
-    // `Wiring.cs:2638-2678`) and the extractinator rolls (cases 219/642 →
-    // `Wiring.Extractinator`, `:2554-2584`): the anchor, CheckMech(60) and the
+    // `Wiring.cs:2718-2759`) and the extractinator rolls (cases 219/642 →
+    // `Wiring.Extractinator`, `:2633-2664`): the anchor, CheckMech(60) and the
     // chest gates resolve here (the chest store + item pool live app-side).
     for (i, j, kind) in hopper_requests {
         hopper_pull(app, i, j, kind);
@@ -1041,11 +1041,11 @@ fn statue_npc(app: &mut App, npc_id: i16, x: i32, y: i32) -> Option<Npc> {
     Some(npc)
 }
 
-/// The spiky ball's proximity cap (`Wiring.cs:1814-1822`/`:1945-1953`): the
+/// The spiky ball's proximity cap (`Wiring.cs:1818-1862`/`:1983-2036`): the
 /// 200 base count decrements by the distance rings measured from the
 /// request's cap anchor `(i*16+8, j*18+8)` — the 18 is verbatim (F3) —
 /// against each matching projectile's **Center** (`Main.projectile[..].Center`,
-/// `:1819`/`:1950`), counting the request's `count_kind` projectiles. 0 on
+/// `:1823`/`:1989`), counting the request's `count_kind` projectiles. 0 on
 /// the floor (F1: `ProjectileID.None`, which no live slot can hold — the cap
 /// is a no-op by construction), 185 on the ceiling.
 fn spear_cap_allows(app: &App, req: &tr_core::wiring::TrapRequest) -> bool {
@@ -1092,15 +1092,15 @@ fn spear_cap_allows(app: &App, req: &tr_core::wiring::TrapRequest) -> bool {
     count > 0
 }
 
-/// `ItemID.Sets.ItemsThatShouldNotBeInInventory` (`ID/ItemID.cs:345`) — the
-/// hopper's grab gate (`Wiring.cs:2612`/`:2667`). Same set as `chest.rs`'s
+/// `ItemID.Sets.ItemsThatShouldNotBeInInventory` (`ID/ItemID.cs:70`) — the
+/// hopper's grab gate (`Wiring.cs:2692`/`:2748`). Same set as `chest.rs`'s
 /// `BANNED_IN_INVENTORY` (the save-side air rule). The W4-c42 final aliases
 /// the core copy (`wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY`, the
 /// `is_hopper_in_range_of` port's gate — one copy, research/95 §8.9; the
 /// e20 inline list dedupes to the alias at the batch-H merge).
 const HOPPER_BANNED: &[u16] = tr_core::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY;
 
-/// `Utils.CoinsCount` (`Utils.cs:1019-1046`): the copper-equivalent value of
+/// `Utils.CoinsCount` (`Utils.cs:1054-1079`): the copper-equivalent value of
 /// the coin slots (71×1, 72×100, 73×10000, 74×1000000). No ignore slots here.
 fn coins_count(slots: &[crate::item::ItemSlot]) -> i64 {
     let mut total = 0i64;
@@ -1116,7 +1116,7 @@ fn coins_count(slots: &[crate::item::ItemSlot]) -> i64 {
     total
 }
 
-/// `Utils.CoinsSplit` (`Utils.cs:1048-1060`): the four-denomination split
+/// `Utils.CoinsSplit` (`Utils.cs:1081-1092`): the four-denomination split
 /// `[copper, silver, gold, platinum]` of a copper-equivalent count.
 fn coins_split(count: i64) -> [i64; 4] {
     let mut out = [0i64; 4];
@@ -1130,7 +1130,7 @@ fn coins_split(count: i64) -> [i64; 4] {
     out
 }
 
-/// `Wiring.TryMoveCoinsInChest` (`Wiring.cs:2703-2757`): the hopper's coin arm.
+/// `Wiring.TryMoveCoinsInChest` (`Wiring.cs:2784-2840`): the hopper's coin arm.
 /// The chest's coins plus the drop's value (`value / 5 * stack`) are re-split
 /// into denominations and laid into the first air/coin slots (scanned high→low
 /// so platinum lands first); a slot shortfall returns false (no mutation). On
@@ -1151,7 +1151,7 @@ fn try_move_coins_in_chest(
     let total = coins_count(&slots[..max_items.min(slots.len())])
         + value / 5 * i64::from(drop_count);
     let split = coins_split(total);
-    // `:2713-2732`: reserve one slot per non-zero denomination, high→low,
+    // `:2797-2815`: reserve one slot per non-zero denomination, high→low,
     // skipping occupied non-coin slots; a shortfall aborts before any write.
     let mut targets = [usize::MAX; 4];
     let mut cursor = 0usize;
@@ -1172,14 +1172,14 @@ fn try_move_coins_in_chest(
         targets[idx] = cursor;
         cursor += 1;
     }
-    // `:2733-2740`: clear every existing coin.
+    // `:2817-2823`: clear every existing coin.
     let take = max_items.min(slots.len());
     for s in slots.iter_mut().take(take) {
         if crate::registry::is_coin(s.kind) {
             *s = crate::item::EMPTY_SLOT;
         }
     }
-    // `:2741-2754`: write the new stacks (capped at the denomination maxStack).
+    // `:2824-2837`: write the new stacks (capped at the denomination maxStack).
     for idx in (0..4).rev() {
         if split[idx] == 0 {
             continue;
@@ -1201,14 +1201,14 @@ fn try_move_coins_in_chest(
     true
 }
 
-/// `Wiring.TryAddingToStack` (`Wiring.cs:2772-2798`): merge the drop into a
+/// `Wiring.TryAddingToStack` (`Wiring.cs:2855-2881`): merge the drop into a
 /// matching chest stack up to its maxStack. Returns `num > 0` — true on ANY
-/// merge (the C# `:2797`), even a partial one: the drop keeps its remainder
+/// merge (the C# `:2880`), even a partial one: the drop keeps its remainder
 /// and `TryToPutItemInChest` returns true (the hopper then marks the drop
 /// placed; the C# `worldItem.stack` carries the leftover, but the hopper's
 /// `SyncItem`/visualize run regardless — the port consumes the whole drop on
 /// a successful place, the single-player fold). The `chestItem.type == 0`
-/// clone arm (`:2790-2796`) is unreachable here (a type-0 slot fails
+/// clone arm (`:2873-2879`) is unreachable here (a type-0 slot fails
 /// `CanStack` first), so it is not ported.
 fn try_adding_to_stack(
     drop_kind: u16,
@@ -1230,13 +1230,13 @@ fn try_adding_to_stack(
     true
 }
 
-/// `Wiring.TryToPutItemInChest` (`Wiring.cs:2680-2701`): coins ride the coin
+/// `Wiring.TryToPutItemInChest` (`Wiring.cs:2761-2782`): coins ride the coin
 /// arm; otherwise the first stack merge, then the first empty slot. Returns
 /// `(placed, remaining, via_empty_slot)` — `placed` is the C# bool (any merge
 /// or empty-slot fill), `remaining` is the drop's leftover stack (the C#
 /// `worldItem.stack` after the partial merge; 0 when fully consumed /
 /// `TurnToAir`), `via_empty_slot` marks the `TryAddingToEmptySlot` arm so the
-/// caller runs its `PlaySound(7)` (`:2765`) on the wiring stream.
+/// caller runs its `PlaySound(7)` (`:2848`) on the wiring stream.
 fn try_put_item_in_chest(
     drop: &crate::item::ItemDrop,
     // `&mut Vec` for the same `Chest.Resize` growth (research/266).
@@ -1246,21 +1246,21 @@ fn try_put_item_in_chest(
     if crate::registry::is_coin(drop.kind) {
         let placed = try_move_coins_in_chest(drop.kind, drop.count, slots, max_items);
         // `TryMoveCoinsInChest` always `TurnToAir`s the drop on success
-        // (`Wiring.cs:2755`); a failure leaves it untouched. No cue on this
-        // arm — only `TryAddingToEmptySlot` plays (`:2765`).
+        // (`Wiring.cs:2838`); a failure leaves it untouched. No cue on this
+        // arm — only `TryAddingToEmptySlot` plays (`:2848`).
         return (placed, if placed { 0 } else { drop.count }, false);
     }
     let mut left = drop.count;
-    // `:2686-2692`: the stack-merge pass over the chest's slots. A partial
-    // merge returns true with a remainder (the C# `num > 0`, `:2797`).
+    // `:2767-2773`: the stack-merge pass over the chest's slots. A partial
+    // merge returns true with a remainder (the C# `num > 0`, `:2880`).
     let take = max_items.min(slots.len());
     for slot in slots.iter_mut().take(take) {
         if try_adding_to_stack(drop.kind, drop.prefix, &mut left, slot) {
             return (true, left, false);
         }
     }
-    // `:2693-2699`: the first empty slot takes the whole (remaining) drop —
-    // `TryAddingToEmptySlot` (`:2759-2770`): clone + `newAndShiny = false`
+    // `:2774-2780`: the first empty slot takes the whole (remaining) drop —
+    // `TryAddingToEmptySlot` (`:2842-2853`): clone + `newAndShiny = false`
     // fold + `PlaySound(7)` (the caller's cue, see the hopper).
     for idx in 0..max_items {
         let air = slots.get(idx).is_none_or(|s| s.kind == 0 || s.count == 0);
@@ -1280,7 +1280,7 @@ fn try_put_item_in_chest(
     (false, drop.count, false)
 }
 
-/// `Wiring.Hopper` (`Wiring.cs:2638-2678`, `HitWireSingle` cases 21/467): the
+/// `Wiring.Hopper` (`Wiring.cs:2718-2759`, `HitWireSingle` cases 21/467): the
 /// 2×2 anchor from the negative frame offsets, `CheckMech(60)`, the locked /
 /// in-use gates, then every ground item inside the 192×192 grab box centred on
 /// the chest is pulled into the chest (`TryToPutItemInChest`); a successful
@@ -1316,7 +1316,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
         return;
     }
     // `:2660`: the 192×192 grab box centred on `(ax*16+16, ay*16+16)`
-    // (`HopperGrabHitboxSize`, `Wiring.cs:3429`; `Utils.CenteredRectangle`
+    // (`HopperGrabHitboxSize`, `Wiring.cs:75`; `Utils.CenteredRectangle`
     // floors the top-left, `Utils.cs:947-950`).
     let cx = ax as f32 * 16.0 + 16.0;
     let cy = ay as f32 * 16.0 + 16.0;
@@ -1354,9 +1354,30 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
                     app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
                 );
             }
+            // `:2752` — `Chest.VisualizeChestTransfer` →
+            // `ParticleOrchestrator.Spawn_ItemTransfer` (`:2695-2697`): the
+            // particle system is unported, but C# still draws on `Main.rand`
+            // here — `Next(60, 80)`, then `NextVector2Square(-1, 1)` (two
+            // `NextDouble`s) on the UpdateWorldGen stream — and the
+            // `Next(60, 80)` value feeds `Chest.AskForChestToEatItem`
+            // (`Chest.cs:3571-3580`, duration `num + 10`). Consume the same
+            // draws and set the timer so the RNG stream stays aligned.
+            let num = app
+                .rngs
+                .stream(crate::app::RngKey::UpdateWorldGen)
+                .next_range(60, 80);
+            let eat = num + 10;
+            if eat > app.world_chests[idx].eating_animation_time {
+                app.world_chests[idx].eating_animation_time = eat;
+            }
+            let _ = crate::orchestrator_dust::next_vector2_square(
+                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                -1.0,
+                1.0,
+            );
             // `:2669-2671`: the drop's stack carries the leftover (a partial
-            // merge); `TurnToAir` only when it emptied. `SyncItem`/
-            // `VisualizeChestTransfer` are net/draw effects (no port).
+            // merge); `TurnToAir` only when it emptied. `SyncItem` is a net
+            // effect (no port).
             drop.count = remaining;
             if remaining == 0 {
                 drop.kind = 0;
@@ -1375,7 +1396,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     }
 }
 
-/// `Wiring.TryFindChestForExtractinator` (`Wiring.cs:2586-2608`): the first
+/// `Wiring.TryFindChestForExtractinator` (`Wiring.cs:2666-2688`): the first
 /// unlocked chest in the 8×8 region around the 3×3 anchor (`lookupX-2 ..
 /// lookupX+5`, `lookupY-2 .. lookupY+5`), scanned row-major.
 fn find_chest_for_extractinator(app: &App, ax: i32, ay: i32) -> Option<usize> {
@@ -1392,7 +1413,7 @@ fn find_chest_for_extractinator(app: &App, ax: i32, ay: i32) -> Option<usize> {
     None
 }
 
-/// `Wiring.Extractinator` (`Wiring.cs:2554-2584`, `HitWireSingle` cases
+/// `Wiring.Extractinator` (`Wiring.cs:2633-2664`, `HitWireSingle` cases
 /// 219/642): the 3×3 anchor from `frameX/Y % 54 / 18`, `CheckMech(60)`, the
 /// nearby-chest search and the in-use gate, then the LAST non-air chest slot
 /// rolls through `ExtractinatorHelper.RollExtractinatorDrop`; a positive output
@@ -1458,7 +1479,7 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:50703-50744`): at least one free
+/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:51229-51270`): at least one free
 /// NPC slot (of the first 100) survives the live type-281 projectiles and the
 /// live type-614 bunnies, and neither family reaches 4. The port's npc list
 /// holds only live NPCs, so the free-slot count is `100 - live` bounded by the
@@ -1503,7 +1524,7 @@ fn fountain_anchored(app: &App, ai0: f32, ai1: f32) -> bool {
         .any(|p| (419..=422).contains(&p.kind) && p.ai[0] == ai0 && p.ai[1] == ai1)
 }
 
-/// `NPCID.Sets.TeleportationImmune` (`NPCID.cs:10433`): the Old One's Army
+/// `NPCID.Sets.TeleportationImmune` (`ID/NPCID.cs:4775`): the Old One's Army
 /// band, net ids 548-549 and 551-578 (550 is not in the set).
 fn teleportation_immune(kind: NpcKind) -> bool {
     matches!(kind.net_id(), 548..=549 | 551..=578)
@@ -1557,7 +1578,7 @@ fn spawn_device_kind(
     slot
 }
 
-/// `Player.CanDoWireStuffHere` (`Player.cs:46921-46943`), the world-resolved
+/// `Player.CanDoWireStuffHere` (`Player.cs:47414-47437`), the world-resolved
 /// form the mass-wire core predicate takes - the same gate as
 /// `world_sim/editing/wiring.rs::can_do_wire_stuff_here` (the wall-350
 /// refusal, the dual-dungeons temple-style gate plus the wall-87 temple gate
@@ -1585,7 +1606,7 @@ fn can_do_wire_stuff_here_world(world: &tr_core::world::World, x: i32, y: i32) -
     true
 }
 
-/// `Player.ConsumeItem(type)` (`Player.cs:9269-9308`, forward order, no void
+/// `Player.ConsumeItem(type)` (`Player.cs:9338-9377`, forward order, no void
 /// bag): one item off the FIRST matching carry cell; a drained cell turns
 /// to air (`SetDefaults(0)`). The C# scans `inventory[0..58]` (the 50 carry
 /// slots + the 4 coin + 4 ammo slots ride indices 50-57); the port keeps
@@ -1633,6 +1654,7 @@ pub(crate) fn mass_wire_operation(
     pe: (i32, i32),
     mode: u8,
     drop_rng: crate::app::RngKey,
+    dir: bool,
 ) {
     // `:423-433` — the stock census over the 58 carry slots.
     let mut wire_count: i32 = 0;
@@ -1662,7 +1684,8 @@ pub(crate) fn mass_wire_operation(
         let (cx, cy) = p.center();
         ((cx as i32) as f32, (cy as i32) as f32)
     });
-    let dir = app.player.as_ref().is_some_and(|p| p.facing == 1);
+    // `master.direction == 1` — supplied by the caller (the Wire Kite drain
+    // passes the pre-`ChangeDir` facing snapshot, `Wiring.cs:436`).
     let mut cut_cache = (0i32, 0i32);
     // c25073/c25074 — the C# `MassWireOperationStep` (`Wiring.cs:3436-3504`)
     // calls `WorldGen.Place*`/`Kill*`, each of which plays
@@ -1787,23 +1810,23 @@ pub(crate) fn replay_wired_cannon_shot(
     };
     let mut vx_pos = (x + 2) as f32 * 16.0;
     let mut vy_pos = (y + 2) as f32 * 16.0;
-    // `:50669-50676`: the explosive variant's +5 offsets.
+    // `:51195-51202`: the explosive variant's +5 offsets.
     if ammo == 4 || ammo == 5 {
         if angle == 4 {
             vx_pos += 5.0;
         }
         vy_pos += 5.0;
     }
-    // `:50677-50685`: the bunny cannon's spawn gate.
+    // `:51203-51211`: the bunny cannon's spawn gate.
     if ammo == 2 && !bunny_cannon_can_fire(app) {
         return;
     }
-    // `:50686-50688`: the direction normalized to `speed`.
+    // `:51212-51214`: the direction normalized to `speed`.
     let norm = (num2 * num2 + num3 * num3).sqrt();
     let scale = speed / norm;
     let (vx, vy) = (num2 * scale, num3 * scale);
-    // `:50699`: `NewProjectile` owned by the local player (`fromWire` folds
-    // `owner = Main.myPlayer`, `:50694-50697`).
+    // `:51225`: `NewProjectile` owned by the local player (`fromWire` folds
+    // `owner = Main.myPlayer`, `:51220-51223`).
     spawn_device_kind(app, kind, vx_pos, vy_pos, vx, vy, damage, knock_back, ai0, ai1);
 }
 
@@ -1842,7 +1865,7 @@ mod tests {
         assert!(!wiring.plate_is_pressed(10, 19), "the plate released");
     }
 
-    /// W4-g15 lane 5 — `Wiring.IsHopperInRangeOf` (`Wiring.cs:2610-2636`):
+    /// W4-g15 lane 5 — `Wiring.IsHopperInRangeOf` (`Wiring.cs:2690-2716`):
     /// a wired Hopper (21/467) inside the drop's 96-px-inflated box counts;
     /// an unwired one, a non-hopper wired tile, or a banned-in-inventory
     /// kind does not.
@@ -2205,7 +2228,7 @@ mod tests {
             npc.y,
             anchor_y - h
         );
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     #[test]
@@ -2236,7 +2259,7 @@ mod tests {
             npc.y,
             anchor_y - h
         );
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     /// c2931 — style 60 (`Wiring.cs:2268-2270`: `case 60: num145 = 148;`,
@@ -2268,7 +2291,7 @@ mod tests {
             npc.y,
             anchor_y - h
         );
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     /// c2931 — the extended statue map: ids the old 15-arm match dropped now
@@ -2309,7 +2332,7 @@ mod tests {
         let anchor_y = (20.0 + 3.0) * 16.0 - 12.0;
         assert!((npc.x - (anchor_x - w * 0.5)).abs() < 0.01, "bottom-center x");
         assert!((npc.y - (anchor_y - h)).abs() < 0.01, "bottom-center y");
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     #[test]
@@ -2325,7 +2348,7 @@ mod tests {
         let npc = &app.npcs[0];
         assert_eq!(npc.kind, NpcKind::PartyBunny);
         assert_eq!(npc.kind.cs_id(), 540);
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     #[test]
@@ -2359,7 +2382,7 @@ mod tests {
             "style 28 rolls only the bird trio, got {:?}",
             npc.kind
         );
-        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+        assert!(npc.spawned_from_statue, "Wiring.cs:2550");
     }
 
     #[test]
@@ -2900,7 +2923,7 @@ mod tests {
 
     #[test]
     fn dw_4_2_the_ceiling_spiky_ball_cap_counts_kind_185() {
-        // `Wiring.cs:1945-1953`: the ceiling arm's cap counts live SpikyBallTrap
+        // `Wiring.cs:1983-2036`: the ceiling arm's cap counts live SpikyBallTrap
         // (185) projectiles within the rings; four near ones exhaust the 200
         // base and block both identical requests. The cap anchor is
         // `(i*16+8, j*18+8)` = (168, 368) for the trap at (10, 20); the four
@@ -3057,7 +3080,7 @@ mod tests {
 
     #[test]
     fn dw_4_2_the_bunny_gate_blocks_only_the_spawn() {
-        // `WorldGen.cs:50683-50685`: `BunnyCannonCanFire` refuses only the
+        // `WorldGen.cs:51204-51207`: `BunnyCannonCanFire` refuses only the
         // spawn. H2-9 gave the ExplosiveBunny 281 its `SetDefaults` row, so
         // the wired cannon's shot now lands instead of dropping.
         let mut app = app_with(209, 72 + 18, 54); // the bunny cannon's firing cell
@@ -3158,7 +3181,7 @@ mod tests {
 
     #[test]
     fn dw_e20_the_hopper_pulls_a_ground_item_into_the_chest() {
-        // `Wiring.Hopper` (`Wiring.cs:2638-2678`): the 2×2 chest at (10, 20),
+        // `Wiring.Hopper` (`Wiring.cs:2718-2759`): the 2×2 chest at (10, 20),
         // a dirt drop inside the 192×192 grab box is pulled in and the chest
         // sorted. The hopper tile (21) is the chest's own anchor cell.
         let mut app = app_with(21, 0, 0);
@@ -3175,7 +3198,7 @@ mod tests {
 
     #[test]
     fn dw_e20_the_hopper_merges_coins_into_denominations() {
-        // `Wiring.TryMoveCoinsInChest` (`Wiring.cs:2703-2757`): a copper drop
+        // `Wiring.TryMoveCoinsInChest` (`Wiring.cs:2784-2840`): a copper drop
         // (71, value 5 → 1 copper each) merges with the chest's coins and the
         // total re-splits. 150 copper in the chest + a 60-copper drop = 210 →
         // 2 silver (200) + 10 copper.
@@ -3194,7 +3217,7 @@ mod tests {
 
     #[test]
     fn dw_e20_the_hopper_partial_merge_keeps_the_remainder() {
-        // `Wiring.TryAddingToStack` (`Wiring.cs:2772-2798`): a partial merge
+        // `Wiring.TryAddingToStack` (`Wiring.cs:2855-2881`): a partial merge
         // returns `num > 0` (true) and the drop keeps its remainder. Dirt
         // maxStack 9999; a chest slot at 9990 takes 9 of a 20-drop, leaving 11
         // on the ground (the C# `worldItem.stack` carries the leftover).
@@ -3238,7 +3261,7 @@ mod tests {
 
     #[test]
     fn dw_e20_the_extractinator_rolls_the_last_chest_slot() {
-        // `Wiring.Extractinator` (`Wiring.cs:2554-2584`): the 3×3 extractinator
+        // `Wiring.Extractinator` (`Wiring.cs:2633-2664`): the 3×3 extractinator
         // at (10, 20), a chest nearby holding silt (424, mode 0). The last slot
         // rolls; a positive output consumes one input and spawns a drop. The
         // wiring RNG is seeded so the roll is deterministic — silt's coin arm
@@ -3453,7 +3476,7 @@ mod tests {
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at the e20 request seam:
-    /// the switch track's `CheckMech(5)` (`Wiring.cs:1744-1748`) blocks an
+    /// the switch track's `CheckMech(5)` (`Wiring.cs:1748-1753`) blocks an
     /// immediate re-hit, and AFTER expiry the flip runs again (the e20 core
     /// witness pins the refusal only — this pins the post-expiry re-fire).
     #[test]
@@ -3504,7 +3527,7 @@ mod tests {
     }
 
     /// W4-e20 research-71 §6 census — the hopper INPUT side is COMPLETE as
-    /// the ground-item scan: C# `Wiring.Hopper` (`Wiring.cs:2638-2678`) has
+    /// the ground-item scan: C# `Wiring.Hopper` (`Wiring.cs:2718-2759`) has
     /// NO chest-above / container-input arm — its only input is the
     /// `Main.item[400]` walk inside the 192×192 grab box (`:2663-2673`),
     /// which `hopper_pull` ports verbatim. A drop resting ABOVE the chest
@@ -3654,7 +3677,7 @@ mod tests {
         app.inventory[0] = crate::item::ItemSlot { kind: 530, name: "", count: 10, prefix: 0 };
         let mode = tr_core::smart_cursor::multi_tool_mode::RED
             | tr_core::smart_cursor::multi_tool_mode::BLUE;
-        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers);
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers, true);
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Blue));
         assert_eq!(app.inventory[0].count, 8, "two channels billed two wires");
@@ -3685,7 +3708,7 @@ mod tests {
         app.world.wires.set(10, 19, tr_core::wiring::WireColor::Red, true);
         let mode = tr_core::smart_cursor::multi_tool_mode::RED
             | tr_core::smart_cursor::multi_tool_mode::CUTTER;
-        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers);
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers, true);
         let drop = app
             .items
             .iter()
@@ -3729,7 +3752,7 @@ mod tests {
         let mode = tr_core::smart_cursor::multi_tool_mode::RED
             | tr_core::smart_cursor::multi_tool_mode::CUTTER;
         let before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
-        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers);
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers, true);
         let dust = app.dust.slots().iter().filter(|d| d.active).count();
         assert_eq!(dust, 5, "KillWire's five type-50 puffs");
         let after = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
@@ -3757,7 +3780,7 @@ mod tests {
         // The RAW mode: Red + Actuator (the wrench arm would strip it).
         let mode = tr_core::smart_cursor::multi_tool_mode::RED
             | tr_core::smart_cursor::multi_tool_mode::ACTUATOR;
-        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdateProjectiles);
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdateProjectiles, true);
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
         let t = app.world.tile(10, 19).unwrap();
         assert!(t.flags & tr_core::tile::FLAG_ACTUATOR != 0, "the actuator landed unmasked");

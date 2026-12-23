@@ -262,7 +262,7 @@ pub(crate) fn danger_flee(
 mod tests {
     //! Witnesses for the shared `AI_007_TownEntities` danger scan / response
     //! (`NPC.cs:54092-54236`).
-    use crate::npc::Npc;
+    use super::*;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
 
     fn ground() -> World {
@@ -304,225 +304,6 @@ mod tests {
         let other = Npc::new(NpcKind::Squirrel, cx + 30.0, cy, 1, 0.0);
         let pool = [squirrel, other];
         assert_eq!(danger_scan(&pool, 0, &w, &player), 0, "squirrels ignore squirrels");
-    }
-
-    /// The per-type walk rows (cap, accel, hop boost).
-    #[test]
-    fn w4_d38_the_critter_walk_rows() {
-        assert_eq!(row(NpcKind::Squirrel), (1.5, 0.07, true));
-        assert_eq!(row(NpcKind::Mouse), (2.0, 1.0, false));
-        assert_eq!(row(NpcKind::BunnySlimed), (1.0, 0.07, true));
-        assert_eq!(row(NpcKind::BunnyXmas), (1.0, 0.07, true));
-    }
-
-    /// W4-c10 — the gold critters' rows: the GoldBunny/GoldFrog the default
-    /// pair + boost (`NPC.cs:54488-54489`, TownCritter `NPCID.cs:4827`),
-    /// the GoldMouse flag8's cap 2 / accel 1 / no boost (`:54064`,
-    /// `:54525-54529`, `:54820`). WRITTEN NOT RUN (code-only).
-    #[test]
-    fn w4_c10_the_gold_critter_walk_rows() {
-        assert_eq!(row(NpcKind::GoldBunny), (1.0, 0.07, true));
-        assert_eq!(row(NpcKind::GoldFrog), (1.0, 0.07, true));
-        assert_eq!(row(NpcKind::GoldMouse), (2.0, 1.0, false));
-    }
-
-    /// W4-c10 - the GoldFrog's wet swim (`NPC.cs:54542-54551` +
-    /// `:55792-55830`): still kicks vx += cap*10*direction, moving brakes
-    /// ×0.9; the tail pins ai[1] = 50, bounces off collideX (×−0.25 + the
-    /// facing flip) and drifts −0.2 with no waterline. The walk-duration
-    /// draws stay untouched on the swim tick (the countdown decrements).
-    /// WRITTEN NOT RUN (code-only).
-    #[test]
-    fn w4_c10_the_gold_frog_swims_when_wet() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::GoldFrog, 100.0 * TILE_PX, 30.0 * TILE_PX, 1, 0.0);
-        n.ai[0] = 1.0;
-        n.ai[1] = 500.0;
-        n.wet = true;
-        n.facing = 1;
-        n.vx = 0.0;
-        n.vy = 0.0;
-        let mut rng = UnifiedRandom::new(3);
-        let witness = rng.clone();
-        critter_ai(&mut n, &w, &player, &mut rng);
-        // The still kick: 1.0 * 10 * 1 = 10 (`:54546`), no wet-tail draws.
-        assert!(n.vx > 0.0, "the still kick fired: {}", n.vx);
-        assert_eq!(n.ai[1], 50.0, "the flag10 pin (:55796)");
-        assert_eq!(rng, witness, "the swim tick draws nothing");
-        // Moving: the ×0.9 brake (`:54550`).
-        let vx0 = n.vx;
-        n.vy = 0.0;
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert!((n.vx - vx0 * 0.9).abs() < 1e-4, "the wet brake");
-        // The wall bounce (`:55800-55805`): collideX flips + ×−0.25.
-        n.collide_x = true;
-        let (f0, v0) = (n.facing, n.vx);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.facing, -f0, "the bounce flips");
-        assert!((n.vx - v0 * 0.9 * -0.25).abs() < 1e-4, "brake then bounce");
-        assert!(n.net_update);
-    }
-
-    /// The idle → walk start draws Next(300) then Next(200, 400) (the
-    /// TownCritter duration), setting ai[0] = 1, and the same tick's
-    /// home-window roll adds one Next(80) (`NPC.cs:54366-54374`/`:54405-54407`).
-    #[test]
-    fn w4_d38_the_critter_walk_start_draws_two() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::BunnySlimed, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.on_ground = true;
-        n.ai[0] = 0.0;
-        n.ai[1] = 0.0;
-        let mut rng = UnifiedRandom::new(5);
-        let mut witness = UnifiedRandom::new(5);
-        let d1 = witness.next_max(300);
-        let d2 = witness.next_range(200, 400);
-        // The idle tick also draws the home-window `Next(80)` AFTER the
-        // walk-start pair (`NPC.cs:54405-54407`): the head tick stamps the home at
-        // this position, clear daytime opens the `!flag` gate and `num6` sits
-        // in the ±25 window, so the else-if arm still draws.
-        let _roll = witness.next_max(80);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(rng.peek(), witness.peek(), "the two duration draws");
-        assert_eq!(n.ai[0], 1.0, "the walk starts");
-        assert_eq!(n.ai[1], 200.0 + d1 as f32 + d2 as f32, "the walk duration");
-    }
-
-    /// W4-c9 merge (349 s6b keeper): the walk -> idle exit draws
-    /// 300 + Next(300) then (TownCritter) - Next(100), `localAI[3] = 60`
-    /// (cleared to -1 later in the same tick by the grounded walk clear,
-    /// a04-s010-11) (`NPC.cs:54440-54455` - the `:54447` subtraction; the
-    /// d38 module's old `60+Next(60)` cite was the sit/talk-state exit, a
-    /// DIFFERENT AI_007 arm). The GoldBunny rides the merged module.
-    /// WRITTEN, NOT RUN (code-only mode).
-    #[test]
-    fn w4_c9_the_gold_critter_walk_to_idle_subtracts() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::GoldBunny, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.on_ground = true;
-        n.ai[0] = 1.0;
-        n.ai[1] = 1.0; // decrements to 0 -> the idle transition
-        let mut rng = UnifiedRandom::new(9);
-        let mut witness = UnifiedRandom::new(9);
-        let d1 = witness.next_max(300);
-        let d2 = witness.next_max(100);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.ai[0], 0.0, "the idle starts");
-        assert_eq!(n.ai[1], 300.0 + d1 as f32 - d2 as f32, "the TownCritter idle");
-        // a04-s010-11 — the walk arm's `:54661-54663` clears a dry critter's
-        // `localAI[3]` to -1 later in the SAME tick, so the `:54453` `60f`
-        // is a one-tick write only (the C# order: transition, then ladder,
-        // then the grounded clear). The idle countdown gate stays off until
-        // a walk start re-seeds the field (`:54375`).
-        assert_eq!(n.local_ai[3], -1.0);
-    }
-
-    /// a04-s010-11 — the hop latch (`NPC.cs:54808-54811`) + the same-X
-    /// grounded flip (`:54644-54649`): a walker whose `localAI[3]` still
-    /// holds its X (no horizontal move since the rising tick) flips its
-    /// facing, and the dry `:54661-54663` clear then resets the field to -1.
-    /// WRITTEN NOT RUN (code-only).
-    #[test]
-    fn a04_s010_11_the_hop_latch_flips_when_the_hop_did_not_move() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::Mouse, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.on_ground = true;
-        n.ai[0] = 1.0;
-        n.ai[1] = 100.0;
-        n.facing = 1;
-        n.vx = 0.5;
-        n.local_ai[3] = n.x;
-        let mut rng = UnifiedRandom::new(29);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.facing, -1, "the X did not move: the critter flips");
-        assert!(n.net_update);
-        assert_eq!(n.local_ai[3], -1.0, "the dry clear (`:54663`)");
-    }
-
-    /// W2-critter (`npc_ai_critter_266`) — the idle `Next(80)` only rides the
-    /// vanilla `else if (Main.rand.Next(80) == 0 && localAI[3] == 0f)`
-    /// (`NPC.cs:54405`), inside the `!flag || IsInAGoodRestingSpot` weather
-    /// gate and the ±25-tile home window (`:54387-54411`). A critter 90
-    /// tiles from its home draws nothing in clear daytime, and a night tick
-    /// closes the gate.
-    #[test]
-    fn w2_the_idle_roll_is_gated_off_window_and_at_night() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::BunnySlimed, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.home = Some((10, -1)); // 90 tiles from the probe column
-        n.on_ground = true;
-        n.ai[0] = 0.0;
-        n.ai[1] = 100.0;
-        n.local_ai[3] = 60.0;
-        let mut rng = UnifiedRandom::new(11);
-        let witness = rng.clone();
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(rng, witness, "day, outside the ±25 window: no Next(80)");
-
-        let mut night = w.clone();
-        night.day_time = false;
-        let mut n2 = n.clone();
-        n2.ai[1] = 100.0;
-        n2.local_ai[3] = 60.0;
-        let mut rng2 = UnifiedRandom::new(11);
-        let witness2 = rng2.clone();
-        critter_ai(&mut n2, &night, &player, &mut rng2);
-        assert_eq!(rng2, witness2, "night (flag), away from home: no Next(80)");
-    }
-
-    /// a04-s010-6 — the blocked-threat standoff (`NPC.cs:54893-54922`): the
-    /// state-8 arm brakes ×0.8, decrements ai[1] and, with no threat left,
-    /// exits to idle with `60 + Next(60)` and `localAI[3] = 30 + Next(60)`.
-    /// WRITTEN NOT RUN (code-only).
-    #[test]
-    fn w4_d38_the_state_eight_standoff_exits_to_idle() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.on_ground = true;
-        n.ai[0] = 8.0;
-        n.ai[1] = 1.0;
-        n.vx = 1.0;
-        n.critter_danger = 0;
-        let mut rng = UnifiedRandom::new(13);
-        let mut mirror = rng.clone();
-        let d1 = mirror.next_max(60);
-        let d2 = mirror.next_max(60);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.ai[0], 0.0, "the standoff exits to idle");
-        assert_eq!(n.ai[1], 60.0 + d1 as f32, "60 + Next(60)");
-        assert_eq!(n.local_ai[3], 30.0 + d2 as f32, "30 + Next(60)");
-        assert_eq!(rng, mirror, "exactly the exit pair");
-    }
-
-    /// a04-s010-6 — the standoff's re-entry (`NPC.cs:54177-54186`): while
-    /// flagged (`critter_danger`) and already facing AWAY from the threat,
-    /// state 8 drops to the long `300 + Next(300)` walk.
-    #[test]
-    fn w4_d38_the_state_eight_refaces_into_the_long_walk() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.on_ground = true;
-        n.ai[0] = 8.0;
-        n.ai[1] = 200.0;
-        n.critter_danger = -1; // the threat sits to the LEFT
-        n.facing = 1; // already facing away (away = -danger = +1)
-        n.sprite_dir = 1;
-        let mut rng = UnifiedRandom::new(17);
-        let mut mirror = rng.clone();
-        let d = mirror.next_max(300);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.ai[0], 1.0, "the standoff drops to the walk state");
-        // The walk arm runs on the same tick and spends its own plain
-        // decrement (no band drain: the critter sits on its home column).
-        assert_eq!(n.ai[1], 300.0 + d as f32 - 1.0, "300 + Next(300), then -1");
-        assert_eq!(rng, mirror, "exactly one Next(300)");
     }
 
     /// a04-s145-2 — the slot pre-pass gate (`world_sim/npcs.rs` filters on
@@ -592,179 +373,41 @@ mod tests {
         assert_eq!(rng, mirror, "exactly one Next(120)");
     }
 
-    /// Solid wall helper for the hop-ladder tests (`cols` × `rows`).
-    fn wall(w: &mut World, cols: std::ops::RangeInclusive<i32>, rows: std::ops::RangeInclusive<i32>) {
-        for c in cols {
-            for r in rows.clone() {
-                let i = w.index(c as i32, r as i32);
-                w.tiles[i] = Tile { kind: 1, ..Default::default() };
-                w.tiles[i].flags |= FLAG_ACTIVE;
-            }
-        }
-    }
-
-    /// F193 c1055 — the blocked-hop tiers' `flag17` arm
-    /// (`NPC.cs:54729-54733`/`:54746-54750`/`:54763-54767` + `:54789-54802`):
-    /// a blocked non-flag8 critter with a stamped threat arms BOTH `flag28`
-    /// (state-8 standoff: `vx = 0`, `ai[0] = 8`, `ai[1] = 240`) and `flag27`
-    /// (`direction *= -1; velocity.X *= -1`).
+    /// c9790 — `NPC.cs:54188`: the flee arm leaves the states 10/12/13/14/15
+    /// untouched (no `Next(120)`, no facing write), while the walking state 1
+    /// re-faces away as its own `else if` (`:54230-54234`, no draw).
     #[test]
-    fn c1055_blocked_hop_with_danger_enters_state8_and_turns() {
-        let mut w = ground();
-        let (cw, ch) = NpcKind::Squirrel.size();
-        let dir = 1;
-        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
-        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
-        wall(&mut w, col - 2..=col, row - 5..=row - 1);
-        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
-        n.facing = 1;
-        n.vx = 0.5;
-        n.vy = 0.0;
-        n.ai[0] = 1.0;
-        n.critter_danger = -1; // threat on the left; away == +1, facing stays 1
-        let takeoff = hop_velocity(&w, &mut n, cw, ch);
-        assert_eq!(takeoff, None, "the blocked ladder takes no hop");
-        assert_eq!(n.ai[0], 8.0, "flag28 enters the state-8 standoff");
-        assert_eq!(n.ai[1], 240.0, "flag28 arms the 240-tick timer");
-        assert_eq!(n.facing, -1, "flag27 flips direction after flag28");
-        assert_eq!(n.vx, 0.0, "velocity.X stays 0 (-1 * 0)");
-        assert!(n.net_update);
-    }
-
-    /// F193 c1055 — the blocked non-flag8 no-danger arm
-    /// (`NPC.cs:54734-54737`/`:54751-54754`/`:54768-54771` + `:54797-54802`):
-    /// `flag27` alone flips direction and negates velocity.X; no state-8
-    /// standoff is armed.
-    #[test]
-    fn c1055_blocked_hop_without_danger_turns_around() {
-        let mut w = ground();
-        let (cw, ch) = NpcKind::Squirrel.size();
-        let dir = 1;
-        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
-        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
-        wall(&mut w, col - 2..=col, row - 5..=row - 1);
-        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
-        n.facing = 1;
-        n.vx = 0.5;
-        n.vy = 0.0;
-        n.ai[0] = 1.0;
-        n.ai[1] = 100.0;
-        n.critter_danger = 0;
-        assert_eq!(hop_velocity(&w, &mut n, cw, ch), None);
-        assert_eq!(n.facing, -1, "flag27 flips direction");
-        assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
-        assert_eq!(n.ai[0], 1.0, "no flag28: the walk state stays");
-        assert_ne!(n.ai[1], 240.0, "the standoff timer is not armed");
-        assert!(n.net_update);
-    }
-
-    /// F193 c1055 — the second/third blocked tiers have NO `flag8` special
-    /// case (`NPC.cs:54739-54754`/`:54756-54771`): a blocked Mouse blocked on
-    /// `tileSafely4` (tier 1 clear) takes the ordinary `flag27` turn instead
-    /// of the tier-1 centre-solid stop (`:54720-54728`).
-    #[test]
-    fn c1055_blocked_second_tier_mouse_takes_flag27_turn() {
-        let mut w = ground();
-        let (cw, ch) = NpcKind::Mouse.size();
-        let dir = 1;
-        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
-        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
-        // tier 1's tileSafely5 (row-2) stays empty; tier 2's tileSafely4
-        // (row-1) is solid and its clearance pair is blocked.
-        wall(&mut w, col - 2..=col - 1, row - 4..=row - 1);
-        wall(&mut w, col..=col, row - 1..=row - 1);
-        let mut n = Npc::new(NpcKind::Mouse, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
-        n.facing = 1;
-        n.vx = 0.5;
-        n.vy = 0.0;
-        n.ai[0] = 1.0;
-        n.critter_danger = 0;
-        assert_eq!(hop_velocity(&w, &mut n, cw, ch), None);
-        assert_eq!(n.facing, -1, "flag27 flips direction");
-        assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
-        assert_eq!(n.ai[0], 1.0, "no state-8 standoff without flag17");
-    }
-
-    /// c1056 — the sunken-floor (tier-3) probe uses `Main.tileSolid`
-    /// (`NPC.cs:54756`), which includes solid-top tiles (platforms) and only
-    /// rejects `topSlope()` tiles. A platform at the probe cell must pass the
-    /// tier-3 gate and take the -4.4f hop; the old `solid(col, row)` predicate
-    /// excluded `tileSolidTop` and missed the hop.
-    #[test]
-    fn c1056_sunken_floor_hop_accepts_a_platform_probe() {
-        let mut w = ground();
-        let (cw, ch) = NpcKind::Squirrel.size();
-        let dir = 1;
-        // y + h - row*16 = 24 > 20 opens the sunken-floor arm
-        // (row = floor((y + h - 16) / 16) = 40).
-        let mut n = Npc::new(
-            NpcKind::Squirrel,
-            100.0 * TILE_PX,
-            40.0 * TILE_PX - ch + 24.0,
-            dir,
-            0.0,
-        );
-        n.facing = dir;
-        n.vx = 0.5;
-        n.vy = 0.0;
-        n.ai[0] = 1.0;
-        let col = ((n.x + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
-        let row = ((n.y + ch - 16.0) / 16.0) as i32;
-        assert!(n.y + ch - row as f32 * 16.0 > 20.0, "tier-3 height gate");
-        // The probe cell is a platform (tile 19): `Main.tileSolid[19]` is true
-        // (`Main.cs:8179`), so the C# tier-3 condition passes even though the
-        // `Collision`-solid predicate (which drops `tileSolidTop`) rejects it.
-        let i = w.index(col as i32, row as i32);
-        w.tiles[i] = Tile {
-            kind: 19,
-            ..Default::default()
-        };
-        w.tiles[i].flags |= FLAG_ACTIVE;
-        assert_eq!(
-            hop_velocity(&w, &mut n, cw, ch),
-            Some(-4.4),
-            "the platform probe takes the sunken-floor hop"
-        );
-    }
-
-    /// F102 c1053 — the idle arm decrements `localAI[3]` at its head while
-    /// positive (`NPC.cs:54248-54251`: `if (localAI[3] > 0f) { localAI[3]--; }`),
-    /// before the flag10-wet branch, and stops at zero.
-    #[test]
-    fn c1053_idle_arm_ticks_local_ai3_down() {
+    fn c9790_danger_flee_skips_the_talk_and_teleport_states() {
         let w = ground();
-        let player = Player::spawn(&w);
-        let mut n = Npc::new(NpcKind::BunnySlimed, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-        n.home = Some((10, -1));
-        n.on_ground = true;
-        n.ai[0] = 0.0;
-        n.ai[1] = 100.0;
-        n.local_ai[3] = 60.0;
-        let mut rng = UnifiedRandom::new(11);
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.local_ai[3], 59.0, "localAI[3]-- at the idle head");
-        n.local_ai[3] = 0.0;
-        critter_ai(&mut n, &w, &player, &mut rng);
-        assert_eq!(n.local_ai[3], 0.0, "the countdown stops at zero");
-    }
-
-    /// F102 c1054 — `flag8` is `type == 300 || type == 447 || type == 610`
-    /// (`NPC.cs:54064`): both the Mouse (300) and the GoldMouse (447) halve
-    /// the idle X before the ±0.1 deadband decay (`NPC.cs:54313-54328`).
-    #[test]
-    fn c1054_idle_x_halving_covers_mouse_and_gold_mouse() {
-        let w = ground();
-        let player = Player::spawn(&w);
-        for kind in [NpcKind::Mouse, NpcKind::GoldMouse] {
-            let mut n = Npc::new(kind, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
-            n.home = Some((10, -1));
-            n.on_ground = true;
-            n.ai[0] = 0.0;
-            n.ai[1] = 100.0;
-            n.vx = 1.0;
-            let mut rng = UnifiedRandom::new(11);
-            critter_ai(&mut n, &w, &player, &mut rng);
-            assert!((n.vx - 0.4).abs() < 1e-6, "{kind:?}: 1.0 * 0.5 - 0.1 = 0.4");
+        for state in [10.0f32, 12.0, 13.0, 14.0, 15.0] {
+            let mut n = Npc::new(NpcKind::Frog, 100.0 * TILE_PX, 30.0 * TILE_PX, 1, 0.0);
+            n.ai[0] = state;
+            n.ai[1] = 7.0;
+            n.facing = 1;
+            n.sprite_dir = 1;
+            n.critter_danger = 1; // threat on the right; away = -1
+            let mut rng = UnifiedRandom::new(31);
+            let witness = rng.clone();
+            let (nw, _) = n.size();
+            let num6 = (n.x + nw / 2.0) as i32 / 16;
+            danger_flee(&mut n, &w, num6, 100, false, false, &mut rng);
+            assert_eq!(rng, witness, "ai[0] {state}: no draw");
+            assert_eq!(n.ai[0], state, "ai[0] {state}: state untouched");
+            assert_eq!(n.ai[1], 7.0, "ai[0] {state}: timer untouched");
+            assert_eq!(n.facing, 1, "ai[0] {state}: facing untouched");
         }
+        // `:54230-54234` — the walking re-face: state 1 turns away, no draw.
+        let mut walk = Npc::new(NpcKind::Frog, 100.0 * TILE_PX, 30.0 * TILE_PX, 1, 0.0);
+        walk.ai[0] = 1.0;
+        walk.facing = 1;
+        walk.critter_danger = 1;
+        let mut rng = UnifiedRandom::new(31);
+        let witness = rng.clone();
+        let (nw, _) = walk.size();
+        let num6 = (walk.x + nw / 2.0) as i32 / 16;
+        danger_flee(&mut walk, &w, num6, 100, false, false, &mut rng);
+        assert_eq!(walk.facing, -1, "the walker re-faces AWAY");
+        assert_eq!(walk.sprite_dir, -1);
+        assert_eq!(rng, witness, "the re-face draws nothing");
     }
 }

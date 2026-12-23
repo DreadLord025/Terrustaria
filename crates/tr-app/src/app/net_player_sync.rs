@@ -176,11 +176,11 @@ pub(crate) fn try_syncing_input(now: &ControlState, clone: &ControlState, net_mo
 
 /// `Main.UpdateClient`'s counter block (`Main.cs:66341-66355`): the ++/wrap
 /// then the two modulo gates. Returns `(send_13, send_36_16_40)` — the trio
-/// fires in the order 36, 16, 40 (`:64533-64535`).
+/// fires in the order 36, 16, 40 (`:66352-66354`).
 pub(crate) fn update_client_beat(counter: &mut u32) -> (bool, bool) {
-    *counter += 1; // `:64522`
+    *counter += 1; // `:66341`
     if *counter > 3600 {
-        // `:64523-64526` — the reset lands BEFORE the modulo gates and then
+        // `:66342-66345` — the reset lands BEFORE the modulo gates and then
         // FALLS THROUGH: at counter 0 both `0 % 420 == 0` and
         // `0 % 900 == 0` hold, so the wrap tick sends the `13` and the
         // `36/16/40` trio exactly like the C# (L6-6).
@@ -201,21 +201,21 @@ pub(crate) struct StatThrottle {
 }
 
 impl StatThrottle {
-    /// One tick of the `Main.cs:17916-17929` block. `changed` is the
+    /// One tick of the `Main.cs:17916-17943` block. `changed` is the
     /// stat-vs-clone compare; returns whether the report fires THIS tick.
     pub(crate) fn step(&mut self, changed: bool) -> bool {
         if changed {
-            self.pending = true; // `:17638`/`:17651`
+            self.pending = true; // `:17918`/`:17932`
         }
         if self.time > 0 {
-            // `:17640-17643`/`:17654-17657` — the countdown tick NEVER
+            // `:17920-17923`/`:17934-17937` — the countdown tick NEVER
             // sends; the send is the `else if` on the NEXT tick, when the
             // timer already reads 0 (L6-7).
             self.time -= 1;
             false
         } else if self.pending {
             self.pending = false;
-            self.time = 60; // `:17646-17648`/`:17659-17661`
+            self.time = 60; // `:17927`/`:17941`
             true
         } else {
             false
@@ -484,8 +484,11 @@ pub(crate) fn loadout_switch(
 /// negative — so `NetMessage.cs:884-889` writes coords 0/0); the
 /// `editedChestName` flag picks the named arm, whose text reads
 /// `Main.chest[player.chest]` — the CLONE's chest (`:17860`), `None` when
-/// that array slot is null (`:17864-17867`). The flag clears on the named
-/// arm only. Returns the intent when the edge fires.
+/// that array slot is null (`:17864-17867`). C# clears
+/// `Main.player[myPlayer].editedChestName = false` at `:17868` for the WHOLE
+/// `editedChestName` branch — both the named arm and the null-source nameless
+/// `33` arm — so the caller owns the clear (`edited && live < 0 && clone >= 0`).
+/// Returns the intent when the edge fires.
 pub(crate) fn chest_close_flush(
     live_chest: i32,
     clone_chest: i32,

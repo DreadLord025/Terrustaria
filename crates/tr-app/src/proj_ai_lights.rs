@@ -15,7 +15,7 @@
 //! from `entity_lights.rs` too.
 //!
 //! Ported here: the **second 40** of `Projectile.cs`'s 107 `Lighting.AddLight`
-//! call sites (sites 68-107 in line order, `:54173`…`:78556`) — the AI-arm
+//! call sites (sites 68-107 in line order, `:55113`…`:80306`) — the AI-arm
 //! lights OUTSIDE `ProjLight` (`:16153-16661`, the first wave's chain tail).
 //! The first 67 sites are W4-c19's slice. Like the `ProjLight` chain, an arm
 //! whose kind has no `proj_data` row is absent wholesale (no slot can carry
@@ -35,9 +35,11 @@
 //! collector): each light is an unconditional self-centre `AddLight`,
 //! RNG-free, so the feed stays pure and its signature unchanged. The
 //! 707/708 lights ride the OWNER's centre (`player.Center`, AI_140
-//! `:69507` / AI_142 `:69885` behind `!player.frozen`) — NOT the
-//! projectile's — so they stay absent as owner-centre-seam task seeds
-//! (the rows are cited; the feed carries no player slice). The rows stay
+//! `:70577` / AI_142 `:70958` behind `!player.frozen`) — NOT the
+//! projectile's — so they do not ride this pure feed: 707 is queued by
+//! the AI_140 arm (`projectile.rs::ai_monk_staff` via `wants_ai_light`)
+//! and 708 by `projectile_ai_dd2.rs::swing_t3_alt` (the rows are cited;
+//! the feed carries no player slice). The rows stay
 //! the lanes' to merge (keep-one — this branch copies NO rows); the arms
 //! match `kind` directly, live the moment a slot can carry the kind.
 //!
@@ -49,7 +51,7 @@
 //! round's 19-unrowed census therefore reads 19 − 9 = 10 still unrowed.
 //!
 //! Accounting: **27 ported sites / 30 light contributions, 13 absent**
-//! (10 still-unrowed kinds + the 2 owner-centre seeds + the `:78556` rand
+//! (10 still-unrowed kinds + the 2 owner-centre seeds + the `:80306` rand
 //! gate). Family headline: c19's sealed 63 covered / 4 absent (its
 //! kind-group register; the phaseblade pair counts once there, twice in
 //! the line census) + e6's 27 covered / 13 absent → the g18 bible §2
@@ -61,113 +63,116 @@
 //!
 //! **The site register (all 40, in line order):**
 //!
-//! * `:54173` — 436 BrainScramblerBolt (`AI_001`): `(int)Center/16`,
+//! * `:55113` — 436 BrainScramblerBolt (`AI_001`): `(int)Center/16`,
 //!   (0.3, 1.1, 0.5). PORTED.
-//! * `:54262` — 467 CultistBossFireBall (`AI_001`): `AddLight(Center, 1.1f,
-//!   0.9f, 0.4f)` (`:55203`), unconditional at the type block's tail after
+//! * `:55203` — 467 CultistBossFireBall (`AI_001`): `AddLight(Center, 1.1f,
+//!   0.9f, 0.4f)`, unconditional at the type block's tail after
 //!   the ai[1]/alpha/frame machine (the `Main.rand.Next(4)` dust below it is
 //!   the dust lane's). The Vector2 overload truncates the quotient. PORTED
 //!   (`data.rs:4789` rows 467/468 — the old "no row" claim was stale).
-//! * `:54406` — 468 CultistBossFireBallClone (`AI_001`): `AddLight(Center,
-//!   0.2f, 0.1f, 0.6f)` (`:55350`), same anchor and the same unconditional
+//! * `:55350` — 468 CultistBossFireBallClone (`AI_001`): `AddLight(Center,
+//!   0.2f, 0.1f, 0.6f)`, same anchor and the same unconditional
 //!   tail. PORTED (`data.rs:4789`).
-//! * `:54571` — 634/635 NebulaBlaze1/2 (`AI_001`): `AddLight(Center, rgb2)`,
-//!   rgb2 = (0.7, 0.1, 0.5) for 634 (`:54470`), (0.4, 0.6, 0.9) for 635
-//!   (`:54481`). PORTED.
-//! * `:54674` — 459 ChargedBlasterOrb (`AI_001`): `(int)Center/16`,
-//!   (0.4, 0.85, 0.9). The `:54670-54673` box rewrite (`position = Center`,
+//! * `:55517` — 634/635 NebulaBlaze1/2 (`AI_001`): `AddLight(Center, rgb2)`,
+//!   rgb2 = (0.7, 0.1, 0.5) for 634 (`:55416`), (0.4, 0.6, 0.9) for 635
+//!   (`:55427`). PORTED.
+//! * `:55620` — 459 ChargedBlasterOrb (`AI_001`): `(int)Center/16`,
+//!   (0.4, 0.85, 0.9). The `:55616-55619` box rewrite (`position = Center`,
 //!   `width = height = (int)(22*scale)`, `Center = position`) keeps the
 //!   centre invariant, so the slot's centre is the exact anchor. PORTED.
-//! * `:54714` — 709 MonkStaffT3_AltShot: PORTED (seal round) — rowed by
+//! * `:55660` — 709 MonkStaffT3_AltShot: PORTED (seal round) — rowed by
 //!   W4-d15 (`data.rs:4081`, `Projectile.cs:7508-7520`). `(int)Center/16`,
 //!   (0.4, 0.85, 0.9), unconditional after the fade/frame machine (the
 //!   459 twin colour).
-//! * `:54755` — 442 ElectrosphereMissile (`AI_001`): `(int)Center/16`,
+//! * `:55701` — 442 ElectrosphereMissile (`AI_001`): `(int)Center/16`,
 //!   (0.3, 0.45, 0.8), inside `if (alpha == 0)` AFTER the `localAI[1] >= 120`
-//!   kill (`:54750-54754`) — the port's `ai_electrosphere_missile` runs that
+//!   kill (`:55696`) — the port's `ai_electrosphere_missile` runs that
 //!   kill in the sim, so the feed gates on `alpha == 0` only. PORTED.
-//! * `:54784` — 440 LaserMachinegunLaser: no row. Absent.
-//! * `:54788` — 449 SaucerLaser (`AI_001`'s 440/449/606 shared arm):
+//! * `:55732` — 440 LaserMachinegunLaser: no row. Absent.
+//! * `:55736` — 449 SaucerLaser (`AI_001`'s 440/449/606 shared arm):
 //!   `(int)Center/16`, (0.7, 0.65, 0.3). PORTED.
-//! * `:54792` — 606 ScutlixLaser: PORTED (seal round) — rowed by W4-d8
+//! * `:55740` — 606 ScutlixLaser: PORTED (seal round) — rowed by W4-d8
 //!   (`data.rs:1772`) / W4-c14 (`:1987`), `Projectile.cs:6530-6541`. The
 //!   shared arm's 606 sub-if: `AddLight(Center, 0.7, 0.3, 0.3)` — the
 //!   Vector2 overload truncates the QUOTIENT (`XAnchor::Center`), NOT the
 //!   coordinate-first form the 440/449 sub-ifs use (the d8 research/226
 //!   §5 activation contract).
-//! * `:54831` — 438 RayGunnerLaser (`AI_001`): `(int)Center/16`,
+//! * `:55779` — 438 RayGunnerLaser (`AI_001`): `(int)Center/16`,
 //!   (0.4, 0.1, 0.2). PORTED.
-//! * `:54835` — 593 AncientDoomProjectile: no row. Absent.
-//! * `:54858` — 592 MartianWalkerLaser: no row. Absent.
-//! * `:54932` — 435 MartianTurretBolt: PORTED (seal round) — rowed by
+//! * `:55783` — 593 AncientDoomProjectile: no row. Absent.
+//! * `:55806` — 592 MartianWalkerLaser: no row. Absent.
+//! * `:55880` — 435 MartianTurretBolt: PORTED (seal round) — rowed by
 //!   W4-c11 (`data.rs:1924`, `Projectile.cs:5056-5063`; the c11
 //!   research/284 §2 four-owner compose table names this site the ONE
 //!   lights-family gap). `(int)Center/16`, (0.3, 0.8, 1.1),
 //!   unconditional after the ai[1] Item12 latch / fade-40 / 3-tick
 //!   4-frame machine (the f20 slice-E overlay owns those sim writes).
-//! * `:54968` — 682 DD2LightningBugZap: no row. Absent.
-//! * `:54992` — 684 DD2SquireSonicBoom: no row. Absent.
-//! * `:55137` — 350 Missile (`AI_001`): `(int)Center/16`, (0.9, 0.6, 0.2).
+//! * `:55916` — 682 DD2LightningBugZap: no row. Absent.
+//! * `:55941` — 684 DD2SquireSonicBoom: no row. Absent.
+//! * `:56086` — 350 Missile (`AI_001`): `(int)Center/16`, (0.9, 0.6, 0.2).
 //!   PORTED.
-//! * `:55171` — 325 FlamingWood (`AI_001`): `(int)Center/16`,
+//! * `:56120` — 325 FlamingWood (`AI_001`): `(int)Center/16`,
 //!   (0.9, 0.6, 0.2). PORTED.
-//! * `:56126` — 585 ClothiersCurse: no row. Absent (the colour rides
+//! * `:57089` — 585 ClothiersCurse: no row. Absent (the colour rides
 //!   `NPCID.Sets.MagicAuraColor[54]` = (100, 4, 227)/255, `NPCID.cs:10475`).
-//! * `:56294` — 577 VortexLaser: no row. Absent.
-//! * `:56298` — 576 NebulaLaser: PORTED (seal round) — rowed by W4-d11
+//! * `:57257` — 577 VortexLaser: no row. Absent.
+//! * `:57261` — 576 NebulaLaser: PORTED (seal round) — rowed by W4-d11
 //!   (`data.rs:2517`, `Projectile.cs:6258-6269`). `AddLight(Center,
 //!   0.4, 0.2, 0.4)` — quotient truncation; the 5-dust trail that
 //!   follows in the C# block is the dust lane's, skipped.
-//! * `:56421` — 819 BloodArrow (`AI_001`'s else-if chain): `Center`,
+//! * `:57384` — 819 BloodArrow (`AI_001`'s else-if chain): `Center`,
 //!   (0.3, 0.05, 0.05). PORTED.
-//! * `:57185` — 312 JackOLantern (`AI_001`): `AddLight(Center, 0.6f, 0.4f,
-//!   0.3f)` at the type block's tail (`:58149`), quotient truncation,
-//!   unconditional (the ai[0]/alpha writes above it are the AI's). PORTED
+//! * `:58149` — 312 JackOLantern (`AI_001`): `AddLight(Center, 0.6f, 0.4f,
+//!   0.3f)`, quotient truncation, unconditional (the ai[0]/alpha writes
+//!   above it are the AI's). PORTED
 //!   (`data.rs:7886` rows 312 — the old "no row" claim was stale).
-//! * `:58213` — 1094 PalworldMinionFoxsparks (`AI_026`): `Center`,
+//! * `:59188` — 1094 PalworldMinionFoxsparks (`AI_026`): `Center`,
 //!   (0.5, 0.3, 0.1). PORTED.
-//! * `:58226` — 1113 PalworldMinionTrustyFoxsparks (`AI_026`): `Center`,
+//! * `:59201` — 1113 PalworldMinionTrustyFoxsparks (`AI_026`): `Center`,
 //!   (0.5, 0.3, 0.1). PORTED.
-//! * `:61228` — 324 CursedSapling (`AI_026`'s frame chain): no row. Absent.
-//! * `:65120` — 613 StardustCellMinion (`AI_062`): `Center`,
+//! * `:62232` — 324 CursedSapling (`AI_026`'s frame chain): no row. Absent.
+//! * `:66141` — 613 StardustCellMinion (`AI_062`): `Center`,
 //!   (0.2, 0.6, 0.7). PORTED.
-//! * `:66272` — 445 LaserDrill (`AI_075`): `(int)Center/16`, the
+//! * `:67306` — 445 LaserDrill (`AI_075`): `(int)Center/16`, the
 //!   `localAI[0]/60` triangle-wave `Vector3.Lerp((0,1,0.7),(0,0.7,1),
 //!   1-num12*2) * 0.5` colour, gated on `Distance(hand, Center) >= 5f`
-//!   (`:66256`). PORTED — but dark in the current port, the WaterBolt
-//!   precedent (`proj_lights.rs`): the port's `ai_drill` stand-in pins the
-//!   slot's centre to the hand every tick (`projectile.rs::ai_drill`), so
-//!   the distance gate reads 0, and the `localAI[0]++`/wrap-60 cycle
-//!   (`:66251-66255`) is an AI-side writer that lands with the full
-//!   `AI_075` 445 arm — until then the colour reads the stock 0. The C#
-//!   pins the drill to the hand at `AI_075`'s TAIL (`:67329`), AFTER this
-//!   light, so the vanilla gate reads the pre-pin (moved) centre and the
-//!   light is live there. ANALYSIS records the deviation.
-//! * `:66683` — 595 Arkhalis (`AI_075`): no row. Absent (the anchor is
+//!   (`:67288`, block `:67276-67393`). PORTED and LIVE: the kind runs
+//!   `projectile.rs::ai_laser_drill`, which advances the `localAI[0]++` /
+//!   wrap-60 cycle (`:67283-67287`) and integrates `pos += vel` with no
+//!   hand pin, so the gate reads a real hand distance and the colour reads
+//!   the live cycle (the old `ai_drill` stand-in / dark-arm note is
+//!   obsolete). The C# pins the drill to the hand at `AI_075`'s TAIL
+//!   (`:68372`), AFTER this light and before `UpdatePosition`; the port
+//!   omits that tail pin (a recorded live deviation, ANALYSIS — the light
+//!   itself is live in both).
+//! * `:67721` — 595 Arkhalis (`AI_075`): no row. Absent (the anchor is
 //!   `Center + velocity*3`, not the centre).
-//! * `:66736` — 735 Terragrim (`AI_075`): no row. Absent (same lead
+//! * `:67774` — 735 Terragrim (`AI_075`): no row. Absent (same lead
 //!   anchor).
-//! * `:68124`/`:68125` — 663 DD2FlameBurstTowerT1 (`AI_130`): the
+//! * `:69172`/`:69173` — 663 DD2FlameBurstTowerT1 (`AI_130`): the
 //!   `Center` + `Bottom + (0,-10)` pair at (0.4, 0.2, 0.1). PORTED.
-//! * `:68172`/`:68173` — 665 T2: the same pair `* 1.2f`. PORTED.
-//! * `:68224`/`:68225` — 667 T3: the same pair `* 1.5f`. PORTED.
-//! * `:69332` — 691/692/693 DD2ExplosiveTrapT1-3 (`AI_138`'s shared tail,
+//! * `:69220`/`:69221` — 665 T2: the same pair `* 1.2f`. PORTED.
+//! * `:69272`/`:69273` — 667 T3: the same pair `* 1.5f`. PORTED.
+//! * `:70398` — 691/692/693 DD2ExplosiveTrapT1-3 (`AI_138`'s shared tail,
 //!   after the sentry-backpack reposition): `Center`, (0.6, 0.5, 0.3).
 //!   PORTED.
-//! * `:69507` — 707 MonkStaffT3 (`AI_140`): rowed by W4-d14
+//! * `:70577` — 707 MonkStaffT3 (`AI_140`): rowed by W4-d14
 //!   (`data.rs:2664`) / W4-d15 (`:4066`), but the anchor is the OWNER's
 //!   centre (`player.Center`, `Main.player[this.owner]`), NOT the
-//!   projectile's — absent as an owner-centre-seam task seed (seal
-//!   round; the feed carries no player slice beyond the 445 hand).
-//! * `:69885` — 708 MonkStaffT3_Alt (`AI_142`): rowed by W4-d15
+//!   projectile's — so it does not ride this pure feed: the AI_140 arm
+//!   queues it through `Projectile::wants_ai_light`
+//!   (`projectile.rs::ai_monk_staff`, `[0.75, 0.9, 1.15]` at the truncated
+//!   `player.Center` tile, unconditional after the dead-owner kill).
+//! * `:70958` — 708 MonkStaffT3_Alt (`AI_142`): rowed by W4-d15
 //!   (`:4072`); same owner-centre anchor, behind `!player.frozen`
-//!   (`:69829`) — absent, same task seed (the frozen flag would ride
-//!   the owner snapshot when the seam lands).
-//! * `:78556` — the lightning-liquid electrification scan
+//!   (`:70901`) — emitted by `projectile_ai_dd2.rs::swing_t3_alt` (the
+//!   same `wants_ai_light` queue at `o.center` = `player.Center`).
+//! * `:80306` — the lightning-liquid electrification scan
 //!   (`SpawnLightningLiquidElectrificationParticles(int, int)`): the
-//!   `Main.rand.Next(4) == 0` gate (`:78549`) draws on the projectile
-//!   stream and the `ParticleOrchestrator` request has no port — absent
-//!   wholesale (the S1-E-5 RNG rule).
+//!   `Main.rand.Next(4) == 0` gate (`:80299`) draws on the projectile
+//!   stream; the particle request has no port, the `AddLight(x, y, 1, 1, 1)`
+//!   body is queued from the scan's `Next(4) == 0` branch
+//!   (`projectile_ai_201_210.rs::spawn_lightning_liquid_electrification_draws`).
 //!
 //! The anchor forms are kept as distinct vocabulary because they are
 //! distinct C# expressions: `(int)Center.X / 16` truncates the centre
@@ -192,10 +197,12 @@ use crate::projectile::{
 /// The AI-arm `AddLight` sources this projectile contributes for one frame,
 /// in C# call order (the tower arms append two), or an empty list.
 ///
-/// `pos`/`w`/`h` are the slot's post-step box; `alpha` is `Projectile.alpha`
+/// `pos`/`w`/`h` are the slot's pre-integration box (`old_position` — the
+/// box the C# `AI()` sees before `UpdatePosition`'s `position += velocity`,
+/// `Projectile.cs:16785`/`:20466`); `alpha` is `Projectile.alpha`
 /// (the 442 gate); `local_ai0` is `localAI[0]` (the 445 colour cycle);
 /// `hand` is the owner's `RotatedRelativePoint(MountedCenter)` — the 445
-/// distance gate's anchor (`AI_075`'s `vector`, `Projectile.cs:66135`),
+/// distance gate's anchor (`AI_075`'s `vector`, `Projectile.cs:67165`),
 /// `None` when no owner player resolves (the C# reads `Main.player[owner]`
 /// unconditionally; the port skips the arm, the `ai_drill` no-owner kill
 /// precedent). Pure — no arm draws RNG and none mutates the slot, so the
@@ -213,7 +220,7 @@ pub(crate) fn proj_ai_lights(
     let center = Vec2::new(pos.x + w * 0.5, pos.y + h * 0.5);
     // `AI_001`'s per-type arms, in source order.
     if kind == BRAIN_SCRAMBLER {
-        // `:54173` — `AddLight((int)Center.X / 16, (int)Center.Y / 16,
+        // `:55113` — `AddLight((int)Center.X / 16, (int)Center.Y / 16,
         // 0.3f, 1.1f, 0.5f)`.
         out.push((
             tile_x(pos, w, XAnchor::CenterTruncated),
@@ -237,8 +244,8 @@ pub(crate) fn proj_ai_lights(
             rgb,
         ));
     } else if kind == NEBULA_BLAZE_1 || kind == NEBULA_BLAZE_2 {
-        // `:54571` — `AddLight(base.Center, rgb2)`; rgb2 is the per-kind
-        // head value (`:54470` / `:54481`), untouched by the arm's later
+        // `:55517` — `AddLight(base.Center, rgb2)`; rgb2 is the per-kind
+        // head value (`:55416` / `:55427`), untouched by the arm's later
         // writes. The Vector2 overload truncates the quotient.
         let rgb = if kind == NEBULA_BLAZE_1 {
             [0.7, 0.1, 0.5]
@@ -251,20 +258,21 @@ pub(crate) fn proj_ai_lights(
             rgb,
         ));
     } else if kind == CHARGED_BLASTER_ORB || kind == 709 {
-        // `:54674` — `(int)Center/16`, (0.4, 0.85, 0.9). The `:54670-54673`
+        // `:55620` — `(int)Center/16`, (0.4, 0.85, 0.9). The `:55616-55619`
         // box rewrite keeps the centre invariant (module docs).
-        // `:54714` — the 709 MonkStaffT3_AltShot twin (seal round, rowed
+        // `:55660` — the 709 MonkStaffT3_AltShot twin (seal round, rowed
         // by W4-d15 `data.rs:4081`): the same colour/anchor form,
-        // unconditional after its fade/frame machine (`:54697-54713`).
+        // unconditional after its fade/frame machine (`:55640-55659`).
         out.push((
             tile_x(pos, w, XAnchor::CenterTruncated),
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.4, 0.85, 0.9],
         ));
     } else if kind == ELECTROSPHERE_MISSILE {
-        // `:54747-54755` — inside `if (alpha == 0)`, after the
-        // `localAI[1] >= 120` kill (the sim's `ai_electrosphere_missile`
-        // runs it): `(int)Center/16`, (0.3, 0.45, 0.8).
+        // `:55693-55701` — inside `if (alpha == 0)`, after the
+        // `localAI[1] >= 120` kill (`:55696`; the sim's
+        // `ai_electrosphere_missile` runs it): `(int)Center/16`,
+        // (0.3, 0.45, 0.8).
         if alpha == 0 {
             out.push((
                 tile_x(pos, w, XAnchor::CenterTruncated),
@@ -273,7 +281,7 @@ pub(crate) fn proj_ai_lights(
             ));
         }
     } else if kind == SAUCER_LASER {
-        // `:54786-54789` — the 440/449/606 shared arm's 449 sub-if:
+        // `:55734-55737` — the 440/449/606 shared arm's 449 sub-if:
         // `(int)Center/16`, (0.7, 0.65, 0.3).
         out.push((
             tile_x(pos, w, XAnchor::CenterTruncated),
@@ -281,7 +289,7 @@ pub(crate) fn proj_ai_lights(
             [0.7, 0.65, 0.3],
         ));
     } else if kind == 606 {
-        // `:54790-54793` — the same shared arm's 606 sub-if (seal round,
+        // `:55738-55741` — the same shared arm's 606 sub-if (seal round,
         // rowed by W4-d8 `data.rs:1772` / W4-c14 `:1987`, the research/226
         // §5 activation contract): `AddLight(base.Center, 0.7, 0.3, 0.3)`
         // — the Vector2 overload truncates the QUOTIENT, unlike the
@@ -292,14 +300,14 @@ pub(crate) fn proj_ai_lights(
             [0.7, 0.3, 0.3],
         ));
     } else if kind == RAY_GUNNER {
-        // `:54829-54832` — `(int)Center/16`, (0.4, 0.1, 0.2).
+        // `:55777-55780` — `(int)Center/16`, (0.4, 0.1, 0.2).
         out.push((
             tile_x(pos, w, XAnchor::CenterTruncated),
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.4, 0.1, 0.2],
         ));
     } else if kind == 435 {
-        // `:54909-54933` — the 435 MartianTurretBolt block (seal round,
+        // `:55856-55880` — the 435 MartianTurretBolt block (seal round,
         // rowed by W4-c11 `data.rs:1924`, the research/284 §2 compose
         // table): `(int)Center/16`, (0.3, 0.8, 1.1), unconditional after
         // the ai[1] Item12 latch / fade-40 / 3-tick 4-frame machine (the
@@ -311,9 +319,9 @@ pub(crate) fn proj_ai_lights(
             [0.3, 0.8, 1.1],
         ));
     } else if kind == MISSILE || kind == FLAMING_WOOD {
-        // `:55130-55137` (350) / `:55164-55171` (325) — the twin arms:
+        // `:56079-56086` (350) / `:56113-56120` (325) — the twin arms:
         // `(int)Center/16`, (0.9, 0.6, 0.2). The `alpha == 0` dust halves
-        // (`:55138-55157` / `:55172-…`) draw `Main.rand` and are skipped;
+        // (`:56087-56106` / `:56121-…`) draw `Main.rand` and are skipped;
         // the light itself is unconditional.
         out.push((
             tile_x(pos, w, XAnchor::CenterTruncated),
@@ -321,7 +329,7 @@ pub(crate) fn proj_ai_lights(
             [0.9, 0.6, 0.2],
         ));
     } else if kind == crate::projectile::BLOOD_ARROW {
-        // `:56388-56421` — the 819 arm's tail: `AddLight(base.Center,
+        // `:57351-57384` — the 819 arm's tail: `AddLight(base.Center,
         // 0.3f, 0.05f, 0.05f)`. The dust arms above it are skipped.
         out.push((
             tile_x(pos, w, XAnchor::Center),
@@ -329,7 +337,7 @@ pub(crate) fn proj_ai_lights(
             [0.3, 0.05, 0.05],
         ));
     } else if kind == 576 {
-        // `:56292-56298` — the 577/576 else-if pair's 576 arm (seal
+        // `:57259-57261` — the 577/576 else-if pair's 576 arm (seal
         // round, rowed by W4-d11 `data.rs:2517`): `AddLight(base.Center,
         // 0.4, 0.2, 0.4)` — quotient truncation. The 5-dust trail below
         // it in the C# block is the dust lane's, skipped. The 577 stays
@@ -340,8 +348,8 @@ pub(crate) fn proj_ai_lights(
             [0.4, 0.2, 0.4],
         ));
     } else if kind == 312 {
-        // `:58138-58150` — the 312 JackOLantern arm's tail: `AddLight(Center,
-        // 0.6f, 0.4f, 0.3f)` (`:58149`), unconditional (the ai[0]/alpha
+        // `:58149` — the 312 JackOLantern arm's tail: `AddLight(Center,
+        // 0.6f, 0.4f, 0.3f)`, unconditional (the ai[0]/alpha
         // writes above it are the AI's), quotient truncation.
         out.push((
             tile_x(pos, w, XAnchor::Center),
@@ -349,12 +357,12 @@ pub(crate) fn proj_ai_lights(
             [0.6, 0.4, 0.3],
         ));
     }
-    // `AI_026`'s foxsparks pair (`:58203-58227`): the light is
+    // `AI_026`'s foxsparks pair (`:59178-59201`): the light is
     // unconditional inside each type block (the dead-player flag clear
     // and the `timeLeft = 2` refresh are sim writes; `DoPalAppearEffect`
     // is the dust/visual arm, skipped).
     if kind == 1094 || kind == 1113 {
-        // `:58213` (1094) / `:58226` (1113) — `AddLight(base.Center,
+        // `:59188` (1094) / `:59201` (1113) — `AddLight(base.Center,
         // 0.5f, 0.3f, 0.1f)`.
         out.push((
             tile_x(pos, w, XAnchor::Center),
@@ -363,8 +371,8 @@ pub(crate) fn proj_ai_lights(
         ));
     }
     if kind == STARDUST_CELL {
-        // `AI_062`'s 613 arm (`:65110-65125`): `AddLight(base.Center,
-        // 0.2f, 0.6f, 0.7f)` (`:65120`), unconditional inside the block.
+        // `AI_062`'s 613 arm (`:66131-66141`): `AddLight(base.Center,
+        // 0.2f, 0.6f, 0.7f)` (`:66141`), unconditional inside the block.
         out.push((
             tile_x(pos, w, XAnchor::Center),
             tile_y(pos, h, XAnchor::Center),
@@ -372,19 +380,18 @@ pub(crate) fn proj_ai_lights(
         ));
     }
     if kind == LASER_DRILL {
-        // `AI_075`'s 445 arm (`:66244-66273`): the light sits inside
-        // `if (Vector2.Distance(vector, base.Center) >= 5f)` (`:66256`),
+        // `AI_075`'s 445 arm (`:67276-67393`): the light sits inside
+        // `if (Vector2.Distance(vector, base.Center) >= 5f)` (`:67288`),
         // `vector` = the owner's `RotatedRelativePoint(MountedCenter)`
-        // (`:66135`). The colour is the `localAI[0]/60` triangle wave:
+        // (`:67165`). The colour is the `localAI[0]/60` triangle wave:
         // `num12 = localAI[0] / 60f; if (num12 > 0.5f) num12 = 1f - num12;`
-        // (`:66258-66262`), then `Vector3.Lerp((0,1,0.7), (0,0.7,1),
-        // 1f - num12 * 2f) * 0.5f` (`:66263`). `Vector3.Lerp` is UNCLAMPED
+        // (`:67290-67294`), then `Vector3.Lerp((0,1,0.7), (0,0.7,1),
+        // 1f - num12 * 2f) * 0.5f` (`:67295-67297`). `Vector3.Lerp` is UNCLAMPED
         // (`value1 + (value2 - value1) * amount`); the `localAI[0]++` /
-        // wrap-60 cycle (`:66251-66255`) is an AI-side writer — the port's
-        // `ai_drill` stand-in does not run it, so the slot reads the stock
-        // 0 and the colour stays at the wave's `localAI[0] == 0` point
-        // (the WaterBolt dead-arm precedent, module docs). The
-        // `>= 30f` `PlotTileLine` flood half (`:66264-66271`) is the
+        // wrap-60 cycle (`:67283-67287`) runs in `projectile.rs::ai_laser_drill`,
+        // so the slot carries the live cycle. The C# hand pin (`:68372`) runs
+        // after the light (the port omits it — ANALYSIS). The
+        // `>= 30f` `PlotTileLine` flood half (`:67298-67305`) is the
         // light-map write with no port — skipped, the 870 precedent.
         if let Some(hand) = hand {
             if hand.distance(center) >= 5.0 {
@@ -406,11 +413,11 @@ pub(crate) fn proj_ai_lights(
             }
         }
     }
-    // `AI_130_FlameBurstTower`'s per-tier pair (`:68120-68231`): each tier
+    // `AI_130_FlameBurstTower`'s per-tier pair (`:69120-69273`): each tier
     // appends TWO lights — `AddLight(base.Center, c)` then
     // `AddLight(base.Bottom + (0,-10), c)` — `c = (0.4,0.2,0.1)` scaled by
-    // the tier (T1 ×1 `:68124-68125`, T2 ×1.2 `:68172-68173`, T3 ×1.5
-    // `:68224-68225`). `base.Bottom` = `(position.X + width/2f,
+    // the tier (T1 ×1 `:69172-69173`, T2 ×1.2 `:69220-69221`, T3 ×1.5
+    // `:69272-69273`). `base.Bottom` = `(position.X + width/2f,
     // position.Y + height)` (`Entity.cs`), the Vector2 overload truncates
     // the quotient per axis (`Lighting.cs:140-143`).
     if kind == FLAME_BURST_TOWER_1 || kind == FLAME_BURST_TOWER_2 || kind == FLAME_BURST_TOWER_3 {
@@ -430,7 +437,7 @@ pub(crate) fn proj_ai_lights(
         let bottom = Vec2::new(pos.x + w * 0.5, pos.y + h) + Vec2::new(0.0, -10.0);
         out.push(((bottom.x / 16.0) as i32, (bottom.y / 16.0) as i32, rgb));
     }
-    // `AI_138_ExplosiveTrap`'s shared tail (`:69332`): after the
+    // `AI_138_ExplosiveTrap`'s shared tail (`:70398`): after the
     // sentry-backpack reposition, `AddLight(base.Center, 0.6, 0.5, 0.3)`
     // for all three tiers (691/692/693).
     if kind == EXPLOSIVE_TRAP_1 || kind == EXPLOSIVE_TRAP_2 || kind == EXPLOSIVE_TRAP_3 {
@@ -453,7 +460,7 @@ mod tests {
 
     #[test]
     fn the_scrambler_bolt_truncates_the_centre_before_dividing() {
-        // `:54173` — (0.3, 1.1, 0.5) at `(int)Center/16`. The 16x16 box at
+        // `:55113` — (0.3, 1.1, 0.5) at `(int)Center/16`. The 16x16 box at
         // (160, 176) centres on (168, 184) → (10, 11).
         let got = at(BRAIN_SCRAMBLER);
         assert_eq!(got.len(), 1);
@@ -462,7 +469,7 @@ mod tests {
 
     #[test]
     fn the_nebula_blazes_take_their_head_colours() {
-        // `:54470`/`:54481`/`:54571` — 634 (0.7, 0.1, 0.5), 635
+        // `:55416`/`:55427`/`:55517` — 634 (0.7, 0.1, 0.5), 635
         // (0.4, 0.6, 0.9), both at the quotient-truncated centre.
         assert_eq!(at(NEBULA_BLAZE_1)[0].2, [0.7, 0.1, 0.5]);
         assert_eq!(at(NEBULA_BLAZE_2)[0].2, [0.4, 0.6, 0.9]);
@@ -471,13 +478,13 @@ mod tests {
 
     #[test]
     fn the_charged_blaster_orb_lights_its_invariant_centre() {
-        // `:54674` — (0.4, 0.85, 0.9); the box rewrite keeps the centre.
+        // `:55620` — (0.4, 0.85, 0.9); the box rewrite keeps the centre.
         assert_eq!(at(CHARGED_BLASTER_ORB)[0], (10, 11, [0.4, 0.85, 0.9]));
     }
 
     #[test]
     fn the_electrosphere_missile_gates_on_alpha_zero() {
-        // `:54747-54755` — the light sits inside `if (alpha == 0)`.
+        // `:55693-55701` — the light sits inside `if (alpha == 0)`.
         assert!(proj_ai_lights(
             ELECTROSPHERE_MISSILE,
             Vec2::new(160.0, 176.0),
@@ -494,7 +501,7 @@ mod tests {
 
     #[test]
     fn the_saucer_laser_and_ray_gunner_keep_their_colours() {
-        // `:54788` — 449 (0.7, 0.65, 0.3); `:54831` — 438 (0.4, 0.1, 0.2).
+        // `:55736` — 449 (0.7, 0.65, 0.3); `:55779` — 438 (0.4, 0.1, 0.2).
         assert_eq!(at(SAUCER_LASER)[0].2, [0.7, 0.65, 0.3]);
         assert_eq!(at(RAY_GUNNER)[0].2, [0.4, 0.1, 0.2]);
     }
@@ -528,7 +535,7 @@ mod tests {
 
     #[test]
     fn the_missile_and_flaming_wood_share_the_orange_arm() {
-        // `:55137` (350) / `:55171` (325) — (0.9, 0.6, 0.2) at
+        // `:56086` (350) / `:56120` (325) — (0.9, 0.6, 0.2) at
         // `(int)Center/16`, unconditional (the dust halves are skipped).
         assert_eq!(at(MISSILE)[0], (10, 11, [0.9, 0.6, 0.2]));
         assert_eq!(at(FLAMING_WOOD)[0], (10, 11, [0.9, 0.6, 0.2]));
@@ -536,7 +543,7 @@ mod tests {
 
     #[test]
     fn the_blood_arrow_lights_its_centre_red() {
-        // `:56421` — 819 `AddLight(Center, 0.3, 0.05, 0.05)`.
+        // `:57384` — 819 `AddLight(Center, 0.3, 0.05, 0.05)`.
         assert_eq!(
             at(crate::projectile::BLOOD_ARROW)[0],
             (10, 11, [0.3, 0.05, 0.05])
@@ -545,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_foxsparks_pair_lights_the_same_warm_colour() {
-        // `:58213` (1094) / `:58226` (1113) — `AddLight(Center,
+        // `:59188` (1094) / `:59201` (1113) — `AddLight(Center,
         // 0.5, 0.3, 0.1)`, unconditional inside each type block.
         assert_eq!(at(1094)[0], (10, 11, [0.5, 0.3, 0.1]));
         assert_eq!(at(1113)[0], (10, 11, [0.5, 0.3, 0.1]));
@@ -553,19 +560,22 @@ mod tests {
 
     #[test]
     fn the_stardust_cell_lights_cyan() {
-        // `:65120` — 613 `AddLight(Center, 0.2, 0.6, 0.7)`.
+        // `:66141` — 613 `AddLight(Center, 0.2, 0.6, 0.7)`.
         assert_eq!(at(STARDUST_CELL)[0], (10, 11, [0.2, 0.6, 0.7]));
     }
 
     #[test]
     fn the_laser_drill_gates_on_the_hand_distance() {
-        // `:66256` — the light needs `Distance(hand, Center) >= 5f`. The
+        // `:67288` — the light needs `Distance(hand, Center) >= 5f`. The
         // 16x16 box centres on (168, 184).
         let pos = Vec2::new(160.0, 176.0);
-        // No owner resolves → no light (the ai_drill no-owner precedent).
+        // No owner resolves → no light (the C# reads `Main.player[owner]`
+        // unconditionally).
         assert!(proj_ai_lights(LASER_DRILL, pos, 16.0, 16.0, 0, 0.0, None).is_empty());
-        // The hand on the centre (the port's ai_drill pin) → distance 0,
-        // the gate fails — the recorded dark-in-the-port deviation.
+        // The hand on the centre → distance 0, the gate fails (pure gate
+        // witness; the live 445 arm advances `localAI[0]` in
+        // `projectile.rs::ai_laser_drill` and has no hand pin, so the live
+        // centre is not pinned to the hand).
         let on_centre = Vec2::new(168.0, 184.0);
         assert!(
             proj_ai_lights(LASER_DRILL, pos, 16.0, 16.0, 0, 0.0, Some(on_centre)).is_empty()
@@ -579,7 +589,7 @@ mod tests {
 
     #[test]
     fn the_laser_drill_colour_is_the_local_ai0_triangle_wave() {
-        // `:66258-66263` — num12 = localAI[0]/60, folded above 0.5, then
+        // `:67290-67297` — num12 = localAI[0]/60, folded above 0.5, then
         // Lerp((0,1,0.7),(0,0.7,1), 1-num12*2) * 0.5. At localAI[0] == 0:
         // num12 = 0, t = 1 → the (0, 0.7, 1) end * 0.5 = (0, 0.35, 0.5).
         let pos = Vec2::new(160.0, 176.0);
@@ -599,8 +609,8 @@ mod tests {
 
     #[test]
     fn the_flame_burst_towers_append_the_centre_bottom_pair() {
-        // `:68124-68125` (T1 ×1), `:68172-68173` (T2 ×1.2),
-        // `:68224-68225` (T3 ×1.5) — each tier appends the Centre light
+        // `:69172-69173` (T1 ×1), `:69220-69221` (T2 ×1.2),
+        // `:69272-69273` (T3 ×1.5) — each tier appends the Centre light
         // then the Bottom+(0,-10) light, same colour. The 30x54 T1 box at
         // (160, 176): centre (175, 203) → (10, 12); Bottom = (175, 230),
         // +(0,-10) = (175, 220) → (10, 13).
@@ -621,7 +631,7 @@ mod tests {
 
     #[test]
     fn the_explosive_traps_share_the_warm_tail() {
-        // `:69332` — all three tiers (691/692/693) light Centre with
+        // `:70398` — all three tiers (691/692/693) light Centre with
         // (0.6, 0.5, 0.3). The 16x16 box centres on (168, 184) → (10, 11).
         for kind in [EXPLOSIVE_TRAP_1, EXPLOSIVE_TRAP_2, EXPLOSIVE_TRAP_3] {
             let got = at(kind);
@@ -639,6 +649,10 @@ mod tests {
             CULTIST_BOSS_FIRE_BALL,
             CULTIST_BOSS_FIRE_BALL_CLONE,
             312,
+            435,
+            576,
+            606,
+            709,
             NEBULA_BLAZE_1,
             NEBULA_BLAZE_2,
             CHARGED_BLASTER_ORB,
@@ -668,7 +682,7 @@ mod tests {
 
     #[test]
     fn the_seal_round_435_bolt_lights_blue_at_the_truncated_centre() {
-        // `:54932` — the 435 MartianTurretBolt (seal round, rowed by
+        // `:55880` — the 435 MartianTurretBolt (seal round, rowed by
         // W4-c11 `data.rs:1924`): `(int)Center/16`, (0.3, 0.8, 1.1),
         // unconditional (the latch/fade/frame writes above it are the
         // f20 overlay's sim state; the light reads none of them). The
@@ -678,7 +692,7 @@ mod tests {
 
     #[test]
     fn the_seal_round_576_nebula_laser_lights_violet_at_the_quotient_centre() {
-        // `:56298` — the 576 NebulaLaser (seal round, rowed by W4-d11
+        // `:57261` — the 576 NebulaLaser (seal round, rowed by W4-d11
         // `data.rs:2517`): `AddLight(Center, 0.4, 0.2, 0.4)`, the Vector2
         // quotient-truncation anchor. The 577 twin stays dark (no row).
         assert_eq!(at(576), vec![(10, 11, [0.4, 0.2, 0.4])]);
@@ -701,7 +715,7 @@ mod tests {
 
     #[test]
     fn the_seal_round_606_scutlix_laser_lights_red_at_the_quotient_centre() {
-        // `:54792` — the 606 ScutlixLaser (seal round, rowed by W4-d8
+        // `:55740` — the 606 ScutlixLaser (seal round, rowed by W4-d8
         // `data.rs:1772` / W4-c14 `:1987`, the research/226 §5 contract):
         // `AddLight(Center, 0.7, 0.3, 0.3)` — QUOTIENT truncation, unlike
         // the shared arm's 449 sub-if (`(int)Center/16`, orange). The 440
@@ -714,7 +728,7 @@ mod tests {
 
     #[test]
     fn the_seal_round_709_alt_shot_shares_the_459_teal() {
-        // `:54714` — the 709 MonkStaffT3_AltShot (seal round, rowed by
+        // `:55660` — the 709 MonkStaffT3_AltShot (seal round, rowed by
         // W4-d15 `data.rs:4081`): `(int)Center/16`, (0.4, 0.85, 0.9) —
         // the 459 twin colour/anchor, unconditional after the fade/frame
         // machine.
@@ -723,13 +737,14 @@ mod tests {
     }
 
     #[test]
-    fn the_seal_round_owner_centre_seeds_stay_dark() {
-        // `:69507` (707) / `:69885` (708) — rowed by W4-d14/W4-d15, but
-        // the light rides `player.Center` (the OWNER, AI_140/AI_142's
-        // `Main.player[this.owner]`; the 708 behind `!player.frozen`
-        // `:69829`), NOT the projectile centre. The feed carries no
-        // player slice beyond the 445 hand — both stay absent as
-        // owner-centre-seam task seeds (the ANALYSIS SEAL note §2).
+    fn the_seal_round_owner_centre_lights_ride_the_ai_arm_queue() {
+        // `:69507` (707) / `:69885` (708) — rowed by W4-d14/W4-d15; the
+        // light rides `player.Center` (the OWNER, AI_140/AI_142's
+        // `Main.player[this.owner]`, `:70577`/`:70958`), NOT the projectile
+        // centre, so this projectile-centre feed carries no arm for either
+        // kind. The owner-centre lights are emitted by the AI arms through
+        // `Projectile::wants_ai_light` (`ai_monk_staff` 707 in
+        // `projectile.rs`; `swing_t3_alt` 708 in `projectile_ai_dd2.rs`).
         assert!(at(707).is_empty());
         assert!(at(708).is_empty());
     }
@@ -742,9 +757,8 @@ mod tests {
         // arms are inert by the spawn gate (no slot can carry the kind);
         // once a lane's row lands the arm is live with no further edit.
         for kind in [435u16, 576, 606, 709] {
-            if let Some(d) = crate::projectile::proj_data(kind) {
-                assert!(d.ai_style > 0, "kind {kind} rowed with a style");
-            }
+            let d = crate::projectile::proj_data(kind).expect("row");
+            assert!(d.ai_style > 0, "kind {kind} rowed with a style");
         }
     }
 }

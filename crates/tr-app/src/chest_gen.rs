@@ -668,11 +668,10 @@ fn stock_band_rows(
             // and the 6156 1/4 WITH `Prefix(-1)`. The old copy rolled
             // Next(2) for the key, no fairness, no prefixes. The locked
             // biome chests (styles 23-27 / 467-13, flag10) skip the arm.
-            // W4-c33d: the ladder is INSIDE the C#'s `num10 > 0` block —
-            // but the port's dungeon cycle supplies that main internally
-            // (`stock_chest`'s flag9 arm inserts `dungeon.take()`), so the
-            // family gate below already implies num10 > 0; no extra
-            // preset-main gate (ev.main_item is 0 for the cycle chests).
+            // W4-c33d: the ladder is INSIDE the C#'s `num10 > 0` block and
+            // runs on the flag9 && !flag10 gate; the dungeon site's cycle
+            // supplies its own main (`dungeon.rs::generate_regular_chest`),
+            // never this hook (c4771/c4772).
             if chest_kind == 21 && ctx.dungeon && chest_style != 0 && !locked_biome_chest(chest_kind, chest_style) {
                 if !*genned_shadow_key || next(rng, 3) == 0 {
                     *genned_shadow_key = true;
@@ -785,10 +784,10 @@ fn stock_band_rows(
             }
             // `:37272-37293` — the flag9 && !flag10 dungeon extras (the
             // same fairness ladder as the mid band, W4-c33 census).
-            // W4-c33d: the C# ladder is `num10 > 0`-gated; the port's
-            // dungeon cycle supplies that main internally (the flag9 arm
-            // inserts `dungeon.take()`), so the family gate implies it —
-            // same shape as the mid arm.
+            // W4-c33d: the C# ladder is `num10 > 0`-gated and runs on the
+            // flag9 && !flag10 gate; the dungeon site's cycle supplies its
+            // own main (never this hook, c4771/c4772) — same shape as the
+            // mid arm.
             if chest_kind == 21 && ctx.dungeon && chest_style != 0 && !locked_biome_chest(chest_kind, chest_style) {
                 if !*genned_shadow_key || next(rng, 3) == 0 {
                     *genned_shadow_key = true;
@@ -1646,7 +1645,7 @@ fn stock_chest(
                 extra_rows.push(Row::plain(866));
             }
         } else if band == Band::Mid {
-            // `:36532-36554`: the same three flag6 rows, inside the mid arm's
+            // `:36948-36970`: the same three flag6 rows, inside the mid arm's
             // `num10 > 0` block (A7-7), same kind/style/wall gate.
             if has_main && chest_kind == 21 && chest_style == 12 && ctx.living_tree {
                 draw_living_tree_extras(rng, &mut extra_rows);
@@ -2059,7 +2058,7 @@ pub(crate) fn store_from_records(
 }
 
 /// `TenthAnniversaryWorldInfo`'s good-prefix tables
-/// (`WorldGen.cs:3730-3741`) — the static cctor's five arrays.
+/// (`WorldGen.cs:3732-3740`) — the static cctor's five arrays.
 const GOOD_PREFIX_ACCESSORY: &[u16] = &[65, 68, 72, 76];
 const GOOD_PREFIX_MELEE: &[u16] = &[81, 59, 57];
 const GOOD_PREFIX_RANGED: &[u16] = &[82, 57, 60];
@@ -2323,7 +2322,7 @@ mod tests {
     }
 
     /// A tall rig whose `worldSurface + 25 .. maxTilesY - 205` window holds
-    /// the `y = 198` floor row the ice-family `:36064` probe reads: the
+    /// the `y = 198` floor row the ice-family `:36480` probe reads: the
     /// surface-200 [`rig`] starts its ice window at `worldSurface + 25 == 225`,
     /// above the `y = 198` floor row.
     fn ice_rig() -> World {
@@ -2973,7 +2972,7 @@ mod tests {
     fn the_ice_tail_rolls_the_machine_and_the_fish() {
         let mut w = deep_rig();
         // a09-CG07-7: the chest's top-left is (100, 340), so its floor cell
-        // is (101, 342) — the exact cell the `:36064` ice probe reads.
+        // is (101, 342) — the exact cell the `:36480` ice probe reads.
         let i = w.index(101, 342);
         w.tiles[i] = tr_core::tile::Tile {
             kind: 147,
@@ -3323,10 +3322,11 @@ mod tests {
         // reads the EXACT probe cell (i, k) — the chest's ground row, which
         // the port probes at `(x + 1, y + 2)` — so the fixture must wall the
         // floor row too, not just the air above the chest.
-        // F024 c0550: a dungeon regular chest above `worldSurface + 50.0`
-        // is the 327/style-0 override (flag9 false) — the flag9 row needs the
-        // real below-`worldSurface + 50` dungeon depth, so use `deep_rig`
-        // (surface 200, floor 342 ≥ 250).
+        // The 327/style-0 override lives ONLY in GetDungeonLootAndChestStyle
+        // (`:36259-36263`), called by `DungeonUtils.GenerateDungeonRegularChest`
+        // (`DungeonUtils.cs:350`) — NOT in AddBuriedChest, which keeps the
+        // passed style (c4849). `deep_rig` mirrors the site's below-
+        // `worldSurface + 50` dungeon depth (surface 200, floor 342 ≥ 250).
         let mut w = deep_rig();
         for dx in -2i32..=2 {
             for dy in -2i32..=2 {
@@ -3359,10 +3359,14 @@ mod tests {
             })
             .count();
         assert_eq!(zero_hits, 0, "a style-0 dungeon chest takes no flag9 row");
-        // F024 c0550: the same style-2 dungeon chest ABOVE `worldSurface + 50`
-        // resolves to the 327/style-0 override (`:36259-36263`), so flag9 is
-        // false and no Bone Welder rolls. The 500-tall `rig` floor 200 is
-        // there (worldSurface 200).
+        // c4849: a direct AddBuriedChest keeps the chestStyle 2 and evaluates
+        // flag9 itself — `:36579` is `chestTileType == 21 && num9 != 0 &&
+        // IsDungeon(i, k)`, and floor 200 is not below worldSurface 200.0
+        // (`IsDungeon`, `:36199-36214`, accepts y >= worldSurface with the
+        // wall-8 dungeon probe), so the 1/8 Bone Welder row fires here. The
+        // 327/style-0 override (`:36259-36263`) belongs to
+        // GetDungeonLootAndChestStyle (`DungeonUtils.cs:350`), never to the
+        // hook's AddBuriedChest boundary.
         let mut wr = rig();
         for dx in -2i32..=2 {
             for dy in -2i32..=2 {
@@ -3371,7 +3375,7 @@ mod tests {
             }
         }
         put_chest(&mut wr, 100, 198);
-        let override_hits = (1u64..200)
+        let welder_hits = (1u64..200)
             .filter(|&seed| {
                 let mut stock = ChestStock::new(seed, false);
                 let mut rng = tr_core::UnifiedRandom::new(seed as i32);
@@ -3380,7 +3384,10 @@ mod tests {
                     .any(|r| r.kind == 2192)
             })
             .count();
-        assert_eq!(override_hits, 0, "the surface override sets style 0 — no flag9 row");
+        assert!(
+            welder_hits > 0,
+            "the style-2 dungeon chest at floor 200 rolls flag9 ({welder_hits})"
+        );
         // F024 c0550: the remix style-2 dungeon row is the 2623 (not 157).
         let mut d = DungeonCycle::new();
         d.style = 2;
@@ -3398,18 +3405,16 @@ mod tests {
             "y < worldSurface + 50 overrides to 327/style 0"
         );
 
-        // A kind-467 (Containers2) anchor with a water + sky-25 context takes
-        // none of the 21-only rows, while a kind-21 anchor does.
-        let mut w = rig();
-        for dx in -2i32..=0 {
-            for dy in -1i32..=0 {
-                let i = w.index(100 + dx, 198 + dy);
-                w.tiles[i].kind = 4869; // the water family's tile
-            }
-        }
+        // c4850/c4851/c4853: a kind-467 (Containers2) anchor carries none of
+        // the 21-only rows; the real kind-gate witness is the style-16 pair
+        // below (`:36575-36578`: flag13 needs `chestTileType == 21 && num9 == 16`),
+        // not a style-25 negative (style 25 yields no 2766/2767 on kind 21
+        // either, and the C# has no water/tile-4869 probe — 4869 is
+        // ItemID.VolcanoLarge, TileID.Count = 754).
         // The Containers2 chest tile 467 at the anchor (`TileID.Sets.BasicChest`
         // = {21, 467}, `TileID.cs:570`; the former plant used 341 —
         // `LivingDemonFire`, `TileID.cs:1311` — never a chest tile).
+        let mut w = rig();
         put_chest(&mut w, 100, 198);
         for dy in 0..2 {
             for dx in 0..2 {
@@ -3417,17 +3422,9 @@ mod tests {
                 w.tiles[i].kind = 467;
             }
         }
-        let mut stock = ChestStock::new(3, false);
-        let mut rng = tr_core::UnifiedRandom::new(3);
-        let mahog = stock_chest_at(&mut stock, &w, 100, 198, false, 25, 467, 0, &mut rng);
-        assert!(
-            !mahog.iter().any(|r| matches!(r.kind, 2766 | 2767)),
-            "the kind-467 block carries no flag13 tablet row: {:?}",
-            mahog.iter().map(|r| r.kind).collect::<Vec<_>>()
-        );
         // The positive: the SAME style row on a kind-21 anchor takes the
         // flag13 tablet pair (`WorldGen.cs:37873-37885`, gated on
-        // `chestTileType == 21 && num9 == 16`, `:36159-36162`).
+        // `chestTileType == 21 && num9 == 16`, `:36575-36578`).
         let mut w21 = rig();
         put_chest(&mut w21, 100, 198);
         let mut stock = ChestStock::new(3, false);
@@ -3447,37 +3444,73 @@ mod tests {
             mahog.iter().map(|r| r.kind).collect::<Vec<_>>()
         );
 
-        // The Cloud stack lands in BOTH blocks on a skyware anchor.
-        // W4-c33d: flag12 is style/main based — the kind-21 style-13 chest
-        // needs no wall at all. F369 c0564: the 467/style-3/159 half is the
-        // REMIX-RETYPE PRODUCT the core writes (`buried_chest.rs:423-437`
-        // mirrors `WorldGen.cs:36595-36611`: the pre-retype kind-21 chest is
-        // retyped to corrupt 467/style 3 — crimson keeps kind 21/style 43 —
-        // and flag12 was already set at `:36594`), and `islands.rs` hands the
-        // POST-retype `p.style`/`p.kind` to `stock_placed_chest`. The event
-        // therefore carries the retyped pair, and this loop asserts that
-        // post-retype state.
-        // Residual (PARTIAL): the exact C# gate is the PRE-retype
-        // `chestTileType == 21` (`:36592`) — a synthetic direct
-        // 467/style-3/sky-main event is still accepted here where C# would
-        // not set flag12; carrying the resolved flag12 (or the pre-retype
-        // kind) needs a `ChestSiteEvent` field in tr-core (not F369's file,
-        // see the report). The classic (non-remix) negative below pins the
-        // part the inference can see.
+        // The Cloud stack lands on a skyware anchor. W4-c33d: flag12 is
+        // style/main based — the kind-21 style-13 chest needs no wall at all.
+        // c4855-c4858: the C# flag12 gate runs on the PRE-retype state
+        // (`:36592`: `chestTileType == 21 && (num9 == 13 || num10 ∈ {159,
+        // 65, 158, 2219})`); the remix corrupt retype (`:36608-36609`) writes
+        // kind 467/style 3 AFTER the flag is set, and the placement core
+        // (`buried_chest.rs`) now carries the resolved bit in `ctx.flag12`
+        // through `stock_placed_chest_plain_flag12`. A synthetic direct
+        // 467/style-3/159 event has no pre-retype kind 21, so it gets no
+        // flag12 (C# never sets it on a 467 chest).
         let mut w = rig();
         put_chest(&mut w, 100, 198);
-        for (kind, style, main, remix) in [
-            (21u16, 13i32, 0u16, false), // classic style-13 sky chest
-            (467, 3, 159, true),         // remix corrupt retype (core's p.kind/p.style)
-        ] {
-            let mut stock = ChestStock::new(3, remix);
+        // Classic kind-21 style-13 sky chest: flag12 from the kind-21 arm.
+        let mut stock = ChestStock::new(3, false);
+        let mut rng = tr_core::UnifiedRandom::new(3);
+        let rows = stock_chest_at(&mut stock, &w, 100, 198, false, 13, 21, 0, &mut rng);
+        assert!(
+            rows.iter().any(|r| r.kind == 751),
+            "the Cloud stack lands on the kind-21 block"
+        );
+        // The remix corrupt retype reaches the hook as the post-retype
+        // 467/style-3/159 pair with `ctx.flag12 = true` (the core's
+        // PRE-retype bit): the Cloud row still lands.
+        {
+            use tr_core::worldgen::chest_stock::{
+                stock_placed_chest_plain_flag12, ChestSiteEvent, ChestStockHook, WorldGenRand,
+            };
+            let mut wp = rig();
+            put_chest(&mut wp, 100, 198);
+            let mut stock = ChestStock::new(3, true);
+            let mut hook = |ev: &ChestSiteEvent, rng: &mut dyn WorldGenRand| stock.stock(ev, rng);
+            let hook_ref: &mut ChestStockHook<'_> = &mut hook;
             let mut rng = tr_core::UnifiedRandom::new(3);
-            let rows = stock_chest_at(&mut stock, &w, 100, 198, false, style, kind, main, &mut rng);
+            stock_placed_chest_plain_flag12(
+                &mut wp,
+                Some(hook_ref),
+                &mut rng,
+                100,
+                198,
+                13,
+                3,
+                467,
+                159,
+                false,
+                None,
+                true,
+            );
+            let retyped = &wp.chests.last().expect("the seam pushes a record").slots;
             assert!(
-                rows.iter().any(|r| r.kind == 751),
-                "the Cloud stack lands on the kind-{kind} block"
+                retyped.iter().any(|r| r.kind == 751),
+                "the pre-retype-21 corrupt retype keeps flag12: {:?}",
+                retyped.iter().map(|r| r.kind).collect::<Vec<_>>()
             );
         }
+        // A direct 467/style-3/sky-main event has no pre-retype kind 21 and
+        // gets NO flag12 rows even on a remix world (`:36592`).
+        let mut stock = ChestStock::new(3, true);
+        let mut rng = tr_core::UnifiedRandom::new(3);
+        let direct_467 = stock_chest_at(&mut stock, &w, 100, 198, false, 3, 467, 159, &mut rng);
+        assert!(
+            !direct_467.iter().any(|r| matches!(
+                r.kind,
+                751 | 2197 | 5258 | 5226 | 5254 | 5238 | 5255 | 5388
+            )),
+            "a direct 467/3/159 event is not flag12: {:?}",
+            direct_467.iter().map(|r| r.kind).collect::<Vec<_>>()
+        );
         // F369 c0564: the remix CRIMSON retype keeps kind 21 with style 43
         // (`WorldGen.cs:36602-36605`); flag12 was already set at `:36594`
         // and the `21` arm still sees the sky main -> the same flag12 tail.
@@ -3527,7 +3560,7 @@ mod tests {
         assert_eq!(plain_hits, 0, "a cloud-wall neighbour alone is not flag12");
     }
 
-    /// The probe split: the C#'s `IsUndergroundDesert` (`:35774`) accepts wall
+    /// The probe split: the C#'s `IsUndergroundDesert` (`:36171-36197`) accepts wall
     /// **187 or 216**, so the sandstone shell reads as desert; the `Pyramid`
     /// arm's own chamber is the sandstone-brick wall 34, and the shape-level
     /// 187 probe rides the same wall. Wall 187 therefore fires BOTH probes
@@ -3551,7 +3584,7 @@ mod tests {
         };
         let sand = ctx_of(187); // the pyramid's sandstone AND the desert shell
         assert!(sand.pyramid, "wall 187 reads the pyramid family");
-        assert!(sand.desert, "wall 187 also reads the desert family (`:35774`)");
+        assert!(sand.desert, "wall 187 also reads the desert family (`:36171-36197`)");
         let hardened = ctx_of(216); // the underground desert's hardened sand
         assert!(hardened.desert, "wall 216 reads the desert family");
         assert!(!hardened.pyramid, "wall 216 is not the pyramid family");
@@ -3560,11 +3593,11 @@ mod tests {
         assert!(!chamber.desert, "wall 34 is not the desert family");
     }
 
-    /// `Pyramid`'s chest main (`:27853-27873`): the double-roll, so the
+    /// `Pyramid`'s chest main (`:28131-28152`): the double-roll, so the
     /// Pharaoh'sMask 848 only on two zeros and the 857/934 otherwise, with
     /// the `flag11` companion 866 in slot 1 right after the mask. W4-c33
-    /// sweep: the caller's style is 1 (`:27873`) and the chamber's wall is
-    /// SandstoneBrick 34 — `flag11` (`:36172`) is main-based, so the arm
+    /// sweep: the caller's style is 1 (`:28152`) and the chamber's wall is
+    /// SandstoneBrick 34 — `flag11` (`:36588-36591`) is main-based, so the arm
     /// fires without the wall-187 probe.
     #[test]
     fn the_pyramid_chest_stocks_the_pharaoh_roll_and_the_robe() {
@@ -3576,7 +3609,7 @@ mod tests {
             }
         }
         put_chest(&mut w, 100, 197);
-        // The main roll moved to the site (`structures.rs`, `:27853-27873`);
+        // The main roll moved to the site (`structures.rs`, `:28131-28152`);
         // the hook inserts the site's pick and the robe only ever rides a
         // mask chest. All three mains walk the arm.
         let mut mask_with_robe = 0u32;
@@ -3725,7 +3758,7 @@ mod tests {
         );
     }
 
-    /// W4-c33 flag5 verify (`:36515-36525` mid / `:36845-36855` deep): a
+    /// W4-c33 flag5 verify (`:36931-36941` mid / `:37261-37271` deep): a
     /// style-17 water chest with a pre-set main rolls TWO INDEPENDENT 1/2
     /// rows — SharkBait 4425 and SandcastleBucket 4460 (both, either or
     /// neither) — right after the main, ahead of the band's weapon row.
@@ -3791,7 +3824,7 @@ mod tests {
         }
     }
 
-    /// W4-c33 pyramid-loot census (`flag12` `:36526-36532`): the skyware
+    /// W4-c33 pyramid-loot census (`flag12` `:36592`, wings row `:36942-36947`): the skyware
     /// family's mid-band 1/40 CreativeWings 4978 rolls with the natural
     /// prefix; the surface/deep bands carry no such row. W4-c33d: the
     /// gate is flag12 (style 13 / the four sky mains) AND a preset main —
@@ -4087,13 +4120,13 @@ mod tests {
         );
     }
 
-    /// `flag2`'s main arm (`:36064-36088`): the ice family's seven-item
+    /// `flag2`'s main arm (`:36480-36504`): the ice family's seven-item
     /// table (or the 1/20 Extractinator) on the ice tiles the port probes.
     #[test]
     fn the_ice_chest_stocks_the_flag2_table() {
         let mut w = ice_rig();
         // The C# flag2 probe is the exact FLOOR cell `Main.tile[i, k]`
-        // (`:36064`), and the chest occupies `(i-1, num7-2)` (`:36206`).
+        // (`:36480`), and the chest occupies `(i-1, num7-2)` (`:36206`).
         let i = w.index(100, 198);
         w.tiles[i] = tr_core::tile::Tile {
             kind: 147,
@@ -4115,7 +4148,7 @@ mod tests {
         );
     }
 
-    /// `IslandHouse`'s cycle (`:79348-79368`): the first four sky chests of
+    /// `IslandHouse`'s cycle (`:80747-80766`): the first four sky chests of
     /// a world take the fixed 159/65/158/2219 in order — the vanilla's
     /// `skyIslandHouseCount` table before the `> 3` re-roll. W4-c33d: the
     /// fixture is the SUNPLATE house interior (disc wall 82), not the
@@ -4163,11 +4196,11 @@ mod tests {
 
     /// W4-g44 islands final 3/5: the skyware loot-table census — the
     /// flag12 tail rows verified landed against the re-read C#: the Sky
-    /// Mill 2197 at 1/3 (`:37402`/`:37489`), the six-piece pottery roll
-    /// (`:37418-37445`/`:37493-37521`: 5258/5226/5254/5238/5255/5388),
-    /// the Cloud 751 stack 50-101 (`:37447`/`:37522`), and the main's
-    /// Prefix(-1) (`:36232`/`:36513`) + the CreativeWings 4978 1/40 rider
-    /// (`:36526-36531`).
+    /// Mill 2197 at 1/3 (`:37818`/`:37905`), the six-piece pottery roll
+    /// (`:37834-37862`/`:37909-37937`: 5258/5226/5254/5238/5255/5388),
+    /// the Cloud 751 stack 50-101 (`:37863`/`:37938`), and the main's
+    /// Prefix(-1) (`:36648`/`:36929`) + the CreativeWings 4978 1/40 rider
+    /// (`:36942-36947`).
     #[test]
     fn the_skyware_tail_rows_and_the_wings_rider() {
         let mut w = rig();
@@ -4216,9 +4249,11 @@ mod tests {
         assert!(wings > 0, "the CreativeWings 1/40 rider fires ({wings})");
         assert!(wings < 60, "and it is rare — the 1/40 gate is real ({wings})");
         assert!(main_prefix > 0, "the balloon's Prefix(-1) rolls on some stream");
-        // The mahogany twin (the remix corrupt retype's 467/style-3 chest)
-        // takes the same flag12 tail: the Cloud stack rides BOTH blocks
-        // (the :37522 row) — the census fix this lane landed.
+        // c4855-c4858: a direct 467/style-3/159 remix event has no
+        // PRE-retype kind 21, so the C# never sets flag12 on it (`:36592`)
+        // and the 467 block's flag12 Cloud row (`:37938`) does not fire;
+        // the remix corrupt retype's resolved `ctx.flag12` is exercised in
+        // `the_21_block_rows_gate_on_the_chest_kind`.
         let mut w2 = rig();
         for dx in -2i32..=0 {
             for dy in -2i32..=0 {
@@ -4235,8 +4270,6 @@ mod tests {
         }
         let mut mahog_cloud = false;
         for seed in 1u64..200 {
-            // F024 c0566/c0562: the remix corrupt retype leaves 467/style-3
-            // with the sky main — drive the remix driver.
             let mut stock = ChestStock::new(seed, true);
             // a09-CG07-5: feed the loop's seed into the row stream so each
             // iteration rolls a different stream (the shim no longer pins 7).
@@ -4247,7 +4280,10 @@ mod tests {
                 break;
             }
         }
-        assert!(mahog_cloud, "the 467 block's Cloud row fires (:37522)");
+        assert!(
+            !mahog_cloud,
+            "a direct 467/3/159 event is not flag12 (no Cloud row, :36592)"
+        );
     }
 
     /// F024 c0562: the hell arm's main is `GenVars.hellChestItem[GenVars.hellChest]`
@@ -4313,7 +4349,7 @@ mod tests {
             }
         }
         // The chest rides `(i-1, num7-2)`, so the floor cell `(100, 197)`
-        // keeps its ice tile for the `:36064` probe.
+        // keeps its ice tile for the `:36480` probe.
         put_chest(&mut w, 99, 195);
         let mut stock = ChestStock::new(42, false);
         let mut rng = tr_core::UnifiedRandom::new(42);
@@ -4615,8 +4651,8 @@ mod tests {
         assert!(saw_weapon, "the deep weapon branch runs on some stream");
     }
 
-    /// Item 1 — the flag9 fairness ladder (`:36555-36576` mid /
-    /// `:36856-36877` deep): the ShadowKey 329 and the RamRune 5465 are
+    /// Item 1 — the flag9 fairness ladder (`:36971-36992` mid /
+    /// `:37272-37293` deep): the ShadowKey 329 and the RamRune 5465 are
     /// ONCE-per-world grants (`!genned || Next(3/8)==0`), the rune and the
     /// 6156 bracer prefix. The first dungeon chest grants both; a second
     /// needs the odds roll. W4-c33d: the ladder is `num10 > 0`-gated in the
@@ -4675,7 +4711,7 @@ mod tests {
         assert!(!second.iter().any(|r| r.kind == 5465), "the rune does not repeat");
         // W4-c33d: the locked biome chest (style 26, flag10) skips the
         // ladder entirely — its caller-preset main 1260 rides slot 0 but
-        // no ShadowKey/RamRune/bracer draws (`:36555`/`:36856` !flag10).
+        // no ShadowKey/RamRune/bracer draws (`:36971`/`:37272` !flag10).
         let mut stock_l = ChestStock::new(seed, false);
         let mut rng_l = tr_core::UnifiedRandom::new(seed as i32);
         let locked = stock_chest_at(&mut stock_l, &w, 100, 340, false, 26, 21, 1260, &mut rng_l);
@@ -4826,11 +4862,11 @@ mod tests {
         assert!(saw_pair, "the style-17 flag5 pair fires through the shared seam");
     }
 
-    /// W4-c33d chest-gen-final — the flag7 mushroom family (`:36151-36153`
+    /// W4-c33d chest-gen-final — the flag7 mushroom family (`:36567-36574`
     /// kind 21 style 32): the MID band rolls the 1/2 ShroomMinecart 4450
     /// and an INDEPENDENT 1/3 MushroomVanity set 4779+4780+4781
-    /// (`:36653-36666`); the DEEP band's arm is an EITHER-OR (`:36977-
-    /// :36993`). Both sit in the `num10 == 0` branch — a preset main skips
+    /// (`:37069-37082`); the DEEP band's arm is an EITHER-OR (`:37393-
+    /// :37409`). Both sit in the `num10 == 0` branch — a preset main skips
     /// them. The old copy had no flag7 arm at all.
     #[test]
     fn the_flag7_mushroom_rows_roll_the_two_band_shapes() {
@@ -5044,7 +5080,7 @@ mod tests {
             }
         }
         let mut w = deep_rig();
-        // The ice floor cell the `:36064` probe reads (the chest would be at
+        // The ice floor cell the `:36480` probe reads (the chest would be at
         // `(99, 338)` in the real site; the shim only reads `(100, 340)`).
         let i = w.index(100, 340);
         w.tiles[i] = tr_core::tile::Tile {

@@ -1,5 +1,5 @@
 //! The aiStyle-40 arm — the wall-crawler family (`NPC.AI()`'s
-//! `else if (this.aiStyle == 40)` inline block, `NPC.cs:29666-29898`).
+//! `else if (this.aiStyle == 40)` inline block, `NPC.cs:29888-30121`).
 //!
 //! W4-d26 (census 31-40, code-only mode): this module is the faithful
 //! 1:1 port of the arm as a pure function over `Npc` + a small context
@@ -248,7 +248,7 @@ fn can_stick_to_walls_at(world: &World, cx: f32, cy: f32) -> bool {
 }
 
 /// `NPC.TryGetAdjustedHitboxFromTransformation(targetType)`
-/// (`NPC.cs:81060-81071`) for the walk forms: the bottom-centre resize
+/// (`NPC.cs:82040`) for the walk forms: the bottom-centre resize
 /// probe (`Collision.TryChangingSizeFromBottomCenter`,
 /// `Collision.cs:2486-2545` — the port's faithful seam). All five walk
 /// ids exist in `ContentSamples.NpcsByNetId`, so only the collision
@@ -290,7 +290,7 @@ fn can_stick_to_walls(npc: &Npc, world: &World) -> bool {
     can_stick_to_walls_at(world, npc.x + w * 0.5, npc.y + h * 0.5)
 }
 
-/// `NPC.AI()`'s aiStyle-40 arm (`NPC.cs:29666-29898`), one tick.
+/// `NPC.AI()`'s aiStyle-40 arm (`NPC.cs:29888-30121`), one tick.
 /// `players` is the target-scan slice (the session player is slot 0;
 /// the axis arm stands an unacquired 255 target in as 0 first — the
 /// limb family's mapping). The two RNG draws ride `rng` in C# order

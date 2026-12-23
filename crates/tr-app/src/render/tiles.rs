@@ -1428,6 +1428,12 @@ pub(crate) fn draw_tiles(
     // passes its live player here while keeping the entity `player` arg
     // `None` (`Main.DrawCapture`'s `DrawTiles` draws no entities).
     perspective_player: Option<&Player>,
+    // `TileDrawing._rand` (`TileDrawing.cs:104/:191`): the App's persistent
+    // `UnifiedRandom` stand-in (`tile_draw_rand`). The foliage leaf/light
+    // gates (`draw_tree_foliage`) step this same stream as the drip gate
+    // (`emit_liquid_drops_area`) and the other `_rand` consumers
+    // (c20045-c20057).
+    tile_draw_rand: &mut tr_core::UnifiedRandom,
 ) -> TileDrawStats {
     let t_total = Instant::now();
     // The tile visuals read the perspective player; the entity tail below
@@ -4826,7 +4832,7 @@ pub(crate) fn draw_tiles(
                 anim_time,
                 wind,
                 tree_wind_counter,
-                &mut leaf_rng,
+                tile_draw_rand,
                 main_rand,
                 gore,
                 emit_effects,
@@ -4997,7 +5003,7 @@ pub(crate) fn draw_tiles(
             anim_time,
             wind,
             tree_wind_counter,
-            &mut leaf_rng,
+            tile_draw_rand,
             main_rand,
             gore,
             emit_effects,

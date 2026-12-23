@@ -169,6 +169,10 @@ pub(crate) struct AccessorySlots {
     pub c_front: u32,
     pub c_waist: u32,
     pub c_shoe: u32,
+    /// `Player.cFlameWaker` (`Player.cs:2972`, `:9728-9743`): the dye cache
+    /// for Flame Waker Boots (4822) and Hellfire Treads (4874), drawn by
+    /// `DrawPlayer_14_Shoes` for shoe slots 22/23 (`PlayerDrawLayers.cs:1763-1767`).
+    pub c_flame_waker: u32,
     pub c_balloon: u32,
     /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
     /// balloon's dye cache.
@@ -225,6 +229,7 @@ impl Default for AccessorySlots {
             c_front: 0,
             c_waist: 0,
             c_shoe: 0,
+            c_flame_waker: 0,
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
@@ -284,8 +289,18 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if item.front_slot > 0 {
             out.c_front = c;
         }
-        if item.shoe_slot > 0 {
-            out.c_shoe = c;
+        // `Player.cs:9728-9743`: 4874 (Hellfire Treads) folds both
+        // `cFlameWaker` and `cShoe`; 4822 (Flame Waker Boots) folds only
+        // `cFlameWaker`; every other shoe item folds `cShoe`.
+        if item.shoe_slot > 0 && (item.shoe_slot as i32) < crate::id_tables::ARMOR_SHOE_COUNT {
+            if kind == 4874 {
+                out.c_flame_waker = c;
+                out.c_shoe = c;
+            } else if kind == 4822 {
+                out.c_flame_waker = c;
+            } else {
+                out.c_shoe = c;
+            }
         }
         if item.waist_slot > 0 {
             out.c_waist = c;
@@ -329,7 +344,9 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if kind == 1987 {
             out.c_angel_halo = c;
         }
-        if item.balloon_slot > 0 {
+        if item.balloon_slot > 0
+            && (item.balloon_slot as i32) < crate::id_tables::ARMOR_BALLOON_COUNT
+        {
             // `Player.cs:9779-9789`: the front-layer slot (18,
             // `DrawInFrontOfBackArmLayer`) folds into its own `cBalloonFront`.
             if crate::id_tables::balloon_draws_in_front(item.balloon_slot) {
@@ -1230,6 +1247,9 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) c_front: u32,
     pub(crate) c_waist: u32,
     pub(crate) c_shoe: u32,
+    /// `Player.cFlameWaker` (`Player.cs:9728-9743`): the shoe 22/23 dye
+    /// (`PlayerDrawLayers.cs:1763-1767`).
+    pub(crate) c_flame_waker: u32,
     pub(crate) c_balloon: u32,
     /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
     /// balloon's dye shader.
@@ -7941,7 +7961,15 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::PortableStool => s.c_portable_stool,
             PlayerPart::Body71Extra => 0,
             PlayerPart::Body71LegsExtra => s.c_legs,
-            PlayerPart::AccShoes => s.c_shoe,
+            // `PlayerDrawLayers.cs:1763-1767`: shoes 22/23 take `cFlameWaker`,
+            // all others `cShoe`.
+            PlayerPart::AccShoes => {
+                if matches!(s.shoe_acc, 22 | 23) {
+                    s.c_flame_waker
+                } else {
+                    s.c_shoe
+                }
+            }
             // `:320` back head (`cHead`), `:368` Safeman sun (`cHead`),
             // `:4076` Eyebrella (`cHead`); `:3038` the solar shield
             // (`cBody`); `:2595` the eyelid (`skinDyePacked`).
@@ -10813,6 +10841,7 @@ mod tests {
             c_front: 0,
             c_waist: 0,
             c_shoe: 0,
+            c_flame_waker: 0,
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
@@ -12998,6 +13027,7 @@ mod player_draw_tests {
             c_front: 0,
             c_waist: 0,
             c_shoe: 0,
+            c_flame_waker: 0,
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
@@ -14389,6 +14419,7 @@ mod w5_player_visual_tests {
             c_front: 0,
             c_waist: 0,
             c_shoe: 0,
+            c_flame_waker: 0,
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
@@ -15719,6 +15750,37 @@ mod w5_player_visual_tests {
         let d93 = visible_accessory_slots(&p);
         assert_eq!(d93.shield, 0);
         assert_eq!(d93.hand_off, 0);
+    }
+
+    /// c20140/c20142-c20146 — `Player.cs:9728-9743`: 4874 (Hellfire Treads)
+    /// folds both `cFlameWaker` and `cShoe`, 4822 (Flame Waker Boots) folds
+    /// only `cFlameWaker`, and the other shoes fold `cShoe`;
+    /// `PlayerDrawLayers.cs:1763-1767` draws shoes 22/23 with `cFlameWaker`.
+    #[test]
+    fn c20140_shoe_dye_fold_splits_flame_waker() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        assert_eq!(crate::registry::get(4822).unwrap().shoe_slot, 22);
+        assert_eq!(crate::registry::get(4874).unwrap().shoe_slot, 23);
+        assert_eq!(crate::registry::get(2423).unwrap().shoe_slot, 15);
+        p.equipped[3] = 4822;
+        p.dye_slots[3] = 1007; // Red Dye
+        let out = visible_accessory_slots(&p);
+        let red = crate::dye::shader_id_for(1007);
+        assert_eq!(out.c_flame_waker, red);
+        assert_eq!(out.c_shoe, 0, "4822 leaves cShoe untouched");
+        p.equipped[3] = 4874;
+        p.dye_slots[3] = 1038; // Bright Red Dye
+        let out = visible_accessory_slots(&p);
+        let bright = crate::dye::shader_id_for(1038);
+        assert_eq!(out.c_flame_waker, bright);
+        assert_eq!(out.c_shoe, bright);
+        // A later Frog Leg (shoe 15) folds only cShoe and keeps cFlameWaker.
+        p.equipped[4] = 2423;
+        p.dye_slots[4] = 1007;
+        let out = visible_accessory_slots(&p);
+        assert_eq!(out.c_flame_waker, bright);
+        assert_eq!(out.c_shoe, red);
     }
 
     /// a16-131 (c2152) — `PlayerDrawLayers.cs:773-787`: Luna's anchor is

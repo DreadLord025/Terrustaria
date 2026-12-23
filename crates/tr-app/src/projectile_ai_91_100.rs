@@ -572,7 +572,7 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
 /// velocity, `p.pos` the slope-adjusted position; returns `(flag, wet_vel)`
 /// for the caller's blocked-move arm and `UpdatePosition` integrate
 /// (`wet ? wetVelocity : velocity`, `:20454-20467`).
-fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bool) -> (bool, Option<Vec2>) {
+pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bool) -> (bool, Option<Vec2>) {
     let last = p.vel;
     let (w, h, ox, oy) = p.collision_params();
     let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
