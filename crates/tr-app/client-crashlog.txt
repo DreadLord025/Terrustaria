@@ -1,0 +1,4 @@
+2026-12-23 19:00:21 UTCWorldMap.Load: corrupt or foreign map file C:\Users\DREADL~1\AppData\Local\Temp\tr-map-test-64044-remap_oob\oob.map
+
+2026-12-23 19:00:21 UTCWorldMap.Load: corrupt or foreign map file C:\Users\DREADL~1\AppData\Local\Temp\tr-map-test-33284-badmap\w.map
+
