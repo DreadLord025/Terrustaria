@@ -668,12 +668,15 @@ pub fn try_entry_for_npc(
         NpcKind::DiggerTail => NpcKind::DiggerHead,
         NpcKind::SeekerBody => NpcKind::SeekerHead,
         NpcKind::SeekerTail => NpcKind::SeekerHead,
-        // The Golem's parts fold onto the body's entry (the Brain's
-        // Creeper precedent — one credit per boss).
+        // `ContentSamples.ModifyNPCIds` remaps none of the Golem's parts
+        // 246-249: their credit ids stay their own names
+        // (`GolemHead`/`GolemFistLeft`/`GolemFistRight`/`GolemHeadFree`,
+        // `NPCID.cs:11561-11569`), which no entry provider reads — their
+        // deaths are inert; only the body 245 credits "Golem".
         NpcKind::GolemHead
         | NpcKind::GolemFistLeft
         | NpcKind::GolemFistRight
-        | NpcKind::GolemHeadFree => NpcKind::Golem,
+        | NpcKind::GolemHeadFree => return None,
         // C# `ContentSamples.ModifyNPCIds` (`:949-1067`) remaps neither 371
         // DetonatingBubble nor 373 Sharkron2: their bestiary credit ids are
         // their own names (`NPCID.cs:11813`/`:11817`), which no entry
@@ -709,30 +712,59 @@ pub fn try_entry_for_npc(
         NpcKind::BoneThrowingSkeleton => NpcKind::Skeleton,
         // W4-d40: the bestiary credit folds (`ContentSamples.cs`;
         // the Hide=true variants have no own entry).
-        NpcKind::CultistDragonBody1 => NpcKind::CultistDragonHead,
-        NpcKind::CultistDragonBody2 => NpcKind::CultistDragonHead,
-        // W4-d40: the bestiary credit folds (`ContentSamples.cs`;
-        // the Hide=true variants have no own entry).
-        NpcKind::CultistDragonBody3 => NpcKind::CultistDragonHead,
-        NpcKind::CultistDragonBody4 => NpcKind::CultistDragonHead,
-        NpcKind::CultistDragonTail => NpcKind::CultistDragonHead,
-        // W4-d40: the bestiary credit folds (`ContentSamples.cs`;
-        // the Hide=true variants have no own entry).
-        NpcKind::MothronEgg => NpcKind::Mothron,
-        // W4-d42 (merge-side mirror, 367 s1): the Hide=true folds ride BOTH
-        // resolvers (the d37/d40 precedent) — d42's own commit wired only
-        // `entry_for_npc`; `try_entry_for_npc` gets the same arms.
-        NpcKind::BartenderUnconscious => NpcKind::DD2Bartender,
+        // C# `ContentSamples.ModifyNPCIds` remaps none of the Phantasm
+        // Dragon parts 455-459: their credit ids stay their own names, which
+        // no entry provider reads — their deaths are inert.
+        NpcKind::CultistDragonBody1 => return None,
+        NpcKind::CultistDragonBody2 => return None,
+        NpcKind::CultistDragonBody3 => return None,
+        NpcKind::CultistDragonBody4 => return None,
+        NpcKind::CultistDragonTail => return None,
+        // `ModifyNPCIds` remaps neither 478 MothronEgg, 579
+        // BartenderUnconscious, 622/623 BloodEelBody/Tail, 603/609
+        // Seagull2/Grebe2, 363/365 Duck2/DuckWhite2, 375 TruffleWormDigger,
+        // nor 380 CultistArcherWhite: their credit ids stay their own names
+        // (`NPCID.Search.GetName`, `NPC.cs:96754-96757`), which no entry
+        // provider reads — their deaths are inert (the DetonatingBubble
+        // precedent above).
+        NpcKind::MothronEgg => return None,
+        // W4-d42 (merge-side mirror, 367 s1): the light-emitting Hide=true
+        // folds ride BOTH resolvers.
+        NpcKind::BartenderUnconscious => return None,
         NpcKind::ArmedTorchZombie => NpcKind::TorchZombie,
         // W4-c4 merge (148 item 5): the walker's 593 credit folds onto
-        // the GoldGoldfish 592 (`ContentSamples.cs:1049`).
+        // the GoldGoldfish 592 (`ContentSamples.cs:1035`).
         NpcKind::GoldGoldfishWalker => NpcKind::GoldGoldfish,
         // (the fairy/balloon/dragonfly dups 583-585/594/595-601 dropped -
         // d33 owns them, d37 tables; their folds land with its splice.)
-        NpcKind::Seagull2 => NpcKind::Seagull,
-        NpcKind::Grebe2 => NpcKind::Grebe,
-        NpcKind::BloodEelBody => NpcKind::BloodEelHead,
-        NpcKind::BloodEelTail => NpcKind::BloodEelHead,
+        NpcKind::Seagull2 => return None,
+        NpcKind::Grebe2 => return None,
+        NpcKind::BloodEelBody => return None,
+        NpcKind::BloodEelTail => return None,
+        // `ModifyNPCIds` folds the death-credit resolver must apply:
+        // 158 -> 159 (`:1039`), 164 -> 165 (`:1020`), 530 -> 531 (`:1024`),
+        // the five Hide dragonfly colours 595-598/600 -> 599 RedDragonfly
+        // (`:1029-1033`), and the Old One's Army T1/T2 rows -> T3 twins
+        // (`:1041-1055`).
+        NpcKind::VampireBat => NpcKind::Vampire,
+        NpcKind::WallCreeper => NpcKind::WallCreeperWall,
+        NpcKind::DesertScorpionWalk => NpcKind::DesertScorpionWall,
+        NpcKind::BlackDragonfly
+        | NpcKind::BlueDragonfly
+        | NpcKind::GreenDragonfly
+        | NpcKind::OrangeDragonfly
+        | NpcKind::YellowDragonfly => NpcKind::RedDragonfly,
+        NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 => NpcKind::DD2GoblinT3,
+        NpcKind::DD2GoblinBomberT1 | NpcKind::DD2GoblinBomberT2 => NpcKind::DD2GoblinBomberT3,
+        NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 => NpcKind::DD2WyvernT3,
+        NpcKind::DD2JavelinT1 | NpcKind::DD2JavelinT2 => NpcKind::DD2JavelinT3,
+        NpcKind::DD2DarkMage => NpcKind::DD2DarkMageT3,
+        NpcKind::DD2SkeletonT1 => NpcKind::DD2SkeletonT3,
+        NpcKind::DD2WitherBeast => NpcKind::DD2WitherBeastT3,
+        NpcKind::DD2DrakinT2 => NpcKind::DD2DrakinT3,
+        NpcKind::DD2KoboldWalkerT2 => NpcKind::DD2KoboldWalkerT3,
+        NpcKind::DD2KoboldFlyerT2 => NpcKind::DD2KoboldFlyerT3,
+        NpcKind::DD2OgreT2 => NpcKind::DD2OgreT3,
         // (W4-c8: the digger's fold is entry_for_npc-ONLY - it keeps its
         // OWN ENTRIES entry net 375 for the cs_id fallback, the
         // ForceBubble precedent; mirroring it here would break the
@@ -744,18 +776,14 @@ pub fn try_entry_for_npc(
         // (no PumpkingBlade fold: the credit id is its OWN
         // `NPCID.Search.GetName(328)` and the port keeps the GAP-3 328
         // ENTRIES row - the d38 ladder witness pins entry_for_npc 328.)
-        // W4-f18 batch 2 — the Duck2 363 is Hide=true (`NPCID.cs:3617-
-        // 3622`): the swimming form folds onto the walker Duck 362's
-        // entry (one credit per waterfowl, the DetonatingBubble precedent).
-        NpcKind::Duck2 => NpcKind::Duck,
-        // W4-f18 batch 3 — the DuckWhite2 365 folds onto the DuckWhite 364
-        // (Hide=true, `NPCID.cs:3633-3638`); the TruffleWormDigger 375
-        // folds onto the TruffleWorm 374 (Hide=true, `NPCID.cs:3713-3718`).
-        NpcKind::DuckWhite2 => NpcKind::DuckWhite,
-        NpcKind::TruffleWormDigger => NpcKind::TruffleWorm,
-        // W4-f18 batch 4 — the CultistArcherWhite 380 folds onto the
-        // CultistArcherBlue 379 (Hide=true, `NPCID.cs:3734-3739`).
-        NpcKind::CultistArcherWhite => NpcKind::CultistArcherBlue,
+        // `ModifyNPCIds` remaps neither 363 Duck2, 365 DuckWhite2, 375
+        // TruffleWormDigger nor 380 CultistArcherWhite: their credit ids stay
+        // their own names (no entry provider reads them) — their deaths are
+        // inert (the DetonatingBubble precedent above).
+        NpcKind::Duck2 => return None,
+        NpcKind::DuckWhite2 => return None,
+        NpcKind::TruffleWormDigger => return None,
+        NpcKind::CultistArcherWhite => return None,
         // W4-d36 E4: the Lihzahrd crawler 199 is Hide=true
         // (`NPCID.cs:2577-2582`) and its bestiary credit folds onto the 198
         // entry (`ContentSamples.cs:1052` — the 198 row is keyed on the 199

@@ -636,6 +636,7 @@ impl ApplicationHandler for App {
                 .iter()
                 .map(|p| tr_render::sprite::DyeParam {
                     mode: p.mode,
+                    sat: p.sat,
                     _pad: p._pad,
                     color: p.color,
                     secondary: p.secondary,

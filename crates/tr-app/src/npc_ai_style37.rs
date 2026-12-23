@@ -414,6 +414,19 @@ pub fn destroyer_step(
 ) -> DestroyerEvents {
     let mut ev = DestroyerEvents::default();
     let npc_type = ctx.npc_type;
+    // `getGoodAdjustments()` under `Main.getGoodWorld` (`NPC.cs:17887-17890`,
+    // `:18109-18135`): types 134/135/136 do `scale *= 1.3f` (1.25 -> 1.625)
+    // then `width = height = (int)((float)width * scale)` = (int)(47 * 1.625)
+    // = 76. One-shot (size_override latches the adjusted box).
+    if ctx.get_good_world
+        && (134..=136).contains(&npc_type)
+        && npcs[me].size_override.is_none()
+    {
+        let scale = npcs[me].scale * 1.3;
+        npcs[me].scale = scale;
+        let side = (47.0 * scale) as i32 as f32;
+        npcs[me].size_override = Some((side, side));
+    }
     // `:50346-50347` — `num` (the Mech Queen chain depth) and `num2` (10).
     let mut num = 0i32;
     let num2 = 10i32;
@@ -634,9 +647,10 @@ pub fn destroyer_step(
     // surface, despawn the whole family below the rock layer.
     let mut num18 = 16.0f32;
     let p = target_player(players, npcs[me].target);
-    // `Main.IsItDay()` (`Main.cs:64539-64546`) — `dayTime` (no remixWorld
-    // in the port).
-    if world.day_time || p.dead {
+    // `Main.IsItDay()` (`Main.cs:64539-64546`) — a Remix world always
+    // reports false before it reads `dayTime` (the style31/32 fold).
+    let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
+    if is_day || p.dead {
         flag2 = false;
         npcs[me].vy += 1.0;
         if (npcs[me].y as f64) > world.world_surface * 16.0 {
@@ -667,7 +681,7 @@ pub fn destroyer_step(
     vector3.1 = (vector3.1 / 16.0).trunc() * 16.0;
     num21 -= vector3.0;
     num22 -= vector3.1;
-    let mut num23 = (num21 * num21 + num22 * num22).sqrt();
+    let mut num23 = (((num21 * num21 + num22 * num22) as f64).sqrt()) as f32;
     // `:50589-50629` — the follower branch: a link chases its parent.
     if npcs[me].ai[1] > 0.0 && npcs[me].ai[1] < NPC_ARRAY_LEN as f32 {
         let mut num24 = (44.0 * npcs[me].scale) as i32;
@@ -710,8 +724,8 @@ pub fn destroyer_step(
             }
             // `:50614-50626` — the spacing snap: rotate toward the parent,
             // then teleport to exactly `num24` px away (velocity zeroed).
-            npcs[me].rotation = num22.atan2(num21) + 1.57;
-            num23 = (num21 * num21 + num22 * num22).sqrt();
+            npcs[me].rotation = ((num22 as f64).atan2(num21 as f64)) as f32 + 1.57;
+            num23 = (((num21 * num21 + num22 * num22) as f64).sqrt()) as f32;
             if num > 0 {
                 // `:50618` — INTEGER division first: `num24 / num2 * num`.
                 num24 = num24 / num2 * num;
@@ -727,8 +741,9 @@ pub fn destroyer_step(
             // against the PRE-move centre (the decompiler's `x:`/`y:`
             // named args are the standard `Atan2(y, x)` order).
             if let Some((px, py, pw, ph)) = parent {
-                npcs[me].rotation = (py + (ph as i32 / 2) as f32 - vector3.1)
-                    .atan2(px + (pw as i32 / 2) as f32 - vector3.0)
+                npcs[me].rotation = ((py + (ph as i32 / 2) as f32 - vector3.1) as f64)
+                    .atan2((px + (pw as i32 / 2) as f32 - vector3.0) as f64)
+                    as f32
                     + 1.57;
             }
         }
@@ -776,7 +791,7 @@ pub fn destroyer_step(
             }
             // `:50690-50695` — re-normalise the snapped aim to the cap;
             // `num27`/`num28` latch the UNSCALED magnitudes.
-            num23 = (num21 * num21 + num22 * num22).sqrt();
+            num23 = (((num21 * num21 + num22 * num22) as f64).sqrt()) as f32;
             let num27 = num21.abs();
             let num28 = num22.abs();
             let num29 = num18 / num23;
@@ -873,7 +888,7 @@ pub fn destroyer_step(
             }
         }
         // `:50801` — the velocity tilt (the 1.57f literal, NOT π/2).
-        npcs[me].rotation = npcs[me].vy.atan2(npcs[me].vx) + 1.57;
+        npcs[me].rotation = ((npcs[me].vy as f64).atan2(npcs[me].vx as f64)) as f32 + 1.57;
         // `:50802-50824` — the head's net-sync flags: the burrow state
         // flip and the velocity sign reversals (unless justHit).
         if npc_type == 134 {

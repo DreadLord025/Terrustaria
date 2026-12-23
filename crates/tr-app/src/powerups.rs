@@ -68,9 +68,12 @@ fn use_time_secs(held: ItemSlot) -> f32 {
 /// `permanent_upgrades` and `torch_god_favor_use` own those three arms and
 /// run earlier in `editing.rs` (a08-pw01-1).
 pub(crate) fn is_powerup(kind: u16) -> bool {
+    // 29 / 109 / 1291 are owned by `crystals.rs` (Life/Mana Crystal) and
+    // `life_fruit.rs` (Life Fruit), which `editing.rs` calls at their own
+    // C# `:44008-44010` slots (c5108/c5109/c5110/c5111 keep-one).
     matches!(
         kind,
-        29 | 109 | 1291 | 5326 | 4382 | 5336 | 5343 | 4829 | 4830 | 4910 | 5337..=5342
+        5326 | 4382 | 5336 | 5343 | 4829 | 4830 | 4910 | 5337..=5342
     )
 }
 
@@ -124,9 +127,6 @@ fn run_powerup_arm_with(
         return false;
     }
     let fired = match held.kind {
-        29 => use_life_crystal(app),
-        1291 => use_life_fruit(app),
-        109 => use_mana_crystal(app),
         5326 => use_artisan_loaf(app),
         4382 | 5336 => use_combat_book(app, held.kind),
         5343 => use_peddlers_satchel(app),
@@ -155,32 +155,12 @@ fn consume_one(app: &mut App) {
     }
 }
 
-/// `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45778-45792`):
-/// `statLifeMax < 400` → `statLifeMax += 20; statLifeMax2 += 20;
-/// statLife += 20` + `HealEffect(20)`. `HandleSpecialEvent(this, 0)`
-/// (`:45790`) is a NO-OP — the switch has no case 0
-/// (`AchievementsHelper.cs:288-379`).
-fn use_life_crystal(app: &mut App) -> bool {
-    let Some(p) = app.player.as_mut() else {
-        return false;
-    };
-    if p.life_max_base >= 400 {
-        return false;
-    }
-    p.life_max_base += 20;
-    p.max_hp += 20;
-    p.hp += 20;
-    // `HealEffect(20)` (`:45788` → `:4511-4518`): the RAW 20 text — the
-    // crystal arm carries NO cap on `statLife` (the C# adds straight).
-    crate::potions::spawn_heal_text(app, 20);
-    true
-}
-
-/// `Player.ItemCheck_UseLifeFruit` (`Player.cs:45762-45776`):
-/// `statLifeMax >= 400 && statLifeMax < 500` → `statLifeMax += 5;
-/// statLifeMax2 += 5; statLife += 5` + `HealEffect(5)` +
-/// `HandleSpecialEvent(2)` — GET_A_LIFE's "Use" flag, plus TOPPED_OFF when
-/// both caps are full (`AchievementsHelper.cs:297-303`).
+/// `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45778-45792`): superseded by
+/// `crystals.rs::try_use_life_crystal` (single owner, c5108/c5110).
+/// `Player.ItemCheck_UseLifeFruit` (`Player.cs:45762-45776`): superseded by
+/// `life_fruit.rs::try_use_life_fruit`; the marker is kept for the anchor
+/// canary (`anchors.txt`) until the row is retired.
+#[allow(dead_code)]
 fn use_life_fruit(app: &mut App) -> bool {
     let (life_after, mana_base) = {
         let Some(p) = app.player.as_mut() else {
@@ -401,37 +381,7 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UseManaCrystal` (`Player.cs:45746-45760`):
-/// `statManaMax < 200` → `statManaMax += 20; statManaMax2 += 20;
-/// statMana += 20` + `ManaEffect(20)` + `HandleSpecialEvent(1)` —
-/// STAR_POWER's "Use" flag, plus TOPPED_OFF when both caps are full
-/// (`AchievementsHelper.cs:290-296`).
-fn use_mana_crystal(app: &mut App) -> bool {
-    let (life_base, mana_after) = {
-        let Some(p) = app.player.as_mut() else {
-            return false;
-        };
-        if p.mana_max_base >= 200 {
-            return false;
-        }
-        p.mana_max_base += 20;
-        p.mana_max += 20;
-        p.mana += 20;
-        (p.life_max_base, p.mana_max_base)
-    };
-    // `ManaEffect(20)` (`:45756` → `:4520-4527`): `CombatText.NewText` runs
-    // INLINE inside `ItemCheck_UseManaCrystal`, so the HealMana text spawns
-    // on the grant tick (its jitter pair on the UpdatePlayers stream), not
-    // one tick late through the `pending_mana_effect` drain (audit 3 c1504).
-    crate::potions::spawn_mana_text_on(app, 20, crate::app::RngKey::UpdatePlayers);
-    let _ = app.achievements.complete_condition("STAR_POWER", "Use"); // `:45758` case 1
-    if life_base == 500 && mana_after == 200 {
-        let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
-    }
-    true
-}
-
-/// `Player.ItemCheck_TryDestroyingDrones` (`Player.cs:45717-45744`): the
+/// The power-up `ItemCheck` machine
 /// Jim's Drone 5451 / Remote Control Car 5738 remotes KILL their owner's
 /// live 1020/1105 projectiles mid-swing. The gate is `ownedProjectileCounts
 /// [proj] > 0 && controlUseItem && ItemTimeIsZero && !mouseInterface` — NO

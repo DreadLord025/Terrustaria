@@ -17,8 +17,10 @@
 //! precedent, the d51/e2 co-lanes) and owns the aiStyle-11/12/14/18/20/21/
 //! 22/23/24/25/27 emitter set, disjoint from e3's 2/4/5/6/8/152.
 //! WIRING STATUS (code-only audit v2, a07-dust3-01/02): only
-//! `style14_flame_480` (`projectile_ai_darts.rs:557`) and
-//! `style24_shard_burst` (`projectile.rs:10513`) are reached from a live
+//! `style14_flame_480` (`projectile_ai_darts.rs:518`),
+//! `style14_greek_fire` (`projectile.rs:8775`),
+//! `style14_fire_dust` (`projectile.rs:8812`) and
+//! `style24_shard_burst` (`projectile.rs:12938`) are reached from a live
 //! arm; the current live arms are otherwise gate-only stubs, so the
 //! 11/12/18/20/21/22/23/24-puff/27 emitters below stay latent until their
 //! `projectile.rs` arms are wired (that edit is outside this file). The
@@ -200,7 +202,7 @@ fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec
 // aiStyle 12 — the water/ichor stream (`Projectile.cs:24501-24635`).
 // ---------------------------------------------------------------------------
 
-/// `:24522-24540` — the 280/288 Golden Shower's `ai[0] > 3f` trail: the
+/// `:24738-24763` — the 280/288 Golden Shower's `ai[0] > 3f` trail: the
 /// three dust-170 (inset 14, noGravity, ×0.1 velocity + 0.5×vel, position
 /// backed off by `vel/3·i`), then the 1-in-8 dust-170 sparkle (inset 16,
 /// scale 0.5, ×0.25 velocity + 0.5×vel). The caller owns the `ai[0] > 3f`
@@ -347,7 +349,7 @@ pub(crate) fn style12_aqua_trail(p: &Projectile, world: &World, d: &mut ProjDust
 // aiStyle 14 — the thrown-light family (`Projectile.cs:24830-25307`).
 // ---------------------------------------------------------------------------
 
-/// `:25230-25244` — the 480 Cursed Dart flame's two dust-75: the first
+/// `:25478-25499` — the 480 Cursed Dart flame's two dust-75: the first
 /// unconditional (position −2/+2, scale +Next(50)·0.01, noGravity, Y −2),
 /// then the 1-in-2 second (scale +0.3+Next(50)·0.01, noGravity, ×0.1
 /// velocity). The caller owns the `alpha = 255` pin ahead of this.
@@ -502,18 +504,19 @@ pub(crate) fn style18_scythe_trail(p: &Projectile, world: &World, d: &mut ProjDu
 // aiStyle 20 — the drill / chainsaw (`Projectile.cs:25481-25584`).
 // ---------------------------------------------------------------------------
 
-/// `:25576-25583` — the 1-in-6 drill spark: a dust-31 at
+/// `:25838-25846` — the 1-in-6 drill spark: a dust-31 at
 /// `position + velocity·Next(6,10)·0.1` (the offset draw evaluates BEFORE the
 /// `NewDust`), alpha 80, scale 1.4; post-arms position.X −4, noGravity,
 /// ×0.2 velocity, then velocity.Y = −Next(7,13)·0.15. The caller owns the
 /// `velocity.X *= 1 + Next(-3,4)·0.01` jitter ahead of this.
 pub(crate) fn style20_drill_spark(p: &Projectile, world: &World, d: &mut ProjDust3) {
     if d.rng.next_range(0, 6) == 0 {
-        // `:25578` — the position offset's `Next(6,10)` draws first.
-        let off = d.rng.next_range(6, 10) as f32 * 0.1;
+        // `:25840` — the position offset's `Next(6,10)` draws first; the C#
+        // `velocity * Next * 0.1f` multiplies left to right.
+        let n = d.rng.next_range(6, 10) as f32;
         let idx = d.new_dust(
             world,
-            p.pos + p.vel * off,
+            p.pos + (p.vel * n) * 0.1,
             p.w as i32,
             p.h as i32,
             31,

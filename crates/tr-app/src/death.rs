@@ -119,6 +119,10 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             if slot.count > 0 && GEMS.contains(&slot.kind) {
                 try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
                 app.inventory[i] = crate::item::EMPTY_SLOT;
+                // `TurnToAir` → `SetDefaults(0)` clears `Item.favorited`
+                // (`Item.cs:42076-42081, 41237`) — the port's favourites are
+                // slot indices (`App.favorite_slots`).
+                app.favorite_slots.retain(|&s| s != i);
             }
         }
         // The coin rows 50..53 (`EquipSlots::coins`).
@@ -127,6 +131,8 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             if slot.count > 0 && GEMS.contains(&slot.kind) {
                 try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
                 app.equip.coins[i] = crate::item::EMPTY_SLOT;
+                let idx = crate::inv::coin_slot_index(i);
+                app.favorite_slots.retain(|&s| s != idx);
             }
         }
         // The ammo rows 54..57 (`EquipSlots::ammo`).
@@ -135,6 +141,8 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             if slot.count > 0 && GEMS.contains(&slot.kind) {
                 try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
                 app.equip.ammo[i] = crate::item::EMPTY_SLOT;
+                let idx = crate::inv::ammo_slot_index(i);
+                app.favorite_slots.retain(|&s| s != idx);
             }
         }
         // `inventory[58]` — the cursor mirror.
@@ -275,6 +283,15 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             prefix,
         };
     }
+    // `TurnToAir` → `SetDefaults(0)` clears every aired item's `favorited`
+    // (`Item.cs:42076-42081, 41237`), and the starter `SetDefaults`
+    // (`:55079-55084`) is unstarred too. The port keeps favourites outside the
+    // slot: `App.favorite_slots` (the 59-cell walk's favoriteable indices
+    // 0..INV_SLOTS; the cursor 58 is not favoritable) and
+    // `App.equip_share_flags` (live armor[0..20] bits 0..19 + dye[0..10] bits
+    // 20..29, all aired above) — both reset here.
+    app.favorite_slots.clear();
+    app.equip_share_flags = 0;
     // Every coin stack of the 59-slot walk is now on the ground. The
     // aggregate purse mirror is the C# wallet (`Utils.CoinsCount`,
     // `Utils.cs:1054-1079`; the C# has no separate purse), but the sell lane
@@ -597,8 +614,14 @@ pub fn hardcore_death_penalty(app: &mut App) -> (bool, bool) {
     if survive {
         let p = app.player.as_mut().expect("the death path owns a player");
         // `:39158` — `statLifeMax = Math.Max(statLifeMax - 60, 0)`.
+        // `life_max_base` is the persistent `statLifeMax` (serialized by
+        // saveglue / reloaded by hydrate_from_file); `max_hp` is its live
+        // mirror (`statLifeMax2`), as in `Player::hardcore_death_penalty`
+        // (`player.rs:8289-8303`). Both must drop or the penalty is lost on
+        // save/reload.
+        p.life_max_base = (p.life_max_base - 60).max(0);
         p.max_hp = (p.max_hp - 60).max(0);
-        if p.max_hp > 0 {
+        if p.life_max_base > 0 && p.max_hp > 0 {
             // `:39161` — the EXTRA_LIFE notify; the caller fires it over the
             // progression seam (the host wire included).
             return (true, false);
@@ -795,9 +818,12 @@ fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedR
         crate::lang::text_args("DeathText.Slain", &[dead_name.to_string()])
     } else {
         let idx = rng.next_max(generic_size as i32) as usize;
-        crate::lang::random_from_category("DeathTextGeneric", idx)
-            .replace("{0}", dead_name)
-            .replace("{1}", &ctx.world)
+        // `Lang.cs:1070`: `NetworkText.FromKey(RandomFromCategory(...).Key,
+        // deadPlayerName, Main.worldName)` — one-pass substitution, so an
+        // argument containing `{1}` is not re-expanded (the old chained
+        // `str::replace` re-scanned the inserted name).
+        let row = crate::lang::random_from_category("DeathTextGeneric", idx);
+        tr_core::localization::format_net(&row, &[dead_name.to_string(), ctx.world.clone()])
     };
     if let Some(player) = &ctx.player {
         // `Lang.cs:1073`: the weapon is the projectile name when present,

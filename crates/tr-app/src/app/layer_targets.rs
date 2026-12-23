@@ -8,11 +8,12 @@
 //! composite sites:
 //! - the per-layer render callbacks (`RenderTiles`/`RenderTiles2`/
 //!   `RenderWater`/`RenderBackgroundWater`/`RenderWallsAndBlacks`/
-//!   `RenderBackground`, `Main.cs:57329-57386`, `:55183-55218`,
-//!   `:58056-58091`) driven through [`tr_render::render_to_targets`];
-//! - the skyTarget bind + clear gate (`Main.cs:62021-62027`);
-//! - the layer composites (`Main.cs:62196`/`:62213`/`:63333`/`:63367`/
-//!   `:63447`; the water composite `:62308` runs after the entity passes).
+//!   `RenderBackground`, `Main.cs:58938-58957`, `:58959-58978`,
+//!   `:58980-58995`, `:56683-56698`, `:59683-59694`, `:56700-56718`)
+//!   driven through [`tr_render::render_to_targets`];
+//! - the skyTarget bind + clear gate (`Main.cs:63726-63732`);
+//! - the layer composites (`Main.cs:63901`/`:63918-63919`/`:65051`/`:65085`/
+//!   `:65165`; the water composite `:64013` runs after the entity passes).
 //!
 //! The executor ([`tr_render::render_to_targets`]) owns the layer update
 //! ORDER (frozen: the phase arms then tile→tile2→backWater→background→wall→
@@ -147,18 +148,40 @@ pub(crate) struct LayerFrame<'a> {
     pub scene_state: &'a tr_core::scene::SceneState,
 }
 
-/// `Main.RenderToTargets` (`Main.cs:57277-57327`) EXECUTED with the App's
+/// `LightingEngine.ProcessArea`'s published `Main.renderCount` step
+/// (`LightingEngine.cs:82-115`, `:244`): `Rebuild` resets `_state` to
+/// `EngineState.MinimapUpdate` (publish 3), then ExportMetrics(0) → Scan(1) →
+/// Blur(2) → MinimapUpdate(3), so the initial 99 resumes at 3.
+fn advance_layer_render_count(count: i32) -> i32 {
+    match count {
+        3 => 0,
+        0 => 1,
+        1 => 2,
+        _ => 3,
+    }
+}
+
+/// The layer-target projection size (`WorldSceneLayerTarget.cs:49-57`): the
+/// PADDED render-target size, not the logical `Main.screenWidth/Height`
+/// (target minus `2 * offScreenRange`). C# draws the layer content 1:1 into
+/// the padded target via `drawOffSet = offScreenRange` (`TileDrawing.cs:6676`),
+/// so the world maps to `world - position` = `world - screenPosition + osr`.
+fn layer_projection_size(layer_size: (u32, u32)) -> [f32; 2] {
+    [layer_size.0 as f32, layer_size.1 as f32]
+}
+
+/// `Main.RenderToTargets` (`Main.cs:58886-58936`) EXECUTED with the App's
 /// per-layer callbacks, then the `DoDraw` composites through the tile layer
 /// with the direct-screen blocks interleaved at their C# sites
-/// (`DoDraw_WallsTilesNPCs`, `Main.cs:64983-65026`): backWater (`:62196`) →
-/// background (`:62213`) → the Moon Moon cache (`:64989`, a13-090) → wall
+/// (`DoDraw_WallsTilesNPCs`, `Main.cs:64983-65026`): backWater (`:63901`) →
+/// background (`:63918-63919`) → the Moon Moon cache (`:64989`, a13-090) → wall
 /// (`:64990`) → `DrawWoF`/`DrawBackGore` (`:64992-64993`, a13-091) → the
 /// behind-non-solid NPCs (`:64997`) → tile2 (`:64998`) → the extras block
 /// (`DoDraw_Waterfalls` `:64999` + the behind-tiles NPCs `:65011` +
 /// `PostDrawTiles`' foliage/vines) → tile (`:65013`) → the entity tail
 /// (`:65019`). The wire overlay (`DrawWires`, `:64016`) is deferred past
 /// the water composite (`:64013`) — [`composite_water`]. The water
-/// composite (`:62308`) itself runs LATER — [`composite_water`] — after the
+/// composite (`:64013`) itself runs LATER — [`composite_water`] — after the
 /// caller's rain/gore/projectile passes, like the C#.
 ///
 /// `render_count` is `Main.renderCount`'s port (the lighting phase index,
@@ -176,16 +199,22 @@ pub(crate) fn render_layer_targets(
 ) -> TileDrawStats {
     let mut stats = TileDrawStats::default();
     // GATE RNG fix (`TileDrawing._rand`, `TileDrawing.cs:104,191`): ONE
-    // stream per frame across the halves + the direct-screen blocks. The
-    // fused walk rolls the kind-192 leaf cells (all SOLID —
-    // `TILE_SOLID.has(192)`, no forced override) row-major, then the
-    // foliage `EmitTreeLeaves` rolls; the gated path reproduces that
-    // consumption order exactly: Solid cells → NonSolid cells (no rolls —
-    // 192 is solid) → extras foliage. Pre-seed with the fused pin.
+    // persistent stream across frames, the halves and the direct-screen
+    // blocks — C# `_rand` is a single `UnifiedRandom` that lives for the
+    // whole session. The fused walk rolls the kind-192 leaf cells (all SOLID
+    // — `TILE_SOLID.has(192)`) row-major AND the non-solid decorative cells
+    // (grass 184, sunflower 27, multi-tile grass/vines, windy grass —
+    // `let _ = leaf_rng.next(4)`), then the foliage `EmitTreeLeaves` rolls.
+    // The gated path runs Solid (`RenderTiles`) then NonSolid (`RenderTiles2`)
+    // per `Main.cs:58905-58906`, then the extras foliage; the stream is
+    // parked in `scratch.leaf_rng` between calls and frames (seeded once
+    // with the fused pin) instead of being re-seeded per call.
     frame.scratch.leaf_rng_shared = true;
-    frame.scratch.leaf_rng = Some(tr_core::tile_light::FastRandom::new(
-        frame.sparkle_seed ^ 0x9E37_79B9_7F4A_7C15,
-    ));
+    if frame.scratch.leaf_rng.is_none() {
+        frame.scratch.leaf_rng = Some(tr_core::tile_light::FastRandom::new(
+            frame.sparkle_seed ^ 0x9E37_79B9_7F4A_7C15,
+        ));
+    }
     // `Main.Camera.Center` / `Camera.ScaledSize` (`Camera.cs:12-14`): the
     // port's camera is the view centre; `ScaledSize = UnscaledSize -
     // GameViewMatrix.Translation * 2`, with the rounded world-zoom
@@ -198,6 +227,13 @@ pub(crate) fn render_layer_targets(
     // callback, `Main.cs:57374-57384`).
     let parked_world = renderer.take_world();
     let count = *render_count;
+    // The padded layer-target size (`Main.InitTargets`, `Main.cs:59794-
+    // 59808`): every `WorldSceneLayerTarget` is `screen + 2*offScreenRange`.
+    // C# shrinks `Main.screenWidth/Height` to the logical size but draws the
+    // layer content 1:1 into the padded target via `drawOffSet`
+    // (`TileDrawing.cs:6676`); the shader projection therefore spans the
+    // full padded texture.
+    let layer_size = layer_projection_size(family.layout.layer_size);
     tr_render::render_to_targets(
         family,
         &gpu.device,
@@ -208,17 +244,14 @@ pub(crate) fn render_layer_targets(
         camera_center,
         camera_scaled_size,
         |layer, view, cam| {
-            render_one_layer(gpu, renderer, frame, layer, view, cam, &mut stats);
+            render_one_layer(gpu, renderer, frame, layer, view, cam, layer_size, &mut stats);
         },
     );
-    // `LightingEngine.IncrementState` (`LightingEngine.cs:110-113`): the
-    // phase index cycles Scan(1)→Blur(2)→MinimapUpdate(3)→ExportMetrics(0).
-    *render_count = match count {
-        1 => 2,
-        2 => 3,
-        3 => 0,
-        _ => 1,
-    };
+    // `LightingEngine.ProcessArea` + `IncrementState` (`LightingEngine.cs:82-
+    // 115`): `Rebuild` resets `_state` to `EngineState.MinimapUpdate` (`:244`),
+    // so the first published `Main.renderCount` is 3, then ExportMetrics(0) →
+    // Scan(1) → Blur(2) → MinimapUpdate(3): the initial 99 resumes at 3.
+    *render_count = advance_layer_render_count(count);
     // The composites + the interleaved direct-screen blocks. The parked
     // world range stays parked until after the tile composite (the
     // direct-screen blocks render their own batches into the slot).
@@ -226,7 +259,7 @@ pub(crate) fn render_layer_targets(
         frame.camera.x - frame.screen.x * 0.5 / frame.zoom,
         frame.camera.y - frame.screen.y * 0.5 / frame.zoom,
     ];
-    // `Main.cs:62196` / `:62213` — the background halves under the world.
+    // `Main.cs:63901` / `:63918-63919` — the background halves under the world.
     composite_one(gpu, renderer, family, compositor, SceneLayer::BackWater, frame, screen_position, camera_center, dst, now_secs);
     composite_one(gpu, renderer, family, compositor, SceneLayer::Background, frame, screen_position, camera_center, dst, now_secs);
     // a13-090 — `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles:
@@ -285,14 +318,14 @@ pub(crate) fn render_layer_targets(
     // range survives the caller's `render_fx_only` (which parks the world
     // range) and draws over the water target there.
     renderer.restore_world(wires);
-    // GATE RNG fix: the frame's stream is consumed; drop the shared mode so
-    // a later fused call (gate toggled off) re-seeds from its own pin.
+    // GATE RNG fix: drop the shared mode so a later fused call (gate toggled
+    // off) re-seeds from its own pin; the stream itself stays parked in
+    // `scratch.leaf_rng` and continues next frame like C# `TileDrawing._rand`.
     frame.scratch.leaf_rng_shared = false;
-    frame.scratch.leaf_rng = None;
     stats
 }
 
-/// `Main.cs:62308` — the waterTarget composite, after the entity passes
+/// `Main.cs:64013` — the waterTarget composite, after the entity passes
 /// (the caller runs it once the rain/gore/projectile ranges are drawn).
 ///
 /// a13-093: `Main.cs:64013-64017` draws the waterTarget and then
@@ -501,11 +534,17 @@ fn render_one_layer(
             let blacks =
                 draw_tile_pass(renderer, frame, TileFilter::Wall, layer_cam, cam.zoom, layer_screen);
             accumulate(stats, &blacks);
-            let (x0, y0, x1, y1) = view_rect(frame.world, layer_cam, layer_screen);
-            crate::render::tiles::draw_wall_layer(
+            // `WallDrawing.DrawWalls` (`WallDrawing.cs:62,74,80-82`): the
+            // `GetScreenDrawArea(!drawToScreen)` rect (first..last, exclusive),
+            // padded by the 192 px offScreenRange, and the live
+            // `Main.gfxQuality` (`:62`) — not the wrapper's hardcoded 1.0.
+            let area = layer_draw_area(frame.world, layer_cam, cam.zoom, layer_screen);
+            crate::render::tiles::draw_wall_layer_with_sight(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
-                frame.style, frame.anim_time, x0, y0, x1, y1,
-                frame.show_invisible_blocks, frame.params.disco, stats,
+                frame.style, frame.anim_time, frame.scratch.gfx_quality,
+                area.first_tile_x, area.first_tile_y,
+                area.last_tile_x, area.last_tile_y,
+                frame.show_invisible_blocks, frame.params.disco, stats, false,
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,
@@ -520,8 +559,17 @@ fn render_one_layer(
             } else {
                 crate::render::liquids::LiquidPass::Background
             };
-            let (x0, y0, x1, y1) = view_rect(frame.world, layer_cam, layer_screen);
-            let draws = tr_core::liquid_draw::build(frame.world, x0, y0, x1, y1);
+            // `Main.DrawWaters` (`Main.cs:59102-59104`): `PrepareDraw`'s
+            // `drawArea` is the `GetScreenDrawArea(!drawToScreen)` rect
+            // (`firstTileX..lastTileX-1`, `firstTileY..lastTileY-1`, inclusive).
+            let area = layer_draw_area(frame.world, layer_cam, cam.zoom, layer_screen);
+            let draws = tr_core::liquid_draw::build(
+                frame.world,
+                area.first_tile_x,
+                area.first_tile_y,
+                area.last_tile_x - 1,
+                area.last_tile_y - 1,
+            );
             let mut water_style = crate::biome::calculate_water_style_with_fountain(
                 frame.world,
                 frame.metrics,
@@ -550,10 +598,16 @@ fn render_one_layer(
             // in unzoomed screen space, so the backdrop renders at zoom 1.
             let parked_back = renderer.take_back();
             renderer.begin_back_batch();
-            // `Main.hellBlackBoxBottom` is carried across frames on the
-            // App; the layer callback's own black-box line starts fresh
-            // (the box consumes the previous magma pass of THIS target).
-            let mut hell_bottom = 0.0;
+            // `Main.hellBlackBoxBottom` (`Main.cs:2661`) persists across
+            // `RenderBackground` calls: the black box consumes the value the
+            // previous call's magma pass wrote (`:54308` read, `:54309` /
+            // `:54525` write). The layer path keeps the C#-equivalent carried
+            // seat in a module static (same seat as `bg.rs`'s magma counter).
+            static HELL_BLACK_BOX_BOTTOM: std::sync::atomic::AtomicU32 =
+                std::sync::atomic::AtomicU32::new(0);
+            let mut hell_bottom = f32::from_bits(
+                HELL_BLACK_BOX_BOTTOM.load(std::sync::atomic::Ordering::Relaxed),
+            );
             // W4-g72 closeout delta 64d §2: the 10→14-arg append — the
             // `TR_SHOW_INVISIBLE` env pin (NOT `show_invisible_blocks`,
             // which is the tile-pass flag but rides the same pin), the
@@ -566,6 +620,10 @@ fn render_one_layer(
                 crate::env::show_invisible(), frame.metrics, frame.ug_back, 0.0,
                 frame.background_enabled,
                 frame.global_brightness,
+            );
+            HELL_BLACK_BOX_BOTTOM.store(
+                hell_bottom.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
             );
             renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, frame.anim_time, None);
             renderer.restore_back(parked_back);
@@ -682,17 +740,33 @@ fn scaled_view_size(screen: Vec2, zoom: f32) -> [f32; 2] {
     [scaled.x, scaled.y]
 }
 
-/// The visible tile rect for a layer camera — `draw_tiles`'s own view-rect
-/// math, reused for the wall/liquid callbacks that walk the cells directly.
-fn view_rect(world: &World, camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
-    let half = screen * 0.5;
-    let min = camera - half;
-    let max = camera + half;
-    let x0 = ((min.x / TILE_PX).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / TILE_PX).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / TILE_PX).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / TILE_PX).ceil() as i32 + 1).clamp(0, world.height - 1);
-    (x0, y0, x1, y1)
+/// `TileDrawing.GetScreenDrawArea(!Main.drawToScreen, ...)`
+/// (`TileDrawing.cs:6672-6696`) for the Wall/Water callbacks. The layer
+/// override resets the zoom to 1 and shrinks the screen to the target minus
+/// `offScreenRange` (`WorldSceneLayerTarget.cs:49-52`), so
+/// `Camera.ScaledPosition` is the layer top-left and `useOffscreenRange` is
+/// true (192 px pad, +2/+5 far-edge pads, 4..max-4 world-edge clamps) —
+/// the same call `draw_tiles` makes (`tiles.rs:933-948`).
+fn layer_draw_area(
+    world: &World,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> crate::render::tile_pass::ScreenDrawArea {
+    crate::render::tile_pass::get_screen_draw_area(
+        true,
+        crate::render::tile_pass::screen_draw_origin(
+            [camera.x, camera.y],
+            zoom,
+            [screen.x, screen.y],
+        ),
+        [screen.x / zoom, screen.y / zoom],
+        192,
+        world.width as i32,
+        world.height as i32,
+        false,
+        false,
+    )
 }
 
 /// Fold one callback's [`TileDrawStats`] into the frame accumulator.

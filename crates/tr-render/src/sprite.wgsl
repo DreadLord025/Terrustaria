@@ -24,12 +24,13 @@ struct Globals {
 /// the font array instead of the main atlas pages.
 const FONT_LAYER: u32 = 0x80000000u;
 
-/// One dye row (`sprite.rs`'s `DyeParam`): the pass mode plus the two colors
-/// — the CPU constants `DyeInitializer` bakes at `BindShader` time
-/// (`DyeInitializer.cs:9-140`), folded onto the port's deduped slots.
+/// One dye row (`sprite.rs`'s `DyeParam`): the pass mode, the C#
+/// `_uSaturation` and the two colors — the CPU constants `DyeInitializer`
+/// bakes at `BindShader` time (`DyeInitializer.cs:9-140`), folded onto the
+/// port's deduped slots.
 struct DyeParam {
     mode: u32,
-    _pad0: u32,
+    sat: f32,
     _pad1: u32,
     _pad2: u32,
     color: vec4<f32>,
@@ -277,6 +278,15 @@ fn paint_recolor(tex: vec4<f32>, pid: u32) -> vec4<f32> {
 // the wash. The C# colors are baked constants (`DyeInitializer`); `AndBlack`/
 // `AndSilverTrim`/`Brightness` variants ride the colored core with their own
 // colors, and unported passes never reach the table (they keep dye 0).
+// C# `ArmorShaderData.Apply` uploads `_uSaturation` every draw
+// (`ArmorShaderData.cs:78`); the unavailable vanilla HLSL saturates the dye
+// color about its luminance, reconstructed here as `mix(gray, color, sat)`
+// clamped to [0,1] before the wash (s > 1 saturates further).
+fn dye_saturate(col: vec3<f32>, sat: f32) -> vec3<f32> {
+    let luma = dot(col, vec3<f32>(0.299, 0.587, 0.114));
+    return clamp(mix(vec3<f32>(luma), col, sat), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32) -> vec4<f32> {
     if (dye == 0u) {
         return tex;
@@ -288,11 +298,12 @@ fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32) -> vec4<f32> {
     // (S1-G-4). The reconstruction itself stays documented as approximate —
     // the vanilla's compiled effect is not in the decompile.
     if (p.mode == 1u) {
-        return vec4<f32>(srgb_decode_rgb(p.color.rgb) * lum, tex.a);
+        let c = dye_saturate(p.color.rgb, p.sat);
+        return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);
     }
     if (p.mode == 2u) {
-        let col = srgb_decode_rgb(mix(p.color.rgb, p.secondary.rgb, grad_v));
-        return vec4<f32>(col * lum, tex.a);
+        let c = dye_saturate(mix(p.color.rgb, p.secondary.rgb, grad_v), p.sat);
+        return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);
     }
     return tex;
 }

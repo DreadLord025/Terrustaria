@@ -907,17 +907,23 @@ fn retro_liquid_dust_pass(
     // when the padded render target would exceed `maxScreenW`
     // (`Main.cs:59802-59806`: `(maxScreenW - screenWidth) / 2`). The window is
     // the **unscaled** `Main.screenWidth`/`Height` box rooted at
-    // `Main.screenPosition = camera - UnscaledSize/2` (`:62569`, which the
-    // `zoom` does not enter), padded by `off_screen_range` on all four sides.
-    // The sprite draw is not needed here, but the dust gates must walk this
-    // padded window: its tile count sets how many `Next(20000/700/350)` rolls
-    // the bare `Main.rand` stream spends.
+    // `Main.screenPosition` (`:64357-64358` — the `(int)`-truncated, pre-zoom
+    // camera box), padded by `off_screen_range` on all four sides. The sprite
+    // draw is not needed here, but the dust gates must walk this padded
+    // window: its tile count sets how many `Next(20000/700/350)` rolls the
+    // bare `Main.rand` stream spends.
     let off_screen_range = if screen.x + 384.0 > MAX_SCREEN_W {
         ((MAX_SCREEN_W - screen.x) / 2.0).max(0.0)
     } else {
         192.0
     };
-    let top_left = camera - screen * 0.5;
+    // `Main.cs:59183-59186` divides `screenPosition` by 16f. The caller's
+    // `camera` is `draw_cam_for(...)` = screenPosition + translation +
+    // half/zoom = screenPosition + (round(a) - a) with `a = half - half/zoom`
+    // (`draw.rs:514-522`), so rounding `camera - half` back onto the integer
+    // lattice recovers the truncated `screenPosition` exactly instead of
+    // carrying the sub-pixel zoom offset (up to 0.5 px) into the tile bounds.
+    let top_left = (camera - screen * 0.5).round();
     let mut num7 = ((top_left.x - off_screen_range) / 16.0 - 1.0) as i32;
     let mut num8 = ((top_left.x + screen.x + off_screen_range) / 16.0) as i32 + 2;
     let mut num9 = ((top_left.y - off_screen_range) / 16.0 - 1.0) as i32;
@@ -1005,7 +1011,8 @@ fn retro_liquid_dust_pass(
 /// (`:59271-59278`), while the dust gates at `:59360-59416` read the raw
 /// `Lighting.GetColor`, so only the pass repetition and `style` matter here.
 /// `DebugOptions.hideWater` returns before any pass (`:59076-59079`), leaving
-/// `drew_lava`/`rng`/`pool` untouched.
+/// `drew_lava`/`rng`/`pool` untouched; otherwise the frame's latch is cleared
+/// first (`:59081`, `drewLava = false`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn retro_liquid_dust_feed_styled(
     world: &World,
@@ -1027,6 +1034,8 @@ pub(crate) fn retro_liquid_dust_feed_styled(
     if crate::debug_options::hide_water() {
         return;
     }
+    // `:59081` — `drewLava = false` right after the hideWater guard.
+    *drew_lava = false;
     // `:59107-59114` — every other water style mid-crossfade gets its own
     // `oldDrawWater` pass, sharing the one `drewLava` latch.
     for j in 0..15 {
@@ -2140,8 +2149,9 @@ mod tests {
         assert_eq!(d.velocity, Vec2::ZERO, "velocity *= 0f (`:57767`)");
         assert_eq!(d.scale, s);
         assert_eq!(d.frame_y, fy);
-        // `:59219-59224` — the `drewLava` latch skips the lava cell whole
-        // (before the rect machinery, so not even the sparkle gate rolls).
+        // `Main.cs:59081` — `DrawWaters` clears `drewLava` at entry (after the
+        // hideWater guard), so a stale latch from the caller cannot skip the
+        // lava cell; the latch only bites across passes of one call (`:59262`).
         let mut lava_world = World::new("g13".into(), 64, 64);
         for k in 6..12 {
             lava_world.tile_mut(20, k).unwrap().liquid = 255;
@@ -2175,11 +2185,10 @@ mod tests {
             &mut pool,
             &ctx,
         );
-        assert!(live(&pool).is_empty(), "drewLava skips the lava cell");
-        assert_eq!(rng, UnifiedRandom::new(7749), ":59222 continue spends nothing");
-        assert!(drew_lava, "the latch starts and stays set");
+        assert_ne!(rng, UnifiedRandom::new(7749), "a stale latch is cleared at entry (:59081)");
+        assert!(drew_lava, "the pass-end latch sets");
         // With the latch clear the same cell is walked (and the lava bubble
-        // pair rolls), so the skip above is what suppressed it.
+        // pair rolls), matching the reset call above.
         let mut rng = UnifiedRandom::new(7749);
         let mut drew_lava = false;
         retro_liquid_dust_feed(

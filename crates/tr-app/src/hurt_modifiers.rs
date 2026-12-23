@@ -217,7 +217,8 @@ pub fn drain_retaliate(
         }
         for _ in 0..3 {
             // `:38845-38846`: `position.X + Next(-400, 400)`, `position.Y -
-            // Next(500, 800)` — the TOP-LEFT position, not the center.
+            // Next(500, 800)` — the `NewProjectile` X/Y centre (NOT the
+            // top-left: `:10943-10944` subtracts the 24x24 half-box below).
             let x = req.x + rng.next_range(-400, 400) as f32;
             let y = req.y - rng.next_range(500, 800) as f32;
             // `:38848-38850`: aim at `position + (width / 2, height / 2)` —
@@ -239,11 +240,18 @@ pub fn drain_retaliate(
             // C# `NewProjectile` runs `SetDefaults`); `armorPenetration =
             // 25` (`:7701`) rides the typed setter (the gun_launch
             // precedent — no `ProjData` field).
+            // `Projectile.cs:10943-10944`: `NewProjectile` stores the top-left
+            // as `X - width * 0.5f`, `Y - height * 0.5f` after `SetDefaults`
+            // (the cloak stars are 24x24, `:7690-7702`), while the seam writes
+            // `pos` raw. Subtract the half-box from the spawn point only; the
+            // aim above keeps the raw `x`/`y` (`:38848-38849`).
+            let (hw, hh) = crate::projectile::proj_data(kind)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
             if let Some(slot) = pool.spawn_with_data_ai_owned(
                 kind,
                 owner,
-                x,
-                y,
+                x - hw,
+                y - hh,
                 dx * scale,
                 dy * scale,
                 damage_out,
@@ -295,11 +303,17 @@ pub fn drain_retaliate(
             // (`Projectile.cs:2707-2719` (181), `:6212-6224` (566)). The raw
             // `spawn` skipped them; the data helper is the same one the Bee
             // Gun and Bee Arrow swarm use.
+            // `Projectile.cs:10943-10944`: `NewProjectile` subtracts half the
+            // post-`SetDefaults` box from the passed centre — bee 181 8x8 →
+            // (4, 4), giant bee 566 16x16 → (8, 8) (`:2707-2719`, `:6212-6224`)
+            // — while the seam writes `pos` raw.
+            let (hw, hh) = crate::projectile::proj_data(kind)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
             pool.spawn_with_data_ai_owned(
                 kind,
                 owner,
-                req.x,
-                req.y,
+                req.x - hw,
+                req.y - hh,
                 vx,
                 vy,
                 dmg,

@@ -48,15 +48,12 @@ pub(crate) struct DyeEntry {
     pub(crate) color: [f32; 3],
     /// `UseSecondaryColor(r, g, b)`.
     pub(crate) secondary: [f32; 3],
-    /// `UseSaturation(s)` — recorded for fidelity. The C# setter stores it in
+    /// `UseSaturation(s)` — the C# setter stores it in
     /// `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:14`, `:172-176`) and
     /// `Apply` uploads it on every pass (`ArmorShaderData.cs:78`);
     /// `DyeInitializer.cs:29-40` binds 1.2/1.3 for the basic families and
-    /// `:52-79` binds 1.2/1.5 for the gradients. The port records the value
-    /// here but does NOT send it to the GPU yet (c0619, a known divergence):
-    /// `dye_color`/`entry_row` drop it and `DyeParamGpu` / `sprite.rs`'s
-    /// `DyeParam` / `sprite.wgsl`'s `DyeParam` have no `uSaturation` slot, so
-    /// the rendered pixels currently ignore the saturation.
+    /// `:52-79` binds 1.2/1.5 for the gradients. The port sends it to the GPU
+    /// in `DyeParamGpu.sat` and `sprite.wgsl`'s `dye_recolor` applies it.
     pub(crate) saturation: f32,
 }
 
@@ -867,43 +864,46 @@ fn registry() -> &'static [DyeEntry] {
     REGISTRY.get_or_init(build_registry)
 }
 
-/// One uniform-table row (`sprite.wgsl`'s `DyeParam`): the core selector plus
-/// the two colors, 16-byte aligned for the buffer upload.
+/// One uniform-table row (`sprite.wgsl`'s `DyeParam`): the core selector, the
+/// C# `_uSaturation` (`ArmorShaderData.cs:14,78,172-176`) and the two colors,
+/// 16-byte aligned for the buffer upload.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DyeParamGpu {
     /// 1 = colored wash, 2 = gradient (the `sprite.wgsl` dispatch).
     pub(crate) mode: u32,
-    pub(crate) _pad: [u32; 3],
+    /// `ArmorShaderData._uSaturation` (default 1.0, `DyeInitializer` 1.2/1.3/1.5).
+    pub(crate) sat: f32,
+    pub(crate) _pad: [u32; 2],
     /// rgb + unused w.
     pub(crate) color: [f32; 4],
     pub(crate) secondary: [f32; 4],
 }
 
-/// The uniform table's hard cap (`sprite.rs` uploads must fit; 37 deduped
-/// vanilla slots — 36 washes plus the unported-pass plain row — leave plenty
-/// of headroom).
+/// The uniform table's hard cap (`sprite.rs` uploads must fit; 44 deduped
+/// vanilla slots — 43 washes/plain rows after the saturation split — leave
+/// headroom).
 pub(crate) const MAX_DYE_SLOTS: usize = 48;
 
 static PARAMS: std::sync::OnceLock<Vec<DyeParamGpu>> = std::sync::OnceLock::new();
 
 /// The deduped parameter slots: index `i` is the per-instance dye value
-/// `i + 1` (0 stays "no dye"). Two bindings share a slot when their core and
-/// both colors agree; the saturation is not carried in the GPU row yet — the
-/// documented unverified approximation (c0619; the `sprite.wgsl`/`DyeParam`
-/// follow-up would add `uSaturation`).
+/// `i + 1` (0 stays "no dye"). Two bindings share a slot when their core, both
+/// colors and `UseSaturation` agree (the saturation rides `DyeParamGpu.sat`
+/// into `sprite.wgsl`'s `dye_recolor`).
 fn build_params() -> Vec<DyeParamGpu> {
     let mut out: Vec<DyeParamGpu> = Vec::new();
     for e in registry() {
         let (mode, color, secondary) = entry_row(e);
-        if out
-            .iter()
-            .any(|p| p.mode == mode && p.color == color && p.secondary == secondary)
-        {
+        let sat = if mode == 0 { 1.0 } else { e.saturation };
+        if out.iter().any(|p| {
+            p.mode == mode && p.color == color && p.secondary == secondary && p.sat == sat
+        }) {
             continue;
         }
         out.push(DyeParamGpu {
             mode,
-            _pad: [0; 3],
+            sat,
+            _pad: [0; 2],
             color,
             secondary,
         });
@@ -912,11 +912,10 @@ fn build_params() -> Vec<DyeParamGpu> {
     out
 }
 
-/// The entry's `UseColor`. The saturation is DROPPED here: the port never
-/// sends C#'s `_uSaturation` to the GPU (`ArmorShaderData.cs:172-176` feeds
-/// the unavailable HLSL pass) — a documented unverified approximation
-/// (c0619). `vanilla_dye_colors_are_saturated` only checks the input colors'
-/// HSL saturation, not that `UseSaturation(1.2/1.3/1.5)` is the identity.
+/// The entry's `UseColor` (rgb + unused w). `UseSaturation` is not folded
+/// here: it travels in `DyeParamGpu.sat` and is applied by `sprite.wgsl`'s
+/// `dye_recolor` (`ArmorShaderData.cs:78,172-176`; `DyeInitializer.cs:29-40`,
+/// `:52-79`).
 fn dye_color(e: &DyeEntry) -> [f32; 4] {
     let [r, g, b] = e.color;
     [r, g, b, 1.0]
@@ -960,9 +959,12 @@ pub(crate) fn shader_id_for(kind: u16) -> u32 {
         return 0;
     };
     let (mode, color, secondary) = entry_row(e);
+    let sat = if mode == 0 { 1.0 } else { e.saturation };
     dye_params()
         .iter()
-        .position(|p| p.mode == mode && p.color == color && p.secondary == secondary)
+        .position(|p| {
+            p.mode == mode && p.color == color && p.secondary == secondary && p.sat == sat
+        })
         .map_or(0, |i| i as u32 + 1)
 }
 
@@ -1002,22 +1004,22 @@ mod tests {
         assert_eq!(red(3530).core, DyeCore::Unimplemented);
     }
 
-    /// DW-1.2: `shader_id_for` dedupes equal (core, color, secondary)
-    /// bindings into one slot and returns 0 for non-dyes.
+    /// DW-1.2: `shader_id_for` dedupes equal (core, color, secondary,
+    /// saturation) bindings into one slot and returns 0 for non-dyes.
     #[test]
     fn shader_ids_dedupe_and_default_to_zero() {
         assert_eq!(shader_id_for(89), 0, "Copper Helmet is not a dye");
         assert_eq!(shader_id_for(0), 0);
-        // Silver Dye (1037) and the white "and Black" combo (3559) share the
-        // white Colored slot.
+        // Silver Dye (1037, sat 1.0) and the white "and Black" combo (3559,
+        // sat 1.2, `DyeInitializer.cs:52`) differ by UseSaturation.
         assert_ne!(shader_id_for(1037), 0);
-        assert_eq!(shader_id_for(1037), shader_id_for(3559));
-        // All four red-gradient passes share one slot (`:58-61`).
+        assert_ne!(shader_id_for(1037), shader_id_for(3559));
+        // Red gradients (`:58-61`): 1031 sat 1.2, 1032/3550 sat 1.5, 1063 1.0.
         let red_grad = shader_id_for(1031);
         assert_ne!(red_grad, 0);
-        assert_eq!(red_grad, shader_id_for(1032));
-        assert_eq!(red_grad, shader_id_for(3550));
-        assert_eq!(red_grad, shader_id_for(1063));
+        assert_eq!(shader_id_for(1032), shader_id_for(3550));
+        assert_ne!(red_grad, shader_id_for(1032));
+        assert_ne!(red_grad, shader_id_for(1063));
         // Bright Red (1038) differs from Red (1007).
         assert_ne!(shader_id_for(1038), shader_id_for(1007));
         // Unported passes keep a NONZERO id (F7: C#'s `cMount` is nonzero for
@@ -1033,14 +1035,11 @@ mod tests {
         );
     }
 
-    /// DW-1.3 (dirty): registry sanity ONLY — every binding with a
-    /// non-default `UseSaturation` has HSL-saturated input colors (the only
-    /// S<1 colors are the brown bright variants, bound with the default
-    /// saturation). This does NOT prove the CPU saturation fold is a no-op:
-    /// C# `UseSaturation` (`ArmorShaderData.cs:172-176`) feeds the missing
-    /// HLSL pass, and `lerp(gray, col, 1.2/1.3/1.5)` is not the identity on
-    /// saturated colors (c0619). The port keeps the fold as a documented
-    /// unverified approximation until the shader receives `_uSaturation`.
+    /// DW-1.3: registry sanity ONLY — every binding with a non-default
+    /// `UseSaturation` has HSL-saturated input colors. The saturation itself
+    /// is carried in `DyeParamGpu.sat` to `sprite.wgsl`'s `dye_recolor`
+    /// (C# `ArmorShaderData.cs:78,172-176`); `param_table_fits_and_round_trips`
+    /// pins that it reaches the GPU row.
     #[test]
     fn vanilla_dye_colors_are_saturated() {
         let saturated = |c: [f32; 3]| {
@@ -1111,6 +1110,22 @@ mod tests {
             let id = shader_id_for(e.item);
             let p = &params[(id - 1) as usize];
             assert_eq!(p.color[3], 1.0);
+            assert_eq!(p.sat, e.saturation, "saturation reaches the GPU row");
         }
+        // Distinct UseSaturation values get distinct rows (1007 sat 1.2 vs
+        // the sat-1.0 defaults; 1032 sat 1.5 vs 1031 sat 1.2).
+        let sat_of = |item: u16| params[(shader_id_for(item) - 1) as usize].sat;
+        assert_eq!(sat_of(1007), 1.2);
+        assert_eq!(sat_of(1018), 1.3);
+        assert_eq!(sat_of(1031), 1.2);
+        assert_eq!(sat_of(1032), 1.5);
+        assert_eq!(sat_of(1037), 1.0);
+        assert_eq!(sat_of(3559), 1.2);
+        assert_eq!(sat_of(3526), 1.0);
+        // The shared unported-pass plain row keeps the default saturation.
+        assert!(params
+            .iter()
+            .filter(|p| p.mode == 0)
+            .all(|p| p.sat == 1.0));
     }
 }

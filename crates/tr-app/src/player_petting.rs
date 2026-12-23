@@ -171,7 +171,6 @@ impl PettingInfo {
     /// `position.Y + height`) — the raw snap point before the offset.
     /// Resolved live from the pool by
     /// [`Player::update_petting_animal_pooled`] (c1482).
-    #[allow(dead_code)] // caller wiring in player.rs is the cross-file c1482 follow-up
     pub fn proj_snap_point(
         &self,
         projectiles: &[crate::projectile::Projectile],
@@ -236,6 +235,7 @@ impl Player {
     /// `Player.StopPettingAnimal` (`Player.cs:33785-33788`).
     pub fn stop_petting_animal(&mut self) {
         self.petting.is_petting = false;
+        self.petting_target_bottom = None;
     }
 
 
@@ -443,23 +443,24 @@ impl Player {
     /// [`Self::petting_target_bottom`] from `projectiles` (the proj arm of
     /// `PlayerPettingInfo.TryGetTarget`, `PlayerPettingInfo.cs:70-75`) and
     /// runs [`Self::update_petting_animal`]. The `player.rs` caller
-    /// (`update_with_grapple_pooled`, `player.rs:13571`/`:13614`) must pass
-    /// its `Option<&ProjectilePool>` — cross-file wiring pending.
-    #[allow(dead_code)] // caller wiring in player.rs is the cross-file c1482 follow-up
+    /// (`update_with_grapple_pooled`, `player.rs`) passes its
+    /// `Option<&mut ProjectilePool>` slots every tick (c14025/c14028 wiring).
     pub fn update_petting_animal_pooled(
         &mut self,
         npcs: &[Npc],
         talk_npc: Option<usize>,
         projectiles: Option<&[crate::projectile::Projectile]>,
     ) {
-        if let Some(slots) = projectiles {
-            let target = if self.petting.is_petting && self.petting.proj >= 0 {
+        // c14030 — C# `TryGetTarget` resolves `Main.projectile[proj]` live
+        // every tick; with no pool (or a non-proj petting) there is no
+        // target, so never reuse the previous tick's cached bottom.
+        let target = match projectiles {
+            Some(slots) if self.petting.is_petting && self.petting.proj >= 0 => {
                 self.petting.proj_snap_point(slots)
-            } else {
-                None
-            };
-            self.petting_target_bottom = target;
-        }
+            }
+            _ => None,
+        };
+        self.petting_target_bottom = target;
         self.update_petting_animal(npcs, talk_npc, self.petting_target_bottom);
     }
 }
@@ -982,5 +983,19 @@ mod tests {
         pool.slots_mut()[0].kind = 1098;
         pool.slots_mut()[0].active = false;
         assert_eq!(info.proj_snap_point(pool.slots()), None);
+        // c14030 — a None pool must not reuse a cached proj bottom.
+        pool.slots_mut()[0].active = true;
+        let target = info.proj_snap_point(pool.slots());
+        let mut p3 = resting_player(&w);
+        assert_eq!(
+            p3.pet_animal(&w, &[], info, target),
+            PetAnimalOutcome::Started
+        );
+        let _ = p3.take_pet_achievement();
+        p3.update_petting_animal_pooled(&[], None, Some(pool.slots()));
+        assert_eq!(p3.petting_target_bottom, target);
+        p3.update_petting_animal_pooled(&[], None, None);
+        assert!(!p3.petting.is_petting, "None pool clears the cached proj target");
+        assert_eq!(p3.petting_target_bottom, None);
     }
 }

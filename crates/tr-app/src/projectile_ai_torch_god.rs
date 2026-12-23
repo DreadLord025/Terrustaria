@@ -1,12 +1,12 @@
 //! The Torch God's torch projectile (949, aiStyle 184) — W4-f33.
 //!
-//! `AI_184_BadTorchLuck` (`Projectile.cs:42787-42822`): the owner-gated
-//! `SelfHurtPlayers` (`:15025-15062`), the first-tick `SoundID.Item8` latch,
+//! `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`): the owner-gated
+//! `SelfHurtPlayers` (`:15033-15070`), the first-tick `SoundID.Item8` latch,
 //! the `ai[1]` distance-budget drain (tileCollide arms when it runs out)
 //! and the 4-dust trail census. The `Kill()` census is the 20-dust burst +
-//! `SoundID.Item10` (`:70976-70995`).
+//! `SoundID.Item10` (`:72137-72158`).
 //!
-//! `SetDefaults` (`Projectile.cs:8948-8955`): 4×4, aiStyle 184,
+//! `SetDefaults` (`Projectile.cs:9002-9009`): 4×4, aiStyle 184,
 //! `penetrate = -1`, `tileCollide = false` — the row lives in
 //! `projectile/data.rs`. The shot NEVER dies on a player hit (the hurt
 //! rides the AI's own `SelfHurtPlayers`, not the pool's hostile lane —
@@ -14,13 +14,13 @@
 //! `friendly` stays false so `Damage_PVE_Inner` refuses, `:12611`).
 //!
 //! RNG: every draw rides the `UpdateProjectiles` stream (`Main.cs:17775` —
-//! the AI runs under that swap). Both dust loops allocate through
+//! the AI runs under that swap). The dust loop allocates through
 //! `DustPool::new_dust` (`Dust.cs:75-256`), so every `Main.rand` draw is the
 //! full `Dust.NewDust` spend: the off-screen cull (`:98`), the pool-pressure
 //! bands (`:114-148`), the default block's six (`:170-175`, `:190`) + the
 //! torch-family seventh `Next(-10, 6)` (`Dust.cs:214-219` — every torch dust
 //! id EXCEPT 156/234/66 is in that list), then the AI's per-dust `Next(3)`
-//! noGravity roll (`:42811` / `:70984`). `ChildSafety.Disabled = true` by
+//! noGravity roll (`:43548` / `:72146`). `ChildSafety.Disabled = true` by
 //! default (`ChildSafety.cs:33`) so the dangerous-dust re-type arm
 //! (`Dust.cs:194-213`) never runs; an on-screen, low-pressure pool spends
 //! exactly the six + the seventh.
@@ -71,10 +71,10 @@ fn new_dust_census(rng: &mut dyn DropRng, dust_id: i32) {
     }
 }
 
-/// `Projectile.SelfHurtPlayers` (`Projectile.cs:15025-15062`) for the 949:
+/// `Projectile.SelfHurtPlayers` (`Projectile.cs:15033-15070`) for the 949:
 /// the rect-rect `Colliding(base.Hitbox, localPlayer.Hitbox)` gate, the
 /// `DamageVar(damage, 0f - luck)` roll and the non-PVP `Hurt`
-/// (`flag = !hostile && type != 949` is FALSE for the 949, `:15044` — so
+/// (`flag = !hostile && type != 949` is FALSE for the 949, `:15053` — so
 /// `playerIndex = -1`, `pvp = false`). The shot does NOT die (no kill in
 /// this method; `penetrate = -1`). `FixedSelfDamageForPlayers[949]` is
 /// null (`ProjectileID.cs:342-422` — rockets + 1117 only), `trap` is false
@@ -83,7 +83,7 @@ fn new_dust_census(rng: &mut dyn DropRng, dust_id: i32) {
 /// (the stock default). Returns whether a hit landed (the C# `Hurt > 0`
 /// gate — the port's `hurt_with_source` bool).
 fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn DropRng) -> bool {
-    // `:15028` — `!localPlayer.active`, `dead`, `immune`, the box overlap.
+    // `:15036` — `!localPlayer.active`, `dead`, `immune`, the box overlap.
     // The port's `Player` has no `active` field (one always-present local
     // player): the caller's `Some(pl)` binding IS the active player, so
     // presence subsumes the C# `!active` short-circuit here.
@@ -114,15 +114,15 @@ fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn Drop
     if !overlaps {
         return false;
     }
-    // `:15032` — `direction = !(player.Center.X < proj.Center.X) ? 1 : -1`.
+    // `:15040` — `direction = !(player.Center.X < proj.Center.X) ? 1 : -1`.
     let hit_direction = if pcx < proj_cx { -1 } else { 1 };
     p.direction = hit_direction;
-    // `:15033-15039` — no fixed-self-damage row for 949 → the shot's damage;
+    // `:15041-15047` — no fixed-self-damage row for 949 → the shot's damage;
     // `DamageVar(value, 0f - localPlayer.luck)`.
     let dmg = tr_core::damage::damage_var(rng, p.damage as f32, 0.0 - player.luck());
-    // `:15050` — `Hurt(dodgeable: IsDamageDodgeable(), ByProjectile(-1,
+    // `:15061` — `Hurt(dodgeable: IsDamageDodgeable(), ByProjectile(-1,
     // whoAmI), num2, direction, pvp: false)`. The 949 is not in the
-    // 9999-damage undodgeable set (`:15064-15072`) → dodgeable.
+    // 9999-damage undodgeable set (`:15075-15083`) → dodgeable.
     // `hurt_with_source` derives the knockback sign from `from_x`
     // (`player.center >= from_x → +1`); feeding `player.center −
     // hit_direction` reproduces the C#'s explicit `hitDirection` exactly
@@ -130,15 +130,15 @@ fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn Drop
     player.hurt_with_source(dmg, pcx - hit_direction as f32, rng, true, p.kind)
 }
 
-/// `AI_184_BadTorchLuck` (`Projectile.cs:42787-42822`) — one AI sub-step.
+/// `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`) — one AI sub-step.
 /// `local_owner` is `Main.myPlayer`; the hurt gate reads
-/// `Main.LocalPlayer.unlockedBiomeTorches` (`:42789`): once the favor is
+/// `Main.LocalPlayer.unlockedBiomeTorches` (`:43526`): once the favor is
 /// used the rain stops hurting. The movement integrate is the pool's
 /// `kill_step` (the dispatch calls it after this arm — `HandleMovement`'s
 /// default: free flight while `tileCollide` is false, kill-on-tile once
 /// the budget arms it). `dust`/`dust_ctx`/`world` are the live pool + frame
 /// spawn ctx + world the dispatch has in scope: the 4-dust trail allocates
-/// through `DustPool::new_dust` (`:42810`), so the `:98` cull, the `:114-148`
+/// through `DustPool::new_dust` (`:43547`), so the `:98` cull, the `:114-148`
 /// bands and the missing visuals all run.
 pub fn ai_184_bad_torch_luck(
     p: &mut Projectile,
@@ -150,7 +150,7 @@ pub fn ai_184_bad_torch_luck(
     world: &World,
     disco: [u8; 3],
 ) {
-    // `:42789-42792` — the owner gate + the favor unlock gate. The C#
+    // `:43526-43529` — the owner gate + the favor unlock gate. The C#
     // reads `Main.LocalPlayer` (always present); the port's `None` skips
     // the hurt only — the latch/flight/dust below run for every owner.
     if p.owner == local_owner {
@@ -160,14 +160,14 @@ pub fn ai_184_bad_torch_luck(
             }
         }
     }
-    // `:42793-42797` — the first-tick Item8 latch. The C# plays inline;
+    // `:43530-43534` — the first-tick Item8 latch. The C# plays inline;
     // the port queues the cue (the S1-E-21h convention — the pool drains
     // it at the pass tail on the same stream).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         p.wants_sound = Some((2, 8, p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, 0.0, 1.0));
     }
-    // `:42798-42805` — the distance budget: while ai[1] > 0 it drains by
+    // `:43535-43542` — the distance budget: while ai[1] > 0 it drains by
     // the speed (can overshoot negative); once <= 0 the tile collide arms.
     // `velocity.Length()` is XNA's form: the f32 sum, the f64 sqrt cast
     // back (the `npc_ai_style64::vector_distance` precedent).
@@ -177,7 +177,7 @@ pub fn ai_184_bad_torch_luck(
     } else {
         p.tile_collide = true;
     }
-    // `:42806-42821` — the 4-dust trail: each dust spawns at
+    // `:43543-43558` — the 4-dust trail: each dust spawns at
     // `position + velocity/4*i`, through the full `Dust.NewDust` allocator
     // (the `:98` cull + the `:114-148` bands + the `:214-219` family arm),
     // then the `Next(3) != 0` noGravity roll, the velocity ×0.3 and (id 66)
@@ -185,7 +185,7 @@ pub fn ai_184_bad_torch_luck(
     // snapshot (`ProjectilePool::disco`, the `set_disco` seam).
     let dust_id = p.ai[0] as i32;
     for i in 0..4 {
-        // `:42810` — `Dust.NewDust(base.position + base.velocity / 4f * i,
+        // `:43547` — `Dust.NewDust(base.position + base.velocity / 4f * i,
         // 4, 4, num, 0f, 0f, 100)`.
         let idx = dust.new_dust(
             &mut ProjDustRng(&mut *rng),
@@ -201,59 +201,22 @@ pub fn ai_184_bad_torch_luck(
             Color::default(),
             1.0,
         );
-        // `:42811-42815` — the post-NewDust writes on the spawned slot:
+        // `:43548-43552` — the post-NewDust writes on the spawned slot:
         // `Next(3) != 0` → noGravity, then `velocity *= 0.3f`.
-        let no_gravity = rng.next_range(0, 3) != 0; // :42811
+        let no_gravity = rng.next_range(0, 3) != 0; // :43548
         if let Some(d) = dust.slots_mut().get_mut(idx) {
             if no_gravity {
-                d.no_gravity = true; // :42813
+                d.no_gravity = true; // :43550
             }
-            d.velocity *= 0.3; // :42815
-            // `:42816-42820` — the rainbow torch arm: the disco colour is
+            d.velocity *= 0.3; // :43552
+            // `:43553-43557` — the rainbow torch arm: the disco colour is
             // `Main.DiscoR/G/B` (`new Color(r, g, b)`, alpha 255) and
             // noGravity is forced.
             if dust_id == 66 {
-                d.color = Color::new(disco[0], disco[1], disco[2], 255); // :42818
-                d.no_gravity = true; // :42819
+                d.color = Color::new(disco[0], disco[1], disco[2], 255); // :43555
+                d.no_gravity = true; // :43556
             }
         }
-    }
-}
-
-/// The 949's `Kill()` census (`Projectile.cs:70976-70995`): the Item10
-/// cue at the center, then 20 dusts — each through `DustPool::new_dust`
-/// (`:70983`) + the `Next(3)` noGravity roll (the velocity ×0.8 and the
-/// disco colour draw nothing). The cue rides the pool's sound queue (the
-/// pass-tail drain, the S1-E-21c batch convention — the C# plays it BEFORE
-/// the dust draws; the port's deferred pitch draw is the recorded sound-wave
-/// deviation).
-pub fn kill_census(
-    p: &Projectile,
-    rng: &mut dyn DropRng,
-    sounds: &mut Vec<(u16, i32, f32, f32, f32)>,
-    dust: &mut DustPool,
-    dust_ctx: &SpawnCtx,
-    world: &World,
-) {
-    sounds.push((2, 10, p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, 0.0));
-    let dust_id = p.ai[0] as i32;
-    for _ in 0..20 {
-        // `:70983` — `Dust.NewDust(base.position, 4, 4, num20, 0f, 0f, 100)`.
-        dust.new_dust(
-            &mut ProjDustRng(&mut *rng),
-            dust_ctx,
-            world,
-            p.pos,
-            4,
-            4,
-            dust_id,
-            0.0,
-            0.0,
-            100,
-            Color::default(),
-            1.0,
-        );
-        let _no_gravity = rng.next_range(0, 3) != 0; // :70984
     }
 }
 
@@ -327,7 +290,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_949_row_matches_set_defaults() {
-        // `Projectile.cs:8948-8955` — 4×4, aiStyle 184, penetrate −1,
+        // `Projectile.cs:9002-9009` — 4×4, aiStyle 184, penetrate −1,
         // tileCollide false; the stock timeLeft 3600 / extraUpdates 0.
         let d = proj_data(TORCH_GOD).expect("the 949 row");
         assert_eq!((d.w, d.h), (4.0, 4.0));
@@ -368,7 +331,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_ai_budget_drains_by_the_speed_then_arms_tile_collide() {
-        // `Projectile.cs:42798-42805` — ai[1] -= velocity.Length() while
+        // `Projectile.cs:43535-43542` — ai[1] -= velocity.Length() while
         // positive; <= 0 → tileCollide = true (the overshoot stays negative).
         let mut p = shot(6, 20.0);
         let mut rng = UnifiedRandom::new(1);
@@ -392,7 +355,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_first_tick_latch_queues_item8_once() {
-        // `Projectile.cs:42793-42797` — localAI[0] 0→1, SoundID.Item8
+        // `Projectile.cs:43530-43534` — localAI[0] 0→1, SoundID.Item8
         // (sound_id 2, style 8 — `soundid.rs:160`) at base.Center.
         let mut p = shot(6, 100.0);
         let mut rng = UnifiedRandom::new(1);
@@ -421,35 +384,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn w4_f33_the_kill_census_draws_160_and_queues_item10() {
-        // `Projectile.cs:70976-70995` — Item10 (2, style 10) + 20 dusts ×
-        // (6 + family 7th + Next(3)) = 160 for a family id.
-        let p = shot(6, 0.0);
-        let mut rng = UnifiedRandom::new(7);
-        let mut expect = UnifiedRandom::new(7);
-        let mut sounds = Vec::new();
-        let (mut dust, ctx, world) = dust_fixture();
-        kill_census(&p, &mut rng, &mut sounds, &mut dust, &ctx, &world);
-        assert_eq!(sounds, vec![(2, 10, 107.0, 112.0, 0.0)]);
-        for _ in 0..20 {
-            new_dust_census(&mut expect, 6);
-            expect.next_range(0, 3);
-        }
-        assert_eq!(rng, expect, "20 × 8 draws");
-        // The rainbow id: 20 × 7 = 140.
-        let p = shot(66, 0.0);
-        let mut rng = UnifiedRandom::new(7);
-        let mut expect = UnifiedRandom::new(7);
-        let (mut dust2, ctx2, world2) = dust_fixture();
-        kill_census(&p, &mut rng, &mut Vec::new(), &mut dust2, &ctx2, &world2);
-        for _ in 0..20 {
-            new_dust_census(&mut expect, 66);
-            expect.next_range(0, 3);
-        }
-        assert_eq!(rng, expect);
-    }
-
     /// A player whose box overlaps the shot at (105,110): x 100..120,
     /// y 100..142 (the stock 20×42 hitbox).
     fn overlapping_player() -> (tr_core::World, Player) {
@@ -464,7 +398,7 @@ mod tests {
 
     #[test]
     fn w4_f33_self_hurt_lands_damage_var_and_never_kills_the_shot() {
-        // `Projectile.cs:15025-15062` — the overlap → DamageVar(40, −luck)
+        // `Projectile.cs:15033-15070` — the overlap → DamageVar(40, −luck)
         // → Hurt; the shot survives (penetrate −1, no kill in the method).
         let (_w, mut pl) = overlapping_player();
         let mut p = shot(6, 100.0);
@@ -481,7 +415,7 @@ mod tests {
             expect.next_range(0, 3);
         }
         assert_eq!(rng, expect);
-        // The i-frames gate the repeat (`:15028` immune).
+        // The i-frames gate the repeat (`:15036` immune).
         assert!(pl.immune);
         let hp = pl.hp;
         run_ai(&mut p, Some(&mut pl), &mut rng);
@@ -490,7 +424,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_favor_unlock_stops_the_hurt() {
-        // `Projectile.cs:42789` — `!Main.LocalPlayer.unlockedBiomeTorches`:
+        // `Projectile.cs:43526` — `!Main.LocalPlayer.unlockedBiomeTorches`:
         // once the favor is used the rain flies but never hurts.
         let (_w, mut pl) = overlapping_player();
         pl.unlocked_biome_torches = true;
@@ -510,7 +444,7 @@ mod tests {
     #[test]
     fn w4_f33_the_hurt_gates_dead_immune_owner_and_overlap() {
         let (_w, mut pl) = overlapping_player();
-        // Dead → no hurt (`:15028`).
+        // Dead → no hurt (`:15036`).
         pl.dead = true;
         let mut p = shot(6, 100.0);
         let mut rng = UnifiedRandom::new(1);
@@ -547,8 +481,8 @@ mod tests {
     }
 
     /// The d19b dodge contract (research/93 addendum §2 hunk C) on the
-    /// f33 arm: `SelfHurtPlayers` `:15050` passes `IsDamageDodgeable()` —
-    /// the 949 is outside the exactly-9999 undodgeable set (`:15064-15072`),
+    /// f33 arm: `SelfHurtPlayers` `:15061` passes `IsDamageDodgeable()` —
+    /// the 949 is outside the exactly-9999 undodgeable set (`:15075-15083`),
     /// so `hurt_with_source(…, dodgeable: true, 949)` rides the shared
     /// `hurt_inner` dodge lane (`Player.cs:38214-38241` — sash → belt →
     /// brain → shadow). A belt-armed owner rolls the 1/10 BEFORE any

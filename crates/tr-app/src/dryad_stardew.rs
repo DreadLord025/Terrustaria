@@ -18,7 +18,9 @@
 //! Remaining deferred halves (cited, docs/ANALYSIS.md "The Dryad Joja bit (W4-f30)"):
 //! the `NetMessage.SendData(144)` client relay (the port's host path runs
 //! `HaveDryadDoStardewAnimation` directly), and the `DryadPurification`
-//! world-status button (the purity report is unported).
+//! world-status button (`NPCInteractions.cs:105-130`, registered `:519`; the
+//! purity report `lang::dryad_world_status_dialog` is already ported, but the
+//! button/click arm is not wired in `ui/npc_chat.rs` / `app/clicks.rs`).
 //!
 //! The Junimo's AI_192 fall/opacity animation is ported and live:
 //! `AI_192_GetJuminoFall` / `AI_192_JuminoAnimation` (`Projectile.cs:42196-42340`)
@@ -35,8 +37,9 @@ use crate::npc::{Npc, NpcKind};
 ///
 /// Kind-only form: the C# gate is `!heldItem.IsAir && heldItem.type == 5275`
 /// (`Item.cs:379-389` — `IsAir` is true when `stack <= 0`), so callers that
-/// have the slot must use `can_dryad_play_stardew_animation_slot`; the UI
-/// gates in `clicks.rs` / `frame/draw.rs` still pass the kind alone.
+/// have the slot must use `can_dryad_play_stardew_animation_slot` (pub(crate);
+/// the UI gates in `app/clicks.rs` / `app/frame/draw.rs` must pass the
+/// selected slot, not the kind alone).
 pub fn can_dryad_play_stardew_animation(held_kind: u16, talk_npc: Option<&Npc>) -> bool {
     match talk_npc {
         Some(n) => n.kind == NpcKind::Dryad && n.ai[0] != 24.0 && held_kind == 5275,
@@ -46,8 +49,9 @@ pub fn can_dryad_play_stardew_animation(held_kind: u16, talk_npc: Option<&Npc>) 
 
 /// Slot-aware `Main.CanDryadPlayStardewAnimation` (`Main.cs:41529-41537`):
 /// `!heldItem.IsAir && heldItem.type == 5275` (`Item.cs:379-389`) plus the
-/// Dryad / animation-state gates.
-fn can_dryad_play_stardew_animation_slot(
+/// Dryad / animation-state gates. `pub(crate)`: the single slot-aware entry
+/// for the UI gates (`app/clicks.rs`, `app/frame/draw.rs`) and the gift.
+pub(crate) fn can_dryad_play_stardew_animation_slot(
     held: Option<&crate::item::ItemSlot>,
     talk_npc: Option<&Npc>,
 ) -> bool {

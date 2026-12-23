@@ -1569,11 +1569,11 @@ fn stock_chest(
                     rows.insert(1, Row::plain(PHARAOHS_ROBE));
                     main_rows += 1;
                 }
-                if main_kind == 832 && !(ctx.dungeon && raw_style != 0) {
+                if main_kind == 832 {
                     rows.insert(1, Row::plain(933));
                     main_rows += 1;
                 }
-            } else if band == Band::Mid && main_kind == 832 && !(ctx.dungeon && raw_style != 0) {
+            } else if band == Band::Mid && main_kind == 832 {
                 rows.insert(0, Row::plain(933));
                 main_rows += 1;
             }

@@ -6862,7 +6862,7 @@ pub(crate) mod front_flow_tests {
             chest_button_hovered: [false; 7],
             stack_split: 0,
             quick_craft_stack_split: false,
-            stack_delay: 0,
+            stack_delay: 7,
             stack_counter: 0,
             super_fast_stack: 0,
             times_tried_to_fast_stack: 0,

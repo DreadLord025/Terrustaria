@@ -10,10 +10,10 @@
 //! verbatim as pure fns over the [`ScalingStats`] seam, keyed on the RAW
 //! C# type id (the `npc_ai_style53.rs` unwired-module precedent).
 //!
-//! UNWIRED: the live spawns keep the classic SetDefaults values
-//! byte-identical — the World carries no game mode (the recurring
-//! constants-off note: nurse `Main.cs:40086`, spawner `NPC.cs:853`,
-//! dd2 `DD2Event.cs:1123`); the wiring rides the difficulty-flip task.
+//! WIRED: the live spawns run this via `Npc::apply_scale_stats`
+//! (`npc.rs:40391`, which calls [`scale_stats`]) from `world_sim/npcs.rs`
+//! and `app/netglue.rs:15728`; also called directly by `bestiary.rs:409`,
+//! `bestiary_filter.rs:420` and `ui/bars.rs:616/750`.
 //!
 //! RNG census: the WHOLE family draws ZERO `Main.rand` — pure
 //! arithmetic, so no fn takes an rng parameter (determinism by
@@ -24,9 +24,9 @@
 //! the Tweaks multipliers are f32 products over f64 table constants, the
 //! ByPlayerCount final round is an f64 product.
 
-#![allow(dead_code)] // wiring deferred (W4-e25, code-only mode — the World carries no game mode)
+#![allow(dead_code)] // not every helper has a live caller yet
 
-/// `GameDifficultyLevel` (`DataStructures/GameDifficultyLevel.cs:17-21`).
+/// `GameDifficultyLevel` (`DataStructures/GameDifficultyLevel.cs:5-13`).
 pub const JOURNEY: f32 = 0.5;
 pub const CLASSIC: f32 = 1.0;
 pub const EXPERT: f32 = 2.0;
@@ -966,7 +966,7 @@ mod w4_e25_scaling_tests {
         let mut s = stats(471, 1000, 10);
         scale_stats_by_player_count(&mut s, 2);
         assert_eq!(s.life_max, 1233);
-        // 522 is EXCLUDED from the balance arm (:18686 vs :18425).
+        // 522 is EXCLUDED from the balance arm (:18733 vs :18469).
         let mut s = stats(522, 1000, 10);
         scale_stats_by_player_count(&mut s, 2);
         assert_eq!(s.life_max, 1000);
@@ -1031,7 +1031,7 @@ mod w4_e25_scaling_tests {
         s.boss = true;
         s.value = 10000.0;
         scale_stats(&mut s, &env(MASTER), None, None, &[]);
-        // life: 2800*3 = 8400 → ×0.5525 (f32 4641.00008) → 4641.
+        // life: 2800*3 = 8400 → ×0.5525 (f64 4641.00008 → f32 4641.0) → 4641.
         assert_eq!((s.life_max, s.damage), (4641, 45));
         // 2-player expert: 3640 * 1.3500000238 = 4914.00009 → 4914.
         let mut s = stats(4, 2800, 15);
@@ -1074,11 +1074,12 @@ mod w4_e25_scaling_tests {
         scale_stats(&mut s, &env(EXPERT), None, None, &[]);
         assert_eq!(s.life_max, 1);
         assert_eq!(s.damage, 20, "the damage scale still applies");
-        // A non-projectile scaled below 6 floors to 6 (:18160-18163).
+        // A non-projectile scaled below 6 floors to 6 (:18204-18207).
         let mut s = stats(210, 10, 10);
         s.difficulty = CLASSIC;
         scale_stats(&mut s, &env(JOURNEY), None, None, &[]);
-        // journey life ×0.5 = 5, tweaks ×0.6 → 3 → floor 6.
+        // journey life ×0.5 = 5; tweaks remap clamps to ×1.0 on Journey;
+        // the lifeMax < 6 floor raises 5 → 6.
         assert_eq!(s.life_max, 6);
     }
 

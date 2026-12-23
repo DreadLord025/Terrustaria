@@ -5,43 +5,44 @@
 //! Census verdicts (the C# the port now matches):
 //!
 //! * **aiStyle 14** (`AI()`'s `else if (this.aiStyle == 14)`,
-//!   `Projectile.cs:24830-25307`): the thrown-light flight. The generic
-//!   default tail (`:25142-25160`) is the 5-tick gravity delay
+//!   `Projectile.cs:25063-25566`): the thrown-light flight. The generic
+//!   default tail (`:25387-25405`) is the 5-tick gravity delay
 //!   (`ai[0]++`, clamp 5, `velocity.Y += 0.2f`, the `×0.97` ground friction
 //!   with the ±0.01 snap) + `rotation += velocity.X * 0.1f`; the ±16 Y clamp
-//!   closes the branch (`:25303-25306`). The per-type heads:
-//!   - 870 flips `aiStyle = 170` once `ai[1] > 0` (`:24832-24835`);
-//!   - 473's spelunker spot helper (`:24836-24847`) — the 10-tick
-//!     `localAI[0]` counter is kept, the `SpelunkerProjectileHelper` call is
-//!     the documented skip (no ore-highlight layer);
-//!   - 53's stick scan (`:24911-24962`): the box-vs-solid overlap zeroes X
+//!   closes the branch (`:25562-25565`). The per-type heads:
+//!   - 870 flips `aiStyle = 170` once `ai[1] > 0` (`:25065-25068`);
+//!   - 473's spelunker spot helper (`:25069-25081`) — the 10-tick
+//!     `localAI[0]` counter is kept, the `SpelunkerProjectileHelper` call
+//!     runs only with a [`SpelunkerSpot`] attached (the unwired production
+//!     dispatch passes `None`);
+//!   - 53's stick scan (`:25150-25201`): the box-vs-solid overlap zeroes X
 //!     and pins `velocity.Y = -0.2f` (the hover), the `BreaksFromToyBreaker`
 //!     kill on a `BreaksToys` tile (740, the rainbow boulder) included.
 //! * **The bounce** lives in `HandleMovement`'s blocked-move chain, NOT the
-//!   AI. The outer TYPE chain (`:18398-18618`) is checked before the aiStyle
-//!   chain: 515 rides the 515-517 arm (`:18479-18489`, both axes `×-0.9`
-//!   gated `|last| > 1`). Inside the aiStyle-14 arm (`:19626-19745`): 870's
-//!   pre-flip (`:19663-19669`, the full `-lastVelocity` + `ai[1] = 1`), 50
-//!   (`:19671-19681`, X `×-0.2`, Y `×-0.2` only when `lastVelocity.Y > 1.5`),
-//!   `type >= 1089` (`:19682-19702`, the `×0.99` reverse with the <1 snap to
-//!   ±1 / −1), and the generic tail (`:19725-19744`, X `×-0.5`, Y `×-0.5`
+//!   AI. The outer type/style chain (`:18414-18651`) is checked before the
+//!   aiStyle chain: 515 rides the 515-517 arm (`:18496-18506`, both axes `×-0.9`
+//!   gated `|last| > 1`). Inside the aiStyle-14 arm (`:19646-19766`): 870's
+//!   pre-flip (`:19683-19690`, the full `-lastVelocity` + `ai[1] = 1`), 50
+//!   (`:19691-19701`, X `×-0.2`, Y `×-0.2` only when `lastVelocity.Y > 1.5`),
+//!   `type >= 1089` (`:19702-19722`, the `×0.99` reverse with the <1 snap to
+//!   ±1 / −1), and the generic tail (`:19745-19765`, X `×-0.5`, Y `×-0.5`
 //!   only when `lastVelocity.Y > 1`) which takes the spelunker (473). Once
 //!   the fairy flips to aiStyle 170, the later `type == 870` arm
-//!   (`:19787-19797`) takes its blocked moves (X `×-0.2`, Y `×-0.2` when
+//!   (`:19807-19817`) takes its blocked moves (X `×-0.2`, Y `×-0.2` when
 //!   `lastVelocity.Y > 0`). [`light_bounce`] ports those arms; the movement
 //!   half ([`light_movement`]) runs the dry `TileCollision` + the blocked-move
-//!   `Next(3)` roll (`:17948`) + the bounce + `UpdatePosition`'s integrate.
+//!   `Next(3)` roll (`:17964`) + the bounce + `UpdatePosition`'s integrate.
 //! * **aiStyle 33** (`AI()`'s `else if (this.aiStyle == 33)`,
-//!   `Projectile.cs:27049-27135`): the flare. The alpha −50 fade
-//!   (`:27051-27058`), the aim-normalized-to-4 dust vector
-//!   (`:27059-27068`), the `alpha < 70` dust trail (`:27069-27105` — the
+//!   `Projectile.cs:27364-27457`): the flare. The alpha −50 fade
+//!   (`:27366-27373`), the aim-normalized-to-4 dust vector
+//!   (`:27374-27384`), the `alpha < 70` dust trail (`:27385-27423` — the
 //!   per-type dust ids 127/187/169/75/66/310, the 1010 rainbow hsl), the
-//!   flight/stick state machine (`:27106-27129` — `localAI[0] == 0` snapshots
+//!   flight/stick state machine (`:27424-27451` — `localAI[0] == 0` snapshots
 //!   the velocity into `ai[0]/ai[1]` and counts `localAI[1]` to 30 then adds
 //!   `+0.09f` gravity; stuck, a `SolidCollision` miss un-sticks, the damage
 //!   zeroes), the ±16 Y clamp and the `atan2(ai[1], ai[0]) + 1.57f` rotation
-//!   (`:27130-27134`). The stick itself is `HandleMovement`'s aiStyle-33
-//!   block (`:18619-18634`): wet → `position += lastVelocity / 2`, dry →
+//!   (`:27452-27456`). The stick itself is `HandleMovement`'s aiStyle-33
+//!   block (`:18636-18651`): wet → `position += lastVelocity / 2`, dry →
 //!   `+= lastVelocity`, `velocity *= 0`, `localAI[0] = 1`.
 //! * **aiStyle 170** (`AI_170_FairyGlowstick`, `Projectile.cs:46478-46534`):
 //!   the fairy's post-bounce hover — the Item28 one-shot + X-zero
@@ -60,11 +61,11 @@
 //!   stream — the `_tilesChecked.Add && Next(4)` short-circuit rolls
 //!   NOTHING for a repeat tile.
 //! - The movement's blocked-move prologue consumes exactly ONE `Next(3)`
-//!   (`:17948`, the FIRST operand of the `&&` — the ai026_c precedent): C#'s
+//!   (`:17964`, the FIRST operand of the `&&` — the ai026_c precedent): C#'s
 //!   left-to-right evaluation rolls it on EVERY blocked move even when the
 //!   trailing gates (`owner == myPlayer && CanCutTiles() && (friendly ||
 //!   hostile) && damage > 0`) fail — the glowsticks' damage −1 skips only
-//!   the cut BODY (`:17950-17985`), never the roll. The flares (damage 2)
+//!   the cut BODY (`:17965-18001`), never the roll. The flares (damage 2)
 //!   pass the gates too. The cut bodies skip with the unported layer. Before
 //!   the roll the `:17922-17925` toy-breaker kill (`BreaksFromToyBreaker`
 //!   + tile 740, `TileID.Sets.BreaksToys`) fires and does not return — the
@@ -78,16 +79,16 @@
 //! RUN (no compiler invoked on this branch); verified by re-reading the cited
 //! C# blocks and hand arithmetic.
 //!
-//! Deliberate skips (ANALYSIS): dust (the flare trail + the fairy's), the
-//! spelunker spot helper, `netUpdate`,
 //! Deliberate skips (ANALYSIS): dust (the flare trail + the fairy's), sound
 //! (the fairy's Item28 `:46488`), `netUpdate`,
-//! the wet movement half (the slot carries no liquid-wet flags — the dry
-//! integrate stands, the `wet` stick branch folds dry), the inner
-//! `SlopeCollision` passes (`correctSlopeCollision` is false for these kinds
-//! but the port's `tile_collision` already resolves the ground ramps the
-//! throw lands on — the slope refinement is the recorded stand-in gap, the
-//! `pirate_movement` precedent).
+//! the inner `SlopeCollision` passes (`correctSlopeCollision` is false for
+//! these kinds but the port's `tile_collision` already resolves the ground
+//! ramps the throw lands on — the slope refinement is the recorded stand-in
+//! gap, the `pirate_movement` precedent).
+//! The wet movement half is ported (S1-P-i57): [`light_movement`] integrates
+//! `wet_velocity` (`:20439-20446`, the `:17612-17655` post-collision factor),
+//! and [`flare_movement`]'s stuck branch halves `lastVelocity` when wet
+//! (`:18640-18643`) and adds the drag step (`:20439-20445`).
 
 use glam::Vec2;
 use tr_core::World;
@@ -138,42 +139,42 @@ pub(crate) fn effective_ai_style(p: &Projectile) -> u8 {
     }
 }
 
-/// The aiStyle-14 flight tail (`Projectile.cs:25142-25160` + the ±16 clamp
-/// `:25303-25306`): the 5-tick gravity delay, the ground friction with the
+/// The aiStyle-14 flight tail (`Projectile.cs:25387-25405` + the ±16 clamp
+/// `:25562-25565`): the 5-tick gravity delay, the ground friction with the
 /// ±0.01 snap, the `rotation += velocity.X * 0.1f`. The per-type heads run
 /// before it ([`glowstick_head`]); the bounce + integrate are
 /// [`light_movement`]'s (the C# runs them in `HandleMovement`, after the AI).
 fn glowstick_flight(p: &mut Projectile) {
-    // `:25144-25158` — the generic default arm (none of 50/53/473/515/870/
+    // `:25387-25405` — the generic default arm (none of 50/53/473/515/870/
     // 1089 matches the 261/277/378/483/538 per-type tails above it).
     p.ai[0] += 1.0;
     if p.ai[0] > 5.0 {
         p.ai[0] = 5.0;
         if p.vel.y == 0.0 && p.vel.x != 0.0 {
             p.vel.x *= 0.97;
-            // `:25151` — `(double)velocity.X > -0.01 && < 0.01`.
+            // `:25396` — `(double)velocity.X > -0.01 && < 0.01`.
             if p.vel.x > -0.01 && p.vel.x < 0.01 {
                 p.vel.x = 0.0;
             }
         }
         p.vel.y += 0.2;
     }
-    // `:25159` — `rotation += velocity.X * 0.1f`.
+    // `:25404` — `rotation += velocity.X * 0.1f`.
     p.rot += p.vel.x * 0.1;
-    // `:25303-25306` — the branch's closing Y clamp.
+    // `:25562-25565` — the branch's closing Y clamp.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
 }
 
-/// The aiStyle-14 per-type heads (`Projectile.cs:24832-24962`): the fairy's
+/// The aiStyle-14 per-type heads (`Projectile.cs:25065-25201`): the fairy's
 /// style flip, the spelunker counter, the sticky stick scan.
 ///
-/// The fairy's flip (`:24832-24835`) is observed on the tick AFTER the bounce
+/// The fairy's flip (`:25065-25068`) is observed on the tick AFTER the bounce
 /// set `ai[1] = 1` (HandleMovement runs after AI()). On the flip tick the C#
 /// sets `aiStyle = 170` but stays INSIDE the already-entered aiStyle-14 arm —
-/// the 14 tail still runs (`:25142-25160`); the 170 hover arm
-/// (`:36643-36645`) is a separate `else if` first reached NEXT tick. The port
+/// the 14 tail still runs (`:25387-25405`); the 170 hover arm
+/// (`:37256-37259`) is a separate `else if` first reached NEXT tick. The port
 /// models the persistent style in `local_ai[2]` (a spare slot — the C# 870
 /// never reads localAI[2]; the row keeps aiStyle 14 for the dispatch).
 fn glowstick_head(p: &mut Projectile, world: &World) {
@@ -182,8 +183,8 @@ fn glowstick_head(p: &mut Projectile, world: &World) {
 
 /// The W4-g78 spelunker attach context (research/77 §1): the pool-owned
 /// helper + the per-tick player/screen snapshot + the dust-request sink.
-/// `net_mode_ok` is the C# `Main.netMode != 2` gate (`Projectile.cs:24836` /
-/// `:27124`) — the WHOLE 473 counter block (not just the helper call) is
+/// `net_mode_ok` is the C# `Main.netMode != 2` gate (`Projectile.cs:25069` /
+/// `:27442`) — the WHOLE 473 counter block (not just the helper call) is
 /// server-skipped in C#; the unwired `None` path keeps the S1-P-i42
 /// unconditional counter (the documented SP form).
 pub(crate) struct SpelunkerSpot<'a> {
@@ -213,7 +214,7 @@ fn glowstick_head_inner(
     mut spot: Option<SpelunkerSpot<'_>>,
     rng: &mut dyn tr_core::loot::DropRng,
 ) {
-    // `:24832-24835` — 870: `ai[1] > 0` flips the style to 170. The bounce
+    // `:25065-25068` — 870: `ai[1] > 0` flips the style to 170. The bounce
     // that SETS `ai[1] = 1` runs in HandleMovement AFTER the AI, so the flip
     // is observed on the NEXT tick's head — exactly the C#'s order.
     if p.kind == FAIRY_GLOWSTICK && p.ai[1] > 0.0 && p.local_ai[2] == 0.0 {
@@ -221,11 +222,11 @@ fn glowstick_head_inner(
         // NOT an early return: the flip tick still runs the 14 tail below
         // (and the 14 per-type heads — none of 473/53 matches 870 anyway).
     }
-    // `:24836-24847` — 473: the 10-tick spelunker counter. W4-g78 wiring:
+    // `:25069-25081` — 473: the 10-tick spelunker counter. W4-g78 wiring:
     // with a `SpelunkerSpot` attached the counter-wrap runs the C# distance
     // gate + `AddSpotToCheck` (the helper's Next(4) draws ride the caller's
     // UpdateProjectiles stream); the C# `Main.netMode != 2` gate wraps the
-    // WHOLE block (`:24836`). The unwired `None` path keeps the S1-P-i42
+    // WHOLE block (`:25069`). The unwired `None` path keeps the S1-P-i42
     // unconditional counter (the SP form, the documented skip until the
     // dispatch swap lands — research/77 §1.1).
     if p.kind == SPELUNKER_GLOWSTICK && spot.as_ref().is_none_or(|s| s.net_mode_ok) {
@@ -245,7 +246,7 @@ fn glowstick_head_inner(
             }
         }
     }
-    // `:24911-24962` — 53: the stick scan. The box (`position`, 6x6) against
+    // `:25150-25201` — 53: the stick scan. The box (`position`, 6x6) against
     // every solid non-solidTop tile in the ±1/+2 cell window; an overlap
     // zeroes X and pins `velocity.Y = -0.2f` (the hover). The
     // `BreaksFromToyBreaker[53]` kill on a `BreaksToys` tile (740) is kept.
@@ -259,7 +260,7 @@ fn glowstick_head_inner(
                 let Some(t) = world.tile(tx, ty) else {
                     continue;
                 };
-                // `:24941` — `!nactive() || !tileSolid || tileSolidTop` skip.
+                // `:25180` — `!nactive() || !tileSolid || tileSolidTop` skip.
                 if !tr_core::tileobject::nactive(t)
                     || !tr_core::tiledata::TILE_SOLID.has(t.kind)
                     || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
@@ -268,7 +269,7 @@ fn glowstick_head_inner(
                 }
                 let rx = tx as f32 * 16.0;
                 let ry = ty as f32 * 16.0;
-                // `:24947` — the box overlap.
+                // `:25186` — the box overlap.
                 if p.pos.x + p.w > rx
                     && p.pos.x < rx + 16.0
                     && p.pos.y + p.h > ry
@@ -276,7 +277,7 @@ fn glowstick_head_inner(
                 {
                     p.vel.x = 0.0;
                     p.vel.y = -0.2;
-                    // `:24951-24954` — `BreaksFromToyBreaker[53]` (true,
+                    // `:25190-25193` — `BreaksFromToyBreaker[53]` (true,
                     // `ProjectileID.cs:189`) && `BreaksToys[tile.type]` (740,
                     // `TileID.cs:479`) → Kill.
                     if t.kind == 740 {

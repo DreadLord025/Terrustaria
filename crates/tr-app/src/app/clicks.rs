@@ -467,7 +467,7 @@ fn fits_ammo_slot(kind: u16) -> bool {
 ///
 /// Each arm applies the C# predicate its data allows; the per-arm comments
 /// name the gates whose data the port does not carry yet (ctx 4/32 favorite +
-/// container, the display doll's `AccSlots` for 24/38). The 5/16/19/20/38
+/// container, the display doll's `AccSlots` for 24). The 5/16/19/20/38
 /// gates (`prefix::can_have_prefixes`, `sortdata::PROJ_HOOK`,
 /// `buffs::is_vanity_pet`/`is_light_pet`, `TEDisplayDoll.AcceptedInWeaponSlot`)
 /// and the 17/18/39 arms DO carry their data
@@ -1305,8 +1305,16 @@ impl App {
             self.crafting_open,
         );
         let edit_chest = self.chest_editing();
-        if ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
-            || ui::bestiary::emote_button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+        // `Main.cs:43526` (`DrawEmoteBubblesButton`) / `:43581`
+        // (`DrawBestiaryIcon`): both hover claims require
+        // `!LocalPlayerHasPendingInventoryActions()`.
+        if !local_player_has_pending_inventory_actions(self)
+            && (ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+                || ui::bestiary::emote_button_hit(
+                    self.hud_pointer(),
+                    chest_or_shop_ui,
+                    edit_chest,
+                ))
         {
             return true;
         }
@@ -3568,22 +3576,18 @@ impl App {
             // `AddSortAndFilterButtons`).
             let (back, forward) = ui::bestiary_screen::page_buttons_rects(screen);
             if crate::ui::in_rect(mouse, back) {
+                // `OffsetLibraryByPages` -> `OffsetLibrary`
+                // (`UIBestiaryEntryGrid.cs:105-116`) calls only the grid's own
+                // `FillBestiarySpaceWithEntries` (`:37-71`), never
+                // `UIBestiaryTest.DeselectEntryButton` (`UIBestiaryTest.cs:338-346`,
+                // reached from Recalculate/UpdateBestiaryContents only) — a page
+                // turn keeps the selected entry and the info-page scroll.
                 self.bestiary_ui.page(-1, screen);
-                // `FillBestiarySpaceWithEntries` deselects on every page turn
-                // (`UIBestiaryTest.cs:335-343`) — K6-7. `FillInfoForEntry(null)`
-                // only clears the list (`UIBestiaryEntryInfoPage.cs:111-119`);
-                // `UIList.DrawSelf` then re-runs `Recalculate → UpdateScrollbar →
-                // SetView` every frame (`UIList.cs:177-184`, `:130-137`), and the
-                // empty list (`_innerListHeight = 0`) clamps `_viewPosition` to 0
-                // (`UIScrollbar.cs:72-78`) on the first draw — reset it here so
-                // the next selection does not clamp from a stale position.
-                self.deselect_bestiary_entry();
                 self.ui_left_press = false;
                 return;
             }
             if crate::ui::in_rect(mouse, forward) {
                 self.bestiary_ui.page(1, screen);
-                self.deselect_bestiary_entry();
                 self.ui_left_press = false;
                 return;
             }
@@ -3595,10 +3599,20 @@ impl App {
             // it takes the overlapping magnifier column first.
             if crate::ui::in_rect(mouse, cancel) {
                 let sound = self.bestiary_ui.search.cancel_click();
-                self.audio.play_menu(if sound == 11 { "Menu_Close" } else { "Menu_Tick" });
-                let contents = self.bestiary_ui.search.search_string.clone();
-                self.bestiary_ui.on_search_changed(&contents, &self.bestiary, screen);
-                self.deselect_bestiary_entry();
+                if sound == 11 {
+                    // `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:154-165`):
+                    // HasContents -> SetContents(null, forced) -> sound 11 ->
+                    // OnSearchContentsChanged -> UpdateBestiaryContents ->
+                    // DeselectEntryButton.
+                    self.audio.play_menu("Menu_Close");
+                    let contents = self.bestiary_ui.search.search_string.clone();
+                    self.bestiary_ui.on_search_changed(&contents, &self.bestiary, screen);
+                    self.deselect_bestiary_entry();
+                } else {
+                    // Empty/whitespace contents: only `SoundEngine.PlaySound(12)`;
+                    // no SetContents, so no rebuild and no deselect.
+                    self.audio.play_menu("Menu_Tick");
+                }
                 self.ui_left_press = false;
                 return;
             }
@@ -3684,6 +3698,7 @@ impl App {
         let edit_chest = self.chest_editing();
         if self.inventory_open
             && ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+            && !local_player_has_pending_inventory_actions(self)
         {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42458`), before
             // `IngameFancyUI.OpenUIState` (`:42459`, which clears the chat
@@ -4594,11 +4609,22 @@ impl App {
             let live = self
                 .npcs
                 .get(self.mouse_npc_index as usize)
-                .is_some_and(|n| n.kind.net_id() == self.mouse_npc_type);
+                .is_some_and(|n| n.hp > 0 && n.kind.net_id() == self.mouse_npc_type);
             if !live {
                 self.mouse_npc_index = -1;
                 self.mouse_npc_type = 0;
             }
+        }
+        // `Main.cs:46383-46386`: `if (PlayerInput.IgnoreMouseInterface) return;`
+        // before the right/left clicks (same summary as
+        // `journey_clicks::ignoring_mouse_interface`, `PlayerInput.cs:406-413`).
+        if (self.swing > 0.0
+            || self.reuse_delay > 0.0
+            || self.pending_item_reuse
+            || self.player.as_ref().is_some_and(|p| p.channel))
+            && !self.game_paused
+        {
+            return;
         }
         // `:45223-45227`: the right release drops the head, sound 12.
         if right_edge {
@@ -4613,11 +4639,18 @@ impl App {
         // `:45232-45236`: the click's world tile — `Main.MouseScreen` through
         // the zoom, plus the screen position, over 16. `PlayerInput.
         // SetZoom_World` (`:45232`): the RAW pointer/screen, not the HUD grid.
+        // `Main.cs:46398-46401`: `SetZoom_World`, then
+        // `(int)((ReverseGravitySupport(MouseScreen) + screenPosition) / 16f)` —
+        // the shared helper reproduces the two C# int truncations.
         let (sw, sh) = self.screen_size();
-        let world_x = self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom;
-        let world_y = self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom;
-        let x = (world_x / tr_core::TILE_PX) as i32;
-        let y = (world_y / tr_core::TILE_PX) as i32;
+        let world = crate::ui::world_hover::mouse_world_point(
+            self.mouse_pos,
+            self.camera,
+            self.zoom,
+            Vec2::new(sw, sh),
+        );
+        let x = (world.x / tr_core::TILE_PX) as i32;
+        let y = (world.y / tr_core::TILE_PX) as i32;
         // `:45237-45241`: the housing query (`mouseNPCType == 0`).
         if self.mouse_npc_type == 0 {
             let prioritized = self
@@ -4630,7 +4663,7 @@ impl App {
                 x,
                 y,
                 prioritized,
-                false,
+                self.world.unlocked_truffle_spawn,
                 &mut self.chat,
             );
             return;
@@ -4646,7 +4679,7 @@ impl App {
                 x,
                 y,
                 n as usize,
-                false,
+                self.world.unlocked_truffle_spawn,
                 &mut self.chat,
             );
             self.town_rooms = rooms;
@@ -4690,7 +4723,7 @@ impl App {
         // Gun duplicate gate (`HasItem(3384)`, `Player.cs:55894-55904` — the
         // 0..58 scan covers the grid + coin + ammo rows), the world's
         // difficulty/evil/seed flags. `master_mode` reads `Main.masterMode`
-        // (`Main.cs:2698`, `world.game_mode == 2`); the bag coins read the
+        // (`Main.cs:2897-2898`, `App::master_mode` = `Difficulty >= 3.0`); the bag coins read the
         // fresh-`SetDefaults` NPC value through the difficulty money curve
         // (`value_multiplier` below).
         let has_portal_gun = self
@@ -4700,7 +4733,7 @@ impl App {
             .chain(self.equip.ammo.iter())
             .any(|s| s.count > 0 && s.kind == 3384);
         let env = crate::boss_bags::BagEnv {
-            master_mode: self.world.game_mode == 2,
+            master_mode: self.master_mode(),
             crimson: self.world.crimson,
             remix: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             tenth_anniversary: self
@@ -9533,6 +9566,38 @@ mod tests {
         assert_eq!(pick_item_movement_action(15, &air, 0, &plain, None), 3);
         assert_eq!(pick_item_movement_action(15, &plain, 0, &air, None), 4);
         assert_eq!(pick_item_movement_action(15, &plain, 0, &mat, None), -1);
+    }
+
+    /// c0482-c0486: the ctx 5/16/19/20/38 arms gate the held item with the
+    /// C# predicates instead of accepting every non-air item.
+    #[test]
+    fn pick_item_movement_action_gates_reforge_hook_pet_and_doll_slots() {
+        let air = EMPTY_SLOT;
+        // 4 Iron Broadsword (prefixable, `useStyle 1`), 2 Dirt Block (no
+        // prefix, `useStyle 1`), 84 Grappling Hook (`shoot` 13 in
+        // `Main.projHook`), 15 Copper Watch (`useStyle 0`, `holdStyle 0`).
+        let sword = slot(4, 1);
+        let dirt = slot(2, 1);
+        let hook = slot(84, 1);
+        let watch = slot(15, 1);
+        // `:1493-1498` — `CanHavePrefixes() || air`.
+        assert_eq!(pick_item_movement_action(5, &sword, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(5, &dirt, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(5, &air, 0, &air, None), 1);
+        // `:1558-1563` — `Main.projHook[shoot]`.
+        assert_eq!(pick_item_movement_action(16, &hook, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(16, &sword, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(16, &air, 0, &air, None), 1);
+        // `:1582-1599` — `vanityPet`/`lightPet` over `buffType`; a buff-less
+        // item is refused in both rows.
+        assert_eq!(pick_item_movement_action(19, &dirt, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(19, &air, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(20, &dirt, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(20, &air, 0, &air, None), 1);
+        // `:1576-1580` — `TEDisplayDoll.AcceptedInWeaponSlot`.
+        assert_eq!(pick_item_movement_action(38, &sword, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(38, &watch, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(38, &air, 0, &air, None), 1);
     }
 
     /// A headless app with the inventory open and an open chest (index 0,

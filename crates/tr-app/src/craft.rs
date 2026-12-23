@@ -5,7 +5,7 @@
 //! `recipes_gen.rs` by `tools/gen_recipes.py` (see [`RECIPES`]).
 //!
 //! Item ids reference [`crate::registry`]; station ids are `TileID` values the
-//! player must stand near (`Player.AdjTiles`, `Player.cs:35661`).
+//! player must stand near (`Player.AdjTiles`, `Player.cs:35998`).
 //!
 //! Port notes: the C# runtime folds group members into a fake item id
 //! (`1000000 + groupIndex`, `Recipe.cs:409-416`) — the port's static tables
@@ -24,7 +24,9 @@
 //! container-projectile half (`NearbyChests.cs:44-60`; projectile types
 //! 525/960 -> -2, 734 -> -5) is ported in
 //! [`chests_in_range_with_projectiles`] (c0585) with the same `-5`
-//! Closed-Void-Bag guard; the App's craft callers still pass the tile-only
+//! Closed-Void-Bag guard; the App's craft clicks (`app/clicks.rs`) already
+//! pass the live projectile slots, while the HUD list's
+//! `App::craft_raw_and_owned` (`app/frame/draw.rs`) still calls the tile-only
 //! [`chests_in_range`] wrapper (cross-file wiring pending).
 
 use std::collections::HashMap;
@@ -42,7 +44,7 @@ use crate::registry;
 use tr_core::World;
 use tr_core::unified_random::UnifiedRandom;
 
-/// `Recipe.maxRequirements` (`Recipe.cs:16775`).
+/// `Recipe.maxRequirements` (`Recipe.cs:56`).
 pub(crate) const MAX_REQUIREMENTS: usize = 15;
 
 /// One crafting recipe: `createItem` + `requiredItem[]` + `requiredTile` +
@@ -73,12 +75,12 @@ pub(crate) struct Recipe {
     /// "for the worthy" seed's remix+good-world pair (`Recipe.cs:349-352`).
     pub(crate) need_mechdusa: bool,
     /// `alchemy` (`:88`) — auto-set by `AddRecipe` iff `requiredTile == 13`
-    /// (`:16722-16726`); gates the 1/3 ingredient discount at craft time
+    /// (`Recipe.cs:16725-16728`); gates the 1/3 ingredient discount at craft time
     /// (`GetIngredientCraftingDiscount`, `:214-228`).
     pub(crate) alchemy: bool,
     /// `notDecraftable` — the C# sets it on 140 authored rows
     /// (`Recipe.cs:1068-14995`, the potions/food/converts) AND on the 311
-    /// derived reverse platform/wall rows (`Recipe.cs:16665`/:16689); the
+    /// derived reverse platform/wall rows (`Recipe.cs:16667`/:16691); the
     /// craft direction ignores it.
     pub(crate) not_decraftable: bool,
     /// The derived reverse-row marker (`CreateReverseWallRecipes` /
@@ -173,130 +175,159 @@ impl RecipeGroups {
     pub(crate) const JELLYFISH: u16 = 33;
 }
 
-/// `RecipeGroup` (`RecipeGroup.cs:9-27`) — `SetupRecipeGroups`
-/// (`Recipe.cs:497-533`) verbatim; `id` is the registration order (the C#
-/// `RegisteredId`), `icon` is `Items[0]` (`GetPlaceholderItemType`),
-/// `members` is `ValidItems`/`Items`.
+/// `RecipeGroup` (`RecipeGroup.cs:9-27`) — the `SetupRecipeGroups` table in
+/// the C#'s registration order (`Recipe.cs:497-533`); `id` is the registration
+/// order (the C# `RegisteredId`), `key` quotes the C# constructor's
+/// descriptor / localization key (`"NPCName.Bird"`, `"ItemName.Wood"`,
+/// `"Misc.Balloon"`) or its `Lang.misc[i]` / `Lang.GetNPCNameValue(616)`
+/// argument, `name` is a short English DEBUG label only (the C# never stores
+/// one: `RecipeGroup.GetText` resolves `key` through `Language.GetText` +
+/// `CombineFormat.RecipeGroup`, `RecipeGroup.cs:13-36`; the localized text is
+/// resolved by `ui/crafting.rs::recipe_group_text`), `icon` is `Items[0]`
+/// (`GetPlaceholderItemType`), `members` is `ValidItems`/`Items`.
 pub(crate) struct RecipeGroupDef {
     pub(crate) id: u16,
+    #[allow(dead_code)] // the C# group key; ui/crafting.rs::recipe_group_text mirrors it (cross-file wiring)
+    pub(crate) key: &'static str,
     pub(crate) name: &'static str,
     pub(crate) icon: u16,
     pub(crate) members: &'static [u16],
 }
 
-/// All 34 registered groups, verbatim (`Recipe.cs:499-533`). The registration
-/// order is the id; member lists quote the C# call sites.
+/// All 34 registered groups in the C# registration order (`Recipe.cs:499-533`):
+/// `key` is the `RecipeGroup` ctor's first argument (descriptor key, or the
+/// `Lang.misc[i]` / `Lang.GetNPCNameValue` call), `name` the debug label; the
+/// registration order is the id; member lists quote the C# call sites.
 pub(crate) static GROUPS: &[RecipeGroupDef] = &[
     RecipeGroupDef {
         id: 0,
+        key: "NPCName.Bird",
         name: "Birds",
         icon: 2015,
         members: &[2015, 2016, 2017],
     },
     RecipeGroupDef {
         id: 1,
+        key: "NPCName.Scorpion",
         name: "Scorpions",
         icon: 2157,
         members: &[2157, 2156],
     },
     RecipeGroupDef {
         id: 2,
+        key: "NPCName.Squirrel",
         name: "Squirrels",
         icon: 2018,
         members: &[2018, 3563],
     },
     RecipeGroupDef {
         id: 3,
+        key: "Lang.misc[85]",
         name: "Bugs",
         icon: 3194,
         members: &[3194, 3192, 3193],
     },
     RecipeGroupDef {
         id: 4,
+        key: "Lang.misc[86]",
         name: "Ducks",
         icon: 2123,
         members: &[2123, 2122],
     },
     RecipeGroupDef {
         id: 5,
+        key: "Lang.misc[87]",
         name: "Butterflies",
         icon: 1998,
         members: &[1998, 2001, 1994, 1995, 1996, 1999, 1997, 2000],
     },
     RecipeGroupDef {
         id: 6,
+        key: "Lang.misc[88]",
         name: "Fireflies",
         icon: 1992,
         members: &[1992, 2004],
     },
     RecipeGroupDef {
         id: 7,
+        key: "Lang.misc[95]",
         name: "Snails",
         icon: 2006,
         members: &[2006, 2007],
     },
     RecipeGroupDef {
         id: 8,
+        key: "Lang.misc[105]",
         name: "Dragonflies",
         icon: 4334,
         members: &[4334, 4335, 4336, 4338, 4339, 4337],
     },
     RecipeGroupDef {
         id: 9,
+        key: "Lang.GetNPCNameValue(616)",
         name: "Turtles",
         icon: 4464,
         members: &[4464, 4465],
     },
     RecipeGroupDef {
         id: 10,
+        key: "Misc.Macaw",
         name: "Macaws",
         icon: 5212,
         members: &[5212, 5300],
     },
     RecipeGroupDef {
         id: 11,
+        key: "Misc.Cockatiel",
         name: "Cockatiels",
         icon: 5312,
         members: &[5312, 5313],
     },
     RecipeGroupDef {
         id: 12,
+        key: "Misc.CloudBalloon",
         name: "CloudBalloons",
         icon: 399,
         members: &[399, 1250],
     },
     RecipeGroupDef {
         id: 13,
+        key: "Misc.BlizzardBalloon",
         name: "BlizzardBalloons",
         icon: 1163,
         members: &[1163, 1251],
     },
     RecipeGroupDef {
         id: 14,
+        key: "Misc.SandstormBalloon",
         name: "SandstormBalloons",
         icon: 983,
         members: &[983, 1252],
     },
     RecipeGroupDef {
         id: 15,
+        key: "Misc.CritterGuides",
         name: "CritterGuides",
         icon: 4767,
         members: &[4767, 5453],
     },
     RecipeGroupDef {
         id: 16,
+        key: "Misc.NatureGuides",
         name: "NatureGuides",
         icon: 5309,
         members: &[5309, 5454],
     },
     RecipeGroupDef {
         id: 17,
+        key: "Misc.Seashells",
         name: "Seashells",
         icon: 2625,
         members: &[2625, 2626],
     },
     RecipeGroupDef {
         id: 18,
+        key: "Misc.Fruit",
         name: "Fruit",
         icon: 4009,
         members: &[
@@ -306,30 +337,35 @@ pub(crate) static GROUPS: &[RecipeGroupDef] = &[
     },
     RecipeGroupDef {
         id: 19,
+        key: "Misc.Balloon",
         name: "Balloons",
         icon: 3738,
         members: &[3738, 3736, 3737],
     },
     RecipeGroupDef {
         id: 20,
+        key: "ItemName.CobaltBar",
         name: "CobaltBar",
         icon: 381,
         members: &[381, 1184],
     },
     RecipeGroupDef {
         id: 21,
+        key: "ItemName.MythrilBar",
         name: "MythrilBar",
         icon: 382,
         members: &[382, 1191],
     },
     RecipeGroupDef {
         id: 22,
+        key: "ItemName.AdamantiteBar",
         name: "AdamantiteBar",
         icon: 391,
         members: &[391, 1198],
     },
     RecipeGroupDef {
         id: 23,
+        key: "Misc.GemCritter",
         name: "GemCritter",
         icon: 4838,
         members: &[
@@ -338,60 +374,70 @@ pub(crate) static GROUPS: &[RecipeGroupDef] = &[
     },
     RecipeGroupDef {
         id: 24,
+        key: "ItemName.MagicMirror",
         name: "MagicMirror",
         icon: 50,
         members: &[50, 3199],
     },
     RecipeGroupDef {
         id: RecipeGroups::WOOD,
+        key: "ItemName.Wood",
         name: "Wood",
         icon: 9,
         members: &[9, 619, 620, 621, 911, 1729, 2504, 2503, 5215],
     },
     RecipeGroupDef {
         id: RecipeGroups::STONE,
+        key: "ItemName.StoneBlock",
         name: "Stone",
         icon: 3,
         members: &[3, 61, 836, 409],
     },
     RecipeGroupDef {
         id: RecipeGroups::SAND,
+        key: "ItemName.SandBlock",
         name: "Sand",
         icon: 169,
         members: &[169, 408, 1246, 370, 3272, 3338, 3274, 3275],
     },
     RecipeGroupDef {
         id: RecipeGroups::IRON_BAR,
+        key: "ItemName.IronBar",
         name: "IronBar",
         icon: 22,
         members: &[22, 704],
     },
     RecipeGroupDef {
         id: RecipeGroups::SILVER_BAR,
+        key: "ItemName.SilverBar",
         name: "SilverBar",
         icon: 21,
         members: &[21, 705],
     },
     RecipeGroupDef {
         id: RecipeGroups::GOLD_BAR,
+        key: "ItemName.GoldBar",
         name: "GoldBar",
         icon: 19,
         members: &[19, 706],
     },
     RecipeGroupDef {
         id: 31,
+        key: "Lang.misc[51]",
         name: "Fragment",
         icon: 3458,
         members: &[3458, 3456, 3457, 3459],
     },
     RecipeGroupDef {
         id: 32,
+        key: "Lang.misc[38]",
         name: "PressurePlate",
         icon: 542,
         members: &[542, 852, 543, 541, 1151, 529, 853, 4261],
     },
     RecipeGroupDef {
         id: 33,
+        key: "Misc.Jellyfish",
         name: "Jellyfish",
         icon: 2436,
         members: &[2436, 2437, 2438],
@@ -432,7 +478,7 @@ impl Requirement {
 
 /// `Recipe.TileCountsAs` (`Recipe.SetupTileInheritance`, `Recipe.cs:559-571`):
 /// `(tile, countsAs)` — standing near `tile` also satisfies a `countsAs`
-/// station requirement (`Player.SetAdjTile`'s recursion, `Player.cs:35643-35659`).
+/// station requirement (`Player.SetAdjTile`'s recursion, `Player.cs:35980-35996`).
 pub(crate) static TILE_COUNTS_AS: &[(u16, u16)] = &[
     (96, 215),
     (17, 215),
@@ -445,7 +491,7 @@ pub(crate) static TILE_COUNTS_AS: &[(u16, u16)] = &[
     (304, 86),
 ];
 
-/// `TileID.Sets.CountsAsWaterForCrafting` (`TileID.cs:553`): the sink (172)
+/// `TileID.Sets.CountsAsWaterForCrafting` (`ID/TileID.cs:281`): the sink (172)
 /// and the water fountain (207) count as water sources.
 pub(crate) const COUNTS_AS_WATER: [u16; 2] = [172, 207];
 
@@ -516,13 +562,13 @@ fn station_accepts(clicked: u16, required: u16) -> bool {
     satisfies_station(required, clicked)
 }
 
-/// `Player.GetCraftingFilterForTile` (`Player.cs:33312-33335`): a clicked
+/// `Player.GetCraftingFilterForTile` (`Player.cs:33623-33643`): a clicked
 /// tile opens the crafting menu filtered to itself — the recipes that use
 /// the tile (the `TileUsedInRecipes` set, inherited through the
 /// `TileCountsAs` chains, `Recipe.cs:577-600`) get the station filter, the
 /// `CountsAsWaterForCrafting` tiles get the water filter, and the
 /// `TileID.Sets.DoesNotOpenCraftingMenuOnInteract` pair (215, 207 —
-/// `TileID.cs:552`) opens nothing.
+/// `ID/TileID.cs:279`) opens nothing.
 /// (The C# passes `(myX, myY)` and computes `baseOption` through
 /// `MapHelper.GetTileBaseOption` for the filter's `tileStyle` - c0583; the
 /// tile-only signature stays until the cross-file `style` field lands.)
@@ -567,7 +613,7 @@ fn satisfies_station(required: u16, kind: u16) -> bool {
     }
 }
 
-/// The `Player.AdjTiles` result (`Player.cs:35661-35699`): the active tile
+/// The `Player.AdjTiles` result (`Player.cs:35998-36037`): the active tile
 /// kinds in the reach region plus the liquid-source flags.
 pub(crate) struct Adjacent {
     pub(crate) tiles: Vec<u16>,
@@ -579,25 +625,26 @@ pub(crate) struct Adjacent {
     /// `player.adjLava` — `tile.liquid > 200` lava.
     pub(crate) lava: bool,
     /// `player.alchemyTable` — the alchemy-table tiles
-    /// (`Player.SetAdjTile`, `Player.cs:35647-35649`).
+    /// (`Player.SetAdjTile`, `Player.cs:35983-35986`).
     pub(crate) alchemy_table: bool,
 }
 
-/// `Player.tileRangeX` / `Player.tileRangeY` (`Player.cs:2496-2498`, the
+/// `Player.tileRangeX` / `Player.tileRangeY` (`Player.cs:2476-2482`, the
 /// statics the crafting reach is built from) after the per-tick writes and
 /// the `TileReachCheckSettings.Simple` clamp — the reach the adjacent-tile
 /// scan uses.
 ///
 /// The C#'s order per tick: `ResetEffects` resets the statics to the
-/// defaults (5 / 3, `Player.cs:18815-18816`/`:57113-57114`) and applies the
-/// Journey mode's Far Placement Range power (×2 and +8/+8, `:18818-18826`);
+/// defaults (5 / 3, `Player.cs:18916-18917`) and applies the
+/// Journey mode's Far Placement Range power (×2 and +8/+8, `:18918-18927`);
 /// `UpdateEquips` adds the Extendo Grip / the Architect's Gizmo Pack
-/// (+3/+2, `:13040-13044`); `ApplyEquipFunctional` adds the **equipped**
-/// Toolbox accessory (+1/+1, `:14955-14958`);
+/// (+3/+2, `Player.cs:13126-13130`); `ApplyEquipFunctional` adds the **equipped**
+/// Toolbox accessory (+1/+1, `Player.cs:15054-15058`, `currentItem.type == 1923`);
 /// `TileReachCheckSettings.GetRanges` clamps both to `TileReachLimit = 20`
-/// (`TileReachCheckSettings.cs:20-34`, `:84`); and
+/// (`DataStructures/TileReachCheckSettings.cs:16-20` for `Simple`, clamp
+/// `:32-42`); and
 /// `Player.AdjTiles` adds the artisan bread's `TB = 4` on top of the clamp
-/// (`:35671`).
+/// (`Player.cs:36008`).
 pub(crate) fn tile_reach(
     equipped_range_acc: bool,
     holding_toolbox: bool,
@@ -623,7 +670,7 @@ pub(crate) fn tile_reach(
     // `GetRanges`' `TileReachLimit` clamp (20).
     x = x.min(20);
     y = y.min(20);
-    // The artisan bread's `TB` (`Player.cs:35671`) — added after the clamp.
+    // The artisan bread's `TB` (`Player.cs:36008`) — added after the clamp.
     if ate_artisan_bread {
         x += 4;
         y += 4;
@@ -631,21 +678,22 @@ pub(crate) fn tile_reach(
     (x, y)
 }
 
-/// `Player.AdjTiles` (`Player.cs:35661`) with `TileReachCheckSettings.Simple`
-/// (`TileReachCheckSettings.cs:81-86`: the reach from [`tile_reach`],
-/// `GetRanges` clamped by `TileReachLimit = 20`; region math `:45-54`): the
+/// `Player.AdjTiles` (`Player.cs:35998`) with `TileReachCheckSettings.Simple`
+/// (`DataStructures/TileReachCheckSettings.cs:16-20`: the reach from
+/// [`tile_reach`], `GetRanges` `:28-51` clamped by `TileReachLimit = 20`;
+/// region math `:53-62`): the
 /// active tile kinds around the player hitbox and the liquid flags (the same
 /// region — the vanilla has no separate liquid radius; threshold
-/// `tile.liquid > 200`, `:35688-35693`).
+/// `tile.liquid > 200`, `Player.cs:36023-36034`).
 /// The hitbox extent is the live `Player.width`/`Player.height`
-/// (`TileReachCheckSettings.cs:53` reads `player.width`/`player.height`, not
+/// (`TileReachCheckSettings.cs:59/:61` reads `player.width`/`player.height`, not
 /// the `20`/`42` defaults): the mounted / portable-stool
 /// `base.height = 42 + HeightOffsetBoost` (`Player.cs:3281-3296`, `:29211`)
 /// and the transformation mounts' `PlayerSize` width therefore widen the
 /// vertical/horizontal reach the same way they do in the C#. The region is
 /// inclusive of `HX`/`HY`: `GetTileRegion` returns
 /// `new Rectangle(LX, LY, HX-LX, HY-LY)` and the XNA `Rectangle.Right` is
-/// `X + Width` (exclusive), so `Player.cs:35672`'s `i <= Right` scans
+/// `X + Width` (exclusive), so `Player.cs:36010`'s `i <= Right` scans
 /// `LX..=HX` — the same inclusive loop below (S1-L-11b).
 pub(crate) fn scan_adjacent(world: &World, player: &Player, reach: (i32, i32)) -> Adjacent {
     let (reach_x, reach_y) = reach;
@@ -667,12 +715,12 @@ pub(crate) fn scan_adjacent(world: &World, player: &Player, reach: (i32, i32)) -
                     if !adj.tiles.contains(&t.kind) {
                         adj.tiles.push(t.kind);
                     }
-                    // `Player.SetAdjTile` (`Player.cs:35646-35649`).
+                    // `Player.SetAdjTile` (`Player.cs:35980-35996`).
                     if t.kind == 355 || t.kind == 699 {
                         adj.alchemy_table = true;
                     }
                 }
-                // `TileID.Sets.CountsAsWaterForCrafting` (`:35685-35687`).
+                // `TileID.Sets.CountsAsWaterForCrafting` (`Player.cs:36018-36021`).
                 if t.active() && COUNTS_AS_WATER.contains(&t.kind) {
                     adj.water = true;
                 }
@@ -746,10 +794,10 @@ pub(crate) const CHEST_RANGE_PX: f32 = 600.0;
 /// The chest-bearing tile kinds the range scan's fast filter admits
 /// (`GetChestsInRangeOf` walks `Main.chest[]`; the authoritative "has a
 /// chest" test below is the store lookup): `TileID.Sets.BasicChest` =
-/// {21 `Containers`, 467 `Containers2`} (`TileID.cs:570`, `:671`/:1563) plus
-/// 88 `Dressers` (`TileID.cs:613`) — `WorldGen.PlaceDresserDirect` registers
+/// {21 `Containers`, 467 `Containers2`} (`ID/TileID.cs:315`) plus
+/// 88 `Dressers` (`ID/TileID.cs:613`) — `WorldGen.PlaceDresserDirect` registers
 /// its chest in `Main.chest[]` (`WorldGen.cs:58473`), so a dresser anchors a
-/// chest too. 341 is `LivingDemonFire` (`TileID.cs:1311`), never a chest.
+/// chest too. 341 is `LivingDemonFire` (`ID/TileID.cs:1119`), never a chest.
 pub(crate) const CHEST_TILES: [u16; 3] = [21, 467, 88];
 
 /// `NearbyChests.GetBanksInRangeOf`'s tile arm (`NearbyChests.cs:68-86`): the
@@ -810,10 +858,11 @@ fn projectile_container_index(kind: u16) -> Option<i32> {
 /// `Chest.cs:178-188`, the port's `chest::is_locked_or_in_use` with
 /// `player.chest`).
 ///
-/// This wrapper is the tile-only form the App's craft call sites still use
-/// (`app/clicks.rs`); the container-projectile half of
-/// `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:44-60`, c0585) lives in
-/// [`chests_in_range_with_projectiles`], which takes the projectiles slice.
+/// This wrapper is the tile-only form the App's HUD draw path still uses
+/// (`App::craft_raw_and_owned`, `app/frame/draw.rs`); the container-projectile
+/// half of `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:44-60`, c0585)
+/// lives in [`chests_in_range_with_projectiles`], which takes the projectiles
+/// slice (the App's craft clicks in `app/clicks.rs` already pass them).
 pub(crate) fn chests_in_range(
     world: &World,
     player: &Player,

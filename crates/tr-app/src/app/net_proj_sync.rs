@@ -10,23 +10,23 @@
 //!
 //! | site | C# | cadence |
 //! | --- | --- | --- |
-//! | spawn | `Projectile.cs:11096` (`NewProjectile` tail, after `FinalizeProjectile` + modifier) | one `27` per spawn, no site guard — `SendData` itself returns at `netMode == 0` (`NetMessage.cs:83-86`) |
-//! | kill | `Projectile.cs:77254-77257` (`Kill` tail) | one `29` per kill, guarded `owner == Main.myPlayer && Main.netMode != 0`; the position is the **entry** snapshot (`:70648` `Vector2 vector = base.position`), not the death position |
-//! | per-update | `Projectile.cs:17210-17244` (`Update` tail) | the `netUpdate`/`netSpam` budget: owner gate `:17210`, `netUpdate2` promotion `:17214-17217`, inactive spam reset `:17218-17221`, budget `< 60` / cost `+5` `:17224-17233`, refill `-1` `:17235-17238`, `netUpdate = false` tail `:17244` (and the pre-AI clear `:16772`) |
-//! | section recheck | `Projectile.cs:17246-17256` (`RecheckSectionsForSkippedUpdates`, host only `:17240-17243`) | one targeted `27` per player whose skipped flag is set and whose section became active |
-//! | AI immediate | `:23744`/`:23760`/`:23780` (bounce chains 7/494/150/151), `:52472` (golf), `:57818` (charm/quiver/necklace retarget), `:73866` (1037/1049), `:74845` (bobbers 99/1013/727/1014/1021/1048/1053/1054/1055/1057) | one `27` at the AI moment, ahead of the update-tail cadence block |
-//! | despawn mark | `Main.cs:37899-37906` (`TryDespawningProjectile_ModifyBeforeKill`) | `aiStyle == 16 && !hostile` → `ai[0] = 1000` + one `27`, before `Kill` |
+//! | spawn | `Projectile.cs:11033` (`NewProjectile` tail, after `modifier`) | one `27` per spawn, no site guard — `SendData` itself returns at `netMode == 0` (`NetMessage.cs:83-88`) |
+//! | kill | `Projectile.cs:71767-71785` (`Kill`; key-unchanged check `:71777`, send `:71782`) | one `29` per kill, guarded `owner == Main.myPlayer && Main.netMode != 0` (`:71780`); the position is the **entry** snapshot (`:71774` `Vector2 vector = position`), not the death position. `Despawn` (`:71742-71753`) sends `29` with `(key, NaN, NaN)` when `owner == Main.myPlayer` |
+//! | per-update | `Projectile.cs:17221-17249` (`Update` tail) | the `netUpdate`/`netSpam` budget: owner gate `:17221`, `netUpdate2` promotion `:17225-17228`, inactive spam reset `:17229-17232`, budget `< 60` / cost `+5` `:17235-17239`, refill `-1` `:17246-17249`, `netUpdate = false` tail `:17255` (and the pre-AI clear `:16782`) |
+//! | section recheck | `Projectile.cs:17258-17268` (`RecheckSectionsForSkippedUpdates`, host call `:17251-17254`) | one targeted `27` per player whose skipped flag is set and whose section became active |
+//! | AI immediate | `:23935` (bounce chains 7/494/150/151), `:53373` (golf), `:58784` (charm/quiver/necklace retarget), `:75300` (1037/1049), `:76373` (bobbers 99/1013/727/1014/1021/1048/1053/1054/1055/1057) | one `27` at the AI moment, ahead of the update-tail cadence block |
+//! | despawn mark | `Main.cs:38931-38938` (`TryDespawningProjectile_ModifyBeforeKill`) | `aiStyle == 16 && !hostile` → `ai[0] = 1000` + one `27`, before `Kill` |
 //!
-//! Writer bodies: `NetMessage.cs:776-841` (`case 27`: key, position, velocity,
+//! Writer bodies: `NetMessage.cs:782-851` (`case 27`: key, position, velocity,
 //! `(short)type`, the two `BitsByte` flags, then the non-zero ai/damage/
-//! knockBack/originalDamage fields in flag order), `:852-855` (`case 29`:
+//! knockBack/originalDamage fields in flag order), `:860-863` (`case 29`:
 //! `number` = key, `Vector2(number2, number3)` = the entry position).
-//! Broadcast tail `NetMessage.cs:1774-1800`: `flag3` (`type == 12 ||
-//! Main.projPet[type] || aiStyle == 11 || netImportant`, `:1777`) exempts the
+//! Broadcast tail `NetMessage.cs:1879-1905`: `flag3` (`type == 12 ||
+//! Main.projPet[type] || aiStyle == 11 || netImportant`, `:1882`) exempts the
 //! projectile from section culling and clears its skipped flags; otherwise a
 //! client with an inactive section is skipped and remembered
-//! (`netSyncSkippedForPlayer`, `Projectile.cs:386`). A targeted send clears
-//! that player's flag (`NetMessage.cs:1821-1823`).
+//! (`netSyncSkippedForPlayer`, `Projectile.cs:389`). A targeted send clears
+//! that player's flag (`NetMessage.cs:1926-1928`).
 //!
 //! # Wiring status (S1-I-4d SWAP)
 //!
@@ -74,12 +74,13 @@ pub(crate) enum ProjSend {
         state: net::ProjectileState,
         client: u8,
     },
-    /// `SendData(29, -1, -1, null, key, x, y)` — the entry-position despawn.
+    /// `SendData(29, -1, -1, null, key, x, y)` — the kill/despawn `29`
+    /// (`Kill` carries the entry position, `Despawn` carries `(NaN, NaN)`).
     Kill { key: i32, x: f32, y: f32 },
 }
 
 /// The per-slot net bookkeeping the C# carries on each `Projectile`
-/// (`Projectile.cs:766-769`'s `SetDefaults` clear, `:386`'s skipped array).
+/// (`Projectile.cs:781-784`'s `SetDefaults` clear, `:389`'s skipped array).
 #[derive(Clone, Debug)]
 struct SlotNet {
     /// `this.netUpdate` — an AI arm dirtied the slot this tick.
@@ -88,7 +89,7 @@ struct SlotNet {
     net_update2: bool,
     /// `this.netSpam` — the send budget (cost 5, cap 60, refill 1/tick).
     net_spam: i32,
-    /// `netSyncSkippedForPlayer[255]` (`Projectile.cs:386`).
+    /// `netSyncSkippedForPlayer[255]` (`Projectile.cs:389`).
     sync_skipped: [bool; 255],
 }
 
@@ -119,11 +120,11 @@ impl Default for ProjSync {
     }
 }
 
-/// The `case 27` body's field snapshot (`NetMessage.cs:776-841`): the key,
+/// The `case 27` body's field snapshot (`NetMessage.cs:782-851`): the key,
 /// position/velocity, `(short)type`, and the flag-gated ai/damage fields.
 /// The `(short)` casts are C# unchecked truncations — Rust `as i16` matches.
-/// `bannerIdToRespondTo` rides as `(ushort)` when non-zero (`:789-793`,
-/// `:824`) — the spawn site fills the pool field.
+/// `bannerIdToRespondTo` rides as `(ushort)` when non-zero (`:797-800`,
+/// `:830-833`) — the spawn site fills the pool field.
 pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileState {
     let p = &pool.slots()[slot];
     net::ProjectileState {
@@ -145,11 +146,11 @@ pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileSta
     }
 }
 
-/// `flag3` (`NetMessage.cs:1777`): the section-culling exemption —
+/// `flag3` (`NetMessage.cs:1882`): the section-culling exemption —
 /// `type == 12 || Main.projPet[type] || aiStyle == 11 || netImportant`.
 /// `proj_pet` is a parameter so the pure tests can pin each leg; the live
 /// callers pass `crate::projectile::proj_pet(kind)` (the verbatim
-/// `Main.projPet` table, `Main.cs:8728-8852` — W4-g52).
+/// `Main.projPet` table, `Main.cs:9014-9138` — W4-g52).
 pub(crate) fn sync_ignores_sections(
     kind: u16,
     proj_pet: bool,
@@ -169,11 +170,11 @@ impl ProjSync {
         }
     }
 
-    /// The spawn site (`Projectile.cs:11096`): `NewProjectile`'s tail sends
+    /// The spawn site (`Projectile.cs:11033`): `NewProjectile`'s tail sends
     /// one `27` for the fresh slot, unguarded at the site — the only gate is
-    /// `SendData`'s own `netMode == 0` return (`NetMessage.cs:83-86`). The
-    /// send rides **after** `FinalizeProjectile` and the modifier, so the
-    /// caller invokes this once the slot is fully set up.
+    /// `SendData`'s own `netMode == 0` return (`NetMessage.cs:83-88`). The
+    /// send rides **after** `modifier`, so the caller invokes this once the
+    /// slot is fully set up.
     pub(crate) fn spawn_sync(
         &mut self,
         pool: &ProjectilePool,
@@ -193,11 +194,63 @@ impl ProjSync {
         Some(ProjSend::Sync(state_of(pool, slot)))
     }
 
-    /// The kill site (`Projectile.cs:77254-77257`): `Kill`'s tail sends one
-    /// `29` when `owner == Main.myPlayer && Main.netMode != 0`. `entry_pos`
-    /// is the position snapshot taken at `Kill`'s entry (`:70648`) — the
-    /// death effects may move the projectile before the send, and the wire
-    /// carries the **entry** position regardless.
+    /// The despawn site (`Projectile.cs:71742-71753`, `Despawn`):
+    /// `OnKillOrDespawn(); active = false; if (owner == Main.myPlayer)
+    /// NetMessage.TrySendData(29, -1, -1, null, key, float.NaN, float.NaN);`
+    /// (no explicit netMode test at the site — `SendData` returns at
+    /// `netMode == 0`, `NetMessage.cs:83-88`). Receivers see the NaN position
+    /// and silently clear `active` without the `Kill` effects
+    /// (`MessageBuffer.cs:1910-1918`), unlike the finite-position `29`.
+    pub(crate) fn despawn_sync(
+        &mut self,
+        pool: &ProjectilePool,
+        slot: usize,
+        local_id: u8,
+        net_mode: u8,
+    ) -> Option<ProjSend> {
+        let p = &pool.slots()[slot];
+        if net_mode == NET_SP || !owned_locally(p.owner, local_id, net_mode) {
+            return None;
+        }
+        self.slots[slot] = SlotNet::default();
+        Some(ProjSend::Kill {
+            key: pool.key_of(slot),
+            x: f32::NAN,
+            y: f32::NAN,
+        })
+    }
+
+    /// The `Kill` key-unchanged gate (`Projectile.cs:71773-71777`):
+    /// `ProjectileKey projectileKey = key; ... if ((int)projectileKey ==
+    /// (int)key)`. Returns `None` when the slot's key no longer equals
+    /// `key_before` (the slot was recycled during the kill hooks), otherwise
+    /// delegates to [`Self::kill_sync`].
+    pub(crate) fn kill_sync_checked(
+        &mut self,
+        pool: &ProjectilePool,
+        slot: usize,
+        key_before: i32,
+        entry_pos: (f32, f32),
+        local_id: u8,
+        net_mode: u8,
+    ) -> Option<ProjSend> {
+        if pool.key_of(slot) != key_before {
+            return None;
+        }
+        self.kill_sync(pool, slot, entry_pos, local_id, net_mode)
+    }
+
+    /// The kill site (`Projectile.cs:71767-71785`, `Kill`): `Kill` snapshots
+    /// `key` (:71773) and `position` (:71774), runs `OnKillOrDespawn` +
+    /// `Kill_Inner`, and only when the key is unchanged (:71777) clears
+    /// `active` and sends one `29` if `owner == Main.myPlayer && Main.netMode
+    /// != 0` (:71780-71783). `entry_pos` is the position snapshot taken at
+    /// `Kill`'s entry (:71774) — the death effects may move the projectile
+    /// before the send, and the wire carries the **entry** position
+    /// regardless. `local_id` is THIS machine's `Main.myPlayer` (0 on the
+    /// port's listen host) and the owner gate is [`owned_locally`], matching
+    /// `update_cadence` (on the vanilla server `Main.myPlayer == 255`, so
+    /// host-owned owner-255 bodies send too).
     pub(crate) fn kill_sync(
         &mut self,
         pool: &ProjectilePool,
@@ -207,11 +260,11 @@ impl ProjSync {
         net_mode: u8,
     ) -> Option<ProjSend> {
         let p = &pool.slots()[slot];
-        if p.owner != local_id || net_mode == NET_SP {
+        if net_mode == NET_SP || !owned_locally(p.owner, local_id, net_mode) {
             return None;
         }
         // The slot's bookkeeping dies with it (`SetDefaults` clears on the
-        // next spawn, `Projectile.cs:766-769`); the C# leaves the fields on
+        // next spawn, `Projectile.cs:781-784`); the C# leaves the fields on
         // the dead object, but nothing reads them before the next defaults.
         self.slots[slot] = SlotNet::default();
         Some(ProjSend::Kill {

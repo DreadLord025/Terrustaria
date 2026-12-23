@@ -239,6 +239,10 @@ pub(crate) fn fire(
         match kind {
             // `:48002-48008` — the Minishark 98 / Megashark 533.
             98 | 533 => vec![spread_shot(&frame, proj, rng, -40, 41, 0.01)],
+            // `:48009-48022` — the Snowball Cannon 1319 (useAmmo Snowball 949)
+            // and the Nail Gun 3107 (useAmmo NailFriendly 3108): ±40×0.02. Both
+            // are non-bullet ammo, so `editing.rs` must route them here first.
+            1319 | 3107 => vec![spread_shot(&frame, proj, rng, -40, 41, 0.02)],
             // `:48136-48147` — the Gatligator 2270.
             2270 => vec![gatligator(&frame, proj, rng)],
             // `:48148-48156` — the Pew-matic Horn 5117.

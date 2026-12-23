@@ -3,30 +3,30 @@
 //! recorded the tail as inert-unported ("the ai[2] bits stay 0"); this
 //! round censused the WRITER and found it unclaimed-small: the producer
 //! is NOT item-use — it is the per-tick `Player.Update_HarpyCharm`
-//! accessory scan (`Player.cs:24565` → `:28436-28490`), so the whole
+//! accessory scan (`Player.cs:24743` → `:28651-28715`), so the whole
 //! chain ports together (the F3 "row+arm together" pattern applied to
 //! producer+tail).
 //!
 //! The chain, in the C#'s own order:
-//! 1. the equip grants (`ApplyEquipFunctional` `Player.cs:14490-14493`
-//!    6166 Harpy Charm / `:14588-14592` 6180 Seraph Necklace /
-//!    `:14593-14598` 6181 Phoenix Quiver) arm `accHarpyCharm` (+ the
+//! 1. the equip grants (`ApplyEquipFunctional` `Player.cs:14585`
+//!    6166 Harpy Charm / `:14682` 6180 Seraph Necklace /
+//!    `:14687` 6181 Phoenix Quiver) arm `accHarpyCharm` (+ the
 //!    seraph/phoenix halves); `ResetEffects` clears them per tick
-//!    (`:18471-18472`, `:18609`) — the port's `player.rs` arms.
-//! 2. [`update_harpy_charm`] (`Player.cs:28436-28446`): the cooldown
+//!    (`:18572-18573`) — the port's `player.rs` arms.
+//! 2. [`update_harpy_charm`] (`Player.cs:28651-28662`): the cooldown
 //!    decrements while positive, else [`harpy_charm_effect`] runs.
-//! 3. [`harpy_charm_effect`] (`:28448-28490`): the 1000-slot scan picks
+//! 3. [`harpy_charm_effect`] (`:28664-28715`): the 1000-slot scan picks
 //!    the owner's NEAREST uncharmed aiStyle-1 arrow 400..1200 px out
 //!    with a 1600-px line-of-sight target, then [`apply_harpy_charm`].
-//! 4. [`apply_harpy_charm`] (`Projectile.cs:57796-57824`): the π turn
+//! 4. [`apply_harpy_charm`] (`Projectile.cs:58762-58799`): the π turn
 //!    toward the target, the ai[2] bit writes (HarpyCharmed +
 //!    PhoenixQuivered/SeraphNecklaced per the itemID), the 300-tick
-//!    timeLeft cap. The `NetMessage.SendData(27)` (`:57818`) folds to
+//!    timeLeft cap. The `NetMessage.SendData(27)` (`:58784`) folds to
 //!    `net_update = true` (the pool's sync convention); the
-//!    `ParticleOrchestrator` request (`:57819-57823`) spawns no port
+//!    `ParticleOrchestrator` request (`:58794-58798`) spawns no port
 //!    particle layer, but its cue and its `Main.rand` draws are kept —
 //!    see [`apply_harpy_charm`].
-//! 5. [`charm_tail`] (`Projectile.cs:57769-57793`): the AI_001 tail —
+//! 5. [`charm_tail`] (`Projectile.cs:58735-58759`): the AI_001 tail —
 //!    while charmed-and-unconsumed, the per-sub-step π turn toward the
 //!    1600-px LOS target, the <1 normalize and the <12 ×1.05 accel; a
 //!    lost target sets the Consumed bit (the charm is spent).
@@ -36,7 +36,7 @@
 //!    HarpyCharmed on ai[2] + `netUpdate` (the arrow is spent on impact).
 //!
 //! The ai[2] bits are the `AI_001_Features` FloatIntUnion
-//! (`Projectile.cs:239-290`): bit 0 HarpyCharmed, bit 1
+//! (`Projectile.cs:242-293`): bit 0 HarpyCharmed, bit 1
 //! HarpyCharmConsumed, bit 2 PhoenixQuivered, bit 3 SeraphNecklaced —
 //! the low four mantissa bits of the f32, so the small-integer bit
 //! patterns survive the float round-trip exactly (1.4e-45 .. 1.1e-44,
@@ -64,20 +64,20 @@
 //! `play_at` (draw-free, and its "Item39"/"Item20" cues are not in the
 //! bank; the real names are "Item_39"/"Item_20"). The PhoenixQuivered
 //! dust gate
-//! (`Projectile.cs:54005-54011`, the `Next(3)` + the
+//! (`Projectile.cs:54944-54951`, the `Next(3)` + the
 //! `NextVector2Circular(3,3)` pair + the `NextFloat` scale) is a
 //! separate draw site the bits feed; it stays SKIPPED with the dust
 //! layer (the ai001_a/b/c/d/e convention — the 26f riders census row),
 //! so the bit-2 write is state-only here.
 //!
 //! Wiring: [`charm_tail`] rides the END of every aiStyle-1 flight body
-//! (after the `flag8` clamp `:57753-57768`, before the movement — the
-//! C#'s `:57769` slot): the generic `ai_style1_flight`, the slice-A/D/E
+//! (after the `flag8` clamp `:58718-58734`, before the movement — the
+//! C#'s `:58735` slot): the generic `ai_style1_flight`, the slice-A/D/E
 //! `finish` tails, `special_arrows::step`, the moonlord `finish_flight`
 //! and the darts step. The early-return paths (the 709 age kill, the
 //! 640 settle kill, the 442 arrival) skip it exactly as the C# `return`
-//! exits AI_001 before `:57769`. The producer rides `update_player`
-//! after `update_snake_band` (the C# `:24565` < `:24567` order — the
+//! exits AI_001 before `:58735`. The producer rides `update_player`
+//! after `update_snake_band` (the C# `:24743` < `:24745` order — the
 //! port's split-frame fold, the `grant_ammo_mastery` precedent).
 
 use glam::Vec2;
@@ -91,13 +91,13 @@ use crate::projectile::{
     Projectile, ProjectilePool,
 };
 
-/// `AI_001_Features.HarpyCharmed` — bit 0 (`Projectile.cs:243-253`).
+/// `AI_001_Features.HarpyCharmed` — bit 0 (`Projectile.cs:246-256`).
 pub(crate) const HARPY_CHARMED: u32 = 1 << 0;
-/// `AI_001_Features.HarpyCharmConsumed` — bit 1 (`:255-265`).
+/// `AI_001_Features.HarpyCharmConsumed` — bit 1 (`:258-268`).
 pub(crate) const HARPY_CHARM_CONSUMED: u32 = 1 << 1;
-/// `AI_001_Features.PhoenixQuivered` — bit 2 (`:267-277`).
+/// `AI_001_Features.PhoenixQuivered` — bit 2 (`:270-280`).
 pub(crate) const PHOENIX_QUIVERED: u32 = 1 << 2;
-/// `AI_001_Features.SeraphNecklaced` — bit 3 (`:279-289`).
+/// `AI_001_Features.SeraphNecklaced` — bit 3 (`:282-292`).
 pub(crate) const SERAPH_NECKLACED: u32 = 1 << 3;
 
 /// The `FloatIntUnion` read: the ai[2] float's bit pattern.
@@ -115,11 +115,11 @@ enum CharmAudio<'a> {
     Jitter(&'a mut Audio),
 }
 
-/// `Player.Update_HarpyCharm` (`Player.cs:28436-28446`): the cooldown
+/// `Player.Update_HarpyCharm` (`Player.cs:28651-28662`): the cooldown
 /// decrements while positive; at zero the effect scan runs. Called from
-/// `Player.Update`'s `Main.myPlayer == i` block (`:24558-24570`), between
-/// `Update_SnappingStone` (`:24564`, unported — the snapping-stone lane)
-/// and `Update_AmmoCycler` (`:24566`). `rng` is the `UpdatePlayers`
+/// `Player.Update`'s `Main.myPlayer == i` block (`:24736-24748`), between
+/// `Update_SnappingStone` (`:24742`, unported — the snapping-stone lane)
+/// and `Update_AmmoCycler` (`:24744`). `rng` is the `UpdatePlayers`
 /// stream `Main.rand` (the landed charm's `Spawn_HarpyCharm` draws,
 /// `ParticleOrchestrator.cs:529-561`); `audio` plays its cue (`:512`).
 ///
@@ -147,13 +147,13 @@ pub(crate) fn update_harpy_charm(
 }
 
 /// C#-faithful entry point of `Player.Update_HarpyCharm` (`Player.cs:
-/// 28436-28446`): identical to [`update_harpy_charm`] but threads
+/// 28651-28662`): identical to [`update_harpy_charm`] but threads
 /// `&mut Audio`, so the landed `Spawn_HarpyCharm` cue plays through
 /// `Audio::play_use_sound` and burns the case-2 `Main.rand.Next(-6, 7)`
 /// pitch draw (`LegacySoundPlayer.cs:631-633`) on `rng` BEFORE the
 /// particle loops (`ParticleOrchestrator.cs:512` precedes `:514-561`).
-/// Cross-file remainder (F470 report): `world_sim/player.rs:1587` and
-/// `:2768` still pass `&app.audio` to the legacy entry and must pass
+/// Cross-file remainder (F470 report): `world_sim/player.rs:1617` and
+/// `:2302` still pass `&app.audio` to the legacy entry and must pass
 /// `&mut app.audio` to this one.
 #[allow(dead_code)] // cross-file call sites in world_sim/player.rs pending (F470)
 pub(crate) fn update_harpy_charm_mut(

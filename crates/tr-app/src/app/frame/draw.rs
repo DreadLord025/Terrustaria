@@ -1475,8 +1475,23 @@ impl App {
                         Some(m) => m.settings.mouse_color,
                         None => settings.mouse_color,
                     };
-                    // `Main.CursorColor()` (`Main.cs:53927-53947`): the cursor fade pulse.
-                    self.cursor.update();
+                    // `Main.CursorColor()` (`Main.cs:53927-53947`) runs from
+                    // `DoUpdate_AnimateCursorColors` (`Main.cs:18493-18495`),
+                    // once per accepted 60 Hz `Main.Update` after the capture
+                    // gate (`Main.cs:17161-17165`) and the focus-pause return
+                    // (`Main.cs:17402-17413`, `wantsToPause3` — the
+                    // `focus_paused_now` predicate). Feed the frame's accepted
+                    // step, zeroed on either early return.
+                    let cursor_dt = if !self.capture.is_capturing()
+                        && (self.window_focused
+                            || settings.play_when_unfocused
+                            || !matches!(self.net, crate::app::NetRole::Off))
+                    {
+                        dt
+                    } else {
+                        0.0
+                    };
+                    self.cursor.tick(cursor_dt);
                     // `TileLightScanner.Update()`: one `NextSeed()` per frame, then
                     // `WithModifier(x, y)` per tile (done inside the scanner).
                     let mut light_rng = tr_core::tile_light::FastRandom::new(self.light_rng_seed);
@@ -1504,10 +1519,10 @@ impl App {
                         );
                     // `Main.ForcedMinimumZoom` (`Main.cs:61989-61994`) splits
                     // the two view matrices (S1-B-5). Hoisted above the light
-                    // params because `Main.waterStyle` is written by
-                    // `RenderWater`/`DrawWaters` BEFORE `LightTiles`
-                    // (`Main.cs:57378`, `:62145`), so the engine reads the
-                    // CURRENT frame's style, not the previous one.
+                    // params because the light pass reads the PREVIOUS
+                    // frame's stored `Main.waterStyle` — `LightTiles` runs at
+                    // `Main.cs:63850`, BEFORE `DrawWaters` (`:64005`) writes
+                    // the current frame's style (`Main.cs:57475`).
                     // Each `SpriteViewMatrix.Rebuild` snaps its own zoom to
                     // 1/128 with banker's rounding (`SpriteViewMatrix.cs:149`,
                     // `c0127`): `bg_zoom` and `world_zoom` snap independently
@@ -1534,10 +1549,12 @@ impl App {
                         water_style_now = n.min(14);
                     }
                     // `Main.waterStyle = Main.CalculateWaterStyle()`
-                    // (`Main.cs:57475`): the STORED static the
-                    // `TeleportEffect` style-5 arm reads (research/116
-                    // gap 4) — written here at the C# position.
-                    *water_style = water_style_now as i32;
+                    // (`Main.cs:57475`) is only replaced by `DrawWaters`
+                    // (`Main.cs:64005`), AFTER `Lighting.LightTiles`
+                    // (`Main.cs:63850`): the light pass reads the style stored
+                    // by the PREVIOUS frame, and the write below lands the
+                    // current one for the next frame.
+                    let prev_water_style = *water_style;
                     let params = LightParams {
                         sky: sky_light,
                         // `TileLightScanner.cs:3245`:
@@ -1591,10 +1608,10 @@ impl App {
                         // grants above; `TR_SHOW_INVISIBLE=1` still pins it on.
                         draw_invisible_walls: show_invisible,
                         // `Main.waterStyle` (`LightingEngine.cs:147`): the
-                        // current frame's `DrawWaters`/`RenderWater` write
-                        // (`Main.cs:57378`), read by `LightTiles` at
-                        // `Main.cs:62145`.
-                        water_style: water_style_now as u8,
+                        // stored style `LightTiles` reads at `Main.cs:63850`,
+                        // written by the PREVIOUS frame's `DrawWaters`
+                        // (`Main.cs:57475`/`:64005`), not the current one.
+                        water_style: prev_water_style as u8,
                         // `SceneState.UpdateLightDecay` (`:255-281`).
                         air_light_decay: scene_state.air_light_decay,
                         solid_light_decay: scene_state.solid_light_decay,
@@ -1607,6 +1624,14 @@ impl App {
                         blackout: player.as_ref().is_some_and(|p| p.blackout),
                         headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                     };
+                    // `Main.waterStyle = Main.CalculateWaterStyle()`
+                    // (`Main.cs:57475`): the stored static the
+                    // `TeleportEffect` style-5 arm reads (research/116
+                    // gap 4), parked right after the light params so the
+                    // light pass above still saw the previous frame's value
+                    // like the C# order (`LightTiles` `:63850` before
+                    // `DrawWaters` `:64005`).
+                    *water_style = water_style_now as i32;
                     // S1-G-13 consumers: park the frame's ambient light
                     // parameters for the capture chunk render
                     // (`Main.DrawCapture`'s `Lighting.LightTiles`,

@@ -71,33 +71,33 @@ pub enum Page {
     // The P5 settings sub-screens, keyed by their vanilla `menuMode` (the tasks
     // fill their rows in; Task 1 registers the pages so `TR_PAGE=<menuMode>`
     // can screenshot each one as it lands):
-    /// menuMode 26 (`Main.cs:50362`).
+    /// menuMode 26 (`Main.cs:51732`).
     Volume,
-    /// menuMode 28 (`Main.cs:50381`).
+    /// menuMode 28 (`Main.cs:51751`).
     Parallax,
-    /// menuMode 1125 (`Main.cs:50242`).
+    /// menuMode 1125 (`Main.cs:51612`).
     Cursor,
-    /// menuMode 25 (`Main.cs:50318`).
+    /// menuMode 25 (`Main.cs:51688`).
     CursorColor,
-    /// menuMode 252 (`Main.cs:50340`).
+    /// menuMode 252 (`Main.cs:51710`).
     BorderColor,
-    /// menuMode 111 (`Main.cs:50169`).
+    /// menuMode 111 (`Main.cs:51538`).
     Resolution,
-    /// menuMode 2008 (`Main.cs:50097`).
+    /// menuMode 2008 (`Main.cs:51466`).
     Effects,
-    /// menuMode 1213 (`Main.cs:48493`).
+    /// menuMode 1213 (`Main.cs:49839`).
     Language,
-    /// menuMode 1212 (`Main.cs:48458`).
+    /// menuMode 1212 (`Main.cs:49804`).
     LanguageInitial,
-    /// menuMode 1127 (`Main.cs:50638`).
+    /// menuMode 1127 (`Main.cs:51986`).
     Controls,
-    /// menuMode 27 (`Main.cs:50501`) — unreachable upstream, `TR_PAGE=27` only.
+    /// menuMode 27 (`Main.cs:51861`) — unreachable upstream, `TR_PAGE=27` only.
     Keybindings,
-    /// menuMode 272727 (`Main.cs:50401`) — unreachable upstream, `TR_PAGE=272727` only.
+    /// menuMode 272727 (`Main.cs:51771`) — unreachable upstream, `TR_PAGE=272727` only.
     MapKeys,
-    /// menuMode 13 (`Main.cs:50737`).
+    /// menuMode 13 (`Main.cs:52055`).
     JoinIp,
-    /// menuMode 131 (`Main.cs:50884`).
+    /// menuMode 131 (`Main.cs:52263`).
     JoinPort,
     /// menuMode 30 (`Main.cs:50005-50070`). DEVIATION (AUDIT 3 c0762): its
     /// Back/Escape runs `ExitServerPasswordMenu` (`Main.cs:50061-50065` ->
@@ -119,23 +119,23 @@ pub enum Page {
     // `Main.DrawMenu` still renders as rows when the modern 888 front-end is
     // not the live state (Task 5). Their nav runs through the actions, not
     // `parent()` (the confirms have no Back row; see [`Menu::parent`]).
-    /// menuMode 5 (`Main.cs:49420`): the `Delete {player}?` confirm.
+    /// menuMode 5 (`Main.cs:50766`): the `Delete {player}?` confirm.
     ConfirmDeletePlayer,
-    /// menuMode 9 (`Main.cs:49674`): the `Delete {world}?` confirm.
+    /// menuMode 9 (`Main.cs:51039`): the `Delete {world}?` confirm.
     ConfirmDeleteWorld,
-    /// menuMode 40 (`Main.cs:49440`): the `Discard your new player?` confirm.
+    /// menuMode 40 (`Main.cs:50806`): the `Discard your new player?` confirm.
     ConfirmDiscard,
-    /// menuMode 3000 (`Main.cs:49693`): the credits' single Back row.
+    /// menuMode 3000 (`Main.cs:51058`): the credits' single Back row.
     Credits,
-    /// W4-g22 DOC-SWEEP — menuMode 200 (`Main.cs:48827-48861`): the
+    /// W4-g22 DOC-SWEEP — menuMode 200 (`Main.cs:50172-50206`): the
     /// world-load failure WITH a `.bak` (`WorldGen.playWorldCallBack`,
-    /// `WorldGen.cs:6782-6785`) — "Load failed!" header, "Load Backup"
+    /// `WorldGen.cs:6718-6737`) — "Load failed!" header, "Load Backup"
     /// and "Cancel" rows.
     LoadFailedBackup,
-    /// W4-g22 DOC-SWEEP — menuMode 201 (`Main.cs:48862-48880`): the
-    /// world-load failure WITHOUT a `.bak` (`WorldGen.cs:6786-6789`) —
+    /// W4-g22 DOC-SWEEP — menuMode 201 (`Main.cs:50207-50225`): the
+    /// world-load failure WITHOUT a `.bak` (`WorldGen.cs:6728-6735`) —
     /// "Load failed!" header, the non-clickable "No backup found" row
-    /// (`array[1] = true`, `:48867`) and "Back".
+    /// (`array[1] = true`, `:50212`) and "Back".
     LoadFailedNoBackup,
 }
 
@@ -159,9 +159,9 @@ impl Page {
             // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no menuMode 12
             // DrawMenu arm — the mode redirects to the character select
             // (`Main.cs:52047-52054`). The port's removed 4-row screen keeps
-            // the vanilla `num2`/`num4` defaults of 250/80 (`Main.cs:48419-48421`).
+            // the vanilla `num2`/`num4` defaults of 250/80 (`Main.cs:49765-49767`).
             Page::Multiplayer => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
-            // menuMode 26 (`Main.cs:50362-50365`).
+            // menuMode 26 (`Main.cs:51732-51737`).
             Page::Volume => Layout { y0: 200.0, row: 10.0, scale: 1.0 },
             // menuMode 28 (`Main.cs:50381-50384`).
             Page::Parallax => Layout { y0: 240.0, row: 60.0, scale: 1.0 },

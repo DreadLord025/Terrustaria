@@ -17458,11 +17458,11 @@ colors are constants (the item's own color is never read вЂ”
 are inside the unavailable HLSL), the `ArmorBrightness*` family likewise;
 every other pass (rainbow/flame/ocean/noise/reflective/team/void/hades/
 wisp/... вЂ” 48 of the 120 bindings) renders **plain** until its pass is
-ported; `uSaturation` is folded on the CPU вЂ” for every binding either the
-color is already fully saturated or the value is the 1.0 default (pinned
-by `dye::tests::vanilla_dye_colors_are_saturated`; the brown bright
-variants are the only S<1 colors and bind with the default). The plain
-path is byte-identical: `dye == 0` returns the texel untouched (empty-dye
+ported; `uSaturation` (`ArmorShaderData.cs:78,172-176`, `DyeInitializer`
+1.2/1.3/1.5) rides `DyeParamGpu.sat` into `sprite.wgsl`'s `dye_recolor`,
+which applies the reconstructed `mix(gray, color, sat)` fold (pinned by
+`dye::tests::param_table_fits_and_round_trips`; the vanilla HLSL is not in
+the decompile). The plain path is byte-identical: `dye == 0` returns the texel untouched (empty-dye
 screenshot SHA256-equal to the baseline; two dyed runs SHA256-equal; the
 diff vs the baseline is confined to the player's bbox).
 

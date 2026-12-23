@@ -126,6 +126,11 @@ pub struct Style29Context {
     pub wof_draw_bottom: i32,
     /// `Main.expertMode` (`:26406`/`:26419`/`:26432`/`:26515`).
     pub expert: bool,
+    /// `NPC.difficulty` (`Main.Difficulty`: Classic 1 / Expert 2 /
+    /// Master 3, `GameDifficultyLevel.cs:7-11`) — `NPC.cs:18194` latches
+    /// it in `ScaleStats`, and `GetAttackDamage_ScaledByDifficulty`
+    /// samples `EnemyDamageMultiplier` at it (`:7070-7073`).
+    pub difficulty: f32,
     /// `NPC.justHit` (`:26388`) — the strike-tick flag. The port has no
     /// per-tick flag field yet; the wiring maps the hit event (the
     /// live arm's `hurt_cd > 0` stand-in is NOT this flag — it stays
@@ -141,14 +146,12 @@ pub struct Style29Context {
 
 /// `NPC.GetAttackDamage_ScaledByDifficulty` (`NPC.cs:7070-7073`):
 /// `(int)(normalDamage * EnemyDamageMultiplier.Sample(difficulty))`.
-/// The curve's keys are Journey 0.5→0.5, Master 3→3, Legendary
-/// 4→5.3333335 (`GameDifficultyData.cs:65`); Classic is difficulty 1
-/// (`GameDifficultyLevel.cs:7`) — between Journey and Master the
-/// sample is exactly 1, so the classic tier damage is `num388` itself.
-/// The port is single-difficulty (classic); the expert/master sample
-/// lands with the difficulty system.
-fn attack_damage_scaled_by_difficulty(normal_damage: f32) -> i32 {
-    normal_damage as i32
+/// The difficulty multiplier (`GameDifficultyData.cs:65` via
+/// `npc_scaling::attack_damage_scaled`, `npc_scaling.rs:256-258`):
+/// Classic (1) → 1, Expert (2) → 2, Master (3) → 3, Legendary (4) →
+/// 5.3333335.
+fn attack_damage_scaled_by_difficulty(normal_damage: f32, difficulty: f32) -> i32 {
+    crate::npc_scaling::attack_damage_scaled(normal_damage, difficulty)
 }
 
 /// `NPC.AI()`'s aiStyle-29 arm (`NPC.cs:26386-26583`), one tick.
@@ -206,7 +209,8 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
     // restores defDefense in the expert block below (`:26434`).
     // `:26428-26431` — the tier damage through the difficulty scale.
     if num388 > 0 {
-        npc.damage_override = Some(attack_damage_scaled_by_difficulty(num388 as f32));
+        npc.damage_override =
+            Some(attack_damage_scaled_by_difficulty(num388 as f32, ctx.difficulty));
     }
     if ctx.expert {
         // `:26432-26456` — the defense restore + the whoAmI-mod ladder.
@@ -400,6 +404,7 @@ mod tests {
             wof_draw_top: 1000,
             wof_draw_bottom: 1600,
             expert: false,
+            difficulty: crate::npc_scaling::CLASSIC,
             just_hit: false,
             who_am_i: 0,
             ticker: 0,

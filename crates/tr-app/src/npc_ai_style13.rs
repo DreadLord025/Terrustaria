@@ -1,5 +1,5 @@
 //! W4-d23 (aiStyle-13) — the anchored man-eater family, `NPC.AI`'s
-//! `if (this.aiStyle == 13)` block (`NPC.cs:22615-22847`), ported 1:1
+//! `if (this.aiStyle == 13)` block (`NPC.cs:22741-22979`), ported 1:1
 //! as a PURE machine (code-only mode: no compiler/tests were run on
 //! this branch; the witness tests below are written, not executed).
 //!
@@ -26,49 +26,50 @@
 //!
 //! ## The machine — the tile-anchored leash
 //!
-//! * the anchor (`:22617-22633`): `ai[0]`/`ai[1]` are the TILE coords
-//!   (int-truncated). `!WorldGen.InWorld(x, y, 5)` (`WorldGen.cs:9688-
-//!   9695`, the 5-tile fluff) returns. The null-tile arm (`:22623-
-//!   22626`) allocates an inactive tile — the port's `World.tile`
+//! * the anchor (`:22743-22759`): `ai[0]`/`ai[1]` are the TILE coords
+//!   (int-truncated). `!WorldGen.InWorld(x, y, 5)` (`WorldGen.cs:9640-
+//!   9647`, the 5-tile fluff) returns. The null-tile arm (`:22749-
+//!   22752`) allocates an inactive tile — the port's `World.tile`
 //!   `None` folds to the same inactive read. An INACTIVE anchor tile
-//!   kills the NPC (`life = -1; HitEffect(); active = false` — the
-//!   port's hp-0 death convention, the style41 precedent).
-//! * `FixExploitManEaters.ProtectSpot` (`:22634`,
+//!   silently deactivates the NPC (`life = -1; HitEffect(); active = false`
+//!   — the port's `hp = 0` + `moon_despawn_kill` bypass convention,
+//!   the style29/style127 precedent).
+//! * `FixExploitManEaters.ProtectSpot` (`:22760`,
 //!   `GameContent/FixExploitManEaters.cs:14-21`) — a tile-protection
 //!   registry against the man-eater wall exploit; the port has no
 //!   counterpart (no RNG, no AI-visible state) — documented skip.
-//! * `TargetClosest()` (`:22635`), then the per-type leash pair
-//!   (`:22636-22659`): accel 0.035 / range 150 default; 43 → 250 (ftw
+//! * `TargetClosest()` (`:22761`), then the per-type leash pair
+//!   (`:22762-22785`): accel 0.035 / range 150 default; 43 → 250 (ftw
 //!   350); 101 → 175; 259 → 100; 175 → 500 + 0.05; 260 → 350 + 0.15.
-//! * the enrage ladder (`:22660-22668`): `ai[2]++`; `> 300` scales the
+//! * the enrage ladder (`:22786-22794`): `ai[2]++`; `> 300` scales the
 //!   range `(int)((double)range * 1.3)` (the DOUBLE multiply then int
 //!   truncation is load-bearing); `> 450` resets `ai[2] = 0`.
-//! * the aim (`:22669-22678`): the anchor centre `(x*16+8, y*16+8)`,
+//! * the aim (`:22795-22804`): the anchor centre `(x*16+8, y*16+8)`,
 //!   the delta to `player.Center - (float)(width/2)` (INTEGER half —
 //!   the W81 defect class), clamped to the range by the reciprocal
 //!   `range/dist` multiply (only when `dist > range`).
-//! * the steering (`:22679-22710`): per axis, accel toward
+//! * the steering (`:22805-22836`): per axis, accel toward
 //!   `anchor + delta` with the 1.5× double-add on a sign flip; the
 //!   equality case steers neither way (the if/else-if).
-//! * the clamps (`:22711-22733`): 43 → ±3 (ftw ±3.5), 175 → ±4, else
+//! * the clamps (`:22837-22859`): 43 → ±3 (ftw ±3.5), 175 → ±4, else
 //!   ±2 — `MathHelper.Clamp` on both axes.
-//! * the facing (`:22734-22750`): 259/260 → `rotation = atan2(dy, dx)
+//! * the facing (`:22860-22876`): 259/260 → `rotation = atan2(dy, dx)
 //!   + 1.57f` (no spriteDirection write); the others face by the
 //!   delta's X sign — `+atan2` right, `+3.14f` left (the two
 //!   independent ifs; a zero delta keeps the old rotation).
-//! * the bounce (`:22751-22776`): collideX/Y → `netUpdate = true`,
+//! * the bounce (`:22877-22902`): collideX/Y → `netUpdate = true`,
 //!   `velocity = oldVelocity * -0.7f` with the strict ±2 floors.
-//! * the client return (`:22777-22780`): `net_mode == 1` returns before
+//! * the client return (`:22903-22906`): `net_mode == 1` returns before
 //!   the firing-distance flag and both shot/spawn arms; the single-player
 //!   [`ai_style13`] entry folds it away, [`ai_style13_net`] threads the
 //!   real `Main.netMode`.
-//! * the Clinger 101's cursed-flame shot (`:22782-22809`): gated on a
+//! * the Clinger 101's cursed-flame shot (`:22909-22939`): gated on a
 //!   LIVE player; `justHit` zeroes `localAI[0]`, then `++`; at `>= 120`
 //!   the `(!SolidCollision & flag23) && CanHit` gate fires the 10-speed
 //!   aimed CursedFlame 96 (damage `GetAttackDamage_ForProjectiles(22f,
 //!   17.6f)` — classic 22, the single-difficulty fold) with
 //!   `timeLeft = 300` (the caller's write), else `localAI[0] = 100`.
-//! * the GiantFungiBulb 260's spore spawn (`:22810-22846`): a dead
+//! * the GiantFungiBulb 260's spore spawn (`:22940-22978`): a dead
 //!   player returns; `justHit` zeroes, `++`, at `>= 150` the same gate
 //!   spawns a FungiSpore 261 at the INT centre with the 14-speed
 //!   jittered aim — the `num221 = |aimX * 0.1|` lift is ZEROED when the
@@ -76,28 +77,29 @@
 //!   delta, NOT the aim — verbatim quirk), else `localAI[0] = 130`.
 //!
 //! Seam: writes velocity, `ai[2]`, `localAI[0]`, rotation,
-//! spriteDirection, `netUpdate`, hp (the anchor death). Does NOT
+//! spriteDirection, `netUpdate`, hp + `moon_despawn_kill` (the silent
+//! anchor deactivation). Does NOT
 //! integrate: all six are noGravity + noTileCollide, so the caller's
-//! `UpdateNPC` raw-integrates (`NPC.cs:90494-90498`, the
+//! `UpdateNPC` raw-integrates (`NPC.cs:91733-91742`, the
 //! `integrate_no_tile_collide` seam). The shot/spawn leave as
 //! [`Style13Out`] requests (the `wants_hostile_shot`/`wants_sphere`
-//! shape); the spore's `NewNPC` Bottom semantics (`NPC.cs:80770`) are
+//! shape); the spore's `NewNPC` Bottom semantics (`NPC.cs:81749`) are
 //! the wiring's resolve. The 101/260 arms are host-side only: a client
-//! (`net_mode == 1`) returns at `:22777-22780`, so its `Main.rand`
+//! (`net_mode == 1`) returns at `:22903-22906`, so its `Main.rand`
 //! stream sees neither of the two jitters.
 //!
 //! ## RNG census
 //!
 //! The arm's ONLY `Main.rand` draws are the two shot/spawn aim jitters,
 //! X BEFORE Y in both arms:
-//! 1. the Clinger 101 shot (`:22795-22796`): `Next(-10, 11)` X then
+//! 1. the Clinger 101 shot (`:22922-22923`): `Next(-10, 11)` X then
 //!    `Next(-10, 11)` Y — only on a qualifying shot tick (`localAI[0]
 //!    >= 120` AND the gate passes). A blocked gate draws NOTHING.
-//! 2. the 260 spore spawn (`:22827`/`:22833`): `Next(-10, 11)` X, then
+//! 2. the 260 spore spawn (`:22957`/`:22963`): `Next(-10, 11)` X, then
 //!    the `num221` lift (no draw), then `Next(-10, 11)` Y — only on a
 //!    qualifying spawn tick (`localAI[0] >= 150` AND the gate passes).
 //! Everything else — the anchor guards, TargetClosest
-//! (`NPC.cs:77652-77781`), the steering, the bounce — draws NOTHING.
+//! (`NPC.cs:78605-78619`), the steering, the bounce — draws NOTHING.
 //! The witnesses mirror the rolls on a cloned stream and pin the
 //! draw-free paths.
 #![allow(dead_code)] // STYLE13_ROWS is the test fixture (`member()`); the live rows are the `NpcKind` accessors
@@ -140,10 +142,10 @@ pub const STYLE13_ROWS: [Style13Defaults; 6] = [
 ];
 
 /// The Clinger's cursed-flame shot request — `Projectile.NewProjectile`
-/// at `NPC.cs:22800-22801`: type 96 (`ProjectileID.CursedFlame`), damage
+/// at `NPC.cs:22930-22931`: type 96 (`ProjectileID.CursedFlame`), damage
 /// 22 (the classic `GetAttackDamage_ForProjectiles(22f, 17.6f)` fold),
 /// knockback 0, owner `Main.myPlayer`, at the float centre; the caller
-/// sets `timeLeft = 300` (`:22801`).
+/// sets `timeLeft = 300` (`:22931`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursedFlameShot {
     pub x: f32,
@@ -153,8 +155,8 @@ pub struct CursedFlameShot {
 }
 
 /// The GiantFungiBulb's spore request — `NPC.NewNPC(..., (int)Center.X,
-/// (int)Center.Y, 261)` at `NPC.cs:22837-22840`: the INT-truncated
-/// centre (the `NewNPC` Bottom semantics, `:80770`, are the wiring's
+/// (int)Center.Y, 261)` at `NPC.cs:22968`: the INT-truncated
+/// centre (the `NewNPC` Bottom semantics, `:81749`, are the wiring's
 /// resolve), the 14-speed jittered velocity, `netUpdate = true` on the
 /// spawned slot.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,7 +174,7 @@ pub struct Style13Out {
     pub fungi_spore: Option<FungiSporeSpawn>,
 }
 
-/// The aiStyle-13 arm (`NPC.cs:22615-22847`), single-player fold. One
+/// The aiStyle-13 arm (`NPC.cs:22741-22979`), single-player fold. One
 /// fixed step; the shot/spawn jitters ride the caller's stream on their
 /// qualifying ticks. `npc_type` is the VANILLA type (the arm's
 /// `this.type` branches); `get_good_world` is `Main.getGoodWorld` (the
@@ -200,7 +202,7 @@ pub fn ai_style13(
 }
 
 /// The aiStyle-13 arm with `Main.netMode` threaded in. A client
-/// (`net_mode == 1`) returns at `:22777-22780`, before the
+/// (`net_mode == 1`) returns at `:22903-22906`, before the
 /// firing-distance flag and the Clinger/GiantFungiBulb arms, so it
 /// draws none of their `Main.rand` jitters and resolves no requests.
 pub fn ai_style13_net(
@@ -214,7 +216,7 @@ pub fn ai_style13_net(
     rng: &mut UnifiedRandom,
 ) -> Style13Out {
     let mut out = Style13Out::default();
-    // `:22617-22622` — the anchor tile + the 5-fluff InWorld guard.
+    // `:22743-22748` — the anchor tile + the 5-fluff InWorld guard.
     let num211 = npc.ai[0] as i32;
     let num212 = npc.ai[1] as i32;
     if num211 < 5
@@ -224,13 +226,15 @@ pub fn ai_style13_net(
     {
         return out;
     }
-    // `:22623-22633` — the null-tile allocation folds to the inactive
+    // `:22749-22759` — the null-tile allocation folds to the inactive
     // read (the port's tiles always exist in range); an inactive
-    // anchor kills the NPC (the hp-0 convention, the HitEffect gore is
-    // the documented skip).
+    // anchor silently deactivates the NPC (the `hp = 0` +
+    // `moon_despawn_kill` bypass convention, the style29/style127
+    // `active = false` idiom), so the death pass skips checkDead/NPCLoot.
     let active = world.tile(num211, num212).is_some_and(|t| t.active());
     if !active {
         npc.hp = 0;
+        npc.moon_despawn_kill = true;
         return out;
     }
     // `:22634` — FixExploitManEaters.ProtectSpot: the port has no
@@ -557,8 +561,10 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(1));
     }
 
-    /// `:22627-22633` — an inactive anchor tile kills the NPC (the
-    /// hp-0 fold of `life = -1; HitEffect(); active = false`).
+    /// `:22753-22759` — an inactive anchor tile silently deactivates
+    /// the NPC (`life = -1; HitEffect(); active = false`): the port's
+    /// `hp = 0` + `moon_despawn_kill` bypass convention (no checkDead
+    /// tail), draw-free.
     #[test]
     fn w4_d23_s13_the_inactive_anchor_kills_draw_free() {
         let mut w = anchor_world();
@@ -569,7 +575,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(2);
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 56, false, &mut rng);
         assert_eq!(out, Style13Out::default());
-        assert_eq!(n.hp, 0, "the anchor death");
+        assert_eq!(n.hp, 0, "the anchor deactivation");
+        assert!(
+            n.moon_despawn_kill,
+            "the silent active=false bypass (no checkDead/NPCLoot)"
+        );
         assert_eq!(n.target, 255, "the death returns before TargetClosest");
         assert_eq!(rng, UnifiedRandom::new(2));
     }

@@ -1,5 +1,5 @@
-//! W4-f18 (aiStyle-7, the town-CRITTER path) — the Frog 361, the Duck 362
-//! and the DuckWhite 364 (the Scorpion pair 366/367 lands with batch 3).
+//! W4-f18 (aiStyle-7, the town-CRITTER path) — the Frog 361, the Duck 362,
+//! the DuckWhite 364, the Scorpion pair 366/367 and the gold pair 443/445.
 //! `NPC.AI`'s `if (this.aiStyle == 7)` dispatch into
 //! `AI_007_TownEntities` (`NPC.cs:53578-56198`), the `NPCID.Sets.TownCritter`
 //! subset (`ID/NPCID.cs:4827`), ported 1:1 as a PURE velocity machine
@@ -68,8 +68,8 @@
 //! * The danger scan runs in the sim pre-pass (above); the state 3/4/16/17
 //!   partner write, the flee hand-off (`TownPartnerWrite::Flee`) and the
 //!   stinky / attack-type branches are town-NPC-only.
-//! * `Main.IsItStorming` — the port's `World` carries no storm flag yet;
-//!   the term folds false (the rain/night/eclipse/slimeRain terms stand).
+//! * `Main.IsItStorming` — stamped by the sim as `Npc::town_storming`
+//!   (`world_sim/npcs.rs`), gated on `y / 16 < worldSurface` in `flag`.
 //! * The integration tail is `UpdateNPC`'s post-AI gravity + the port's
 //!   flyer-collision stand-in (`npc.rs::integrate_flyer_collision`), the
 //!   `ai_066_crawler_family` shape — the C#'s `UpdateCollision` slope pass
@@ -155,9 +155,10 @@ pub fn town_critter_step(
     let flag = world.raining
         || !world.day_time
         || world.eclipse
-        || world.slime_rain;
-    // `Main.IsItStorming && position.Y / 16 < worldSurface` — the port's
-    // World carries no storm flag yet (the module doc's fold).
+        || world.slime_rain
+        || (npc.town_storming && npc.y / 16.0 < world.world_surface as f32);
+    // `Main.IsItStorming && position.Y / 16 < worldSurface` — the sim stamps
+    // `Main.IsItStorming` as `Npc::town_storming` every slot turn.
 
     // `:53891-53908` — the critter head: select + face the target, stamp
     // the home tile on the first grounded tick.
@@ -818,6 +819,29 @@ mod tests {
         let mirror = rng.clone();
         town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
         assert_eq!(rng, mirror, "no Next(80) draw at night");
+        assert_eq!(n.facing, 1, "no home-band flip");
+    }
+
+    #[test]
+    fn the_storm_above_the_surface_skips_the_home_band_block() {
+        // `:53608-53611` — `Main.IsItStorming && position.Y / 16 <
+        // worldSurface` sets `flag` true, so the `:54387` home-band block
+        // (and its Next(80) draw) is skipped, as in the sibling critter core.
+        let mut w = ground();
+        w.world_surface = 100.0; // y = 944 → 944 / 16 = 59 < 100 (above surface)
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        n.target = 0;
+        n.home = Some((62, -1));
+        n.ai[0] = 0.0;
+        n.ai[1] = 500.0;
+        n.local_ai[3] = 0.0;
+        n.facing = 1;
+        n.town_storming = true;
+        let mut rng = UnifiedRandom::new(0);
+        let mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(rng, mirror, "no Next(80) draw during a storm above the surface");
         assert_eq!(n.facing, 1, "no home-band flip");
     }
 

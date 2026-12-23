@@ -1507,81 +1507,41 @@ impl App {
             }
             C2s::Pickup { drop } => {
                 // The client's pickup request (the port's stand-in for the
-                // C# `SyncItem`тЖТ`151` path тАФ `WorldItem.cs:612-615`). The host
-                // validates the range as `GrabItems`' expanded grab rectangle
-                // (`Player.cs:34926`, S1-P-i47 тАФ the same gate the client
-                // requested through), removes the slot and announces the
-                // removal as `151`; the indices shift, and the next cadence
-                // tick's `21` diff streams the shifted slots.
-                let pos = self
-                    .remote_players
-                    .get(&id)
-                    .map(|p| (p.x, p.y));
-                if let Some((px, py)) = pos {
-                    if let Some(it) = self.items.get(drop as usize) {
-                        // The host re-checks the grab gate (`Player.cs:34911`,
-                        // S1-P-i51): a delayed drop refuses the pickup even
-                        // inside the grab rectangle (the S1-P-i47 shape).
-                        let delayed = it.grab_delay_time > 0
-                            && (it.grab_delay_player == id as u8
-                                || it.grab_delay_player == 255);
-                        // `MessageBuffer.cs:1593` gate 2: the host also
-                        // refuses a drop reserved for ANOTHER player.
-                        // `net_reserved` is the port's
-                        // `playerIndexTheItemIsReservedFor` stand-in, but it
-                        // is populated by the `22`/`39` RECEIVE side
-                        // (`S2c::ItemOwner`, `S2c::ReleaseItemOwnership`) and
-                        // a host never receives those, so the host's own
-                        // reservation table is empty and this arm cannot fire
-                        // today; the host-side ownership lock the port does
-                        // ship is the drop's grab-delay pair (`delayed`
-                        // above, the S1-P-i51 shape).
-                        let reserved_other = self
-                            .net_reserved
-                            .get(&(drop as i16))
-                            .is_some_and(|(who, _)| *who as u32 != id)
-                            // a14-g03-5: the HOST's own reservation lives on
-                            // the drop's grab-delay pair (`playerIndexTheItem
-                            // IsReservedFor`, `WorldItem.cs:282-293`) — never
-                            // overridden by another player's hold, and 255 is
-                            // the unreserved default.
-                            || (it.grab_delay_time > 0
-                                && it.grab_delay_player != 255
-                                && it.grab_delay_player != id as u8);
-                        // `MessageBuffer.cs:1593` gate 1,
-                        // `Main.timeItemSlotCannotBeReusedFor[num170] <= 0`,
-                        // has no port table and is vacuously true here: the
-                        // C# array's ONLY raiser is `WorldItem.MakeInstanced`
-                        // (`WorldItem.cs:336`, 54000 ticks; the instanced
-                        // loot split is unported - `ItemDrop.instanced` has
-                        // no host spawn path), and the array's other writers
-                        // merely clear it (`Item.cs:41917`,
-                        // `WorldGen.cs:7138`). A real table needs an `App`
-                        // field plus the C# fixed 401-slot store
-                        // (`Main.item`, a14-g25-2): the port's `items` Vec
-                        // `swap_remove`s (`world_sim/items.rs`), so a dense
-                        // index is not a slot and a timer keyed on it would
-                        // guard the wrong drop. Fix report: PARTIAL /
-                        // BLOCKED-CROSSFILE.
-                        let range = crate::item::get_item_grab_range(
-                            it.kind,
-                            crate::item::GrabFlags::default(),
-                        ) as f32;
-                        if !delayed && !reserved_other && crate::item::grab_rect_intersects(
-                            px,
-                            py,
-                            player::WIDTH,
-                            player::HEIGHT,
-                            range,
-                            it.pos,
-                        ) {
-                            self.items.remove(drop as usize);
-                            // `MessageBuffer.cs:1599`: `TrySendData(151, -1,
-                            // whoAmI, ...)` skips the picker; the writer also
-                            // clears the reservation (`NetMessage.cs:678`).
-                            self.net_reserved.remove(&(drop as i16));
-                            server.broadcast_except(&S2c::ItemDead { slot: drop as i16 }, id);
-                        }
+                // C# `SyncItem`тЖТ`151` path тАФ `WorldItem.cs:612-615`).
+                // `MessageBuffer.cs:1589-1602` `case 151`: the server accepts
+                // on exactly two gates тАФ the slot-reuse timer is clear
+                // (`Main.timeItemSlotCannotBeReusedFor[num170] <= 0`, has no
+                // port table and is vacuously true here: its only raiser is
+                // the unported `WorldItem.MakeInstanced`, `WorldItem.cs:336`,
+                // a14-g25-2) and the drop is reserved for the asking player
+                // (`worldItem4.playerIndexTheItemIsReservedFor == whoAmI`).
+                // The C# server runs NO distance and NO grab-delay test on
+                // `151` тАФ the client's own `GrabItems` gate already ran, and
+                // the host's `remote_players` position is one cadence tick
+                // stale (c2695). On accept the reservation resets to 255, the
+                // drop turns to air and `151` goes to the others.
+                if let Some(it) = self.items.get(drop as usize) {
+                    // The port's `playerIndexTheItemIsReservedFor`: the host's
+                    // `net_reserved` table (`ReserveFor` writers, e.g. the
+                    // placing/destroy drops), else the player drop's
+                    // named-player grab-delay pair (`WorldItem.cs:315-318`),
+                    // else 255 = unreserved.
+                    let reserved_for = self
+                        .net_reserved
+                        .get(&(drop as i16))
+                        .map(|(who, _)| *who)
+                        .unwrap_or(if it.grab_delay_time > 0 && it.grab_delay_player != 255 {
+                            it.grab_delay_player
+                        } else {
+                            255
+                        });
+                    if reserved_for == id as u8 {
+                        self.items.remove(drop as usize);
+                        // `MessageBuffer.cs:1595-1599`: `TrySendData(151, -1,
+                        // whoAmI, ...)` skips the picker; the writer also
+                        // clears the reservation (`NetMessage.cs:678`).
+                        self.net_reserved.remove(&(drop as i16));
+                        server.broadcast_except(&S2c::ItemDead { slot: drop as i16 }, id);
                     }
                 }
             }
@@ -1628,9 +1588,16 @@ impl App {
                     }),
                     id,
                 ); // `:1886`
-                // `:1887-1893` тАФ the Dead Man's Chest trips its wiring.
+                // `:1887-1893` — the Dead Man's Chest trips its wiring.
                 if is_rigged(&self.world, cx, cy) {
+                    // `MessageBuffer.cs:1962-1967`: `SetCurrentUser(whoAmI)`
+                    // wraps the trip and the trailing no-arg `SetCurrentUser()`
+                    // lands the net-mode sentinel 255 (`Wiring.cs:77-88`) тАФ
+                    // the cannon-wired shot's owner (`wiring.rs:1819`) is the
+                    // requesting client, exactly like `C2s::HitSwitch`.
+                    self.wiring.set_current_user(id as i32);
                     self.wiring.hit_switch(&mut self.world, cx, cy);
+                    self.wiring.set_current_user(255);
                     // S1-E-21i тАФ the trip's Mech-28 click: the host's
                     // positioned gate refuses (netMode 2), draw-free.
                     for (px, py) in self.wiring.take_switch_clicks() {
@@ -1657,15 +1624,38 @@ impl App {
                 let value = if ci.kind <= 0 || ci.stack <= 0 {
                     crate::item::EMPTY_SLOT
                 } else {
+                    let kind = ci.kind as u16;
+                    // `MessageBuffer.cs:1986` `Item.Prefix(prefixWeWant3)`
+                    // (`Item.cs:498-568`): un-prefixable kinds get 0 and a
+                    // prefix the item rejects is rerolled on `Main.rand`.
+                    let prefix =
+                        crate::prefix::roll_prefix(kind, ci.prefix as i32, self.rngs.global());
                     crate::item::ItemSlot {
-                        kind: ci.kind as u16,
-                        name: crate::registry::name(ci.kind as u16),
+                        kind,
+                        name: crate::registry::name(kind),
                         count: ci.stack.max(0) as u32,
-                        prefix: ci.prefix as u16,
+                        prefix,
                     }
                 };
-                crate::chest::set_chest_slot(&mut self.world_chests, idx as usize, slot, value);
-                server.broadcast_except(&S2c::ChestItem(ci), id); // `:1915`
+                // `MessageBuffer.cs:1979-1991`: the write and the relay sit
+                // inside the chest guard, and `NetMessage.TrySendData(32)`
+                // re-reads the stored slot (`NetMessage.cs:872-886`): a
+                // refused write relays nothing, and the payload is the
+                // normalised stored item rather than the raw request.
+                if crate::chest::set_chest_slot(&mut self.world_chests, idx as usize, slot, value) {
+                    let stored = crate::chest::chest_slot(&self.world_chests, idx as usize, slot)
+                        .unwrap_or(crate::item::EMPTY_SLOT);
+                    server.broadcast_except(
+                        &S2c::ChestItem(net::ChestItem {
+                            chest: idx,
+                            slot: ci.slot,
+                            stack: stored.count.min(i16::MAX as u32) as i16,
+                            prefix: stored.prefix.min(u8::MAX as u16) as u8,
+                            kind: stored.kind as i16,
+                        }),
+                        id,
+                    ); // `:1915`
+                }
             }
             // `case 34` тАФ a client mined/placed a container
             // (`MessageBuffer.cs:1984-2158`). The host runs the place/destroy
@@ -1686,12 +1676,8 @@ impl App {
                     // byte still APPLIES (the C# reader keeps `name = ""`
                     // for it, `:1926-1936` тАФ the default-name reset rides
                     // this arm). Rewrite + relay `69` to the others.
-                    let tracked = self
-                        .remote_players
-                        .get(&id)
-                        .and_then(|p| p.chest)
-                        .unwrap_or(pc.chest);
-                    if tracked >= 0 {
+                    let tracked = self.remote_players.get(&id).and_then(|p| p.chest);
+                    if let Some(tracked) = tracked.filter(|&t| t >= 0) {
                         if let Some(chest) = self.world_chests.get_mut(tracked as usize) {
                             chest.name = pc.name.clone();
                             let (tx, ty) = chest.tile;
@@ -1814,6 +1800,13 @@ impl App {
             // `case 53` тАФ a client buffed an NPC; the host applies it and
             // pushes the full `54` list (`MessageBuffer.cs:2565-2575`).
             C2s::AddNpcBuff(ab) => {
+                // Port-only range guard: `NPC.AddBuff` indexes the 401-entry
+                // `buffImmune` unguarded (`NPC.cs:91192`); the C# dispatch
+                // catches that exception (`NetMessage.cs:2672-2679`), so an
+                // out-of-range id aborts the handler without a `54`.
+                if (ab.buff_type as usize) >= crate::buffs::BUFF_ID_COUNT {
+                    return;
+                }
                 let slot = ab.npc as usize;
                 if let Some(npc) = self.npcs.get_mut(slot) {
                     // `case 53` applies with `quiet: true` and sends the ONE
@@ -1927,16 +1920,22 @@ impl App {
             // (`:2697`) the host answers the asker with the pair (`:2708`).
             C2s::UniqueTownNpcInfo(req) => {
                 let slot = req.npc;
-                if slot >= 0 && (slot as usize) < self.npcs.len() {
-                    if let Some(npc) = self.npcs.get(slot as usize) {
-                        server.send(
-                            id,
-                            &S2c::UniqueTownNpcInfo(net::UniqueTownNpcInfo {
-                                npc: slot,
-                                info: Some((npc.given_name.clone(), npc.variation_index)),
-                            }),
-                        ); // `:2626`
-                    }
+                // `:2697`: `num32 >= 0 && num32 < Main.maxNPCs`; the writer
+                // (`NetMessage.cs:1055-1063`) always answers a valid slot from
+                // the fixed `Main.npc[]` (empty name / 0 for an absent NPC).
+                if slot >= 0 && (slot as usize) < MAX_NPCS {
+                    let (name, variation) = self
+                        .npcs
+                        .get(slot as usize)
+                        .map(|npc| (npc.given_name.clone(), npc.variation_index))
+                        .unwrap_or((String::new(), 0));
+                    server.send(
+                        id,
+                        &S2c::UniqueTownNpcInfo(net::UniqueTownNpcInfo {
+                            npc: slot,
+                            info: Some((name, variation)),
+                        }),
+                    ); // `:2626`
                 }
             }
             // `case 58` тАФ a client played its held instrument
@@ -1984,24 +1983,57 @@ impl App {
                     crate::town::kick_out(&mut rooms, &mut self.npcs[idx]);
                     self.town_rooms = rooms;
                 } else {
-                    // `WorldGen.moveRoom` (`WorldGen.cs:4749-4761`) marks the
-                    // NPC homeless BEFORE the room re-check, so a failed
-                    // search leaves it homeless instead of in its old room.
-                    self.npcs[idx].home = None;
-                    // `WorldGen.moveRoom` (`:2736`, `WorldGen.cs:4843-4855`):
-                    // the room re-check (`SpawnTownNPC`) finds the new spot.
-                    if let Some(spot) = crate::town::quick_find_home(
+                    // `WorldGen.moveRoom` (`WorldGen.cs:4749-4761`): the NPC is
+                    // marked homeless and its timer cleared BEFORE the re-check
+                    // (a failed move leaves it homeless with timeout 0), then
+                    // `SpawnTownNPC(home_x, home_y)` validates the EXACT clicked
+                    // point — room check, furniture, stinkbug gate, score and
+                    // the special conditions — with no `QuickFindHome` ring
+                    // scan; on success the relocation arm writes the scored
+                    // spot and `TownManager.SetRoom` registers it.
+                    let hx = h.home_x as i32;
+                    let hy = h.home_y as i32;
+                    let net_id = self.npcs[idx].kind.net_id();
+                    let old_home = self.npcs[idx].home;
+                    self.npcs[idx].home = None; // `:4757` homeless = true
+                    self.npcs[idx].look_for_home_timeout = 0; // `:4758`
+                    // `SpawnTownNPC` is silent (moveRoom sends no room text).
+                    let mut chat = crate::chat::ChatMonitor::default();
+                    let valid = crate::town::move_town_npc(
                         &self.world,
                         &self.npcs,
-                        h.home_x as i32,
-                        h.home_y as i32,
+                        hx,
+                        hy,
                         Some(idx),
-                        self.npcs[idx].kind.net_id(),
+                        net_id,
                         self.world.unlocked_truffle_spawn,
-                    ) {
-                        let mut rooms = std::mem::take(&mut self.town_rooms);
-                        crate::town::move_room(&mut rooms, &mut self.npcs[idx], spot);
-                        self.town_rooms = rooms;
+                        false,
+                        &mut chat,
+                    )
+                    .ok;
+                    if valid {
+                        let spot = crate::town::scored_home_at(
+                            &self.world,
+                            &self.npcs,
+                            &self.town_rooms,
+                            hx,
+                            hy,
+                            None,
+                            net_id,
+                        );
+                        if let Some(spot) = spot {
+                            let mut rooms = std::mem::take(&mut self.town_rooms);
+                            crate::town::move_room(&mut rooms, &mut self.npcs[idx], spot);
+                            self.town_rooms = rooms;
+                        } else if let Some((ox, oy)) = old_home {
+                            // Relocation refused: the NPC stays homeless and
+                            // `moveRoom:4760` re-registers the unchanged tiles.
+                            self.town_rooms.set_room(net_id, ox, oy);
+                        }
+                    } else if let Some((ox, oy)) = old_home {
+                        // Blocked room check: `SetRoom` still runs with the
+                        // unchanged home tiles (`:4760`).
+                        self.town_rooms.set_room(net_id, ox, oy);
                     }
                 }
             }

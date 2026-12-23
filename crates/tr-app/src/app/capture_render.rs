@@ -253,21 +253,20 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // edge chunk is drawn 1:1 from the framebuffer origin like the C#.
         let screen = Vec2::new(FB as f32, FB as f32);
         let camera = screen_position + screen * 0.5;
-        // `Main.liquidAlpha[i] = (i == biome.WaterStyle) ? 1 : 0` (`:56701-
-        // 56707`): the C# loop runs `i <= 10` and skips index 1 (the lava slot
-        // keeps its value). The capture draws ONE style via
-        // `DrawLiquid(..., biome.WaterStyle)`; the port reuses `draw_waters`,
-        // whose first loop draws every OTHER style with `liquidAlpha[j] > 0`,
-        // so every non-biome slot (0..=14) must read 0 to keep that pre-pass
-        // inert — index 1 included (a fresh 0 matches the C# untouched lava
-        // slot). E1-N1: this is DRAW-only; the chunk's tile LIGHT reads
+        // `Main.cs:58306-58312`: the C# loop writes only `i <= 10` and skips
+        // index 1 (lava). Slots 11..=14 are left alone (`liquidAlpha` is
+        // saved/restored at `:58286`/`:58687`): styles 12/13 keep the live
+        // cross-fade and are never forced to 1. The live array is not carried
+        // by `CaptureWorld`, so 11..=14 start at 0 here (11/14 are always 0
+        // live; 12/13 are 0 unless a live water-style cross-fade runs). E1-N1:
+        // this is DRAW-only; the chunk's tile LIGHT reads
         // `cw.params.shimmer_alpha` (the live `liquid_alpha[13]` the frame
         // feeds), never this local array.
         let mut liquid_alpha = [0.0f32; 15];
         let ws = settings.biome.water_style.clamp(0, 14) as usize;
-        for (i, a) in liquid_alpha.iter_mut().enumerate() {
+        for i in 0..=10 {
             if i != 1 {
-                *a = if i == ws { 1.0 } else { 0.0 };
+                liquid_alpha[i] = if i == ws { 1.0 } else { 0.0 };
             }
         }
         // `Lighting.Initialize()` + four `LightTiles(area)` (`Main.cs:58332-58337`):

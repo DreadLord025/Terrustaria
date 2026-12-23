@@ -1,5 +1,5 @@
 //! Plantera's machine (kind 262) — the `aiStyle == 51` arm of `NPC.AI()`
-//! (`NPC.cs:31717-32075`). S1-D-3-plantera: the census found the port's
+//! (`NPC.cs:31989-32353`). S1-D-3-plantera: the census found the port's
 //! `update_plantera` was a **stand-in** — the EoC hover→charge→decel cycle
 //! with invented numbers (the 480-tick charge cycle, the 7.5-px rush, the
 //! ±0.1 hover) and NONE of the C#'s hook-anchor movement, seed volleys,
@@ -8,32 +8,39 @@
 //! aiStyle-54 generic arm belongs to the Brain census, sibling W66).
 //!
 //! Source map (all citations `NPC.cs` unless noted):
-//! - `SetDefaults` case 262 (`:12379-12395`): aiStyle **51** (NOT 54 — 54
-//!   is the Brain, `:12443`), 86x86, damage 50 / defense 14 / lifeMax
+//! - `SetDefaults` case 262 (`:12419-12435`): aiStyle **51** (`:12424`; NOT
+//!   54 — 54 is the Brain, `:12483`), 86x86, damage 50 / defense 14 / lifeMax
 //!   30000, noGravity + noTileCollide, knockBackResist 0, boss.
-//! - the hook spawn init `:31736-31742`, the anchor average `:31743-31762`,
-//!   the speed/accel bands + enrage `:31763-31789`, the leash `:31790-31831`,
-//!   the velocity approach `:31832-31863`, the rotation `:31864-31865`,
-//!   phase 1 `:31866-31971` (defense/damage, the localAI[1] cadence, the
-//!   seed/poison-seed/thorn-ball volley), phase 2 `:31973-32074` (defense
-//!   10 / damage 70, the tentacle batch, the gore trio, the spore cadence).
+//! - the dead-target flags `:31991-31998`, the `timeLeft` refresh `:31999-32006`,
+//!   `plantBoss` `:32007`, the hook spawn init `:32008-32014`, the anchor
+//!   average `:32015-32034`, the tuning bands `:32035-32063` (life bands
+//!   `:32037-32045`, jungle band `:32046-32051`, expert `:32052-32058`,
+//!   getGood `:32059-32063`), the dead flee `:32064-32072`, the leash
+//!   `:32073-32088`, the velocity approach `:32089-32137`, the rotation
+//!   `:32138-32141`, phase 1 `:32142-32249` (defense/damage `:32144-32151`,
+//!   the localAI[1] cadence `:32156-32192`, the seed/poison-seed/thorn-ball
+//!   volley `:32202-32247`), phase 2 `:32250-32352` (defense 10 / damage 70
+//!   `:32250-32257`, the tentacle batch `:32260-32301`, the gore trio
+//!   `:32303-32309`, the spore cadence `:32314-32331` and launch
+//!   `:32333-32352`).
 //!
 //! Documented seams (ANALYSIS "The Plantera machine"):
-//! - kinds 263/264/265 (hook/tentacle/spore) have no port arms yet — the
-//!   spawns ride the request lists (`wants_plantera_hooks` /
-//!   `wants_plantera_tentacles` / `wants_plantera_spore`) for the sim; the
-//!   hook-average anchor therefore falls back to Plantera's own centre
-//!   while no hook exists. (The C# has no first-tick NaN: `NewNPC`
-//!   activates the hooks synchronously, `NPC.cs:80767-80771`, before the
-//!   centroid scan runs — LEAD-REVIEW G4.)
-//! - expert/getGoodWorld branches are constants-off (the port is
-//!   single-difficulty classic, `World::MOON_POINT_SCALAR` precedent).
-//! - `justHit` (`:31905`, expert-only) has no port field — off with expert.
-//! - the gore trio 378/379/380 (`:32028-32030`) draws `Next(width)` /
-//!   `Next(height)` per gore plus the NewGore velocity kicks (the E1-E3
-//!   `npc_hit_effect_e::fungi_spore_birth_gores` body, wired).
-//! - `timeLeft` refresh (`:31727-31734`) and `NPC.plantBoss` (`:31735`)
-//!   have no port fields — skipped, recorded in ANALYSIS.
+//! - kinds 263/264/265 are ported (`npc_ai_style52.rs` hook, `npc_ai_style53.rs`
+//!   tentacle, `npc_ai_style50.rs` spore); spawns ride the request lists
+//!   (`wants_plantera_hooks` / `wants_plantera_tentacles` / `wants_plantera_spore`).
+//!   The anchor (`:32015-32034`) comes from the sim pre-pass
+//!   (`npc_ai_plantera_anchor::hook_centroid` -> `Npc::plantera_hook_anchor`):
+//!   no live hook -> zero-count `(NaN, NaN)` freeze (`:32033-32034`,
+//!   `npc.rs::update_plantera`), first tick -> `(centre.x, centre.y - 20)`.
+//! - expert/getGoodWorld branches (`:32052-32063`, `:32079-32082`,
+//!   `:32177-32188`, `:32203-32222`, `:32264-32301`) and `justHit` (`:32181-32184`,
+//!   `:32195-32199`) are NOT applied here (classic constants only; the
+//!   "single-difficulty port" premise does not hold; audit c10190-c10193).
+//! - the gore trio 378/379/380 (`:32303-32309`) draws `Next(width)` /
+//!   `Next(height)` per gore plus the NewGore velocity kicks (`Gore.cs:1401-1402`;
+//!   the E1-E3 `npc_hit_effect_e::fungi_spore_birth_gores` body, wired).
+//! - `timeLeft` refresh (`:31999-32006`) and `NPC.plantBoss` (`:32007`) are
+//!   not ported — skipped, recorded in ANALYSIS (tracked as audit c10196/c10197).
 
 use crate::npc::Npc;
 use crate::player::Player;

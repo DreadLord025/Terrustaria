@@ -232,7 +232,9 @@ impl BlendMode {
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct DyeParam {
     pub mode: u32,
-    pub _pad: [u32; 3],
+    /// C# `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:14,78,172-176`).
+    pub sat: f32,
+    pub _pad: [u32; 2],
     pub color: [f32; 4],
     pub secondary: [f32; 4],
 }

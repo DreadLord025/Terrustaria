@@ -17,11 +17,11 @@ use crate::registry;
 use crate::spawner;
 use tr_core::UnifiedRandom;
 
-/// `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): the player must be
+/// `Spawner.CanSpawnEnemiesNear` (`NPC.cs:345-364`): the player must be
 /// alive, the Journey spawn-rate slider must not be at the exact-disable
 /// point, and no Moon Lord core (`NPCID.MoonLordCore`, 398) may sit within
 /// `NPC.MoonLordFightingDistance` (`NPC.cs:6043` = 4500) of the player.
-/// E3-7: the Deerclops midnight gate (`Main.cs:65128`) reads this alongside
+/// E3-7: the Deerclops midnight gate (`Main.cs:66964-66969`) reads this alongside
 /// `!NPC.AnyDanger()`.
 pub(crate) fn can_spawn_enemies_near(app: &App, player: &crate::player::Player) -> bool {
     if player.dead {
@@ -30,7 +30,7 @@ pub(crate) fn can_spawn_enemies_near(app: &App, player: &crate::player::Player) 
     if app.active_player_difficulty() == 3 && app.creative_powers.spawn_rate_disabled() {
         return false;
     }
-    // `player.isNearNPC(398, range)` (`Player.cs:53867-53883`): the strict
+    // `player.isNearNPC(398, range)` (`Player.cs:54535-54552`): the strict
     // `< range` distance against the NPC's Center.
     let (px, py) = player.center();
     const MOON_LORD_FIGHTING_DISTANCE: f32 = 4500.0;
@@ -46,7 +46,7 @@ pub(crate) fn can_spawn_enemies_near(app: &App, player: &crate::player::Player) 
 /// `NPC.AnyDanger()` (`NPC.cs:81218`, the default
 /// `quickBossNPCCheck: false` arm): the Moon Lord countdown, a live
 /// invasion, the moon/DD2 events, or an active boss/danger NPC.
-/// E3-7: the Deerclops arm's final gate (`Main.cs:65128`).
+/// E3-7: the Deerclops arm's final gate (`Main.cs:66964-66969`).
 pub(crate) fn any_danger(app: &App) -> bool {
     let w = &app.world;
     w.moon_lord_countdown > 0
@@ -57,9 +57,9 @@ pub(crate) fn any_danger(app: &App) -> bool {
         || app.npcs.iter().any(|n| {
             n.hp > 0
                 // `NPC.boss || NPCID.Sets.DangerThatPreventsOtherDangers`
-                // (`NPC.cs:80268`): the set is 517/422/507/493 towers,
+                // (`NPC.cs:81243`): the set is 517/422/507/493 towers,
                 // 399 (Martian Probe) and the 13/14/15 EoW segments
-                // (`NPCID.cs:10483`).
+                // (`ID/NPCID.cs:4875`).
                 && (n.is_boss_kind()
                     || matches!(
                         n.kind,
@@ -76,19 +76,20 @@ pub(crate) fn any_danger(app: &App) -> bool {
 }
 
 /// `NPC.OnGameEventClearedForTheFirstTime` case 16/17/18
-/// (`NPC.cs:78780-78788`): when a mech boss falls and ALL THREE are downed
+/// (`NPC.cs:79734-79742`): when a mech boss falls and ALL THREE are downed
 /// in hardmode, `WorldGen.GeneratePlanteraBulbOnAllMechsDefeated`
-/// (`WorldGen.cs:74127-74186`) forces a Plantera bulb into the jungle.
+/// (`WorldGen.cs:74948-75016`) forces a Plantera bulb into the jungle.
 /// The C# gates on `Main.netMode != 1` (the port runs the host path) and
-/// draws on `WorldGen.genRand` (`WorldGen.cs:74130-74140`), the port's
+/// draws on `WorldGen.genRand` (`WorldGen.cs:74964`), the port's
 /// `World::frame_rng` stand-in — NOT the `UpdateNPCs` stream.
 fn try_plantera_bulb_on_mech_clear(app: &mut App) {
     let w = &app.world;
     if w.hard_mode && w.downed_mech_boss1 && w.downed_mech_boss2 && w.downed_mech_boss3 {
         let dungeon_x = w.dungeon_x;
         // `WorldGen.GeneratePlanteraBulbOnAllMechsDefeated` draws on
-        // `WorldGen.genRand` (`:74130-74140`), not the `UpdateNPCs` stage
-        // stream (`NPC.cs:78780-78788` calls it from `checkDead`). The
+        // `WorldGen.genRand` (`:74964`), not the `UpdateNPCs` stage
+        // stream (`NPC.cs:79734-79742` calls it from
+        // `OnGameEventClearedForTheFirstTime`). The
         // port's worldgen stand-in is `World::frame_rng`: copy it out for
         // the call and write the advanced state back.
         let mut gen_rand = app.world.frame_rng.clone();
@@ -101,10 +102,16 @@ fn try_plantera_bulb_on_mech_clear(app: &mut App) {
     }
 }
 
-/// W4-d125 — the `Npc::integrate_flyer_collision` body as a module helper
-/// (the union merge kept it private in `npc.rs`, so the branch's
-/// `integrate_flyer_collision_pub` wrapper is unavailable). Verbatim.
+/// W4-d125 — the flyer integration tail for the 661 Prismatic Lacewing
+/// (`NPC.UpdateCollision`, `NPC.cs:93805-93850`: `ApplyTileCollision` then
+/// `Collision_MoveWhileWet`, `:94068-94088`). This is the stripped duplicate
+/// of `Npc::integrate_flyer_collision_box` (`npc.rs`).
 fn integrate_flyer_collision_pub(npc: &mut Npc, world: &World) {
+    // `NPC.UpdateNPC` `:91712-91715` — the ±0.005 X dead-band runs
+    // unconditionally before the movement pass.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
     let (w, h) = npc.size();
     // `Collision_MoveWhileWet` writes `oldPosition = position; oldDirection
     // = direction;` before the move (`NPC.cs:94085-94086`).
@@ -196,12 +203,12 @@ fn style83_movement_tail(npc: &mut Npc, world: &World) {
 
 /// The player's death message: a DoT drain death resolves its attribution's
 /// `DeathText.*` row family (`KillMe(PlayerDeathReason.ByOther(N))` with the
-/// `Lang.cs:1045-1127` variant roll — the C# rides `Main.rand`; the port
+/// `Lang.cs:1085-1161` variant roll — the C# rides `Main.rand`; the port
 /// draws it from the `UpdatePlayers` stream (the death runs in
 /// `Player.KillMe` under the `UpdatePlayers` swap)); every other death is
 /// the `DeathText.Slain` row. The single-variant rows (`Poisoned`, `Slain`,
 /// `Spored`) carry no `_N` suffix — the C# switch draws NOTHING for them
-/// (`Lang.cs:1069`/`:1084`/`:1126`), so the port skips the draw too.
+/// (`Lang.cs:1115`/`:1100`/`:1157`), so the port skips the draw too.
 pub(crate) fn dot_death_text(
     pending: Option<DotDeath>,
     player_name: &str,
@@ -209,7 +216,7 @@ pub(crate) fn dot_death_text(
 ) -> String {
     match pending {
         Some(death) => {
-            // `Main.rand.Next(variants) + 1` (`Lang.cs:1057-1127`) — only
+            // `Main.rand.Next(variants) + 1` (`Lang.cs:1085-1158`) — only
             // the multi-variant families roll.
             let (_, variants) = crate::death::death_text_key(death);
             let variant = if variants <= 1 {
@@ -223,7 +230,7 @@ pub(crate) fn dot_death_text(
     }
 }
 
-/// `Player.StatusFromNPC` (`Player.cs:22333`), the darkness row `:22524`:
+/// `Player.StatusFromNPC` (`Player.cs:22500`), the darkness row `:22691-22694`:
 /// `(type == 1 && netID == -6) || type == 81 || 79 || 183 || 630` rolls
 /// `Next(4) == 0` for 900 ticks of Darkness on touch. The roll rides the
 /// `UpdateNPCs` stream — the C# `StatusFromNPC` runs inside `NPC.UpdateNPC`
@@ -233,8 +240,8 @@ pub(crate) fn black_slime_darkness_touch(
     player: &mut crate::player::Player,
     rng: &mut UnifiedRandom,
 ) {
-    // `StatusFromNPC`'s single `Main.rand.Next(4) == 0` (`Player.cs:22524-
-    // 22527`): Black Slime (the type-1 net -6 row), Corrupt Slime 81,
+    // `StatusFromNPC`'s single `Main.rand.Next(4) == 0` (`Player.cs:22691-
+    // 22694`): Black Slime (the type-1 net -6 row), Corrupt Slime 81,
     // Dark Mummy 79, Crimslime 183, Blood Mummy 630.
     let dark_row = match slime.kind {
         NpcKind::Slime => slime.slime == SlimeVariant::Black,
@@ -2009,21 +2016,20 @@ pub(crate) fn try_spawn_sleeping_angler(app: &mut App) -> bool {
     let water = app.world.tile(tx, ty).is_some_and(|t| t.has_any_liquid());
     let near_edge = tx < BEACH || tx > app.world.width as i32 - BEACH;
     let above_surface = (ty as f64) < app.world.world_surface;
-    // `:1775`'s no-surface water arm vs `:1795`'s ocean arm vs `:1925`'s
-    // beach-sand arm. Only the no-surface water arm (`!isThereAWorldSurface`,
-    // which the port's worlds always have) rolls `Next(20)`; the ocean and
-    // beach arms spawn deterministically once their conditions hold. The
-    // ocean arm also needs `spawnTileY < worldSurface - 10` (or remix,
-    // `NPC.cs:1808`); otherwise it falls through like the C#.
-    let ocean = water
-        && near_edge
-        && ((ty as f64) < app.world.world_surface - 10.0
-            || app
-                .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::REMIX));
-    let beach = !water && ground && near_edge && above_surface;
-    if !ocean && !beach {
+    // `NPC.cs:1935-1938` — the beach-sand arm: `!waterTile && !savedAngler
+    // && !AnyNPCs(376) && (spawnTileX < beachDistance || spawnTileX >
+    // maxTilesX - beachDistance) && tileSand[tileType] && (spawnTileY <
+    // worldSurface || remixWorld)`. The ocean arm (`NPC.cs:1805-1934`, with
+    // `isOcean` at `:1205` and the 50-tile air-pocket scan at `:1810-1827`)
+    // lives in `spawner.rs::spawn_npc_at` (`is_ocean` 250-tile edge + sand
+    // + rockLayer/oceanDepths, `num14`, `Npc::spawn_caster`); this
+    // stand-in keeps only the beach arm the spawner does not port.
+    let remix = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::REMIX);
+    let beach = !water && ground && near_edge && (above_surface || remix);
+    if !beach {
         return false;
     }
     let (aw, ah) = NpcKind::SleepingAngler.size();

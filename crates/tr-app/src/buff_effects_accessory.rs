@@ -1,10 +1,10 @@
 //! S1-E-7 wave C — the accessory/set-bonus buff-effect block of
-//! `Player.UpdateBuffs` (`Player.cs:10800-11400`) plus the weapon-imbuement
-//! arms (`Player.cs:12013-12044`).
+//! `Player.UpdateBuffs` (`Player.cs:11052-11480`) plus the weapon-imbuement
+//! arms (`Player.cs:12088-12119`).
 //!
 //! Disjoint from waves A (`:9875-10048`) and B (`:10049-10300`), which edit
 //! the `player.rs` `UpdateBuffs` match: this module owns the arms whose C#
-//! `else if` heads start in `10800..11400` and are NOT the summon keep-alive
+//! `else if` heads start in `11052..11480` and are NOT the summon keep-alive
 //! arms already ported by `player.rs::SUMMON_BUFF_ARMS` (`:10483-10972`),
 //! plus the flask/imbue arms. The dispatch hook runs at the existing
 //! post-tick `UpdateBuffs` seam in `world_sim/player.rs` (right after
@@ -12,12 +12,12 @@
 //! is touched.
 //!
 //! Boundary notes (recorded in ANALYSIS):
-//! - Titan (108, `:10164`), Panic (63, `:10130`) and Flipper (109, `:10168`)
+//! - Titan (108, `:10239`), Panic (63, `:10205`) and Flipper (109, `:10243`)
 //!   are accessory-granted but their arms sit in wave B's line range; they
 //!   are left to wave B so the effects are not applied twice.
-//! - The summon keep-alives inside the block (`:10800-10976`) already landed
+//! - The summon keep-alives inside the block (`:10875-11051`) already landed
 //!   with the summon-arms table; this loop leaves those slots alone.
-//! - Sunflower (146, `:10999-11004`): the movement half lives in the
+//! - Sunflower (146, `:11074-11079`): the movement half lives in the
 //!   `buff_frame_wiring.rs` slot loop (so the multiply sees a lower-slot 192
 //!   moveSpeed add); this module adds only the `sunflower = true` flag half so
 //!   the two halves together are 1:1.
@@ -29,7 +29,8 @@
 //! - The C# `petFlag*`/light-pet bools map onto `Player::pet_flags`, indexed
 //!   by the PET PROJECTILE id (the C# flags are per-pet, and buff 341 sets
 //!   two of them — the King Slime and Queen Slime pet flags shared with
-//!   buffs 284/317). `ResetEffects` clears them (`Player.cs:18413-18600`);
+//!   buffs 284/317). `ResetEffects` clears them (`Player.cs:18586-18588`,
+//!   `:18636-18691`);
 //!   the port clears in `ResetEffects` (`world_sim/player.rs`) so it
 //!   precedes the wiring pass's late-pet grants — that is why this pass
 //!   must not clear them.
@@ -41,92 +42,93 @@ use crate::projectile::ProjectilePool;
 use tr_core::loot::DropRng;
 
 /// The `BuffHandle_SpawnPetIfNeededAndSetTime` rows
-/// (`Player.cs:11033-11253`, `:11197-11201`): `(buff id, pet projectile)`.
+/// (`Player.cs:11108-11328`, `:11272-11276`): `(buff id, pet projectile)`.
 /// Verbatim order of the C# chain; buff 341 is special-cased (two pets).
 const PET_BUFF_ARMS: &[(i32, u16)] = &[
-    (191, 653), // :11033 companionCube
-    (202, 701), // :11037 petFlagDD2Dragon
-    (217, 764), // :11041 petFlagUpbeatStar
-    (219, 774), // :11045 petFlagBabyShark
-    (258, 815), // :11049 petFlagLilHarpy
-    (259, 816), // :11053 petFlagFennecFox
-    (260, 817), // :11057 petFlagGlitteryButterfly
-    (261, 821), // :11061 petFlagBabyImp
-    (262, 825), // :11065 petFlagBabyRedPanda
-    (264, 854), // :11069 petFlagPlantero
-    (266, 858), // :11073 petFlagDynamiteKitten
-    (267, 859), // :11077 petFlagBabyWerewolf
-    (268, 860), // :11081 petFlagShadowMimic
-    (274, 875), // :11085 petFlagVoltBunny
-    (284, 881), // :11089 petFlagKingSlimePet
-    (285, 882), // :11093 petFlagEyeOfCthulhuPet
-    (286, 883), // :11097 petFlagEaterOfWorldsPet
-    (287, 884), // :11101 petFlagBrainOfCthulhuPet
-    (288, 885), // :11105 petFlagSkeletronPet
-    (289, 886), // :11109 petFlagQueenBeePet
-    (290, 887), // :11113 petFlagDestroyerPet
-    (291, 888), // :11117 petFlagTwinsPet
-    (292, 889), // :11121 petFlagSkeletronPrimePet
-    (293, 890), // :11125 petFlagPlanteraPet
-    (294, 891), // :11129 petFlagGolemPet
-    (295, 892), // :11133 petFlagDukeFishronPet
-    (296, 893), // :11137 petFlagLunaticCultistPet
-    (297, 894), // :11141 petFlagMoonLordPet
-    (298, 895), // :11145 petFlagFairyQueenPet
-    (299, 896), // :11149 petFlagPumpkingPet
-    (300, 897), // :11153 petFlagEverscreamPet
-    (301, 898), // :11157 petFlagIceQueenPet
-    (302, 899), // :11161 petFlagMartianPet
-    (303, 900), // :11165 petFlagDD2OgrePet
-    (304, 901), // :11169 petFlagDD2BetsyPet
-    (317, 934), // :11173 petFlagQueenSlimePet
-    (327, 956), // :11177 petFlagBerniePet
-    (328, 957), // :11181 petFlagGlommerPet
-    (329, 958), // :11185 petFlagDeerclopsPet
-    (330, 959), // :11189 petFlagPigPet
-    (331, 960), // :11193 petFlagChesterPet
-    // 341 (:11197) — the dual King+Queen Slime pet arm, special-cased below.
-    (345, 994),  // :11202 petFlagJunimoPet
-    (349, 998),  // :11206 petFlagBlueChickenPet
-    (351, 1003), // :11210 petFlagSpiffo
-    (352, 1004), // :11214 petFlagCaveling
-    (354, 1018), // :11218 petFlagDirtiestBlock
-    (373, 1056), // :11222 petFlagBoulderPet
-    (382, 1090), // :11226 petFlagRainbowBoulderPet
-    (356, 1027), // :11230 petFlagDeadCellsSwarmBiter
-    (371, 1046), // :11234 petFlagPufferfish
-    (372, 1050), // :11238 petFlagAxeFairyPet
-    (200, 703),  // :11242 petFlagDD2Gato
-    (201, 702),  // :11246 petFlagDD2Ghost
-    (218, 765),  // :11250 petFlagSugarGlider
+    (191, 653), // :11110 companionCube
+    (202, 701), // :11114 petFlagDD2Dragon
+    (217, 764), // :11118 petFlagUpbeatStar
+    (219, 774), // :11122 petFlagBabyShark
+    (258, 815), // :11126 petFlagLilHarpy
+    (259, 816), // :11130 petFlagFennecFox
+    (260, 817), // :11134 petFlagGlitteryButterfly
+    (261, 821), // :11138 petFlagBabyImp
+    (262, 825), // :11142 petFlagBabyRedPanda
+    (264, 854), // :11146 petFlagPlantero
+    (266, 858), // :11150 petFlagDynamiteKitten
+    (267, 859), // :11154 petFlagBabyWerewolf
+    (268, 860), // :11158 petFlagShadowMimic
+    (274, 875), // :11162 petFlagVoltBunny
+    (284, 881), // :11166 petFlagKingSlimePet
+    (285, 882), // :11170 petFlagEyeOfCthulhuPet
+    (286, 883), // :11174 petFlagEaterOfWorldsPet
+    (287, 884), // :11178 petFlagBrainOfCthulhuPet
+    (288, 885), // :11182 petFlagSkeletronPet
+    (289, 886), // :11186 petFlagQueenBeePet
+    (290, 887), // :11190 petFlagDestroyerPet
+    (291, 888), // :11194 petFlagTwinsPet
+    (292, 889), // :11198 petFlagSkeletronPrimePet
+    (293, 890), // :11202 petFlagPlanteraPet
+    (294, 891), // :11206 petFlagGolemPet
+    (295, 892), // :11210 petFlagDukeFishronPet
+    (296, 893), // :11214 petFlagLunaticCultistPet
+    (297, 894), // :11218 petFlagMoonLordPet
+    (298, 895), // :11222 petFlagFairyQueenPet
+    (299, 896), // :11226 petFlagPumpkingPet
+    (300, 897), // :11230 petFlagEverscreamPet
+    (301, 898), // :11234 petFlagIceQueenPet
+    (302, 899), // :11238 petFlagMartianPet
+    (303, 900), // :11242 petFlagDD2OgrePet
+    (304, 901), // :11246 petFlagDD2BetsyPet
+    (317, 934), // :11250 petFlagQueenSlimePet
+    (327, 956), // :11254 petFlagBerniePet
+    (328, 957), // :11258 petFlagGlommerPet
+    (329, 958), // :11262 petFlagDeerclopsPet
+    (330, 959), // :11266 petFlagPigPet
+    (331, 960), // :11270 petFlagChesterPet
+    // 341 (:11272) — the dual King+Queen Slime pet arm, special-cased below.
+    (345, 994),  // :11279 petFlagJunimoPet
+    (349, 998),  // :11283 petFlagBlueChickenPet
+    (351, 1003), // :11287 petFlagSpiffo
+    (352, 1004), // :11291 petFlagCaveling
+    (354, 1018), // :11295 petFlagDirtiestBlock
+    (373, 1056), // :11299 petFlagBoulderPet
+    (382, 1090), // :11303 petFlagRainbowBoulderPet
+    (356, 1027), // :11307 petFlagDeadCellsSwarmBiter
+    (371, 1046), // :11311 petFlagPufferfish
+    (372, 1050), // :11315 petFlagAxeFairyPet
+    (200, 703),  // :11319 petFlagDD2Gato
+    (201, 702),  // :11323 petFlagDD2Ghost
+    (218, 765),  // :11327 petFlagSugarGlider
 ];
 
-/// The weapon-imbuement (flask) arms (`Player.cs:12013-12044`):
+/// The weapon-imbuement (flask) arms (`Player.cs:12088-12119`):
 /// `(buff id, meleeEnchant value)`. The on-hit consumers ARE ported:
 /// `Player.StatusToNPC` (`:6493-6523`) → `melee_on_hit::status_to_npc_flags`
 /// (wired at `world_sim/editing.rs:14438`), and the use-lane ladder
 /// (`:45394-45480`) → `player_dust_use`/`player_gore_d`. The remaining gap
 /// is the 289 confetti spawn (`:44918-44921`).
 const IMBUE_ARMS: &[(i32, u8)] = &[
-    (71, 1), // :12013 WeaponImbueVenom
-    (73, 2), // :12017 WeaponImbueCursedFlames
-    (74, 3), // :12021 WeaponImbueFire
-    (75, 4), // :12025 WeaponImbueGold
-    (76, 5), // :12029 WeaponImbueIchor
-    (77, 6), // :12033 WeaponImbueNanites
-    (78, 7), // :12037 WeaponImbueConfetti
-    (79, 8), // :12041 WeaponImbuePoison
+    (71, 1), // :12088 WeaponImbueVenom
+    (73, 2), // :12092 WeaponImbueCursedFlames
+    (74, 3), // :12096 WeaponImbueFire
+    (75, 4), // :12100 WeaponImbueGold
+    (76, 5), // :12104 WeaponImbueIchor
+    (77, 6), // :12108 WeaponImbueNanites
+    (78, 7), // :12112 WeaponImbueConfetti
+    (79, 8), // :12116 WeaponImbuePoison
 ];
 
 /// The rowless pet kinds' `Projectile.SetDefaults` slice (c0493):
 /// `(kind, width, height)`. Every arm is the same shape — aiStyle 26,
 /// netImportant, friendly, `penetrate = -1`, `timeLeft *= 5` (3600 to 18000)
-/// and the stock `tileCollide = true` (`Projectile.cs:745`).
+/// and the stock `tileCollide = true` (`Projectile.cs:790`).
 const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
     (111, 18.0, 18.0),  // `Projectile.cs:2023-2032` Bunny
     (112, 18.0, 18.0),  // `:2033-2042` Penguin
     (334, 28.0, 28.0),  // `:4302-4311` Puppy
     (353, 18.0, 28.0),  // `:4464-4473` Baby Grinch
+    (765, 18.0, 18.0),  // `:7923-7932` Sugar Glider (buff 218)
     (816, 26.0, 32.0),  // `:8023-8032` Fennec Fox
     (821, 20.0, 36.0),  // `:8080-8089` Baby Imp
     (825, 26.0, 32.0),  // `:8095-8104` Baby Red Panda

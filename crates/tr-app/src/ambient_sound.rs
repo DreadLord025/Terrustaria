@@ -984,7 +984,7 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
 /// `NPC.cs:91735`/`:91737`'s `oldPosition = position` + `position += velocity`
 /// shape), which the port's
 /// `old_x` still holds when this runs ahead of `update_rng`. The
-/// The `ai[3] == num57` `netUpdate` flag (`:57819-57822`) is not produced
+/// `ai[3] == num57` `netUpdate` flag (`:57819-57822`) is not produced
 /// here (the counter returns only the new `ai[3]`; callers do not mirror the
 /// flag yet).
 /// `just_hit` is the C#'s `justHit`: the one-tick `Npc::just_hit` strike

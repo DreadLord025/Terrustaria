@@ -4134,6 +4134,32 @@ impl App {
     /// so the `TryGetValue` gate is always-true for the ported roster.
     pub(crate) fn set_talk_npc(&mut self, idx: Option<usize>) {
         self.talk_npc = idx;
+        // `Player.cs:4367-4370`: `if (Main.netMode != 1 && nPC != null)
+        // Main.BestiaryTracker.Chats.RegisterChatStartWith(nPC)`
+        // (`NPCWasChatWithTracker.cs:21-30`: add the credit; on the
+        // first-time edge the 100 % grant and, on the host (`netMode == 2`),
+        // the `NetBestiaryModule` Chat broadcast). The remote-player leg is
+        // `net_apply::host_talk_npc`; this is the local player's.
+        if !self.is_client() {
+            let chat_entry = idx
+                .and_then(|i| self.npcs.get(i))
+                .and_then(|n| crate::bestiary::try_entry_for_npc(n.kind, n.slime));
+            if let Some(entry) = chat_entry {
+                let newly = !self.bestiary.was_chat_with(entry.credit_id);
+                self.bestiary.set_was_chat_with_directly(entry.credit_id);
+                if newly {
+                    let _ = self.try_grant_bestiary_100_net();
+                    let body = crate::app::netmodules::ModuleBody::encode(
+                        &crate::app::netmodules::BestiaryKill {
+                            kind: 2,
+                            npc_net_id: entry.net_id as i16,
+                            kill_count: 0,
+                        },
+                    );
+                    self.send_module(crate::app::netmodules::module_id::BESTIARY, &body);
+                }
+            }
+        }
         self.shopping_settings = match idx {
             None => {
                 // `Player.cs:4383-4386`: NotInShop — BOTH latches reset
@@ -4258,20 +4284,41 @@ impl App {
             let pending = self.fill_pickup(it.kind, it.prefix, it.count);
             self.reforge_slot = EMPTY_SLOT;
             if pending > 0 {
-                // The velocity/phase triplet rides the port's pinned ItemDrop
-                // model on the bare-`Main.rand` stand-in (the close runs from
-                // the click/talk handlers outside every swap, S1-A-11 §4 —
-                // the recorded spawn-order deviation, `world_sim/items.rs`).
+                // `Player.GetOrDropItem` (`Player.cs:7180-7186`) →
+                // `Item.RequestNewItem(..., Center, ..., ReserveForLocalPlayer)`
+                // → `Item.NewItem` (`Item.cs:41928-41952`): the shared seam
+                // draws the TWO integer velocities on the 0.1 lattice (the
+                // `ItemNoGravity` arm included), places the box at
+                // `centre - SIZE/2` and sets `age_ticks` to
+                // `OverflowProtectionTimeOffset`; the carried prefix draws
+                // nothing. The overflow runs on the bare-`Main.rand` stand-in
+                // (the close runs from the click/talk handlers outside every
+                // swap, S1-A-11 §4).
                 let (cx, cy) = self
                     .player
                     .as_ref()
                     .map(|p| p.center())
                     .unwrap_or((0.0, 0.0));
-                let rng = self.rngs.global();
-                let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
-                let vy = -1.5 - rng.next_float();
-                let phase = rng.next_float() * std::f32::consts::TAU;
-                self.items.push(ItemDrop::new(it.kind, pending, it.prefix, cx, cy, vx, vy, phase));
+                let slot = if self.items.len() < 400 {
+                    Some(self.items.len())
+                } else {
+                    None
+                };
+                crate::world_sim::items::spawn_item_drop_centre_prefix(
+                    &mut self.items,
+                    self.rngs.global(),
+                    it.kind,
+                    pending,
+                    Vec2::new(cx, cy),
+                    it.prefix,
+                );
+                // `Item.cs:41949-41952` — `ReserveForLocalPlayer` sets
+                // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay`.
+                if let Some(slot) = slot {
+                    if let Some(d) = self.items.get_mut(slot) {
+                        d.apply_enemy_grab_delay();
+                    }
+                }
             }
         }
     }
@@ -4287,10 +4334,11 @@ impl App {
     /// (`:42735-42760`, only while `reforgeItem.type > 0`): the scale ramps
     /// +0.02/frame toward 1 while hovered, −0.02 toward 1 while not
     /// (`:42654-42665`), and an unhovered button clears the cooldown
-    /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens,
-    /// the shop closes (the port's collapsed `talkNPC == -1`/`npcShop != 0`
-    /// pair — the menu rides beside the Tinkerer shop), or the crafting panel
-    /// opens.
+    /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens
+    /// or the shop closes (the port's collapsed `talkNPC == -1`/`npcShop != 0`
+    /// pair — the menu rides beside the Tinkerer shop); the C#'s
+    /// `InGuideCraftMenu` arm is unported (false — not `crafting_open`, which
+    /// is `NewCraftingUI.Visible`).
     pub(crate) fn update_reforge_menu(&mut self) {
         if !self.in_reforge_menu {
             return;
@@ -4317,11 +4365,14 @@ impl App {
         // `talkNPC == -1`/`npcShop != 0` pair maps to the port's shop-closed
         // state (`shop_npc.is_none()`): the menu lives while its shop is open
         // and closes when the shop closes. A container opening
-        // (`open_container`) or the crafting panel (`crafting_open`) also
-        // force-closes, exactly the C#'s `chest != -1`/`InGuideCraftMenu`.
+        // (`open_container`) also force-closes, the C#'s `chest != -1`.
+        // `Main.InGuideCraftMenu` is the Guide's reverse-craft menu, which is
+        // unported (`ui/mod.rs:1737`: the guide slot cannot be opened yet) so
+        // that arm is false; the modern crafting panel is NOT part of this
+        // gate (`NewCraftingUI.Visible` is drawn independently, `Main.cs:42800`,
+        // and the port's `crafting_open` is `NewCraftingUI.Visible`).
         let force_close = self.open_container() != crate::bank::CHEST_CLOSED
-            || self.shop_npc.is_none()
-            || self.crafting_open;
+            || self.shop_npc.is_none();
         if force_close {
             self.in_reforge_menu = false;
             self.mouse_reforge = false;
@@ -6035,6 +6086,7 @@ impl App {
                         .iter()
                         .map(|p| tr_render::sprite::DyeParam {
                             mode: p.mode,
+                            sat: p.sat,
                             _pad: p._pad,
                             color: p.color,
                             secondary: p.secondary,
@@ -6501,17 +6553,19 @@ impl App {
                 let Some((kind, _)) = crate::npc::kind_from_net_id(rec.kind as i32) else {
                     continue;
                 };
-                let Some(mut npc) =
-                    Npc::spawn_town_at(&world, (rec.x / TILE_PX) as i32, (rec.y / TILE_PX) as i32, kind)
-                else {
-                    continue;
-                };
                 // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`) — the
                 // ledger carries the bottom-centre anchor; the port's Npc
-                // x/y is the top-left position.
+                // x/y is the top-left position (`position.X -= width / 2`
+                // with the integer half-width, `NPC.cs:17849`). Placement is
+                // unconditional, like `NPC.NewNPC` — no collision probe.
                 let (w, h) = kind.size();
-                npc.x = rec.x - w * 0.5;
-                npc.y = rec.y - h;
+                let mut npc = Npc::new(
+                    kind,
+                    rec.x - (w as i32 / 2) as f32,
+                    rec.y - h,
+                    1,
+                    0.0,
+                );
                 // The port folds `NPC.direction` into `facing`
                 // (`npc.rs:1803-1806`).
                 npc.facing = rec.direction;
@@ -6548,21 +6602,31 @@ impl App {
                 .iter()
                 .any(|n| n.kind.is_town_resident() || n.kind.is_town_pet())
             {
-                if let Some(mut guide) = Npc::spawn_guide(&world, world.spawn_x) {
-                    // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
-                    // (`NPC.cs:80769`/`:80839-80856`): the starter Guide names
-                    // himself at spawn — two `genRand` draws through the legacy
-                    // profile (`npc_names.rs`). The C# `Main.rand` is the
-                    // worldgen stream here; the legacy profile rolls variation
-                    // 0 and never draws it, so the seed stand-in is inert.
-                    let mut main_rand = tr_core::unified_random::UnifiedRandom::new(world.seed as i32);
-                    crate::npc_names::give_town_unique_data(
-                        &mut guide,
-                        &mut main_rand,
-                        &mut world.frame_rng,
-                    );
-                    npcs.push(guide);
-                }
+                // `NPC.NewNPC` places the starter Guide unconditionally at the
+                // spawn column's surface (`WorldGen.cs:20053`) — no collision
+                // probe, so the fallback cannot drop the Guide.
+                let (gw, gh) = NpcKind::Guide.size();
+                let gtop = world.surface_of(world.spawn_x);
+                let mut guide = Npc::new(
+                    NpcKind::Guide,
+                    world.spawn_x as f32 * TILE_PX + 8.0 - (gw as i32 / 2) as f32,
+                    gtop as f32 * TILE_PX - gh,
+                    1,
+                    0.0,
+                );
+                // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
+                // (`NPC.cs:80769`/`:80839-80856`): the starter Guide names
+                // himself at spawn — two `genRand` draws through the legacy
+                // profile (`npc_names.rs`). The C# `Main.rand` is the
+                // worldgen stream here; the legacy profile rolls variation
+                // 0 and never draws it, so the seed stand-in is inert.
+                let mut main_rand = tr_core::unified_random::UnifiedRandom::new(world.seed as i32);
+                crate::npc_names::give_town_unique_data(
+                    &mut guide,
+                    &mut main_rand,
+                    &mut world.frame_rng,
+                );
+                npcs.push(guide);
             }
         } else {
             for rec in &sections.native.npcs {
@@ -6570,11 +6634,10 @@ impl App {
                 let Some(kind) = NpcKind::from_u16(rec.kind) else {
                     continue;
                 };
-                let Some(mut npc) = Npc::spawn_town(&world, (rec.x / TILE_PX) as i32, kind) else {
-                    continue;
-                };
-                npc.x = rec.x;
-                npc.y = rec.y;
+                // `LoadNPCs` (`WorldFile.cs:2932-2956`) places the saved
+                // record straight into its slot at the stored position — no
+                // surface/collision probe (`Npc::new` ≈ `SetDefaults`).
+                let mut npc = Npc::new(kind, rec.x, rec.y, 1, 0.0);
                 npc.home = if rec.homeless {
                     None
                 } else {
@@ -6608,11 +6671,12 @@ impl App {
                 world.unlocked_nurse_spawn = has(18);
                 world.unlocked_princess = has(663);
             }
-            // `LoadWorld_LastMinuteFixes` → `FixAgainstExploits:1861`: the
-            // home re-validation runs after every section is read (the town
-            // rooms among them), not during `LoadNPCs`.
-            crate::town::fix_town_npc_homes(&world, &mut npcs, &mut town_rooms);
         }
+        // `LoadWorld_LastMinuteFixes` → `FixAgainstExploits:1861`: the home
+        // re-validation runs after every section is read (the town rooms
+        // among them), not during `LoadNPCs` — for the `.wld` roster and the
+        // native `.trwld` restore alike.
+        crate::town::fix_town_npc_homes(&world, &mut npcs, &mut town_rooms);
         // Debug spawn override: place the player at a tile coordinate (the camera follows).
         if let Some((tx, ty)) = crate::env::spawn_xy() {
             if let Some(p) = player.as_mut() {
@@ -7104,13 +7168,23 @@ impl App {
             if sections.version < 115 {
                 crate::chest::fix_dresser_chests(&mut loaded, &world);
             }
-            loaded
+            // The `TR_CHEST` fixture merges over a `.wld`'s store too (its
+            // 2x2 tiles were injected above).
+            crate::chest_gen::merge_store(loaded, tr_chest_store)
         } else {
             // The `.trwld`/fresh-world path: the file's native records (the
             // gen-time loot for a saved generated world) + the `TR_CHEST`
             // fixture. Nothing rolls (S1-A-4).
             crate::chest_gen::merge_store(seeded_chests, tr_chest_store)
         };
+        // `merge_store` appends the fixture after the file records, so the
+        // player's open-chest handle is re-pointed at the fixture's
+        // post-merge index.
+        if let (Some((_, cx, cy)), Some(p)) = (tr_chest, player.as_mut()) {
+            if let Some(pos) = world_chests.iter().position(|c| c.tile == (cx, cy)) {
+                p.chest = pos as i32;
+            }
+        }
         // `LoadBestiary:3402` + `LoadCreativePowers:3418` (the last two
         // sections, applied to their state owners). A `.wld`'s bestiary tracker
         // *replaces* the built one — the world file is the `.wld` write target
@@ -7617,14 +7691,12 @@ impl App {
             chest_button_hovered: [false; ui::chest::BUTTON_COUNT],
             // `Main.stackSplit`'s cluster — `stackSplit`/`quickCraftStackSplit`/
             // `stackCounter`/`timesTriedToFastStack` start at 0
-            // (`Main.cs:1794-1800`), but `stackDelay` is declared `= 7`
-            // (`Main.cs:1802` — the field initialiser, not only the idle-frame
-            // install at `:63466-63471`). The port starts it at 0 anyway: the
-            // first `tick_stack_split` idle arm (`stack_split == 0`) re-installs
-            // 7 before any delay consumer reads it, so the zero is masked.
+            // (`Main.cs:1794-1800`), and `stackDelay` matches its field
+            // initialiser `= 7` (`Main.cs:1802`, the same value the idle-frame
+            // arm re-installs at `:63466-63471`).
             stack_split: 0,
             quick_craft_stack_split: false,
-            stack_delay: 0,
+            stack_delay: 7,
             stack_counter: 0,
             super_fast_stack: 0,
             times_tried_to_fast_stack: 0,
@@ -9016,6 +9088,7 @@ impl App {
                     .iter()
                     .map(|p| tr_render::sprite::DyeParam {
                         mode: p.mode,
+                        sat: p.sat,
                         _pad: p._pad,
                         color: p.color,
                         secondary: p.secondary,
@@ -12559,6 +12632,40 @@ mod f212_audit3_tests {
         assert!(!err.to_string().is_empty());
         assert!(app.world_events.manual_lanterns, "manual lanterns survive");
         assert!(app.world_events.manual_party, "manual party survives");
+    }
+
+    /// c2280/c2282/c2283: `swap_world` carries the process-global cage
+    /// animators, animation clocks/colour oscillators and UI statics across
+    /// the `App::new` rebuild (saved before, restored after).
+    #[test]
+    fn c2280_swap_world_carries_process_state_across_the_rebuild() {
+        let src = include_str!("mod.rs");
+        let hook = format!("pub(crate) fn {}", "swap_world");
+        let start = src.find(&hook).expect("swap_world");
+        let body = &src[start..];
+        let assign = body.find("*self = App::new(").expect("the rebuild");
+        let (before, after) = body.split_at(assign);
+        for (name, restore) in [
+            ("carried_cage_anim", "self.cage_anim = carried_cage_anim;"),
+            ("carried_cages", "self.cages = carried_cages;"),
+            ("carried_critter_cage", "self.critter_cage = carried_critter_cage;"),
+            ("carried_anim_time", "self.anim_time = carried_anim_time;"),
+            ("carried_disco", "self.disco = carried_disco;"),
+            ("carried_disco_style", "self.disco_style = carried_disco_style;"),
+            ("carried_master_color", "self.master_color = carried_master_color;"),
+            ("carried_master_color_dir", "self.master_color_dir = carried_master_color_dir;"),
+            ("carried_martian_light", "self.martian_light = carried_martian_light;"),
+            ("carried_martian_light_dir", "self.martian_light_dir = carried_martian_light_dir;"),
+            ("carried_map_style", "self.map_style = carried_map_style;"),
+            ("carried_release_map_style", "self.release_map_style = carried_release_map_style;"),
+            ("carried_hide_ui", "self.hide_ui = carried_hide_ui;"),
+            ("carried_draw_diag", "self.draw_diag = carried_draw_diag;"),
+            ("carried_show_frame_rate", "self.show_frame_rate = carried_show_frame_rate;"),
+        ] {
+            let save = format!("let {name} =");
+            assert!(before.contains(save.as_str()), "swap_world takes {name} before App::new");
+            assert!(after.contains(restore), "swap_world restores {name} after App::new");
+        }
     }
 }
 

@@ -881,9 +881,10 @@ fn light_all_nonzero(light: [f32; 3], brightness: f32) -> bool {
         && light_channel_nonzero(light[2], brightness)
 }
 
-/// The cell skip chain of `DrawBackground_DrawRockLayer` (`Main.cs:53152-53159`): a
-/// cell is skipped when it is covered by an active tile but still lit, when it is
-/// fully dark, or when it has no light wall and the parallax is zero.
+/// The cell skip chain of `DrawBackground_DrawRockLayer` (`Main.cs:54615`, in
+/// `:54562`): a cell is skipped when it is covered by an active tile but still
+/// lit, when it is fully dark, or when it has no light wall and the parallax
+/// is zero.
 fn rock_cell_skipped(
     should_draw: bool,
     wall_light: bool,
@@ -896,9 +897,9 @@ fn rock_cell_skipped(
         || (!wall_light && cave_parallax == 0.0)
 }
 
-/// The variant in `DrawBackground_DrawMagmaLayer` (`Main.cs:52907`): the fully-dark
-/// skip only reaches down to `maxTilesY - 300`, so the deepest hell rows draw even
-/// when black.
+/// The variant in `DrawBackground_DrawMagmaLayer` (`Main.cs:54369`, in `:54317`):
+/// the fully-dark skip only reaches down to `maxTilesY - 300`, so the deepest
+/// hell rows draw even when black.
 fn magma_cell_skipped(
     should_draw: bool,
     wall_light: bool,
@@ -922,18 +923,21 @@ fn magma_cell_skipped(
 /// the shimmer/backgrounds-off early returns — exactly like `DoDraw`.
 static MAGMA_BG_FRAME_COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// `Main.magmaBGFrame` for the `draws`-th draw (1-based): `DoDraw` increments
-/// the counter, then `if (magmaBGFrameCounter >= 8) { = 0; magmaBGFrame++; if
-/// (magmaBGFrame >= 3) = 0; }` (`Main.cs:63923-63931`) — one frame advance
-/// every 8 draws, wrapping at 3, i.e. `(draws / 8) % 3`. Pure so the cadence is
-/// pinned without touching the static.
+/// `Main.magmaBGFrame` for `draws` = the number of PRIOR draws (0-based draw
+/// index): `DoDraw` draws the background FIRST, then bumps the counter:
+/// `magmaBGFrameCounter++; if (magmaBGFrameCounter >= 8) { = 0; magmaBGFrame++;
+/// if (magmaBGFrame >= 3) = 0; }` (`Main.cs:63923-63931`), so the n-th draw
+/// (1-based) reads `((n - 1) / 8) % 3` — one frame advance every 8 draws,
+/// wrapping at 3. Pure so the cadence is pinned without touching the static.
 fn magma_bg_frame(draws: u32) -> usize {
     ((draws / 8) % 3) as usize
 }
 
-/// One `DoDraw` tick of [`MAGMA_BG_FRAME_COUNTER`] (see [`magma_bg_frame`]).
+/// One `DoDraw` tick of [`MAGMA_BG_FRAME_COUNTER`] (see [`magma_bg_frame`]):
+/// returns the frame for THIS draw from the pre-increment count — the C# bump
+/// happens AFTER `DrawBackground` (`Main.cs:63914`, `:63923-63931`).
 fn next_magma_bg_frame() -> usize {
-    magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
+    magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 /// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:54282` with

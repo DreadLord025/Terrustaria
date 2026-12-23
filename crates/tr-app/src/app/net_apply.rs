@@ -382,17 +382,38 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
         y as f32 * TILE_PX,
         app.rngs.global(),
     );
-    if !host {
-        // `:60983-60991` — ten `KillWall_MakeWallDust` bodies, three on the
-        // fail arm (`num = 3`, `:60984-60987`); the ladder's `genRand` rolls
-        // ride the `frame_rng` stand-in (the `wall_break_burst` convention).
+    // `:60983-60991` — ten `KillWall_MakeWallDust` bodies, three on the fail
+    // arm (`num = 3`, `:60984-60987`). C# runs the loop on BOTH net modes: the
+    // type-ladder `genRand` rolls precede every `Dust.NewDust` call, and only
+    // `Dust.NewDust` itself early-returns at `netMode == 2` (`Dust.cs:94-97`).
+    // The host therefore runs the ladder into a scratch stream/pool (no real
+    // `Main.rand` draws, no dust spawned) so `world.frame_rng` advances like
+    // the C# server (c2450/c2451).
+    {
         let ctx = app.spawn_ctx();
         let mut gen_rng = app.world.frame_rng.clone();
-        let rng = app.rngs.global();
         let count = if failed { 3 } else { 10 };
-        crate::world_dust_wall::wall_break_burst(
-            rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
-        );
+        if host {
+            let mut scratch_rng = tr_core::UnifiedRandom::new(0);
+            let mut scratch_dust = tr_core::particles::DustPool::new();
+            crate::world_dust_wall::wall_break_burst(
+                &mut scratch_rng,
+                &mut gen_rng,
+                app.disco,
+                &mut scratch_dust,
+                &ctx,
+                &app.world,
+                x,
+                y,
+                wall,
+                count,
+            );
+        } else {
+            let rng = app.rngs.global();
+            crate::world_dust_wall::wall_break_burst(
+                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
+            );
+        }
         app.world.frame_rng = gen_rng;
     }
     if failed {
@@ -402,32 +423,56 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
         app.world_key = None;
         return;
     }
+    // `KillWall_DropItems` (`:60997`, `:61040-61047`) drops the
+    // `KillWall_GetItemDrops` conversion (`:61049-61940`) and runs on BOTH
+    // peers. On the host the drop spawns; at `netMode == 1` `Item.NewItem`
+    // writes the discarded slot 400 (`Item.cs:41912`) but still spends the
+    // two velocity `Main.rand` draws (`:41941-41942`, or the
+    // `ItemNoGravity` pair `:41936-41937`; `Prefix(0)` returns draw-free at
+    // `:505-508`) — c2453 replays those draws on the client.
+    let id = edit::kill_wall_drop(wall);
     if host {
-        // `KillWall_DropItems` (`:60997`, `:61040-61047`) drops the
-        // `KillWall_GetItemDrops` conversion (`:61049-61940`).
-        let id = edit::kill_wall_drop(wall);
         if id > 0 {
             let rng = app.rngs.global();
-            crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, 1, x, y);
+            // `Item.cs:41841-41843` — the rect centre `(x*16+8, y*16+8)`
+            // (`edit::break_wall`'s centred seam, c2454).
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut app.items,
+                rng,
+                id,
+                1,
+                Vec2::new(x as f32 * TILE_PX + 8.0, y as f32 * TILE_PX + 8.0),
+            );
         }
         // ED-06/ED-07 — the re-frame's drops (`CheckTorch` removals and the
         // `FramesOnKillWall` tile-kill record): the local `break_wall` tail.
         let ctx = crate::world_sim::editing::drop_ctx(app);
         let (reframe_drops, _portals) = {
             let rng = app.rngs.global();
-            crate::world_sim::editing::break_drop_events(
+            crate::world_sim::editing::break_drop_events_centred(
                 &reframe, &app.world, None, false, 0, rng, &ctx,
             )
         };
         for (id, count, px, py) in reframe_drops {
             let rng = app.rngs.global();
-            crate::world_sim::items::spawn_item_drop_px(
+            // c2454 — centred records spawn through the centre seam
+            // (`centre - SIZE/2` = the C# `WorldItem` box top-left).
+            crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 rng,
                 id,
                 count,
                 Vec2::new(px, py),
             );
+        }
+    } else if id > 0 {
+        // c2453 — `Item.NewItem`'s two velocity draws on the discarded slot.
+        let rng = app.rngs.global();
+        let _ = rng.next_range(-30, 31);
+        if crate::item::item_no_gravity(id) {
+            let _ = rng.next_range(-30, 31);
+        } else {
+            let _ = rng.next_range(-40, -15);
         }
     }
     app.world_key = None;
@@ -441,8 +486,34 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
 /// (a18-020). The non-fail arms already pass through `replicated_break`'s own
 /// gate.
 fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
+    // `:64157-64160` — `if (!tile.active()) return;` precedes
+    // `CheckTileBreakability` and every effect / re-frame (c2455).
+    let Some(tile) = app.world.tile(x, y).copied().filter(|t| t.active()) else {
+        return;
+    };
     if edit::check_tile_breakability(&app.world, x, y) == 2 {
         return; // `:64170-64173`
+    }
+    // `:64324-64327` — a 470/475 display doll / hat rack returns on the fail
+    // tick (`| fail` makes the gate unconditional) AFTER `KillTile_PlaySounds`
+    // (`:64186`) and BEFORE the dust loop / fail-tick conversions / re-frame
+    // (c2456): only the fail cue runs.
+    if matches!(tile.kind, 470 | 475) {
+        let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, true);
+        let (px, py) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
+        for cue in [sounds.primary, sounds.extra, sounds.shatter]
+            .into_iter()
+            .flatten()
+        {
+            app.audio.play_kill_cue(
+                cue,
+                px,
+                py,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+        app.world_key = None;
+        return;
     }
     crate::world_sim::editing::replicated_break_fail(app, x, y, spawn_dust);
 }

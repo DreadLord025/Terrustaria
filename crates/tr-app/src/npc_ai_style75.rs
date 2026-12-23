@@ -1216,7 +1216,7 @@ mod tests {
         assert!(out2.spawn_carrier.is_none(), "the latch fired once");
     }
 
-    /// `NPC.cs:35525-35531` + `:36062` — the 416 twin: the 415 spawn
+    /// `NPC.cs:35901-35907` + `:36452` — the 416 twin: the 415 spawn
     /// and the Transform(518) fallback.
     #[test]
     fn the_drakomire_rider_spawns_and_transforms_to_the_spearman() {
@@ -1234,7 +1234,7 @@ mod tests {
         assert_eq!(out2.transform, Some(518));
     }
 
-    /// `NPC.cs:35659-35681` — the ride: the INTEGER-half snap onto the
+    /// `NPC.cs:36035-36057` — the ride: the INTEGER-half snap onto the
     /// host centre + UnitY·−14, the gfx/direction/sprite mirrors, the
     /// timeLeft/velocity/target mirrors, DiscourageDespawn(60).
     #[test]
@@ -1266,8 +1266,8 @@ mod tests {
         assert_eq!(pool[0].gfx_off_y, 2.5);
         assert_eq!(pool[0].facing, -1);
         assert_eq!(pool[0].sprite_dir, -1);
-        assert_eq!(pool[0].vx, 3.0, "the velocity mirror (:35680)");
-        assert_eq!(pool[0].despawn_timer, 500, "the timeLeft mirror (:35679)");
+        assert_eq!(pool[0].vx, 3.0, "the velocity mirror (:36056)");
+        assert_eq!(pool[0].despawn_timer, 500, "the timeLeft mirror (:36055)");
         assert_eq!(rng, witness, "the ride alone draws nothing");
         // DiscourageDespawn ran BEFORE the mirror raised 10 → 60 → 500.
         pool[1].despawn_timer = 30;
@@ -1277,7 +1277,7 @@ mod tests {
         assert_eq!(pool[0].despawn_timer, 30, "the raw mirror copies 30");
     }
 
-    /// `NPC.cs:35699-35716` — the fire tick: ai[1] 60 → −60, exactly
+    /// `NPC.cs:36077-36095` — the fire tick: ai[1] 60 → −60, exactly
     /// FOUR draws in the C# order (±50, ±50, 80..120, 80..120), the
     /// 438 ray at 7 speed from centre−4Y, 30 damage.
     #[test]
@@ -1316,7 +1316,7 @@ mod tests {
         assert!(pool[0].net_update);
     }
 
-    /// `NPC.cs:35686-35689` + `:35720-35749` — justHit resets the cycle
+    /// `NPC.cs:36062-36065` + `:36096-36128` — justHit resets the cycle
     /// to −30; the idle branch halves vx and picks the octant with NO
     /// draws; the netUpdate fires only on an octant CHANGE.
     #[test]
@@ -1336,9 +1336,9 @@ mod tests {
         let _ = style75_step(
             &mut pool, 0, &w, &[cand(2030.0, 1900.0)], &c, &mut dust, &dust_ctx(), &mut rng,
         );
-        assert_eq!(pool[0].ai[1], -30.0, "justHit (:35688)");
-        assert_eq!(pool[0].ai[2], 1.0, "down-dominant → 1 (:35727)");
-        assert_eq!(pool[0].vx, 2.0, "the ×0.5 damp (:35721)");
+        assert_eq!(pool[0].ai[1], -30.0, "justHit (:36064)");
+        assert_eq!(pool[0].ai[2], 1.0, "down-dominant → 1 (:36105)");
+        assert_eq!(pool[0].vx, 2.0, "the ×0.5 damp (:36099)");
         assert_eq!(rng, witness);
         // Same octant next tick → no netUpdate re-fire.
         pool[0].net_update = false;
@@ -1354,7 +1354,7 @@ mod tests {
         assert!(pool[0].net_update);
     }
 
-    /// `NPC.cs:35594-35612` — the phase bridge: crew all dead + the
+    /// `NPC.cs:35970-35988` — the phase bridge: crew all dead + the
     /// core in [0,1) → ai[0] = 3 classic / 1 expert, ai[1..3] cleared;
     /// a live crew member blocks it.
     #[test]
@@ -1395,7 +1395,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:35863-35892` — the turret: outside 280..420 the aim is
+    /// `NPC.cs:36231-36276` — the turret: outside 280..420 the aim is
     /// the Y-clamped rotation (no draws); inside, every 6th tick fires
     /// the 449 at 16 speed with ONE NextDouble/3 jitter, 35 dmg
     /// classic / 30 expert.
@@ -1452,7 +1452,7 @@ mod tests {
         assert_eq!(rng, witness);
     }
 
-    /// `NPC.cs:35835-35848` — the saucer cannon: the 440..580 window
+    /// `NPC.cs:36202-36230` — the saucer cannon: the 440..580 window
     /// every 20 ticks, the 448 with ai1 = 20, the side·36+8 muzzle,
     /// the forced outward sprite side, ONE NextDouble jitter, 50/37.
     #[test]
@@ -1460,7 +1460,7 @@ mod tests {
         let w = air();
         let mut pool = pair(NpcKind::MartianSaucerCannon, NpcKind::MartianSaucerCore);
         pool[0].ai[0] = 1.0;
-        pool[0].ai[1] = 1.0; // the right seat → num1056 = +1
+        pool[0].ai[1] = 1.0; // the right seat → num1121 = +1
         pool[1].ai[3] = 460.0; // rel 20 → a fire tick
         pool[1].sprite_dir = -1; // the core faces left…
         let mut dust = DustPool::new();
@@ -1469,7 +1469,7 @@ mod tests {
         let out = style75_step(
             &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
-        assert_eq!(pool[0].sprite_dir, 1, "…but the cannon faces outward (:35642/:35675)");
+        assert_eq!(pool[0].sprite_dir, 1, "…but the cannon faces outward (:36018/:36051)");
         assert_eq!(out.shots.len(), 1);
         let s = out.shots[0];
         assert_eq!((s.kind, s.damage, s.ai1), (448, 50, 20.0));
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(out.sounds, vec![(39, 2109.0, 1532.0)]);
     }
 
-    /// `NPC.cs:35758-35820` — the Dutchman cannon: the 240 reload, the
+    /// `NPC.cs:36132-36201` — the Dutchman cannon: the 240 reload, the
     /// ×14 −5Y shell, the eight-ray aim with the sprite flip, the
     /// no-sight clear. (The live arm's S1-D-4b-5e behaviour, pinned
     /// here at the module level.)
@@ -1544,7 +1544,7 @@ mod tests {
             &mut pool, 0, &w, &[cand(2500.0, 1554.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
         assert!(out.shots.is_empty());
-        assert_eq!(pool[0].ai[2], 6.0, "9 − 3 (:35804-35807)");
+        assert_eq!(pool[0].ai[2], 6.0, "9 − 3 (:36183-36186)");
         assert_eq!(rng, witness);
         // `:36193-36200` — no sight: the aim CLEARS (ai[2] = 0) and the
         // old aim raises netUpdate. A stone at (150, 97) blocks the
@@ -1578,7 +1578,7 @@ mod tests {
         assert_eq!(rng, witness, "TargetClosest draws nothing");
     }
 
-    /// `NPC.cs:35909-35920` — the deathray: ONLY the window's entry
+    /// `NPC.cs:36289-36302` — the deathray: ONLY the window's entry
     /// tick (rel == 0) with the core in phase 0 spawns the 447 with
     /// ai0 = whoAmI + 1; no draws.
     #[test]
@@ -1620,8 +1620,8 @@ mod tests {
         assert!(out.shots.is_empty());
     }
 
-    /// Replay ONE battery-emitter hit's draws (`NPC.cs:35982-35984` /
-    /// `:35993-35995` / `:36008-36010` / `:36019-36021`): the velocity
+    /// Replay ONE battery-emitter hit's draws (`NPC.cs:36364-36368` /
+    /// `:36376-36380` / `:36392-36396` / `:36404-36408`): the velocity
     /// NextDouble, the rotation NextDouble, then the muzzle pair, then
     /// the Item39 play's case-2 pitch draw (`LegacySoundPlayer.cs:632`,
     /// `NPC.cs:36370/36382/36398/36410`).
@@ -1638,10 +1638,10 @@ mod tests {
         let _ = oracle.next_range(-6, 7); // LegacySoundPlayer.cs:632
     }
 
-    /// Replay ONE dust-emitter hit's draws (`NPC.cs:36029-36032` etc):
+    /// Replay ONE dust-emitter hit's draws (`NPC.cs:36413-36419` etc):
     /// the position pair, the Next(4) type pick, the `Dust.NewDust`
     /// internals for a FREE slot 0 (no pressure band, on-screen, no
-    /// ChildSafety — `Dust.cs:170-190`, the type-228 tweak `:216`),
+    /// ChildSafety — `Dust.cs:170-190`, the type-228 tweak `:221-226`),
     /// then the velocity NextDouble pair. Returns the dust type.
     fn replay_dust_hit(oracle: &mut UnifiedRandom, upper: bool) -> i32 {
         if upper {
@@ -1659,14 +1659,14 @@ mod tests {
         let _ = oracle.next_max(3); // the frame row
         let _ = oracle.next_range(-20, 21); // the scale jitter
         if ty == 228 {
-            let _ = oracle.next_range(-10, 6); // Dust.cs:216
+            let _ = oracle.next_range(-10, 6); // Dust.cs:221-226
         }
         let _ = oracle.next_double();
         let _ = oracle.next_double();
         ty
     }
 
-    /// `NPC.cs:35927-35954` + `:35975-36054` — the battery window
+    /// `NPC.cs:36304-36336` + `:36357-36444` — the battery window
     /// table: phase 2 → 120/120 always; outside every window with the
     /// core NOT in phase 2 → zero battery rolls (the dust gates still
     /// run). The witness replays the per-slot gates against a mirrored
@@ -1824,7 +1824,7 @@ mod tests {
         assert_eq!(out.sounds.len(), out.shots.len());
     }
 
-    /// `NPC.cs:36027-36033` — one dust emitter in isolation: the
+    /// `NPC.cs:36413-36419` — one dust emitter in isolation: the
     /// Next(8) gate, the position draws, the 31/228 pick, the pool
     /// spawn and the velocity overwrite (×0.5, Y = −|Y|). The oracle
     /// replays every draw; the spawned slot's fields are pinned.
@@ -1956,7 +1956,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:36064-36069` — a saucer part whose core slot is dead
+    /// `NPC.cs:36454-36459` — a saucer part whose core slot is dead
     /// dies at once (hp 0 + the died seam), with no draws.
     #[test]
     fn an_orphaned_saucer_part_dies() {
@@ -1976,7 +1976,7 @@ mod tests {
         assert_eq!(rng, witness);
     }
 
-    /// `NPC.cs:7052-7055` — the difficulty ladder: the clamped
+    /// `NPC.cs:7086-7089` — the difficulty ladder: the clamped
     /// Classic→Expert remap, Master clamps to the expert value, the
     /// `(int)` truncation.
     #[test]
@@ -1989,7 +1989,7 @@ mod tests {
     }
 
     /// The 416 ride offset reads the CARRIER's spriteDirection
-    /// (`NPC.cs:35537`): (−sd·10, −30), unscaled/unrotated.
+    /// (`NPC.cs:35913`): (−sd·10, −30), unscaled/unrotated.
     #[test]
     fn the_drakomire_rider_offset_follows_the_carrier_facing() {
         let w = air();

@@ -24,9 +24,8 @@ pub(crate) struct CaptureSettings {
     pub area: CaptureRect,
     /// `UseScaling = true` (`:10`).
     pub use_scaling: bool,
-    /// `OutputName` (`:12`) — the ctor stamps the host clock (`:24-28`); the
-    /// port's clock is UTC ([`CaptureSettings::now`], the `clock.rs`
-    /// documented deviation), not the C# local `DateTime.Now`.
+    /// `OutputName` (`:12`) — the ctor stamps the host LOCAL clock (`:24-28`;
+    /// [`CaptureSettings::now`]), matching C#'s `DateTime.Now`.
     pub output_name: String,
     /// `CaptureEntities = true` (`:14`).
     pub capture_entities: bool,
@@ -61,39 +60,18 @@ impl Default for CaptureSettings {
 
 impl CaptureSettings {
     /// The ctor's `OutputName` stamp (`CaptureSettings.cs:24-28`):
-    /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, D4/D2 pads. The port owns
-    /// no time-zone database, so the clock is the host's UTC now (the
-    /// `clock.rs` documented deviation).
+    /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, D4/D2 pads, from the host
+    /// LOCAL clock (`DateTime.Now`) — Windows `GetLocalTime`, unix
+    /// `localtime_r`, else the UTC epoch breakdown.
     pub(crate) fn now() -> Self {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let days = (secs / 86_400) as i64;
-        let rem = secs % 86_400;
-        let (hour, minute, second) = (
-            (rem / 3_600) as u32,
-            ((rem / 60) % 60) as u32,
-            (rem % 60) as u32,
-        );
-        // Hinnant's civil_from_days (the `death.rs`/`world_select` twin).
-        let z = days + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-        let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-        let year = (y + (month <= 2) as i64) as i32;
+        let (year, month, day, hour, minute, second) = local_clock();
         Self::with_timestamp(year, month, day, hour, minute, second)
     }
 
     /// The ctor's `OutputName` stamp (`CaptureSettings.cs:24-28`):
     /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, D4/D2 pads. The caller
     /// supplies the clock fields — [`CaptureSettings::now`] passes the host's
-    /// UTC now (the `clock.rs` documented deviation from `DateTime.Now`).
+    /// LOCAL now (the `DateTime.Now` seam).
     pub(crate) fn with_timestamp(
         year: i32,
         month: u32,
@@ -109,6 +87,143 @@ impl CaptureSettings {
             ..Self::default()
         }
     }
+}
+
+/// Host LOCAL wall clock `(year, month, day, hour, minute, second)` — the
+/// `DateTime.Now` the ctor stamps (`CaptureSettings.cs:26`). Windows asks
+/// `GetLocalTime`, unix `localtime_r`; a target with neither (or an OS that
+/// leaves the fields zeroed) falls back to the UTC epoch breakdown.
+fn local_clock() -> (i32, u32, u32, u32, u32, u32) {
+    #[cfg(any(windows, unix))]
+    {
+        if let Some(clock) = local_clock_os() {
+            return clock;
+        }
+    }
+    utc_clock()
+}
+
+/// The LOCAL wall clock via Win32 `GetLocalTime` (`SYSTEMTIME` gives all six
+/// fields). `None` only if the OS left the month zeroed.
+#[cfg(windows)]
+fn local_clock_os() -> Option<(i32, u32, u32, u32, u32, u32)> {
+    /// `SYSTEMTIME` (`minwinbase.h`): eight `WORD`s — year, month, day-of-week,
+    /// day, hour, minute, second, millisecond.
+    type SystemTime = [u16; 8];
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        /// `void GetLocalTime(LPSYSTEMTIME lpSystemTime);` — `system` ABI.
+        unsafe fn GetLocalTime(lp_system_time: *mut SystemTime);
+    }
+
+    let mut st: SystemTime = [0; 8];
+    // SAFETY: `st` is a live, mutable buffer of eight `u16`s — the exact
+    // `SYSTEMTIME` layout `GetLocalTime` writes — and the call keeps no
+    // pointer, so the borrow ends when it returns.
+    unsafe { GetLocalTime(&mut st) };
+    if st[1] == 0 {
+        return None;
+    }
+    Some((
+        i32::from(st[0]),
+        u32::from(st[1]),
+        u32::from(st[3]),
+        u32::from(st[4]),
+        u32::from(st[5]),
+        u32::from(st[6]),
+    ))
+}
+
+/// The LOCAL wall clock via POSIX `localtime_r` — the non-Windows twin of
+/// [`local_clock_os`].
+#[cfg(unix)]
+fn local_clock_os() -> Option<(i32, u32, u32, u32, u32, u32)> {
+    /// POSIX `struct tm`, first nine `int` fields (the layout `localtime_r`
+    /// fills) plus trailing slack so the call cannot write past the buffer.
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+        _tail: [u8; 32],
+    }
+
+    /// `time_t` width follows the target pointer width on every POSIX ABI.
+    #[cfg(target_pointer_width = "64")]
+    type TimeT = i64;
+    #[cfg(not(target_pointer_width = "64"))]
+    type TimeT = i32;
+
+    unsafe extern "C" {
+        /// `struct tm *localtime_r(const time_t *timep, struct tm *result);`
+        unsafe fn localtime_r(timep: *const TimeT, result: *mut Tm) -> *mut Tm;
+    }
+
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0) as TimeT;
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        _tail: [0; 32],
+    };
+    // SAFETY: `secs` is a live `time_t` and `tm` a live, correctly sized
+    // `struct tm` buffer; `localtime_r` keeps no pointer past the call.
+    let ret = unsafe { localtime_r(&secs, &mut tm) };
+    if ret.is_null() || (tm.tm_mon == 0 && tm.tm_mday == 0) {
+        return None;
+    }
+    Some((
+        tm.tm_year + 1900,
+        (tm.tm_mon + 1) as u32,
+        tm.tm_mday as u32,
+        tm.tm_hour as u32,
+        tm.tm_min as u32,
+        tm.tm_sec as u32,
+    ))
+}
+
+/// The UTC unix-epoch breakdown (Hinnant's `civil_from_days`) — the fallback
+/// when no local-time seam is available.
+fn utc_clock() -> (i32, u32, u32, u32, u32, u32) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (hour, minute, second) = (
+        (rem / 3_600) as u32,
+        ((rem / 60) % 60) as u32,
+        (rem % 60) as u32,
+    );
+    // Hinnant's civil_from_days (the `death.rs`/`world_select` twin).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = (y + (month <= 2) as i64) as i32;
+    (year, month, day, hour, minute, second)
 }
 
 /// `Microsoft.Xna.Framework.Rectangle` — the capture family's area type
@@ -373,17 +488,25 @@ pub(crate) enum CaptureMode {
     ChangeSettings = 2,
 }
 
-/// `ModeDragBounds`'s live drag state (`CaptureInterface.cs:342-350`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `ModeDragBounds`'s live drag state (`CaptureInterface.cs:338-344`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DragBoundsState {
-    /// `currentAim = -1` (`:344`) — the hovered/caught edge index 0..3.
+    /// `currentAim = -1` (`:338`) — the hovered/caught edge index 0..3.
     pub current_aim: i32,
-    /// `dragging` (`:346`).
+    /// `dragging` (`:340`).
     pub dragging: bool,
-    /// `caughtEdge = -1` (`:348`) — which pinned edge (0 = A, 1 = B) moves.
+    /// `caughtEdge = -1` (`:342`) — which pinned edge (0 = A, 1 = B) moves.
     pub caught_edge: i32,
-    /// `inMap` (`:350`).
+    /// `inMap` (`:344`).
     pub in_map: bool,
+}
+
+impl Default for DragBoundsState {
+    /// The C# field initializers (`CaptureInterface.cs:338-344`):
+    /// `currentAim = -1`, `caughtEdge = -1` (0 is a valid aim/edge).
+    fn default() -> Self {
+        DragBoundsState { current_aim: -1, dragging: false, caught_edge: -1, in_map: false }
+    }
 }
 
 /// `ModeChangeSettings`'s hover state (`CaptureInterface.cs:662-668`).
@@ -502,7 +625,7 @@ impl Default for CaptureInterface {
             camera_settings: None,
             selection_context: SelectionContext::World,
             settings: CaptureInterfaceSettings::default(),
-            drag_bounds: DragBoundsState { current_aim: -1, caught_edge: -1, ..Default::default() },
+            drag_bounds: DragBoundsState::default(),
             change_settings: ChangeSettingsState::default(),
         }
     }

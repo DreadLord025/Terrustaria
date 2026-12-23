@@ -52,8 +52,12 @@ impl App {
                 self.crafting_open,
             )
             // `CreativeUI.Blocked`'s `tileEntityAnchor` arm (`:61`): an
-            // in-use anchor is this player's `net_te_anchors` entry.
-            && !self.net_te_anchors.contains_key(&(self.local_id as u8))
+            // in-use anchor is this player's `net_te_anchors` entry. The arm
+            // is only reached when the crafting UI is NOT visible
+            // (`:55-58` returns false first), so a visible crafting panel
+            // unblocks even with an in-use anchor.
+            && (self.crafting_open
+                || !self.net_te_anchors.contains_key(&(self.local_id as u8)))
     }
 
     /// The Journey search bar's `DrawSelf` gate (`UISearchBar.cs:145-167`):
@@ -92,6 +96,15 @@ impl App {
         // (`toggle_hovered` stays: the toggle button sits outside `_powersUI`).
         // `UISliderBase.EscapeElements()` (`:202`, `UISliderBase.cs:31-35`)
         // clears the locked slider.
+        // `UserInterface.EscapeElements` → `ResetLasts` →
+        // `_lastElementHover.MouseOut` (`UserInterface.cs:128-139`): the slider
+        // labels and difficulty icons hook `Button_OnMouseOut` with sound 12
+        // (`CreativePowers.cs:949-956,1107-1110,1284-1291,1423-1430,1677-1684`),
+        // so leaving one while toggling plays the leave-edge tick before the
+        // toggle's own tick.
+        if self.journey.hovered_slider_label >= 0 || self.journey.hovered_difficulty_icon >= 0 {
+            self.audio.play_menu("Menu_Tick");
+        }
         self.journey.slider_lock = false;
         self.journey.hovered_button = -1;
         self.journey.hovered_slider_label = -1;
@@ -101,7 +114,7 @@ impl App {
         self.journey.search_button_hovered = false;
         self.journey.search_cancel_hovered = false;
         self.journey.scroll_hover = false;
-        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:203`)
+        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:203`)
         if self.journey.enabled {
             // `:204-210`: `NewCraftingUI.Close(quiet, returnToInventory)`,
             // `chest = -1`, `tileEntityAnchor.Clear()`, the link-point change
@@ -134,6 +147,33 @@ impl App {
         }
     }
 
+    /// `Player.GetItem`'s pickup cues (`Player.cs:39879-39882,39947-39950`):
+    /// one `PlaySound(newItem.IsACoin ? 38 : 7)` for every inventory slot the
+    /// fill touches (`ReturnItemFromSlot` leaves `NoSound` false,
+    /// `GetItemSettings.cs:17`). `fill_pickup` reports only the leftover, so
+    /// count the carry slots that changed and play the cue once per fill.
+    fn fill_pickup_cues(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
+        let inv_before = self.inventory;
+        let coins_before = self.equip.coins;
+        let ammo_before = self.equip.ammo;
+        let left = self.fill_pickup(kind, prefix, count);
+        let changed = |a: &ItemSlot, b: &ItemSlot| a.kind != b.kind || a.count != b.count;
+        let fills = (0..crate::item::INV)
+            .filter(|&i| changed(&inv_before[i], &self.inventory[i]))
+            .count()
+            + (0..crate::inv::COINS)
+                .filter(|&i| changed(&coins_before[i], &self.equip.coins[i]))
+                .count()
+            + (0..crate::inv::AMMO)
+                .filter(|&i| changed(&ammo_before[i], &self.equip.ammo[i]))
+                .count();
+        let coin = crate::registry::is_coin(kind);
+        for _ in 0..fills {
+            self.audio.play_pickup_sound(coin, self.rngs.global());
+        }
+        left
+    }
+
     /// `Player.GetOrDropItem(sacrifice, ReturnItemFromSlot)`
     /// (`CreativeUI.cs:213`) — the `return_reforge_slot` shape.
     fn return_sacrifice_slot(&mut self) {
@@ -141,19 +181,49 @@ impl App {
         if slot.count == 0 {
             return;
         }
-        let pending = self.fill_pickup(slot.kind, slot.prefix, slot.count);
+        let pending = self.fill_pickup_cues(slot.kind, slot.prefix, slot.count);
         if pending == 0 {
             self.journey.sacrifice = EMPTY_SLOT;
             return;
         }
+        // `Player.GetOrDropItem` (`Player.cs:7180-7187`) →
+        // `Item.RequestNewItem(..., Center, ..., ReserveForLocalPlayer)` →
+        // `Item.NewItem` (`Item.cs:41928-41952`): the box CENTRE at the
+        // player's centre, two integer `Main.rand` velocity draws, the
+        // 400-slot pool, `timeSinceItemSpawned` and the grab delay. The old
+        // 3-float triplet + phantom phase is superseded
+        // (`world_sim/items.rs:1744-1745`).
         let (cx, cy) = self.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
+        let centre = Vec2::new(cx, cy);
+        let before_len = self.items.len();
         let rng = self.rngs.global();
-        let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
-        let vy = -1.5 - rng.next_float();
-        let phase = rng.next_float() * std::f32::consts::TAU;
-        self.items.push(crate::item::ItemDrop::new(
-            slot.kind, pending, slot.prefix, cx, cy, vx, vy, phase,
-        ));
+        crate::world_sim::items::spawn_item_drop_centre_prefix(
+            &mut self.items,
+            rng,
+            slot.kind,
+            pending,
+            centre,
+            slot.prefix,
+        );
+        // `Item.cs:41949-41951`: `ReserveForLocalPlayer` sets
+        // `enemyGrabDelayTime = DefaultGrabDelay`.
+        let drop_pos = centre - Vec2::splat(crate::item::SIZE * 0.5);
+        let idx = if self.items.len() > before_len {
+            before_len
+        } else {
+            self.items
+                .iter()
+                .rposition(|d| {
+                    d.kind == slot.kind
+                        && d.count == pending
+                        && d.prefix == slot.prefix
+                        && d.pos == drop_pos
+                })
+                .unwrap_or(0)
+        };
+        if let Some(d) = self.items.get_mut(idx) {
+            d.apply_enemy_grab_delay();
+        }
         self.journey.sacrifice = EMPTY_SLOT;
     }
 
@@ -168,7 +238,7 @@ impl App {
         if slot.count == 0 {
             return;
         }
-        let left = self.fill_pickup(slot.kind, slot.prefix, slot.count);
+        let left = self.fill_pickup_cues(slot.kind, slot.prefix, slot.count);
         self.journey.sacrifice = if left == 0 {
             EMPTY_SLOT
         } else {
@@ -1652,7 +1722,7 @@ mod tests {
     }
 
     /// The inventory-close rule force-closes the menu
-    /// (`Main.cs:45664` → `CreativeUI.CloseMenu`).
+    /// (`Main.cs:46869-46890` → `CreativeUI.CloseMenu`).
     #[test]
     fn the_closed_inventory_closes_the_menu() {
         let mut app = journey_app();
@@ -1725,8 +1795,9 @@ mod tests {
         );
     }
 
-    /// The shift-click research route (`ItemSlot.cs:815-820`): the swap +
-    /// the immediate sacrifice, the excess back to the inventory.
+    /// The shift-click research route (`UI/ItemSlot.cs:785-792`): the swap +
+    /// the immediate sacrifice, the excess back to the inventory
+    /// (`CreativeUI.cs:320-323`).
     #[test]
     fn the_shift_click_sacrifices_the_whole_slot() {
         let mut app = journey_app();
@@ -1740,7 +1811,7 @@ mod tests {
     }
 
     /// The wheel scrolls the duplication list, clamped
-    /// (`UIList.ScrollWheel`, `UIList.cs:107-114`).
+    /// (`UIList.ScrollWheel`, `UIList.cs:109-116`).
     #[test]
     fn the_wheel_scrolls_the_duplication_list() {
         let mut app = journey_app();
@@ -1752,7 +1823,7 @@ mod tests {
         let l = lay(&app);
         app.mouse_pos = centre(l.list);
         assert!(app.journey_wheel(-3));
-        // One notch is the raw XNA `ScrollWheelValue` delta, 120 (`:107-114`).
+        // One notch is the raw XNA `ScrollWheelValue` delta, 120 (`:109-116`).
         assert_eq!(app.journey.scroll, 360.0);
         assert!(app.journey_wheel(10));
         assert_eq!(app.journey.scroll, 0.0, "clamped at the top");
@@ -1760,7 +1831,7 @@ mod tests {
 
     /// K7-2: a filter tab shrinks the list under a stale wheel/drag scroll.
     /// `UIList.DrawSelf` re-clamps via `SetView` every frame
-    /// (`UIList.cs:177-184` → `:101-105` → `:130-137` →
+    /// (`UIList.cs:179-186` → `:103-107` → `:132-139` →
     /// `UIScrollbar.cs:72-78`); the click arm must do it immediately or the
     /// grid culls every cell.
     #[test]
@@ -1816,7 +1887,7 @@ mod tests {
     // ---- W4-c24 phase 4: the weather / spawn-rate / difficulty sliders ------
 
     /// The weather strip's freeze toggles latch the powers
-    /// (`ASharedTogglePower.button_OnClick`, `CreativePowers.cs:527-533`).
+    /// (`ASharedTogglePower.button_OnClick`, `CreativePowers.cs:529-535`).
     #[test]
     fn the_weather_freezes_toggle_the_powers() {
         let mut app = journey_app();
@@ -1841,7 +1912,7 @@ mod tests {
     }
 
     /// The wind slider's label clicks set the target
-    /// (`ModifyWindDirectionAndStrength`, `CreativePowers.cs:1247-1263`):
+    /// (`ModifyWindDirectionAndStrength`, `CreativePowers.cs:1266-1282`):
     /// West → 1 → +0.8, No Wind → 0.5 → 0, East → 0 → -0.8.
     #[test]
     fn the_wind_slider_labels_set_the_target() {
@@ -1867,7 +1938,7 @@ mod tests {
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
         assert!((app.wind.speed_target - 0.8).abs() < 1e-6);
-        assert!((app.wind.speed_current - 0.8).abs() < 1e-6, "both at once (:1190)");
+        assert!((app.wind.speed_current - 0.8).abs() < 1e-6, "both at once (:1209)");
         // East → -0.8.
         app.mouse_pos = centre(rects[2]);
         app.ui_left_press = true;
@@ -1882,7 +1953,7 @@ mod tests {
 
     /// The rain slider's Monsoon click starts the rain at the override
     /// strength (`ModifyRainPower.UpdateInfoFromSliderValueCache`,
-    /// `CreativePowers.cs:1320-1330` → `Main.StartRain(instant, override)`).
+    /// `CreativePowers.cs:1339-1349` → `Main.StartRain(instant, override)`).
     #[test]
     fn the_rain_slider_monsoon_starts_the_rain() {
         let mut app = journey_app();
@@ -1920,7 +1991,7 @@ mod tests {
     }
 
     /// The spawn-rate slider's x0 label disables the spawns
-    /// (`SpawnRateSliderPerPlayerPower`, `CreativePowers.cs:1684-1688` →
+    /// (`SpawnRateSliderPerPlayerPower`, `CreativePowers.cs:1607-1618` →
     /// `GetShouldDisableSpawnsFor`).
     #[test]
     fn the_spawn_slider_x0_disables_the_spawns() {
@@ -1959,11 +2030,14 @@ mod tests {
 
     /// The difficulty slider's indication icons set the caches
     /// (`DifficultySliderPower.Click_Master/Expert/Normal/Journey`,
-    /// `CreativePowers.cs:1049-1071`): 1/0.66/0.33/0 → strengths 3/2/1/0.5.
+    /// `CreativePowers.cs:1055-1077`): 1/0.66/0.33/0 → strengths 3/2/1/0.5.
+    /// `OpenMainSubCategory.EnemyStrengthSlider` is the raw discriminant 5
+    /// (`ui/journey.rs` has no `CATEGORY_*` constant for it).
+    const CATEGORY_DIFFICULTY: u8 = 5;
     #[test]
     fn the_difficulty_icons_set_the_strength() {
         let mut app = journey_app();
-        app.journey.category = 5;
+        app.journey.category = CATEGORY_DIFFICULTY;
         let l = lay(&app);
         let panel = j::difficulty_slider_panel(&l);
         let rects = j::difficulty_icon_rects(panel, [32.0, 32.0]);
@@ -1996,7 +2070,7 @@ mod tests {
     }
 
     /// The search box's click toggles the input, the cancel clears
-    /// (`UIWrappedSearchBar`, `UIWrappedSearchBar.cs:153-164,222-228`).
+    /// (`UIWrappedSearchBar`, `UIWrappedSearchBar.cs:154-165,223-229`).
     #[test]
     fn the_search_box_toggles_and_clears() {
         let mut app = journey_app();
@@ -2021,7 +2095,7 @@ mod tests {
     }
 
     /// The filter tabs only hook `button_OnMouseOver`
-    /// (`UICreativeItemsInfiniteFilteringOptions.cs:59,75-78`): entering a
+    /// (`UICreativeItemsInfiniteFilteringOptions.cs:60,76-79`): entering a
     /// tab ticks once, a tab→tab move is one tick (not enter+leave), and
     /// leaving the strip is silent.
     #[test]
@@ -2051,8 +2125,9 @@ mod tests {
     }
 
     /// The slider labels hook both `OnMouseOver` and `OnMouseOut`
-    /// (`CreativePowers.cs:944-951,900/910/920,1220-1240,1359-1379,
-    /// 1627-1647`): a hover→leave pair ticks twice.
+    /// (`CreativePowers.cs:904-905,914-915,924-925,1238-1260,1377-1399,
+    /// 1649-1671`; handlers `:949-965,1284-1300,1423-1439,1677-1693`):
+    /// a hover→leave pair ticks twice.
     #[test]
     fn the_slider_label_enter_and_leave_tick() {
         let mut app = journey_app();
@@ -2107,7 +2182,7 @@ mod tests {
     }
 
     /// W6-UI-CRAFT: the research confirm panel hooks `FadedMouseOver`
-    /// (`UICreativeInfiniteItemsDisplay.cs:282,297-301`) — sound 12 on the
+    /// (`UICreativeInfiniteItemsDisplay.cs:284,299-303`) — sound 12 on the
     /// ENTER edge only; `FadedMouseOut` is silent.
     #[test]
     fn the_research_confirm_ticks_on_enter_only() {
@@ -2127,12 +2202,12 @@ mod tests {
     }
 
     /// W6-UI-CRAFT: the four difficulty-indication icons hook `Button_OnMouseOver`
-    /// AND `Button_OnMouseOut` (`CreativePowers.cs:1083-1104`) — sound 12 on
+    /// AND `Button_OnMouseOut` (`CreativePowers.cs:1089-1090,1102-1110`) — sound 12 on
     /// both edges, so a direct move between icons ticks twice.
     #[test]
     fn the_difficulty_icons_tick_on_both_edges() {
         let mut app = journey_app();
-        app.journey.category = 5;
+        app.journey.category = CATEGORY_DIFFICULTY;
         let l = lay(&app);
         let rects = j::difficulty_icon_rects(
             j::difficulty_slider_panel(&l),

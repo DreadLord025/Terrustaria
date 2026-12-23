@@ -5945,9 +5945,13 @@ fn deerclops_try_make_spike(
 /// walk down to the first walkable one.
 fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) -> i32 {
     let mut num = source_y;
-    let (pcx, _) = player.center();
-    let bottom_y = player.y + player.height;
-    let target_row = (bottom_y / 16.0) as i32;
+    // `:45098-45100` — the target is the INTEGER `targetData.Hitbox`
+    // (`Entity.cs:175`): `Center.X = (int)position.X + width / 2` (integer
+    // division) and `Bottom = (int)position.Y + height`, not the float
+    // `Player::center()` / `player.y + player.height`.
+    let target_x = (player.x as i32) + (crate::player::WIDTH as i32) / 2;
+    let target_y = (player.y as i32) + player.height as i32;
+    let target_row = target_y / 16;
     let step = (target_row - num).signum();
     let stop = target_row + step * 15;
     let mut best: Option<i32> = None;
@@ -5956,7 +5960,7 @@ fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) 
     while i != stop {
         if active_and_walkable(world, x, i) {
             let tile = Vec2::new(x as f32 * 16.0 + 8.0, i as f32 * 16.0 + 8.0);
-            let d = tile.distance(Vec2::new(pcx, bottom_y));
+            let d = tile.distance(Vec2::new(target_x as f32, target_y as f32));
             if best.is_none() || d < best_dist {
                 best = Some(i);
                 best_dist = d;
@@ -6051,13 +6055,15 @@ fn deerclops_platform_proper_top_frame(frame_x: i16) -> bool {
     (0..=7).contains(&num) || (12..=16).contains(&num) || (25..=26).contains(&num)
 }
 
-/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the tile is
+/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:71061-71079`): the tile is
 /// active, solid and not the framed-off "inactive" state.
 fn active_and_walkable(world: &World, x: i32, y: i32) -> bool {
-    // `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70304-70308`): a null
-    // (out-of-bounds) tile reads TRUE.
+    // `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:71063-71078`): an
+    // out-of-range `Main.tile[i, j]` access throws into the `catch` and
+    // returns FALSE; `World::tile`'s `None` is exactly that out-of-bounds
+    // case (every in-bounds cell is `Some`, there are no null tiles).
     match world.tile(x, y) {
-        None => true,
+        None => false,
         Some(t) => {
             t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
         }
@@ -6074,13 +6080,14 @@ fn solid_or_liquid(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): the full solid block
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): the full solid block
 /// (active, solid, not a top-only tile, no slope, not framed off).
 fn solid_block(world: &World, x: i32, y: i32) -> bool {
-    // `WorldGen.SolidTile` (`WorldGen.cs:70115-70118`): a null
-    // (out-of-bounds) tile reads TRUE.
+    // `WorldGen.SolidTile` (`WorldGen.cs:70874-70892`): an out-of-range
+    // `Main.tile[i, j]` access throws into the `catch` and returns FALSE;
+    // `World::tile`'s `None` is exactly that out-of-bounds case.
     match world.tile(x, y) {
-        None => true,
+        None => false,
         Some(t) => {
             t.active()
                 && !t.inactive()
@@ -6092,12 +6099,13 @@ fn solid_block(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18937-19007`) — the shared
+/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18985-19055`) — the shared
 /// teleport sampler: up to 100 tries, each drawing `Next(target ±range)` for
-/// X and Y, rejecting the 3×3 self box, lava above, a non-air centred box
-/// and any player hitbox (union with 20 ticks of velocity) inside the
-/// `telefrag`-inflated tile rect. `teleportInAir = true` for the Nebula
-/// Floater, so a solid floor is NOT required.
+/// X and Y, rejecting the 3×3 self box, a non-air tile, lava above, a
+/// non-empty body box and any player hitbox (union with 20 ticks of
+/// velocity) inside the `telefrag`-inflated tile rect. This wrapper pins the
+/// Nebula Floater's call (`NPC.cs:40014`): `solidTileCheckCentered = true`,
+/// `teleportInAir = true` and a type (488) outside the dungeon-caster list.
 pub(crate) fn ai_attempt_find_teleport_spot(
     world: &World,
     player: &Player,
@@ -6110,17 +6118,64 @@ pub(crate) fn ai_attempt_find_teleport_spot(
     solid_fluff: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<(i32, i32)> {
+    ai_attempt_find_teleport_spot_with(
+        world,
+        player,
+        self_cx,
+        self_cy,
+        target_tile_x,
+        target_tile_y,
+        range_from_target,
+        telefrag_tiles,
+        solid_fluff,
+        true,
+        true,
+        false,
+        false,
+        rng,
+    )
+}
+
+/// `Main.wallDungeon` (`Main.cs:10884-10892`): walls 7/8/9/94-99.
+fn teleport_wall_dungeon(wall: u16) -> bool {
+    matches!(wall, 7 | 8 | 9 | 94..=99)
+}
+
+/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18985-19055`) with every C#
+/// parameter exposed: `solid_tile_check_centered` selects the body window
+/// (`:19024`), `teleport_in_air` gates the `nactive()` (`:19003`) and
+/// `tileSolid` (`:19019`) floor checks, and `dungeon_kind` + `any_skeletron`
+/// drive the dungeon-wall / `AnyNPCs(35)` ELSE-IF lava rule (`:19008-19018`).
+/// The port models one local player (`Player.active` stays true — `I5-4`);
+/// a dead player is skipped exactly like `:19033`.
+#[allow(clippy::too_many_arguments)]
+fn ai_attempt_find_teleport_spot_with(
+    world: &World,
+    player: &Player,
+    self_cx: f32,
+    self_cy: f32,
+    target_tile_x: i32,
+    target_tile_y: i32,
+    range_from_target: i32,
+    telefrag_tiles: i32,
+    solid_fluff: i32,
+    solid_tile_check_centered: bool,
+    teleport_in_air: bool,
+    dungeon_kind: bool,
+    any_skeletron: bool,
+    rng: &mut UnifiedRandom,
+) -> Option<(i32, i32)> {
     let nx = self_cx as i32 / 16;
     let ny = self_cy as i32 / 16;
     let mut attempts = 0i32;
     let mut found: Option<(i32, i32)> = None;
-    // `:18944-18948` — the far-from-target shortcut makes the loop spin out.
+    // `:18992-18996` — the far-from-target shortcut makes the loop spin out.
     if (nx * 16 - target_tile_x * 16).abs() + (ny * 16 - target_tile_y * 16).abs() > 2000 {
         attempts = 100;
     }
     while found.is_none() && attempts < 100 {
         attempts += 1;
-        // `:18952-18953` — one X draw + one Y start draw per attempt.
+        // `:19000-19001` — one X draw + one Y start draw per attempt.
         let x = rng.next_range(
             target_tile_x - range_from_target,
             target_tile_x + range_from_target + 1,
@@ -6130,6 +6185,8 @@ pub(crate) fn ai_attempt_find_teleport_spot(
             target_tile_y + range_from_target + 1,
         );
         while y < target_tile_y + range_from_target {
+            // `:19003-19006` — the ±1 self box, then the `nactive()` floor
+            // requirement when not teleporting in air.
             if y >= ny - 1 && y <= ny + 1 && x >= nx - 1 && x <= nx + 1 {
                 y += 1;
                 continue;
@@ -6138,44 +6195,86 @@ pub(crate) fn ai_attempt_find_teleport_spot(
                 y += 1;
                 continue;
             }
-            // `:18967` — lava directly above disqualifies.
-            if world
-                .tile(x, y - 1)
-                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
+            if !teleport_in_air
+                && !world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && !t.inactive())
             {
                 y += 1;
                 continue;
             }
-            // `:18976` — the centred box must be clear.
-            if crate::npc_ai_town::solid_tiles(
-                world,
-                x - solid_fluff,
-                x + solid_fluff,
-                y - solid_fluff,
-                y + solid_fluff,
-            ) {
+            // `:19008-19018` — the dungeon-caster wall gate with the
+            // `AnyNPCs(35)` fallback, ELSE-IF the lava-above rule.
+            let wall_above = world.tile(x, y - 1).map_or(0, |t| t.wall);
+            let mut ok = true;
+            if dungeon_kind && !teleport_wall_dungeon(wall_above) {
+                if !any_skeletron {
+                    ok = false;
+                }
+            } else if world
+                .tile(x, y - 1)
+                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
+            {
+                ok = false;
+            }
+            // `:19019-19022` — a required floor must be `tileSolid`.
+            if !ok
+                || (!teleport_in_air
+                    && !world
+                        .tile(x, y)
+                        .is_some_and(|t| tr_core::tiledata::TILE_SOLID.has(t.kind)))
+            {
                 y += 1;
                 continue;
             }
-            // `:18980-18997` — the telefrag rect vs the player hitbox and
-            // its 20-tick velocity sweep.
+            // `:19024` — the body window must be clear: centred on the
+            // spot, or the 3 tile rows above it (`y - 3 - fluff .. y - 1`).
+            let clear = if solid_tile_check_centered {
+                crate::npc_ai_town::solid_tiles(
+                    world,
+                    x - solid_fluff,
+                    x + solid_fluff,
+                    y - solid_fluff,
+                    y + solid_fluff,
+                )
+            } else {
+                crate::npc_ai_town::solid_tiles(
+                    world,
+                    x - solid_fluff,
+                    x + solid_fluff,
+                    y - 3 - solid_fluff,
+                    y - 1,
+                )
+            };
+            if clear {
+                y += 1;
+                continue;
+            }
+            // `:19028-19045` — the telefrag rect vs each live player's
+            // integer `Hitbox` unioned with its `(int)(velocity * 20)` copy.
             let (rx0, ry0, rx1, ry1) = (
                 x * 16 - telefrag_tiles * 16,
                 y * 16 - telefrag_tiles * 16,
                 x * 16 + 16 + telefrag_tiles * 16,
                 y * 16 + 16 + telefrag_tiles * 16,
             );
-            let hit = |px: f32, py: f32| {
-                px < rx1 as f32
-                    && px + crate::player::WIDTH > rx0 as f32
-                    && py < ry1 as f32
-                    && py + player.height > ry0 as f32
+            let hit = !player.dead && {
+                let px = player.x as i32;
+                let py = player.y as i32;
+                let pw = crate::player::WIDTH as i32;
+                let ph = player.height as i32;
+                let ox = (player.vx * 20.0) as i32;
+                let oy = (player.vy * 20.0) as i32;
+                // `Rectangle.Union(value, value.Modified(ox, oy))`: the
+                // bounding box spanning both hitboxes (`:19035-19038`).
+                let ux0 = px.min(px + ox);
+                let uy0 = py.min(py + oy);
+                let ux1 = ux0 + pw;
+                let uy1 = uy0 + ph;
+                // `Rectangle.Intersects` (`:19038`).
+                rx0 < ux1 && rx1 > ux0 && ry0 < uy1 && ry1 > uy0
             };
-            let sweep = (
-                player.x + (player.vx * 20.0) as i32 as f32,
-                player.y + (player.vy * 20.0) as i32 as f32,
-            );
-            if hit(player.x, player.y) || hit(sweep.0, sweep.1) {
+            if hit {
                 break;
             }
             found = Some((x, y));
@@ -6576,13 +6675,15 @@ impl Npc {
     /// refresh for every active player and the once-per-tick decrement
     /// (`NPC.cs:77904-77999`). The player must be passed even while dead
     /// (`player.active` stays true - I5-4).
+    /// Returns the post-decrement `flag2` (true = keep alive / `CheckActive`
+    /// returned early): callers deactivate on `false` (`NPC.cs:78947-78950`).
     pub(crate) fn tick_despawn(
         &mut self,
         players: Option<&[(f32, f32, f32, f32)]>,
         found_134: bool,
         found_548: bool,
         day_time: bool,
-    ) {
+    ) -> bool {
         // `:77896-77898` - the early return (`type == 690 && ai[0] == 0` is
         // the shrouded-figure arm; no ported kind carries 690). The C#'s
         // `townNPC` flag is `is_town_npc_like()` (it includes the Old Man 37
@@ -6594,21 +6695,21 @@ impl Npc {
             || self.kind.is_town_npc_like()
             || self.doesnt_despawn_to_inactivity(found_134, found_548)
         {
-            return;
+            return true;
         }
         // `:77900` `flag = DoesntDespawnToInactivityAndCountsNPCSlots()`
         // (type 668, the Deerclops): the loop `continue`s it and `:77982`
         // returns before the decrement. The slot census itself is the sim's
         // `nearby_active_npcs` pass.
         if type_id == 668 {
-            return;
+            return true;
         }
         // The port's `-1` is the unmanaged sentinel (internal parts that
         // never carried a `NewNPC` window) and `0` is its `active = false`
         // request: both return before the refresh so a cull armed elsewhere
         // is not revived by an on-screen player.
         if self.despawn_timer <= 0 {
-            return;
+            return true;
         }
         let (w, h) = self.size();
         let (wi, hi) = (w as i32, h as i32);
@@ -6641,10 +6742,10 @@ impl Npc {
         // a player anywhere inside the ±2.1-screen active range, a boss, or
         // one of the `:77943` switch kinds keeps the window from expiring.
         // (C# additionally clears `flag2` again at `timeLeft <= 0`,
-        // `:77987-77989`; the fix requested here keeps the NPC alive
-        // instead, so the clamp below pins the timer at 1 while keep-alive
-        // holds. The explicit `EncourageDespawn(0)` cull still wins through
-        // the `despawn_timer <= 0` early return above.)
+        // `:77987-77989`; the returned flag carries that clear so the caller
+        // deactivates once the window drains. The explicit
+        // `EncourageDespawn(0)` cull still wins through the
+        // `despawn_timer <= 0` early return above.)
         let mut keep_alive = false;
         if let Some(players) = players {
             for &(pxf, pyf, pwf, phf) in players {
@@ -6709,7 +6810,7 @@ impl Npc {
         if self.despawn_timer <= 0 {
             self.despawn_timer = 0;
         }
-        let _ = keep_alive;
+        keep_alive && self.despawn_timer > 0
     }
 
     /// `NPC.activeTime` (`NPC.cs:95186`): the on-screen `timeLeft` reset
@@ -6802,7 +6903,8 @@ impl Npc {
         }
     }
 
-    /// Spawns one slime variant: the hitbox is the base 24x18 scaled by the
+    /// Spawns one slime variant: the hitbox is the variant's base type box
+    /// (type 81 40x30 for the Slimeling, else type 1 24x18) scaled by the
     /// variant's `SetDefaults_ForNetId` size scale, at the surface.
     pub fn spawn_slime_variant(world: &World, x_tile: i32, variant: SlimeVariant) -> Option<Self> {
         let top = world.surface_of(x_tile);
@@ -6810,15 +6912,10 @@ impl Npc {
             return None;
         }
         let stats = variant.stats();
-        let scale = stats.scale;
-        // `NPC.cs:17843-17848` — the spawnparams hitbox is the int-TRUNCATED
-        // box with the 16/32 +1 fix-up, exactly the live `Npc::size`
-        // (`:12056-12061`), not the raw float.
-        let bw = (NpcKind::Slime.size().0 * scale) as i32;
-        let mut bh = (NpcKind::Slime.size().1 * scale) as i32;
-        if bh == 16 || bh == 32 {
-            bh += 1;
-        }
+        // `NPC.cs:7695-7700` (`FromNetId(-1)` = 81) + `:17842-17848`: the
+        // box is the variant BASE type's `width`/`height` scaled, int-truncated
+        // with the 16/32 +1 fix-up (Slimeling 40x30 * 0.6 = 24x18).
+        let (bw, bh) = variant.hitbox();
         let (w, h) = (bw as f32, bh as f32);
         let x = x_tile as f32 * TILE_PX + 8.0 - w * 0.5;
         let y = top as f32 * TILE_PX - h;
@@ -6828,15 +6925,9 @@ impl Npc {
         if world.tile(x_tile, top).is_some_and(|t| t.liquid > 128) {
             return None;
         }
-        let mut seed = (x_tile as u32).wrapping_mul(2_654_435_761);
-        seed ^= seed >> 15;
-        let mut npc = Self::new(
-            NpcKind::Slime,
-            x,
-            y,
-            if seed & 1 == 0 { 1 } else { -1 },
-            0.4 + (seed % 80) as f32 * 0.01,
-        );
+        // `NewNPC` (`NPC.cs:81749-81759`) leaves the ctor defaults: direction
+        // 0 and zero velocity (no invented facing/hop seed).
+        let mut npc = Self::new(NpcKind::Slime, x, y, 0, 0.0);
         npc.set_slime_variant(variant);
         npc.max_hp = stats.life;
         npc.hp = stats.life;
@@ -6845,19 +6936,12 @@ impl Npc {
 
     /// `SlimeRainSpawns`' sky spawn (`NPC.cs:5958`'s `NewNPC(type)` at
     /// the random sky tile): the position is the caller's — the slime
-    /// falls through the air under its own gravity. The seed-facing
-    /// variation and the variant stats ride the ground ctor's shape.
+    /// falls through the air under its own gravity. The variant stats ride
+    /// the ground ctor's shape.
     pub fn spawn_slime_sky(x_px: f32, y_px: f32, variant: SlimeVariant) -> Self {
         let stats = variant.stats();
-        let mut seed = ((x_px / 16.0) as i32 as u32).wrapping_mul(2_654_435_761);
-        seed ^= seed >> 15;
-        let mut npc = Self::new(
-            NpcKind::Slime,
-            x_px,
-            y_px,
-            if seed & 1 == 0 { 1 } else { -1 },
-            0.4 + (seed % 80) as f32 * 0.01,
-        );
+        // `NewNPC` (`NPC.cs:81749-81759`) leaves direction 0 / zero velocity.
+        let mut npc = Self::new(NpcKind::Slime, x_px, y_px, 0, 0.0);
         npc.set_slime_variant(variant);
         npc.max_hp = stats.life;
         npc.hp = stats.life;
@@ -7002,24 +7086,33 @@ impl Npc {
             0.0,
         );
         npc.hp = npc.max_hp;
+        // `SpawnBoss` -> `NewNPC` (`NPC.cs:81655`, `:81751`, `:81760-81761`,
+        // `:81665`): `timeLeft = (int)(activeTime * 1.25)` = 937, then
+        // `timeLeft *= 20` -> 18740; the boss targets the summoning player
+        // slot (0 = the local player, as `spawn_king_slime_on_player` does).
+        npc.stamp_new_npc_window();
+        npc.despawn_timer *= 20;
+        npc.target = 0;
+        npc.net_update = true;
         Some(npc)
     }
 
     /// The aiStyle-4 block's `NPC.NewNPC(..., 5)` minion spawn
-    /// (`NPC.cs:20180` of the AI()): the servant appears 10 px out along the
-    /// aim and inherits the launch velocity (`vector3.X/Y`).
+    /// (`NPC.cs:20245` of `AI_004`; the other aiStyle-4 arm is `:20401`): the
+    /// servant appears 10 px out along the aim and inherits the launch
+    /// velocity (`vector3.X/Y`, `:20239-20247`).
     ///
     /// `NPC.NewNPC` takes the spawn point as the NPC's BOTTOM centre
-    /// (`NPC.cs:80770` — `nPC.Bottom = new Vector2(X, Y)`, whose setter
+    /// (`NPC.cs:81749` — `nPC.Bottom = new Vector2(X, Y)`, whose setter
     /// (`Entity.cs:122-132`) writes `position = (X - width/2, Y - height)`),
     /// and the call site truncates it to whole pixels
-    /// (`NPC.cs:20180`: `(int)vector2.X, (int)vector2.Y`).
+    /// (`NPC.cs:20245`: `(int)vector2.X, (int)vector2.Y`).
     pub fn spawn_servant_of_cthulhu(x: f32, y: f32, vx: f32, vy: f32) -> Self {
         let (w, h) = NpcKind::ServantOfCthulhu.size();
         let x = (x as i32) as f32;
         let y = (y as i32) as f32;
         let mut npc = Self::new(NpcKind::ServantOfCthulhu, x - w * 0.5, y - h, 1, 0.0);
-        // `NPC.NewNPC` stamps `timeLeft = activeTime * 1.25` (`:80772`), so
+        // `NPC.NewNPC` stamps `timeLeft = activeTime * 1.25` (`:81751`), so
         // the servant expires like every NewNPC spawn.
         npc.stamp_new_npc_window();
         npc.vx = vx;
@@ -7117,14 +7210,14 @@ impl Npc {
     ) -> Option<Self> {
         let (w, h) = kind.size();
         let x = x_tile as f32 * TILE_PX + 8.0 - w * 0.5;
-        let y = y_tile as f32 * TILE_PX;
+        // `NPC.NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:81749`): the
+        // spawn row is the tile the body hangs OVER, so the top is `Y - h`
+        // (the same anchor as [`Self::spawn_hover`]).
+        let y = y_tile as f32 * TILE_PX - h;
         if collides_rect(world, x, y, w, h) {
             return None;
         }
-        if world.tile(x_tile, y_tile).is_some_and(|t| t.active()) {
-            return None;
-        }
-        if !world.in_bounds(x_tile, (y / TILE_PX) as i32 + 1) {
+        if !world.in_bounds(x_tile, y_tile + 1) {
             return None;
         }
         Some(Self::new(
@@ -7392,7 +7485,8 @@ impl Npc {
             old_target: 255,
             old_direction: facing,
             old_direction_y: 1,
-            net_update: false,
+            // `SetDefaults` sets `netUpdate = true` (`NPC.cs:8570`).
+            net_update: true,
             net_update_low: false,
             // S1-D-3 W-9: Duke Fishron's `boss = true` row
             // (`NPC.cs:13716`) — the target-facing inheritance gate
@@ -14294,6 +14388,7 @@ impl Npc {
             // A20/s155 — the live `Main.expertMode` (damage/defense and the
             // old-ones leash ladder).
             expert: npc_expert_mode(world),
+            difficulty: npc_difficulty(world),
             just_hit: self.just_hit,
             who_am_i: self.slot as i32,
             ticker: 0,
@@ -42411,6 +42506,9 @@ mod tests {
         assert_eq!(bat.kind, NpcKind::CaveBat);
         assert_eq!(bat.max_hp, 16);
         assert_eq!(bat.size(), (22.0, 18.0));
+        // `NPC.NewNPC`'s Bottom anchor (`NPC.cs:81749`): the body hangs
+        // over row 30, so its bottom is `30 * 16` and its top `30 * 16 - h`.
+        assert_eq!(bat.y + 18.0, 30.0 * TILE_PX);
         // The jungle/hellbat/voodoo variants: the same frame, the vanilla stats.
         let jb =
             Npc::spawn_cave_flyer(&w, 22, 30, NpcKind::JungleBat).expect("the jungle bat spawns");
@@ -54656,6 +54754,10 @@ mod s1_d_3g_tests {
             .expect("the 500x50 scan finds a ground tile");
         let (ew, eh) = NpcKind::EyeOfCthulhu.size();
         assert_eq!(eye.size(), (ew, eh));
+        // `SpawnBoss` -> `NewNPC` stamps (`NPC.cs:81751`, `:81665`, `:81760`):
+        // `timeLeft = 937 * 20` and the summoning player slot as target.
+        assert_eq!(eye.despawn_timer, Npc::NEW_NPC_TIME_LEFT * 20);
+        assert_eq!(eye.target, 0);
         // Bottom-centre anchor: `(x * 16 + 8, y * 16)`.
         let bottom_x = eye.x + ew * 0.5;
         let bottom_y = eye.y + eh;

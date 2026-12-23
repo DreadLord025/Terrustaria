@@ -7,12 +7,13 @@
 //!
 //! S1-E-17: the manager + interface + camera plumbing are ported whole
 //! (`crate::capture`); the GPU render half (`Main.DrawCapture`,
-//! `Main.cs:56673-57066`, the chunk renders into the 2048² framebuffer) is
+//! `Main.cs:58278-58693`, the chunk renders into the 2048² framebuffer) is
 //! the S1-G-13 render-target seam. Until that lands the camera's
 //! [`crate::capture::CaptureRenderer`] is a no-op stub, so a started capture
-//! drains its queue without producing pixels — the selection UI, the
-//! countdown and the `IsCapturing` scene-metrics gate (`Main.cs:62518`) are
-//! live, the write-out waits on the targets.
+//! drains its queue without producing pixels — the selection input/hit-testing
+//! (not yet rasterized: `CaptureInterface.Draw` is unported), the countdown
+//! and the `IsCapturing` scene-metrics gate (`Main.cs:64229`) are live, the
+//! write-out waits on the targets.
 
 use glam::Vec2;
 
@@ -27,8 +28,8 @@ use crate::capture::{
 /// `CaptureCamera.DrawTick` advances the tile counter and drains the queue
 /// but blits nothing. The render-target FAMILY it needs now exists
 /// (`tr_render::RenderTargetFamily`, `App.targets` — `Main.InitTargets`,
-/// `Main.cs:58160-58216`); the remaining half is `Main.DrawCapture`
-/// (`Main.cs:56673-57066`) rendering the world through those layers into
+/// `Main.cs:59787`); the remaining half is `Main.DrawCapture`
+/// (`Main.cs:58278-58693`) rendering the world through those layers into
 /// the 2048² framebuffer, which replaces this stub.
 struct PendingCaptureRenderer;
 
@@ -46,31 +47,34 @@ impl CaptureRenderer for PendingCaptureRenderer {
 impl App {
     /// The per-frame capture update — `CaptureManager.Instance.Update`
     /// (`CaptureManager.cs:70-73`) at the interface-pass call site
-    /// (`Main.cs:47420` world / `:62166` map). It rides the interface pass, so
+    /// (`Main.cs:47420` world / `:63871` map). It rides the interface pass, so
     /// it is gated on the menu/front pair only: the front end never draws the
     /// capture UI, but the update-side focus pause does NOT stop it
     /// (`DrawInterface_10_CheckCaptureManager` runs inside `DoDraw`, a13-cap-
     /// 01-9; `frame.rs` calls this after the `DrawTick` head). The input
     /// snapshot mirrors `Main.mouseX/Y`, `mouseLeft/Right`,
     /// `mouseLeftRelease`, `MouseWorld`, the `ToggleCameraMode` trigger and
-    /// the player gates (`CaptureInterface.cs:984`).
+    /// the player gates (`CaptureInterface.cs:998`).
     ///
     /// The `ToggleCameraMode` trigger is the port's capture-toggle key. The
-    /// vanilla binds it to F4 (`PlayerInput.cs:2091`); the port's F4 is the
+    /// vanilla binds it to F4 (`PlayerInput.cs:2126`); the port's F4 is the
     /// debug-overlay toggle (`loop.rs:652`, a documented deviation), so the
     /// capture toggle rides F6 here (documented, ANALYSIS "The capture
     /// mode"). The key is read as a held flag; the interface's own
-    /// `KeyToggleActiveHeld` latch (`CaptureInterface.cs:899`, `:984-988`)
+    /// `KeyToggleActiveHeld` latch (`CaptureInterface.cs:909`, `:998-1002`)
     /// turns it into a press edge.
     pub(crate) fn update_capture(&mut self, screen: Vec2) {
         if self.capture.capture_mode_disabled {
             return;
         }
         let (sw, sh) = (screen.x, screen.y);
-        // `Main.MouseWorld` — the screen→world transform the click cluster
-        // uses (`clicks.rs:1702-1705`): camera + (mouse - screen/2) / zoom.
-        let mouse_world_x = self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom;
-        let mouse_world_y = self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom;
+        // `Main.MouseWorld` — the screen→world transform the right-click
+        // cluster uses (`clicks.rs:6721-6722`) and `SetZoom_World` uses
+        // (`PlayerInput.cs:2563-2577`): `App::mouse_world` = RenderZoom
+        // (ForcedMinimumZoom * zoom) + the `(int)` truncation of
+        // `screen/2 + (mouse - screen/2)/RenderZoom` before the camera add.
+        let mw = self.mouse_world(screen);
+        let (mouse_world_x, mouse_world_y) = (mw.x, mw.y);
         // `Main.screenPosition` = `Camera.UnscaledPosition`
         // (`PlayerFocusedScreenPosition`, `Main.cs:64280`: the centre -
         // `Camera.UnscaledSize * 0.5`), i.e. the UNSCALED world-px top-left.

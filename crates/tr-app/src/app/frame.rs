@@ -641,8 +641,28 @@ impl App {
         // `netMode != 1` belongs to `Main.AmbienceServer.Update` (`:17489`), a
         // different system. Its internal cadence is 15 *calls*
         // (`Main.cs:13468-13473`), not a wall-clock accumulator.
-        let amb_world_live = self.menu.is_none()
-            && self.front.is_none()
+        // a13-mod-05-2: the in-game chest/sign rename is a `Main.InGameUI`
+        // overlay (`IngameFancyUI.OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`)
+        // that never touches `Main.gameMenu`, so it must not count as a
+        // menu/front screen for the menu-music, ambience and quiet gates below.
+        // Hoisted ahead of them (the world branch reads the same predicate).
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(crate::app::flow::FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    crate::app::flow::KeyboardTail::ChestRename
+                        | crate::app::flow::KeyboardTail::SignEdit
+                )
+        );
+        // `Main.cs:17441-17450`: the `gameMenu` block only returns when
+        // `netMode != 2`; a Host/server (`netMode == 2`) falls through to
+        // `Ambience()` (`:17508`). The focus return (`:17402-17413`) and the
+        // `CanPauseGame` return (`:17469-17474`, always false off-line) still
+        // gate it, as does the capture gate (`:17161-17165`).
+        let host = matches!(self.net, crate::app::NetRole::Host(_));
+        let amb_world_live = (host
+            || (self.menu.is_none() && (self.front.is_none() || in_world_keyboard)))
             && !self.capture.is_capturing()
             && !self.focus_paused_now()
             && !self.can_pause_game();
@@ -676,7 +696,9 @@ impl App {
                     // zeroed in a menu AND while `QuietAmbientSounds`
                     // (`!IsSelectedApplication`, `FocusHelper.cs:109`) — the
                     // two live in the one `quiet_or_menu` multiplier.
-                    self.menu.is_some() || self.front.is_some() || !self.window_focused,
+                    self.menu.is_some()
+                        || (self.front.is_some() && !in_world_keyboard)
+                        || !self.window_focused,
                     self.audio.liquid_loop_playing(channel),
                     self.scene_state.shimmer_alpha,
                 );
@@ -697,7 +719,9 @@ impl App {
         // picks the title track. The port's audio clock was wired to the world
         // step only, so the front-end screens were silent (BUG-01). The call
         // sits after the capture gate, so a capturing frame freezes it.
-        if !self.capture.is_capturing() && (self.menu.is_some() || self.front.is_some()) {
+        if !self.capture.is_capturing()
+            && (self.menu.is_some() || (self.front.is_some() && !in_world_keyboard))
+        {
             self.update_menu_music();
         }
 
@@ -741,7 +765,16 @@ impl App {
         // boundary — after the front screens' clicks parked it and before the
         // world branch runs, so the swap never interleaves a half-ticked world.
         if let Some(path) = self.play_world.take() {
-            match self.swap_world(&path) {
+            // `WorldGen.cs:6711-6715`: `WorldFile.LoadWorld()` runs twice — a
+            // failed first attempt is retried once before the `.bak` probe
+            // (`:6718`) and the `menuMode` 200/201 load-failed page. A failed
+            // `swap_world` leaves the current world untouched, so the retry is
+            // safe.
+            let mut attempt = self.swap_world(&path);
+            if attempt.is_err() {
+                attempt = self.swap_world(&path);
+            }
+            match attempt {
                 Ok(()) => {
                     // `Main.LoadWorld` leaves `Main.gameMenu` false, so nothing
                     // may draw over the world the swap just installed (BUG-21:
@@ -762,13 +795,12 @@ impl App {
                     log::warn!("world load failed: {e:#}");
                     self.front_hint = Some(format!("world load failed: {e:#}"));
                     // W4-g22 DOC-SWEEP — `WorldGen.playWorldCallBack`'s
-                    // failure hop (`WorldGen.cs:6766-6790`): after the
-                    // double `LoadWorld` retry fails, the `.bak` probe
-                    // picks menuMode 200 (backup) / 201 (none). The port's
-                    // single `load_world` attempt is the retry stand-in
-                    // (documented); the probe is the same `.bak` sidecar
-                    // existence (`:6772`). The page's rows carry the
-                    // 10/11 cues (`Main.cs:48843-48876`).
+                    // failure hop (`WorldGen.cs:6711-6736`): after the double
+                    // `LoadWorld` retry (`:6711`/`:6714`) fails, the `.bak`
+                    // probe (`:6718`) picks menuMode 200 (backup) / 201
+                    // (none); the probe is the same `.bak` sidecar existence.
+                    // The page's rows carry the 10/11 cues
+                    // (`Main.cs:48843-48876`).
                     let has_backup = {
                         let mut bak = path.as_os_str().to_os_string();
                         bak.push(".bak");
@@ -789,7 +821,7 @@ impl App {
     }
 
     /// `FocusHelper.UpdateFocus`'s `wantsToPause` half (`FocusHelper.cs:140-141`,
-    /// `Main.cs:17125-17138`): `(!IsActive && netMode == 0) && !SettingPlayWhenUnfocused`.
+    /// `Main.cs:17400-17413`): `(!IsActive && netMode == 0) && !SettingPlayWhenUnfocused`.
     /// Exposed as a pure predicate so the pre-gate head ticks (`frame_head`) can
     /// skip exactly the work the C#'s early `return` never reaches without
     /// duplicating the condition at every site.
@@ -805,7 +837,7 @@ impl App {
     /// *Update* while Draw keeps running (the details at the site below).
     fn frame_focus_pause(&mut self) -> bool {
         // S1-B-3 — the focus pause (`FocusHelper.UpdateFocus`'s `wantsToPause`
-        // arm, `Main.cs:17128-17141`): `wantsToPause = (!IsActive &&
+        // arm, `Main.cs:17400-17413`): `wantsToPause = (!IsActive &&
         // netMode == 0) && !SettingPlayWhenUnfocused`. A Host/Client never takes
         // the arm (`FocusHelper.cs:141`), so its world keeps updating unfocused.
         // The C# clears the mouse release edges, runs `UpdateMenu` when
@@ -814,7 +846,7 @@ impl App {
         // world branch instead of returning.
         let focus_paused = self.focus_paused_now();
         if focus_paused {
-            // `Main.cs:17129-17134`: the mouse release edges clear every
+            // `Main.cs:17404-17405`: the mouse release edges clear every
             // focus-paused frame, so no edge accumulated while unfocused fires
             // on refocus. The port's frame-consumed click edges are the
             // press-edge pair the click cluster reads (`mouseLeftRelease` has
@@ -823,7 +855,7 @@ impl App {
             // alone.
             self.ui_left_press = false;
             self.ui_right_press = false;
-            // `Main.cs:17138`: `Main.gamePaused = true` (the `UpdateMenu` arm
+            // `Main.cs:17410`: `Main.gamePaused = true` (the `UpdateMenu` arm
             // above it keeps the menu/front path alive — nothing to call here,
             // its per-frame work is draw/event-driven).
             self.game_paused = true;
@@ -844,20 +876,25 @@ impl App {
     /// already ran `on_open`. Closing re-arms the latch. W4-e23.
     fn bestiary_open_latch(&mut self, screen: Vec2) {
         if self.bestiary_open {
+            // C# reads `Main.expertMode` (`Main.cs:2899` = `Difficulty >=
+            // Expert`), `Main.Difficulty` (`Main.cs:2901`) and
+            // `WorldGen.crimson` live. Refresh all three identity fields on
+            // every open frame (not only the env-open latch): the click-open
+            // path sets only `expert` before `on_open`, which sets `opened`
+            // (clicks.rs), so a `!opened`-guarded snapshot left difficulty at
+            // its Classic default and crimson false.
+            // The faithful ladder in `App::expert_mode()` (creative override +
+            // the For-the-Worthy bump included), not the raw `game_mode`.
+            self.bestiary_ui.expert = self.expert_mode();
+            // `Main.Difficulty` (`Main.cs:2901`) — the stat card's
+            // `ScaleStats_ByDifficulty` curves (`NPC.cs:18215-18224`).
+            self.bestiary_ui.difficulty = self.world_difficulty();
+            // `WorldGen.crimson` (the live `World.crimson`): the
+            // Desert Djinn / Tomb Crawler portrait-backdrop arm
+            // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreference
+            // InfoElement.cs:22-28`, a11-best-07-1).
+            self.bestiary_ui.crimson = self.world.crimson;
             if !self.bestiary_ui.opened {
-                // K6-13r: the env-driven open reads the same `Main.expertMode`
-                // (`Main.cs:2899` = `Difficulty >= Expert`), i.e. the faithful
-                // ladder in `App::expert_mode()` (creative override + the
-                // For-the-Worthy bump included), not the raw `game_mode`.
-                self.bestiary_ui.expert = self.expert_mode();
-                // `Main.Difficulty` (`Main.cs:2901`) — the stat card's
-                // `ScaleStats_ByDifficulty` curves (`NPC.cs:18215-18224`).
-                self.bestiary_ui.difficulty = self.world_difficulty();
-                // `WorldGen.crimson` (the live `World.crimson`): the
-                // Desert Djinn / Tomb Crawler portrait-backdrop arm
-                // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreference
-                // InfoElement.cs:22-28`, a11-best-07-1).
-                self.bestiary_ui.crimson = self.world.crimson;
                 self.bestiary_ui.on_open(&self.bestiary, screen);
             } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
                 // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries`
@@ -871,51 +908,61 @@ impl App {
     }
 
     pub(crate) fn frame(&mut self) {
-        // The frame's wall-clock stamp: the update clock banks the step against
-        // it and the draw half's filter/render passes timestamp off it, so the
+        // `Main.cs:2271-2273`: the 1.4.6.2 defaults are
+        // `FrameSkipMode.Subtle` + `improvedSubtleFrameSkip = true`. The
+        // accumulator gate at `Main.cs:17279`
+        // (`Off || (Subtle && !improvedSubtleFrameSkip)`) is therefore false by
+        // default: the block `:17281-17295` (sub-tick return + fixed 1/60
+        // stamp) does not run, `IsFixedTimeStep` is false while the window is
+        // active (`:17228`), and `DoUpdate` receives the real elapsed step on
+        // every presented frame. `Main.EndDraw` (`:63360-63379`) only paces
+        // the presents to ~1/60 (the port's WaitUntil in `app/loop.rs`).
+        // `IMPROVED_SUBTLE_FRAME_SKIP` mirrors the default; the old fixed-step
+        // banked gate belongs to the non-default `FrameSkipMode.Off` /
+        // `!improvedSubtleFrameSkip` branch and stays behind the flag.
+        const IMPROVED_SUBTLE_FRAME_SKIP: bool = true;
+        // The frame's wall-clock stamp: the update clock consumes it and the
+        // draw half's filter/render passes timestamp off it, so the
         // orchestrator takes it and hands it down.
         let now = Instant::now();
-        // `Main.cs:17281-17295` — the fixed-step update clock. `DoUpdate` banks
-        // the wall step in `UpdateTimeAccumulator`, returns while it falls short
-        // of `TARGET_FRAME_TIME` (`:17282-17288`), then REPLACES the step with
-        // exactly one 1/60 tick (`:17290`) and clamps the backlog to three ticks
-        // (`:17294-17295`). Without this gate the whole body ran once per
-        // *rendered* frame — a present that wakes before its deadline still
-        // lands here, and on a >60 Hz display every per-frame counter ticked at
-        // the monitor rate.
         let wall_step = now.duration_since(self.last_frame).as_secs_f32();
         let (dt, banked) = if self.shot_path.is_some() {
             // The `TR_SHOT` pin: the fixed 1/60 step whatever the wall clock says.
             (TARGET_FRAME_TIME, 0.0)
-        } else if FIXED_STEP_CLOCK_LIVE && self.bench_frames.is_none() {
+        } else if FIXED_STEP_CLOCK_LIVE
+            && !IMPROVED_SUBTLE_FRAME_SKIP
+            && self.bench_frames.is_none()
+        {
             match banked_update_step(wall_step) {
                 Some(accepted) => accepted,
-                // Less than a whole tick banked: the C# returns before every
-                // counter (and suppresses the draw), so this refresh runs nothing.
+                // Non-default frame-skip mode only: less than a whole tick
+                // banked — the C# returns before the update body.
                 None => return,
             }
         } else {
-            // The headless harness drives one synthetic update per call and
-            // `TR_BENCH` measures the uncapped render path: keep the wall step.
+            // `improvedSubtleFrameSkip = true` default (and the headless /
+            // `TR_BENCH` harnesses): the real elapsed wall step is the update
+            // dt; clamp a hitch like the FNA frame limit.
             (wall_step.clamp(0.0, 0.1), 0.0)
         };
         // The stamp the clock consumed: `now` minus the banked backlog (the
         // `UpdateTimeAccumulator` left after `:17294-17295`); a short bank is
         // carried into the next refresh.
         self.last_frame = now - Duration::from_secs_f32(banked);
-        let (dt, anim_time) = self.frame_head(dt);
-        let (screen, m_h) = self.frame_shared_setup(dt);
-        // `Netplay.UpdateInMainThread` (`Main.cs:17170`): the incoming packets
-        // are consumed at the TOP of the update — after the capture gate
-        // (`:17161-17165`) and BEFORE the `gameMenu` return (`:17180`), so the
-        // poll runs on menu/front frames too. The net-offset decay
-        // (`UpdateNetOffset`, `Player.cs:28721-28749`) follows the applied
-        // snapshots. The old slot was the draw-half spine, i.e. after the
-        // frame's world sim.
+        // `Netplay.UpdateInMainThread` (`Main.cs:17170`) sits in the DoUpdate
+        // head — after the capture gate (`:17161-17165`) and BEFORE autosave
+        // (`:17220`), the accumulator gate (`:17279-17290`) and all UI/audio
+        // work (`MouseOversClear` `:17310`, `UpdateUIStates` `:17314`,
+        // `UpdateAudio` `:17319`) — and runs on every update (menu/front
+        // frames included, per the `gameMenu` return at `:17180`). The
+        // net-offset decay (`UpdateNetOffset`, `Player.cs:28721-28749`)
+        // follows the applied snapshots.
         if !self.capture.is_capturing() {
             self.poll_net();
             self.net_interp_tick(dt);
         }
+        let (dt, anim_time) = self.frame_head(dt);
+        let (screen, m_h) = self.frame_shared_setup(dt);
         // W4-g86 research/244 phase 1 — `Main.MouseOversClear` (`Main.cs:17035`
         // → `:46503-46513`), the FULL cursor-icon quad: `enabled = false; ID =
         // 0; Text = ""; Push = 0` (:46507-46510), ahead of the player pass that
@@ -1057,26 +1104,48 @@ impl App {
         // reaches AFTER the whole `DoUpdate` (`Main.cs:18096`). It therefore
         // runs here — the draw half's boundary — not in the update head.
         self.frame_draw_side_state();
+        // S1-E-17: `CaptureManager.Instance.DrawTick()` at the `DoDraw` head
+        // (`Main.cs:63414`) — the countdown advances and a started capture
+        // drains one chunk (the GPU render is the S1-G-13 seam). c1428: it
+        // sits BEFORE the draw-time camera walk (`DoDraw_UpdateCameraPosition`,
+        // `Main.cs:63536`, inside `draw_half_pre_snapshots`), matching the C#
+        // order, so a chunk's `screenPosition.Y` (`Main.cs:58299`) reads the
+        // previous frame's camera.
+        self.capture_draw_tick();
         // S1-B-8 — the draw-half pre-snapshot spine (see `frame/world.rs`);
         // the pure field snapshots below stay inline: the draw region's
         // borrow scaffolding, consumed by the destructure.
         self.draw_half_pre_snapshots(dt);
-        // S1-E-17: `CaptureManager.Instance.DrawTick()` at the `DoDraw` head
-        // (`Main.cs:63414`) — the countdown advances and a started capture
-        // drains one chunk (the GPU render is the S1-G-13 seam).
-        self.capture_draw_tick();
+        // c0117/a13-039 — `Main.DoDraw`'s `if (mapFullscreen)` branch returns
+        // at `Main.cs:63886` BEFORE `WorldUpdateStepper.DrawnThisUpdate = true`
+        // (`:64189`); the step head's reset (`:18027`) therefore stays false
+        // for that frame. `mapFullscreen` is cleared on every `gameMenu`
+        // update (`:17182`), so a front/menu frame never takes the branch;
+        // the port's map-fullscreen state is `map.open` behind `mapEnabled`.
+        let map_fullscreen = self.menu.is_none()
+            && self.front.is_none()
+            && self.settings.map_enabled
+            && self.map.as_ref().is_some_and(|m| m.open);
         // S1-E-17: `CaptureManager.Instance.Update` at the interface-pass
         // call site (`Main.cs:47420` world / `:63871` map) — the capture
-        // selection UI is an in-game interface, so it is gated on the
-        // menu/front pair only (the front end never draws it). The C# runs it
-        // INSIDE `DoDraw` — `DrawInterface` (`Main.cs:64143` → layer 10,
-        // `:47420`) is not gated by the update-side focus pause
-        // (`:17127-17138` returns from *Update* only), so the selection UI
-        // must keep updating while the window is unfocused (a13-cap-01-9).
-        // It still sits after the `DrawTick` head (`:63414`), so a countdown
-        // that locks/unlocks the camera this frame is seen by the interface's
-        // CameraLock early return (:992-995) on the SAME frame.
-        if self.menu.is_none() && self.front.is_none() {
+        // selection UI is an in-game interface. The C# runs it INSIDE
+        // `DoDraw` — `DrawInterface` (`Main.cs:64143` → layer 10, `:47420`)
+        // is not gated by the update-side focus pause (`:17127-17138` returns
+        // from *Update* only), so the selection UI keeps updating while the
+        // window is unfocused (a13-cap-01-9). It still sits after the
+        // `DrawTick` head (`:63414`), so a countdown that locks/unlocks the
+        // camera this frame is seen by the interface's CameraLock early return
+        // (:992-995) on the SAME frame.
+        // c1429 — mirror the C# DoDraw gates: gameMenu (menu/front) returns at
+        // `Main.cs:63822-63835`, so no `Update(World)` there; the in-world
+        // keyboard is `InGameUI.FancyUI` (not gameMenu) and layer 10
+        // (`:47420`) runs before layer 12; `hideUI` skips `DrawInterface`
+        // entirely (`:64039`), so `Update(World)` stops too, while the map
+        // path calls `Update(Map)` at `:63871` regardless of hideUI.
+        if self.menu.is_none()
+            && (self.front.is_none() || in_world_keyboard)
+            && (!self.hide_ui || map_fullscreen)
+        {
             self.update_capture(screen);
         }
         // S1-B-8 — the draw region (`Main.DoDraw`'s body): the pre-snapshot
@@ -1088,27 +1157,19 @@ impl App {
         // next frame's `UserInterface.Update` hit-test (`:206`) must read THIS
         // value, not a wheel/drag write that lands after the input pass.
         self.front_scroll_drawn = self.front_scroll;
-        // c0117/a13-039 — `Main.DoDraw`'s `if (mapFullscreen)` branch returns
-        // at `Main.cs:63886` BEFORE `WorldUpdateStepper.DrawnThisUpdate = true`
-        // (`:64189`); the step head's reset (`:18027`) therefore stays false
-        // for that frame. `mapFullscreen` is cleared on every `gameMenu`
-        // update (`:17182`), so a front/menu frame never takes the branch;
-        // the port's map-fullscreen state is `map.open` behind `mapEnabled`.
-        let map_fullscreen = self.menu.is_none()
-            && self.front.is_none()
-            && self.settings.map_enabled
-            && self.map.as_ref().is_some_and(|m| m.open);
         let drawn = self.draw_region(now, dt, anim_time, screen, m_h);
-        // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:62478`: the
-        // END-of-Draw mark, after the passes ran — on every Draw, menus and
-        // front screens included). The W4-g13 dust emitters read
-        // `FocusHelper.Allow*` (= `!DrawnThisUpdate`) DURING `draw_region`,
-        // so the flag stays clear through the draw and is set here.
-        // a13-draw-07-4: also set when the surface acquire failed — `DoDraw`
-        // has no early exit on that path, so the tail (this mark included)
-        // runs on that frame too. The fullscreen-map early return above is
-        // the one exception (c0117/a13-039).
-        if !map_fullscreen {
+        // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:64189`: the
+        // END-of-Draw mark, after the passes ran). c1430/c1431/c1432: C#
+        // DoDraw returns early for gameMenu (`:63822-63835`), the
+        // fancy-UI-only arm (`:63837-63848`) and mapFullscreen (`:63852-63886`)
+        // BEFORE `:64189`, so menu/front/map frames never mark it; the
+        // in-world keyboard is not gameMenu and does reach the tail. The
+        // W4-g13 dust emitters read `FocusHelper.Allow*` (= `!DrawnThisUpdate`)
+        // DURING `draw_region`, so the flag stays clear through the draw and
+        // is set here. a13-draw-07-4: also set when the surface acquire failed
+        // — `DoDraw` has no early exit on that path, so the tail (this mark
+        // included) runs on that frame too.
+        if !map_fullscreen && self.menu.is_none() && (self.front.is_none() || in_world_keyboard) {
             self.stepper.drawn_this_update = true;
         }
         let (stats, tile_stats) = match drawn {
@@ -1258,15 +1319,24 @@ mod tests {
     #[test]
     fn the_f11_hide_ui_keeps_hiding_the_os_pointer() {
         let mut app = in_world_app();
+        app.window_focused = true;
+        // c1435/c1436: drive the real `frame_shared_setup` path so the F11
+        // (`hide_ui`) input is actually consumed. C# FocusHelper.cs:160-163
+        // keys the OS pointer only on `IsSelectedApplication`, so F11 keeps it
+        // hidden and the front screens restore it.
         app.hide_ui = true;
-        assert!(
-            app.in_world_os_cursor_hidden(false),
+        app.frame_shared_setup(0.0);
+        assert_eq!(
+            app.os_cursor_hidden,
+            Some(true),
             "F11 must keep the OS arrow hidden"
         );
         app.hide_ui = false;
-        assert!(app.in_world_os_cursor_hidden(false));
+        app.frame_shared_setup(0.0);
+        assert_eq!(app.os_cursor_hidden, Some(true), "still hidden without F11");
         app.front = Some(FrontScreen::CharSelect);
-        assert!(!app.in_world_os_cursor_hidden(false), "front screens restore it");
+        app.frame_shared_setup(0.0);
+        assert_eq!(app.os_cursor_hidden, Some(false), "front screens restore it");
     }
 
     /// The world-branch sequence, transcribed from the C#:
@@ -1277,12 +1347,26 @@ mod tests {
     /// - `WorldGen.UpdateWorld` (`WorldGen.cs:72263`): wiring → tile
     ///   entities → lunar → liquid → growth (`:72277-72299`, growth from
     ///   `:72318`)
-    /// - then the environment cluster (rain / weather / windy day / ambience /
+    /// - then the environment cluster (weather / rain / windy day / ambience /
     ///   event skies), the tile-edit pass, the net pass (`:18088`), the ambient
     ///   wind system (`:18091`), the step-gated `SceneState.Update` tail
     ///   (`:18096`) and — last of the
     ///   update-branch list because it is a `DoDraw` pass (`:63522-63524`,
     ///   `:63566`) — the map; the chat decay (`:17557`) closes the branch.
+    ///
+    /// PARTIAL SUBSET (c1437): the C# `DoUpdateInWorld_Inner` also runs
+    /// `using (SwapRandom("UpdateParticleSystems_World")) UpdateParticleSystems_World()`
+    /// (`Main.cs:18029-18032`, before the players) and
+    /// `using (SwapRandom("UpdateLeashedEntities")) LeashedEntity.UpdateEntities()`
+    /// (`:18067-18070`, between dust and floating text); both are unported
+    /// (`rng.rs` `RESERVED_UNPORTED_STAGES`), so this pin covers the ported
+    /// phases only.
+    ///
+    /// c1438: the `rain` phase is a deliberate 60 Hz port cadence (W4-d130,
+    /// `docs/ANALYSIS.md`): C# `Rain.MakeRain` (`Main.cs:17497`) is update-side
+    /// but the drop simulation `rain.Update()` lives in `DrawRain` inside
+    /// `DoDraw` (`Main.cs:63984` -> `:39870`); the port runs both in the
+    /// update branch between `weather` and `players`.
     ///
     /// Every phase name is emitted once per in-world frame.
     const WORLD_PHASES: [&str; 27] = [
@@ -1302,6 +1386,9 @@ mod tests {
         // F-05: `AmbienceServer.Update` (`Main.cs:17491`) before the weather.
         "ambience",
         // F-06a: `Rain.MakeRain` (`Main.cs:17497`) + `UpdateWeather` (`:17505`).
+        // c1438: the port runs the rain drop sim (`rain.Update()`) in this
+        // update-branch phase on its own 60 Hz accumulator (deliberate
+        // deviation W4-d130; the C# drop sim sits in `DrawRain`, `:63984`).
         "weather",
         "rain",
         // --- the `DoUpdateInWorld` step body (`Main.cs:17553`) ---
@@ -1341,14 +1428,15 @@ mod tests {
         // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:18096`), after
         // the camera walks (`:18094-18095`) — i.e. inside the UPDATE.
         "scene_state",
+        // `Main.chatMonitor.Update()` (`Main.cs:17557`): the update tail after
+        // the gated `DoUpdateInWorld` (`:17553-17555`), under the `!paused` arm
+        // — it runs in `DoUpdate`, BEFORE the `DoDraw` map block.
+        "chat",
         // a13-world-04-5: the map half (`Main.mapTime--` `Main.cs:63522-63524`,
         // `MapUpdateQueue.Update()` `:63566`) lives in `DoDraw` (`:63392`),
-        // which runs after the whole `DoUpdate` — so it follows
-        // `SceneState.Update`, not the other way round.
+        // which runs after the whole `DoUpdate` (so after `chatMonitor.Update`)
+        // — `chat` precedes `map`, as in the C#.
         "map",
-        // `Main.chatMonitor.Update()` (`Main.cs:17557`): the update tail after
-        // the gated `DoUpdateInWorld` (`:17553-17555`), under the `!paused` arm.
-        "chat",
     ];
 
     /// An in-world headless `App`: the flow fixture plus a spawned player, so
@@ -2033,14 +2121,18 @@ mod tests {
         assert!(ev.genuine_lanterns && ev.manual_lanterns, "the up flags ride");
         assert!(ev.next_night_is_lantern_night, "the armed next night rides");
         assert_eq!(ev.lantern_nights_on_cooldown, 5, "the cooldown rides");
-        // The source-order pin: `swap_world` clears BEFORE the `App::new`
-        // rebuild (the restore), and the shared tail carries no clear.
+        // The source-order pin (c2281): `swap_world` has no dead clear/reset
+        // on the old `App` — the fresh `App::new` starts cleared and restores
+        // the loaded temps, and the shared tail carries no clear.
         let src = include_str!("mod.rs");
         let swap_at = src.find("fn swap_world(").expect("swap_world");
         let swap_body = &src[swap_at..];
-        let clear_at = swap_body.find("world_clear(").expect("the swap clear");
         let rebuild_at = swap_body.find("*self = App::new(").expect("the rebuild");
-        assert!(clear_at < rebuild_at, "clear-then-restore (WorldFile.cs:1977)");
+        assert!(
+            !swap_body[..rebuild_at].contains("world_clear(")
+                && !swap_body[..rebuild_at].contains("lantern_sky.reset()"),
+            "no dead clear/reset on the old App ahead of the fresh rebuild"
+        );
         let enter_at = src.find("fn enter_loaded_world(").expect("the tail");
         let enter_body = &src[enter_at..enter_at + 2600];
         assert!(
@@ -2892,18 +2984,19 @@ mod tests {
     }
 
     /// S1-B-8 phase 3 (behavioural) — the draw half runs on every drawn frame,
-    /// the front end included: a front-screen frame reaches the `DoDraw` tail
-    /// (`Main.cs:62478` marks `DrawnThisUpdate`) without running the in-world
-    /// branch (only the pre-menu work runs, `Main.cs:17327-17425`).
+    /// the front end included, but a front-screen frame does NOT mark
+    /// `WorldUpdateStepper.DrawnThisUpdate`: C# DoDraw returns at the gameMenu
+    /// arm (`Main.cs:63822-63835`) before the sole `DrawnThisUpdate = true`
+    /// (`:64189`), while the pre-menu work still runs (`:17327-17425`).
     #[test]
-    fn s1_b_8_phase3_the_draw_half_still_marks_a_front_end_frame() {
+    fn s1_b_8_phase3_the_draw_half_does_not_mark_a_front_end_frame() {
         let mut app = in_world_app();
         app.front = Some(FrontScreen::CharSelect);
         app.stepper.drawn_this_update = false;
         app.frame();
         assert!(
-            app.stepper.drawn_this_update,
-            "the draw half's tail marks DrawnThisUpdate behind a front screen"
+            !app.stepper.drawn_this_update,
+            "gameMenu returns at Main.cs:63835 before DrawnThisUpdate = true (:64189)"
         );
         assert_eq!(
             phase_trace::take(),

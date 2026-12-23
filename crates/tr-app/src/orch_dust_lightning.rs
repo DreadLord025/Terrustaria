@@ -97,6 +97,21 @@ pub(crate) fn paladins_shield_hit(
     }
 }
 
+/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): Y `Next(10, 31)`
+/// then X `Next(-20, 21)`. `NewGore` returns 600 BEFORE the kicks while
+/// `Main.gamePaused` or `WorldGen.isGeneratingOrLoadingWorld`
+/// (`Gore.cs:1366-1373`), so the two draws are gated on the same ctx flags
+/// (the `orch_dust_town::gore_kicks` contract). The pool-full refusal
+/// (`Gore.cs:1391-1394`) still needs the live `Main.gore` scan the dust seam
+/// does not carry.
+fn gore_kicks(rng: &mut UnifiedRandom, ctx: &SpawnCtx) {
+    if ctx.game_paused || ctx.generating {
+        return;
+    }
+    rng.next_range(10, 31);
+    rng.next_range(-20, 21);
+}
+
 /// `Spawn_StormLightning`'s dust half (`:1052-1161`, sites 1084/1091).
 /// `end_position` is the bolt's resolved end (the renderer seam, module
 /// doc); `white` is the settings colour (`Color.White` unless
@@ -166,14 +181,15 @@ pub(crate) fn storm_lightning_dust(
     }
     lightning_explosion_dust(rng, dust, ctx, world, end_position, white);
     // `:1100-1103` — four gore siblings (g17's lane): RandomVector2's two
-    // NextDouble draws, the 61 + Next(3) type, then the two `Gore.NewGore`
-    // velocity kicks (`Gore.cs:1327-1328`), per gore.
+    // NextDouble draws and the 61 + Next(3) type, then the two `Gore.NewGore`
+    // velocity kicks (`Gore.cs:1401-1402`) via [`gore_kicks`]. The position
+    // and type are arguments evaluated before `NewGore`, so they draw even
+    // when it refuses.
     for _ in 0..4 {
         rng.next_double();
         rng.next_double();
         let _gore_type = 61 + rng.next_max(3);
-        rng.next_range(10, 31);
-        rng.next_range(-20, 21);
+        gore_kicks(rng, ctx);
     }
     // `:1132-1161` — the RandomizedFrame loop (num6 = 24 weapon / 12
     // storm): Next(14,22) + circular(6,6) + circular(6,3) per step.
@@ -887,5 +903,31 @@ mod tests {
         p.next_float();
         p.next_float();
         assert_eq!(c.peek(), p.peek());
+    }
+
+    /// `Spawn_StormLightning` `:1104-1107` + `Gore.cs:1366-1373`/`:1401-1402`
+    /// — `Gore.NewGore` early-returns 600 BEFORE its two velocity kicks while
+    /// paused / generating; only the unpaused world consumes `Next(10, 31)`
+    /// and `Next(-20, 21)`.
+    #[test]
+    fn w4_d54_storm_gore_kicks_follow_the_new_gore_guards() {
+        let w = World::new("t".into(), 10, 100);
+        for (paused, generating, expect) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let mut ctx = dust_ctx(&w);
+            ctx.game_paused = paused;
+            ctx.generating = generating;
+            let mut a = UnifiedRandom::new(77);
+            let mut b = UnifiedRandom::new(77);
+            gore_kicks(&mut a, &ctx);
+            if expect {
+                b.next_range(10, 31);
+                b.next_range(-20, 21);
+            }
+            assert_eq!(a.peek(), b.peek(), "paused {paused} generating {generating}");
+        }
     }
 }

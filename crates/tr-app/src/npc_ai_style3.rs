@@ -70,6 +70,12 @@
 //! - the `:59759-60493` shooter block: Skeleton Archer 110, Paladin 290,
 //!   Skeleton Sniper 291, Tactical Skeleton 292, the Bone Throwing
 //!   Skeletons 449-452, Dr. Man Fly 468, Greek Skeleton 481.
+//! - per-type arms around the ladder / scan tail (audit 4 p00361): Clown
+//!   109 `:60494-60524` (`ai[2]` grenade `Next(5)`/`Next(3,8)`/`Next(-8,-5)`
+//!   + NPC 378 spawn), MushiLadybug 258 `:59118-59146` (airborne
+//!   `TargetClosest` + 0.95/±0.1 steer cap ±5; grounded CanHit hop -7),
+//!   BoneLee 287 `:60957-60967` (150x50 dash 8*direction/-4 + rising
+//!   x1.2/x1.1 boost).
 //!
 //! The remaining claimed kinds have NO per-type arm beyond the shared
 //! ladder (`npc_ai3_speeds`) and the scan (`npc_ai_fighter_scan`).
@@ -132,15 +138,12 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             // are unported.)
             | NpcKind::PossessedArmor
             | NpcKind::AngryBones
-            | NpcKind::BoneLee
             | NpcKind::Werewolf
-            | NpcKind::Clown
             | NpcKind::GoblinScout
             | NpcKind::ArmoredSkeleton
             | NpcKind::CrimsonBunny
             | NpcKind::SeaSnail
             | NpcKind::CochinealBeetle
-            | NpcKind::MushiLadybug
             | NpcKind::BlueArmoredBones
             | NpcKind::BlueArmoredBonesMace
             | NpcKind::BlueArmoredBonesNoPants
@@ -339,6 +342,9 @@ fn run_ladder(
         target_dead,
         day_time: world.day_time,
         below_surface: (npc.y as f64) > world.world_surface * 16.0,
+        // `:58995` — the charge-state reset reads strict `<`
+        // (`position.Y < Main.worldSurface * 16.0`), not `!below_surface`.
+        above_surface: (npc.y as f64) < world.world_surface * 16.0,
         can_hit_target: crate::projectile::can_hit(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
@@ -489,6 +495,11 @@ mod tests {
             NpcKind::Yeti,
             NpcKind::GingerbreadMan,
             NpcKind::ElfArcher,
+            // audit 4 p00361: unported per-type arms (Clown 109 grenade,
+            // MushiLadybug 258 steer/hop, BoneLee 287 dash) — not claimed.
+            NpcKind::BoneLee,
+            NpcKind::Clown,
+            NpcKind::MushiLadybug,
         ] {
             assert!(!claims(k), "{k:?} keeps its own machine");
         }

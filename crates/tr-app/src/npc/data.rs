@@ -9,7 +9,7 @@ use super::{Npc, NpcKind};
 
 /// The slime colour variants. Blue is `NPCID.BlueSlime` (1); the rest are the
 /// negative net ids sharing its `aiStyle 1` machine
-/// (`Lang.cs:520-533`, `NPC.SetDefaultsFromNetId`, `NPC.cs:7653-8000`).
+/// (`Lang.cs:552-565`, `NPC.SetDefaultsFromNetId`, `NPC.cs:7688-8383`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SlimeVariant {
     #[default]
@@ -22,17 +22,17 @@ pub enum SlimeVariant {
     Red,
     Yellow,
     /// `NPCID.JungleSlime` (-10) — the jungle slime
-    /// (`NPC.SetDefaultsFromNetId` case -10, `NPC.cs:7747-7754`): 60 HP /
+    /// (`NPC.SetDefaultsFromNetId` case -10, `NPC.cs:7782-7790`): 60 HP /
     /// 18 damage / 6 defense, scale 1.1, green tint, value 500.
     Jungle,
     /// `NPCID.Slimeling` (-1) — King Slime's spawn
-    /// (`NPC.SetDefaultsFromNetId` case -1, `NPC.cs:7660-7668`): 90 HP /
+    /// (`NPC.SetDefaultsFromNetId` case -1, `NPC.cs:7695-7703`): 90 HP /
     /// 45 damage / 10 defense, scale 0.6, value 100.
     Slimeling,
 }
 
-/// One slime variant's `SetDefaults` line (`NPC.cs:7653-8000` for the net ids,
-/// the `if (this.type == 1)` chain at `NPC.cs:8612` for blue): `life`, melee
+/// One slime variant's `SetDefaults` line (`NPC.cs:7688-8383` for the net ids,
+/// the `if (type == 1)` chain at `NPC.cs:8612` for blue): `life`, melee
 /// `damage`, `defense`, the `SetDefaults_ForNetId` size scale, the sprite
 /// tint `NPC.color` and the gel drop `min..=max` (0 = none;
 /// `ItemDropDatabase.cs:1077-1096` — the type-1 `Gel(1, 1, 2)` rule at
@@ -52,14 +52,14 @@ pub struct SlimeStats {
     /// `NPC.value` in copper (`NPCLoot_DropMoney`'s base).
     pub value: f32,
     /// `NPC.alpha` (`SetDefaults` row): 175 for every slime type, the Baby
-    /// variant's 120 (`NPC.cs:7706`; Blue `:8582`) and the Slimeling's 55
-    /// (case -1 inherits base type 81's 55, `NPC.cs:9848`).
+    /// variant's 120 (`NPC.cs:7741`; Blue `:8622`) and the Slimeling's 55
+    /// (case -1 inherits base type 81's 55, `NPC.cs:9888`).
     pub alpha: u8,
 }
 
 impl SlimeVariant {
     /// The per-variant `SetDefaults` values. Base 24x18 hitbox, `aiStyle 1`
-    /// (blue: `NPC.cs:8567-8580`).
+    /// (blue: `NPC.cs:8612-8625`).
     pub fn stats(self) -> SlimeStats {
         match self {
             SlimeVariant::Blue => SlimeStats {
@@ -146,7 +146,7 @@ impl SlimeVariant {
                 value: 10.0,
                 alpha: 175,
             },
-            // `NPC.cs:7747-7754` case -10.
+            // `NPC.cs:7782-7790` case -10.
             SlimeVariant::Jungle => SlimeStats {
                 life: 60,
                 damage: 18,
@@ -159,8 +159,8 @@ impl SlimeVariant {
                 value: 500.0,
                 alpha: 175,
             },
-            // `NPC.cs:7660-7668` case -1 — no `alpha` write either, so the
-            // base type 81's 55 (`:9848`) stands; no `color` write, so the
+            // `NPC.cs:7695-7703` case -1 — no `alpha` write either, so the
+            // base type 81's 55 (`:9888`) stands; no `color` write, so the
             // `SetDefaults` head's `color = default` (0, 0, 0, 0) (`:8566`)
             // stands.
             SlimeVariant::Slimeling => SlimeStats {
@@ -194,7 +194,7 @@ impl SlimeVariant {
     }
 
     /// The base `NPC.width`/`height` of [`Self::base_type`] BEFORE the
-    /// variant's `sizeScaleOverride`: type 1 is 24x18 (`NPC.cs:8568-8569`),
+    /// variant's `sizeScaleOverride`: type 1 is 24x18 (`NPC.cs:8614-8615`),
     /// type 81 is 40x30 (`NPC.cs:9880-9881`).
     #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
     pub fn base_size(self) -> (f32, f32) {
@@ -222,7 +222,7 @@ impl SlimeVariant {
     }
 
     /// The English base names of the `Lang._negativeNpcNameCache` rows
-    /// (`Lang.cs:520-533`) — the resource-less fallback half of
+    /// (`Lang.cs:552-565`) — the resource-less fallback half of
     /// [`Self::localized_name`], NOT the display seam: every name render
     /// reads the `NPCName.*` language row (`task/W4-c23-lang-fsorder-npcnames`).
     pub fn name(self) -> &'static str {
@@ -241,7 +241,7 @@ impl SlimeVariant {
     }
 
     /// The variant's vanilla net id — blue is `NPCID.BlueSlime` 1, the rest
-    /// ride the negative ids (`Lang.cs:520-533`, the `loot_db` constants).
+    /// ride the negative ids (`Lang.cs:552-565`, the `loot_db` constants).
     pub fn net_id(self) -> i32 {
         match self {
             SlimeVariant::Blue => crate::loot_db::BLUE_SLIME,
@@ -269,9 +269,10 @@ impl SlimeVariant {
 /// rows the port's tables carry piecewise for every other kind:
 /// `NPC.aiStyle`, `NPC.scale`, `NPC.alpha` and the
 /// `noGravity`/`noTileCollide` flags, plus the VANILLA `NPC.type`
-/// (`NPC.cs:12929-13203`; the `SetDefaults` head
-/// `NPC.cs:8510-8537` — aiStyle 0, scale 1f, alpha 0, both flags false —
-/// is the default for every field and kind with no row). `None` for every
+/// (`NPC.cs:12969-13243`; the `SetDefaults` head
+/// `NPC.cs:8466-8611`, defaults at `:8562-8576` — scale 1f, alpha 0, both
+/// flags false, `aiStyle` stays 0 — is the default for every field and kind
+/// with no row). `None` for every
 /// kind outside the family: the other kinds' scale/alpha ride `Npc::new`'s
 /// 1.0/0 (their C# scale rows are baked into `size()` — the Wall of Flesh's
 /// x1.2) and their machines live in `update_rng`'s dispatch.
@@ -288,13 +289,14 @@ pub struct PumpkinDefaults {
     /// `NPC.aiStyle` — 3 for the 11 walkers (`AI_003_Fighters`), 26 for
     /// 315/329, 22 for 330, 57 for 325, 58 for 327.
     pub ai_style: i32,
-    /// `NPC.scale` — the five scarecrow pairs' scaling rows
-    /// (`NPC.cs:12940-12970`); the 305/310 pair carries no row.
+    /// `NPC.scale` — the four scarecrow pairs' scaling rows (306/311 1.05
+    /// `:12991`, 307/312 0.9 `:12999`, 308/313 0.95 `:13007`, 309/314 1.1
+    /// `:13015`); the 305/310 pair carries no row (`:12978-12984`).
     pub scale: f32,
-    /// `NPC.alpha` — the Poltergeist's 100 row (`NPC.cs:13202`); every
+    /// `NPC.alpha` — the Poltergeist's 100 row (`NPC.cs:13240`); every
     /// other kind spawns at 0.
     pub alpha: u8,
-    /// `NPC.noGravity` — 327 and 330 (`NPC.cs:13154`/`:13189`).
+    /// `NPC.noGravity` — 327 and 330 (`NPC.cs:13192`/`:13230`).
     pub no_gravity: bool,
     /// `NPC.noTileCollide` — 327 and 330 (same rows).
     pub no_tile_collide: bool,
@@ -303,16 +305,16 @@ pub struct PumpkinDefaults {
 /// The Frost Moon family's kind-level `SetDefaults` rows (`S1-F-13c` slice A:
 /// the first 7 kinds — 338-340 the Zombie Elf trio, 341 the Present Mimic,
 /// 342 the Gingerbread Man, 343 the Yeti, 344 the Everscream;
-/// `NPC.cs:13281-13368`). The same shape as [`PumpkinDefaults`]: the fields
+/// `NPC.cs:13321-13408`). The same shape as [`PumpkinDefaults`]: the fields
 /// the port's tables carry piecewise for every other kind. None of the 7
 /// writes `noGravity`/`noTileCollide`/`alpha` (the `SetDefaults` head's
-/// false/false/0 defaults apply, `NPC.cs:8510-8537`); only 339 (1.05f,
-/// `:13303`) and 340 (0.9f, `:13311`) carry a scale row.
+/// false/false/0 defaults apply, `NPC.cs:8466-8611`/`:8562-8576`); only 339
+/// (1.05f, `:13343`) and 340 (0.9f, `:13351`) carry a scale row.
 ///
 /// [`FrostDefaults::vanilla_type`] is the kind→type seam, exactly like the
 /// pumpkin family's: the frost ladder's picks decode through it
 /// (`spawner.rs`'s `frost_moon_ladder`), `MOON_BOSS_SLOTS` weights 344 by it
-/// (`npcSlots = 3f`, `NPC.cs:13367`) and `CheckProgressFrostMoon`'s kill
+/// (`npcSlots = 3f`, `NPC.cs:13407`) and `CheckProgressFrostMoon`'s kill
 /// points (`world.rs`'s `frost_moon_points`) key on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrostDefaults {
@@ -321,7 +323,7 @@ pub struct FrostDefaults {
     /// `NPC.aiStyle` — 3 for the five walkers (`AI_003_Fighters`), 25 for
     /// 341 (the chest machine), 57 for 344.
     pub ai_style: i32,
-    /// `NPC.scale` — 339's 1.05f and 340's 0.9f (`NPC.cs:13303`/`:13311`);
+    /// `NPC.scale` — 339's 1.05f and 340's 0.9f (`NPC.cs:13343`/`:13351`);
     /// every other kind rides the head's 1f.
     pub scale: f32,
     /// `NPC.alpha` — no kind writes a row; all spawn at 0.
@@ -333,11 +335,11 @@ pub struct FrostDefaults {
 }
 
 impl NpcKind {
-    /// `NPCID.Count` (`NPCID.cs:12581`, 697) — the length of the C#'s
-    /// per-type tables (`Player.npcTypeNoAggro`, `Player.cs:2994`).
+    /// `NPCID.Count` (`NPCID.cs:12465`, 697) — the length of the C#'s
+    /// per-type tables (`Player.npcTypeNoAggro`, `Player.cs:2978`).
     pub const CS_ID_COUNT: usize = 697;
 
-    /// `NPC.TypeName` / `Lang.GetNPCNameValue(netID)` (`NPC.cs:6727`):
+    /// `NPC.TypeName` / `Lang.GetNPCNameValue(netID)` (`NPC.cs:6758`):
     /// the localized display name for this kind. The port's language table
     /// is keyed by the vanilla net id, so the kind view simply delegates.
     pub fn name(self) -> String {
@@ -348,8 +350,11 @@ impl NpcKind {
     // the pirate/martian merges of 2026-11 appended duplicates that the
     // compiler only warns about, so 60 dead `to_u16` arms and 28 dead
     // `from_u16` arms silently survived — and two of them were the 78..84
-    // collision that sent saved Deerclops back as pirates (`S1-F-1`). A
-    // duplicate is a hard error here.
+    // collision that sent saved Deerclops back as pirates (`S1-F-1`).
+    // `#[deny(unreachable_patterns)]` only guards a repeated arm for the SAME
+    // variant; two distinct variants returning the same id (the 78..84 class)
+    // are both reachable and compile cleanly. Cross-variant uniqueness is
+    // enforced by the round-trip bijection test in `npc.rs`.]]
     #[deny(unreachable_patterns)]
             // MERGE canary (g8 dedupe): 762 => NpcKind::Vampire (g8 pushed id; the Vampire 159 census rides the canonical kind).
     pub fn to_u16(self) -> u16 {
@@ -385,7 +390,7 @@ impl NpcKind {
             NpcKind::MartianWalker => 72,
             // The pirates + the probe + the drone: the martian/snowman
             // family owns 65-72 and the Golem family 73-77, so this band
-            // rides 182-188 РІР‚вЂќ `S1-F-1` renumbered it off the 78-84 slots the
+            // rides 182-188 — `S1-F-1` renumbered it off the 78-84 slots the
             // Deerclops/Skeletron-Prime family owns (the 2026-11 pirate
             // renumber parked the family on those ids and every Deerclops or
             // Prime limb came back as a pirate). The ids deliberately sit
@@ -5460,18 +5465,20 @@ impl NpcKind {
     /// which also zeroes kb) are live state the static table does not model
     /// (ANALYSIS "The player→NPC strike mechanics").
     ///
-    /// Only the kinds with `knockBackResist > 0` matter here (the knockback
-    /// gate refuses resist 0); the flyers below are the ones a strike can
-    /// actually push. The grounded walkers keep the `SetDefaults` false.
+    /// The kinds with `knockBackResist > 0` are the ones a strike can push;
+    /// the kb-0 rows ride for the other `no_gravity` readers (the water/
+    /// shimmer gates). The grounded walkers keep the `SetDefaults` false.
     pub fn no_gravity(self) -> bool {
         // The Pumpkin/Frost families carry their own SetDefaults rows.
         if let Some(d) = self.pumpkin_moon_defaults() {
-            return d.no_gravity;
+            // aiStyle 57 writes `noGravity = true` every tick
+            // (`NPC.cs:33056`) for MourningWood 325 and Everscream 344.
+            return d.no_gravity || matches!(self, NpcKind::MourningWood);
         }
         if let Some(d) = self.frost_moon_defaults() {
             // F5 — the frost bosses whose `SetDefaults` row omits the flag but
-            // whose AI writes `noGravity = true` every tick (`NPC.cs:32764`
-            // Everscream, `:33684` Santa-NK1). The strike-time Y-pop / water
+            // whose AI writes `noGravity = true` every tick (`NPC.cs:33056`
+            // Everscream, `:34021` Santa-NK1). The strike-time Y-pop / water
             // gates need the effective (post-AI) value, so it is folded here
             // rather than polluting the SetDefaults table.
             return d.no_gravity
@@ -5770,7 +5777,7 @@ impl NpcKind {
             // E8 merge: Shimmerfly's row is c7's above.
             NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => true,
             // W4-c10 roster tail — the GoldButterfly's `noGravity = true`
-            // row (`NPC.cs:14286`); the GoldBird's flag is the aiStyle-24
+            // row (`NPC.cs:14326`); the GoldBird's flag is the aiStyle-24
             // head's per-tick write (`:25325`, the AngryNimbus precedent —
             // the perch arm clears it, the knockback read sees the flyer
             // default). Every other critter keeps the false default.
@@ -5869,12 +5876,11 @@ impl NpcKind {
             // write (`npc_ai_style68`, the static table keeps SetDefaults).
             NpcKind::GlowingSnail => true,
             // W4-f18 batch 3 — the DuckWhite2/scorpions/TruffleWorm write
-            // no noGravity flag. The TruffleWormDigger 375's SetDefaults
-            // noGravity is true (`NPC.cs:13783`) BUT its kb is 0 (`:13782`),
-            // so the strike-time Y-pop never reaches it — this table keeps
-            // the W3-i11 convention (noGravity AND kb>0 only), so 375 reads
-            // false here BY DESIGN (the census doc's note). Its burrow
-            // movement is noTileCollide raw integration regardless.
+            // no noGravity flag. The TruffleWormDigger 375 is TRUE
+            // (`NPC.cs:13827` noGravity = true, `:13828` noTileCollide =
+            // true, `:13829` knockBackResist = 0f; its row is above at the
+            // W4-c8 arm). Its burrow movement is noTileCollide raw
+            // integration regardless.
             // The Shimmerfly (W4-c9's rowing, adopted by W4-g62): the
             // `SetDefaults` noGravity row (`NPC.cs:17590`). kb 1 (the
             // head default — the row writes none), so a strike can push
@@ -5930,6 +5936,32 @@ impl NpcKind {
             | NpcKind::SandsharkCorrupt
             | NpcKind::SandsharkCrimson
             | NpcKind::SandsharkHallow => true,
+            // AI-head per-tick `noGravity = true` writers: the aiStyle-23
+            // CursedHammer 83 / EnchantedSword 84 / CrimsonAxe 179
+            // (`NPC.cs:25403-25406`, kb 0.4), the aiStyle-86
+            // ShadowFlameApparition 472 (`:37633`, kb 0), the aiStyle-90
+            // MothronSpawn 479 (`:38816`, kb 0.3) and the aiStyle-91
+            // GraniteFlyer 483 (`:39050`, kb 0.6).
+            NpcKind::CursedHammer
+            | NpcKind::EnchantedSword
+            | NpcKind::CrimsonAxe
+            | NpcKind::ShadowFlameApparition
+            | NpcKind::MothronSpawn
+            | NpcKind::GraniteFlyer => true,
+            // The SetDefaults `noGravity = true` rows with kb 0 and no
+            // noTileCollide (the water/shimmer gates read the live flag):
+            // GolemHead 246 (`NPC.cs:12221`), GolemFistLeft/Right 247/248
+            // (`:12235`), GolemHeadFree 249 (`:12249`), MartianProbe 399
+            // (`:14117`), FlyingDutchman 491 (`:14674`), DD2DarkMage 564
+            // (`:16498`) and DD2DarkMageT3 565 (`:16516`).
+            NpcKind::GolemHead
+            | NpcKind::GolemFistLeft
+            | NpcKind::GolemFistRight
+            | NpcKind::GolemHeadFree
+            | NpcKind::MartianProbe
+            | NpcKind::FlyingDutchman
+            | NpcKind::DD2DarkMage
+            | NpcKind::DD2DarkMageT3 => true,
             _ => false,
         }
     }
@@ -5941,16 +5973,19 @@ impl NpcKind {
     /// The water-collision splash gates read it (`NPC.cs:93119`/
     /// `:93136`/`:93152`/`:93169` + the exit twins' `!this.noGravity`
     /// companions) and the `UpdateCollision` head gate (`:90490`).
-    /// The AI machines' LIVE `noTileCollide` writes (the phase flips)
-    /// are not modelled — the `SetDefaults` row stands (the `no_gravity`
-    /// table's documented granularity).
+    /// The AI machines' conditional LIVE `noTileCollide` writes (the phase
+    /// flips) are not modelled — the `SetDefaults` row stands; the
+    /// unconditional per-tick AI-head writes are folded below (the
+    /// `no_gravity` shape).
     pub fn no_tile_collide(self) -> bool {
         if let Some(d) = self.pumpkin_moon_defaults() {
-            return d.no_tile_collide;
+            // aiStyle 57 writes `noTileCollide = true` every tick
+            // (`NPC.cs:33057`) for MourningWood 325 and Everscream 344.
+            return d.no_tile_collide || matches!(self, NpcKind::MourningWood);
         }
         if let Some(d) = self.frost_moon_defaults() {
             // F5 — the Everscream/Santa-NK1 AI writes `noTileCollide = true`
-            // every tick (`NPC.cs:32765`/`:33685`); fold the effective value
+            // every tick (`NPC.cs:33057`/`:34022`); fold the effective value
             // here (the table stays the SetDefaults row).
             return d.no_tile_collide
                 || matches!(self, NpcKind::Everscream | NpcKind::SantaNK1);
@@ -5993,7 +6028,9 @@ impl NpcKind {
                 | NpcKind::Flocko
                 | NpcKind::FlyingDutchmanCannon
                 | NpcKind::ForceBubble
-                | NpcKind::FungiSpore
+                // FungiSpore 261 is NOT here: aiStyle 50 writes
+                // `noTileCollide = false` every tick (`NPC.cs:31926-31928`),
+                // so its live value is false (Spore 265 stays true below).
                 | NpcKind::GiantWormBody
                 | NpcKind::GiantWormHead
                 | NpcKind::GiantWormTail
@@ -6013,6 +6050,15 @@ impl NpcKind {
                 // Everscream/Santa-NK1 per-tick precedent above).
                 | NpcKind::Sharkron
                 | NpcKind::Sharkron2
+                // aiStyle 23 (`NPC.cs:25403-25406`) and aiStyle 86
+                // (`NPC.cs:37633-37634`) write `noTileCollide = true` every
+                // tick: CursedHammer 83 / EnchantedSword 84 / CrimsonAxe 179
+                // and ShadowFlameApparition 472 / AncientCultistSquidhead 521.
+                | NpcKind::CursedHammer
+                | NpcKind::EnchantedSword
+                | NpcKind::CrimsonAxe
+                | NpcKind::ShadowFlameApparition
+                | NpcKind::AncientCultistSquidhead
                 // The Vile Spit 112 spitter (`NPC.cs:10337`).
                 | NpcKind::VileSpit
                 // The Cultist Dragon chain writes noTileCollide=true
@@ -13878,5 +13924,63 @@ mod f430_audit_tests {
         assert!(kind_from_legacy_name("Little Eater").is_none());
         assert!(kind_from_legacy_name("Not An NPC").is_none());
         assert!(kind_from_legacy_name("").is_none());
+    }
+}
+
+#[cfg(test)]
+mod p00332_audit_tests {
+    use super::*;
+
+    /// p00332 — AI-head per-tick `noGravity`/`noTileCollide` writers folded
+    /// into the static tables (`NPC.cs:25405-25406` aiStyle 23,
+    /// `:37633-37634` aiStyle 86, `:38816` aiStyle 90, `:39050` aiStyle 91,
+    /// `:33056-33057` aiStyle 57) and the FungiSpore 261 reverse row
+    /// (`NPC.cs:31928` writes `noTileCollide = false`).
+    #[test]
+    fn no_gravity_and_no_tile_collide_fold_ai_head_writers() {
+        for kind in [
+            NpcKind::CursedHammer,
+            NpcKind::EnchantedSword,
+            NpcKind::CrimsonAxe,
+            NpcKind::ShadowFlameApparition,
+            NpcKind::MothronSpawn,
+            NpcKind::GraniteFlyer,
+            NpcKind::MourningWood,
+        ] {
+            assert!(kind.no_gravity(), "{kind:?} noGravity");
+        }
+        for kind in [
+            NpcKind::CursedHammer,
+            NpcKind::EnchantedSword,
+            NpcKind::CrimsonAxe,
+            NpcKind::ShadowFlameApparition,
+            NpcKind::AncientCultistSquidhead,
+            NpcKind::MourningWood,
+        ] {
+            assert!(kind.no_tile_collide(), "{kind:?} noTileCollide");
+        }
+        assert!(NpcKind::Spore.no_tile_collide());
+        assert!(!NpcKind::FungiSpore.no_tile_collide());
+    }
+
+    /// p00332 — the kb-0 `SetDefaults` `noGravity = true` rows (Golem parts
+    /// 246-249 `NPC.cs:12221`/`:12235`/`:12249`, MartianProbe 399 `:14117`,
+    /// FlyingDutchman 491 `:14674`, DD2DarkMage 564/565 `:16498`/`:16516`)
+    /// and the TruffleWormDigger 375 row (`:13827`).
+    #[test]
+    fn no_gravity_keeps_kb_zero_setdefaults_rows() {
+        for kind in [
+            NpcKind::GolemHead,
+            NpcKind::GolemFistLeft,
+            NpcKind::GolemFistRight,
+            NpcKind::GolemHeadFree,
+            NpcKind::MartianProbe,
+            NpcKind::FlyingDutchman,
+            NpcKind::DD2DarkMage,
+            NpcKind::DD2DarkMageT3,
+            NpcKind::TruffleWormDigger,
+        ] {
+            assert!(kind.no_gravity(), "{kind:?} noGravity");
+        }
     }
 }

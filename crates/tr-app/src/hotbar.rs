@@ -1,19 +1,19 @@
 //! Hotbar selection state + smart-select auto-tool + the quick-heal chooser —
-//! the `Player.selectedItemState` machine (`Player.cs:414-568`), the
-//! `SmartSelect*` family (`Player.cs:17410-17716`) and
-//! `QuickHeal_GetItemToUse` (`Player.cs:5549-5596`).
+//! the `Player.selectedItemState` machine (`Player.cs:400-552`), the
+//! `SmartSelect*` family (`Player.cs:17511-17817`) and
+//! `QuickHeal_GetItemToUse` (`Player.cs:5544-5561`).
 //!
 //! The port keeps the live slot in `App.selected` (every reader stays put);
 //! this module owns the C#'s *buffered/overridden* halves: a switch request
 //! buffers until the player is idle (`CanChangeSelectedItemImmediately`,
-//! `Player.cs:428-438`), and only then does `Update` apply it and reset the
-//! use timers (`OnSelectionChanged`, `:551-567`).
+//! `Player.cs:412-422`), and only then does `Update` apply it and reset the
+//! use timers (`OnSelectionChanged`, `:535-551`).
 
 use crate::inv::{AMMO, COINS};
 use crate::item::{ItemSlot, INV};
 use crate::registry;
 
-/// `Player.ClampHotbarOffset` (`Player.cs:31895-31906`): the wrap into
+/// `Player.ClampHotbarOffset` (`Player.cs:32190-32201`): the wrap into
 /// `0..=9` — the C#'s two `while` loops, `rem_euclid` for any offset.
 pub(crate) fn clamp_hotbar_offset(mut offset: i32) -> usize {
     while offset > 9 {
@@ -25,18 +25,18 @@ pub(crate) fn clamp_hotbar_offset(mut offset: i32) -> usize {
     offset as usize
 }
 
-/// `Player.SelectedItemState` (`Player.cs:414-568`) minus the live
+/// `Player.SelectedItemState` (`Player.cs:400-552`) minus the live
 /// `selected` field (the port's `App.selected` is that field). `buffered`
 /// and `overridden` are the C#'s `-1`-sentinel ints.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SelectionState {
-    /// `hotbar` (`Player.cs:422`): the last hotbar-range selection — the
+    /// `hotbar` (`Player.cs:406`): the last hotbar-range selection — the
     /// wheel cycles from HERE, not from the (possibly overridden) live slot
-    /// (`HandleHotbarControls`, `:31794`).
+    /// (`HandleHotbarControls`, `:32061`).
     pub hotbar: usize,
-    /// `buffered` (`Player.cs:424`): the pending explicit switch, -1 = none.
+    /// `buffered` (`Player.cs:408`): the pending explicit switch, -1 = none.
     pub buffered: i32,
-    /// `overridden` (`Player.cs:426`): the slot to restore after an
+    /// `overridden` (`Player.cs:410`): the slot to restore after an
     /// override (smart-select / mouse item), -1 = none.
     pub overridden: i32,
 }
@@ -50,12 +50,12 @@ impl SelectionState {
         }
     }
 
-    /// `HasActiveOverride` (`Player.cs:444`).
+    /// `HasActiveOverride` (`Player.cs:428`).
     pub(crate) fn has_active_override(&self) -> bool {
         self.overridden >= 0
     }
 
-    /// `HasBufferedChange` (`Player.cs:446`).
+    /// `HasBufferedChange` (`Player.cs:430`).
     pub(crate) fn has_buffered_change(&self) -> bool {
         self.buffered >= 0
     }
@@ -88,18 +88,18 @@ impl SelectionState {
         sel
     }
 
-    /// `Select` (`Player.cs:486-518`), local-player half. Returns whether
-    /// the tick cue plays (`SoundEngine.PlaySound(12)`, `:506` — suppressed
+    /// `Select` (`Player.cs:470-502`), local-player half. Returns whether
+    /// the tick cue plays (`SoundEngine.PlaySound(12)`, `:490` — suppressed
     /// when the request lands on the override/buffer slot). The remote
-    /// half (`:492-495`, immediate) is the net glue's own write; the
-    /// `afkCounter` resets (`:515-516`) ride the caller's
+    /// half (`:476-479`, immediate) is the net glue's own write; the
+    /// `afkCounter` resets (`:499-500`) ride the caller's
     /// `Player.afk_counter`/`afk_counter_for_kiting` fields (W4-d15 final
     /// + W4-d16 residual 8 — the selection-request sites zero both).
     pub(crate) fn select(&mut self, selected: usize, item: usize, item_is_air: bool) -> bool {
         if item < 10 {
             self.hotbar = item;
         }
-        // `:498-501`: an air slot at 10+ is refused outright.
+        // `:482-485`: an air slot at 10+ is refused outright.
         if item >= 10 && item_is_air {
             return false;
         }
@@ -108,22 +108,22 @@ impl SelectionState {
             self.buffered = item as i32;
             play
         } else {
-            // `:510-514`: re-selecting the live slot cancels both halves.
+            // `:494-498`: re-selecting the live slot cancels both halves.
             self.buffered = -1;
             self.overridden = -1;
             false
         }
     }
 
-    /// `Update` (`Player.cs:520-549`) + `OverrideSelection` (`:464-484`).
-    /// `can_change` is `CanChangeSelectedItemImmediately` (`:428-438`:
+    /// `Update` (`Player.cs:504-533`) + `OverrideSelection` (`:448-468`).
+    /// `can_change` is `CanChangeSelectedItemImmediately` (`:412-422`:
     /// `!UsingOrReusingItem && ItemTimeIsZero` — the caller folds
     /// `itemAnimation > 0 || reuseDelay > 0 || channel` into the first half;
-    /// `pendingItemReuse` has no port field). `inv` backs the `:536`
+    /// `pendingItemReuse` has no port field). `inv` backs the `:520`
     /// `HeldItem.IsAir` read — the C# reads the NEW selection's slot.
     /// Returns `(new_selected, continue_auto_reuse_with_new_item)` when the
     /// live slot changed — the caller applies `OnSelectionChanged`
-    /// (`:551-567`).
+    /// (`:535-551`).
     pub(crate) fn update(
         &mut self,
         selected: usize,
@@ -141,7 +141,7 @@ impl SelectionState {
         let mut sel = self.candidate_selected(selected, inv);
         self.buffered = -1;
         self.overridden = -1;
-        // `:540-543` -> `OverrideSelection` (`:464-484`): the override
+        // `:524-527` -> `OverrideSelection` (`:448-468`): the override
         // re-arms `overridden` with the CURRENT selection (post-buffer /
         // post-air-fallback `sel` — the C# reads `this.selected` at this
         // point), only the first time; landing back on it clears the
@@ -164,7 +164,7 @@ impl SelectionState {
         }
         debug_assert!(sel < INV);
         if sel != old {
-            // `:544-547`: `OnSelectionChanged(hasBufferedChange &&
+            // `:528-531`: `OnSelectionChanged(hasBufferedChange &&
             // !HasActiveOverride)` — the override state is read AFTER the
             // override arm above.
             Some((sel, had_buffered && !self.has_active_override()))
@@ -178,13 +178,13 @@ impl SelectionState {
 // Smart-select (`Player.controlTorch`, the LeftShift auto-tool)
 // ---------------------------------------------------------------------------
 
-/// `ItemID.Sets.Glowsticks` (`ItemID.cs:1374`) — no core set exists yet,
+/// `ItemID.Sets.Glowsticks` (`ItemID.cs:1202`) — no core set exists yet,
 /// so the literal lives here (the torch/water-torch/scraper sets ride
 /// `tr_core::smart_cursor`, the extractinator modes `tr_core::extract`).
 const GLOWSTICKS: &[u16] = &[282, 286, 3112, 3002, 4776, 5643];
 
 /// The C# `inventory[i]` index space over the port's split arrays: 0..49 the
-/// grid, 50..53 the coins, 54..57 the ammo (`Player.cs:1576`, the port's
+/// grid, 50..53 the coins, 54..57 the ammo (`Player.cs:1560`, the port's
 /// `inv::coin_slot_index`/`ammo_slot_index` numbering).
 fn carry_slot<'a>(
     inv: &'a [ItemSlot; INV],
@@ -221,7 +221,7 @@ pub(crate) struct SmartSelectCtx<'a> {
 
 impl SmartSelectCtx<'_> {
     /// `IsInTileInteractionRange(tX, tY, TileReachCheckSettings.Simple, TB)`
-    /// (`Player.cs:32025-32029`): the Simple reach rect grown by the tool's
+    /// (`Player.cs:32320-32324`): the Simple reach rect grown by the tool's
     /// `tileBoost` (`tr_core::smart_cursor::reachable_rect` is the same
     /// `GetTileRegion` port), then `Collision.InTileBounds`.
     fn in_range(&self, tx: i32, ty: i32, tile_boost: i32) -> bool {
@@ -234,7 +234,7 @@ impl SmartSelectCtx<'_> {
         tx >= lx && tx <= hx && ty >= ly && ty <= hy
     }
 
-    /// `SmartSelect_GetAvailableToolRanges` (`Player.cs:17681-17716`): the
+    /// `SmartSelect_GetAvailableToolRanges` (`Player.cs:17782-17817`): the
     /// FIRST item of each tool family pins that family's range at its
     /// `tileBoost`; -10 (no tool) shrinks the rect into nothing.
     fn tool_ranges(&self) -> (i32, i32, i32, i32, i32, i32) {
@@ -266,7 +266,7 @@ impl SmartSelectCtx<'_> {
         (pick, axe, hammer, cannon, extract, scraper)
     }
 
-    /// `SmartSelect_GetToolStrategy` (`Player.cs:17623-17679`): the context
+    /// `SmartSelect_GetToolStrategy` (`Player.cs:17724-17780`): the context
     /// strategy + the wet-tile flag. The C#'s `try/catch` swallows
     /// out-of-world reads; the port's `World::tile` answers `None` (the
     /// same fall-through to the torch strategy).
@@ -281,9 +281,9 @@ impl SmartSelectCtx<'_> {
         if let Some(t) = self.world.tile(tx, ty) {
             if t.active() {
                 let kind = t.kind;
-                // `:17635-17639`: the Extractinator (219) / Chlorophyte
+                // `:17736-17740`: the Extractinator (219) / Chlorophyte
                 // Extractinator (642). The `ItemTrader` (shimmer) half of
-                // strategy 7 (`:17595-17600`) has no port — the
+                // strategy 7 (`:17696-17701`) has no port — the
                 // extractinator-item arm below is the whole pick.
                 if (kind == 219 || kind == 642) && self.in_range(tx, ty, extract) {
                     strategy = 7;
@@ -292,7 +292,7 @@ impl SmartSelectCtx<'_> {
                     && t.frame_x / 72 < 3
                     && self.in_range(tx, ty, cannon)
                 {
-                    // `:17640-17644`: the Snowball Cannon's first 3 frames.
+                    // `:17741-17745`: the Snowball Cannon's first 3 frames.
                     strategy = 6;
                     found = true;
                 } else if tr_core::tileobject::tile_hammer(kind)
@@ -304,7 +304,7 @@ impl SmartSelectCtx<'_> {
                     strategy = 2;
                     found = true;
                 } else if kind == 184 && self.in_range(tx, ty, scraper) {
-                    // `:17655-17659`: the Alchemy Table takes the
+                    // `:17756-17760`: the Alchemy Table takes the
                     // paint-scraper strategy (the C#'s own odd arm).
                     strategy = 8;
                     found = true;
@@ -317,7 +317,7 @@ impl SmartSelectCtx<'_> {
                 found = true;
             }
         }
-        // `:17675-17678`: no tool matched but the player is wet → the
+        // `:17776-17779`: no tool matched but the player is wet → the
         // underwater light strategy regardless of the tile.
         if !found && self.wet {
             strategy = 4;
@@ -325,15 +325,15 @@ impl SmartSelectCtx<'_> {
         (strategy, wet_tile)
     }
 
-    /// `SmartSelect_PickToolForStrategy` (`Player.cs:17472-17621`): the
+    /// `SmartSelect_PickToolForStrategy` (`Player.cs:17573-17722`): the
     /// first matching slot in 0..49 wins; the torch arms keep scanning
-    /// (a later torch beats an earlier glowstick, `:17480-17490`).
+    /// (a later torch beats an earlier glowstick, `:17581-17591`).
     fn pick_tool(&self, tx: i32, ty: i32, strategy: i32, wet_tile: bool, selected: usize) -> usize {
         let mut result = selected;
         let torch = |k: u16| tr_core::smart_cursor::TORCH_ITEMS.contains(&k);
         let glow = |k: u16| GLOWSTICKS.contains(&k);
         let water_torch = |k: u16| tr_core::smart_cursor::WATER_TORCH_ITEMS.contains(&k);
-        // The flare gun's ammo probe (`:17528-17535`, `:17563-17570`):
+        // The flare gun's ammo probe (`:17629-17636`, `:17664-17671`):
         // any carried slot 57..0 whose `ammo` matches the flare's `useAmmo`.
         let has_flare_ammo = |use_ammo: i32| {
             (0..INV + COINS + AMMO).rev().any(|j| {
@@ -378,7 +378,7 @@ impl SmartSelectCtx<'_> {
                     continue;
                 }
                 4 => {
-                    // `:17512-17550`: dry torches only upgrade a non-torch
+                    // `:17613-17651`: dry torches only upgrade a non-torch
                     // hold; wet tiles take glowsticks / flares / water
                     // torches.
                     if !glow(kind) && kind != 930 && torch(kind) && !water_torch(kind) {
@@ -403,7 +403,7 @@ impl SmartSelectCtx<'_> {
                     break;
                 }
                 5 => {
-                    // `:17551-17585`: the far-cursor light strategy — the
+                    // `:17652-17686`: the far-cursor light strategy — the
                     // torch upgrade arm, then the flare (ammo-gated), then
                     // glowsticks.
                     if torch(kind) {
@@ -433,10 +433,10 @@ impl SmartSelectCtx<'_> {
                     continue;
                 }
                 7 => {
-                    // `Player.cs:17593-17607` (W4-f47): the ItemTrader arm
+                    // `Player.cs:17694-17708` (W4-f47): the ItemTrader arm
                     // first — on the Chlorophyte Extractinator (642) a slot
                     // the trade table accepts wins; else the ExtractinatorMode
-                    // arm (`:17601-17605`).
+                    // arm (`:17702-17706`).
                     let trader_tile = self
                         .world
                         .tile(tx, ty)
@@ -468,10 +468,10 @@ impl SmartSelectCtx<'_> {
     }
 }
 
-/// `SmartSelectLookup` (`Player.cs:17434-17460`) + the
-/// `SmartSelectLookup_GetTargetTile` mouse-tile cast (`:17462-17470`, the
+/// `SmartSelectLookup` (`Player.cs:17535-17561`) + the
+/// `SmartSelectLookup_GetTargetTile` mouse-tile cast (`:17563-17571`, the
 /// `(int)` truncation; reverse gravity has no port field). `control_torch`
-/// is the caller's `Player.controlTorch` gate (`:17436-17441` — the false
+/// is the caller's `Player.controlTorch` gate (`:17537-17542` — the false
 /// arm also resets `_lastSmartCursorToolStrategy`, a gamepad-only field
 /// the port does not carry). Returns the override slot.
 pub(crate) fn smart_select_lookup(
@@ -485,7 +485,7 @@ pub(crate) fn smart_select_lookup(
     let tx = (ctx.mouse.0 / 16.0) as i32;
     let ty = (ctx.mouse.1 / 16.0) as i32;
     let (mut strategy, wet_tile) = ctx.tool_strategy(tx, ty);
-    // `:17448-17456`: the light strategies flip to the far-cursor (5)
+    // `:17549-17557`: the light strategies flip to the far-cursor (5)
     // when the mouse is over 200 px from the player centre (the Y leg
     // weighted ×1.3).
     if strategy == 0 || strategy == 4 {

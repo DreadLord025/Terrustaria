@@ -1477,10 +1477,19 @@ pub fn ai_001_slimes(
                     npc.y -= nh as f32;
                 }
             }
-            _ => {
-                // :61730-61737 — the voice-change item's HP row needs the
-                // `ItemID.Sets.IsAVoiceChangeItem` table (deferred).
+            215 | 5484 | 5485 | 5499..=5509 => {
+                // :61730-61737 — the voice-change item's HP row
+                // (`ItemID.Sets.IsAVoiceChangeItem`, `ItemID.cs:1088`:
+                // 5507, 5502, 5485, 5484, 5506, 5503, 5534, 5499, 5500,
+                // 5505, 5501, 5504, 5508, 5509, 215 — all < ItemID.Count).
+                if npc.max_hp == def_life_max {
+                    if npc.hp == npc.max_hp {
+                        npc.hp = def_life_max * 3;
+                    }
+                    npc.max_hp = def_life_max * 3;
+                }
             }
+            _ => {}
         }
     }
 

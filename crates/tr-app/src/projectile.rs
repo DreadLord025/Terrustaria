@@ -2048,6 +2048,10 @@ pub(crate) fn rockets_skip_self_damage(kind: u16) -> bool {
 /// every launcher rocket and cluster shard's self-damage is FIXED 60 вЂ” the
 /// `SelfHurtPlayers` value override (`Projectile.cs:15033-15038`).
 pub(crate) fn rocket_fixed_self_damage(kind: u16) -> Option<i32> {
+    // `ProjectileID.cs:193-273` — the table's one non-60 row is 1117 -> 120.
+    if kind == 1117 {
+        return Some(120);
+    }
     if is_launcher_rocket(kind) && !rockets_skip_self_damage(kind) {
         Some(60)
     } else {
@@ -2061,18 +2065,21 @@ pub(crate) fn rocket_fixed_self_damage(kind: u16) -> Option<i32> {
 /// live; the Hornet's 374 and Imp's 376 rows landed with F163 c1807 (the
 /// local `proj_data` seam), so only 408/433 still drop until their rows land.
 /// `target` is the scan's NPC index вЂ” the Cell seats it in `ai1` (the dispatch),
-/// the C#'s `ai1 = num13` (`Projectile.cs:66088`).
+/// the C#'s `ai1 = num13` (`Projectile.cs:67118`).
 pub(crate) struct MinionShot {
     pub kind: u16,
     pub vx: f32,
     pub vy: f32,
     pub target: i32,
+    /// `velocity -= v4 / 3f` (`Projectile.cs:67121`) вЂ” the Cell's recoil; the
+    /// pool applies it only inside the `Main.myPlayer == owner` spawn gate.
+    pub recoil: Vec2,
 }
 
 
 /// `AI_062`'s tile-solid read for the UFO/Cell dash lifts
-/// (`Main.tileSolid[...]`/`Main.tileSolidTop` at `Projectile.cs:65533-65545`
-/// and `:65565-65590`): the tile at (x, y) is an active non-top solid. The
+/// (`Main.tileSolid[...]`/`Main.tileSolidTop` at `Projectile.cs:66534-66543`
+/// and `:66572-66581`): the tile at (x, y) is an active non-top solid. The
 /// C# arms test `tile != null && tile.active() && Main.tileSolid[tile.type]
 /// && !Main.tileSolidTop[tile.type]` with NO `inActive()` term, so this
 /// helper keeps that exact shape (see [`tile_solid_or_sloped_at`] for the
@@ -2104,7 +2111,7 @@ fn tile_solid_or_sloped_at(world: &World, x: f32, y: i32) -> bool {
 /// the clamped tile scan `[x/16-1, (x+w)/16+2) × [y/16-1, (y+h)/16+2)` over
 /// active, non-actuated, solid, non-solidTop tiles, with the strict AABB
 /// overlap (a halfBrick shrinks the tile's top by 8). Used by the Tempest's
-/// alpha ramp (`AI_062`'s `Projectile.cs:65314`/`:66093`) and shared with the
+/// alpha ramp (`AI_062`'s `Projectile.cs:66336-66351`) and shared with the
 /// AI_026 slices' grounded-reset gate (`:60106` etc.).
 pub(crate) fn box_solid(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
     // `Collision.cs:2715-2722` — the clamped scan range. The C#'s
@@ -2146,31 +2153,14 @@ pub(crate) fn box_solid(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
     }
     false
 }
-/// The ported sentry-aim seam: the target search's result rides the slot's
-/// `local_ai` ([aim_x, aim_y, target_slot]) until the per-kind shot machines
-/// land (ANALYSIS "Minions & sentries (M4-PROJ-8)").
-fn store_sentry_aim(p: &mut Projectile, aim: Option<(usize, f32, f32)>) {
-match aim {
-    Some((t, x, y)) => {
-        p.local_ai[0] = x;
-        p.local_ai[1] = y;
-        p.local_ai[2] = t as f32;
-    }
-    None => {
-        p.local_ai[0] = p.pos.x + p.w * 0.5;
-        p.local_ai[1] = p.pos.y + p.h * 0.5;
-        p.local_ai[2] = -1.0;
-    }
-}
-}
 
 impl Projectile {
-    /// `AI_062`'s same-type separation loop (`Projectile.cs:65265-65290`): every
+    /// `AI_062`'s same-type separation loop (`Projectile.cs:66282-66310`): every
     /// live slot with the same owner and kind, manhattan-closer than `width`
     /// (the Tempest's doubled), pushes this slot away by `num10` per axis
     /// (0.05, the Tempest's 0.1). The second return is this slot's index among
     /// the owner's same-kind minions (the Imp's queue offset,
-    /// `Projectile.cs:65685-65695`). The pool computes both before the AI call вЂ”
+    /// `Projectile.cs:66706-66716`). The pool computes both before the AI call вЂ”
     /// the loop reads the sibling slots.
     pub fn minion_separation(&self, all: &[Projectile], me: usize) -> (Vec2, u32) {
         let mut sep = Vec2::ZERO;
@@ -2206,7 +2196,7 @@ impl Projectile {
         (sep, queue)
     }
 
-    /// `AI_062` (`Projectile.cs:65038-66128`) вЂ” the flying-minion AI over its
+    /// `AI_062` (`Projectile.cs:66059-67158`) вЂ” the flying-minion AI over its
     /// six kinds (373 Hornet, 375 Imp, 407 Tempest, 423 UFO, 613 Stardust Cell,
     /// 963 Abigail): the keep-alive pin against the summon flag (the buff-loss
     /// despawn), the same-type separation, the whip-target-then-scan target
@@ -2232,14 +2222,14 @@ impl Projectile {
         mut owner: Option<&mut crate::player::Player>,
         npcs: &[Npc],
         // The pass's `Main.rand` stream (`Main.cs:17775-17777`): the per-kind
-        // fire cooldowns roll on it (`:65931`/`:65950`/`:65966`/`:65982`/
-        // `:65998`).
+        // fire cooldowns roll on it (`:66959`/`:66977`/`:66993`/`:67009`/
+        // `:67026`).
         rng: &mut dyn tr_core::loot::DropRng,
     ) -> Option<MinionShot> {
-        // `:65039-65045` вЂ” the parameter block.
+        // `:66061-66065` вЂ” the parameter block.
         let (mut num, mut num2, mut num3, mut num4, mut num5) =
             (0.0f32, 0.0f32, 20.0f32, 40.0f32, 0.69f32);
-        // `:65046-65060` вЂ” Abigail's parameter scaling and the originalDamage
+        // `:66066-66082` вЂ” Abigail's parameter scaling and the originalDamage
         // write from the owner's Abigail max.
         if self.kind == ABIGAIL {
             let dead = owner.as_ref().is_some_and(|p| p.dead);
@@ -2265,10 +2255,10 @@ impl Projectile {
             num5 = (num5 + num2 * 0.03).min(1.0);
         }
         if self.kind == UFO_MINION {
-            // `:65061-65064` вЂ” the UFO's short attack counter.
+            // `:66083-66086` вЂ” the UFO's short attack counter.
             num4 = 5.0;
         }
-        // `:65062-65132` вЂ” the per-kind keep-alive flags: death clears the
+        // `:66087-66130` вЂ” the per-kind keep-alive flags: death clears the
         // flag (no pin вЂ” the 2-tick despawn counts), the live flag pins
         // `timeLeft = 2`.
         if self.kind != ABIGAIL {
@@ -2294,17 +2284,38 @@ impl Projectile {
                 self.time_left = 2;
             }
         }
-        // `:65110-65124` — the 613 tail: the keep-alive light (render-only)
+        // `:66131-66146` — the 613 tail: the keep-alive light (render-only)
         // and the `localAI[1]` countdown (the dash re-arm guard).
         if self.kind == STARDUST_CELL && self.local_ai[1] > 0.0 {
             self.local_ai[1] -= 1.0;
         }
-        // `:65133-65262` вЂ” the UFO/Stardust Cell dash state (`ai[0] == 2`): the
+        // `:66147-66273` вЂ” the UFO/Stardust Cell dash state (`ai[0] == 2`): the
         // cooldown counts down and the return to idle damps the velocity. The
-        // dust bodies and their rolls are unported (ANALYSIS).
+        // dust bodies stay unemitted, but their `Main.rand` draws ride the
+        // shared stream in C# order (`:66153-66161` / `:66191-66261`).
         if matches!(self.kind, UFO_MINION | STARDUST_CELL) && self.ai[0] == 2.0 {
             self.ai[1] -= 1.0;
             self.tile_collide = false;
+            if self.ai[1] > 3.0 {
+                if self.kind == UFO_MINION {
+                    // `:66155-66156` — Next(2) type pick, NewDust internals, NextDouble.
+                    let _ = rng.next_range(0, 2);
+                    Self::dust_new_dust_draws(rng, 0, 0);
+                    let _ = rng.next_double();
+                } else {
+                    // `:66193-66218` — 3 dusts while numUpdates < 20, then 2 while scale > 0.
+                    if self.num_updates < 20 {
+                        for _ in 0..3 {
+                            Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                        }
+                    }
+                    if self.scale > 0.0 {
+                        for _ in 0..2 {
+                            Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                        }
+                    }
+                }
+            }
             if self.ai[1] != 0.0 {
                 return None;
             }
@@ -2313,6 +2324,15 @@ impl Projectile {
             self.vel /= 5.0;
             self.vel.y = 0.0;
             self.extra_updates = 0;
+            self.num_updates = 0;
+            self.net_update = true;
+            if self.kind == STARDUST_CELL {
+                // `:66231-66261` — two 15-dust exit loops, each dust followed by Next(3).
+                for _ in 0..30 {
+                    Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                    let _ = rng.next_range(0, 3);
+                }
+            }
         }
         if matches!(self.kind, UFO_MINION | STARDUST_CELL) && self.extra_updates > 1 {
             self.extra_updates = 0;
@@ -2912,23 +2932,38 @@ impl Projectile {
                     vx: v.x,
                     vy: v.y,
                     target: num13,
+                    recoil: Vec2::ZERO,
                 });
             }
             None
         } else if self.ai[1] == 0.0 && self.kind == STARDUST_CELL {
-            // `:66078-66118` вЂ” the Cell's shot with the recoil (dust unported).
+            // `:67106-67142` вЂ” the Cell's shot: `ai[1]++` and the owner-gated
+            // spawn + recoil (`:67113-67123`), then the 5-iteration type-88
+            // dust loop that runs for every owner (`:67124-67142`). The dust
+            // body has no pool layer, but its `Main.rand` census rides the
+            // stream in C# order: per iteration `NextDouble`, `Next(24, 41)`,
+            // the six `Dust.NewDust` internals and `NextFloat` (`num50 < 30`
+            // is always true, so no `Next(45, 91)`) вЂ” 45 draws per shot.
             if (vector - center).length() > 500.0 {
                 return None;
             }
             self.ai[1] += 1.0;
             let mut v = (vector - center).normalize_or_zero();
             v *= num41;
-            self.vel -= v / 3.0;
+            let recoil = v / 3.0;
+            let num51 = self.w as i32 / 4;
+            for _ in 0..5 {
+                let _ = rng.next_double();
+                let _ = rng.next_range(24, 41);
+                Self::dust_new_dust_draws(rng, num51 * 2, num51 * 2);
+                let _ = rng.next_float();
+            }
             Some(MinionShot {
                 kind: num42,
                 vx: v.x,
                 vy: v.y,
                 target: num13,
+                recoil,
             })
         } else if self.ai[1] == 0.0 {
             // `:66119-66128` вЂ” the generic fire: the cooldown increments
@@ -2940,7 +2975,10 @@ impl Projectile {
                 kind: num42,
                 vx: v.x,
                 vy: v.y,
-                target: num13,
+                // `:67152` passes no ai args: ai[1] stays 0 (only the Cell's
+                // 614 at `:67118` seats the target).
+                target: 0,
+                recoil: Vec2::ZERO,
             })
         } else {
             None
@@ -3379,6 +3417,7 @@ impl Projectile {
                             vx: v.x,
                             vy: v.y,
                             target: -1,
+                            recoil: Vec2::ZERO,
                         });
                     }
                 }
@@ -5806,6 +5845,7 @@ impl Projectile {
                     if rng.next_range(0, 2) == 0 {
                         let _ = rng.next_double();
                         let _ = rng.next_double();
+                        Self::dust_new_dust_draws(rng, 0, 0); // `:34370`/`:34381` NewDust internals
                         if i == 0 {
                             let _ = rng.next_range(10, 21);
                         }
@@ -5825,6 +5865,7 @@ impl Projectile {
                 let _ = rng.next_range(10, 21);
                 let _ = rng.next_range(-80, 81);
                 let _ = rng.next_range(0, 2);
+                Self::dust_new_dust_draws(rng, 0, 0); // `:34398` NewDust(Center, 0, 0) internals
                 let _ = rng.next_float();
             }
         } else if self.ai[0] <= 120.0 {
@@ -5850,11 +5891,13 @@ impl Projectile {
                 if rng.next_range(0, 2) == 0 {
                     let _ = rng.next_double();
                     let _ = rng.next_double();
+                    Self::dust_new_dust_draws(rng, 0, 0); // `:34489` NewDust internals
                     let _ = rng.next_range(10, 21);
                     let _ = rng.next_float();
                 } else {
                     let _ = rng.next_double();
                     let _ = rng.next_double();
+                    Self::dust_new_dust_draws(rng, 0, 0); // `:34500` NewDust internals
                     let _ = rng.next_float();
                 }
             }
@@ -5931,6 +5974,8 @@ impl Projectile {
                 // B-6d: BOTH spawn (`for num815 < 2`) вЂ” the single-Option
                 // seam overwrote the first alien.
                 self.ai[1] = 1.0; // `:33848`'s burst latch
+                // `:34416` — the latch also flags the projectile for sync.
+                self.net_update = true;
                 for _ in 0..2 {
                     // `RotatedByRandom` (`Utils.cs:1777-1780`) is TWO
                     // NextDouble draws: `NextDouble()*max - NextDouble()*max`
@@ -6013,10 +6058,8 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:32046-32141` — the 466 Cultist orb arc branch (the pre-existing
-        // unported dispatch follow-up; F8-1 wires its stationary sparkle).
-        if self.kind == CULTIST_LIGHTNING_ORB_ARC {
-            self.cultist_orb_arc(rng, dust, dust_ctx, world);
+        // `:32662-32665` — the C# `if (type != 580) return;` guard.
+        if self.kind != VORTEX_RITUAL_BOLT {
             return;
         }
         // `:32151-32153`'s 900-wrap latch.
@@ -6120,7 +6163,10 @@ impl Projectile {
                 let num741 = unified.next();
                 self.ai[1] = num741 as f32;
                 let ang = (num741 % 100) as f32 / 100.0 * (std::f32::consts::PI * 2.0);
-                let mut vector99 = Vec2::new(ang.cos(), ang.sin());
+                let mut vector99 = Vec2::new(
+                    (ang as f64).cos() as f32,
+                    (ang as f64).sin() as f32,
+                );
                 if vector99.y > 0.0 {
                     vector99.y *= -1.0;
                 }
@@ -50822,6 +50868,15 @@ fn colliding_special_arm(
                                 npcs,
                                 rng,
                             );
+                            // `:67121` — the Cell's `velocity -= v4 / 3f` sits inside
+                            // the `Main.myPlayer == owner` gate; the recoil rides on
+                            // the shot request and lands before the integrate below so
+                            // the same tick's move sees the reduced velocity.
+                            if let Some(s) = &shot {
+                                if self.slots[i].owner == local_owner {
+                                    self.slots[i].vel -= s.recoil;
+                                }
+                            }
                             // `AI_062` spawns at `Center` (`:67101`/`:67118`/
                             // `:67152`) while `AI()` runs before `HandleMovement`'s
                             // `UpdatePosition` integrate (`:16785` vs `:17025`), so

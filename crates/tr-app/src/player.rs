@@ -3505,7 +3505,7 @@ pub struct Player {
     /// down-key release latch (true while the key is up). The double-tap edge
     /// is `controlDown && releaseDown` (`:25215`). The C# field has NO
     /// initializer — the default is `false`; the first refresh arms it on an
-    /// unheld key (the `release_up` sibling's `:1756` mismatch, W4-f3 retire).
+    /// unheld key (the `release_up` sibling's `:1740` mismatch, W4-f3 retire).
     release_down: bool,
     /// `Player.releaseUp` (`Player.cs:1740`) — the up-key release latch (true
     /// while the key is up), recomputed by `UpdateControlHolds`
@@ -3568,7 +3568,7 @@ pub struct Player {
     /// +2.4 speed / +15 safe-fall row (F1-12). No `Player.cs` setter exists in
     /// this decompilation; kept as the read-side arm.
     frog_leg_jump_boost: bool,
-    /// `Player.jumpHeight` / `Player.jumpSpeed` (`Player.cs:24366-24367`):
+    /// `Player.jumpHeight` / `Player.jumpSpeed` (`Player.cs:24545-24546`):
     /// the per-tick statics the jump branches read.
     jump_height: i32,
     jump_speed: f32,
@@ -3630,7 +3630,7 @@ pub struct Player {
     right_prev: bool,
     left_prev: bool,
     /// `Player.maxRunSpeed` / `runAcceleration` / `runSlowdown` /
-    /// `accRunSpeed` (`Player.cs:24364-24371`): the per-tick horizontal
+    /// `accRunSpeed` (`Player.cs:24543-24550`): the per-tick horizontal
     /// defaults the `HorizontalMovement` branches and the floor modifiers ride.
     max_run_speed: f32,
     run_acceleration: f32,
@@ -9962,10 +9962,14 @@ impl Player {
         if self.beetle_counter < num {
             return;
         }
-        // `:16610-16619`: delete the 95-96 rows while 0 < orbs < 3.
+        // `:16610-16619`: delete the 95-96 rows while 0 < orbs < 3 — one
+        // no-rescan `DelBuff` pass (a shifted row is skipped, as in C#).
         if self.beetle_orbs > 0 && self.beetle_orbs < 3 {
-            for id in 95..=96 {
-                self.buffs.clear_buff(id);
+            for i in 0..MAX_BUFFS {
+                let t = self.buffs.buff_type[i];
+                if (95..=96).contains(&t) {
+                    self.buffs.del_buff(i);
+                }
             }
         }
         if self.beetle_orbs < 3 {
@@ -10021,10 +10025,12 @@ impl Player {
         if num == self.beetle_orbs || self.beetle_orbs <= 0 {
             return;
         }
-        // `:16676-16682`: delete the 98-100 rows that are not the new tier.
-        for id in 98..=100 {
-            if id != 97 + num {
-                self.buffs.clear_buff(id);
+        // `:16676-16682`: delete the 98-100 rows that are not the new tier —
+        // one no-rescan `DelBuff` pass (a shifted row is skipped, as in C#).
+        for i in 0..MAX_BUFFS {
+            let t = self.buffs.buff_type[i];
+            if (98..=100).contains(&t) && t != 97 + num {
+                self.buffs.del_buff(i);
             }
         }
     }
@@ -10265,20 +10271,10 @@ impl Player {
         //         : hurtCooldowns[cooldownCounter] <= 0`.
         // The General lane keeps the port's collapsed `immune`/`hurt_cd`
         // shape; the BossNoCheese lane reads its own counter.
-        if cooldown_counter == COOLDOWN_GENERAL {
-            if self.immune {
-                return false;
-            }
-        } else {
-            // `:38560`/`:38562` — a live per-source counter sets `flag`
-            // false, but only NON-`ImmuneTimerOnlyLimitsEffects` lanes are
-            // refused; PaladinsShield (5) still lands its damage. The
-            // positive-slot refusal must NOT happen here.
-            if self.hp <= 0 {
-                return false;
-            }
-
-        }        // M4-HAZARD-1 — the per-source gate (`Player.cs:38560`):
+        if cooldown_counter == COOLDOWN_GENERAL && self.immune {
+            return false;
+        }
+        // M4-HAZARD-1 — the per-source gate (`Player.cs:38560`):
         //        : hurtCooldowns[cooldownCounter] <= 0`.
         // General rides the `immune`/`immune_time` pair; the six array lanes
         // read their OWN slot, so a boss/hazard hit lands THROUGH the General
@@ -10292,8 +10288,8 @@ impl Player {
             self.hurt_cooldowns[cooldown_counter as usize] <= 0
         };
         // a08-p22-6: the duplicate gates are gone - the General arm keeps only
-        // the `!immune` half of `flag`, the non-General arm keeps the port's
-        // defensive `hp <= 0` refusal, and the C# `flag` test below is the
+        // the `!immune` half of `flag` (no port-only `hp <= 0` refusal — C#
+        // `Player.cs:38560` has none), and the C# `flag` test below is the
         // single early-return that follows.
         // `Player.cs:38562-38564`: the early-return skips ONLY when the
         // counter is NOT an `ImmuneTimerOnlyLimitsEffects` member.
@@ -12087,11 +12083,34 @@ impl Player {
                 self.hide_wolf = false;
                 self.force_werewolf = true;
             }
+            // `ApplyEquipVanity` `:14324` -> `UpdateFishingBobber` (`:37012-
+            // 37041`): a glow bobber (5139..=5146) worn in a vanity slot
+            // overrides the bobber sprite 986..993, with NO `hideVisibleAccessory`
+            // gate (the array only covers the functional slots 3..9).
+            if (5139..=5146).contains(&kind) {
+                self.override_fishing_bobber = 986 + i32::from(kind - 5139);
+            }
             // `ApplyEquipVanity` `:14325-14328` — `if (currentItem.voiceSlot
             // != 0) voiceOverride = currentItem.voiceSlot;` (the same
             // `voiceSlot` table the functional path reads, `:14475-14478`).
             if let Some(voice) = Self::voice_slot_of(kind) {
                 self.voice_override = voice;
+            }
+            // `ApplyEquipVanity` `:14329-14332` — `if (currentItem.type ==
+            // 5077) DoGlassSlipperSparkles();` (the vanity-slot twin of the
+            // hide-gated functional call `:14479-14482`; no hide gate here).
+            // Queue the same snapshot the frame-side pass pushes so the drain
+            // rolls both gates (`:14377-14394`) for the vanity-worn slipper.
+            if kind == 5077 {
+                let (cx, cy) = self.center();
+                self.pending_glass_slipper_dust.push(
+                    crate::player_dust2::GlassSlipperDust {
+                        cx,
+                        cy,
+                        facing: self.facing,
+                        walking: self.vx.abs() + self.vy.abs() > 1.0,
+                    },
+                );
             }
         }
         // `UpdateEquips`' luck tail (`Player.cs:13152-13155`): ONE +0.05
@@ -13990,12 +14009,15 @@ impl Player {
         // `Player.UpdatePettingAnimal` (`Player.cs:26308`, W4-d21 fold 2,
         // W4-g10 FINAL): the ONE per-tick call, before the sit/sleep updates
         // (`:26309-26310`) — the petting stop gates read this tick's control
-        // flags. The target resolution (`TryGetTarget`) needs the pool — the
-        // world-sim caller feeds the resolved bottom through
-        // `petting_target_bottom` (the `frame_inputs` convention); the bare
-        // `update` harness keeps the previous tick's resolution (None drops
-        // the petting, the C#'s dead-slot verdict).
-        self.update_petting_animal(npcs, talk_npc, self.petting_target_bottom);
+        // flags. The target resolution (`TryGetTarget`) resolves the live
+        // projectile off this tick's pool (`update_petting_animal_pooled`,
+        // c14025/c14028); the no-pool `update` harness passes `None` (the
+        // dead-slot verdict, the C# `TryGetTarget` false).
+        self.update_petting_animal_pooled(
+            npcs,
+            talk_npc,
+            projectiles.as_deref().map(|p| p.slots()),
+        );
         // `PlayerSittingHelper.UpdateSitting` (`Player.cs:26309`) and
         // `PlayerSleepingHelper.UpdateState` (`:26310`): the stand-up/wake
         // gates run after the controls land, before the movement applies.
