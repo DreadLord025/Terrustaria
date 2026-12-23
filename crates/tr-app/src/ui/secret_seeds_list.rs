@@ -102,8 +102,8 @@ fn sort_rows(rows: &mut [SeedRow]) {
         let fold = |s: &str| -> Vec<u8> { s.bytes().map(|b| b.to_ascii_lowercase()).collect() };
         let upper = |s: &str| -> Vec<u8> { s.bytes().map(|b| u8::from(b.is_ascii_uppercase())).collect() };
         fold(&a.unlock_text)
-            .cmp(fold(&b.unlock_text))
-            .then_with(|| upper(&a.unlock_text).cmp(upper(&b.unlock_text)))
+            .cmp(&fold(&b.unlock_text))
+            .then_with(|| upper(&a.unlock_text).cmp(&upper(&b.unlock_text)))
     });
 }
 

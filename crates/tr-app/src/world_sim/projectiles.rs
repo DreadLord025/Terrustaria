@@ -734,7 +734,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // c15412 — `Main.player[owner].setSquireT2` as the 680 Brand of the
     // Inferno's `SetDefaultsFromSpawnValues` arm reads it (`Projectile.cs:
     // 22157-22162`): the live player flag (the `set_infected_seed` pattern).
-    app.projectiles.set_squire_t2(app.player.set_squire_t2);
+    app.projectiles
+        .set_squire_t2(app.player.as_ref().is_some_and(|p| p.set_squire_t2));
     // W4-d3 — `Main.tileFrame[665]` as the aiStyle-25 1014 LifeCrystalBoulder's
     // frame pin reads it (`Projectile.cs:26028`); the tile animator owns the
     // row (`app.tile_anim`, S1-G-1f), the pool only reads it (the `set_disco`
@@ -1961,6 +1962,21 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // the 2D flag arm; case 22 is the single-voice "Unlock" (Stop +
             // re-create, `LegacySoundPlayer.cs:937-946`), draw-free.
             let _ = app.audio.play_single_voice("Unlock", x, y);
+        } else if id == 2 && style == 26 {
+            // c14737 - the Magical Harp note (`Projectile.cs:25867-25868`):
+            // `Main.musicPitch = ai[0]` before `PlaySound(Item26)`. The cue's
+            // fifth term carries that pitch; mirror the global write, then
+            // play with no extra offset (`LegacySoundPlayer.cs:635-638` sets
+            // style 26's Pitch to Main.musicPitch).
+            app.audio.set_music_pitch(pitch_offset);
+            app.audio.play_proj_sound_scaled(
+                (id, style),
+                x,
+                y,
+                0.0,
+                volume_scale,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            );
         } else {
             // ONE play per queued cue (the union left BOTH façades here, so a
             // single `PlaySound` drew its case-2 pitch twice — the S1-E-21h

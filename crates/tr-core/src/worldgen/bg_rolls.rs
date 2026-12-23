@@ -264,6 +264,197 @@ pub fn is_background_considered_the_same(old_bg: i32, new_bg: i32) -> bool {
     }
 }
 
+/// `WorldGen.RandomizeBackgroundBasedOnPlayer` (`WorldGen.cs:7740-7893`):
+/// the WorldGlobe (projectile 869) roll. The player's zone arm runs in C#'s
+/// `if/else` order (each arm re-rolls until the style actually changes) and
+/// writes through `setBG` (`World::set_surface_bg_style`), which also
+/// re-expands the forest `SetForestBGSet` hill/tree tables. The trailing
+/// `BackgroundsCache.UpdateCache()` (`:7892`) and the server
+/// `NetMessage.SendData(7)` (`Projectile.cs:75145`) are the caller's.
+pub fn randomize_background_based_on_player(
+    world: &mut crate::world::World,
+    rng: &mut impl RollRng,
+    zones: &crate::scene::Zones,
+    center_x: f32,
+) {
+    if zones.glowshroom {
+        let old = world.mushroom_bg_style as i32;
+        while old == world.mushroom_bg_style as i32 {
+            world.set_surface_bg_style(8, rng.roll_range(0, 5));
+        }
+    } else if zones.underworld_height {
+        let old = world.underworld_bg_style as i32;
+        while old == world.underworld_bg_style as i32 {
+            world.set_surface_bg_style(9, rng.roll_range(0, 3));
+        }
+    } else if zones.desert {
+        let old = world.desert_bg_style as i32;
+        let mut style = randomize_backgrounds_desert(rng);
+        while old == style {
+            style = randomize_backgrounds_desert(rng);
+        }
+        world.set_surface_bg_style(6, style);
+    } else if zones.hallow {
+        let old = world.hallow_bg_style as i32;
+        while old == world.hallow_bg_style as i32 {
+            world.set_surface_bg_style(4, rng.roll_range(0, 6));
+        }
+    } else if zones.corrupt {
+        let old = world.corrupt_bg_style as i32;
+        let mut style = randomize_backgrounds_corruption(rng);
+        while old == style {
+            style = randomize_backgrounds_corruption(rng);
+        }
+        world.set_surface_bg_style(1, style);
+    } else if zones.crimson {
+        let old = world.crimson_bg_style as i32;
+        while old == world.crimson_bg_style as i32 {
+            world.set_surface_bg_style(5, rng.roll_range(0, 7));
+        }
+    } else if zones.jungle {
+        let old = world.jungle_bg_style as i32;
+        while old == world.jungle_bg_style as i32 {
+            world.set_surface_bg_style(2, rng.roll_range(0, 7));
+        }
+    } else if zones.snow {
+        let old = world.snow_bg_style as i32;
+        loop {
+            let style = roll_snow_bg_style(rng);
+            world.set_surface_bg_style(3, style);
+            if style != old {
+                break;
+            }
+        }
+    } else if zones.beach {
+        let old = world.ocean_bg_style as i32;
+        while old == world.ocean_bg_style as i32 {
+            world.set_surface_bg_style(7, rng.roll_range(0, 8));
+        }
+    } else {
+        let num2 = (center_x / 16.0) as i32;
+        let (slot, index) = if num2 < world.tree_x[0] {
+            (0, 0)
+        } else if num2 < world.tree_x[1] {
+            (10, 1)
+        } else if num2 < world.tree_x[2] {
+            (11, 2)
+        } else {
+            (12, 3)
+        };
+        let old = world.forest_bg_styles[index] as i32;
+        let mut style = old;
+        while is_background_considered_the_same(old, style) {
+            style = roll_random_forest_bg_style(rng);
+        }
+        world.set_surface_bg_style(slot, style);
+    }
+}
+
+/// `WorldGen.RandomizeMoonState` (`WorldGen.cs:7730-7738`): the MoonGlobe
+/// (projectile 996) roll — `Next(9)` re-rolled while `guaranteeNewStyle` and
+/// the style did not change.
+pub fn randomize_moon_state(
+    world: &mut crate::world::World,
+    rng: &mut impl RollRng,
+    guarantee_new_style: bool,
+) {
+    let old = world.moon_type;
+    loop {
+        world.moon_type = rng.roll_range(0, 9) as u8;
+        if !guarantee_new_style || old != world.moon_type {
+            break;
+        }
+    }
+}
+
+/// `WorldGen.TreeTops.RandomizeTreeStyleBasedOnWorldPosition`
+/// (`GameContent/TreeTopsInfo.cs:91-143`): the TreeGlobe (projectile 868)
+/// roll. Resolves the area id from the tile one row below the globe and
+/// re-rolls `_variations[area]` until it changes. `DoTreeFX` is an empty
+/// stub; the `netMode == 2` `SendData(7)` is the caller's.
+pub fn randomize_tree_style_based_on_world_position(
+    world: &mut crate::world::World,
+    rng: &mut impl RollRng,
+    world_x: f32,
+    world_y: f32,
+) {
+    let px = (world_x / 16.0) as i32;
+    let py = (world_y / 16.0) as i32 + 1;
+    // `Framing.GetTileSafely` returns an inactive tile out of bounds.
+    let Some(tile) = world.tile(px, py) else {
+        return;
+    };
+    if !tile.active() {
+        return;
+    }
+    let kind = tile.kind;
+    let mut num: i32 = -1;
+    if kind == 70 {
+        num = 11;
+    } else if kind == 53
+        && crate::scene::ocean_depths(
+            world.world_surface,
+            world.rock_layer,
+            px,
+            world.width,
+            py,
+        )
+    {
+        num = 10;
+    } else if kind == 23 {
+        num = 4;
+    } else if kind == 199 {
+        num = 8;
+    } else if kind == 109 || kind == 492 {
+        num = 7;
+    } else if kind == 53 {
+        num = 9;
+    } else if kind == 147 {
+        num = 6;
+    } else if kind == 60 {
+        num = 5;
+    } else if kind == 633 {
+        num = 12;
+    } else if kind == 2 || kind == 477 {
+        num = if px >= world.tree_x[0] {
+            if px < world.tree_x[1] {
+                1
+            } else if px >= world.tree_x[2] {
+                3
+            } else {
+                2
+            }
+        } else {
+            0
+        };
+    }
+    if num >= 0 && num <= 12 {
+        randomize_tree_style_area(world, rng, num as usize);
+    }
+}
+
+/// `TreeTopsInfo.RandomizeTreeStyle` (`TreeTopsInfo.cs:145-206`): the per-area
+/// re-roll table, drawing until the variation differs from the old one.
+fn randomize_tree_style_area(
+    world: &mut crate::world::World,
+    rng: &mut impl RollRng,
+    area_id: usize,
+) {
+    const SNOW_STYLES: [i32; 14] = [0, 1, 2, 21, 22, 3, 31, 32, 4, 41, 42, 5, 6, 7];
+    let old = world.tree_tops[area_id];
+    let mut cur = old;
+    while cur == old {
+        cur = match area_id {
+            0..=3 | 5 | 8 | 10 | 12 => rng.roll_range(0, 6),
+            4 | 7 | 9 => rng.roll_range(0, 5),
+            6 => SNOW_STYLES[rng.roll_range(0, 14) as usize],
+            11 => rng.roll_range(0, 4),
+            _ => return,
+        };
+    }
+    world.tree_tops[area_id] = cur;
+}
+
 /// The boot re-roll — `Main.Initialize`'s `WorldGen.RandomizeBackgrounds(Main.rand)`
 /// + the two `treeBGSet1[0] == 173` retries + `RandomizeCaveBackgrounds()`
 /// (`Main.cs:6879-6888`), applied to a `World` through the caller's stream.
@@ -613,5 +804,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The WorldGlobe (869) roll (`WorldGen.cs:7740-7893`) picks the zone arm
+    /// and always lands a style different from the previous one; the MoonGlobe
+    /// (996) roll (`:7730-7738`) re-rolls while guaranteeNewStyle holds.
+    #[test]
+    fn q00142_globe_rolls_always_change_the_style() {
+        let mut w = crate::world::World::new("globe".into(), 512, 512);
+        w.forest_bg_styles[0] = 3;
+        let zones = crate::scene::Zones::default();
+        randomize_background_based_on_player(&mut w, &mut stream(7), &zones, 0.0);
+        let rolled = w.forest_bg_styles[0] as i32;
+        assert!(!is_background_considered_the_same(3, rolled));
+        w.hallow_bg_style = 2;
+        let hallow = crate::scene::Zones { hallow: true, ..Default::default() };
+        randomize_background_based_on_player(&mut w, &mut stream(7), &hallow, 0.0);
+        assert_ne!(w.hallow_bg_style, 2);
+        assert_eq!(w.moon_type, 0);
+        randomize_moon_state(&mut w, &mut stream(7), true);
+        assert_ne!(w.moon_type, 0);
+        w.tree_tops[0] = 4;
+        randomize_tree_style_area(&mut w, &mut stream(7), 0);
+        assert_ne!(w.tree_tops[0], 4);
+        assert!((0..6).contains(&w.tree_tops[0]));
     }
 }

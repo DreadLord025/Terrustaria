@@ -2674,7 +2674,7 @@ mod tests {
         assert_eq!(d.penetrate, -1, ":7614");
         let mut p = proj(DD2_VICTORY);
         p.vel = Vec2::new(1.0, -2.0);
-        p.ai = [3.0, 4.0, 0.0, 0.0];
+        p.ai = [3.0, 4.0, 0.0];
         let before = (p.pos, p.vel, p.ai, p.alpha, p.time_left);
         ai_dd2_victory(&mut p);
         assert_eq!((p.pos, p.vel, p.ai, p.alpha, p.time_left), before,

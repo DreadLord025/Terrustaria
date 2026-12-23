@@ -482,10 +482,10 @@ fn try_parse_int(text: &str) -> Option<i32> {
 /// `Next(4)` + `RollAPrefix` retry); `None` is the RNG-less gate for
 /// measurement / hover re-parses that must not consume the stream
 /// (`prefix::explicit_prefix_without_reroll`).
-fn parse_item_slot_with(
+fn parse_item_slot_with<'p, 'h>(
     text: &str,
     options: &str,
-    mut rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+    mut rng: Option<&'p mut (dyn crate::prefix::PrefixRandom + 'h)>,
 ) -> Option<crate::item::ItemSlot> {
     let id = try_parse_int(text)?;
     // `Item.SetDefaults(result)` (`ItemTagHandler.cs:59`): a negative id goes
@@ -539,7 +539,7 @@ fn parse_item_slot_with(
                     // (`prefix::roll_prefix` is that loop); `Prefix(0)` / a
                     // rejection does not overwrite an earlier `p` option.
                     let resolved = match rng.as_deref_mut() {
-                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), r),
+                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), &mut **r),
                         None => crate::prefix::explicit_prefix_without_reroll(id, want),
                     };
                     if resolved != 0 {
@@ -560,12 +560,12 @@ fn parse_item_slot_with(
 /// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:54-98`): the id
 /// resolves through [`parse_item_slot_with`]; the `ItemSnippet` ctor (`:18-30`)
 /// renders `[AffixName]`, `(stack)` when > 1, with the post-prefix rarity.
-fn item_span(
+fn item_span<'p, 'h>(
     text: &str,
     options: &str,
     original: &str,
     mouse_text_color: u8,
-    rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+    rng: Option<&'p mut (dyn crate::prefix::PrefixRandom + 'h)>,
 ) -> ChatSpan {
     let Some(item) = parse_item_slot_with(text, options, rng) else {
         return ChatSpan::plain_with_original(text, [255, 255, 255], original);
@@ -651,11 +651,11 @@ fn parse_message_with_rng(
     parse_message_core(text, base_color, mouse_text_color, Some(rng))
 }
 
-fn parse_message_core(
+fn parse_message_core<'p, 'h>(
     text: &str,
     base_color: [u8; 3],
     mouse_text_color: u8,
-    mut rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+    mut rng: Option<&'p mut (dyn crate::prefix::PrefixRandom + 'h)>,
 ) -> Vec<ChatSpan> {
     // `text = text.Replace("\r", "")` (`:86`).
     let text: String = text.chars().filter(|&c| c != '\r').collect();

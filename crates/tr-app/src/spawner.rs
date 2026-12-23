@@ -1313,8 +1313,8 @@ pub(crate) fn spawn_king_slime_on_player(
         if flag
             && (flag2 || {
                 let dual_dungeons = world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
                 if screen_players.is_empty() {
                     !hits_screen(player_center)
                 } else {
@@ -1917,8 +1917,8 @@ fn check_not_spawning_on_screen(ctx: &SpawnContext, safe: &SpawnArea, x: i32, y:
     }
     let dual_dungeons = ctx
         .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     ctx.screen_players.iter().all(|p| {
         (dual_dungeons && p.inside_unbreakable_walls)
             || not_on_player_screen(p.center, x, y)
@@ -2417,7 +2417,7 @@ fn set_spawn_flags_chosen_tile_tail(
     // `SetSpawnFlagsForChosenTile_ForDualDungeon` zone rescan (`:428-441`)
     // stays constants-off (the port has no dual-dungeon zone scan), but the
     // switch's flag outcomes + draw sit on the spawn stream here.
-    if world.seeds.contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS)
+    if world.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
         && (y_tile as f64) > world.world_surface
         && y_tile < UNDERWORLD_LAYER(world.height)
     {
@@ -8549,8 +8549,8 @@ pub fn spawn_faelings(
                 not_on_player_screen(player_center, num3, num4)
             } else {
                 let dual_dungeons = world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
                 screen_players.iter().all(|p| {
                     (dual_dungeons && p.inside_unbreakable_walls)
                         || not_on_player_screen(p.center, num3, num4)
@@ -9613,6 +9613,75 @@ mod tests {
         let n = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, true)
             .expect("beach friendly spawn");
         assert_eq!(n.kind, NpcKind::Seagull);
+    }
+
+    #[test]
+    fn spawn_friendly_dry_grass_runs_the_case2_critter_bands() {
+        // `NPC.cs:2333-2635` (c21342/c21343): the spawn-friendly dry-tile
+        // `switch (tileType)` now runs its case-2 grass block
+        // (`:2382-2633`) — night owl band (611/689), day-bird band
+        // (74/297/298/442) and the anytime band instead of the pre-fix
+        // terminal `None`.
+        let mut w = World::new("t".into(), 800, 700);
+        for x in 0..800 {
+            for y in 300..700 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: if y == 300 { 2 } else { 1 },
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 310.0;
+        w.rock_layer = 320.0;
+        w.spawn_x = 400;
+        w.spawn_y = 296;
+        w.time = 0.0;
+        // Keep the firefly / stinkbug / butterfly bands off the bird seeds;
+        // the owl (`Next(5)`) and day/anytime (`Next(3)`/`Next(2)`) gates
+        // still fire.
+        w.firefly_friendly = 1_000_000;
+        w.firefly_multiple = 1_000_000;
+        w.stink_bug_chance = 1_000_000;
+        w.butterfly_chance = 1_000_000;
+        w.compute_column_surface();
+        w.compute_chunks();
+
+        // Night: `:2447-2457` owl band (`!raining && !dayTime &&
+        // Next(5) == 0` → RollBadLuckExtreme(100) → 689 mimic / 611 owl).
+        let night = ctx(&w, 300.0 * 16.0, false);
+        let mut owl = false;
+        for seed in 1..600u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            if let Some(n) = spawn_npc_at(&night, &mut rng, 400, 300 * 16, false, false, true) {
+                if n.kind == NpcKind::Owl {
+                    owl = true;
+                    break;
+                }
+            }
+        }
+        assert!(owl, "the night grass spawn-friendly owl band spawns 611");
+
+        // Day: `:2459-2480` day-bird band (`dayTime && time < 18000.0 &&
+        // Next(3) != 0` → Next(4) + RollLuck(400) → 442 / 297 / 298 / 74).
+        let day = ctx(&w, 300.0 * 16.0, true);
+        let (mut blue, mut red, mut bird) = (false, false, false);
+        for seed in 1..600u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            if let Some(n) = spawn_npc_at(&day, &mut rng, 400, 300 * 16, false, false, true) {
+                match n.kind {
+                    NpcKind::BirdBlue => blue = true, // 297
+                    NpcKind::BirdRed => red = true,   // 298
+                    NpcKind::Bird => bird = true,     // 74
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            blue && red && bird,
+            "the day grass spawn-friendly bird band spawns 74/297/298 (blue={blue}, red={red}, bird={bird})"
+        );
     }
 
     #[test]

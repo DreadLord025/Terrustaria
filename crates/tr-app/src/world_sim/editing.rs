@@ -3708,6 +3708,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `controlUseItem && releaseUseItem` pair), not against the same frame's.
     let prev_place_down = app.place_prev_down;
     let prev_place_released = app.place_released;
+    let prev_mine_down = app.mine_prev_down;
     app.place_prev_down = app.place_down;
     // `Player.BlockInteractionWithProjectiles`' decrement (`Main.cs:17124-17127`)
     // now lives in `app/frame/world.rs` (`block_interaction_with_projectiles -= 1`
@@ -5298,7 +5299,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if held.kind == 4715
         && held.count > 0
         && app.mine_down
-        && !prev_mine_down
+        && !app.mine_prev_down
         && !app.mouse_interface_now()
         && ticks_of(app.swing) > 0
     {
@@ -6150,7 +6151,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if ticks_of(app.swing) > 0
             && held.count > 0
             && app.mine_down
-            && !prev_mine_down
+            && !app.mine_prev_down
             && !app.mouse_interface_now()
         {
             let (sw, sh) = app.screen_size();
@@ -6201,7 +6202,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && held.count > 0
             && ticks_of(app.swing) > 0
             && !app.mouse_interface_now()
-            && ((app.mine_down && !prev_mine_down)
+            && ((app.mine_down && !app.mine_prev_down)
                 || (app.place_down && !prev_place_down))
         {
             let (sw, sh) = app.screen_size();
@@ -6248,7 +6249,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
 fn play_instrument_style(app: &mut App, style: u16, x: f32, y: f32) {
     let idx = crate::soundid::SOUND_STYLES
         .iter()
-        .position(|st| st.sound_id == 2 && st.style == style);
+        .position(|st| st.sound_id == 2 && st.style == style as i32);
     if let Some(idx) = idx {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         app.audio.play_use_sound(idx as u16, x, y, 0.0, rng);
@@ -9320,7 +9321,8 @@ fn fire_non_ammo_shot(
         // `Player.cs:50060-50063` — the Proximity Mine Launcher 760's
         // post-spawn `DestroyOldestProximityMinesOverMinesCap(20)`.
         if held.kind == 760 {
-            destroy_oldest_proximity_mines_over_cap(app, app.local_id as u8, 20);
+            let local_id = app.local_id as u8;
+            destroy_oldest_proximity_mines_over_cap(app, local_id, 20);
         }
         // `Player.cs:50072-50076` — the `ShootsOnUseRelease` tail
         // (`ItemID.cs:60`): `SetItemTime(itemAnimation); itemAnimation = 0;`.
@@ -9915,7 +9917,7 @@ fn melee_swing_tick(
                     && (n.kind.no_tile_collide()
                         || player_can_hit(&app.world, ppx, ppy, ppw, pph, pfacing, n))
                 {
-                    let amount = ((n.damage as f64) * 1.3) as i32;
+                    let amount = ((n.damage_override.unwrap_or_else(|| n.kind.contact_damage()) as f64) * 1.3) as i32;
                     let uid = n.uid;
                     // `Hurt` hitDirection = `-direction`: `from_x` on the facing
                     // side gives the `-facing` knockback sign.
@@ -15119,6 +15121,7 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
         moon_phase: app.world.moon_phase,
         blood_moon: app.world.blood_moon,
         time: app.world.time,
+        rain: app.rain.is_raining(),
         raining: app.rain.is_raining(),
         cloud_alpha: app.rain.visual_alpha(),
         world_surface: app.world.world_surface,
@@ -21187,7 +21190,7 @@ fn thrust_stab_tick(
                     && (n.kind.no_tile_collide()
                         || player_can_hit(&app.world, ppx, ppy, ppw, pph, pfacing, n))
                 {
-                    let amount = ((n.damage as f64) * 1.3) as i32;
+                    let amount = ((n.damage_override.unwrap_or_else(|| n.kind.contact_damage()) as f64) * 1.3) as i32;
                     let uid = n.uid;
                     // `Hurt` hitDirection = `-direction`: `from_x` on the facing
                     // side gives the `-facing` knockback sign.
@@ -38190,7 +38193,7 @@ mod use_loop_tests {
         assert_eq!((p.vel.x, p.vel.y), (0.0, 0.0), "zero spawn velocity");
         assert_eq!(p.ai[1], 1.0, "the Hornet Staff's ai1 seed (`:50197-50203`)");
         assert!(p.minion, "the minion identification row");
-        assert_eq!(p.minion_slots, 1.0, "a full slot");
+        assert_eq!(p.minion_slots, 1, "a full slot");
     }
 
     /// S1-P-i25 — the Spider Staff cycles 390/391/392 across uses via
@@ -38246,7 +38249,7 @@ mod use_loop_tests {
         for s in app.projectiles.slots().iter().filter(|s| s.active && s.minion) {
             // The slot split is the SetDefaults pair (`Projectile.cs:4741` /
             // `:4757`): 387 one full slot, 388 none.
-            let want = if s.kind == 387 { 1.0 } else { 0.0 };
+            let want = if s.kind == 387 { 1 } else { 0 };
             assert_eq!(s.minion_slots, want, "the 387/388 slot split");
             assert_eq!(s.ai[1], 1.0, "the Optic ai1 seed");
             assert_eq!((s.vel.x, s.vel.y), (0.0, 0.0), "the RotatedBy-zero velocity");
@@ -38272,7 +38275,7 @@ mod use_loop_tests {
         assert!(matches!(p.kind, 191 | 192 | 193 | 194), "the Next(191,195) pick");
         assert_eq!(p.ai[1], 60.0, "the Pygmy ai1 seed");
         assert_eq!(p.local_ai[0], 30.0, "the localAI[0] = 30 write");
-        assert_eq!(p.minion_slots, 1.0, "a full slot");
+        assert_eq!(p.minion_slots, 1, "a full slot");
     }
 
     /// S1-P-i25 — the use-start `ItemCheck_ApplyPetBuffs` grant is 3600 ticks
@@ -38636,7 +38639,7 @@ mod use_loop_tests {
         assert_eq!((row.w, row.h), (7.0, 7.0));
         assert_eq!(row.ai_style, 156);
         assert!(row.minion);
-        assert_eq!(row.minion_slots, 1.0);
+        assert_eq!(row.minion_slots, 1);
         assert_eq!(row.scale, 0.75);
         // The full use: the blade spawns at the cursor, the buff grants.
         let mut app = app_with_staff(5005);
@@ -38656,7 +38659,7 @@ mod use_loop_tests {
         assert_eq!((p.vel.x, p.vel.y), (0.0, 0.0), "zero spawn velocity");
         assert_eq!((p.ai[0], p.ai[1]), (0.0, 0.0), "no special ai seed (:49582-49598)");
         assert!(p.minion, "the minion row");
-        assert_eq!(p.minion_slots, 1.0, "a full slot");
+        assert_eq!(p.minion_slots, 1, "a full slot");
         let pl = app.player.as_ref().unwrap();
         let b = pl.buffs.find_buff_index(322).expect("buff 322 granted");
         assert_eq!(pl.buffs.buff_time[b], 3600, "the ApplyPetBuffs 3600 grant");
@@ -40610,7 +40613,7 @@ mod s1_p_i08_throw_tests {
         assert_eq!(p.vel, Vec2::new(6.5, 0.0), "shootSpeed 6.5 along +x");
         assert_eq!(p.damage, 10, "weaponDamage at the ×1 class multiplier");
         assert_eq!(p.knock_back, 5.0, "the item's knockback");
-        assert_eq!(p.ai, [0.0, 0.0, 0.0, 0.0], "the generic ai0/ai1/ai2 = 0");
+        assert_eq!(p.ai, [0.0, 0.0, 0.0], "the generic ai0/ai1/ai2 = 0");
         assert_eq!(
             app.inventory[app.selected].count, 1,
             "the boomerang is not consumed"
@@ -41471,7 +41474,7 @@ mod s1_p_i08_throw_tests {
         );
         assert_eq!(p.damage, 0, "the pet deals no damage");
         assert_eq!(p.knock_back, 0.0, "no knockback");
-        assert_eq!(p.ai, [0.0, 0.0, 0.0, 0.0], "no ai payload");
+        assert_eq!(p.ai, [0.0, 0.0, 0.0], "no ai payload");
         assert_eq!(p.vel, Vec2::ZERO, "shootSpeed 0 → zero velocity");
         assert_eq!(stream_of(&mut app), before, "the pet arm spends no draw");
     }

@@ -1938,7 +1938,7 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
             // c27867 — the trapdoor close's cut/drip `KillTile_DropItems`
             // (`WorldGen.cs:52094-52100`) resolve through `cell_drops` on
             // the bare global stream (the same one the shift ran on).
-            crate::world_sim::editing::spawn_cell_kills(&mut app, &res.cell_kills, None);
+            crate::world_sim::editing::spawn_cell_kills(app, &res.cell_kills, None);
             app.world_key = None;
         }
         4 | 5 => {
@@ -2227,7 +2227,7 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
                 let dual = app
                     .world
                     .seeds
-                    .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                    .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
                 let mut v = Vec::with_capacity(1 + app.remote_players.len());
                 if let Some(lp) = app.player.as_ref() {
                     v.push(crate::spawner::ScreenPlayer {
@@ -2515,7 +2515,7 @@ fn replace_tile_apply(
         // (`:63507`).
         let shattered =
             crate::world_sim::editing::attempt_fossil_shattering_net(app, ax, ay, &old);
-        for (k, l) in shattered.0 {
+        for (k, l) in shattered {
             if let Some(server) = server {
                 // `SendData(17, -1, -1, null, 0, k, l)` (`:63507`) — kind 0,
                 // value/style 0.
@@ -3578,10 +3578,12 @@ mod tests {
         let edit_pos = net::TileEdit { kind: 22, x: 4, y: 3, value: 2, style: 0 };
         // ReplaceWall (kind 22), client.
         let mut app = flow_app(None, vec![], vec![]);
-        app.world.tiles[app.world.index(4, 3)].wall = 144;
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 144;
         client_tile_edit(&mut app, edit_pos);
         let mut rep = flow_app(None, vec![], vec![]);
-        rep.world.tiles[rep.world.index(4, 3)].wall = 144;
+        let idx = rep.world.index(4, 3);
+        rep.world.tiles[idx].wall = 144;
         let old = 144u16;
         let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
@@ -3625,10 +3627,12 @@ mod tests {
         // KillWall (kind 2), client success on wall 144.
         let kill_pos = net::TileEdit { kind: 2, x: 4, y: 3, value: 0, style: 0 };
         let mut app = flow_app(None, vec![], vec![]);
-        app.world.tiles[app.world.index(4, 3)].wall = 144;
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 144;
         client_tile_edit(&mut app, kill_pos);
         let mut rep = flow_app(None, vec![], vec![]);
-        rep.world.tiles[rep.world.index(4, 3)].wall = 144;
+        let idx = rep.world.index(4, 3);
+        rep.world.tiles[idx].wall = 144;
         assert!(edit::kill_wall_fail_deferred(&mut rep.world, 4, 3, false).is_none());
         rep.audio.play_wall_break_sound(
             edit::kill_wall_sound(144),
@@ -3672,10 +3676,12 @@ mod tests {
         // SquareWallFrame (WorldGen.cs:60983-60995).
         let fail_pos = net::TileEdit { kind: 2, x: 4, y: 3, value: 1, style: 0 };
         let mut app = flow_app(None, vec![], vec![]);
-        app.world.tiles[app.world.index(4, 3)].wall = 144;
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 144;
         client_tile_edit(&mut app, fail_pos);
         let mut rep = flow_app(None, vec![], vec![]);
-        rep.world.tiles[rep.world.index(4, 3)].wall = 144;
+        let idx = rep.world.index(4, 3);
+        rep.world.tiles[idx].wall = 144;
         assert!(edit::kill_wall_fail_deferred(&mut rep.world, 4, 3, true).is_some());
         rep.audio.play_wall_break_sound(
             edit::kill_wall_sound(144),

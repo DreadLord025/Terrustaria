@@ -776,7 +776,7 @@ mod tests {
         let w = World::new("t".into(), 200, 200);
         let pos = Vec2::new(1600.0, 1600.0);
         // A seed whose digestion gore gate (Next(30) == 0) fires.
-        let seed = (0..2000u64)
+        let seed = (0..2000i32)
             .find(|&s| {
                 let mut p = UnifiedRandom::new(s);
                 let n = p.next_max(4);

@@ -1338,7 +1338,7 @@ mod tests {
                 (47, 25.0, 0.0, 37, 0.0), (37, 6.0, 0.0, 38, 0.0),
             ] {
                 let mut s = FrameState { row: cell, counter: ctr, ..Default::default() };
-                let i = FrameInput { ai0: 1.0, ai1: 2.0, vy, ..Default::default() };
+                let i = FrameInput { ai0: 1.0, ai1: 2.0, vy: vy as f32, ..Default::default() };
                 find_frame_extra12(k, &mut s, &i);
                 assert_eq!((s.row, s.counter), (ncell, nctr), "pound cell {cell} ctr {ctr}");
             }

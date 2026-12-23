@@ -211,8 +211,8 @@ pub(crate) fn loot_all_with_favorites(
     is_favorite: &dyn Fn(usize) -> bool,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
-    /// `App.favorite_slots` (C# inventory index order): `do_coins_fav` drops
-    /// every slot `DoCoins` converts or airs (c5778, `Item.cs:41237`).
+    // `App.favorite_slots` (C# inventory index order): `do_coins_fav` drops
+    // every slot `DoCoins` converts or airs (c5778, `Item.cs:41237`).
     favorites: &mut Vec<usize>,
 ) {
     // `Player.GetItem`'s fill helpers, shared by every pass below. The

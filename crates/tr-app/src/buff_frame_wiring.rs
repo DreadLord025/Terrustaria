@@ -598,7 +598,7 @@ fn spawn_pet_at_center(pool: &mut ProjectilePool, proj: u16, cx: f32, cy: f32) {
             proj,
             0,
             glam::Vec2::new(cx - 3.0, cy - 3.0),
-            Vec2::ZERO,
+            glam::Vec2::ZERO,
             0,
             0.0,
             false,

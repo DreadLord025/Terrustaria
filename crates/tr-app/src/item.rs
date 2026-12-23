@@ -485,9 +485,9 @@ pub(crate) fn fill_pickup_with_sound(
     count: u32,
     incoming_favorited: bool,
     favorite: impl Fn(usize) -> bool,
-    /// The positional favourite set (`App.favorite_slots`, C# inventory
-    /// index order) — `do_coins_fav` drops each slot `DoCoins` converts or
-    /// airs from it (c5778: `ResetStats` clears `favorited`, `Item.cs:41237`).
+    // The positional favourite set (`App.favorite_slots`, C# inventory
+    // index order) — `do_coins_fav` drops each slot `DoCoins` converts or
+    // airs from it (c5778: `ResetStats` clears `favorited`, `Item.cs:41237`).
     mut favorites: Option<&mut Vec<usize>>,
     mut on_sound: impl FnMut(bool),
 ) -> u32 {

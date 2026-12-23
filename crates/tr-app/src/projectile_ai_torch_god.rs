@@ -286,7 +286,7 @@ mod tests {
             tile_collide: false,
             friendly: false,
             penetrate: -1,
-            ai: [dust_id as f32, distance, 0.0, 0.0],
+            ai: [dust_id as f32, distance, 0.0],
             ..Default::default()
         }
     }
@@ -310,7 +310,7 @@ mod tests {
             .expect("the spawn");
         let p = &pool.slots()[slot];
         assert_eq!((p.w, p.h), (4.0, 4.0));
-        assert_eq!(p.ai, [6.0, 200.0, 0.0, 0.0]);
+        assert_eq!(p.ai, [6.0, 200.0, 0.0]);
         assert_eq!(p.penetrate, -1);
         assert!(!p.tile_collide);
     }

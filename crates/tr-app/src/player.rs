@@ -28787,6 +28787,7 @@ impl Player {
         // `:29370-29375` — the torch diff (`if (torchLuck != num)`) raises
         // `luckNeedsSync`; snapshot the pre-scan value (a08-p49-1).
         let torch_luck_before = self.luck_state.torch_luck;
+        let difficulty = self.main_difficulty(world);
         let mut event = crate::torch_god::TorchGodEventCtx {
             state: &mut self.torch_god,
             buffs: &mut self.buffs,
@@ -28796,7 +28797,7 @@ impl Player {
             // `Main.Difficulty` (`Player.cs:17988`): the live world
             // difficulty rebuilt from the Journey override + game mode + the
             // For-the-Worthy bump (`main_difficulty`, = `App::world_difficulty`).
-            difficulty: self.main_difficulty(world),
+            difficulty,
         };
         let pending = crate::luck::torch_scan_step_event(
             &mut self.luck_state,
@@ -36409,7 +36410,8 @@ mod tests {
         let mut w = ground_world();
         for y in 58..60 {
             for x in 0..64 {
-                w.tiles[w.index(x, y)].liquid = 200;
+                let idx = w.index(x, y);
+                w.tiles[idx].liquid = 200;
             }
         }
         let mut q = Player::spawn(&w);
@@ -50004,7 +50006,7 @@ mod summon_tests {
         assert!(bird.tile_collide);
         assert_eq!(bird.time_left, 18000);
         assert!(bird.minion);
-        assert_eq!(bird.minion_slots, 1.0);
+        assert_eq!(bird.minion_slots, 1);
         let b = p.buffs.find_buff_index(216).unwrap();
         assert_eq!(p.buffs.buff_time[b], 18000);
         // At cap (`numMinions == maxMinions`): DelBuff, no spawn. The
@@ -54271,6 +54273,8 @@ mod w4_f3_carpet_tests {
     /// (`:4273-4280`) unlocks on `buffs.master_mode` (`Main.masterMode`).
     #[test]
     fn w4_g87_the_demon_heart_row_show_predicate() {
+        use crate::item::EMPTY_SLOT;
+        let slot = |kind: u16| crate::item::ItemSlot { kind, ..EMPTY_SLOT };
         let w = ground_world();
         let mut p = Player::spawn(&w);
         assert!(

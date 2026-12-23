@@ -4168,8 +4168,8 @@ impl App {
                             draw_cam,
                             world_zoom,
                             screen,
-                            &params,
                             light_present,
+                            &params,
                             &mut self.ess_scale,
                             &mut self.ess_dir,
                             light,
@@ -7075,7 +7075,7 @@ impl App {
                         // `FocusHelper.cs:153-163`). WorldLoad's latched gamepad
                         // link cursor draws itself in `flow.rs`; everywhere else
                         // the standard cursor follows the mouse.
-                        if !crate::app::front_draws_own_cursor(
+                        if !crate::app::frame::front_draws_own_cursor(
                             Some(&*front),
                             self.worldgen_debug_open,
                         ) {
@@ -8060,7 +8060,7 @@ impl App {
                             player.as_ref().map_or(0, |p| p.current_loadout_index),
                             ui::inventory::loadout_flash(
                                 self.loadout_change_time,
-                                self.time_for_visuals,
+                                self.time_for_visuals as f32,
                                 settings.flashy_effects_interface,
                             ),
                             &mut self.loadout_mouse_over,

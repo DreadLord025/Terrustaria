@@ -1307,8 +1307,8 @@ mod tests {
     #[test]
     fn f26_cyborg_client_arms_and_ai11_roll_reset() {
         let k = FindFrameExtra3Kind::Cyborg;
-        let row_at = |ai0: f32, target: f32, net_mode: i32| {
-            let mut s = FrameState { counter: (target - 1.0) as f64, ..Default::default() };
+        let row_at = |ai0: f32, target: f64, net_mode: i32| {
+            let mut s = FrameState { counter: target - 1.0, ..Default::default() };
             let i = FrameInput { ai: [ai0, 0.0, 0.0, 0.0], ..Default::default() };
             let env = FrameEnv { net_mode, rand_next20_zero: false };
             find_frame_extra3_with(k, &mut s, &i, &env);
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(row_at(4.0, 186.0, 0), (16, 186.0), "186 < 200 → num60 - 5");
         assert_eq!(row_at(4.0, 321.0, 0), (20, 321.0), "321 < 326 → num60 - 1");
         // Nod ai[0] == 16/17: the 40/100/160 arms (num60 - 4 = 17).
-        for c in [40.0f32, 100.0, 160.0] {
+        for c in [40.0f64, 100.0, 160.0] {
             assert_eq!(row_at(16.0, c, 0), (0, c), "single-player {c}");
             assert_eq!(row_at(16.0, c, 1), (17, c), "client {c}");
             assert_eq!(row_at(17.0, c, 1), (17, c), "client 17/{c}");

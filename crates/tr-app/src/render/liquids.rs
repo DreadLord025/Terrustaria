@@ -86,7 +86,16 @@ pub(crate) fn draw_waters(
     // `draw_tile_liquid_behind` is that override, `tex_style.unwrap_or`).
     let behind_cells: Option<Vec<(i32, i32)>> = if pass == LiquidPass::Background {
         behind_area.map(|area| {
-            crate::render::tile_draw_pass::draw_liquid_behind_tiles_cells(world, area)
+            let mapped = crate::render::tile_draw_pass::ScreenDrawArea {
+                draw_offset: area.draw_offset,
+                first_x: area.first_tile_x,
+                last_x: area.last_tile_x,
+                first_y: area.first_tile_y,
+                last_y: area.last_tile_y,
+                needs_framing: area.needs_framing,
+                needs_refresh: area.needs_refresh,
+            };
+            crate::render::tile_draw_pass::draw_liquid_behind_tiles_cells(world, &mapped)
         })
     } else {
         None

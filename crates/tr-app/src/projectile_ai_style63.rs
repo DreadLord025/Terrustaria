@@ -331,7 +331,8 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
         // integrates `wetVelocity` (`:16775` pre-AI capture) while wet,
         // `velocity` dry.
         if p.wet {
-            p.pos += crate::projectile_wet::wet_velocity_mut(p, world);
+            let wet_vel = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_vel;
         } else {
             p.pos += p.vel;
         }

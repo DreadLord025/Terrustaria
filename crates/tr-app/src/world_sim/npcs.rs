@@ -1401,8 +1401,8 @@ fn spawn_on_player_with_announcement(
             };
             let dual = app
                 .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
             let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
             if let Some(p) = app.player.as_ref() {
                 screen_players.push(crate::spawner::ScreenPlayer {
@@ -9472,7 +9472,7 @@ pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
         if wet {
             // `NPC.cs:94364-94367` — `if (flag) TryRemovingWaterPerishableEffects(lavaWet)`:
             // On Fire 24 / Hellfire 323 unless in lava, Stinky 120.
-            let lava = crate::player::lava_collision(&app.world, n.x, n.y, w as i32, h as i32)
+            let lava = crate::player::lava_collision(&app.world, n.x, n.y, w, h)
                 && net_id != 441; // `:94601-94604`
             crate::ambient_sound::try_removing_water_perishable_effects(
                 &mut n.buffs,
@@ -13109,6 +13109,20 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // spawns them owner-re-pinned (the fishron precedent). The trickle
     // shots (living tablet) ride the generic `wants_hostile_shot_ai` seam.
     let mut ritual_death_shots: Vec<crate::npc::HostileShotAi> = Vec::new();
+    // Audit 4 p00964 c25759 — the NPC `Collision.SwitchTiles` call
+    // moved INTO the per-slot loop (`NPC.cs:91743`, after each NPC's
+    // `UpdateCollision` and before `FindFrame`), so its `59 HitSwitch`
+    // sends and door echoes collect here and dispatch once the closure's
+    // `player`/`world`/`wiring` borrows release. The collectors sit
+    // OUTSIDE the borrow block so the tail dispatcher below sees them.
+    let mut switch_sends: Vec<(i32, i32)> = Vec::new();
+    let mut door_echo_sends: Vec<(i32, i32, i32, i32)> = Vec::new();
+    // Audit 4 p02188 c25766 — the fighter door-bash sends/edits resolve
+    // at the owning NPC's slot turn (`drain_door_bash_at` right after its
+    // AI) and dispatch here once the closure's borrows release.
+    let mut door_bash_sends: Vec<(u8, i32, i32, i32)> = Vec::new();
+    let mut door_bash_edits: Vec<(i32, i32)> = Vec::new();
+    let mut door_bash_dirty = false;
     // Limit the scope of borrows to just the tick closure
     {
         // W4-c8 sweep — the GoldWorm sparkle's light inputs, captured
@@ -13234,19 +13248,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
             taken.iter().map(|&i| i as u32).collect()
         };
-        // Audit 4 p00964 c25759 — the NPC `Collision.SwitchTiles` call
-        // moved INTO the per-slot loop (`NPC.cs:91743`, after each NPC's
-        // `UpdateCollision` and before `FindFrame`), so its `59 HitSwitch`
-        // sends and door echoes collect here and dispatch once the closure's
-        // `player`/`world`/`wiring` borrows release.
-        let mut switch_sends: Vec<(i32, i32)> = Vec::new();
-        let mut door_echo_sends: Vec<(i32, i32, i32, i32)> = Vec::new();
-        // Audit 4 p02188 c25766 — the fighter door-bash sends/edits resolve
-        // at the owning NPC's slot turn (`drain_door_bash_at` right after its
-        // AI) and dispatch here once the closure's borrows release.
-        let mut door_bash_sends: Vec<(u8, i32, i32, i32)> = Vec::new();
-        let mut door_bash_edits: Vec<(i32, i32)> = Vec::new();
-        let mut door_bash_dirty = false;
         app.npc_step.tick(dt.min(0.25), |step| {
             if let Some(player) = player {
                 // The ForceBubble's rider arm (`NPC.AI()`'s aiStyle-72
@@ -13643,7 +13644,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             }
                             n.alt_texture = new_alt;
                             if old_alt != new_alt {
-                                let mut no_sound = |_: i32, _: i32, _: f32, _: f32| {};
+                                let mut no_sound =
+                                    |_: i32, _: i32, _: f32, _: f32, _: &mut _| {};
                                 let mut alt_env = crate::npc_spawn_visuals::SpawnVisualsEnv {
                                     world,
                                     dust: &mut *dust,
@@ -14906,7 +14908,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             if npcs[i].kind == NpcKind::BrainSuckler && npcs[i].hp > 0 {
                                 let tgt = npcs[i].target;
                                 let attached_other = npcs.iter().enumerate().any(|(j, m)| {
-                                    *j != i
+                                    j != i
                                         && m.kind == NpcKind::BrainSuckler
                                         && m.hp > 0
                                         && m.ai[0] == 5.0
@@ -19124,20 +19126,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
         } else {
             app.world.golem_present = false;
-            // NPC.cs:31141/19242/31372's golemBoss < 0 arm: the parts
-            // 9999-strike themselves (the no-interaction kill — the port's
-            // hp = 0; the kill credit is the documented deviation).
-            for n in app.npcs.iter_mut() {
-                if matches!(
-                    n.kind,
-                    NpcKind::GolemHead
-                        | NpcKind::GolemFistLeft
-                        | NpcKind::GolemFistRight
-                        | NpcKind::GolemHeadFree
-                ) {
-                    n.hp = 0;
-                }
-            }
+            // `NPC.cs:31637-31641`/`:19291-19295`/`:31401-31405`'s golemBoss < 0
+            // arm: the parts strike THEMSELVES for a defense-folded 9999 in
+            // their own AI arms (audit 4 c8647 — the old pre-pass forced
+            // `hp = 0` before the parts could strike, cutting the 2-tick fist
+            // death down to one).
         }
     }
     // The EoC's servant bursts (`NPC.NewNPC(..., 5)`, `AI()`'s aiStyle-4
@@ -21621,8 +21614,8 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         let screen_players: Vec<spawner::ScreenPlayer> = {
             let dual = app
                 .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
             let mut v = Vec::with_capacity(1 + app.remote_players.len());
             if let Some(p) = app.player.as_ref() {
                 v.push(spawner::ScreenPlayer {
@@ -21920,8 +21913,8 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     scope: player.scope,
                     dual_dungeons_seed: app
                         .world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS),
+                        .micro_seeds
+                        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS),
                     zone_overworld_height: app.scene_metrics.zone_overworld_height,
                     zone_sky_height: app.scene_metrics.zone_sky_height,
                 },
@@ -23741,8 +23734,8 @@ pub(crate) fn advance_slime_rain_pending(app: &mut App, npc: &Npc, pending: &[Np
         // `Main.player` slot (local + connected peers).
         let dual = app
             .world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
         let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
         if let Some(p) = app.player.as_ref() {
             screen_players.push(crate::spawner::ScreenPlayer {
@@ -41722,10 +41715,14 @@ mod shard_tests {
             // match the wave-6 lane roll's own pick, in the C# spawn order —
             // not merely `spawned > 0` (which the always-on 554 satisfies).
             *app.rngs.stream(crate::app::RngKey::UpdateNpcs) = UnifiedRandom::new(7);
-            let mut twin = UnifiedRandom::new(7);
+            let twin = std::cell::RefCell::new(UnifiedRandom::new(7));
             let empty = |_id: u16| 0i32;
-            let expected =
-                tr_core::dd2::lane_spawn_roll_d3(6, &empty, || twin.next_float(), 1);
+            let expected = tr_core::dd2::lane_spawn_roll_d3(
+                6,
+                &empty,
+                || twin.borrow_mut().next_float(),
+                1,
+            );
             let spawned = spawn_dd2_from_gate(&mut app, gx + gw * 0.5, gy + gh, true);
             let got: Vec<NpcKind> = spawned.iter().map(|n| n.kind).collect();
             let want: Vec<NpcKind> = [expected.first, expected.second, expected.third]
@@ -49562,6 +49559,7 @@ mod f197_audit3_tests {
 #[cfg(test)]
 mod f094_audit3_tests {
     use super::*;
+    use crate::net::PlayerNet;
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::app::RngKey;
     use crate::player::Player;
@@ -49638,17 +49636,17 @@ mod f094_audit3_tests {
                 "GetAttackDamage_ForProjectiles(22, 17.6) at game_mode {game_mode} (NPC.cs:22928)"
             );
             assert_eq!(shot.time_left, 300, "Projectile.timeLeft = 300 (NPC.cs:22931)");
-            let speed = (shot.vx * shot.vx + shot.vy * shot.vy).sqrt();
+            let speed = (shot.vel.x * shot.vel.x + shot.vel.y * shot.vel.y).sqrt();
             assert!(
                 (speed - 10.0).abs() < 0.01,
                 "the 10f aim speed with the Next(-10, 11) jitters (NPC.cs:22920-22927), got {speed}"
             );
-            assert!(shot.vx > 0.0 && shot.vy < 0.0, "aimed at the player (right and up)");
+            assert!(shot.vel.x > 0.0 && shot.vel.y < 0.0, "aimed at the player (right and up)");
             let d = crate::projectile::proj_data(crate::projectile::CURSED_FLAME)
                 .expect("the CursedFlame row");
             assert!(
-                (shot.x - (scx - d.w * 0.5)).abs() < 0.01
-                    && (shot.y - (scy - d.h * 0.5)).abs() < 0.01,
+                (shot.pos.x - (scx - d.w * 0.5)).abs() < 0.01
+                    && (shot.pos.y - (scy - d.h * 0.5)).abs() < 0.01,
                 "spawned at the Clinger's centre (NPC.cs:22921)"
             );
         }

@@ -1193,10 +1193,11 @@ impl NpcKind {
             // the gold septet + the bait tail are d40's rows above (the
             // dup drops; c10's wiring composes onto the canonical kinds).
             // W4-d25 STYLE-26 wiring: the Unicorn mirrors W4-d35 batch C
-            // (6ed8c22f) verbatim — protocol 709 (the vanilla 86 slot is
-            // the RayGunner's; the merge keep-one). The Wolf's vanilla
-            // 155 is PlanterasTentacle's protocol slot, so it rides the
-            // W4-d36 E4 R7-band slot 772 (port-local 355 is CyanBeetle's).
+            // (6ed8c22f) verbatim — protocol 709 (the port's protocol slot
+            // 86 is the RayGunner's; vanilla 86 is Unicorn's own; the merge
+            // keep-one). The port's protocol slot 155 is PlanterasTentacle's
+            // (vanilla 155 is Wolf's own), so the Wolf rides the W4-d36 E4
+            // R7-band slot 772 (port-local 355 is CyanBeetle's).
             NpcKind::Wolf => 772,
             // W4-d25 STYLE-26 wiring (commit 2): the Tumbleweed keeps its
             // vanilla id 546 (free across the co-lanes РІР‚вЂќ g10 carries only

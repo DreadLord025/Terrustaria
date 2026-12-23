@@ -239,17 +239,21 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
     );
     for cue in app.wiring.take_sound_cues() {
         match cue {
-            tr_core::wiring::SoundCue::SwitchClick(px, py) => app.audio.play_switch_click(
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-            ),
-            tr_core::wiring::SoundCue::Door(open, px, py) => app.audio.play_door_sound(
-                open,
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-            ),
+            tr_core::wiring::SoundCue::SwitchClick(px, py) => {
+                let _ = app.audio.play_switch_click(
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                );
+            }
+            tr_core::wiring::SoundCue::Door(open, px, py) => {
+                let _ = app.audio.play_door_sound(
+                    open,
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                );
+            }
         }
     }
     // `PokeLocation`'s `SendData(59, -1, -1, null, x, y)`
@@ -840,17 +844,21 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // `UpdateWorldGen` stage stream (`Main.cs:18082-18085`).
         for cue in app.wiring.take_sound_cues() {
             match cue {
-                tr_core::wiring::SoundCue::SwitchClick(px, py) => app.audio.play_switch_click(
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-                ),
-                tr_core::wiring::SoundCue::Door(open, px, py) => app.audio.play_door_sound(
-                    open,
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-                ),
+                tr_core::wiring::SoundCue::SwitchClick(px, py) => {
+                    let _ = app.audio.play_switch_click(
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                    );
+                }
+                tr_core::wiring::SoundCue::Door(open, px, py) => {
+                    let _ = app.audio.play_door_sound(
+                        open,
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                    );
+                }
             }
         }
         // The §8.2 echoes (f11 §8.2 drain re-point): the send-half rides

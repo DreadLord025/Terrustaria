@@ -765,7 +765,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         // (`Player.musicBox`/`musicBoxSilence`, set by `ApplyMusicBox` from the
         // functional/vanity passes, `Player.cs:16097-16402`) overrides the
         // held-item mirror above. AUDIT-4 c4052.
-        if let Some(p) = app.player.as_ref() {
+        if let Some(p) = player.as_ref() {
             if p.music_box >= 0 {
                 metrics.active_music_box = p.music_box;
             }

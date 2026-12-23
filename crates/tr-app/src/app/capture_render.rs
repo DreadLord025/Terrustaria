@@ -622,11 +622,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     wx = clamp_i(wx, 640, play_right - ww);
                     wy = clamp_i(wy, 640, play_bottom - wh);
                     let tl = Vec2::new(wx as f32, wy as f32);
-                    // `:58418`: fb = bg_zoom * (local + TL - vector3) + vector6.
-                    let origin = Vec2::new(
-                        bg_zoom * (tl.x - vector3.x),
-                        bg_zoom * (tl.y - vector3.y),
-                    ) + vector6;
+                    // `:58391` + `:58418`: `fb = vector5 * local + vector6 +
+                    // (TL - vector3)` — the translations sit OUTSIDE the scale
+                    // (matrix order: Scale(v5) * Translate(v6) first, then
+                    // Translate(worldRect.TopLeft - screenPosition)).
+                    let origin = vector6 + (tl - vector3);
                     (
                         tl.y,
                         ww as f32,
@@ -636,6 +636,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             screen_logical: Vec2::new(ww as f32, wh as f32),
                             scale: bg_zoom,
                             origin,
+                            screen_tl: tl,
                             vertical_parallax_override: None,
                             sc_adj: None,
                         },
@@ -701,9 +702,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     wx = clamp_i(wx, 640, play_right - ww);
                     wy = clamp_i(wy, 640, play_bottom - wh);
                     let tl = Vec2::new(wx as f32, wy as f32);
-                    // `:58412` + `:58418`: fb = num12 * (local + TL - pre_shift)
-                    // + (pre - vector4); vector4 = the chunk top-left.
-                    let origin = (tl - pre_shift) * num12 + (pre - screen_position);
+                    // `:58412` + `:58418`: `fb = num12 * local + (pre - vector4)
+                    // + (TL - pre_shift)` — the translations sit OUTSIDE the
+                    // num12 scale; `pre - vector4` is the full-capture-area
+                    // top-left minus the chunk top-left.
+                    let origin = (pre - screen_position) + (tl - pre_shift);
                     (
                         tl.y,
                         ww as f32,
@@ -713,6 +716,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             screen_logical: Vec2::new(ww as f32, wh as f32),
                             scale: num12,
                             origin,
+                            screen_tl: tl,
                             vertical_parallax_override: Some(vpo),
                             sc_adj: Some(sc_adj),
                         },
@@ -884,11 +888,15 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             );
             let atmo = sky_back.atmo;
             let tint = sky_back.tint;
-            let amb_view_cam = capture_bg_frame.origin
-                + capture_bg_frame.screen_logical * (capture_bg_frame.scale * 0.5);
+            // The ambience draws inside `draw_surface_bg`'s logical batch:
+            // `camera` is the logical view centre (`screen_tl + logical/2`) and
+            // `zoom` 1 (the capture transform is applied by `render_back`), so
+            // the SkyManager positions stay in the logical worldRect px.
+            let amb_view_cam =
+                capture_bg_frame.screen_tl + capture_bg_frame.screen_logical * 0.5;
             let amb_ctx = crate::ambience::SkyDrawCtx {
                 camera: amb_view_cam,
-                zoom: 1.0 / capture_bg_frame.scale,
+                zoom: 1.0,
                 screen: capture_bg_frame.screen_logical,
                 color_of_the_skies: tint,
                 atmo,
@@ -905,6 +913,23 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // live frame hands `draw_sky` (`TILE_PX` in sky.rs).
             let surface_px = self.cw.world.world_surface as f32 * 16.0;
             let mut hell_bottom = 0.0;
+            // `Main.cs:58423`/`:58447`: `DrawSurfaceBG` runs under the head's
+            // `spriteBatchBeginner` transform (`fb = origin + scale * local`).
+            // The stars/sun above were pushed in framebuffer px under the chunk
+            // camera; flush them first, then push `DrawSurfaceBG` in the
+            // logical space (`screen_tl`, zoom 1) and render it with the
+            // compensating capture camera (`screen_tl - (origin - FB/2)/scale`,
+            // zoom `scale`), which maps every pushed logical `p` to
+            // `origin + scale * p`.
+            self.renderer.render_back(
+                self.gpu,
+                &fb,
+                camera.to_array(),
+                1.0,
+                self.cw.anim_time,
+                None,
+            );
+            self.renderer.begin_back_batch();
             crate::render::sky::draw_surface_bg(
                 &mut self.renderer,
                 camera,
@@ -980,23 +1005,30 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 // `Main.cs:58432-58438`: cloud positions * vector7.
                 cloud_scale,
             );
+            // `Main.cs:58423`/`:58447`: render the `DrawSurfaceBG` logical batch
+            // through the capture transform `fb = origin + scale * local`
+            // (`render_back` zoom = scale, camera compensating for `origin`).
+            let bg_render_cam = capture_bg_frame.screen_tl
+                - (capture_bg_frame.origin - Vec2::splat(FB as f32 * 0.5))
+                    / capture_bg_frame.scale;
+            self.renderer.render_back(
+                self.gpu,
+                &fb,
+                bg_render_cam.to_array(),
+                capture_bg_frame.scale,
+                self.cw.anim_time,
+                None,
+            );
+            self.renderer.begin_back_batch();
             // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
             // parallax stack right after `DrawSurfaceBG`, still inside the
             // captureBackground head (before MoonMoon / background liquid).
-            // The head's surface quads render first at the chunk camera; the
+            // The surface quads render first under the capture transform; the
             // underworld stack then renders in its own batch: the
             // `CameraSpaceEffects` arm keeps the chunk camera and hands the
             // LIVE `GameZoomTarget` to the push-up (`Main.cs:58448-58451`),
             // the else arm re-frames onto the underworld band with
             // `zoomForPushUp = 1` (pushUp 0, `:58452-58473`).
-            self.renderer.render_back(
-                self.gpu,
-                &fb,
-                camera.to_array(),
-                1.0,
-                self.cw.anim_time,
-                None,
-            );
             if settings.camera_space_effects {
                 crate::render::sky::draw_underworld_background(
                     &mut self.renderer,
@@ -1700,7 +1732,7 @@ fn render_capture_layer(
             let show_invisible = capture_show_invisible(cw);
             crate::render::tiles::draw_wall_layer(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
-                cw.style, cw.anim_time, x0, y0, x1, y1,
+                cw.style, cw.anim_time, cw.time_for_visuals, x0, y0, x1, y1,
                 show_invisible, cw.params.disco, &mut stats,
                 // `Main.shimmerAlpha == 1f` bails out of `DrawBlack`
                 // (`Main.cs:59569`), so the wall black is skipped too.

@@ -4073,7 +4073,9 @@ fn old_draw_background(
     let magma_layer = magma_layer_of(world);
     let rock_top = world.rock_layer as f32 * 16.0 - screen_pos.y + 16.0 + 600.0 - 8.0;
     if rock_layer_px <= (screen_pos.y + 600.0) as f64 && let Some(tex3) = new_tex[3] {
-        let start_y = if (rock_layer_px + screen.y as f64) < ((screen_pos.y - 16.0) as f64) {
+        let rock_screen_bottom = rock_layer_px + (screen.y as f64);
+        let rock_limit = (screen_pos.y - 16.0) as f64;
+        let start_y = if rock_screen_bottom < rock_limit {
             (ieee_remainder(rock_top, tex3.h) - tex3.h) as i32 as f32
         } else {
             rock_top as i32 as f32
@@ -4282,7 +4284,9 @@ fn old_draw_background(
     // `Main.cs:56448-56630`: the magma field (`array[5]`), no cross-fade overlay.
     if magma_layer * 16.0 <= (screen_pos.y + 600.0) as f64 && let Some(tex5) = new_tex[5] {
         let magma_top = magma_layer as f32 * 16.0 - screen_pos.y + 16.0 + 600.0 - 8.0;
-        let start_y = if (magma_layer * 16.0 + screen.y as f64) < ((screen_pos.y - 16.0) as f64) {
+        let magma_screen_bottom = magma_layer * 16.0 + (screen.y as f64);
+        let magma_limit = (screen_pos.y - 16.0) as f64;
+        let start_y = if magma_screen_bottom < magma_limit {
             (ieee_remainder(magma_top, h2) - h2) as i32 as f32
         } else {
             magma_top as i32 as f32

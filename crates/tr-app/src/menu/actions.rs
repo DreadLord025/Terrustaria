@@ -469,6 +469,14 @@ impl Menu {
                     self.pending_cue = Some("Menu_Close");
                     Action::ReturnToWorld
                 }
+                // menuMode 14 Cancel (`Main.cs:49886-49900`,
+                // `CanceledGivingServerPassword` 11 + Disconnect): the
+                // connecting overlay's Cancel — 11 rides `pending_cue`, the
+                // App's `cancel_connect` does the disconnect + lobby reset.
+                Action::CancelConnect => {
+                    self.pending_cue = Some("Menu_Close"); // sound 11
+                    Action::CancelConnect
+                }
                 // No row carries it — the connecting-overlay guard above
                 // `activate` produces it (W4-g22 DOC-SWEEP).
                 // `CanceledGivingServerPassword` (`Main.cs:53337-53343`): the

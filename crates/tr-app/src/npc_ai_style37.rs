@@ -1614,7 +1614,7 @@ pub fn destroyer_family_step_with_net_mode(
             // at the next pushed slot; the tail (j == count) is never a
             // parent and keeps ai[0] = 0.
             if j < count {
-                link.ai[0] = (first_child_idx + j + 1) as f32;
+                link.ai[0] = (first_child_idx + j as usize + 1) as f32;
             }
             npcs.push(link);
         }

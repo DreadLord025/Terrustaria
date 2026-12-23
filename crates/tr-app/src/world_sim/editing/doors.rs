@@ -2774,7 +2774,7 @@ mod tests {
                 let i = app.world.index(20 + dx, row);
                 app.world.tiles[i] = Tile {
                     kind: 11,
-                    frame_x: dx * 18,
+                    frame_x: dx as i16 * 18,
                     frame_y: fy,
                     flags: FLAG_ACTIVE,
                     ..Default::default()
@@ -2787,7 +2787,7 @@ mod tests {
         let fys = [0i16, 18, 34, 50, 66];
         for (col, kind) in [(15u16, 388u16), (18, 389)] {
             for (row, fy) in fys.iter().enumerate() {
-                let i = app.world.index(col, 14 + row as i32);
+                let i = app.world.index(col as i32, 14 + row as i32);
                 app.world.tiles[i] = Tile {
                     kind,
                     frame_x: 0,

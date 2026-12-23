@@ -1308,9 +1308,11 @@ mod tests {
     fn w4_g29_unbreakable_wall_debug_arm_skips_wall_350() {
         let mut w = world(64, 64);
         put(&mut w, 20, 20, 1);
-        w.tiles[w.index(20, 20)].wall = 350;
+        let i0 = w.index(20, 20);
+        w.tiles[i0].wall = 350;
         put(&mut w, 21, 20, 1);
-        w.tiles[w.index(21, 20)].wall = 349;
+        let i1 = w.index(21, 20);
+        w.tiles[i1].wall = 349;
         let solid_fn: fn(u16) -> bool = |k| k == 1;
         let mut inp = inputs(true);
         inp.draw_to_screen = true;

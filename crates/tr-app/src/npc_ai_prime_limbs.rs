@@ -89,7 +89,7 @@
 //! The head-gone despawn's `HitEffect()` (`:28471`/`:28736`/`:28972`)
 //! is the type-128..131 gore arm (`NPC.cs:90678-90721`), which the death
 //! path runs (`npc_hit_effect_d`'s `128..=131` arm); the kill itself is
-//! the hp-0 convention plus `moon_despawn_kill`, so the `checkDead`-only
+//! the C# `hp = -1` sentinel plus `moon_despawn_kill`, so the `checkDead`-only
 //! `DeathSound` cue never plays (the C# deactivates with `active =
 //! false`, `NPC.cs:78998`).
 //!
@@ -269,7 +269,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         npc.ai[2] = 0.0;
     }
     // `:28465-28474` — the head-gone despawn. `life = -1; HitEffect();
-    // active = false` → the port's hp-0 convention plus the
+    // active = false` → the C# `hp = -1` sentinel plus the
     // `moon_despawn_kill` bypass flag: the C#'s `active = false` skips
     // `checkDead` (`:78998`), so the death pass plays no `DeathSound`
     // cue/pitch draw (the HitEffect gore still runs, the 128..=131 arm).
@@ -278,7 +278,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
-            npc.hp = 0;
+            npc.hp = -1;
             npc.moon_despawn_kill = true;
             return;
         }
@@ -560,15 +560,15 @@ pub fn style35_step(
 ) {
     // `:28729` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28730-28739` — the head-gone despawn: `active = false` → the
-    // hp-0 convention plus `moon_despawn_kill`, so the death pass skips
+    // `:28730-28739` — the head-gone despawn: `active = false` →
+    // the C# `hp = -1` sentinel plus `moon_despawn_kill`, so the death pass skips
     // the `DeathSound` cue/draw (the HitEffect gore still runs). Early
     // return = the C#'s fall-through: ai[2] is 10 or ≥ 60, and the else
     // arm returns on `!= 1` anyway.
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
-            npc.hp = 0;
+            npc.hp = -1;
             npc.moon_despawn_kill = true;
             return;
         }
@@ -816,13 +816,13 @@ pub fn style36_step(
 ) {
     // `:28965` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28966-28975` — the head-gone despawn: `active = false` → the
-    // hp-0 convention plus `moon_despawn_kill` (no `DeathSound`
+    // `:28966-28975` — the head-gone despawn: `active = false` →
+    // the C# `hp = -1` sentinel plus `moon_despawn_kill` (no `DeathSound`
     // cue/draw; the HitEffect gore still runs).
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
-            npc.hp = 0;
+            npc.hp = -1;
             npc.moon_despawn_kill = true;
             return;
         }
@@ -1153,7 +1153,7 @@ mod tests {
         let mut n = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         n.ai[0] = -1.0; // the left seat: -(int)-1 = +1
         style34_step(&mut n, &w, &c, &p);
-        assert_eq!(n.hp, 0, "single-player dies at once (:28468)");
+        assert_eq!(n.hp, -1, "single-player dies at once (:28468)");
         assert_eq!(n.sprite_dir, 1, "the flip ran BEFORE the return (:28449)");
         c.net_mode = 2;
         let mut n2 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
@@ -1163,7 +1163,7 @@ mod tests {
             assert!(n2.hp > 0, "{want} is not > 50");
         }
         style34_step(&mut n2, &w, &c, &p);
-        assert_eq!(n2.hp, 0, "60 > 50 (:28468)");
+        assert_eq!(n2.hp, -1, "60 > 50 (:28468)");
     }
 
     /// `NPC.cs:28574-28631` - the hover: the 600-tick advance, the
@@ -1385,13 +1385,13 @@ mod tests {
         style35_step(&mut n2, &w, &c, &p, &mut rng());
         assert_eq!(n2.ai[2], 0.0);
         assert_eq!(n2.ai[3], 1099.0);
-        // The despawn: flip first, hp-0, no further writes.
+        // The despawn: flip first, hp = -1, no further writes.
         let mut cd = ctx();
         cd.head_ai_style = 33; // any non-32 style despawns (:28730)
         let mut n3 = limb(NpcKind::PrimeCannon, 1814.0, 1204.0);
         n3.ai[0] = -1.0;
         style35_step(&mut n3, &w, &cd, &p, &mut rng());
-        assert_eq!(n3.hp, 0);
+        assert_eq!(n3.hp, -1);
         assert_eq!(n3.sprite_dir, 1, "-(int)-1 ran first (:28729)");
         assert_eq!(n3.ai[3], 0.0, "the early return skips the state block");
     }

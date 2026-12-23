@@ -2636,7 +2636,7 @@ pub struct ProjData {
     /// `Projectile.minionSlots` — the per-tick slot budget the pool's
     /// accumulate block adds (`:16719`); 1.0 for the Retanimini (387), 0.0
     /// for the Spazmamini (388) — each slot value is a whole number.
-    pub minion_slots: f32,
+    pub minion_slots: i32,
     /// `Projectile.netImportant` (`:706`'s stock false) — carried on the
     /// summon rows (the plan constraint); the MP bookkeeping consumer is out
     /// of scope (module doc).
@@ -3096,7 +3096,7 @@ pub(crate) fn set_defaults_hostile(kind: u16) -> bool {
 /// `:1288-1300`, 201-205 `:2906-2970`, 527-531 `:6011-6023` — the
 /// `Main.getGoodWorld` arm flips them), the Flying Piggy Bank 525
 /// (`:5993-6000`) and the Cultist Boss Particle 526 (`:6002-6010`). Every
-/// other rowed kind's C# `SetDefaults` sets `friendly = true`; the pool's
+/// other rowed kind's C# `SetDefaults` sets `friendly = true` (the 1118 never does); the pool's
 /// coil / gun-stream flips stay in `spawn_with_data_ai_owned`.
 pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
     !matches!(
@@ -3106,7 +3106,7 @@ pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
             // The 178 confetti bomb (`Projectile.cs:2675-2683`) and the 733
             // toilet effect (`Projectile.cs:7760-7769`) set neither flag:
             // the `:803` reset stands (friendly = false).
-            | CANNON_BOMB | TOILET_EFFECT
+            | CANNON_BOMB | TOILET_EFFECT | 1118 // 1118 (:10506-10519) leaves the :803 reset; AI_067 :50438 resets and :50885-50887 raises it only at ai[0] == 2
     ) && !BOBBER_KINDS.contains(&kind)
 }
 
@@ -7936,11 +7936,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 5172`). The port holds its channel like the drills; the full
             // aiStyle-75 laser AI is a follow-up.
             LASER_DRILL => (10.0, 10.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // `Projectile.cs:5127-5139` — LaserMachinegun (439): 22x22,
-            // aiStyle 75, friendly, `penetrate = -1`, `tileCollide = false`,
-            // `ignoreWater` (the overlay below), magic; the `drawLayer = 7` /
-            // `usesOwnerLight = true` slices ride their kind tables.
-            439 => (22.0, 22.0, 75, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:5140-5150` — LaserMachinegun's bullet (440): 5x5,
+            // aiStyle 1, friendly, alpha 255, extraUpdates 2, timeLeft 600
+            // (the 439 arm's `NewProjectile(..., 440, ...)` child).
+            440 => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // `Projectile.cs:6478-6490` — Arkhalis (595): 68x64, aiStyle 75,
             // friendly, melee, `penetrate = -1`, `tileCollide = false`,
             // `ownerHitCheck` (`set_defaults_owner_hit_check`); the
@@ -8500,13 +8499,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
     let (minion, sentry, minion_slots) = match kind {
         HORNET | FLYING_IMP | TEMPEST | UFO_MINION | STARDUST_CELL | BABY_BIRD
         | SLIME_MINION | DEADLY_SPHERE | ONE_EYED_PIRATE | SOULSCOURGE_PIRATE
-        | PIRATE_CAPTAIN | VAMPIRE_FROG => (true, false, 1.0),
+        | PIRATE_CAPTAIN | VAMPIRE_FROG => (true, false, 1),
         // `Projectile.cs:4741`/`:4757` — the Twins' minions: Retanimini takes
         // one slot, Spazmamini none (a06-d098-2).
-        RETANIMINI => (true, false, 1.0),
-        SPAZMAMINI => (true, false, 0.0),
+        RETANIMINI => (true, false, 1),
+        SPAZMAMINI => (true, false, 0),
         STARDUST_GUARDIAN | STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3 | ABIGAIL => {
-            (true, false, 0.0)
+            (true, false, 0)
         }
         // S1-P-i25: the summon-staff minions' missing identification rows —
         // every one a full slot (`minionSlots = 1f`, the cited `SetDefaults`
@@ -8514,18 +8513,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         // `Projectile.cs:6778`; a06-d098-2), the head/tail (625/628) zero (the
         // slot block excludes them, `:16709`).
         191 | 192 | 193 | 194 | 317 | 390 | 391 | 392 | 755 | 831 | 864 | 946 | 951
-        | 970 | 1022 | 1093 | 1094 | 1112 | 1113 | 1118 | 1119 => (true, false, 1.0),
-        STARDUST_DRAGON_HEAD | STARDUST_DRAGON_TAIL => (true, false, 0.0),
+        | 970 | 1022 | 1093 | 1094 | 1112 | 1113 | 1118 | 1119 => (true, false, 1),
+        STARDUST_DRAGON_HEAD | STARDUST_DRAGON_TAIL => (true, false, 0),
         // `Projectile.cs:6778` — the Stardust Dragon's body segments: 626 one
         // slot, 627 unset (a06-d098-2).
-        STARDUST_DRAGON_BODY_1 => (true, false, 1.0),
-        STARDUST_DRAGON_BODY_2 => (true, false, 0.0),
+        STARDUST_DRAGON_BODY_1 => (true, false, 1),
+        STARDUST_DRAGON_BODY_2 => (true, false, 0),
         FROST_HYDRA | QUEEN_SPIDER | MOONLORD_TURRET | RAINBOW_CRYSTAL | FLAME_BURST_TOWER_1
         | FLAME_BURST_TOWER_2 | FLAME_BURST_TOWER_3 | BALLISTRA_TOWER_1 | BALLISTRA_TOWER_2
         | BALLISTRA_TOWER_3 | LIGHTNING_AURA_1 | LIGHTNING_AURA_2 | LIGHTNING_AURA_3
         | EXPLOSIVE_TRAP_1 | EXPLOSIVE_TRAP_2 | EXPLOSIVE_TRAP_3 | HOUNDIUS_SHOOTIUS
-        | DEAD_CELLS_BARNACLE => (false, true, 0.0),
-        _ => (false, false, 0.0),
+        | DEAD_CELLS_BARNACLE => (false, true, 0),
+        _ => (false, false, 0),
     };
     Some(ProjData {
         w,
@@ -9325,7 +9324,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     // 927 `:8835-8843`, 1000 `:9545-9552`, 1012 `:9678-9684`,
                     // 1052 `:10031-10038`, 1111 `:10409-10416`).
                     | 19 | 118 | 119 | 182 | 301 | 306 | 307 | 320 | 333 | 383
-                    | 483 | 484 | 497 | 504 | 595 | 611 | 684 | 735 | 867
+                    | 483 | 497 | 504 | 595 | 611 | 684 | 735 | 867
                     | 902 | 927 | 1000 | 1012 | 1052 | 1111
             ),
         ranged: matches!(

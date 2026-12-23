@@ -1284,7 +1284,7 @@ mod tests {
         assert_eq!(d.penetrate, -1);
         assert_eq!(d.time_left, 18000, "timeLeft *= 5");
         assert!(d.minion && !d.sentry);
-        assert_eq!(d.minion_slots, 1.0);
+        assert_eq!(d.minion_slots, 1);
         assert!(d.uses_id_static_immunity);
         assert_eq!(d.id_static_hit_cooldown, 12);
         assert!(d.net_important);

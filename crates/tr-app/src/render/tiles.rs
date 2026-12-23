@@ -1952,6 +1952,7 @@ pub(crate) fn draw_tiles(
             light,
             style,
             anim_time,
+            params.time_for_visuals,
             scratch.gfx_quality,
             area.first_tile_x,
             area.first_tile_y,
@@ -5432,6 +5433,8 @@ pub(crate) fn draw_wall_layer(
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
+    // c20901/p01971: `Main.timeForVisualEffects` (see `draw_wall_layer_with_sight`).
+    time_for_visuals: f64,
     x0: i32,
     y0: i32,
     x1: i32,
@@ -5455,6 +5458,7 @@ pub(crate) fn draw_wall_layer(
         light,
         style,
         anim_time,
+        time_for_visuals,
         // `Main.gfxQuality` defaults to `1f` (`Main.cs:1036`); the split-layer/
         // capture wrappers carry no live adaptive value, so pass the C#
         // default (the old hardcoded 0.0 was the lowest tier, not the
@@ -5537,6 +5541,9 @@ pub(crate) fn draw_wall_layer_with_sight(
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
+    // c20901/p01971: `Main.timeForVisualEffects` for the 347 wall-shimmer
+    // glitter (`GlowMask[361]`); threaded from `LightParams::time_for_visuals`.
+    time_for_visuals: f64,
     gfx_quality: f32,
     x0: i32,
     y0: i32,
@@ -5684,7 +5691,7 @@ pub(crate) fn draw_wall_layer_with_sight(
                     32,
                     32,
                 ) {
-                    let tve = params.time_for_visuals as f32;
+                    let tve = time_for_visuals as f32;
                     let pos = [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0];
                     if flat {
                         let col = wall_shimmer_glitter_rgba(tx, ty, tve);

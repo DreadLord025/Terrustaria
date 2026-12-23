@@ -345,7 +345,7 @@ mod tests {
             tile_collide: d.tile_collide,
             ignore_water: d.ignore_water,
             alpha: d.alpha,
-            ai: [0.0, 0.85, 0.0, 0.0],
+            ai: [0.0, 0.85, 0.0],
             ..Default::default()
         }
     }

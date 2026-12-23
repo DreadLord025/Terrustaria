@@ -2838,9 +2838,9 @@ fn doll_proj_passes(
     match kind {
         // `Main.cs:32956-32959`: GlowMask[35] transparent glow overlay.
         439 => {
-            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_35", 0, 0, fw as u32, fh as u32) {
+            if let Some(guv) = cx.lookups.glow_uv("Glow_35", 0, 0, fw as u32, fh as u32) {
                 out.push(doll_proj_layer(
-                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    d.center, d.rotation, d.scale, guv, fw, fh,
                     tint([255, 255, 255, 0]), flip,
                 ));
             }
@@ -2855,9 +2855,9 @@ fn doll_proj_passes(
         }
         // `Main.cs:32967-32970`: GlowMask[192] (alpha 127).
         615 => {
-            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_192", 0, 0, fw as u32, fh as u32) {
+            if let Some(guv) = cx.lookups.glow_uv("Glow_192", 0, 0, fw as u32, fh as u32) {
                 out.push(doll_proj_layer(
-                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    d.center, d.rotation, d.scale, guv, fw, fh,
                     tint([255, 255, 255, 127]), flip,
                 ));
             }
@@ -2865,9 +2865,9 @@ fn doll_proj_passes(
         // `Main.cs:32971-32980`: GlowMask[200] (alpha 127); the Extra[65]
         // ring needs `localAI[0] > 0` (0 on the unticked dummy).
         630 => {
-            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_200", 0, 0, fw as u32, fh as u32) {
+            if let Some(guv) = cx.lookups.glow_uv("Glow_200", 0, 0, fw as u32, fh as u32) {
                 out.push(doll_proj_layer(
-                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    d.center, d.rotation, d.scale, guv, fw, fh,
                     tint([255, 255, 255, 127]), flip,
                 ));
             }

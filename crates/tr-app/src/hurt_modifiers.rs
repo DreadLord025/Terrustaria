@@ -496,7 +496,7 @@ pub fn drain_football(
     // subtracts the 861 half-box after `SetDefaults` (`Projectile.cs:10943-
     // 10944`, box 10x10 at `:8317-8324`); the raw `spawn` writes `pos` as-is.
     let spawn_pos = glam::Vec2::new(cx - 5.0, cy - 5.0);
-    let spawn_return = |pool: &mut ProjectilePool, stack: i32| {
+    let spawn_return = |pool: &mut ProjectilePool, stack: u32| {
         if let Some(idx) = pool.spawn(
             861,
             owner,
@@ -900,6 +900,7 @@ mod tests {
         p.buffs.master_mode = true;
         let mut pool = ProjectilePool::new();
         let mut rng = ScriptRng::with_rolls(&[1, 1, 0, 0, 0]);
+        let r = req(&p, 10);
         drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, true, &mut rng);
         assert_eq!(pool.slots()[0].damage, 26, "13 ×2 master, not ×1.5");
     }

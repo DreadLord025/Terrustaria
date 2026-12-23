@@ -1184,7 +1184,7 @@ impl App {
         // mouseY > 20 && mouseY < (int)(20f + 280f * 0.85)` — STRICT on all
         // four sides over the int-truncated pointer (`in_rect` is inclusive
         // on the left/top edges).
-        let grid_rect = [20.0, 20.0, 560.0 * 0.85, 280.0 * 0.85];
+        let grid_rect: [f32; 4] = [20.0, 20.0, 560.0 * 0.85, 280.0 * 0.85];
         let pointer = self.hud_pointer();
         let (px, py) = (pointer.x.trunc() as i32, pointer.y.trunc() as i32);
         let (gx, gy) = (grid_rect[0].trunc() as i32, grid_rect[1].trunc() as i32);

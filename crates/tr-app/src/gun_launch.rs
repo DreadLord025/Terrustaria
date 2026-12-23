@@ -1335,16 +1335,29 @@ mod tests {
             .collect();
         assert_eq!(bullets.len(), before + 1, "one released bullet");
         let b = bullets.last().unwrap();
-        // The release aims from the bubble's CENTRE toward the mouse (+x here)
-        // at localAI[1]=12. The released musket ball (14) itself has
-        // `extraUpdates = 1` and flies 2 sub-steps in this same update, so its
-        // velocity is no longer the pristine release value — pin the DIRECTION
-        // (+x, the mouse is right of the bubble) and that it moved right, and
-        // the carried damage. The exact release speed is the hook's
-        // `normalize(mouse − center) * localAI[1]` (`:74810-74812`).
-        assert!(b.vel.x > 0.0, "the release flies toward the mouse (+x)");
-        assert!(b.pos.x > cursor.x - 100.0, "the bullet moved right from the bubble");
+        // The release aims from the bubble's CENTRE toward the mouse
+        // (`:74810-74812`): bubble pos (cursor.x-100, cursor.y) + its 10x10 box
+        // gives Center = (cursor.x-95, cursor.y+5), so the release velocity is
+        // normalize((95, -5)) * 12 = (11.9834, -0.6307). A fresh type-14 ball
+        // (4x4) spawns at Center - (2, 2) = (cursor.x-97, cursor.y+3). Its
+        // extraUpdates=1 runs 2 sub-steps this same update, but type 14 is on
+        // the flag3=false skip list (`ai[0]` never increments), so the
+        // ai[0]>=15 gravity arm never fires: the velocity stays the pristine
+        // release value and the position advances by 2 release steps.
+        let center = Vec2::new(cursor.x - 100.0 + 5.0, cursor.y + 5.0);
+        let release_vel = (cursor - center).normalize_or_zero() * 12.0;
+        assert_eq!(b.vel.x.to_bits(), release_vel.x.to_bits(), "release velocity x");
+        assert_eq!(b.vel.y.to_bits(), release_vel.y.to_bits(), "release velocity y");
+        let (mut ex, mut ey) = (center.x - 2.0, center.y - 2.0);
+        ex += release_vel.x;
+        ey += release_vel.y;
+        ex += release_vel.x;
+        ey += release_vel.y;
+        assert!((b.pos.x - ex).abs() < 1e-4, "post-2-sub-step x: {} vs {ex}", b.pos.x);
+        assert!((b.pos.y - ey).abs() < 1e-4, "post-2-sub-step y: {} vs {ey}", b.pos.y);
         assert_eq!(b.damage, 45, "the bubble's damage carries");
+        assert_eq!(b.knock_back, 3.0, "the bubble's knockback carries");
+        assert_eq!(b.owner, app.local_id as u8, "the bubble's owner carries");
         app.projectiles = pool;
     }
 }

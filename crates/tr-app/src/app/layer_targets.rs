@@ -621,7 +621,8 @@ fn render_one_layer(
             let area = layer_draw_area(frame.world, layer_cam, cam.zoom, layer_screen);
             crate::render::tiles::draw_wall_layer_with_sight(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
-                frame.style, frame.anim_time, frame.scratch.gfx_quality,
+                frame.style, frame.anim_time, frame.params.time_for_visuals,
+                frame.scratch.gfx_quality,
                 area.first_tile_x, area.first_tile_y,
                 area.last_tile_x, area.last_tile_y,
                 frame.show_invisible_blocks, frame.params.disco, stats, false,
@@ -743,10 +744,10 @@ fn draw_tile_pass(
         camera,
         zoom,
         screen,
-        frame.params,
         // The gated layer path recomputes its light map on every callback
         // (the fused 4-state engine cycle lives in the default path).
         true,
+        frame.params,
         &mut ess_scale,
         &mut ess_dir,
         frame.light,

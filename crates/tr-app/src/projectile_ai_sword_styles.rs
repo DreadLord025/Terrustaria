@@ -1681,7 +1681,7 @@ mod tests {
             .spawn_with_data_ai_owned(972, 0, 1600.0, 800.0, 1.0, 0.0, 50, 5.0, 1.0, 20.0)
             .expect("the 972 row gates the spawn (d19's rows feed T5)");
         pool.set_ai2(slot, 1.0);
-        assert_eq!(pool.slots()[slot].ai, [1.0, 20.0, 1.0, 0.0], "the payload rides");
+        assert_eq!(pool.slots()[slot].ai, [1.0, 20.0, 1.0], "the payload rides");
         let mut rng = census();
         ai_nights_edge(&mut pool.slots_mut()[slot], &w, Some(&mut pl), 0, &mut rng);
         let p = &pool.slots()[slot];

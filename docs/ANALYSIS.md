@@ -256,11 +256,11 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   (unreachable through the app вЂ” the fix-up turns it to air first); the latent
   `> 8000`-chest count asymmetry between the writer's `i16` count and the displacement
   pass; a non-40 `maxItems` chest is not threaded into the click hit-test.
-- **NPCs**: a `SavesAndLoads` tower record (422/507/493/517) is parsed, its bytes
-  consumed and the entity discarded (no ported kind is a tower); the `version < 251`
+- **NPCs**: a `SavesAndLoads` tower record (422/507/493/517) instantiates its
+  live lunar-tower kind (M4-NPC); the `version < 251`
   recompute of the eight `unlocked*Spawn` flags is ported by the app loader once the
-  town list is materialised (`WorldFile.cs:2943-2953`); a homeless record's stale home
-  coordinates are not carried into live state.
+  town list is materialised (`WorldFile.cs:2977-2987`); a homeless record's stale home
+  coordinates are carried raw beside the `homeless` flag, as `LoadNPCs`/`SaveNPCs` do.
 - **Tile entities**: the dummy's and the logic sensor's payloads are carried from the
   file even though nothing reads their runtime halves; the display doll's payload is
   carried too since S1-L-7a (`TEDisplayDoll.WriteExtraData` `TEDisplayDoll.cs:157-213`
@@ -77088,6 +77088,15 @@ theirs keeps 141 (no local arm); the merged list is
 `[156, 164, 169, 206]`. No behaviour gap remains — cross-note comments
 on the 707/698 rows + the pin, one compose witness
 (`the_707_and_698_rows_match_the_d14_landed_values`).
+**Recorded deviation — the `ai_monk_staff` absent-player orphan kill.**
+C# `AI_140_MonkStaffT1` (`Projectile.cs:70482-70672`) always indexes
+`Main.player[owner]` (a default inactive `Player` has `dead == false`)
+and only kills on `player.dead` (`:70493-70497`); it has NO absent-player
+branch (with an inactive default owner it runs the swing to `ai[0] >= 50`).
+The port's `player: Option<&Player>` `None` arm kills the projectile
+immediately (the flail orphan-kill precedent); the
+`the_dead_and_orphan_kills` witness labels it a port convention/deviation,
+not C# AI_140 behaviour.
 **The starfallBoost pins-1 fold — LANDED.** The census corrected the
 task's premise: the C# `Star.starfallBoost` is NOT derived from
 `WorldGen.meteorShowerCount`. Its ONLY writers are `Star.NightSetup`

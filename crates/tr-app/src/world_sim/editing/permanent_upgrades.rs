@@ -348,11 +348,10 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         prefix,
         stack,
         favorite,
-        &mut |moved| {
+        &mut |_moved, _added, _merged| {
             // One chime + one notify per accepted slot (`:39834`/`:39844`,
             // the `world_sim/items.rs` pickup convention).
             audio.play_pickup_sound(false, rngs.stream(crate::app::RngKey::UpdatePlayers));
-            let _ = moved;
             let _ = achievements.notify(crate::achievements::CondKind::ItemPickup(kind));
         },
     );

@@ -2566,7 +2566,12 @@ pub(crate) struct CaptureBgOverride {
     pub view_top: f32,
     pub screen_logical: Vec2,
     pub scale: f32,
+    /// The framebuffer translation of the capture transform (`Main.cs:58391`/
+    /// `:58412`/`:58418`): the batch maps `logical -> origin + scale * logical`.
     pub origin: Vec2,
+    /// The logical `Main.screenPosition` = `worldRect.TopLeft()` (`:58419`),
+    /// i.e. the head's screen-relative logical origin.
+    pub screen_tl: Vec2,
     pub vertical_parallax_override: Option<f32>,
     pub sc_adj: Option<f32>,
 }
@@ -2659,11 +2664,19 @@ pub(crate) fn draw_surface_bg(
             Some(ov) => {
                 let logical = ov.screen_logical;
                 (
-                    ov.origin + logical * (ov.scale * 0.5),
-                    1.0 / ov.scale,
+                    // The capture transform maps the logical layout `p`
+                    // (screen-relative px under `screen_tl`) to
+                    // `fb = origin + scale * p` (`Main.cs:58391`/`:58412`/
+                    // `:58418`). The batch keeps the plain logical view triple
+                    // (`screen_tl`, zoom 1, `logical`) and the caller renders it
+                    // with `render_back(cam = screen_tl - (origin - FB/2)/scale,
+                    // zoom = scale)`, which turns each pushed logical `p` into
+                    // exactly `origin + scale * p`.
+                    ov.screen_tl + logical * 0.5,
+                    1.0,
                     logical,
                     ov.view_top,
-                    ov.origin,
+                    ov.screen_tl,
                     logical,
                     ov.vertical_parallax_override,
                     ov.sc_adj,

@@ -694,7 +694,7 @@ pub fn apply(
     // ones from the matching inventory items.
     for i in 0..projectiles.slots().len() {
         let p = &projectiles.slots()[i];
-        if p.active && p.owner == my_player && p.minion_slots > 0.0 {
+        if p.active && p.owner == my_player && p.minion_slots > 0 {
             projectiles.kill(i);
         }
     }

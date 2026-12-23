@@ -3322,6 +3322,10 @@ fn front_keyboard_cancel(app: &mut App) {
 // HandleClick` (`UserInterface.cs:247-255`) fires a click only when the pressed
 // element's `ContainsPoint` is true on release; one shared id per screen would
 // let a press on A released over B activate B, so every control gets its own.
+/// `UIWorldGenDebug`'s search box and cancel cross (`UIWorldGenDebug.cs:1026-
+/// 1042`, `UIWrappedSearchBar.cs:136-151`) — the two `OnLeftClick` targets.
+const WGD_SEARCH_BOX: u32 = 5000;
+const WGD_SEARCH_CANCEL: u32 = 5001;
 const RP_BACK_ID: u32 = 4002;
 const RP_OPEN_FOLDER_ID: u32 = 4003;
 const RP_ROW_BASE: u32 = 10000;
@@ -4680,6 +4684,22 @@ impl App {
                     }
                     ui::secret_seeds_list::Click::Apply => Some(SECRET_SEEDS_APPLY),
                     ui::secret_seeds_list::Click::None => None,
+                }
+            }
+            FrontScreen::WorldLoad(_) => {
+                // `UIWorldGenDebug`'s search bar (`UIWorldGenDebug.cs:1026-
+                // 1042`, c23651/c23652): the box and the cancel cross are
+                // distinct elements (`UIWrappedSearchBar.cs:136-151`), so the
+                // pointer machine's `LastClicked` compare fires `ClickEvent`
+                // for them on release (the search bar/appended before the list).
+                if self.worldgen_debug_open {
+                    match ui::worldgen_debug::click_at(screen, self.front_pointer()) {
+                        ui::worldgen_debug::SearchClick::Search => Some(WGD_SEARCH_BOX),
+                        ui::worldgen_debug::SearchClick::Cancel => Some(WGD_SEARCH_CANCEL),
+                        ui::worldgen_debug::SearchClick::None => None,
+                    }
+                } else {
+                    None
                 }
             }
             _ => None,

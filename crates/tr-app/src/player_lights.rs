@@ -1370,6 +1370,8 @@ mod tests {
             blind: false,
             blackout: false,
             headcovered: false,
+            net_mode: 0,
+            my_player: 0,
         }
     }
 

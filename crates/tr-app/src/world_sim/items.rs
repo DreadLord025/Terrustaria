@@ -3709,7 +3709,7 @@ mod spawn_rng_tests {
         // The coin was (partly) sucked into the NPC's extraValue.
         let sucked = app.npcs[0].extra_value;
         assert!(sucked > 0, "the revenge share ran");
-        assert!(sucked <= 10 * registry::coin_value(71), "at most the stack");
+        assert!((sucked as u64) <= 10 * registry::coin_value(71), "at most the stack");
         // The twin: the share draws (Next(50,76), then copper's Next(51)),
         // then `NPC.moneyPing`'s case-38 pair (Next(5) slot, Next(-40,41)
         // pitch — `NPC.cs:91318`, the same UpdateItems stream), then the

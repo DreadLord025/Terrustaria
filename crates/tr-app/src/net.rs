@@ -19338,6 +19338,7 @@ mod tests {
                 section_x,
                 section_y,
             } => assert_eq!((section_x, section_y), (21, 7)),
+            other => panic!("expected 159, got {:?}", other.msg_id()),
         }
     }
 

@@ -1068,18 +1068,18 @@ mod tests {
         assert_eq!(visible_row_count(&f, "terrain"), 1);
         assert_eq!(visible_row_count(&f, "zzz-no-such-pass"), 0);
         let screen = Vec2::new(1600.0, 900.0);
-        let box = search_box_rect(l.search_bar);
+        let sb = search_box_rect(l.search_bar);
         assert_eq!(
-            click_at(screen, Vec2::new(box[0] + 20.0, box[1] + 14.0)),
+            click_at(screen, Vec2::new(sb[0] + 20.0, sb[1] + 14.0)),
             SearchClick::Search
         );
-        let cancel = search_cancel_rect(box);
+        let cancel = search_cancel_rect(sb);
         assert_eq!(
             click_at(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)),
             SearchClick::Cancel
         );
         assert_eq!(click_at(screen, Vec2::new(800.0, 500.0)), SearchClick::None);
-        assert!(search_box_hit(screen, Vec2::new(box[0] + 20.0, box[1] + 14.0)));
+        assert!(search_box_hit(screen, Vec2::new(sb[0] + 20.0, sb[1] + 14.0)));
         assert!(!search_box_hit(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)));
     }
 }

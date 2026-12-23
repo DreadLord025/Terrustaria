@@ -1911,7 +1911,7 @@ mod tests {
     fn w4_d10_s91_the_fade_kills_at_095_and_the_ai_grows() {
         let mut p = proj(496);
         p.local_ai[0] = 0.94;
-        p.ai = [1.0, 0.0, 0.0, 0.0];
+        p.ai = [1.0, 0.0, 0.0];
         ai_shadowflame(&mut p);
         // 0.94 >= 0.1 → +0.025 → 0.965 >= 0.95 → dead.
         assert!(!p.active);
@@ -1920,7 +1920,7 @@ mod tests {
         assert!((p.ai[0] - 1.05).abs() < 1e-6, "the 1.05 growth");
         // The 16 cap normalizes.
         let mut q = proj(496);
-        q.ai = [20.0, 0.0, 0.0, 0.0];
+        q.ai = [20.0, 0.0, 0.0];
         ai_shadowflame(&mut q);
         assert!((q.vel.length() - 16.0).abs() < 1e-4);
     }
@@ -2812,7 +2812,7 @@ mod tests {
                 pool.spawn_hostile_ai(526, Vec2::new(1600.0, 800.0), Vec2::new(5.0, 0.0), 0, 0.0, 1704.0, 804.0)
             }
             .expect("the 526 row is d10's, live");
-            assert_eq!(pool.slots()[slot].ai, [1704.0, 804.0, 0.0, 0.0], "the packed target");
+            assert_eq!(pool.slots()[slot].ai, [1704.0, 804.0, 0.0], "the packed target");
             assert_eq!(pool.slots()[slot].damage, 0, "the visual marker");
             let mut rng = tr_core::tile_light::FastRandom::new(7);
             let mut path = Vec::new();
