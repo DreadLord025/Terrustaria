@@ -319,6 +319,7 @@ pub fn draw_screen(
     search: &str,
     scroll: f32,
     mouse: Vec2,
+    pulse: super::UiPulse,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -345,7 +346,7 @@ pub fn draw_screen(
         let Some(&row) = rows.get(first + slot) else { break };
         let rect = row_rect(&list, first + slot);
         let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
-        draw_row(r, lookups, shifted, &entries[row], in_rect(mouse, shifted));
+        draw_row(r, lookups, shifted, &entries[row], in_rect(mouse, shifted), pulse);
     }
     r.pop_clip();
 
@@ -496,6 +497,7 @@ fn draw_row(
     rect: [f32; 4],
     entry: &LoadoutEntry,
     hover: bool,
+    pulse: super::UiPulse,
 ) {
     let (bg, border) = if hover {
         (ROW_HOVER_BG, ROW_HOVER_BORDER)
@@ -524,7 +526,7 @@ fn draw_row(
     for (g, items) in groups.iter().enumerate() {
         for (i, item) in items.iter().enumerate() {
             let center = icon_center(&inner, g, i, items.len());
-            super::slot::draw_item_icon_32(r, lookups, item, center);
+            super::slot::draw_item_icon_32_pulse(r, lookups, item, center, pulse);
         }
     }
 }

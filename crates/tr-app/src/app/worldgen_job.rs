@@ -370,9 +370,11 @@ impl WorldGenJob {
                     crimson,
                 };
                 let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
-                let (mut world, outcome) = tr_core::worldgen::generate_with_progress(
+                let mut chest_prefix_sweep = crate::chest_gen::chest_prefix_sweep_hook();
+                let (mut world, outcome) = tr_core::worldgen::generate_with_progress_and_sweep(
                     &opts,
                     Some(&mut chest_stock),
+                    Some(&mut chest_prefix_sweep),
                     &mut hook,
                 );
                 // `GenerateWorld`'s finally clears `isGeneratingOrLoadingWorld`

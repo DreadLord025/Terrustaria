@@ -974,8 +974,8 @@ pub fn draw_hud(
     mouse_item: &ItemSlot,
     mouse_pos: Vec2,
     cursor_state: &cursor::CursorState,
-    // `Main.MouseBorderColor` (`Main.cs:66514`) — the thick-cursor ring
-    // tint and the `Main.ThickMouse` gate (`Main.cs:2599`), threaded into
+    // `Main.MouseBorderColor` (`Main.cs:278`) — the thick-cursor ring
+    // tint and the `Main.ThickMouse` gate (`Main.cs:2798`), threaded into
     // the layer-36/38 cursor passes (`cursor::draw_thick_cursor_smart`).
     mouse_border_color: [u8; 4],
     // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`): the
@@ -2042,11 +2042,10 @@ pub fn draw_hud(
         // `guide_mode` stays off, and a fresh character has neither expert mode
         // nor the creative inventory unblocked.
         if crafting_open {
-            // `NewCraftingUI.UpdateContents` (`:604-607`) narrows the shown
-            // grid through the `EntryFilterer` — the tab set AND the search
-            // query (`ItemFilters.BySearch`). Filter once here and pass the
-            // survivors to both `crafting::draw` (which no longer re-filters)
-            // and the hover tooltip's `hit_test`.
+            // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:596-617`): the
+            // persistent `_filteredRecipes` list carries the FitsFilter
+            // survivors (tab + search + station filter at creation); the search
+            // pass is a no-op for a stable query and keeps the draw/witness seam.
             let search = crafting::search_text();
             let craft_shown_filtered =
                 crafting::search_shown_with(craft_shown, &search, &base_tooltip_ctx);

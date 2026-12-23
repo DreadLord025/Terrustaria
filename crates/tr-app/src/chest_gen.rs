@@ -2127,6 +2127,8 @@ mod tests {
             lava_line: w.lava_line,
             silver_is_tungsten: w.ore_tiers.silver == 168,
             ore_tiers: w.ore_tiers,
+            get_good: stock.get_good,
+            anniversary: stock.anniversary,
         };
         stock.stock(&ev, rng)
     }
@@ -4186,6 +4188,8 @@ mod tests {
             lava_line,
             silver_is_tungsten: false,
             ore_tiers: w.ore_tiers,
+            get_good: false,
+            anniversary: false,
         };
         // Remix: 100 < 342 < 500 → flag24 true even though lava_line (500)
         // is above 342 (the classic predicate would be false).
@@ -4771,6 +4775,8 @@ mod tests {
             lava_line: w.lava_line,
             silver_is_tungsten: false,
             ore_tiers: w.ore_tiers,
+            get_good: false,
+            anniversary: false,
         };
         let rows = stock.stock(&ev, &mut rng);
         assert!(

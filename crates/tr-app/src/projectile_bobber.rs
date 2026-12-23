@@ -803,4 +803,29 @@ mod tests {
         assert_eq!(p3.vel.x, 4.0, "the unblocked X holds");
         assert!((p3.vel.y - -1.8).abs() < 1e-6, "the blocked Y reflects");
     }
+
+    /// `Projectile.cs:54670-54675` and `:54583`/`:54587-54602` — a shimmer-wet
+    /// bobber queues the owner's Shimmered grant every wet+shimmer tick; a
+    /// foreign-owned slot is not driven by the local player's snapshot.
+    #[test]
+    fn the_shimmer_wet_bobber_queues_the_shimmered_buff() {
+        let mut w = world();
+        let i = w.index(6, 6);
+        w.tiles[i].liquid = 255;
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+        let mut rng = FastRandom::new(1);
+        let ins = inputs();
+        let mut p = bobber(100.0, 100.0);
+        bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0);
+        assert!(p.shimmer_wet, "the wet probe saw shimmer");
+        assert!(p.wants_shimmered_buff, "the Shimmered grant intent is set");
+        // Foreign owner: the local snapshot must not kill or fish it.
+        let mut q = bobber(100.0, 100.0);
+        q.owner = 3;
+        let mut ins_kill = inputs();
+        ins_kill.held_pole_power = 0;
+        assert!(bobber_step(&mut q, &w, Some((100.0, 100.0)), &ins_kill, &mut rng, &|_, _| 0));
+        assert!(q.active, "a foreign bobber is not killed by the local snapshot");
+        assert!(!q.wants_shimmered_buff);
+    }
 }

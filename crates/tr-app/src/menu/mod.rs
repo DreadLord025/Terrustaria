@@ -479,13 +479,19 @@ pub struct Menu {
     /// `Main.textBlinkerState` (`Main.cs:2289`): `1` draws the `|` cursor and
     /// nudges the row one pixel right (`array5[1] = 1`).
     pub blink_on: bool,
-    /// `Main.MenuServerMode & ServerMode.Lobby` (`Main.cs:50085`; the static
-    /// itself is `:1462`, `ServerMode.Lobby | ServerMode.FriendsCanJoin`)
-    /// — the one menuMode 889 flag the non-Steam screen shows. A plain
-    /// `Main` static, not a `config.json` setting. Seeded `true` like the
-    /// C# static's Lobby bit (AUDIT 3 c0754); the FriendsCanJoin /
-    /// FriendsOfFriends bits are not modelled yet (F184 c0767).
+    /// `Main.MenuServerMode & ServerMode.Lobby` (`Main.cs:50071-50153`; the
+    /// static itself is `:1462`, `ServerMode.Lobby | ServerMode.FriendsCanJoin`)
+    /// — menu state of the menuMode 889 screen, not a `config.json` setting.
+    /// Seeded `true` like the C# static's Lobby bit (AUDIT 3 c0754).
     pub server_lobby: bool,
+    /// `Main.MenuServerMode & ServerMode.FriendsCanJoin` (`Main.cs:50097`,
+    /// `:50133-50136`): toggled by row 2 of menuMode 889. Seeded `true` from
+    /// the `:1462` default `Lobby | FriendsCanJoin`.
+    pub server_friends_can_join: bool,
+    /// `Main.MenuServerMode & ServerMode.FriendsOfFriends` (`Main.cs:50100`,
+    /// `:50137-50140`): toggled by row 3 of menuMode 889. Seeded `false`
+    /// (`Main.cs:1462` does not set it).
+    pub server_friends_of_friends: bool,
     pub error: Option<String>,
     pub connecting: bool,
     /// W4-g22 DOC-SWEEP — the failed world's path, parked by the load

@@ -1555,6 +1555,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // the save's native v7 section (`SaveChests`, `WorldFile.cs:1606-1676`).
     let remix = flags.contains(tr_core::seeds::SeedFlags::REMIX);
     let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
+    let mut chest_prefix_sweep = crate::chest_gen::chest_prefix_sweep_hook();
     // c0429 (sync path, follow-up of F383): `WorldFile.CreateMetadata`
     // (`WorldFile.cs:600-608`) stamps `CreationTime = DateTime.Now` (`:604`),
     // the generator version and the GUID at creation start —
@@ -1568,7 +1569,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     let mut identity = tr_core::wld::identity_rng();
     let mut created = tr_core::world::World::new(String::new(), 1, 1);
     tr_core::wld::stamp_created_identity(&mut created, &mut identity);
-    let mut world = tr_core::worldgen::generate_with_chest_stock(
+    let mut world = tr_core::worldgen::generate_with_chest_sweep(
         &tr_core::worldgen::GenOptions {
             name: name.to_string(),
             width,
@@ -1587,6 +1588,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
             micro_flags,
         },
         Some(&mut chest_stock),
+        Some(&mut chest_prefix_sweep),
     );
     // `generate` seeds its noise/RNG but leaves `World::new`'s `seed: 0` —
     // the header records the draft's (`save.rs:61`'s `world.seed` write).

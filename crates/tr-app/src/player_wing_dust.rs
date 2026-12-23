@@ -1198,6 +1198,7 @@ mod tests {
             mounted_cx: 310.0,
             mounted_cy: 621.0,
             blind: false,
+            no_light_emittance: false,
         }
     }
 

@@ -846,7 +846,7 @@ fn effective_list(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
     [l.list[0], l.list[1], l.list[2] - if can_scroll { 25.0 } else { 0.0 }, l.list[3]]
 }
 
-/// The effective list-container box (`_uiListRect`, `:307-315`): the
+/// The effective list-container box (`_uiListRect`, `:310-318`): the
 /// `ListBackground` and the scissor parent both shrink 25 px while attached.
 fn effective_container(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
     [
@@ -859,9 +859,9 @@ fn effective_container(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
 
 /// One click. `Publicity`/`Tag`/`Disclaimer` are the
 /// `GroupOptionButton<bool>` handlers (`ClickPublicityOption`/`ClickTagOption`
-/// `:473-489`; the disclaimer is the same control, `:216`), and the caller
+/// `:478-494`; the disclaimer is the same control, `:216`), and the caller
 /// plays their `LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`).
-/// `Preview` is `Click_SetPreviewImage`'s sound 10 (`:203-207`).
+/// `Preview` is `Click_SetPreviewImage`'s sound 10 (`:206-210`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormClick {
     Back,
@@ -886,10 +886,11 @@ pub const HIT_TAG_BASE: u32 = 0x7720;
 pub const HIT_SCROLLBAR: u32 = 0x7730;
 
 /// The unique id of the hovered form element, or `None`. The scrollbar's
-/// HANDLE is the hover target (`UIScrollbar.cs:113-120` sets
+/// HANDLE is the hover target (`UIScrollbar.cs:114-121` sets
 /// `_isHoveringOverHandle` from `handleRectangle.Contains`), so the empty
-/// track plays no enter tick; a track click still jumps through `click_at`'s
-/// scrollbar press path.
+/// track plays no enter tick; a track click is no `click_at` branch — it
+/// jumps through `App::front_workshop_scrollbar_press` (`app/flow.rs`, the
+/// `UIScrollbar.LeftMouseDown` `:127-145` port).
 pub fn hit_id(
     l: &FormLayout,
     tag_count: usize,
@@ -930,15 +931,17 @@ pub fn click_at(
         return Some(FormClick::Back);
     }
     let can_scroll = l.content_height > l.list[3];
-    // The attached bar is its own `evt.Target` (`UIScrollbar.cs:126-143`);
-    // the rows' effective box stops 25 px short so its column cannot hit a
-    // tag/plate. K9-6 review.
+    // The attached bar is its own `evt.Target` (`UIScrollbar.cs:127-145`), so
+    // its presses skip the rows: `App::front_workshop_scrollbar_press`
+    // (`app/flow.rs`) owns the handle grab and the track jump. The rows'
+    // effective box stops 25 px short so its column cannot hit a tag/plate.
+    // K9-6 review.
     if !crate::ui::in_rect(mouse, effective_list(l, can_scroll)) {
         return None;
     }
     let items = effective_items(l, can_scroll);
     let item = |i: usize| scrolled(items[i], scroll);
-    // Publicity radio (`:385-399`).
+    // Publicity radio (`:389-403`).
     if crate::ui::in_rect(mouse, item(3)) {
         for i in 0..PUBLICITY_OPTIONS.len() {
             if crate::ui::in_rect(mouse, publicity_rect(item(3), i)) {
@@ -947,7 +950,7 @@ pub fn click_at(
         }
         return None;
     }
-    // Tag grid (`:411-429`).
+    // Tag grid (`:416-434`).
     if crate::ui::in_rect(mouse, item(4)) {
         for i in 0..tag_count {
             if crate::ui::in_rect(mouse, tag_rect(item(4), tag_count, i)) {
@@ -956,22 +959,22 @@ pub fn click_at(
         }
         return None;
     }
-    // Preview plate (`:165-174`): only the button, not the 72x72 frame.
+    // Preview plate (`:167-177`): only the button, not the 72x72 frame.
     let (_, plate) = preview_parts(item(2));
     if crate::ui::in_rect(mouse, plate) {
         return Some(FormClick::Preview);
     }
-    // Disclaimer (`:213-250`): the whole 64 px group button.
+    // Disclaimer (`:216-254`): the whole 64 px group button.
     if crate::ui::in_rect(mouse, item(1)) {
         return Some(FormClick::Disclaimer);
     }
     None
 }
 
-/// `UIList.ScrollWheel` (`UIList.cs:107-114`) over the form's list. Returns
+/// `UIList.ScrollWheel` (`UIList.cs:109-116`) over the form's list. Returns
 /// whether the wheel was consumed (the screen owns the wheel whether or not
 /// the list moved, like the other workshop screens). The attached
-/// `UIScrollbar` is a SIBLING of the `UIList` (`:296`) with no wheel handler,
+/// `UIScrollbar` is a SIBLING of the `UIList` (`:299`) with no wheel handler,
 /// so the wheel over the bar only bubbles to `_uiListRect` and never scrolls.
 pub fn wheel(l: &FormLayout, state: &mut WorkshopPublishInfoState, mouse: Vec2, delta: i32) -> bool {
     let can_scroll = l.content_height > l.list[3];
@@ -1322,7 +1325,7 @@ pub fn draw_form(
     dragging: bool,
 ) {
     let l = form_layout(screen, state.tags.len());
-    // `UpdateScrollbar` (`:284-300`): attach only while the content
+    // `UpdateScrollbar` (`:287-304`): attach only while the content
     // overflows; the list rect narrows by 25 px with the bar present.
     let can_scroll = l.content_height > l.list[3];
     state.scroll = clamp_scroll(state.scroll, l.list[3], l.content_height);
@@ -1330,7 +1333,7 @@ pub fn draw_form(
     let list_container = effective_container(&l, can_scroll);
     let items = effective_items(&l, can_scroll);
 
-    // `ShowOptionDescription`/`ClearOptionDescription` (`:491-523`): the
+    // `ShowOptionDescription`/`ClearOptionDescription` (`:496-528`): the
     // hovered option's description lands in the strip; leaving every option
     // restores the default key.
     let mut hovered: Option<HoveredOption> = None;
@@ -1373,7 +1376,7 @@ pub fn draw_form(
 
     // `UIPanel` (`:87-90`): `(33,43,79)*0.8` + black border.
     panel_bg(r, lookups, l.panel);
-    // `UISlicedImage(ListBackground)` slice 4, White*0.7 (`:316-321`).
+    // `UISlicedImage(ListBackground)` slice 4, White*0.7 (`:319-324`).
     spliced(
         r,
         lookups,
@@ -1392,9 +1395,9 @@ pub fn draw_form(
             continue;
         }
         match i {
-            // The 0x0 spacer (`:115-121`).
+            // The 0x0 spacer (`:117-123`).
             0 => {}
-            // `CreateSteamDisclaimer` (`:209-252`): 64 px group button, the
+            // `CreateSteamDisclaimer` (`:212-255`): 64 px group button, the
             // cyan wrapped text in the bottom 60 px.
             1 => {
                 // `GroupOptionButton<bool>` (`CreateSteamDisclaimer`,
@@ -1422,7 +1425,7 @@ pub fn draw_form(
                     false,
                 );
             }
-            // `CreatePreviewImageSelectionPanel` (`:128-177`).
+            // `CreatePreviewImageSelectionPanel` (`:130-179`).
             2 => {
                 let (frame, plate) = preview_parts(rect);
                 // The default image / transient texture `ScaleToFit` inside
@@ -2169,5 +2172,42 @@ mod tests {
         assert!(!list_item_hover(Vec2::new(600.0, 400.0), list, item));
         // Left of the list inside the item rect: not hovered.
         assert!(!list_item_hover(Vec2::new(400.0, 300.0), list, item));
+    }
+
+    /// c23483 — a `GroupOptionButton` title wider than the 16 px-reduced box:
+    /// the non-wrapped `UIText`'s `MinWidth = _textSize.X` (`UIText.cs:189`)
+    /// clamps the box UP to the label (`UIElement.cs:317-325`), so the
+    /// publicity button (HAlign 1) puts the widened box's left edge at
+    /// `rect.right - text_w` and the tag grid (HAlign 0.5) stays centred.
+    #[test]
+    fn option_title_widens_the_reduced_box_to_the_label_width() {
+        let rect = [100.0, 0.0, 100.0, 34.0]; // reduced box = 84 px
+        // Fits the reduced box: the 16 px reduction shifts by 16*HAlign.
+        assert_eq!(group_option_title_x(rect, 1.0, 38.0), 139.0);
+        assert_eq!(group_option_title_x(rect, 0.5, 38.0), 131.0);
+        // Wider than the reduced box (84): the box widens to the label.
+        let wide = 120.0;
+        assert_eq!(group_option_title_x(rect, 1.0, wide), 80.0);
+        assert_eq!(group_option_title_x(rect, 0.5, wide), 90.0);
+    }
+
+    /// c23485 — the preview frame draws `workshop_default_preview` only while
+    /// `state.preview_is_default` holds; a decoded preview (`:755-763`) must
+    /// not fall back to `DefaultPreviewImage` (`:739-749`, `:760-763`).
+    #[test]
+    fn preview_frame_draws_the_default_sheet_only_while_preview_is_default() {
+        let default = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 72,
+            height: 72,
+            plain_frame: (0, 0),
+        };
+        assert_eq!(
+            preview_frame_sheet(true, Some(default)).map(|s| s.width),
+            Some(72)
+        );
+        assert!(preview_frame_sheet(false, Some(default)).is_none());
+        assert!(preview_frame_sheet(true, None).is_none());
     }
 }

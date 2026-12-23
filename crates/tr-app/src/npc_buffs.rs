@@ -90,7 +90,7 @@ pub struct NpcBuffFlags {
     dripping_slime: bool,
     /// buff 25 `Tipsy` (`NPC.cs:93247-93250`).
     pub tipsy: bool,
-    /// buff 31 `Confused` (`NPC.cs:93291-93294`) — latched on [`crate::npc::Npc::confused`].
+    /// buff 31 `Confused` (`NPC.cs:93291-93294`) — latched on `Npc::confused`.
     pub confused: bool,
     /// buff 36 `BrokenArmor` (`NPC.cs:93287-93290`).
     pub broken_armor: bool,
@@ -289,9 +289,10 @@ impl StackedDotCensus {
 /// the vampire-slime clamps, the supernatural-regeneration rows, the soul-drain
 /// carrier gate, the For the Worthy Torch Slime OnFire exclusion and the
 /// immortal heal/drain gates. The buff engine owns no NPC, so the owner hands
-/// this snapshot in (the plain entry points pass the default, which models an
-/// ordinary life-owning NPC: the type/ai[1]/lavaWet/getGoodWorld gates are
-/// false and `has_carrier`/`immortal` are false).
+/// this snapshot in: the live tick builds it from the NPC via
+/// [`crate::npc::Npc::buff_context`] (`Npc::update_preamble_with`), while the
+/// plain entry points pass the default (an ordinary life-owning NPC with every
+/// gate off).
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct NpcBuffContext {
     /// The C# `NPC.type` (the roster's `cs_id`).
@@ -301,9 +302,11 @@ pub struct NpcBuffContext {
     pub ai1: f32,
     /// `NPC.lavaWet` — the Underworld-slime `:92946` gate.
     pub lava_wet: bool,
-    /// `NPC.realLife != -1` — the soul-drain row only applies to the NPC that
-    /// owns its life (`:92942`); a linked worm segment is its head's carrier
-    /// member and skips it. [`crate::npc::Npc::has_carrier`] answers this.
+    /// `NPC.realLife != -1` — the soul-drain row applies only when the NPC
+    /// owns its life (`:92942`); a chain head (`realLife = whoAmI`,
+    /// `NPC.cs:51765-51766`) and every linked segment skip it.
+    /// [`crate::npc::Npc::has_real_life`] answers this (distinct from
+    /// [`crate::npc::Npc::has_carrier`], the `StrikeNPC` routing predicate).
     pub has_carrier: bool,
     /// `Main.getGoodWorld` — the `onFire` row skips the For the Worthy Torch
     /// Slime (`type == 1 && ai[1] == 8f`, `NPC.cs:92873-92876`). The world's
@@ -345,10 +348,9 @@ pub struct NpcDotLife<'a> {
 /// `GetAttackDamage_ForTownNPC` (`:7096-7099`) samples.
 ///
 /// The `Default` is the fresh Classic world — exactly what the C# computes
-/// there (`num = 4`, `num2 = 1f`, multiplier 1 → 4 dps). A progressed world
-/// must hand in its snapshot: the live `Npc::update_preamble` call site
-/// (`npc.rs:12747-12749`) still passes the default, so the row under-drains until
-/// that owner threads the world flags (BLOCKED-CROSSFILE, a05-S05-076-1).
+/// there (`num = 4`, `num2 = 1f`, multiplier 1 → 4 dps). The live tick hands
+/// in the world's snapshot: `Npc::dryad_bane_input` builds it from the world
+/// and `Npc::update_preamble_with` passes it to the buff entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DryadBaneInput {
     /// `Main.downedBoss1` / 2 / 3 (the Eye, Eater/Brain, Skeletron) — +0.1 each.
@@ -1666,16 +1668,19 @@ impl NpcBuffs {
     /// from the [`DryadBaneInput`] snapshot (`GetDryadsBaneDamagePerSecond`,
     /// `:93038-93103`). The `soulDrain` row (151, gated on `realLife == -1`,
     /// `:92942-92945`) applies `Add(50, 5)` unless the [`NpcBuffContext`]
-    /// snapshot marks a linked worm segment (`has_carrier`), which C#'s
-    /// `realLife != -1` skips. `SuperNaturalLifeRegen` (`:92946-92960`,
+    /// snapshot marks an NPC whose `realLife != -1` (`has_carrier`: a linked
+    /// segment, the carrier-sharing chain's head with `realLife = whoAmI`,
+    /// the WoF eye). `SuperNaturalLifeRegen` (`:92946-92960`,
     /// `:92974`) comes
     /// from the [`NpcBuffContext`] snapshot (the `lavaWet` 59/174 row and the
     /// slime ai[1] rows). The For the Worthy Torch Slime skips the `onFire`
     /// row (`:92873-92876`). The drain resolves `GetHurtByDebuff`'s
     /// `realLife`/`immortal` target (`:93132-93149`): `carrier` when a linked
     /// segment forwards its life pool, else `hp`; `ctx.immortal` gates the
-    /// heal (`:92991`) and the own-life drain (`:93137-93140`). The
-    /// spore-particle tail (`:93020-93035`) is visual-only.
+    /// heal (`:92991`) and the own-life drain (`:93137-93140`). The lethal
+    /// chunk clamps `life = 1` and runs the host's instant kill
+    /// (`:93142-93149`). The spore-particle tail (`:93020-93035`) is the
+    /// caller's (the RNG-bearing preamble) after this gated block.
     fn apply_dots(
         &mut self,
         flags: &NpcBuffFlags,
@@ -1767,8 +1772,10 @@ impl NpcBuffs {
             let dps = bane.damage_per_second();
             tally.add(dps * 2, dps / 3);
         }
-        // `soulDrain` (151, `:92942-92945`): `Add(50, 5)` for an NPC that
-        // owns its life (`realLife == -1`); a linked worm segment skips it.
+        // `soulDrain` (151, `:92942-92945`): `Add(50, 5)` only when
+        // `realLife == -1` — the `has_carrier` snapshot is that predicate
+        // (`realLife != -1`: linked segments, the carrier-sharing head whose
+        // `realLife = whoAmI`, the WoF eye), so those skip the row.
         if flags.soul_drain && !ctx.has_carrier {
             tally.add(50, 5);
         }
@@ -1849,24 +1856,12 @@ impl NpcBuffs {
         if num > 0 {
             while self.life_regen_count <= -120 * num {
                 self.life_regen_count += 120 * num; // NPC.cs:93005-93008
-                get_hurt_by_debuff(&mut target, num);
-                if !target.immortal && *target.hp <= 0 {
-                    // Deviation: the C# keeps looping while the kill half of
-                    // GetHurtByDebuff (`life = 1` + StrikeNPCNoInteraction(9999),
-                    // `NPC.cs:93142-93149`) finishes the job; the port stops at
-                    // hp <= 0 so the existing hp<=0 collect
-                    // (world_sim/npcs.rs:30) drops coins/gel exactly once.
-                    // ANALYSIS "NPC DoT drain" (Phase 4).
-                    break;
-                }
+                get_hurt_by_debuff(&mut target, num, self.net_mode);
             }
         } else {
             while self.life_regen_count <= -120 {
                 self.life_regen_count += 120; // NPC.cs:93013-93017
-                get_hurt_by_debuff(&mut target, 1);
-                if !target.immortal && *target.hp <= 0 {
-                    break; // see the deviation note above
-                }
+                get_hurt_by_debuff(&mut target, 1, self.net_mode);
             }
         }
     }
@@ -1878,13 +1873,24 @@ impl NpcBuffs {
 /// have no port systems. The `realLife`/`immortal` resolution (`:93132-93140`)
 /// is the `target`: a linked segment's carrier pool when `realLife >= 0`, else
 /// the NPC itself; an `immortal` target neither loses life nor dies
-/// (`:93137-93140`/`:93142-93149`). The C# kill half (`life = 1` +
-/// `StrikeNPCNoInteraction(9999)`, `:93142-93149`) is replaced by letting the
-/// target's hp cross 0 — the existing hp<=0 collect
-/// (`world_sim/npcs.rs:30`) runs the normal coin/gel kill path.
-fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32) {
+/// (`:93137-93140`/`:93142-93149`).
+///
+/// The lethal chunk (`:93142-93149`): the C# clamps `life = 1`, then on
+/// `netMode != 1` calls `StrikeNPCNoInteraction(9999, 0f, 0)` in the same
+/// tick. The port folds that instant kill to `hp = 0` (the house convention
+/// of the aiStyle-122 orphan strike, `npc_ai_style122.rs:191-193`): the
+/// `world_sim/npcs.rs` death retain then drops the NPC and runs the normal
+/// coin/gel path exactly once. A client (`netMode == 1`) keeps `life = 1`
+/// and waits for the server's kill, matching the C# gate. The drain loops
+/// keep running (`NPC.cs:93005-93018` have no break).
+fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32, net_mode: u8) {
     if !target.immortal {
         *target.hp -= amount; // NPC.cs:93139
+        if *target.hp <= 0 {
+            // NPC.cs:93144 `life = 1`; `:93145-93148` the host's
+            // `StrikeNPCNoInteraction(9999, 0f, 0)` (the port's hp=0 fold).
+            *target.hp = if net_mode == 1 { 1 } else { 0 };
+        }
     }
 }
 

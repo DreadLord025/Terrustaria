@@ -240,6 +240,12 @@ pub struct SavedPlayer {
     /// BitsByte (`Serialize:55638-55642`, load `:56436-56438`; f44's lane).
     /// Older files load false.
     pub unlocked_super_cart: bool,
+    /// `Player.enabledSuperCart` (`Player.cs:2038`, ctor default true; the
+    /// `UsingSuperCart` getter `:3953-3967` gates it on `unlockedSuperCart`) —
+    /// the THIRD token of the `dh` line (v13; C# BitsByte bit 1, save
+    /// `:55638-55642` / load `:56436-56438`). A legacy 2-token `dh` line or a
+    /// pre-`dh` sidecar loads true (the ctor default).
+    pub enabled_super_cart: bool,
 }
 
 pub fn player_path(world: &Path) -> PathBuf {
@@ -287,9 +293,20 @@ fn loadout_item(kind: u16) -> crate::item::ItemSlot {
 /// `EquipmentLoadout.Serialize` writes each slot through
 /// `Item.Serialize(writer, writeFavorite: true)` (`EquipmentLoadout.cs:31-45`),
 /// and `Item.cs:42102-42111` writes `type, stack, prefix, favorited` — the
-/// prefix is part of the persisted slot. `FixAgainstExploit`
-/// (`Item.cs:41688-41695`) resets a prefix the item cannot roll.
+/// prefix and the stack are part of the persisted slot. `FixAgainstExploit`
+/// (`Item.cs:41688-41695`) resets a prefix the item cannot roll and clamps a
+/// stack over `maxStack` (`:41687-41690`).
 fn loadout_item_with_prefix(kind: u16, prefix: u16) -> crate::item::ItemSlot {
+    loadout_item_with_count(kind, prefix, 1)
+}
+
+/// [`loadout_item_with_prefix`] carrying the stored slot's stack count
+/// (c12882): `Item.DeserializeFrom` restores `stack` after `netDefaults`
+/// (`Item.cs:42113-42120`) and `EquipmentLoadout.Swap` swaps the whole
+/// `ItemSlot` including its count (`EquipmentLoadout.cs:63-80`), so the
+/// sidecar's 30 appended count tokens (`type`-less kind rows + count rows)
+/// restore a stacked armor/dye loadout slot; legacy 41/71-token lines pass 1.
+fn loadout_item_with_count(kind: u16, prefix: u16, count: u32) -> crate::item::ItemSlot {
     let kind = sanitize_kind(kind);
     if kind == 0 {
         crate::item::EMPTY_SLOT
@@ -297,7 +314,7 @@ fn loadout_item_with_prefix(kind: u16, prefix: u16) -> crate::item::ItemSlot {
         crate::item::ItemSlot {
             kind,
             name: crate::registry::name(kind),
-            count: 1,
+            count: count.min(crate::registry::max_stack(kind)),
             prefix: sanitize_prefix(kind, prefix),
         }
     }
@@ -526,9 +543,11 @@ pub fn save_for_player(
     )
 }
 
-/// The current `.trplayer` format version: 12 = the v11 superset plus the
-/// widened 20-armor + 10-dye `type prefix favorited` lines (c1222/a13-214).
-const SIDECAR_VERSION: u32 = 12;
+/// The current `.trplayer` format version: 13 = the v12 layout plus the
+/// per-slot stack counts appended to the 20-armor + 10-dye loadout set lines
+/// (101 tokens; 41/71-token lines back-read count 1, `Item.cs:42102-42120`)
+/// and the `enabledSuperCart` third token on the `dh` line (`Player.cs:55638-55642`).
+const SIDECAR_VERSION: u32 = 13;
 
 /// c1223 (a13-213): bounded probe of an existing sidecar's first line before
 /// the writer overwrites it. The C# `GetFileData` reads ONE fixed-width `int`
@@ -708,18 +727,30 @@ fn write_player_state(
         for item in loadout.dye {
             s.push_str(&format!("{} ", item.prefix));
         }
+        // c12882: the slot stack counts (20 armor, then 10 dye) — the C#
+        // `EquipmentLoadout.Serialize` writes each slot's `stack` through
+        // `Item.Serialize` (`EquipmentLoadout.cs:31-45`, `Item.cs:42102-42111`),
+        // so a stacked loadout slot must survive the round trip (101 tokens).
+        for item in loadout.armor {
+            s.push_str(&format!("{} ", item.count));
+        }
+        for item in loadout.dye {
+            s.push_str(&format!("{} ", item.count));
+        }
         s.push('\n');
     }
-    // W4-g87 (c1227/a13-215): the Demon Heart / Super Cart live pair rides
+    // W4-g87 (c1227/a13-215): the Demon Heart / Super Cart live flags ride
     // the self-identifying `dh` sentinel (research/103 §6 rule 5: a sentinel
     // prefix, never a bare numeric line). The C# saves `extraAccessory`
     // (`Player.cs:55499`) and the super-cart BitsByte (`:55638-55642`, load
-    // `:56436-56438`), so the pair must persist; placed BEFORE the v11 torch
-    // pair so the torch pair stays the LAST post-dye line.
+    // `:56436-56438`: bit 0 `unlockedSuperCart`, bit 1 `enabledSuperCart`,
+    // ctor default true `:2038`), so all three must persist; placed BEFORE
+    // the v11 torch pair so the torch pair stays the LAST post-dye line.
     s.push_str(&format!(
-        "dh {} {}\n",
+        "dh {} {} {}\n",
         u8::from(player.extra_accessory),
-        u8::from(player.unlocked_super_cart)
+        u8::from(player.unlocked_super_cart),
+        u8::from(player.enabled_super_cart)
     ));
     // Version 11 SUPERSET, the f33 fold (`8a000407`): the Torch God's
     // Favor biome-torch pair (`Player.unlockedBiomeTorches` /
@@ -833,6 +864,11 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
         _ => header,
     };
+    // v13 extends v12 (loadout set lines carry 30 appended stack counts; the
+    // `dh` line carries the `enabledSuperCart` third token); every structural
+    // version gate below is identical to v12, and the two extensions are
+    // recognised by shape, so normalise v13 to "12" for those gates.
+    let version = if version == "13" { "12" } else { version };
     let migrate = match version {
         // Version 4 adds the equipped armor line; 5 the bestiary kills; 6 the
         // dye kinds; 7 the SUPERSET post-dye block (the module header's
@@ -1059,6 +1095,9 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     // also accepts a legacy v7 `dh` line so older saves load losslessly.
     let mut extra_accessory = false;
     let mut unlocked_super_cart = false;
+    // `Player.enabledSuperCart` ctor default is true (`Player.cs:2038`); old
+    // sidecars without the third `dh` token keep it.
+    let mut enabled_super_cart = true;
     let mut used_aegis_fruit = false;
     let mut used_gummy_worm = false;
     let mut used_ambrosia = false;
@@ -1146,7 +1185,9 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
             post.clear();
         }
         let set_start = post.iter().position(|t| {
-            t.len() == SET_TOKENS || t.len() == SET_TOKENS_WITH_PREFIX
+            t.len() == SET_TOKENS
+                || t.len() == SET_TOKENS_WITH_PREFIX
+                || t.len() == SET_TOKENS_WITH_PREFIX + crate::inv::ARMOR + crate::inv::DYE
         });
         let idx_line = match set_start {
             Some(i) if i > 0 && post[i - 1].len() == 2 => Some(i - 1),
@@ -1208,7 +1249,12 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // SEPARATE positional fields (`:55969`/`:55980`). An ambiguous lone
         // line must not silently grant the aegis fruit: neither unlock is
         // applied (both stay false).
-        let v7_lone_flag = v7_flags && post.iter().filter(|t| t.len() == 1).count() == 1;
+        let v7_lone_flag = v7_flags
+            && post
+                .iter()
+                .filter(|t| t.len() == 1 && (t[0] == "0" || t[0] == "1"))
+                .count()
+                == 1;
         let mut flag_seen = false;
         let mut set_no = 0usize;
         for (n, toks) in post.iter().enumerate() {
@@ -1225,6 +1271,14 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
             match toks.len() {
                 0 => continue,
                 1 => {
+                    // c12881: a one-token flag line is only the bread/aegis
+                    // flag when it is the 0/1 shape the writer emits (like
+                    // the unlock and torch-pair shape gates); a stray or
+                    // truncated one-token line is ignored, never a silent
+                    // `ate_artisan_bread = false`.
+                    if toks[0] != "0" && toks[0] != "1" {
+                        continue;
+                    }
                     if !v7_lone_flag {
                         if !v7_flags || flag_seen {
                             ate_artisan_bread = toks[0] == "1";
@@ -1259,12 +1313,18 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                         mana_max = Some((base.min(200), effective));
                     }
                 }
-                SET_TOKENS | SET_TOKENS_WITH_PREFIX => {
+                len if len == SET_TOKENS
+                    || len == SET_TOKENS_WITH_PREFIX
+                    || len == SET_TOKENS_WITH_PREFIX + crate::inv::ARMOR + crate::inv::DYE =>
+                {
                     if set_no < loadouts.len() {
                         let l = &mut loadouts[set_no];
                         // a15-persist01-3: the 71-token shape appends the
-                        // armor/dye prefixes after the share word.
-                        let prefixed = toks.len() == SET_TOKENS_WITH_PREFIX;
+                        // armor/dye prefixes after the share word; c12882:
+                        // the 101-token shape appends the 20 armor + 10 dye
+                        // stack counts after the prefixes (`Item.cs:42102-42120`).
+                        let prefixed = toks.len() >= SET_TOKENS_WITH_PREFIX;
+                        let counted = toks.len() > SET_TOKENS_WITH_PREFIX;
                         for (i, item) in l.armor.iter_mut().enumerate() {
                             let kind = toks[i].parse().unwrap_or(0);
                             let prefix = if prefixed {
@@ -1272,7 +1332,12 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                             } else {
                                 0
                             };
-                            *item = loadout_item_with_prefix(kind, prefix);
+                            let count = if counted {
+                                toks[SET_TOKENS_WITH_PREFIX + i].parse().unwrap_or(1)
+                            } else {
+                                1
+                            };
+                            *item = loadout_item_with_count(kind, prefix, count);
                         }
                         for (j, item) in l.dye.iter_mut().enumerate() {
                             let kind = toks[crate::inv::ARMOR + j].parse().unwrap_or(0);
@@ -1281,7 +1346,14 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                             } else {
                                 0
                             };
-                            *item = loadout_item_with_prefix(kind, prefix);
+                            let count = if counted {
+                                toks[SET_TOKENS_WITH_PREFIX + crate::inv::ARMOR + j]
+                                    .parse()
+                                    .unwrap_or(1)
+                            } else {
+                                1
+                            };
+                            *item = loadout_item_with_count(kind, prefix, count);
                         }
                         // `EquipmentLoadout.FixLoadedData`'s
                         // `FixLoadedData_EliminiateDuplicateAccessories`
@@ -1316,12 +1388,16 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                 _ => {
                     // W4-g87 back-read: a `dh <extraAccessory>
                     // <unlockedSuperCart>` sentinel left by an older v7 file
-                    // (the 3-token shape the superset's writer no longer
-                    // emits). Self-identifying — never a numeric maxima/flag
-                    // misparse (research/103 §6 rule 5).
+                    // (the 3-token shape) and the current 4-token
+                    // `dh <extra> <unlockedSuperCart> <enabledSuperCart>`
+                    // line (v13, `Player.cs:55638-55642` / `:56436-56438`).
+                    // Self-identifying — never a numeric maxima/flag misparse
+                    // (research/103 §6 rule 5). An absent third flag is the
+                    // ctor default true (`:2038`).
                     if toks.first() == Some(&"dh") {
                         extra_accessory = toks.get(1).is_some_and(|t| *t == "1");
                         unlocked_super_cart = toks.get(2).is_some_and(|t| *t == "1");
+                        enabled_super_cart = toks.get(3).map_or(true, |t| *t == "1");
                     }
                 }
             }
@@ -1355,6 +1431,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         kills,
         extra_accessory,
         unlocked_super_cart,
+        enabled_super_cart,
     })
 }
 
@@ -1441,52 +1518,71 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// W4-g87 (c1227/a13-215) — the Demon Heart / Super Cart `dh` pair
+    /// W4-g87 (c1227/a13-215) — the Demon Heart / Super Cart `dh` triple
     /// round-trips through the self-identifying sentinel line: the C#
     /// saves `extraAccessory` (`Player.cs:55499`) and the super-cart
-    /// BitsByte (`:55638-55642`, `unlockedSuperCart` bit 0; load
-    /// `:56436-56438`), so the live pair must persist instead of being
-    /// clobbered to false on the next restore. A legacy `dh 1 1` line
-    /// appended to a v11 file still loads through the same arm.
+    /// BitsByte (`:55638-55642`, load `:56435-56438`: bit 0
+    /// `unlockedSuperCart`, bit 1 `enabledSuperCart`, ctor default true
+    /// `:2038`), so the live flags must persist instead of being clobbered
+    /// on the next restore. A legacy 3-token `dh 1 1` line in an otherwise
+    /// modern file still loads through the same arm (c12884: the modern
+    /// `dh` line is removed first so the legacy line is the only one).
     #[test]
     fn w4_g87_the_demon_heart_and_super_cart_dh_line_back_reads() {
         let world = World::new("t".into(), 32, 32);
         let mut p = Player::spawn(&world);
         p.extra_accessory = true; // the Demon Heart use-grant (`:45669`)
         p.unlocked_super_cart = true; // the Minecart Powerup grant (`:45681`)
+        p.enabled_super_cart = false; // the UsingSuperCart toggle (`:3953-3967`)
         let dir = crate::test_world_helpers::test_scratch("persist-g87-dh");
         let path = dir.join("tr-persist-g87.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         assert!(
-            text.starts_with("TRPLAYER 12\n"),
-            "the merged writer emits the v12 superset"
+            text.starts_with("TRPLAYER 13\n"),
+            "the merged writer emits the v13 superset"
         );
         assert!(
-            text.lines().any(|l| l == "dh 1 1"),
-            "the live demon-heart/super-cart pair is written (`Player.cs:55499`, `:55638-55642`)"
+            text.lines().any(|l| l == "dh 1 1 0"),
+            "the live demon-heart/super-cart triple is written (`Player.cs:55499`, `:55638-55642`)"
         );
         let s = load(&path).expect("sidecar");
         assert!(s.extra_accessory, "the Demon Heart flag round-trips");
         assert!(s.unlocked_super_cart, "the Super Cart flag round-trips");
-        // A fresh player writes the false pair, and a legacy `dh 1 1` line
-        // appended to it still loads through the same arm.
+        assert!(!s.enabled_super_cart, "the enabled toggled off round-trips");
+        // A fresh player writes the true defaults (enabledSuperCart = true),
+        // and a legacy 3-token `dh 1 1` line — with the modern `dh` line
+        // removed so it is the ONLY dh line — still loads through the same
+        // arm, the absent third token defaulting true.
         let fresh = Player::spawn(&world);
         save(&path, &fresh, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let fresh_text = std::fs::read_to_string(player_path(&path)).unwrap();
         assert!(
-            fresh_text.lines().any(|l| l == "dh 0 0"),
-            "the fresh pair is false"
+            fresh_text.lines().any(|l| l == "dh 0 0 1"),
+            "the fresh flags are false with the ctor's enabled=true"
         );
         let fresh_saved = load(&path).expect("fresh sidecar");
         assert!(!fresh_saved.extra_accessory);
         assert!(!fresh_saved.unlocked_super_cart);
-        let mut legacy = fresh_text;
+        assert!(fresh_saved.enabled_super_cart);
+        let mut legacy: String = fresh_text
+            .lines()
+            .filter(|l| !l.starts_with("dh "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(
+            !legacy.lines().any(|l| l.starts_with("dh ")),
+            "the modern dh line is gone before the legacy one is added"
+        );
         legacy.push_str("dh 1 1\n");
         std::fs::write(player_path(&path), legacy).unwrap();
         let old = load(&path).expect("legacy dh sidecar");
         assert!(old.extra_accessory, "the v7 Demon Heart flag survives");
         assert!(old.unlocked_super_cart, "the v7 Super Cart flag survives");
+        assert!(
+            old.enabled_super_cart,
+            "a legacy 2-token dh line defaults enabledSuperCart to the ctor true"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

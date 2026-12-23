@@ -7696,6 +7696,9 @@ impl App {
         let mut peers: Vec<(u32, String)> = self
             .remote_players
             .values()
+            // `NetMessage.cs:2919` iterates `Main.player[i].active`, which is
+            // set only by `12 PlayerSpawn` (the port slot is IN_WORLD then).
+            .filter(|p| server.state(p.id) == slot_state::IN_WORLD)
             .map(|p| (p.id, p.name.clone()))
             .filter(|(_, n)| !n.is_empty())
             .collect();
@@ -7838,7 +7841,10 @@ impl App {
             if npc.kind == crate::npc::NpcKind::TravellingMerchant {
                 traveller_present = true;
             }
-            let (hx, hy) = npc.home.unwrap_or((0, 0));
+            // `NetMessage.cs:3004-3005` sends the raw `homeTileX/homeTileY`
+            // fields; a homeless NPC's `SetDefaults` sentinel is `(-1, -1)`
+            // (`NPC.cs:6565-6567`), carried separately by `householdStatus`.
+            let (hx, hy) = npc.home.unwrap_or((-1, -1));
             // `GetHouseholdStatus` (`TownRoomManager.cs:130-142`): 1 homeless,
             // 2 housed WITH a free room, 0 housed and no room - the same
             // `TownRooms` fast table the `60` outbox arm reads (a14-c01-7).
@@ -7921,6 +7927,33 @@ impl App {
                 }),
             );
         }
+        // `NetMessage.cs:2980` — `DebugOptions.SyncToJoiningPlayer(plr)`
+        // (`Testing/DebugOptions.cs:64-72`): with `enableDebugCommands` on,
+        // push the three shared statics to the joiner as `94 DevCommands`.
+        if crate::env::debug_commands() {
+            let shared = self.debug_shared;
+            for (command, number2) in [
+                (
+                    "/showdebug",
+                    if shared.report_command_usage { 1.0 } else { 0.0 },
+                ),
+                (
+                    "/randomizeprojslots",
+                    if shared.randomize_projectile_slots { 1.0 } else { 0.0 },
+                ),
+                ("/setserverping", shared.server_ping as f32),
+            ] {
+                server.send(
+                    id,
+                    &S2c::DevCommands(net::DevCommands {
+                        command: command.to_string(),
+                        number: 0,
+                        number2,
+                        number3: 0.0,
+                    }),
+                );
+            }
+        }
         log::info!("slot {id} fully joined");
     }
 
@@ -7930,7 +7963,14 @@ impl App {
     /// disconnected slot's player was active (`was_in_world` here).
     fn host_slot_left(&mut self, server: &net::Server, id: u32) {
         let peer = self.remote_players.remove(&id);
-        let was_in_world = peer.is_some();
+        // `NetMessage.cs:2632-2636` runs `SyncDisconnectedPlayer` only when
+        // `Main.player[slot].active`; `active` turns true only at
+        // `12 PlayerSpawn` (`Player.cs:37966`), which is also the one write
+        // that fills `remote_players[id].name` (plus the IN_WORLD state while
+        // the slot is still live). A handshake-only peer (Inventory /
+        // PlayerBuffs / PlayerHp, no spawn) is not active.
+        let was_in_world = server.state(id) == slot_state::IN_WORLD
+            || peer.as_ref().is_some_and(|p| !p.name.is_empty());
         let name = peer
             .as_ref()
             .map(|p| p.name.clone())
@@ -7973,15 +8013,11 @@ impl App {
             // 42-49,130-154`) and `Projectile.ResetPlayer(plr)` (every active
             // projectile owned/spawned by the slot deactivates — `Projectile.cs:
             // 657-668`).
-            let plates: Vec<(i32, i32)> = self
-                .world
-                .pressure_plates
-                .iter()
-                .map(|p| (p.x, p.y))
-                .collect();
-            for (px, py) in plates {
-                self.wiring.release_plate(&mut self.world, px, py);
-            }
+            // `PressurePlateHelper.ResetPlayer(plr)` clears only the leaving
+            // slot's bit; plates held by another player stay down without a
+            // poke (`PressurePlateHelper.cs:42-49,130-154`).
+            self.wiring
+                .release_player_plates(&mut self.world, id as u8);
             let owner = id as u8;
             for p in self.projectiles.slots_mut() {
                 if p.active && p.owner == owner {
@@ -12564,7 +12600,9 @@ impl App {
         let (cx, cy) = npc.center();
         let (homeless, hx, hy) = match npc.home {
             Some((hx, hy)) => (false, hx, hy),
-            None => (true, 0, 0),
+            // The C# `homeTileX/homeTileY` sentinel for a homeless NPC is
+            // `(-1, -1)` (`NPC.cs:6565-6567`), not `(0, 0)`.
+            None => (true, -1, -1),
         };
         NpcView {
             active: npc.hp > 0,

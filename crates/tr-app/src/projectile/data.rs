@@ -2939,7 +2939,7 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         DUAL_HOOK_BLUE | DUAL_HOOK_RED => 0.4, // `:1546`
         RAINBOW_ROD_BULLET => 0.8,             // `:1600`
         ICE_BLOCK => 0.5,                      // `:1615`
-        EYE_LASER => 0.75,                     // `:1639`
+        EYE_LASER | PROBE_LASER => 0.75,       // `:1639` / `:1684`
         PURPLE_LASER => 0.75,                  // `:1709`
         CRYSTAL_STORM => 0.5,                  // `:1784`
         CURSED_FLAME_FRIENDLY => 0.8,          // `:1798`
@@ -3934,29 +3934,36 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:3424`).
             GOLEM_FIREBALL => (16.0, 16.0, 8, -1, 300, 0, true, false, false,
                 (false, -2, false, -1, 100, 1.0)),
-            // `Projectile.cs:3427-3439` — the Eye Beam: 8x8, aiStyle 1,
+            // `Projectile.cs:3461-3474` — the Eye Beam: 8x8, aiStyle 1,
             // `extraUpdates = 1`, `tileCollide = false`, `penetrate = -1`,
-            // hostile, `timeLeft = 300` (the call sites' override), no alpha
-            // write (the stock 0) and `scale = 1.1f` (`:3437`).
-            GOLEM_EYE_BEAM => (8.0, 8.0, 1, -1, 300, 1, false, false, false,
+            // hostile, `light = 0.3f` (`:3470`), no `timeLeft` write (the
+            // stock 3600, `:787`; the Golem call sites override to 300
+            // post-spawn, `NPC.cs:31567`, applied by the sim's shot drain),
+            // no alpha write (the stock 0) and `scale = 1.1f` (`:3471`).
+            GOLEM_EYE_BEAM => (8.0, 8.0, 1, -1, TIME_LEFT_DEFAULT, 1, false, false, false,
                 (false, -2, false, -1, 0, 1.1)),
-            // `Projectile.cs:1632-1645` — the EyeLaser: 4x4, aiStyle 1,
-            // penetrate 3, extraUpdates 2, timeLeft 600, hostile, `alpha = 255`
-            // (`:1640`) and `scale = 1.7f` (`:1642`).
-            EYE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
+            // `Projectile.cs:1663-1676` — the EyeLaser: 4x4 pre-scale, the
+            // post-scale tail (`:10727-10728`) stores (int)(4 * 1.7) = 6x6;
+            // aiStyle 1, penetrate 3, extraUpdates 2, timeLeft 600, hostile,
+            // `light = 0.75f` (`:1670`), `alpha = 255` (`:1671`) and
+            // `scale = 1.7f` (`:1673`).
+            EYE_LASER => (6.0, 6.0, 1, 3, 600, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.7)),
             // `Projectile.cs:1677-1690` — the Probe's PinkLaser: the same
-            // 4x4 aiStyle-1 flight, penetrate 3, extraUpdates 2, timeLeft
-            // 600, hostile, `alpha = 255` (`:1685`) and `scale = 1.2f`
-            // (`:1687`).
+            // 4x4 pre-scale aiStyle-1 flight (post-scale (int)(4 * 1.2) = 4x4,
+            // `:10727-10728`), penetrate 3, extraUpdates 2, timeLeft 600,
+            // hostile, `light = 0.75f` (`:1684`), `alpha = 255` (`:1685`)
+            // and `scale = 1.2f` (`:1687`).
             PROBE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.2)),
-            // `Projectile.cs:1803-1815` — the CursedFlameHostile: 16x16,
-            // aiStyle 8, penetrate -1, hostile, `alpha = 100`, `scale = 1.3`
-            // (the second of the two `:1813-1814` writes wins).
+            // `Projectile.cs:1834-1846` — the CursedFlameHostile: 16x16
+            // pre-scale, the post-scale tail (`:10727-10728`) stores
+            // (int)(16 * 1.3) = 20x20; aiStyle 8, penetrate -1, hostile,
+            // `light = 0.8f` (`:1840`), `alpha = 100` (`:1841`), `scale = 1.3`
+            // (the second of the two `:1844-1845` writes wins).
             CURSED_FLAME => (
-                16.0,
-                16.0,
+                20.0,
+                20.0,
                 8,
                 -1,
                 TIME_LEFT_DEFAULT,
@@ -4083,11 +4090,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // M2-MOUNT-4 — `Projectile.cs:6530-6541` — the Scutlix mount's
-            // laser (606): 5x5, aiStyle 1, friendly, alpha 255,
-            // extraUpdates 2, timeLeft 600, ignoreWater; the stock
-            // penetrate 1 (`:774`) / tileCollide (`:775`) stand.
-
             // M2-MOUNT-4 — `Projectile.cs:8817-8825` — the Santank mount's
             // gift-box rocket (930): 14x14, aiStyle 16, friendly,
             // penetrate -1, ranged; the stock tileCollide (`:775`) /
@@ -4104,7 +4106,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 RESET_STATE,
             ),
-            // `Projectile.cs:1839-1848` — the scrap: 14x14, aiStyle 14,
+            // `Projectile.cs:5257-5265` — the scrap: 14x14, aiStyle 14,
             // penetrate -1, timeLeft 360.
             SAUCER_SCRAP => (14.0, 14.0, 14, -1, 360, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:3558-3566` — the skull: 26x26, aiStyle 1,
@@ -4139,7 +4141,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:3614-3629` — Plantera's seeds: 14x14, aiStyle
+            // `Projectile.cs:3648-3663` — Plantera's seeds: 14x14, aiStyle
             // 1, hostile, `alpha = 255`; the stock penetrate 1 / tileCollide
             // / timeLeft 3600 (`:774-787`) — the AI's call site overrides
             // the seeds' timeLeft to 300 (`NPC.cs:31966-31969`).
@@ -4169,7 +4171,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:3249-3259` — the flaming wood: 14x14, aiStyle 1,
+            // `Projectile.cs:4216-4226` — the flaming wood: 14x14, aiStyle 1,
             // hostile, `penetrate = -1`, no tile collision, `timeLeft = 420`.
             FLAMING_WOOD => (
                 14.0,
@@ -4287,7 +4289,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // `Projectile.cs:1896-1903` — the bomb: 22x22, aiStyle 16,
-            // `Projectile.cs:1896-1903` — the bomb: 22x22, aiStyle 16,
             // penetrate -1, hostile; no `timeLeft` write, so the stock 3600
             // (`Projectile.cs:787`) stands. The aiStyle-14/16 branch burns
             // 60/tick while > 3000 (`:22494-22500`), i.e. ~3010 live.
@@ -4389,7 +4390,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // ranged (`:9351`). The stock tileCollide TRUE stands. Light
             // 0.5 rides `set_defaults_light`.
             SILVER_BULLET => (4.0, 4.0, 1, 1, 600, 1, true, false, false, (false, -2, false, -1, 255, 1.2)),
-            // `:1823-1832` / `:2707-2716` / `:9330-9339`: the trap darts —
+            // `:1854-1863` / `:2741-2750` / `:9384-9393`: the trap darts —
             // `penetrate = -1`, `trap = true`, aiStyle 1. (The spiky ball 185
             // left this group in S1-D-5/S1-D-4c: its own arm below carries
             // the C# aiStyle 14.)
@@ -5366,9 +5367,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // hook), `penetrate = 3`, `extraUpdates = 4`, `scale = 0.65f`,
             // `timeLeft = 600`.
             PURPLE_LASER => (6.0, 6.0, 1, 3, 600, 4, true, false, false, (false, -2, false, -1, 0, 0.65)),
-            // `:1777-1790` — the crystal storm: 8x8, aiStyle 24, alpha 50,
+            // `:1777-1790` — the crystal storm: 9x9 post-scale (8x8 base,
+            // `(int)(8 * 1.2f)`), aiStyle 24, alpha 50,
             // `scale = 1.2f`, `penetrate = 1`, `timeLeft = 600`, ignoreWater.
-            CRYSTAL_STORM => (8.0, 8.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
+            CRYSTAL_STORM => (9.0, 9.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
             // `Projectile.cs:10445-10456` — the Daybloom Staff's shard (1114):
             // 8x8, aiStyle 24, friendly, alpha 50, scale 1.2, timeLeft 600,
             // magic, tileCollide (same shape as the crystal storm 94).
@@ -5653,6 +5655,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `extraUpdates = 3`; the C# sets `friendly` twice (kept verbatim
             // in the row's doc, no effect on the port).
             NEBULA_BLAZE_2 => (40.0, 40.0, 1, 1, TIME_LEFT_DEFAULT, 3, true, false, false, (false, -2, false, -1, 255, 1.0)),
+            // The unscaled yoyos plus GRADIENT_YOYO (563, scale 1.05 →
+            // `(int)(16 * 1.05)` = 16): the 16x16 box survives the C# tail.
             CODE1_YOYO
             | WOOD_YOYO
             | CORRUPT_YOYO
@@ -5660,20 +5664,24 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             | JUNGLE_YOYO
             | CASCADE_YOYO
             | CHIK_YOYO
-            | CODE2_YOYO
             | RALLY_YOYO
             | YELETS_YOYO
-            | REDS_YOYO
-            | VALKYRIE_YOYO
             | AMAROK_YOYO
             | HEL_FIRE_YOYO
-            | KRAKEN_YOYO
-            | THE_EYE_OF_CTHULHU_YOYO
             | FORMAT_C_YOYO
             | GRADIENT_YOYO
-            | VALOR_YOYO
-            | TERRARIAN_YOYO
             | HIVE_FIVE => (16.0, 16.0, 99, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),            // The yoyo shots (M4-PROJ-4b): the four children the yoyo
+            // The scaled yoyos store the C# post-scale box
+            // (`Projectile.cs:10727-10728`, `(int)(16 * scale)`):
+            // 547/550/551 (1.1) and 564 (1.075) → 17, 555/603 (1.15) → 18,
+            // 554 (1.2) → 19.
+            CODE2_YOYO | REDS_YOYO | VALKYRIE_YOYO | VALOR_YOYO => {
+                (17.0, 17.0, 99, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
+            }
+            THE_EYE_OF_CTHULHU_YOYO | TERRARIAN_YOYO => {
+                (18.0, 18.0, 99, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
+            }
+            KRAKEN_YOYO => (19.0, 19.0, 99, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // W4-d10 (f19 F1) — the counterweight family
             // (`Projectile.cs:6084-6093`): 10×10, `extraUpdates = 1`,
             // `DefaultToYoyo()` (aiStyle 99, melee, penetrate −1),
@@ -5739,10 +5747,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             }
             // `CrystalShardMelee` (`:10636-10650`): 6×6, aiStyle 24,
             // `penetrate = 1`, `timeLeft = 600`, idStatic-20.
-            // `Projectile.cs:10692-10702` — the CrystalShardMelee (1134): 6x6,
-            // aiStyle 24, penetrate 1, light 0.5, `alpha = 50`, `scale = 1.2`,
-            // timeLeft 600, idStatic-20 (a06-d097-2).
-            CRYSTAL_SHARD_MELEE => (6.0, 6.0, 24, 1, 600, 0, false, false, false, (false, -2, false, -1, 50, 1.2)),
+            // `Projectile.cs:10692-10702` — the CrystalShardMelee (1134): 6x6
+            // pre-scale, aiStyle 24, penetrate 1, light 0.5, `alpha = 50`,
+            // `scale = 1.2`, timeLeft 600, idStatic-20 (a06-d097-2); the
+            // `:10727-10728` tail stores `(int)(6 * 1.2)` = 7x7.
+            CRYSTAL_SHARD_MELEE => (7.0, 7.0, 24, 1, 600, 0, false, false, false, (false, -2, false, -1, 50, 1.2)),
             // `KrakenWave` (`:10656-10667`): 100×100, aiStyle 210,
             // `timeLeft = 600`, `penetrate = -1`, idStatic-10.
             KRAKEN_WAVE => (100.0, 100.0, 210, -1, 600, 0, false, false, false, RESET_STATE),
@@ -5790,11 +5799,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // ignoreWater, timeLeft 5, friendly, penetrate -1, melee, the
             // LOCAL pair (-1), ownerHitCheck (the spear seam's, recorded).
             CHLOROPHYTE_CLAYMORE_BLADE_SLAM => (16.0, 16.0, 209, -1, 5, 0, false, false, false, (true, -1, false, -1, 255, 1.0)),
-            // The Terrarian's beam (`:6071-6083`): 14×14, aiStyle 115, scale
-            // 1.2, `penetrate = -1`, idStatic-10 (the slice above).
+            // The Terrarian's beam (`Projectile.cs:6111-6123`): 14x14
+            // pre-scale, aiStyle 115, `scale = 1.2`, `penetrate = -1`,
+            // idStatic-10 (the overlay below); the `:10727-10728` tail stores
+            // `(int)(14 * 1.2)` = 16x16.
             TERRARIAN_BEAM => (
-                14.0,
-                14.0,
+                16.0,
+                16.0,
                 115,
                 -1,
                 TIME_LEFT_DEFAULT,
@@ -5802,11 +5813,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 true,
                 false,
                 false,
-                RESET_STATE,
+                (false, -2, false, -1, 0, 1.2),
             ),
-            // The VortexHunter's dart (`Projectile.cs:6306-6315`): 10x10, aiStyle
-            // 1, hostile, penetrate -1 (alpha 255 = no fade).
-            VORTEX_DART => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // The VortexHunter's dart (`Projectile.cs:6346-6355`): 10x10, aiStyle
+            // 1, alpha 255, hostile, penetrate -1.
+            VORTEX_DART => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // S1-D-5: the Moon Lord / tower arms that sat here
             // (STARDUST_MARK, NEBULA_EYE, TOWER_DAMAGE_BOLT,
             // VORTEX_LIGHTNING | VORTEX_PORTAL, VORTEX_RITUAL_BOLT,
@@ -6099,8 +6110,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // The Celebration rockets (`:7584-7605` — both arms identical):
             // 14x14, aiStyle 147, `penetrate = 1`, `extraUpdates = 2` and
             // `timeLeft = 360 * MaxUpdates` = 360 × (`extraUpdates + 1`) = 1080
-            // (`MaxUpdates`'s getter, `:554-561`; `alpha = 255` dropped).
-            715..=718 => (14.0, 14.0, 147, 1, 1080, 2, true, false, false, RESET_STATE),
+            // (`MaxUpdates`'s getter, `:554-561`; `alpha = 255` at `:7635`/`:7647`).
+            715..=718 => (14.0, 14.0, 147, 1, 1080, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // The four gunProj rockets (`:6661-6672` 615, `:6808-6819`
             // 630/705, `:7616-7627` 714): 22x22, aiStyle 75,
             // `penetrate = -1`, `tileCollide = false`; `ignoreWater` rides
@@ -6330,9 +6341,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // sets no `this.arrow`); the stock timeLeft 3600. F455 c1862.
             323 => (11.0, 11.0, 1, 10, TIME_LEFT_DEFAULT, 3, true, false, false, (false, -2, false, -1, 255, 0.8)),
             // The spray/ball ammo the not-consume windows resolve — the
-            // Flamethrower's Flames (`:1660-1670`: 6x6, aiStyle 193, pen 4,
-            // extraUpdates 2, `armorPenetration = 15` dropped; its immunity
-            // pair rides the overlay), the Clentaminator's solution spray
+            // Flamethrower's Flames (`Projectile.cs:1691-1704`: 6x6, aiStyle
+            // 193, alpha 255, pen 4, extraUpdates 2, `armorPenetration = 15`
+            // dropped; its immunity pair rides the overlay), the Clentaminator's solution spray
             // (`:2373-2384`: 6x6, aiStyle 31, alpha 255, pen -1, extraUpdates
             // 2, tileCollide false; `ignoreWater` stays the documented
             // M3-ITEM-6 drop) and the Acorn
@@ -6342,7 +6353,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // SOLUTION sprays 146-149/1015-1017 are rowed below the 145 —
             // the d18/f25 keep-one, the verbatim alpha-255/ignoreWater
             // shape; the 145 now carries alpha 255 too (c1863).)
-            85 => (6.0, 6.0, 193, 4, TIME_LEFT_DEFAULT, 2, true, false, false, RESET_STATE),
+            85 => (6.0, 6.0, 193, 4, TIME_LEFT_DEFAULT, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
             145 => (6.0, 6.0, 31, -1, TIME_LEFT_DEFAULT, 2, false, false, false, (false, -2, false, -1, 255, 1.0)),
             // W4-d18 — the seven solution sprays: `Projectile.cs:2350-2397`
             // (146 Hallowed / 147 Corrupt / 148 Crimson / 149 Mushroom, four
@@ -11516,6 +11527,19 @@ mod tests {
             // c17379/c17383/c17386 — the Everscream pine needle 345
             // (`:4387-4394`, 4x4 at 0.8 -> 3x3).
             (PINE_NEEDLE_HOSTILE, 4.0, 4.0, 0.8, 3.0),
+            // c17409-c17411 — scaled yoyos (`Projectile.cs:6061-6109`).
+            (CODE2_YOYO, 16.0, 16.0, 1.1, 17.0),
+            (REDS_YOYO, 16.0, 16.0, 1.1, 17.0),
+            (VALKYRIE_YOYO, 16.0, 16.0, 1.1, 17.0),
+            (KRAKEN_YOYO, 16.0, 16.0, 1.2, 19.0),
+            (THE_EYE_OF_CTHULHU_YOYO, 16.0, 16.0, 1.15, 18.0),
+            (GRADIENT_YOYO, 16.0, 16.0, 1.05, 16.0),
+            (VALOR_YOYO, 16.0, 16.0, 1.075, 17.0),
+            (TERRARIAN_YOYO, 16.0, 16.0, 1.15, 18.0),
+            // c17412/c17413 — CrystalShardMelee 1134 (`:10692-10708`).
+            (CRYSTAL_SHARD_MELEE, 6.0, 6.0, 1.2, 7.0),
+            // c17415-c17420 — TerrarianBeam 604 (`:6111-6123`).
+            (TERRARIAN_BEAM, 14.0, 14.0, 1.2, 16.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));

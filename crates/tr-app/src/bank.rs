@@ -48,8 +48,11 @@ pub(crate) fn can_void_vault_accept(kind: u16) -> bool {
 /// the callers pass their emission stream — the click handlers the bare
 /// `Main.rand` stand-in, the GrabItems pickup the `UpdatePlayers` stream).
 /// `is_coin` is the LOOTED item's `IsACoin` (the C# reads `newItem`, not the
-/// slot). The `DoCoins` roll-over inside the fills (`:39454`/:39544) is the
-/// recorded unported deviation.
+/// slot). The empty fill's `DoCoins(i)` (`GetItem_FillEmptyInventorySlot_
+/// VoidBag`, `Player.cs:39932-39935`) reads `this.inventory[i]` — the PLAYER
+/// inventory slot at the same index `i`, not the vault array; `carry` is that
+/// player carry view (`carry_slots_mut`, C# index order), so the quirk is
+/// reproduced on the player's slot `i`.
 pub(crate) fn void_vault_take(
     vault: &mut BankStore,
     kind: u16,
@@ -57,6 +60,7 @@ pub(crate) fn void_vault_take(
     count: u32,
     max_stack: u32,
     is_coin: bool,
+    mut carry: Option<&mut [&mut ItemSlot]>,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
 ) -> u32 {
@@ -93,7 +97,7 @@ pub(crate) fn void_vault_take(
     // (`inv[i] = returnItem`, `:39926`) and returns — never a capped
     // multi-slot split (S1-P-i43 fix: the old port spread the surplus across
     // empty slots with one chime total).
-    for slot in vault.iter_mut() {
+    for (j, slot) in vault.iter_mut().enumerate() {
         if slot.kind == 0 {
             audio.play_pickup_sound(is_coin, rng); // `:39534`
             *slot = ItemSlot {
@@ -102,6 +106,13 @@ pub(crate) fn void_vault_take(
                 count: left,
                 prefix,
             };
+            // `GetItem_FillEmptyInventorySlot_VoidBag` (`Player.cs:39932-39935`):
+            // `if (!settings.NoCoinMerge) DoCoins(i);` — `DoCoins` reads
+            // `this.inventory[i]`, the PLAYER's slot at the vault index
+            // (a vanilla quirk; the occupied fill has no DoCoins).
+            if let Some(slots) = carry.as_deref_mut() {
+                crate::item::do_coins(slots, j);
+            }
             return count;
         }
     }
@@ -157,8 +168,9 @@ pub(crate) fn loot_all(
 /// destination-slot `CanItemSlotAcceptPickup` (`:39609-39624`: `theSlot.
 /// favorited && theSlot.OnlyNeedOneInInventory()` returns false, `:39615-
 /// 39618`) refuses a favorited one-per-inventory partial stack. The plain
-/// [`loot_all`] wrapper passes no favorites (`|_| false`) and stays for the
-/// callers that have not threaded the predicate yet.
+/// [`loot_all`] wrapper passes no favorites (`|_| false`) and remains for the
+/// tests; the production LootAll handlers pass the player's favorite
+/// predicate to [`loot_all_with_favorites`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn loot_all_with_favorites(
     container: &mut [ItemSlot],
@@ -389,6 +401,7 @@ pub(crate) fn loot_all_with_favorites(
         if item.count > 0 {
             if let Some(vault) = vault.as_deref_mut() {
                 if can_void_vault_accept(item.kind) {
+                    let mut carry = crate::item::carry_slots_mut(inventory, coins, None);
                     let taken = void_vault_take(
                         vault,
                         item.kind,
@@ -396,6 +409,7 @@ pub(crate) fn loot_all_with_favorites(
                         item.count,
                         crate::registry::max_stack(item.kind),
                         is_coin,
+                        Some(&mut carry),
                         audio,
                         rng,
                     );
@@ -1542,7 +1556,7 @@ mod tests {
         let before = rng.clone();
         // 999 (full, silent) + 10: slot 1 takes 989 more (one cue), then the
         // FIRST empty slot takes the whole 1011 remainder (one cue).
-        let taken = void_vault_take(&mut vault, 9, 0, 2000, 999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 2000, 999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 2000);
         assert_eq!(vault[0].count, 999);
         assert_eq!(vault[1].count, 999, "slot 1 took 989 more");
@@ -1564,7 +1578,7 @@ mod tests {
             };
         }
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 0);
         assert_eq!(rng, before, "a refusal draws nothing");
         // A whole fit into an occupied slot RETURNS — the empty pass never
@@ -1572,7 +1586,7 @@ mod tests {
         let mut vault = empty_vault();
         vault[5] = ItemSlot { kind: 9, name: "Wood", count: 10, prefix: 0 };
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 10, 999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 10);
         assert_eq!(vault[5].count, 20);
         assert_eq!(vault[0].count, 0, "the empty pass never ran");
@@ -1818,7 +1832,7 @@ mod tests {
         vault[1] = EMPTY_SLOT;
         let (mut audio, mut rng) = cue_rig();
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 5);
         assert_eq!(vault[0], slot(3, 0), "the non-matching phantom slot is left alone");
         assert_eq!(vault[1].kind, 9);
@@ -1831,7 +1845,7 @@ mod tests {
         vault[0] = slot(9, 0);
         vault[1] = EMPTY_SLOT;
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 5);
         assert_eq!(vault[0].kind, 9);
         assert_eq!(vault[0].count, 5, "merged into the matching phantom");
@@ -1845,7 +1859,7 @@ mod tests {
         vault[0] = slot(9, 0);
         vault[1] = EMPTY_SLOT;
         let before = rng.clone();
-        let taken = void_vault_take(&mut vault, 9, 0, 1500, 999, false, &mut audio, &mut rng);
+        let taken = void_vault_take(&mut vault, 9, 0, 1500, 999, false, None, &mut audio, &mut rng);
         assert_eq!(taken, 1500);
         assert_eq!(vault[0].count, 999, "the phantom slot filled to maxStack");
         assert_eq!(vault[1].kind, 9);
@@ -1854,6 +1868,36 @@ mod tests {
         let _ = witness.next_range(-10, 11);
         let _ = witness.next_range(-10, 11);
         assert_eq!(rng, witness, "one cue per accepted slot");
+    }
+
+    /// c4062/c4063/c4064 — the empty void-bag fill's `DoCoins(i)`
+    /// (`GetItem_FillEmptyInventorySlot_VoidBag`, `Player.cs:39932-39935`)
+    /// reads `this.inventory[i]` — the PLAYER's slot at the vault index, not
+    /// the vault slot.
+    #[test]
+    fn void_vault_empty_fill_runs_do_coins_on_the_player_slot_at_the_same_index() {
+        let mut vault = empty_vault();
+        vault[0] = slot(3, 0); // occupied phantom: the empty fill lands in slot 1
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [slot(0, 0), slot(0, 0), slot(0, 0), slot(0, 0)];
+        inventory[1] = slot(71, 100); // 100 copper at the player's slot 1
+        let (mut audio, mut rng) = cue_rig();
+        let mut carry = crate::item::carry_slots_mut(&mut inventory, &mut coins, None);
+        let taken = void_vault_take(
+            &mut vault,
+            9,
+            0,
+            5,
+            9999,
+            false,
+            Some(&mut carry),
+            &mut audio,
+            &mut rng,
+        );
+        assert_eq!(taken, 5);
+        assert_eq!(vault[1].kind, 9, "the empty fill landed in vault slot 1");
+        assert_eq!(inventory[1].kind, 72, "DoCoins(1) upgraded the player's slot 1");
+        assert_eq!(inventory[1].count, 1, "one silver coin");
     }
 
     /// c0471 — `loot_all`'s FillAmmo empty row searches `type == 0`

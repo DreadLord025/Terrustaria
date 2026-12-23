@@ -181,11 +181,11 @@ pub fn confetti_slime_ambient_gore(
     true
 }
 
-/// E7 — one Betsy fire-breath sweep cell (`NPC.cs:62184-62191`): the
+/// E7 — one Betsy fire-breath sweep cell (`NPC.cs:62928-62935`): the
 /// `num37 > 0 && Next(3) != 0` gate, then `NewGoreDirect` of
 /// `61 + Next(3)` at `base.position`, velocity zero, scale
 /// `1 - num36*0.15 + num38*0.5` where `num36` is the sweep's LITERAL 4
-/// (`:62160`, never written) and `num38 = |point.X - i| / (num34/2)`
+/// (`:62904`, never written) and `num38 = |point.X - i| / (num34/2)`
 /// is INTEGER division (num34 = 30 → 15). Post-writes:
 /// `velocity.Y -= 0.1 + num36*0.5 + num38*num36`, then
 /// `velocity.Y *= NextFloat()`, then the position snap to
@@ -200,15 +200,15 @@ pub fn betsy_sweep_cell_gore(
     i: i32,
     j: i32,
 ) -> bool {
-    // `:62184` — the count gate short-circuits the Next(3) draw.
+    // `:62928` — the count gate short-circuits the Next(3) draw.
     if num37 <= 0 || rng.next_max(3) == 0 {
         return false;
     }
-    // `:62160` — num36 is the literal 4; `:62186` — INTEGER division.
+    // `:62904` — num42 is the literal 4; `:62930` — INTEGER division.
     let num36 = 4.0f32;
     let num38 = ((point_x - i).abs() / 15) as f32;
     let scale = 1.0 - num36 * 0.15 + num38 * 0.5;
-    // `:62187` — the type argument draws before the kicks.
+    // `:62931` — the type argument draws before the kicks.
     let ty = 61 + rng.next_max(3);
     let idx = gore.new_gore_direct(
         rng,
@@ -218,7 +218,7 @@ pub fn betsy_sweep_cell_gore(
         ty,
         scale,
     );
-    // `:62188-62190` — the post-writes, sentinel slot included.
+    // `:62932-62934` — the post-writes, sentinel slot included.
     let g = gore.slot_mut(idx);
     g.velocity.y -= 0.1 + num36 * 0.5 + num38 * num36;
     g.velocity.y *= rng.next_float();
@@ -226,8 +226,8 @@ pub fn betsy_sweep_cell_gore(
     true
 }
 
-/// E8/E10 — the kobold explosion quintet (`NPC.cs:63245-63252`, the
-/// 572/573 walker; `:65772-65779`, the 574/575 glider — the SAME body
+/// E8/E10 — the kobold explosion quintet (`NPC.cs:64036-64043`, the
+/// 572/573 walker; `:66626-66633`, the 574/575 glider - the SAME body
 /// verbatim). Five gores: position argument
 /// `base.position + ((width * Next(100))/100f, (height * Next(100))/100f)
 /// - One*10` — the INTEGER products cast to f32, X draw before Y, then
@@ -248,29 +248,29 @@ pub fn kobold_explosion_gores(
     let (wi, hi) = (w as i32, h as i32);
     let c = center(npc);
     for _ in 0..5 {
-        // `:63247` / `:65774` — the argument draws in C# order.
+        // `:64038` / `:66628` — the argument draws in C# order.
         let px = npc.x + (wi * rng.next_max(100)) as f32 / 100.0 - 10.0;
         let py = npc.y + (hi * rng.next_max(100)) as f32 / 100.0 - 10.0;
         let ty = rng.next_range(61, 64);
         let idx = gore.new_gore(rng, world, Vec2::new(px, py), Vec2::ZERO, ty, 1.0);
-        // `:63248` / `:65775` — the spin (2 draws) then the radius (1).
+        // `:64039` / `:66629` — the spin (2 draws) then the radius (1).
         // The C# literal is the FLOAT π widened to double.
         let spin = rotated_by_random(Vec2::Y, 3.1415927410125732, rng);
-        // `:63248` / `:65775` — `Center + spin * (float)NextDouble() * width / 2f`,
+        // `:64039` / `:66629` — `Center + spin * (float)NextDouble() * width / 2f`,
         // evaluated left to right (`((spin * nd) * width) / 2f`).
         let p = spin * (rng.next_double() as f32) * w / 2.0;
         let g = gore.slot_mut(idx);
         g.position = c + p;
-        // `:63249-63251` / `:65776-65778`.
+        // `:64040-64042` / `:66630-66632`.
         g.velocity *= 0.3;
         g.velocity.x += rng.next_range(-10, 11) as f32 * 0.05;
         g.velocity.y += rng.next_range(-10, 11) as f32 * 0.05;
     }
 }
 
-/// E9 — the DD2SkeletonT3 567 walk-drip (`NPC.cs:63607-63610`): the
+/// E9 — the DD2SkeletonT3 567 walk-drip (`NPC.cs:64415-64418`): the
 /// `num41 > 100 && (int)num41 % 4 == 0` gate (num41 = localAI[3] AFTER
-/// the tick's increment, `:63564-63565`), then ONE `NewGoreDirect` at
+/// the tick's increment, `:64370-64371`), then ONE `NewGoreDirect` at
 /// `base.Left`, velocity (0,-3), type `SelectRandom(971,972)` (one
 /// `Next(2)` pick), scale 0.85; post `velocity.X *= 0.8`. The walk-dust
 /// loop draws BEFORE this arm. Returns whether the gate fired.
@@ -281,11 +281,11 @@ pub fn dd2_skeleton_walk_drip(
     world: &World,
     local_ai3: f32,
 ) -> bool {
-    // `:63607` — the float > 100 compare, then the int truncation.
+    // `:64415` — the float > 100 compare, then the int truncation.
     if !(local_ai3 > 100.0 && (local_ai3 as i32) % 4 == 0) {
         return false;
     }
-    // `:63609` — SelectRandom = Next(len) over the list (`Utils.cs:2459`).
+    // `:64417` — SelectRandom = Next(len) over the list (`Utils.cs:2620`).
     let ty = [971, 972][rng.next_max(2) as usize];
     let idx = gore.new_gore_direct(rng, world, left(npc), Vec2::new(0.0, -3.0), ty, 0.85);
     gore.slot_mut(idx).velocity.x *= 0.8;
@@ -294,7 +294,7 @@ pub fn dd2_skeleton_walk_drip(
 
 // ---- batch 2 (E11-E17) ----
 
-/// E11 — the TownBunny 656 ear-flick gore (`NPC.cs:68951-68957`,
+/// E11 — the TownBunny 656 ear-flick gore (`NPC.cs:69831-69838`,
 /// `FindFrame`'s `ai[0]==11` last-row hold): the `Next(30)==0` gate, then
 /// ONE gore of type `Next(580,583)` at
 /// `Center + UnitX * -direction * 8`, velocity ZERO, default scale 1f.
@@ -302,22 +302,22 @@ pub fn dd2_skeleton_walk_drip(
 /// `velocity.Y = |velocity.Y|`, then
 /// `velocity.X = -|velocity.X| * direction`. The caller gates
 /// `frame.Y/num == num58-1 && frameCounter == 50` and runs the 3+Next(4)
-/// type-216 dust loop FIRST (`:68944-68950`). Returns whether it fired.
+/// type-216 dust loop FIRST (`:69823-69830`). Returns whether it fired.
 pub fn town_bunny_ear_flick_gore(
     npc: &Npc,
     gore: &mut GorePool,
     rng: &mut UnifiedRandom,
     world: &World,
 ) -> bool {
-    // `:68951` — the gate draw runs on every qualifying tick.
+    // `:69831` — the gate draw runs on every qualifying tick.
     if rng.next_max(30) != 0 {
         return false;
     }
-    // `:68953` — the type argument draws before the kicks.
+    // `:69833` — the type argument draws before the kicks.
     let ty = rng.next_range(580, 583);
     let pos = center(npc) + Vec2::new(-npc.facing as f32 * 8.0, 0.0);
     let idx = gore.new_gore(rng, world, pos, Vec2::ZERO, ty, 1.0);
-    // `:68954-68956` — the post-writes, sentinel slot included.
+    // `:69835-69837` — the post-writes, sentinel slot included.
     let g = gore.slot_mut(idx);
     g.velocity /= 2.0;
     g.velocity.y = g.velocity.y.abs();
@@ -325,12 +325,12 @@ pub fn town_bunny_ear_flick_gore(
     true
 }
 
-/// E12-E15 — the MoonLordCore 398 open-frame quad (`NPC.cs:71929-71939`,
+/// E12-E15 — the MoonLordCore 398 open-frame quad (`NPC.cs:72866-72881`,
 /// `FindFrame`'s case 398): when `ai[0] > 0` and `frame.Y == 0`, the four
 /// gores 619/620/621/622 spawn at `position + (±10, ±15)` in the C# order
 /// (-10,-15), (10,-15), (-10,15), (10,15), velocity `base.velocity`,
 /// default scale 1f; NO post-writes. The 50× type-209 dust loop
-/// (`:71935-71939`) draws AFTER the quad — the caller's (the dust lane).
+/// (`:72877-72881`) draws AFTER the quad — the caller's (the dust lane).
 pub fn moon_lord_core_open_gores(
     npc: &Npc,
     gore: &mut GorePool,
@@ -344,21 +344,21 @@ pub fn moon_lord_core_open_gores(
         (-10.0, 15.0, 621),
         (10.0, 15.0, 622),
     ] {
-        // `:71931-71934` — constant anchors, only the kicks draw.
+        // `:72873-72876` — constant anchors, only the kicks draw.
         gore.new_gore(rng, world, Vec2::new(npc.x + dx, npc.y + dy), vel, ty, 1.0);
     }
 }
 
-/// E16 — the SantaNK1 346 half-hp gore (`NPC.cs:81352-81355`,
-/// `StrikeNPC_Inner`): the crossing gate
-/// `life >= lifeMax*0.5 && life - num < lifeMax*0.5` — all three compares
-/// in DOUBLE (the `(double)` casts) — then ONE gore 517 at
+/// E16 — the SantaNK1 346 half-hp gore (`NPC.cs:82336-82339`,
+/// `StrikeNPC_Inner`): the spawn gate conjoints `type == 346` with the
+/// crossing `life >= lifeMax*0.5 && life - num < lifeMax*0.5` — all three
+/// compares in DOUBLE (the `(double)` casts) — then ONE gore 517 at
 /// `base.position`, velocity `base.velocity`, default scale 1f. At the
 /// check (`:82336`) `life`/`npc.hp` is the PRE-strike hp and `life - num`
 /// the projected post-strike hp: call BEFORE the damage is applied (the
 /// `life -= num` is at `:82368`, the realLife branch at `:82361-82362`);
-/// `num` is the final damage int (`:81239`). Returns whether the crossing
-/// fired.
+/// `num` is the final damage int (`:82222`). Returns whether the narrow
+/// gate (type == 346 AND the crossing) fired.
 pub fn santa_nk1_half_hp_gore(
     npc: &Npc,
     gore: &mut GorePool,
@@ -366,7 +366,11 @@ pub fn santa_nk1_half_hp_gore(
     world: &World,
     num: i32,
 ) -> bool {
-    // `:81352` — the double-precision crossing test.
+    // `:82336` — `type == 346` is conjuncted into the same if.
+    if npc.kind.cs_id() != 346 {
+        return false;
+    }
+    // `:82336` — the double-precision crossing test.
     let life = npc.hp as f64;
     let half = npc.max_hp as f64 * 0.5;
     if !(life >= half && ((npc.hp - num) as f64) < half) {

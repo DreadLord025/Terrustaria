@@ -749,12 +749,22 @@ pub(crate) fn draw_cursor(
         return;
     }
     let pos = cursor_logical(state.cursor, state.ui_scale_or_one());
+    // `DrawCursor`'s gamepad branch runs here with `smart = false` (the
+    // loading screen has no smart cursor) and `flag = false`
+    // (`UILinkPointNavigator` is not on this screen): the non-smart
+    // `Cursors[15]` arm (`Main.cs:49375-49379`), which ignores
+    // `GamepadCursorAlpha` (`Color.White`, `:49377`).
     super::cursor::draw_gamepad(
         r,
         lookups,
         glam::Vec2::new(pos[0], pos[1]),
         state.cursor_scale,
         state.mouse_border_color,
+        false,
+        false,
+        1.0,
+        glam::Vec2::ZERO,
+        0.0,
     );
 }
 

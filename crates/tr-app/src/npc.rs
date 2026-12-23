@@ -5493,6 +5493,17 @@ pub struct Npc {
     /// per-tick `ritual_link_prepass` translates them back to the
     /// slot-aligned ai fields the machine reads. 0 = unresolved.
     pub ritual_uids: [u32; 4],
+    /// W4-d31 follow-up (c11373) — the 379/380 bound cultist archer's owner
+    /// view (`NPC.cs:56859`: `Main.npc[(int)(0f - ai[3] - 1f)].Center.X`):
+    /// the owner tablet's Centre X, stamped by the sim at the archer's own
+    /// slot turn from the stable `carrier_uid` link (the
+    /// `pumpking_blade_carrier` precedent). `None` = no living owner / not
+    /// stamped (the bound pose skips the face-the-owner arm).
+    pub ritual_owner_center_x: Option<f32>,
+    /// W4-d31 follow-up (c11373) — the bound archer's `justHit` release
+    /// request (`NPC.cs:56871-56874`): the pose arms it, the sim's slot turn
+    /// writes the owner tablet's `local_ai[0] = 1` when still 0 and clears it.
+    pub wants_ritual_owner_release: bool,
     /// The style83 inline `HitEffect()` latch: the 437 dissolve's 9999 gore
     /// argument draws / the 438 orphan's 30-dust + 3-gore burst were
     /// consumed inline at the NPC's own AI turn (the C# runs `HitEffect()`
@@ -7984,6 +7995,8 @@ impl Npc {
             wants_blade_pair: false,
             wants_ritual: None,
             ritual_uids: [0; 4],
+            ritual_owner_center_x: None,
+            wants_ritual_owner_release: false,
             hit_effect_inline_done: false,
             wants_transform_ai1: 0.0,
             // W4-f2 — `Entity.wetCount`/`lavaWet`/`honeyWet`/`shimmerWet`
@@ -8991,7 +9004,7 @@ impl Npc {
             // one-tick `self.just_hit` flag; `netMode` folds to 0 (the port
             // is single-player host — the module's client gate is inert).
             10 => {
-                // `NPC.UpdateNPC`'s noTileCollide tail (`NPC.cs:90496-90497`):
+                // `NPC.UpdateNPC`'s noTileCollide tail (`NPC.cs:91735-91736`):
                 // `oldPosition = position; oldDirection = direction` BEFORE
                 // the integration. The module owns the `position += velocity`
                 // step (and the `oldVelocity` capture, `:92538-92540`); these
@@ -9134,7 +9147,7 @@ impl Npc {
             // rides the world's FTW seed (the style-55 precedent); the
             // ticker stand-in is 0 (the zombie convention). All six are
             // noGravity + noTileCollide, so the arm owns the `UpdateNPC`
-            // raw-integration tail (`NPC.cs:90473-90498`, the 56 arm's
+            // raw-integration tail (`NPC.cs:91712-91742`, the 56 arm's
             // shape). The kind arms become the unreachable markers.
             13 => {
                 let cand = crate::npc_target::session_candidate(player);
@@ -9151,8 +9164,8 @@ impl Npc {
                 if let Some(spore) = out.fungi_spore {
                     self.wants_fungi_spore = Some(spore);
                 }
-                // `NPC.cs:90473-90476` (dead-band X snap), `:90496-90498`
-                // (stamps + raw integration) and `:90499-90502`
+                // `NPC.cs:91712-91715` (dead-band X snap), `:91735-91742`
+                // (stamps + raw integration) and `:91738-91741`
                 // (`WetCollision` → `TryRemovingWaterPerishableEffects(false)`,
                 // stripping buffs 24/323/120): the shared helper.
                 self.integrate_no_tile_collide(world);
@@ -9816,13 +9829,10 @@ impl Npc {
             // resolve. RESTORED from `1f0bd6385` — the `dd56e879f` merge
             // dropped this arm with its `update_rng_style83_solo` wrapper.
             83 => {
-                let mut scratch_gore;
+                let mut scratch_gore = None;
                 let gore_ref: &mut tr_core::gore::GorePool = match gore {
                     Some(g) => g,
-                    None => {
-                        scratch_gore = tr_core::gore::GorePool::new();
-                        &mut scratch_gore
-                    }
+                    None => scratch_gore.insert(tr_core::gore::GorePool::new()),
                 };
                 self.update_rng_style83_solo(world, player, rng, dust, dust_ctx, gore_ref)
             }
@@ -9919,13 +9929,13 @@ impl Npc {
             // fairy critters (583-585). Restores the W4-d33 axis wiring
             // lost in the integration merge.
             112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx),
-            // `else if (this.aiStyle == 113)` (`NPC.cs:41072-41075`) — the
+            // `else if (this.aiStyle == 113)` (`NPC.cs:41537-41540`) — the
             // Windy Balloon (594).
             113 => self.ai_113_balloon(world, player, rng),
-            // `else if (this.aiStyle == 114)` (`NPC.cs:41076-41079`) — the
+            // `else if (this.aiStyle == 114)` (`NPC.cs:41541-41544`) — the
             // seven dragonflies (595-601).
             114 => self.ai_114_dragonfly(world, player, rng),
-            // A04/s158-1 — `else if (this.aiStyle == 115)` (`NPC.cs:41080-41083`):
+            // A04/s158-1 — `else if (this.aiStyle == 115)` (`NPC.cs:41545-41548`):
             // the Lady Bug (604) / Gold Lady Bug (605) drift.
             115 => self.axis_style115(world, player, rng),
             // NOTE (finding F4): `NpcKind::DeadlySphere` (467, aiStyle 85)
@@ -10544,7 +10554,7 @@ impl Npc {
         }
         // The faithful tail: the dead-band, the 677 noTileCollide raw
         // move, the flyer collision for the other three
-        // (`NPC.cs:90473-90503`).
+        // (`NPC.cs:91712-91742`).
         self.ai_064_integrate(world);
     }
 
@@ -10913,17 +10923,70 @@ impl Npc {
     /// spawn is the centre (NO +6 y — only the 381/382 rays add it,
     /// `:59292-59295`).
     ///
-    /// Deviations (documented, the `update_martian_shooter` precedent): the
-    /// `ai[3] < 0` cultist-retreat block (`:56181-56220`, the sibling
-    /// `Main.npc[num10]` read) is unported (the port has no cultist-leader
-    /// link seam); the walk's obstacle-jump scan rides the walker's
-    /// collision stand-in. The stop-and-fire gate carries the C#
-    /// `stealth`/`itemAnimation` pair (`NPC.cs:60333-60336`: `if
-    /// (stealth == 0f && itemAnimation == 0) flag22 = false;`) via the live
-    /// `player.stealth`/`player.item_animation_active` fields.
+    /// The cultist ritual's bound pose (`:56847-56880`) IS ported: while
+    /// `ai[3] < 0` (the owner tablet link `-(tablet slot + 1)`, kept live by
+    /// `ritual_link_prepass` until the release writes `ai[3] = 0`,
+    /// `:37199`) the archer stands down (`damage = 0`), faces the tablet,
+    /// runs the `ai[0]` 1000..1300 cycle and RETURNS before the chase /
+    /// shooter blocks. The remaining deviation: the walk's obstacle-jump
+    /// scan rides the walker's collision stand-in. The stop-and-fire gate
+    /// carries the C# `stealth`/`itemAnimation` pair (`NPC.cs:60333-60336`:
+    /// `if (stealth == 0f && itemAnimation == 0) flag22 = false;`) via the
+    /// live `player.stealth`/`player.item_animation_active` fields.
     fn update_cultist_archer(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        // `NPC.cs:56847-56880` — the bound ritual archer (`ai[3] < 0`): the
+        // C# block sits at the head of `AI_003_Fighters` and its `return`
+        // skips the common chase gate and the shooter block below.
+        if self.ai[3] < 0.0 {
+            self.direction_y = -1;
+            // `damage = 0` (the contact damage is the kind's `defDamage`
+            // again once released, `:56884`).
+            self.damage_override = Some(0);
+            self.vx *= 0.93;
+            if (self.vx as f64) > -0.1 && (self.vx as f64) < 0.1 {
+                self.vx = 0.0;
+            }
+            // `:56859-56867` — face the owner tablet (`Math.Sign(owner.Center.X
+            // - Center.X)`; `direction` only — NOT `spriteDirection`).
+            if let Some(owner_cx) = self.ritual_owner_center_x {
+                let delta = owner_cx - cx;
+                let dir = if delta > 0.0 {
+                    1
+                } else if delta < 0.0 {
+                    -1
+                } else {
+                    0
+                };
+                if dir != self.facing {
+                    self.vx = 0.0;
+                    self.facing = dir;
+                    self.net_update = true;
+                }
+            }
+            // `:56868-56871` — a struck bound archer pings the owner's
+            // release latch (`Main.netMode != 1`).
+            if self.just_hit && self.buffs.net_mode != 1 {
+                self.wants_ritual_owner_release = true;
+            }
+            // `:56872-56879` — the `ai[0]` 1000..1300 idle cycle.
+            if self.ai[0] < 1000.0 {
+                self.ai[0] = 1000.0;
+            }
+            self.ai[0] += 1.0;
+            if self.ai[0] >= 1300.0 {
+                self.ai[0] = 1000.0;
+                self.net_update = true;
+            }
+            return;
+        }
+        // `:56881-56885` — the released archer: `ai[0]` back to 0 and
+        // `damage = defDamage`.
+        if self.ai[0] >= 1000.0 {
+            self.ai[0] = 0.0;
+        }
+        self.damage_override = None;
         let (pcx, pcy) = player.center();
         let (dx, dy) = (pcx - cx, pcy - cy);
         // The octant table (the vanilla's `ai[2]` 1..5 rows, `:59595-59617`).
@@ -14354,17 +14417,36 @@ impl Npc {
         );
     }
 
+    /// `NPC.realLife != -1` — the `UpdateNPC_BuffApplyDOTs` soul-drain gate
+    /// (`NPC.cs:92942`) and the `GetHurtByDebuff` target gate
+    /// (`:93132-93136`). Chain heads assign `realLife = whoAmI` when assembled
+    /// (`NPC.cs:51765-51766` for the Wyvern head, `:51914-51915` for the
+    /// style-6 worms) and every link gets the head's index (`:51790`), so the
+    /// head and every link answer true; Eater of Worlds parts are forced
+    /// `realLife = -1` (`:51736-51739`), the Wall of Flesh is not linked, and
+    /// the Wall of Flesh Eye's `realLife` is the wall (`:26235`). Distinct
+    /// from [`Self::has_carrier`] (the `StrikeNPC` routing predicate, false
+    /// for the head).
+    pub fn has_real_life(&self) -> bool {
+        if self.kind == NpcKind::WallOfFleshEye {
+            return true;
+        }
+        self.kind.shares_carrier_life() && self.worm_id != 0
+    }
+
     /// The live [`NpcBuffContext`](crate::npc_buffs::NpcBuffContext) the buff
     /// block reads (`NPC.cs:93273`, `:93301`, `:92946-92960`, `:92942-92945`,
     /// `:92873-92876`, `:92991`, `:108-111`): the NPC's own
-    /// type/ai[1]/lavaWet/carrier/immortal plus the world's `getGoodWorld`
-    /// seed (`SeedFlags::FOR_THE_WORTHY`).
+    /// type/ai[1]/lavaWet/realLife/immortal plus the world's `getGoodWorld`
+    /// seed (`SeedFlags::FOR_THE_WORTHY`). `has_carrier` is the C#
+    /// `realLife != -1` gate ([`Self::has_real_life`]), not the `StrikeNPC`
+    /// [`Self::has_carrier`].
     pub fn buff_context(&self, world: &World) -> crate::npc_buffs::NpcBuffContext {
         crate::npc_buffs::NpcBuffContext {
             npc_type: self.kind.cs_id() as i32,
             ai1: self.ai[1],
             lava_wet: self.lava_wet,
-            has_carrier: self.has_carrier(),
+            has_carrier: self.has_real_life(),
             get_good_world: world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
@@ -17221,7 +17303,7 @@ impl Npc {
         self.integrate_flyer_collision(world);
     }
 
-    /// A04/s158-1 — `else if (this.aiStyle == 115)` (`NPC.cs:41080-41083`):
+    /// A04/s158-1 — `else if (this.aiStyle == 115)` (`NPC.cs:41545-41548`):
     /// the Lady Bug's / Gold Lady Bug's drift (`AI_115_LadyBugs`,
     /// `:47580-47714`). `npc_ai_style115::ai_115_step` owns the machine
     /// (perch/fly toggle, the 60-180 rearm, the wind drift); the arm feeds
@@ -31558,7 +31640,7 @@ impl Npc {
         self.integrate_flyer_collision(world);
     }
 
-    /// `AI()`'s aiStyle-96 block (`NPC.cs:39430-39472`) — the Stardust
+    /// `AI()`'s aiStyle-96 block (`NPC.cs:39857-39899`) — the Stardust
     /// Jellyfish: the desired-velocity bands (20/40/80 px → 0.35/0.65/1.0
     /// × 5 of the 250-px-above-the-player vector), the `moveSpeed = 0.15`
     /// fly, the 70-tick 539 shot (60 damage) from the random ring.
@@ -33349,7 +33431,7 @@ impl Npc {
     /// `GetChaseResults` at the factor 15) folds into the centre aim; the
     /// vanilla's `localAI[0]`-free state means the metamorphosis counter
     /// rides the walker's own counters, so the hunter is the last form.
-    /// `AI()`'s aiStyle-97 block (`NPC.cs:39473-39580`) — the Nebula
+    /// `AI()`'s aiStyle-97 block (`NPC.cs:39900-40049`) — the Nebula
     /// Floater: the 180-tick 574 emission from the ±π/2 (4, 2.5) ring, the
     /// 480-tick teleport cycle behind `AI_AttemptToFindTeleportSpot`'s
     /// tile pick (the 20-tick fade, the dust bursts, the shot-count
@@ -43463,6 +43545,24 @@ mod tests {
     }
 
     #[test]
+    fn hurt_with_hit_direction_records_owner_interaction() {
+        // `NPC.StrikeNPC_Inner`'s interaction block (`NPC.cs:82250-82257`):
+        // thorns/cactus/parry/EoC shield dash pass `whoAmI` as owner
+        // (`Player.cs:20592`), so the struck NPC latches
+        // `player_interaction[owner]` and `last_interaction`.
+        let mut n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        n.hp = 100;
+        assert!(n.hurt_with_hit_direction(10, 0.0, false, false, 1, Some(0)));
+        assert!(n.player_interaction[0], "thorns/dash strike records the player");
+        assert_eq!(n.last_interaction, 0);
+        let mut m = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        m.hp = 100;
+        assert!(m.hurt_with_hit_direction(10, 0.0, false, false, 1, None));
+        assert!(!m.player_interaction[0], "ownerless strike records nothing");
+        assert_eq!(m.last_interaction, 255);
+    }
+
+    #[test]
     fn s1_c_1_dw_2_3_non_dodgeable_contact_lands_without_a_dodge_draw() {
         // The contact feeds `Hurt(dodgeable: npc.IsDamageDodgeable())`
         // (`Player.cs:31423`); `Hurt`'s gate is `(whoAmI == Main.myPlayer) &
@@ -52233,7 +52333,7 @@ mod tests {
     #[test]
     #[test]
     fn the_deerclops_state_machine_cycles() {
-        // `AI_123_Deerclops` (`NPC.cs:44017-44407`): the damage gate, the
+        // `AI_123_Deerclops` (`NPC.cs:41577-41580`): the damage gate, the
         // attack-selection states, the ice-spike/shadow-hand volleys.
         let mut w = ground_air();
         let mut player = crate::player::Player::spawn(&w);
@@ -55239,6 +55339,7 @@ mod s1_d_3e_tests {
         player.y = 200.0;
         player.zones.crimson = true;
         let mut b = brain();
+        b.brain_local[0] = 1.0; // the swarm init (`localAI[0]`) already ran
         b.brain_local[2] = 0.0; // no creeper left
         b.update_brain(&w, &player, &mut UnifiedRandom::new(999));
         assert_eq!(b.ai[0], -1.0, "the Brain retreats without its swarm");
@@ -55280,6 +55381,7 @@ mod s1_d_3e_tests {
         // Far: centre x = 7010 → |dx| + |dy| = 6730 > 6000.
         player.x = 7000.0;
         let mut b = brain();
+        b.brain_local[0] = 1.0; // the swarm init (`localAI[0]`) already ran
         b.brain_local[2] = 1.0;
         let mut rng = UnifiedRandom::new(7);
         b.update_brain(&w, &player, &mut rng);
@@ -55299,6 +55401,7 @@ mod s1_d_3e_tests {
         // the C#'s `> 6000f` refuses, so the Brain lives and drifts.
         player.x = 6270.0;
         let mut near = brain();
+        near.brain_local[0] = 1.0; // the swarm init (`localAI[0]`) already ran
         near.brain_local[2] = 1.0;
         near.update_brain(&w, &player, &mut UnifiedRandom::new(7));
         assert!(near.hp > 0, "exactly 6000 px is still alive");
@@ -64933,6 +65036,7 @@ mod w4_d28_axis_census_tests {
         p.zones.crimson = true;
         let mut br = Npc::new(NpcKind::BrainOfCthulhu, 60.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
         br.hp = br.max_hp;
+        br.brain_local[0] = 1.0; // the swarm init (`localAI[0]`) already ran
         br.brain_local[2] = 1.0; // a live Creeper keeps the normal phase
         let mut rng = UnifiedRandom::new(12345);
         br.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
@@ -69051,6 +69155,7 @@ mod f047_tests {
         player.zones.crimson = true;
         let mut b = Npc::new(NpcKind::BrainOfCthulhu, 105.0 * TILE_PX, 78.0 * TILE_PX, 0, 0.0);
         b.hp = b.max_hp;
+        b.brain_local[0] = 1.0; // the swarm init (`localAI[0]`) already ran
         b.brain_local[2] = 0.0; // the swarm is gone -> the retreat
         let seed = 424242i32;
         let mut rng = UnifiedRandom::new(seed);

@@ -616,6 +616,7 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
         p.last_item_use_attempt_success = true;
     }
     app.swing_style = crate::item::use_style(held_kind);
+    app.swing_kind = held_kind;
     let (sw, sh) = app.screen_size();
     let mouse_world = app.mouse_world(Vec2::new(sw, sh));
     let (cx, cy) = app
@@ -1925,6 +1926,7 @@ fn hammer_tile_hit(
                         nearby_active_npcs: 0.0,
                         town_npcs: 0,
                         active_players: 1,
+                        screen_players: &[],
                         day_time: app.world.day_time,
                         player_life_max: p.max_hp,
                         luck: p.luck(),
@@ -3201,6 +3203,16 @@ fn princess_weapon_sparkle(app: &mut App, item_animation: i32) {
     );
 }
 
+thread_local! {
+    /// c23974/c23977 — `(app identity, forced one-tick right-click use,
+    /// previous tick's effective controlUseItem)` for `update_editing`:
+    /// `controlUseItem` is a polled value in the C# (`TriggersSet.cs:837-843`
+    /// `CopyInto`), the right-click force lasts one tick, and the port's
+    /// `app.mine_down` is the persistent physical mouse button.
+    static EDIT_USE_TICK: std::cell::Cell<(usize, bool, bool)> =
+        const { std::cell::Cell::new((0, false, false)) };
+}
+
 pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // Rebuild the `Chest.CanDestroyChest` snapshot (the fixed-step head built
     // one before the world phases; this covers the direct-call test rigs and
@@ -3208,6 +3220,20 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // see the live store on every path (`World::stocked_chests`; the player
     // break also injects the closure directly).
     sync_stocked_chests(app);
+    // c23974/c23977 — restore a one-tick right-click `controlUseItem = true`
+    // force (`Player.cs:31938`) and read last tick's effective controlUseItem
+    // (`releaseUseItem = !controlUseItem`, `Player.cs:43239`).
+    let app_id = &*app as *const App as usize;
+    let (use_tick_owner, forced_last_tick, prev_effect) =
+        EDIT_USE_TICK.with(|c| c.replace((app_id, false, false)));
+    let prev_effective_use = if use_tick_owner == app_id {
+        if forced_last_tick {
+            app.mine_down = app.mouse_down;
+        }
+        prev_effect
+    } else {
+        app.mine_prev_down
+    };
     // (Batch-H keep-one: the g79 `MouseOversClear` head-clear moved to the
     // ONE site at the `DoUpdateInWorld` head (`app/frame.rs`, the g81
     // position — `Main.cs:17035` runs before the whole player pass); the
@@ -3357,18 +3383,32 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
-    // `Player.cs:42808`: the decrement arm runs only while the animation is
+    // `Player.cs:43218`: the decrement arm runs only while the animation is
     // live (`itemAnimation > 0`). The head autoReuse early-out already zeroed
     // the plain-autoReuse items, so for those this is false and the
     // `pendingItemReuse` arm below is skipped — exactly the C# (AutoReuseLogic
-    // zeroes `itemAnimation` at `:42894` before the `:42808` block).
+    // zeroes `itemAnimation` at `:53557` before the `:43218` block).
     let swing_was_running = app.swing > 0.0;
     app.swing = (app.swing - dt).max(0.0);
-    // W4-d17 follow-up — `Player.cs:42830-42833`: the Chlorophyte Claymore's
+    // `Player.cs:43260-43261`: the mouth-particle pair runs from ItemCheck's
+    // animation block on EVERY tick while `itemAnimation >= 1` (post-decrement
+    // — the emitters' own `:44144`/`:44163` gate). The press-tick emission is
+    // in `use_potion_item` (this head decay ran on the prior zero state);
+    // subsequent ticks emit here. The held kind rides `swing_kind` because the
+    // consumed last stack zeroes the slot on the consume tick while the C#
+    // keeps `item.type` until `itemAnimation == 0` (`:43234-43238`).
+    if app.swing > 0.0
+        && app.player.as_ref().is_some_and(|p| !p.just_dropped_an_item)
+        && let Some(def) = registry::get(app.swing_kind)
+    {
+        crate::potions::emit_food_particles(app, def);
+        crate::potions::emit_drink_particles(app, def);
+    }
+    // W4-d17 follow-up — `Player.cs:43240-43243`: the Chlorophyte Claymore's
     // counter drains EVERY tick (it sits between the animation decrement
-    // `:42814` and the itemTime decrement `:42836`, outside the animation
+    // `:43224` and the itemTime decrement `:43244`, outside the animation
     // guard), floored at 0 by the `> 0` test. The launch arm's empowered
-    // swing reads `<= 0` (`:48900`).
+    // swing reads `<= 0` (`:49500`).
     if let Some(p) = app.player.as_mut() {
         if p.chlorophyte_blade_counter > 0 {
             p.chlorophyte_blade_counter -= 1;
@@ -3379,14 +3419,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // it; the gate's second copy was dropped, it re-applied the same delay
     // twice per tick.)
     // W4-e10 — the expiry-edge marker for the EmitMaxManaEffect tail
-    // below (`Player.cs:42834-42837`: the arm runs INSIDE the
+    // below (`Player.cs:43244-43247`: the arm runs INSIDE the
     // `itemTime > 0` guard, on the decrement that lands at zero).
     let item_time_was_running = app.item_time > 0.0;
     app.item_time = (app.item_time - dt).max(0.0);
     // W4-e10 — `Player.ItemCheck`'s itemTime-expiry tail
-    // (`Player.cs:42837-42844`): on the tick the action timer lands at
+    // (`Player.cs:43244-43255`): on the tick the action timer lands at
     // zero, the Starfury 65 / Ice Blade 724 / Enchanted Sword 989 fire
-    // `EmitMaxManaEffect` (`:49798-49808`): `PlaySound(25)` UNPOSITIONED
+    // `EmitMaxManaEffect` (`:50417-50427`): `PlaySound(25)` UNPOSITIONED
     // (case 25, no draws), then 5 type-45 dust over the player's box —
     // alpha 255, `default` colour, scale `Next(20, 26) * 0.1` (one draw
     // per dust on `UpdatePlayers`, the `Main.cs:17754` swap), noLight +
@@ -3462,7 +3502,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         }
     }
     // `Player.releaseUseItem = !controlUseItem` runs every tick
-    // (`Player.cs:42829`), so the press/release edges stay current even on
+    // (`Player.cs:43239`), so the press/release edges stay current even on
     // frames where the cursor is over the HUD or a panel. The *previous*
     // frame's edges are captured before the overwrite: the use gates below
     // must compare this frame's press against last frame's state (the C#
@@ -3474,56 +3514,80 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // now lives in `app/frame/world.rs` (`block_interaction_with_projectiles -= 1`
     // before `in_world_pause_gates`) — it is a `Main.DoUpdate` head step, not an
     // editing step, so it must not be applied twice here.
-    // `releaseUseItem = !controlUseItem` (`Player.cs:42829`) runs at the END
-    // of the tick — AFTER the use-start gate (`:42733`) read the PREVIOUS
+    // `releaseUseItem = !controlUseItem` (`Player.cs:43239`) runs at the END
+    // of the tick — AFTER the use-start gate (`:43143`) read the PREVIOUS
     // frame's latch. So the gate this frame sees is `!controlUseItem` from
     // LAST frame: the press tick still carries `true` from the idle frame
     // before it, while a held frame carries `false` until
     // `ItemCheck_AutoReuseLogic`/`TryAllowingItemReuse` force it back on
-    // below. `mine_prev_down` holds last frame's button, so the latch is
-    // `!mine_prev_down` read BEFORE the overwrite. (The old same-frame
-    // `!mine_down` write made the latch false on the press tick itself,
-    // which shut every non-autoReuse weapon out of its own press.)
-    let prev_mine_down = app.mine_prev_down;
+    // below. c23974 — `releaseUseItem` reads the UI-suppressed effective
+    // `controlUseItem` (previous tick's, in `prev_effective_use`), not the
+    // raw physical button; `mine_prev_down` stays the raw previous button
+    // (the `capture_left_release` snapshot in `app/frame.rs` reads it).
     app.mine_prev_down = app.mine_down;
-    app.mine_released = !prev_mine_down;
+    app.mine_released = !prev_effective_use;
     app.place_released = !app.place_down;
-    // W4-d15 — `Player.ItemCheck_ManageRightClickFeatures`
-    // (`Player.cs:31526-31694`, called at `:28283` right before
-    // `ItemCheckWrapped`): the Portal Gun (3384) and the Monk Staff T3
-    // (3858) are `ItemsThatAllowRepeatedRightClick` members (`ItemID.cs:342`
-    // — the port's ported members; 3852 is unported), so the
-    // `!Main.mouseRightRelease` veto (`:31530-31533`) never blocks them.
-    // `flag` (`:31528`): the right button down, not slot 58, no tile
-    // interaction, the left release latch, the left button up, no
-    // mouse interface. The port's `tileInteractionHappened` has no field
-    // (folds false — the interact arm runs later in this pass, the
-    // `bug_net` precedent); `HoveringAnInteractable`/capture/pending-
-    // inventory folds false (no port state). The press arms
-    // `altFunctionUse = 1` + `controlUseItem = true` (`:31646-31650`) —
-    // the forced left-use is what starts the swing on the RIGHT button.
-    if held_kind_is_repeated_right_click(app.inventory[app.selected].kind)
-        && app.selected != 58
+    // c23974 — `controlUseItem`: the polled left button with the
+    // `mouseInterface` / blockMouse veto (`TriggersSet.cs:837-843`) and the
+    // fullscreen-map / minimap-hover zeroing (`Player.cs:24977`,
+    // `MinimapFrame.cs:164`).
+    let use_ui_suppressed = app.mouse_interface_now()
+        || app.map.as_ref().is_some_and(|m| m.open)
+        || app.minimap_hover.is_some();
+    let control_use_item = app.mine_down && !use_ui_suppressed;
+    // W4-d15 / c23975 / c23977 / c23978 — `Player.ItemCheck_ManageRightClickFeatures`
+    // (`Player.cs:31820-31998`, called at `:28496`): `flag` (`:31822`) = not
+    // slot 58, `controlUseTile` (place_down), `releaseUseItem` (mine_released),
+    // `!controlUseItem` (the effective, UI-suppressed use state), no mouse
+    // interface, `!CaptureManager.Active` (unported, false), the press-edge /
+    // interactable term and no pending inventory actions (`!mouse_item.is_air()`).
+    // `flag2` (`:31824`) additionally requires an
+    // `ItemsThatAllowRepeatedRightClick` member (`ItemID.cs:64`: 3384, 3858,
+    // 3852) or the press edge (`Main.mouseRightRelease`). The port's
+    // `tileInteractionHappened` has no field (folds false — the interact arm
+    // runs later in this pass); `Main.HoveringAnInteractable` (`Main.cs:3071`)
+    // is the void-lens hover the swap gate also reads. The arms (`:31935-31964`)
+    // arm `altFunctionUse = 1` + a ONE-TICK `controlUseItem = true` (the
+    // physical LMB is left alone; the force is restored at the next tick head,
+    // so a released right click cannot keep the weapon firing).
+    let right_press_edge = app.place_down && !prev_place_down;
+    let hovering_interactable = crate::void_lens::hovering_lens(app);
+    let manage_flag = app.selected != 58
         && app.place_down
-        && !app.mine_down
         && app.mine_released
+        && !control_use_item
         && !app.mouse_interface_now()
+        && app.mouse_item.is_air()
+        && (right_press_edge || !hovering_interactable);
+    let held_kind = app.inventory[app.selected].kind;
+    let repeated_right_click = held_kind_is_repeated_right_click(held_kind) || held_kind == 3852;
+    let flag2 = manage_flag && (repeated_right_click || right_press_edge);
+    let mut forced_right_click_use = false;
+    if flag2
         && app.alt_function_use == 0
+        && (matches!(held_kind, 3384 | 3858 | 4673 | 5667 | 6174)
+            || (held_kind == 3852 && app.swing <= 0.0))
     {
         app.alt_function_use = 1;
-        app.mine_down = true;
+        app.mine_down = true; // one-tick `controlUseItem` force (restored next tick)
+        forced_right_click_use = true;
     }
-    // `:31691-31694` — a released left button clears the pending 1 (the
+    // `:31985-31988` — a released left button clears the pending 1 (the
     // forced use above keeps it alive only while the right button holds).
-    if !app.mine_down && app.alt_function_use == 1 {
+    if app.alt_function_use == 1 && !(app.mine_down && !use_ui_suppressed) {
         app.alt_function_use = 0;
     }
-    // `ItemCheck_AutoReuseLogic` (`Player.cs:52877-52903`): an `autoReuse`
+    // This tick's effective controlUseItem (after the optional force): the
+    // `pendingItemReuse` arm (`:43229`) and the press edge read it, and it
+    // becomes next tick's `releaseUseItem = !controlUseItem` (`:43239`).
+    let effective_use_after = app.mine_down && !use_ui_suppressed;
+    EDIT_USE_TICK.with(|c| c.set((app_id, forced_right_click_use, effective_use_after)));
+    // `ItemCheck_AutoReuseLogic` (`Player.cs:53540-53566`): an `autoReuse`
     // item held with the button down forces `releaseUseItem = true`
-    // (`:52885`) — the start gate's release half is satisfied every tick, so
+    // (`:53548`) — the start gate's release half is satisfied every tick, so
     // the swing restarts the moment the animation ends. The `itemAnimation
-    // == 1 → 0` early-out (`:52886-52899`) is the same end-of-swing the
-    // decay above already produced. `TryAllowingItemReuse` (`:52905-52920`)
+    // == 1 → 0` early-out (`:53549-53563`) is the same end-of-swing the
+    // decay above already produced. `TryAllowingItemReuse` (`:53568-53584`)
     // extends the forced release to the glove/set/setting arms:
     // `autoReuseGlove` covers melee (except the Flying Knife 3030) and the
     // attack-speed-scaling summon weapons; `stressBall || autoReuseAllWeapons`
@@ -5733,7 +5797,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // itemAnimation == 0 && item.useStyle != 0 &&
         // !selectedItemState.HasBufferedChange`, plus the
         // `CheckCanUse_Inner` pending-inventory refusal (`:52704-52707`).
-        if matches!(held.kind, 4057 | 4372)
+        // c24030 — the Bell/Harp (507/508) and the Drum Stick (4673) use the
+        // same `:43143` use-start gate (useStyle 1/5, autoReuse, no projectile
+        // or melee arm), so their swing starts here too.
+        if matches!(held.kind, 4057 | 4372 | 507 | 508 | 4673)
             && held.count > 0
             && app.mine_down
             && app.mine_released
@@ -5747,6 +5814,42 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             app.mine_target = None;
             app.mine_timer = 0.0;
         }
+        // c24030 — `Player.cs:46996-47027`: `itemAnimation > 0 &&
+        // ItemTimeIsZero && (508 || 507)`: `ApplyItemTime`, the `musicPitch`
+        // from the mouse distance (centre), the `SoundID.Item35` (507) /
+        // `SoundID.Item26` (508) legacy style play at `position` (the player
+        // top-left) and net 58 (skipped like the 4715/4057 arms).
+        if matches!(held.kind, 507 | 508)
+            && held.count > 0
+            && app.swing > 0.0
+            && app.item_time <= 0.0
+        {
+            let (sw, sh) = app.screen_size();
+            let (centre, pos) = app
+                .player
+                .as_ref()
+                .map(|p| {
+                    let (cx, cy) = p.center();
+                    (Vec2::new(cx, cy), Vec2::new(p.x, p.y))
+                })
+                .unwrap_or((app.camera, app.camera));
+            app.item_time = shooter_use_time_secs(held.kind, held.prefix, app.swing_max);
+            let mut range = (world_pos - centre).length()
+                / (smaller_scaled_axis(Vec2::new(sw, sh), app.zoom) / 2.0);
+            if range > 1.0 {
+                range = 1.0;
+            }
+            let mut pitch = range * 2.0 - 1.0;
+            if pitch < -1.0 {
+                pitch = -1.0;
+            }
+            if pitch > 1.0 {
+                pitch = 1.0;
+            }
+            let pitch = (pitch * 6.0).round_ties_even() / 6.0;
+            app.audio.set_music_pitch(pitch);
+            play_instrument_style(app, if held.kind == 507 { 35 } else { 26 }, pos.x, pos.y);
+        }
         if ticks_of(app.swing) > 0
             && held.count > 0
             && app.mine_down
@@ -5754,17 +5857,21 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && !app.mouse_interface_now()
         {
             let (sw, sh) = app.screen_size();
-            let centre = app
+            let (centre, pos) = app
                 .player
                 .as_ref()
-                .map(|p| Vec2::new(p.center().0, p.center().1))
-                .unwrap_or(app.camera);
+                .map(|p| {
+                    let (cx, cy) = p.center();
+                    (Vec2::new(cx, cy), Vec2::new(p.x, p.y))
+                })
+                .unwrap_or((app.camera, app.camera));
             if held.kind == 1305 {
-                // a09-I03-3 / c2684 — The Axe 1305 (`Player.cs:47033-47058`):
-                // `Main.musicPitch` from the mouse distance, `SoundID.Item47`
-                // (the legacy int type 47 = the guitar chord path) and
-                // progression 37. The data row's `use_sound: None` is the C#
-                // stock (`UseSound` is never assigned for 1305).
+                // a09-I03-3 / c2684 / c24031 — The Axe 1305
+                // (`Player.cs:47033-47058`): `Main.musicPitch` from the mouse
+                // distance (centre), `SoundID.Item47` = the legacy style
+                // (2, 47) played at `position` (the player top-left, `:47057`)
+                // and progression 37. The data row's `use_sound: None` is the
+                // C# stock (`UseSound` is never assigned for 1305).
                 //
                 // `:47036-47056` — `dist / (SmallerScaledAxis / 2)`, clamp to
                 // 1, `* 2 - 1`, clamp to [-1, 1], then round to `musicNotes` (6).
@@ -5779,13 +5886,47 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 }
                 let pitch = (pitch * 6.0).round_ties_even() / 6.0;
                 app.audio.set_music_pitch(pitch);
-                app.audio.play_instrument_int(47, centre.x, centre.y, pitch);
+                play_instrument_style(app, 47, pos.x, pos.y);
                 let _ = app.notify_progression_net(37);
             } else if matches!(held.kind, 4057 | 4372) {
                 // `:47061-47075` — `PlayGuitarChord(range)` (the same
                 // `play_guitar_chord` seam as 4715) + progression 37.
                 play_guitar_chord(app, centre, world_pos, Vec2::new(sw, sh));
                 let _ = app.notify_progression_net(37);
+            }
+        }
+        // c24030 — `Player.cs:47094-47114`: the Drum Stick 4673 needs a live
+        // animation and no mouse interface (the `:47028` return), tile 486
+        // (Drum Set) under `(int)Center.X / 16, (int)Center.Y / 16` and a
+        // fresh LMB or RMB press; `PlayDrums(range)` at `Center` with the
+        // un-remapped 0..1 range (net 58 skipped).
+        if held.kind == 4673
+            && held.count > 0
+            && ticks_of(app.swing) > 0
+            && !app.mouse_interface_now()
+            && ((app.mine_down && !prev_mine_down)
+                || (app.place_down && !prev_place_down))
+        {
+            let (sw, sh) = app.screen_size();
+            let (centre, tile) = app
+                .player
+                .as_ref()
+                .map(|p| {
+                    let (cx, cy) = p.center();
+                    (
+                        Vec2::new(cx, cy),
+                        ((cx as i32) / 16, (cy as i32) / 16),
+                    )
+                })
+                .unwrap_or((app.camera, (0, 0)));
+            let (tx, ty) = tile;
+            if app.world.tile(tx, ty).is_some_and(|t| t.kind == 486) {
+                let mut range = (world_pos - centre).length()
+                    / (smaller_scaled_axis(Vec2::new(sw, sh), app.zoom) / 2.0);
+                if range > 1.0 {
+                    range = 1.0;
+                }
+                play_drums(app, centre, range);
             }
         }
     }
@@ -5800,6 +5941,53 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         }
     }
 }
+/// c24030/c24031 — `SoundEngine.PlaySound(SoundID.ItemN, position)` for the
+/// instrument legacy styles (507 `Item35`, 508 `Item26`, 1305 `Item47`): the
+/// `LegacySoundStyle` facade (`SoundEngine.cs:88-100`) plays sound_id 2 at
+/// the style's core style through the case-2 path — the `Main.rand.Next(-6, 7)`
+/// draw (`LegacySoundPlayer.cs:632`, on the `UpdatePlayers` stream after the
+/// attenuation gate) and the `num == 26 || 35 || 47` `musicPitch` override
+/// (`:635-639`) — at the truncated `position`.
+fn play_instrument_style(app: &mut App, style: u16, x: f32, y: f32) {
+    let idx = crate::soundid::SOUND_STYLES
+        .iter()
+        .position(|st| st.sound_id == 2 && st.style == style);
+    if let Some(idx) = idx {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        app.audio.play_use_sound(idx as u16, x, y, 0.0, rng);
+    }
+}
+
+/// c24030 — `Player.PlayDrums` (`Player.cs:47197-47241`): the ten `1/10`
+/// bands over `range` picking the legacy int types 59/58/53/57/62/61/54/56/
+/// 55/60 (the int overload → `Item_139..148` at 0.7, no pitch draw), played
+/// at `Center`.
+fn play_drums(app: &mut App, centre: Vec2, range: f32) {
+    let num = 1.0f32 / 10.0;
+    let sound_type = if range > num * 9.0 {
+        59
+    } else if range > num * 8.0 {
+        58
+    } else if range > num * 7.0 {
+        53
+    } else if range > num * 6.0 {
+        57
+    } else if range > num * 5.0 {
+        62
+    } else if range > num * 4.0 {
+        61
+    } else if range > num * 3.0 {
+        54
+    } else if range > num * 2.0 {
+        56
+    } else if range > num {
+        55
+    } else {
+        60
+    };
+    app.audio.play_instrument_int(sound_type, centre.x, centre.y, 0.0);
+}
+
 /// S1-P-i35 — the fishing rod's use chain (`Player.ItemCheck_TryStartUse` →
 /// `ItemCheck_PullFishingBobbers` `Player.cs:52368-52399` → `ItemCheck_Shoot`
 /// `:47056+`). Returns `true` when the use is consumed (a reel OR a cast), so
@@ -5808,6 +5996,16 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
 /// every press a reel.
 fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool) -> bool {
     let owner = app.local_id as u8;
+    // c24032/c24035 — `Player.cs:43143` + `:43239`: `PullFishingBobbers`
+    // (and the cast) are reached only from `ItemCheck_TryStartUse` inside the
+    // use-start gate (`controlUseItem && releaseUseItem && itemAnimation == 0
+    // && ...`). While the button stays held `releaseUseItem = !controlUseItem`
+    // is false, so a live bobber is pulled only on a fresh press after the
+    // swing ended (`!pendingItemReuse` covers the head-decay one-tick shift,
+    // as in `melee_swing_tick`).
+    if !press_edge || app.swing > 0.0 || app.reuse_delay > 0.0 || app.pending_item_reuse {
+        return true;
+    }
     // `ItemCheck_CheckFishingBobber_ConsumeBait` (`Player.cs:53110-53136`):
     // the bait is the kind stored on the bitten bobber's `localAI[2]`
     // (`projectile_bobber.rs:435`/`:459`), scanned in `inventory[54..58]`
@@ -5905,10 +6103,9 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
     // (int)bobber.Center.Y + 100, 370)` (`NPC.cs:81514-81531`; `NewNPC` sets
     // `nPC.Bottom = (X, Y)`, `NPC.cs:81749`) — with the HasAwoken broadcast
     // and the `!player.active || player.dead` gate (`:81517-81520`). The
-    // blood-moon enemy spawns at the bobber. The unported enemy kinds
-    // (586/587/618/620/621/682) skip the spawn but the 682 still raises
-    // `unlockedSlimeRedSpawn` (`:52429-52432`); the RealEstateAndTownSlimes
-    // check runs after ANY fished-out NPC (`Player.cs:53094-53096`).
+    // blood-moon enemy spawns at the bobber (586/587/618/620/621/682,
+    // bottom-anchored; the 682 raises `unlockedSlimeRedSpawn`,
+    // `Player.cs:53090-53096`).
     for owner_id in app.projectiles.drain_duke_spawns() {
         if owner_id != owner {
             continue;
@@ -5947,18 +6144,24 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
         );
         crate::chat::broadcast_death_text(&mut app.chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
     }
+    // c24033/c24034 — `Player.cs:53090-53096`: `NPC.NewNPC(source,
+    // point.X, point.Y, num)` spawns every drained blood-moon enemy
+    // bottom-anchored (`Bottom = (X, Y)`, the 618 +64 already in `y`); 682
+    // raises `unlockedSlimeRedSpawn` first (`:53090-53092`) and the
+    // town-slime check runs after ANY fished-out NPC (`:53096`).
     for (npc_type, x, y) in app.projectiles.drain_fishing_enemies() {
         if npc_type == 682 {
             app.world.unlocked_slime_red_spawn = true;
         }
-        // `Player.cs:53094-53096` — `WorldGen.CheckAchievement_RealEstateAndTownSlimes()`
-        // runs after ANY fished-out NPC, not just the 682. The 682 spawn
-        // itself is the documented skip below; the check sees the town
-        // slimes already in the world.
+        if let Some((kind, slime)) = crate::npc::kind_from_net_id(npc_type) {
+            let (w, h) = kind.size();
+            let mut n = Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
+            n.set_slime_variant(slime);
+            n.hp = n.max_hp;
+            n.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
+            app.npcs.push(n);
+        }
         crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
-        // The blood-moon fish enemies have no NpcKind rows (module doc) —
-        // the roll ran verbatim, the spawn is the documented skip.
-        let _ = (x, y);
     }
     if !no_bobber {
         // A live bobber: the use is a reel, consumed (no cast).
@@ -6028,8 +6231,13 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
     // Player.cs:49437 carries no roll). The bobber's damage is -1 so the PVE
     // walk refuses anyway; the cast spends no UpdatePlayers draw.
     let _ = class_crit;
+    // c24036-c24041 — `Projectile.NewProjectile` centres the 14x14 bobber
+    // box on the passed `pointPosition` (`Projectile.cs:10943-10944`); the
+    // port's spawn seam stores the top-left, so subtract the half box
+    // (`spawn_center`, as the other arms do).
+    let (sx, sy) = spawn_center(proj, spawn.x, spawn.y);
     let slot = app.projectiles.spawn_with_data_ai_owned(
-        proj, owner, spawn.x, spawn.y, vel.x, vel.y, damage, kb, 0.0, 0.0,
+        proj, owner, sx, sy, vel.x, vel.y, damage, kb, 0.0, 0.0,
     );
     let _ = slot;
     // The swing (`ApplyItemAnimation` `:4451-4486`): the shared use-start
@@ -8171,7 +8379,7 @@ fn fire_non_ammo_shot(
                 }
             }
             3 => {
-                // `:49238-49253` — the recall: every active 1024 of this owner
+                // `:49845-49860` — the recall: every active 1024 of this owner
                 // takes velocity 0 / ai0=2 / the immunity reset + the inline
                 // Damage(). No new card spawns. The boxed walk reads the
                 // player's doll flags + luck and rides the UpdatePlayers
@@ -8183,22 +8391,23 @@ fn fire_non_ammo_shot(
                     let rng = &mut *loot_rng;
                     app.projectiles.killing_deck_recall_damage(
                         slot,
-                        &app.world,
+                        &mut app.world,
                         &mut app.npcs,
                         dolls,
                         rng,
                         luck,
+                        app.player.as_ref(),
                     );
                 }
             }
             _ => {
-                // `:49212-49214` (default / state 0) — the single card, one
+                // `:49818-49821` (default / state 0) — the single card, one
                 // ±0.4 spin draw.
                 let spin = (loot_rng.next_range(0, 2) * 2 - 1) as f32 * 0.4;
                 spawn_card(&mut app.projectiles, shot.x, shot.y, spin);
             }
         }
-        // `:49255-49259` — the cycle advances after EVERY use, wraps >3 → 0.
+        // `:49862-49866` — the cycle advances after EVERY use, wraps >3 → 0.
         // (The pre-check may have folded fire_type to 0, but the C# increments
         // the FIELD, which the pre-check also wrote — so the advance reads the
         // post-pre-check value.)
@@ -8293,8 +8502,10 @@ fn fire_non_ammo_shot(
         // (the aiStyle-87 arm pins them, `Projectile.cs:31903-31904`).
         // No solid ceiling/floor → no spawn (`flag8`). The C# `return`s.
         let mut point = anchor;
+        // `LimitPointToPlayerReachableArea` (`Player.cs:45919-45923`) centres
+        // its view rect on `Center` (the hitbox centre), not the rotated anchor.
         let target = limit_point_to_player_reachable_area(
-            anchor,
+            Vec2::new(pcx, pcy),
             world_pos,
             &app.world,
         );
@@ -8323,11 +8534,12 @@ fn fire_non_ammo_shot(
         let col = point.x as i32 / 16;
         let num153 = start_row;
         let mut row = start_row;
+        // `Player.cs:49196-49202` reads the raw `Main.tile[..].type` with no
+        // `active()` gate (the C# `Tile.ClearTile` keeps the stale type):
+        // only the raw kind is tested.
         let is_platform_or_planter = |w: &tr_core::World, x: i32, y: i32| {
-            w.tile(x, y).is_some_and(|t| {
-                t.active()
-                    && (tr_core::tiledata::SET_PLATFORMS.has(t.kind) || t.kind == 380)
-            })
+            w.tile(x, y)
+                .is_some_and(|t| tr_core::tiledata::SET_PLATFORMS.has(t.kind) || t.kind == 380)
         };
         while row < app.world.height - 10
             && row - num153 < 30
@@ -8418,10 +8630,18 @@ fn fire_non_ammo_shot(
         let facing = p.facing as f32;
         let (mcx, mcy) = p.mounted_center();
         let mut point = Vec2::new(mcx + facing * 15.0, mcy + 3.0);
-        // `Point point3 = pointPosition.ToTileCoordinates();` — truncation
-        // toward zero, then the solid non-platform test (`:48433-48437`).
-        let ttx = (point.x / TILE_PX) as i32;
-        let tty = (point.y / TILE_PX) as i32;
+        // `Player.cs:48432` — `ApplyItemPositionOffsetFromMount(ref pointPosition)`:
+        // the velociraptor (54) active + useStyle 14 (`:52181-52191`) with
+        // `itemAnimation > 0` adds `(-6, 6) * Directions` (`Directions =
+        // (direction, gravDir)`, `:3836`; the port keeps gravDir = 1).
+        if p.mount.is_active() && p.mount.kind() == 54 {
+            point.x -= 6.0 * facing;
+            point.y += 6.0;
+        }
+        // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4`
+        // — truncate to int then arithmetic shift (floors negatives).
+        let ttx = (point.x as i32) >> 4;
+        let tty = (point.y as i32) >> 4;
         let solid_non_platform = app.world.tile(ttx, tty).is_some_and(|t| {
             tr_core::tileobject::nactive(t)
                 && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -8519,9 +8739,8 @@ fn fire_non_ammo_shot(
             (0.0, 0.0)
         };
         // `Player.cs:47692-47693` — `pointPosition =
-        // RotatedRelativePoint(MountedCenter)`: the 206 (Leaf Blower) spawn
-        // takes the exact centre (the generic `spawn` keeps the recorded
-        // M4-PROJ-3 `+dir*10` deviation for OTHER kinds).
+        // RotatedRelativePoint(MountedCenter)` (no `+dir*10` lead): every
+        // generic kind spawns from `spawn` (= `point_position`).
         // `Player.cs:50036-50039` — `projToShoot == 206`:
         // `pointPosition += Main.rand.NextVector2Circular(12, 12) -
         // new Vector2(num4, num5)`. `Utils.cs:1266-1269`: one angle draw then
@@ -8594,10 +8813,13 @@ fn fire_non_ammo_shot(
                 // `Player.cs:50030` — `ai13 = 1f` is the function-scope local
                 // the primary `:50047` NewProjectile reuses (never reset).
                 primary_ai2 = 1.0;
+                // `NewProjectile` centres the sibling's box on the passed
+                // point (`Projectile.cs:10943-10944`).
+                let (sib_x, sib_y) = spawn_center(sib_proj, leaf_spawn.x, leaf_spawn.y);
                 if let Some(sib_slot) = app.projectiles.spawn_with_data_ai(
                     sib_proj,
-                    leaf_spawn.x,
-                    leaf_spawn.y,
+                    sib_x,
+                    sib_y,
                     -vx,
                     -vy,
                     sib_dmg,
@@ -11029,6 +11251,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
         nearby_active_npcs: 0.0,
         town_npcs: 0,
         active_players: 1,
+        screen_players: &[],
         day_time: app.world.day_time,
         player_life_max: 100,
         underworld_for_bats: false,
@@ -17489,21 +17712,21 @@ fn resolve_melee_strike(
                     app.npcs[idx].buffs.has_buff(203),
                 );
                 let dmg = tr_core::damage::strike_npc_damage(dmg, n_defense, crit);
-                // `NPC.StrikeNPC_Inner` (`NPC.cs:82222-82232`): the dealt
-                // number folds `takenDamageMultiplier` (`:82227-82230`)
-                // BEFORE the combat text (`:82238`/`:82247`) and the
-                // strike-damage tracker (`:82360-82368`); `strike_pooled`
-                // applies the same multiplier to the hp subtraction
-                // (`npc.rs`). (The `RedHatSkeletronAdjustmentsEnabled` 0.7
-                // arm `:82223-82226` is absent from `strike_pooled` --
-                // npc.rs follow-up, not applied here so text matches hp.)
+                // `NPC.StrikeNPC_Inner` (`NPC.cs:82223-82232`): the final
+                // dealt number is RedHat (0.7x, floor 1) -> takenDamageMultiplier
+                // (>1, fold) -> max 1, before the combat text (`:82238`/`:82247`)
+                // and the strike-damage tracker (`:82360-82368`); `strike_pooled`
+                // applies the same order to the hp subtraction (`npc.rs`).
                 let dealt = {
+                    let mut dealt = dmg;
+                    if app.npcs[idx].red_hat_skeletron_adjustments_enabled() {
+                        dealt = ((dealt as f32 * 0.7) as i32).max(1);
+                    }
                     let mult = app.npcs[idx].kind.taken_damage_multiplier();
                     if mult > 1.0 {
-                        ((dmg as f32) * mult) as i32
-                    } else {
-                        dmg
+                        dealt = ((dealt as f32) * mult) as i32;
                     }
+                    dealt.max(1)
                 };
                 // `NPC.StrikeNPC` plays `this.HitSound` at `base.position`
                 // (`NPC.cs:81546`) so the hit is placed at the NPC corner —
@@ -21466,6 +21689,7 @@ mod tests {
             sunfury.vel
         );
         assert_eq!(sunfury.ai[2], 1.0, "the sibling carries ai2 = 1 (the drawLayer flag)");
+        assert_eq!(moon.ai[2], 1.0, "the primary reuses ai13 = 1 (`Player.cs:50047`)");
         // The Sunfury's base damage 32 (Item.cs:4133) at the default ×1
         // melee multiplier; the Blue Moon's is 27 — the sibling uses its OWN.
         assert_eq!(sunfury.damage, 32, "the sibling uses its own GetWeaponDamage");
@@ -29333,7 +29557,7 @@ mod tests {
         // NOT the unit direction — the lead is `shot * 1.75 * count`.
         // `NewProjectile` centres the box on the point (`Projectile.cs:
         // 10943-10944`), so compare the spawned CENTRE (pos + half-box).
-        let spawn = Vec2::new(cx, cy) + dir * 10.0;
+        let spawn = Vec2::new(cx, cy);
         let half = Vec2::new(needles[0].w * 0.5, needles[0].h * 0.5);
         let lead = needles[0].pos + half - spawn;
         assert!(
@@ -30645,11 +30869,9 @@ mod tests {
         let _pre = state.next_float();
         let radius = 20.0 + 40.0 * state.next_float();
         let (cx, cy) = app.player.as_ref().unwrap().center();
-        let aim = staff_aim(&app);
-        let dir = (aim - Vec2::new(cx, cy)).normalize_or_zero();
-        // DEVIATION (M4-PROJ-3): the generic arm spawns at centre + dir*10,
-        // not the C# `RotatedRelativePoint(MountedCenter)` (`:47692-47693`).
-        let spawn = Vec2::new(cx, cy) + dir * 10.0;
+        // C# `pointPosition = RotatedRelativePoint(MountedCenter)`
+        // (`Player.cs:47692-47693`): the plain centre (no `+dir*10`).
+        let spawn = Vec2::new(cx, cy);
         let ring = spawn + Vec2::from_angle(face) * radius;
         // The spawn point is the box centre (`Projectile.cs:10943-10944`).
         let pos_centre = bolts[0].pos + Vec2::new(bolts[0].w * 0.5, bolts[0].h * 0.5);
@@ -34615,11 +34837,10 @@ mod use_loop_tests {
         let i = p.buffs.find_buff_index(152).expect("the 152 grant");
         assert_eq!(p.buffs.buff_time[i], 3600, "the ApplyPetBuffs 3600 grant");
         // The generic shoot tail's 492 spawn: zero velocity (shootSpeed 0),
-        // damage 0, the row's box, the spawn point. DEVIATION (M4-PROJ-3):
-        // the port's generic arm adds the `+ aim*10` lead to the C#
+        // damage 0, the row's box, the spawn point. The C#
         // `pointPosition = RotatedRelativePoint(MountedCenter)`
-        // (`Player.cs:47692-47693`, passed to `NewProjectile` at `:50047`),
-        // which is the plain centre for a normal player.
+        // (`Player.cs:47692-47693`, passed to `NewProjectile` at `:50047`)
+        // is the plain centre for a normal player (no `+aim*10` lead).
         let slot = app.projectiles.slots().iter().find(|s| s.active && s.kind == 492)
             .expect("the lantern spawned");
         assert_eq!((slot.vel.x, slot.vel.y), (0.0, 0.0), "shootSpeed 0");
@@ -34628,15 +34849,13 @@ mod use_loop_tests {
         assert_eq!(slot.owner, 0, "the local owner");
         let (cx, cy) = p.center();
         // The cursor sits left of the player (the fixture's camera column
-        // 30 vs the player column 33) — the aim is (-1, 0). DEVIATION
-        // (M4-PROJ-3): the port spawns 10 px left of the centre; the C#
-        // origin `(cx, cy)` centres the 18x32 box at `(cx - 9, cy - 16)`
-        // top-left (`Projectile.cs:10876-10877`). Removing the generic
-        // +10 lead (docs/ANALYSIS.md, M4-PROJ-3) must update this line.
+        // 30 vs the player column 33) — the aim is (-1, 0). The C# origin
+        // `(cx, cy)` centres the 18x32 box at `(cx - 9, cy - 16)` top-left
+        // (`Projectile.cs:10876-10877`).
         assert_eq!(
             (slot.pos.x, slot.pos.y),
-            (cx - 10.0 - 9.0, cy - 16.0),
-            "the M4-PROJ-3 +aim*10 deviated spawn (C# centre = (cx - 9, cy - 16))"
+            (cx - 9.0, cy - 16.0),
+            "the C# pointPosition-centred spawn (centre = (cx, cy))"
         );
     }
 

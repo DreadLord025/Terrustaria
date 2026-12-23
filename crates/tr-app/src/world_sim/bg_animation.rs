@@ -87,13 +87,15 @@ pub(crate) fn hills_from_styles(styles: &[u8; 4]) -> [[i32; 2]; 4] {
 /// (`MessageBuffer.cs:557`); `ValueChanged` latches only when
 /// `!Main.gameMenu` (`BackgroundChangeFlashInfo.cs:38-44`).
 ///
-/// **Port status (c2651):** neither C# call site is wired yet. `App::new`
-/// snapshots the loaded styles once (`app/mod.rs:7861`), which latches a
-/// full-power flash on boot-with-world because `ValueChanged` has no
-/// game-menu gate; this snapshot must be removed and replaced by the two C#
-/// callers. `UpdateFlashValues` decays every power 0.05 per update
-/// (`Main.cs:17493`); the draw path reads `GetFlashPower` through
-/// `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:62780-62789`).
+/// **Port status (c2651 / c2327):** the boot snapshot was removed — C# never
+/// calls `UpdateCache` at world load, and `Main.gameMenu` is true there
+/// anyway. The net world-info path is wired (`App::apply_world_info_repush`,
+/// `MessageBuffer.cs:557`, carrying the `!Main.gameMenu` gate); the globe
+/// projectile 869 `RandomizeBackgroundBasedOnPlayer` caller
+/// (`WorldGen.cs:7892`) is not ported yet. `UpdateFlashValues` decays every
+/// power 0.05 per update (`Main.cs:17493`); the draw path reads
+/// `GetFlashPower` through `DrawSurfaceBG_DrawChangeOverlay`
+/// (`Main.cs:62780-62789`).
 #[derive(Default)]
 pub(crate) struct BackgroundChangeFlash {
     variations: [i32; 13],
@@ -103,8 +105,9 @@ pub(crate) struct BackgroundChangeFlash {
 impl BackgroundChangeFlash {
     /// `UpdateCache` (`BackgroundChangeFlashInfo.cs:11-26`): the area order
     /// is treeBG1..4, corrupt, jungle, snow, hallow, crimson, desert, ocean,
-    /// mushroom, underworld.
-    pub fn update_cache(&mut self, world: &tr_core::world::World) {
+    /// mushroom, underworld. `game_menu` is the C# `Main.gameMenu` static
+    /// (`ValueChanged` skips the latch while it is true, `:38-44`).
+    pub fn update_cache(&mut self, world: &tr_core::world::World, game_menu: bool) {
         let values = [
             world.forest_bg_styles[0] as i32,
             world.forest_bg_styles[1] as i32,
@@ -121,19 +124,18 @@ impl BackgroundChangeFlash {
             world.underworld_bg_style as i32,
         ];
         for (area, &value) in values.iter().enumerate() {
-            self.update_variation(area, value);
+            self.update_variation(area, value, game_menu);
         }
     }
 
     /// `UpdateVariation` + `ValueChanged` (`:28-44`): a changed variation
-    /// latches the power to 1. The C# `!Main.gameMenu` gate
-    /// (`BackgroundChangeFlashInfo.cs:40`) is not carried here — the port's
-    /// only caller today is the `App::new` boot snapshot, where the C# sees
-    /// `gameMenu == true` and would skip the latch (c2651).
-    fn update_variation(&mut self, area: usize, value: i32) {
+    /// latches the power to 1 only when `!Main.gameMenu`
+    /// (`BackgroundChangeFlashInfo.cs:40`); the cached variation is always
+    /// updated.
+    fn update_variation(&mut self, area: usize, value: i32, game_menu: bool) {
         let old = self.variations[area];
         self.variations[area] = value;
-        if old != value {
+        if old != value && !game_menu {
             self.flash_power[area] = 1.0;
         }
     }
@@ -229,10 +231,10 @@ mod tests {
     fn the_flash_latches_on_change_and_decays_by_five_hundredths() {
         let mut cache = BackgroundChangeFlash::default();
         let mut w = tr_core::world::World::new("t".into(), 40, 40);
-        cache.update_cache(&w); // first snapshot: all zeros, no change
+        cache.update_cache(&w, false); // first snapshot: all zeros, no change
         assert_eq!(cache.get_flash_power(0), 0.0);
         w.forest_bg_styles[0] = 1;
-        cache.update_cache(&w);
+        cache.update_cache(&w, false);
         assert_eq!(cache.get_flash_power(0), 1.0);
         assert_eq!(cache.get_flash_power(1), 0.0);
         // 20 updates drain it exactly to 0; the 21st clamps.
@@ -243,7 +245,7 @@ mod tests {
         cache.update_flash_values();
         assert_eq!(cache.get_flash_power(0), 0.0);
         // Re-snapshotting the same styles pays nothing.
-        cache.update_cache(&w);
+        cache.update_cache(&w, false);
         assert_eq!(cache.get_flash_power(0), 0.0);
     }
 
@@ -264,9 +266,23 @@ mod tests {
         w.ocean_bg_style = 1;
         w.mushroom_bg_style = 1;
         w.underworld_bg_style = 1;
-        cache.update_cache(&w);
+        cache.update_cache(&w, false);
         for area in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
             assert_eq!(cache.get_flash_power(area), 1.0, "area {area}");
         }
+    }
+
+    /// c2327: `ValueChanged` latches only when `!Main.gameMenu`
+    /// (`BackgroundChangeFlashInfo.cs:38-44`); the cached variations still
+    /// move, so a later in-world change compares against the new value.
+    #[test]
+    fn a_menu_snapshot_updates_the_cache_without_latching() {
+        let mut cache = BackgroundChangeFlash::default();
+        let mut w = tr_core::world::World::new("t".into(), 40, 40);
+        w.forest_bg_styles[0] = 5;
+        cache.update_cache(&w, true);
+        assert_eq!(cache.get_flash_power(0), 0.0, "menu skips the latch");
+        cache.update_cache(&w, false);
+        assert_eq!(cache.get_flash_power(0), 0.0, "same style, no change");
     }
 }

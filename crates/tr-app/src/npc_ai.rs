@@ -297,9 +297,13 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
 /// The gravity + tile-collision integration shared by [`walker_step`] and
 /// [`walker_step_ladder`] — the port's stand-in for `NPC.UpdateNPC`'s
 /// post-`AI()` tail, not a verbatim copy of one C# range: the gravity add +
-/// ±0.005 X deadband (`NPC.cs:90465-90476`, its gravity coming from the
-/// `UpdateNPC_UpdateGravity` port `:90878-90955`), the `UpdateCollision`
-/// velocity/position latch (`:92523-92608`) and the tile move. Extracted so
+/// ±0.005 X deadband (`NPC.cs:91704-91715`), the `UpdateCollision`
+/// (`NPC.cs:93805-93863`): `Collision_WalkDownSlopes`, the
+/// `Collision_DecideFallThroughPlatforms` `fall`, `Collision_MoveNormal`'s
+/// `Collision.TileCollision(fall, fall)` (`:94006-94009`),
+/// `Collision_MoveWhileDry` (`:93874-93891`) and
+/// `Collision_MoveSlopesAndStairFall`'s `Collision.SlopeCollision`
+/// (`:93917-93985`). Extracted so
 /// the ladder variant swaps only the velocity write, never the
 /// choreography. The frost mob wiring (`npc_ai_frost_mob.rs`, S1-D-3 W-6)
 /// reuses it at the AI_003 movement-tail position with the -6.0 jump
@@ -466,7 +470,9 @@ pub fn walker_step_ladder(
     let num58 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
     // `:58014` — the chase gate has no distance test: `ai[3] < num58` and
     // the despawn-discouragement check only.
+    let mut chasing = false;
     if npc.ai[3] < num58 && fighters_not_discouraged(npc, world) {
+        chasing = true;
         npc.facing = if dx >= 0.0 { 1 } else { -1 };
         // W4-g4 lane 15 — the Confused (31) walk-direction reversal
         // (`NPC.cs:78728-78731`, the 1.4.6.2 `SetTargetTrackingValues`
@@ -476,14 +482,18 @@ pub fn walker_step_ladder(
         }
         // BUG-07's lockstep write, as `walker_step` (`NPC.cs:19867`).
         npc.sprite_dir = npc.facing;
-        if run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead).is_none() {
-            npc.vx = npc.facing as f32 * params.speed;
-        }
     } else if !(npc.ai[2] > 0.0)
         || !fighter_can_be_busy_with_action(npc.kind.cs_id())
     {
         // `:58053` — `else if (!(ai[2] > 0f) || !CanBeBusyWithAction(type))`.
         fighter_discouraged_wander(npc, world);
+    }
+    // `:58081-59082` — the velocity ladder is a SIBLING of the chase/wander
+    // if-chain in the C# and runs EVERY tick (also in the discouraged arm,
+    // as `npc_ai_style3::fighter_core_step`); the direct `facing * speed`
+    // fallback stays chase-only so declined kinds keep their velocity.
+    if run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead).is_none() && chasing {
+        npc.vx = npc.facing as f32 * params.speed;
     }
     walker_integrate(npc, world, params, gravity, max_fall);
 }
@@ -1901,8 +1911,8 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_ladder_walker_accelerates_at_the_csharp_rate() {
-        // S1-D-3 (speed table): the zombie (type 3) rides the num107
-        // default arm (`NPC.cs:58322-58401`) — the 0.07 accel, not the
+        // S1-D-3 (speed table): the zombie (type 3) rides the num108
+        // default arm (`NPC.cs:59001-59081`) — the 0.07 accel, not the
         // old direct `vx = facing * speed` write. Flat ground, no
         // obstacles: the velocity curve is the C#'s own.
         let w = ground();
@@ -1933,7 +1943,7 @@ mod tests {
                 false,
             );
         }
-        // Tick 15: the cap 1 (`:58324`) — 15 × 0.07 = 1.05 clamps at 1.
+        // Tick 15: the cap 1 (`:59003`) — 15 × 0.07 = 1.05 clamps at 1.
         assert!((npc.vx - (-1.0)).abs() < 1e-5, "vx {}", npc.vx);
         assert!(npc.x < 90.0 * 16.0, "the ladder walker still chases");
     }
@@ -1947,7 +1957,7 @@ mod tests {
         npc.on_ground = true;
         let params = WalkerParams {
             speed: 2.0,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 80.0 * 16.0,
             aggro_y: 40.0 * 16.0,
         };
@@ -2040,7 +2050,7 @@ mod tests {
         let (pcx, pcy) = player.center();
         let params = WalkerParams {
             speed,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 80.0 * 16.0,
             aggro_y: 40.0 * 16.0,
         };
@@ -2082,23 +2092,23 @@ mod tests {
 
     #[test]
     fn s1_d_3p_ab_skeleton_matches_the_old_ladder_step_bit_for_bit() {
-        // update_skeleton's kind family — the skeleton's num83 row
-        // (`NPC.cs:57606`, cap 1.5).
+        // update_skeleton's kind family — the skeleton's num84 row
+        // (`NPC.cs:58284-58286`, cap 1.5).
         ab_fighter_kind(NpcKind::Skeleton, 1.5, true);
     }
 
     #[test]
     fn s1_d_3p_ab_scutlix_matches_the_old_ladder_step_bit_for_bit() {
-        // update_scutlix — the 391 carrier row (`NPC.cs:58205-58207`).
+        // update_scutlix — the 391 carrier row (`NPC.cs:58881-58885`).
         ab_fighter_kind(NpcKind::Scutlix, 5.0, true);
     }
 
     #[test]
     fn s1_d_3p_ab_solar_carriers_match_the_old_ladder_step_bit_for_bit() {
-        // update_solar_drakomire (415, `:58214-58219`),
-        // update_solar_selenian (419, `:58220-58225`), the SolarSpearman
-        // dispatch arm (518, `:58226-58231`) and the VortexSoldier arm
-        // (429, the num83 row `:57681-57684`).
+        // update_solar_drakomire (415, `:58892-58897`),
+        // update_solar_selenian (419, `:58898-58903`), the SolarSpearman
+        // dispatch arm (518, `:58904-58909`) and the VortexSoldier arm
+        // (429, the num84 row 58284 / cap 4f `:58359-58361`).
         ab_fighter_kind(NpcKind::SolarDrakomire, 4.0, true);
         ab_fighter_kind(NpcKind::SolarSelenian, 6.0, true);
         ab_fighter_kind(NpcKind::SolarSpearman, 5.0, true);
@@ -2107,7 +2117,7 @@ mod tests {
 
     #[test]
     fn s1_d_3p_ab_vortex_rifleman_matches_the_old_ladder_step_bit_for_bit() {
-        // update_vortex_rifleman — the 425 num83 row (`NPC.cs:57677`).
+        // update_vortex_rifleman — the 425 num84 row (`NPC.cs:58355-58358`).
         ab_fighter_kind(NpcKind::VortexRifleman, 6.0, true);
     }
 
@@ -2115,7 +2125,7 @@ mod tests {
     fn s1_d_3p_ab_shooter_walkers_match_the_old_direct_step_bit_for_bit() {
         // update_stardust_spider_big (409), update_stardust_soldier
         // (411), update_nebula_predictor (424) — the ladder declines the
-        // shooter ids (`:58322`'s exclusion), so the old path is the
+        // shooter ids (`:59001`'s exclusion), so the old path is the
         // plain `walker_step` direct write and the new path's fallback
         // is the same write.
         ab_fighter_kind(NpcKind::StardustSpiderBig, 2.0, false);
@@ -2138,10 +2148,9 @@ mod tests {
             "the skeleton is day-discouraged above the surface (:60997)"
         );
         // The pillar switch cases stay encouraged even by day
-        // (`:60999-61024`).
+        // (`:60999-61024`; the switch cases at `:61007-61021`).
         for kind in [
             NpcKind::StardustSpiderBig, // 409
-            NpcKind::StardustSoldier,   // 411
             NpcKind::SolarDrakomire,    // 415
             NpcKind::SolarSelenian,     // 419
             NpcKind::VortexRifleman,    // 425
@@ -2153,8 +2162,28 @@ mod tests {
                 "{kind:?}'s switch case keeps it encouraged"
             );
         }
+        // The StardustSoldier (411) is NOT a switch case: the chain term
+        // `(npcID != 411 || (npcInstance != null && !(ai[1] >= 180f) &&
+        // !(ai[1] < 90f)))` (`NPC.cs:60997`) breaks the chain for a fresh
+        // `ai[1] = 0` or `ai[1] >= 180` (fallthrough to `return true`),
+        // while `ai[1]` in [90,180) holds the chain and the switch default
+        // returns CritterThatCanTurnOnPlayers[411] == false.
+        for ai1 in [0.0f32, 180.0] {
+            let mut n = Npc::new(NpcKind::StardustSoldier, 1600.0, 1880.0, 1, 0.0);
+            n.ai[1] = ai1;
+            assert!(
+                fighters_not_discouraged(&n, &w),
+                "411 with ai[1]={ai1} breaks the :60997 chain"
+            );
+        }
+        let mut mid411 = Npc::new(NpcKind::StardustSoldier, 1600.0, 1880.0, 1, 0.0);
+        mid411.ai[1] = 100.0;
+        assert!(
+            !fighters_not_discouraged(&mid411, &w),
+            "411 inside its [90,180) ai[1] window falls to the default arm (false)"
+        );
         // The Predictor (424) BREAKS the chain (`npcID != 424`,
-        // `:60302`) — the lunar mobs are never discouraged, even by day.
+        // `:60997`) — the lunar mobs are never discouraged, even by day.
         let pr = Npc::new(NpcKind::Predictor, 1600.0, 1880.0, 1, 0.0);
         assert!(fighters_not_discouraged(&pr, &w), "424 breaks the chain");
         // Night: the chain's IsItDay term fails → everyone chases.
@@ -2212,7 +2241,7 @@ mod tests {
         let (pcx, pcy) = player.center();
         let params = WalkerParams {
             speed: 1.0,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 80.0 * 16.0,
             aggro_y: 40.0 * 16.0,
         };
@@ -2231,8 +2260,8 @@ mod tests {
         // walker_step_ladder (the aiStyle-3 ladder — the VortexSoldier
         // stand-in): the ladder's accel reads the flipped direction.
         // W4-g4 P9: the kind is the Soldier 429 (null immunity row,
-        // `NPCID.cs:8561`), NOT the Headcrab 428 — the headcrab is
-        // Confused-immune (`NPCID.cs:8555-8559`), so its buff-31 add is
+        // `NPCID.cs:2881`), NOT the Headcrab 428 — the headcrab is
+        // Confused-immune (`NPCID.cs:2874-2880`), so its buff-31 add is
         // rejected and the flip never fires for it in the C#.
         let mut calm3 = Npc::new(NpcKind::VortexSoldier, 90.0 * 16.0, 118.0 * 16.0 - 56.0, 1, 0.0);
         calm3.on_ground = true;
@@ -2271,7 +2300,7 @@ mod tests {
         n.ai[0] = 1.0; // one tick from the `>= 2` flip
         let params = WalkerParams {
             speed: 1.5,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         };
@@ -2294,7 +2323,7 @@ mod tests {
         n.on_ground = true;
         let params = WalkerParams {
             speed: 1.5,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         };
@@ -2317,7 +2346,7 @@ mod tests {
         n.on_ground = true;
         let params = WalkerParams {
             speed: 2.0,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         };
@@ -2346,7 +2375,7 @@ mod tests {
         let (pcx, pcy) = player.center();
         let params = WalkerParams {
             speed: 3.5,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 80.0 * 16.0,
             aggro_y: 40.0 * 16.0,
         };
@@ -2409,7 +2438,7 @@ mod tests {
         let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
         let params = WalkerParams {
             speed: 2.0,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         };
@@ -2535,7 +2564,7 @@ mod tests {
         let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
         let params = WalkerParams {
             speed: 1.5,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         };
@@ -2746,7 +2775,7 @@ mod tests {
             center_x: 400.0,
             center_y: 240.0,
             top_y: 220.0,
-            dead: false,
+            valid: true,
         };
         hover_step(&mut n, &w, target, HoverParams::BLOOD_SQUID);
         // The aim: snap8(400) - snap8(160 + 44/2) = 400 - 176 = 224;
@@ -2787,7 +2816,7 @@ mod tests {
             center_x: 1200.0,
             center_y: 182.0,
             top_y: 160.0,
-            dead: false,
+            valid: true,
         };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         n.alpha = 0; // past the wrapper's alpha-255 launch block
@@ -2835,7 +2864,7 @@ mod tests {
             center_x: 278.0,
             center_y: 182.0,
             top_y: 160.0,
-            dead: false,
+            valid: true,
         };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         n.alpha = 0; // past the wrapper's alpha-255 launch block
@@ -2844,29 +2873,29 @@ mod tests {
         assert!((n.vx - 0.119).abs() < 1e-6, "drift + boost + approach: {}", n.vx);
         // The 150 boundary: the snapped distance is an 8px multiple, so
         // the first step ABOVE 150 is 152 — NOT < 150 (no boost).
-        let edge = HoverTarget { center_x: 328.0, center_y: 182.0, top_y: 160.0, dead: false };
+        let edge = HoverTarget { center_x: 328.0, center_y: 182.0, top_y: 160.0, valid: true };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         hover_step(&mut n, &w, edge, HoverParams::BLOOD_SQUID);
         assert!((n.vx - 0.077).abs() < 1e-6, "the strict < 150 gate: {}", n.vx);
         // The rise gate: the squid's centre 182 vs target centre 400 —
         // 182 > 400 - 200 = 200 is FALSE, no rise. num7 = 218 > 150.
-        let high = HoverTarget { center_x: 182.0, center_y: 400.0, top_y: 380.0, dead: false };
+        let high = HoverTarget { center_x: 182.0, center_y: 400.0, top_y: 380.0, valid: true };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         hover_step(&mut n, &w, high, HoverParams::BLOOD_SQUID);
         // vy: +0.023 (drift) then the approach towards aim_y = 6: +0.1.
         assert!((n.vy - 0.123).abs() < 1e-6, "the rise stays off above the gate: {}", n.vy);
-        // The dead target: the flee REPLACES the aim and the rise's else-if
-        // never runs (`:51078-51082` wins). The bob still runs (it precedes
-        // the flag block in the C#).
-        let dead = HoverTarget { center_x: 278.0, center_y: 182.0, top_y: 160.0, dead: true };
+        // an INVALID target (`GetTargetData` default: centre 0,0) — the C#
+        // `flag` is unreachable-false, so there is NO dead-flee aim; the aim
+        // snaps to world origin (0,0) and the rise fires (Center.Y = 0, so
+        // 182 > -200). Aim = snap8(0) - snap8(182) = (-176, -176) normalized
+        // at 6 -> (-4.2426, -4.2426), num7 = 248.9 > 150 (no boost).
+        let invalid = HoverTarget { center_x: 0.0, center_y: 0.0, top_y: 0.0, valid: false };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
-        hover_step(&mut n, &w, dead, HoverParams::BLOOD_SQUID);
-        // vx: -0.023 + 6*0.007 then the approach towards the flee's
-        // facing*3 = +3: +0.1 -> 0.119. vy: +0.023 (drift), NO rise, then
-        // the approach towards -3: -0.1 -> -0.077 (flag5 false for 619:
-        // no sign-flip double-add).
-        assert!((n.vx - 0.119).abs() < 1e-6, "the flee keeps the boost: {}", n.vx);
-        assert!((n.vy - (-0.077)).abs() < 1e-6, "the flee skips the rise: {}", n.vy);
+        hover_step(&mut n, &w, invalid, HoverParams::BLOOD_SQUID);
+        // vx: -0.023 (drift) then the approach toward -4.2426: -0.1 -> -0.123.
+        // vy: +0.023 (drift) - 0.3 (rise) then toward -4.2426: -0.1 -> -0.377.
+        assert!((n.vx - (-0.123)).abs() < 1e-6, "invalid target aim X: {}", n.vx);
+        assert!((n.vy - (-0.377)).abs() < 1e-6, "invalid target aim Y: {}", n.vy);
     }
 
     /// W4-d42 FINAL — the bob/boost/rise gates are BloodSquid-ONLY: every
@@ -2886,6 +2915,7 @@ mod tests {
             HoverParams::HORNET_VARIANT,
             HoverParams::MOTH,
             HoverParams::PARROT,
+            HoverParams::CORRUPTOR,
             HoverParams::SERVANT_OF_CTHULHU,
             HoverParams::METEOR_HEAD,
         ] {
@@ -2922,32 +2952,43 @@ mod tests {
         let (pw, ph) = n.size();
         n.target_rect = (200, 150, 20, 42);
         assert_eq!(
-            parrot_pair(&n, &w, pw, ph),
+            parrot_pair(&n, &w, pw, ph, true),
             (6.0, 0.1),
             "the CanHit chase pair (:50925-50936)"
         );
+        // `:50927` — `targetData.Type != None` comes FIRST: an invalid target
+        // (dead/ghost/stale) takes the idle pair even when the stored rect is
+        // hittable.
+        assert_eq!(
+            parrot_pair(&n, &w, pw, ph, false),
+            (2.0, 0.01),
+            "the Type != None gate short-circuits CanHit"
+        );
         n.target_rect = (2800, 150, 20, 42);
         assert_eq!(
-            parrot_pair(&n, &w, pw, ph),
+            parrot_pair(&n, &w, pw, ph, true),
             (2.0, 0.01),
             "the blocked/idle pair"
         );
     }
 
-    /// a04-s003-11 — the flee tail the parrot/drift witnesses never reach:
-    /// `:51512-51516`'s `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`,
-    /// which fires on a day tick only for a NON-exempt kind (6/23/42/210/211
-    /// are exempt) or on a dead target. The Servant (not exempt) climbs with
-    /// `0.03 * 2`; the Eater of Souls holds at dawn but flees a dead target.
+    /// a04-s003-11 / audit c9692 — the flee tail the parrot/drift witnesses
+    /// never reach: `:51512-51516`'s `velocity.Y -= num2 * 2` +
+    /// `EncourageDespawn(10)`, which fires on a day tick only for a NON-exempt
+    /// kind (6/23/42/210/211 are exempt). The C# `| flag` term is
+    /// unreachable-false (a dead/ghost/invalid player yields `GetTargetData`
+    /// default `Type None`, so the `:50893` guard never sets `flag = true`):
+    /// an invalid target does not flee at night. The Servant (not exempt)
+    /// climbs with `0.03 * 2`; the Eater of Souls holds at dawn.
     #[test]
     fn w4_d42_the_dawn_flee_doubles_the_accel_and_flags_despawn() {
         let live = HoverTarget {
             center_x: 0.0,
             center_y: 0.0,
             top_y: 0.0,
-            dead: false,
+            valid: true,
         };
-        let dead = HoverTarget { dead: true, ..live };
+        let invalid = HoverTarget { valid: false, ..live };
         let mut w = ground();
         assert!(w.day_time, "the ground fixture is a day world");
         // Day + the Servant (not on the `:51512` exemption list): -0.06.
@@ -2962,36 +3003,38 @@ mod tests {
         hover_flee(&mut e, &w, live, HoverParams::EATER_OF_SOULS);
         assert_eq!(e.vy, 1.0, "6 is on the `:51512` exemption list");
         assert_eq!(e.despawn_timer, -1, "untouched (`Npc::new` seeds -1)");
-        // Night + a dead target: the dead arm fires regardless of the clock.
+        // Night + an invalid target (dead/ghost/stale -> Type None): the C#
+        // `flag` stays false, so there is no flee and no EncourageDespawn.
         w.day_time = false;
         let mut d = Npc::new(NpcKind::EaterOfSouls, 100.0, 60.0, 1, 0.0);
         d.vy = 1.0;
-        hover_flee(&mut d, &w, dead, HoverParams::EATER_OF_SOULS);
-        assert!((d.vy - 0.96).abs() < 1e-6, "1 − 0.02 × 2 (`:51514`)");
-        assert_eq!(d.despawn_timer, 10);
-        // A dead target + the Parrot (252): its `num2` is the CanHit pair
-        // (`0.1` while the tracked box is hittable), so the drop is 0.2.
+        hover_flee(&mut d, &w, invalid, HoverParams::EATER_OF_SOULS);
+        assert_eq!(d.vy, 1.0, "no dead-target flee (`:51512` `| flag` is unreachable)");
+        assert_eq!(d.despawn_timer, -1);
+        // The Parrot (252) is on the `:51512` exemption list: even at day it
+        // never flees (a dead target previously dropped it by num2 * 2).
+        w.day_time = true;
         let mut parrot = Npc::new(NpcKind::Parrot, 800.0, 600.0, 1, 0.0);
         parrot.target_rect = (810, 600, 20, 42);
         parrot.vy = 0.0;
-        hover_flee(&mut parrot, &w, dead, HoverParams::PARROT);
-        assert!((parrot.vy - (-0.2)).abs() < 1e-6, "0.1 × 2 = 0.2 (`:51514`)");
-        assert_eq!(parrot.despawn_timer, 10);
+        hover_flee(&mut parrot, &w, live, HoverParams::PARROT);
+        assert_eq!(parrot.vy, 0.0, "252 is on the `:51512` exemption list");
+        assert_eq!(parrot.despawn_timer, -1);
     }
 
     /// c1048 — `Main.IsItDay()` is `!Main.remixWorld && Main.dayTime`
     /// (`Main.cs:64539-64546`); the `:51512` day-flee reads it, so a Remix
-    /// world at `day_time` is NOT "day" for the flee. A dead target still
-    /// flees through the `| flag` arm.
+    /// world at `day_time` is NOT "day" for the flee (and the `| flag` arm
+    /// is unreachable, so an invalid target does not flee either).
     #[test]
     fn c1048_the_dawn_flee_uses_is_it_day_remix_rule() {
         let live = HoverTarget {
             center_x: 0.0,
             center_y: 0.0,
             top_y: 0.0,
-            dead: false,
+            valid: true,
         };
-        let dead = HoverTarget { dead: true, ..live };
+        let invalid = HoverTarget { valid: false, ..live };
         let mut w = ground();
         assert!(w.day_time, "the ground fixture is a day world");
         w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
@@ -3002,13 +3045,12 @@ mod tests {
         assert_eq!(n.despawn_timer, -1, "no EncourageDespawn on a remix day");
         let mut d = Npc::new(NpcKind::ServantOfCthulhu, 100.0, 60.0, 1, 0.0);
         d.vy = 1.0;
-        hover_flee(&mut d, &w, dead, HoverParams::SERVANT_OF_CTHULHU);
-        assert!(
-            (d.vy - 0.94).abs() < 1e-6,
-            "the dead-target arm still flees (`:51512` `| flag`): {}",
-            d.vy
+        hover_flee(&mut d, &w, invalid, HoverParams::SERVANT_OF_CTHULHU);
+        assert_eq!(
+            d.vy, 1.0,
+            "an invalid target does not flee (`flag` is unreachable-false)"
         );
-        assert_eq!(d.despawn_timer, 10);
+        assert_eq!(d.despawn_timer, -1);
     }
 
     /// W4-d22: the per-kind drift / wet / dust-gate / dawn-exemption rows
@@ -3318,7 +3360,7 @@ mod tests {
             center_x: npc.x + 400.0,
             center_y: npc.y + 400.0,
             top_y: npc.y + 400.0,
-            dead: false,
+            valid: true,
         };
         // flag4: every tick.
         for (kind, params) in [
@@ -3347,7 +3389,7 @@ mod tests {
                 center_x: cx,
                 center_y: cy,
                 top_y: near_npc.y,
-                dead: false,
+                valid: true,
             };
             hover_step(&mut near_npc, &w, near, params);
             assert_eq!(near_npc.ai[0], 0.0, "{kind:?} num8 bob gated at <100 px");
@@ -3394,13 +3436,65 @@ mod tests {
                 center_x: cx,
                 center_y: cy,
                 top_y: npc.y,
-                dead: false,
+                valid: true,
             };
             hover_step(&mut npc, &w, target, params);
             npc.vx
         };
         assert!(bounce(NpcKind::Hornet, HoverParams::HORNET) < 0.0, "42 bounces");
         assert!(bounce(NpcKind::Parrot, HoverParams::PARROT) > 0.0, "252 does not bounce");
+    }
+
+    /// audit c9684 / c9693-c9695 — the Corruptor (94) preset rows
+    /// (`NPC.cs:50915-50919` num 4.2 / num2 0.022, `:51044` flag4 drift every
+    /// tick, `:51072` <150 near blend, `:51245` aim rotation, `:51258` 0.7
+    /// bounce, `:51316` wet row, `:51297` Next(20)/type-18 dust,
+    /// `:51512` dawn exemption) and the invalid-target default
+    /// (`GetTargetData` default -> snapped (0,0) aim, no dead-flee).
+    #[test]
+    fn audit_c9684_corruptor_preset_and_invalid_target_aim() {
+        let p = HoverParams::CORRUPTOR;
+        assert_eq!((p.max_speed, p.accel), (4.2, 0.022));
+        assert!(!p.surface_damped && !p.double_add && !p.no_tile_collide);
+        assert_eq!(p.bounce, 0.7);
+        assert!(matches!(p.rotation, HoverRotation::Aim));
+        assert_eq!(p.drift, HoverDrift::Flag4Near);
+        assert_eq!(p.wet, HoverWet::EaterOfSouls);
+        assert_eq!(
+            p.dust,
+            Some(HoverDust { gate: 20, dust_type: 18, use_npc_scale: true, alpha: 75 })
+        );
+        assert!(p.dawn_exempt && !p.bob_drift && !p.close_boost && !p.hover_rise);
+        // The every-tick flag4 drift + the <150 near blend for type 94.
+        let w = ground();
+        let mut n = Npc::new(NpcKind::Corruptor, 160.0, 160.0, 1, 0.0);
+        let (cx, cy) = n.center();
+        let near = HoverTarget {
+            center_x: cx + 96.0,
+            center_y: cy,
+            top_y: n.y,
+            valid: true,
+        };
+        hover_step(&mut n, &w, near, p);
+        // aim = (4.2, 0); drift: ai[0] 1 -> vy += 0.023, vx -= 0.023; near
+        // blend: vx += 4.2 * 0.007 = 0.0294; approach: vx += 0.022 -> 0.0284.
+        assert_eq!(n.ai[0], 1.0, "flag4 drift runs every tick");
+        assert!(
+            (n.vx - (-0.023 + 4.2 * 0.007 + 0.022)).abs() < 1e-5,
+            "near blend + approach vx {}",
+            n.vx
+        );
+        // Invalid target: default centre (0,0) -> the snapped-origin aim
+        // (-176, -176) normalized at 4.2, no dead-flee replacement.
+        let mut m = Npc::new(NpcKind::Corruptor, 160.0, 160.0, 1, 0.0);
+        let invalid = HoverTarget { center_x: 0.0, center_y: 0.0, top_y: 0.0, valid: false };
+        hover_step(&mut m, &w, invalid, p);
+        // vx: -0.023 (drift) then the approach toward -2.9696: -0.022 -> -0.045.
+        assert!(
+            (m.vx - (-0.045)).abs() < 1e-6,
+            "invalid target aims at the snapped origin: {}",
+            m.vx
+        );
     }
 
     /// c1049 — `TownWeaponParams::attack_time` carries C# `num79`

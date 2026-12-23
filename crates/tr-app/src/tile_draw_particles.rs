@@ -37,7 +37,7 @@
 //!   `NextVector2Circular` pairs (`:7009-7010`), and the DISCARDED
 //!   `Next(2)` of type 646 (`:7399-7402` — a draw with no consumer).
 //! * `Main.rand` — the `Dust.NewDust`/`Gore.NewGore` pool internals
-//!   (`Dust.cs:76-262`, `Gore.cs:1360-1462`), `Player.RollLuck`
+//!   (`Dust.cs:76-263`, `Gore.cs:1347-1462`), `Player.RollLuck`
 //!   (`Luck.cs:5-16` rolls `Main.rand`, NOT `_rand`) and the 565
 //!   `NewGorePerfect` arguments (`:6908`).
 //!
@@ -2067,6 +2067,44 @@ mod tests {
         }
     }
 
+    /// `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`): the kind-633
+    /// ladder `Next(6)` (`WorldGen.cs:67670`) and the spawn internals
+    /// advance ONE `main_rand` stream in source order (no dropped
+    /// `frame_rng` clone, no second stream).
+    #[test]
+    fn the_rubble_dust_gen_rand_draws_ride_the_main_rand_stream() {
+        let mut w = world();
+        w.world_surface = 100.0;
+        put(&mut w, 50, 50, 633, 0, 0);
+        // N1200 pass, N10 -> 0 (surface cut: count 2, small), wall 0
+        // allows wind (no N2).
+        let mut rand = ScriptRand::new().with(&[0, 0]);
+        let (_, _, _, main_after) = run(&w, 50, 50, &ctx(), &mut rand, 7);
+
+        let mut expected = UnifiedRandom::new(7);
+        let mut want = DustPool::new();
+        let c = dust_ctx();
+        // The ladder's genRand draw precedes the two spawn internals.
+        let ty = if expected.next_max(6) != 0 { 237 } else { 36 };
+        for _ in 0..2 {
+            want.new_dust(
+                &mut expected,
+                &c,
+                &w,
+                Vec2::new(50.0 * 16.0, 50.0 * 16.0),
+                16,
+                16,
+                ty,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+        }
+        assert_eq!(main_after, expected);
+    }
+
     /// `:7556-7575` — the shine arm: the dark-light return precedes
     /// the roll; the roll rides `_rand` BEFORE the frame windows; a
     /// passing roll spawns the 43 sparkle with zero velocity.
@@ -2115,7 +2153,7 @@ mod tests {
         let d = dust.slot(0);
         assert_eq!(d.dust_type, 43);
         // NewDust multiplies the input scale by 1 + Next(-20,21)*0.01
-        // (Dust.cs:186-187) — the (maxLight/255+1)/2 = 1.0 input rides
+        // (Dust.cs:197-198) — the (maxLight/255+1)/2 = 1.0 input rides
         // that band.
         assert!(d.scale >= 0.8 && d.scale <= 1.2, "scale {}", d.scale);
         assert_eq!(d.velocity, Vec2::ZERO);
@@ -2239,7 +2277,7 @@ mod tests {
         assert!(g.velocity.x >= 0.5 - 2.0 - 0.01);
     }
 
-    /// `:6962-6980` — the 139 lantern petals read the RAW tile frames
+    /// `:7096-7115` — the 139 lantern petals read the RAW tile frames
     /// and the timeForVisualEffects % 7 cadence. The 139 arm is AFTER
     /// the rubble gate, so N1200 comes first.
     #[test]

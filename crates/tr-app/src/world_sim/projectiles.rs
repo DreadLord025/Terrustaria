@@ -866,6 +866,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     let dust_spawn_ctx = app.spawn_ctx();
     let gore_pool = std::mem::replace(&mut app.gore, tr_core::gore::GorePool::new());
     app.projectiles.set_gore_pool(Some(gore_pool));
+    // W4-d15 c18068 — the AI_148 inline `Star.StarFall` seam: move the star
+    // field into the pool for the step so the 148 dispatch runs the pick +
+    // `Fall`'s two rolls in the spawner's own slot turn (`Projectile.cs:54023`),
+    // then take it back at the pass tail (the `gore_pool` shape).
+    let stars = std::mem::replace(&mut app.stars, crate::star_field::StarField::empty());
+    app.projectiles.set_star_field(Some(stars));
     // W4-g63 — the trail-dust lane's live seam: the frame's spawn ctx
     // (`Main.screenPosition/width/height` + the gfx budget) captured
     // BEFORE the step closure's `&mut app.world`/`&mut app.dust` field
@@ -1131,9 +1137,31 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             pl.afk_counter_for_kiting = 0;
         }
     }
+    // `Projectile.cs:54670-54675` — a shimmer-wet bobber refreshes the
+    // owner's Shimmered buff (353, 60 ticks) every wet+shimmer tick while
+    // `Main.myPlayer == owner`. The arm sets the intent; drain it here.
+    let mut shimmered = false;
+    for p in app.projectiles.slots_mut().iter_mut() {
+        if p.wants_shimmered_buff {
+            p.wants_shimmered_buff = false;
+            if p.owner == local_owner {
+                shimmered = true;
+            }
+        }
+    }
+    if shimmered {
+        if let Some(pl) = app.player.as_mut() {
+            pl.buffs.add_buff(353, 60);
+        }
+    }
     // W4-d3 — the gore pool writeback: the boulder Kill arms spawned into it.
     if let Some(pool) = app.projectiles.take_gore_pool() {
         app.gore = pool;
+    }
+    // W4-d15 c18068 — the star field writeback (the aiStyle-148 dispatch ran
+    // `Star.StarFall` inline on the step's stream).
+    if let Some(stars) = app.projectiles.take_star_field() {
+        app.stars = stars;
     }
     app.projectile_step.cap_backlog();
     // W4-g70 lane 8 — the starfall spawner's `Star.StarFall` request
@@ -1856,20 +1884,20 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.projectiles.set_ai1(slot, uid as f32);
     }
     // W4-d11 DOC-SWEEP — the 584's catch `HealEffect`
-    // (`Projectile.cs:34089` → `NPC.HealEffect`, `NPC.cs:77433-77448`):
-    // the HealLife combat text at the host's hitbox. The C# call sits
-    // inside `UpdateProjectiles` (`Main.cs:17775`), so the placement
-    // draws ride THIS pass's stream (the S1-E-21c drain convention —
-    // the potion heal-text seam's `spawn_amount` shape, but the NPC
-    // rect + the projectile stream, not the player's).
-    for (x, y, w, h, amount) in app.projectiles.drain_heal_texts() {
+    // (`Projectile.cs:34657` → `NPC.HealEffect`, `NPC.cs:78386-78401`):
+    // the HealLife combat text at the int-truncated host hitbox. The two
+    // placement jitter draws (`CombatText.cs:88-89`) already ran INLINE in
+    // the 584 AI slot on this pass's `UpdateProjectiles` stream (a07-060);
+    // the spawn here is DRAW-FREE (`spawn_amount_preplaced`, taking the
+    // pre-rolled jitter).
+    for (x, y, w, h, amount, jx, jy) in app.projectiles.drain_heal_texts() {
         let text = amount.to_string();
         let size = match app.lookups.combat_text_font.as_ref() {
             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
         let location = crate::combat_text::Rect { x, y, width: w, height: h };
-        crate::combat_text::spawn_amount(
+        crate::combat_text::spawn_amount_preplaced(
             &mut app.combat_texts,
             location,
             crate::combat_text::HEAL_LIFE,
@@ -1878,7 +1906,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             false,
             size,
             1.0,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            (jx, jy),
         );
     }
     // W4-d11 DOC-SWEEP — the Nebula set's magic on-hit pickup proc

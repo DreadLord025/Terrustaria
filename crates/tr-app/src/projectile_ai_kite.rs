@@ -24,17 +24,17 @@
 #[allow(dead_code)] // pool seam type; never constructed (queue never pushed — 476 F2)
 pub(crate) struct KiteTick {
     /// `player.ChangeDir(Math.Sign(velocity.X))` when non-zero
-    /// (`Projectile.cs:35825-35829`).
+    /// (`Projectile.cs:36419-36423`).
     pub facing: Option<i32>,
     /// The `ChangeDir` mirror half (`Player.cs:42112-42115`).
     #[allow(dead_code)] // read by the drain seam; the queue is never pushed (476 F2)
     pub change_dir_mirror: bool,
-    /// `player.heldProj = whoAmI` (`Projectile.cs:35830`).
+    /// `player.heldProj = whoAmI` (`Projectile.cs:36424`).
     pub held_proj: bool,
-    /// `player.SetDummyItemTime(2)` (`Projectile.cs:35831`) — the tick count.
+    /// `player.SetDummyItemTime(2)` (`Projectile.cs:36425`) — the tick count.
     pub dummy_item_time: Option<i32>,
-    /// `player.itemRotation = 0f` (`Projectile.cs:35832`).
+    /// `player.itemRotation = 0f` (`Projectile.cs:36426`).
     pub zero_item_rotation: bool,
-    /// `Main.blockMouse = true` (the right-click kill, `Projectile.cs:35714`).
+    /// `Main.blockMouse = true` (the right-click kill, `Projectile.cs:36308`).
     pub block_mouse: bool,
 }

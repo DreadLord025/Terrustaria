@@ -330,6 +330,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         crate::prefix::roll_prefix(kind, -1, app.rngs.stream(crate::app::RngKey::UpdatePlayers));
     let inventory = &mut app.inventory;
     let ammo = &mut app.equip.ammo;
+    let coins = &mut app.equip.coins;
     let audio = &mut app.audio;
     let achievements = &mut app.achievements;
     let rngs = &mut app.rngs;
@@ -352,6 +353,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
     );
     // The void vault is GetItem's LAST resort (`:39395-39398`).
     if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind) {
+        let mut carry = crate::item::carry_slots_mut(inventory, coins, None);
         let taken = crate::bank::void_vault_take(
             &mut app.player.as_mut().unwrap().banks[3],
             kind,
@@ -359,6 +361,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
             remaining,
             registry::max_stack(kind),
             false,
+            Some(&mut carry),
             audio,
             rngs.stream(crate::app::RngKey::UpdatePlayers),
         );

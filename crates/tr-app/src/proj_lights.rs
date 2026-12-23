@@ -100,7 +100,7 @@ use crate::projectile::{
     ICE_BLOCK, ICE_BOOMERANG, ICHOR_ARROW, ICHOR_BULLET,
     ILLUMINANT_HOOK, LIGHT_BEAM, LIGHT_DISC, MAGIC_MISSILE, MAGNET_SPHERE_BALL, METEOR_SHOT,
     MINI_RETINA_LASER, MUSKET_BALL, NANO_BULLET, NATURAL_FALLING_STAR, NIGHT_BEAM, PARTY_BULLET,
-    PINK_FAIRY, PIRATE_ARROW, PURPLE_LASER, RAINBOW_ROD_BULLET, SHADOW_ORB, SILVER_BULLET,
+    PINK_FAIRY, PIRATE_ARROW, PROBE_LASER, PURPLE_LASER, RAINBOW_ROD_BULLET, SHADOW_ORB, SILVER_BULLET,
     SWORD_BEAM,
     TERRA_BEAM, UNHOLY_ARROW, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VAMPIRE_KNIFE,
     VENOM_BULLET, WATER_BOLT,
@@ -440,8 +440,8 @@ pub(crate) fn proj_light(
         r *= 1.0;
         g *= 0.5;
         b *= 0.0;
-    } else if kind == MINI_RETINA_LASER {
-        // `:16529-16534` — 84/389 (84 has no row): `num *= 0.8f;
+    } else if kind == MINI_RETINA_LASER || kind == PROBE_LASER {
+        // `:16553-16558` — 84/389: `num *= 0.8f;
         // num2 *= 0f; num3 *= 0.5f;`.
         r *= 0.8;
         g *= 0.0;
@@ -723,8 +723,10 @@ mod tests {
         assert_eq!(at(PURPLE_LASER, l).unwrap().2, [l * 0.7, 0.0, l]);
         // 100 (`:16523-16528`): (l, 0.5l, 0).
         assert_eq!(at(DESTROYER_LASER, l).unwrap().2, [l, l * 0.5, 0.0]);
-        // 389 (`:16529-16534`): (0.8l, 0, 0.5l).
+        // 389 + 84 (`:16553-16558`): (0.8l, 0, 0.5l) — the 84 PinkLaser's
+        // SetDefaults light 0.75 (`:1684`) rides `set_defaults_light`.
         assert_eq!(at(MINI_RETINA_LASER, l).unwrap().2, [l * 0.8, 0.0, l * 0.5]);
+        assert_eq!(at(PROBE_LASER, l).unwrap().2, [l * 0.8, 0.0, l * 0.5]);
         // 73/74 (`:16458-16469`): the blue/red mirror pair at 0.4 (`:1546`).
         let h = 0.4f32;
         assert_eq!(at(DUAL_HOOK_BLUE, h).unwrap().2, [h * 0.4, h * 0.6, h]);

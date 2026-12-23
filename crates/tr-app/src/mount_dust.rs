@@ -2745,28 +2745,28 @@ pub(crate) enum MountDustRequest {
     WofGoatFlames { tx: i32, ty: i32, position: Vec2 },
     /// `Mount.cs:4758` — the gem-minecart sparkle. `spawn_point` is the
     /// UN-rotated `Center + (0,10)*Directions`; the drain folds
-    /// `spawn_point + jitter` through the player's `RotatedRelativePoint`.
-    GemSparkle { spawn_point: Vec2, dust_type: i32 },
+    /// `spawn_point + jitter` through `snap` (the queue-moment
+    /// `RotatedRelativePoint`).
+    GemSparkle { spawn_point: Vec2, dust_type: i32, snap: RotatedRelativeSnap },
     /// `Mount.cs:4776` — the steam-minecart puff (`Center + (-10,-4)*Dir`),
-    /// UN-rotated; the drain folds `spawn_point + jitter`.
-    SteamPuff { spawn_point: Vec2, dust_type: i32, vx: f32, frame: i32 },
+    /// UN-rotated; the drain folds `spawn_point + jitter` through `snap`.
+    SteamPuff { spawn_point: Vec2, dust_type: i32, vx: f32, frame: i32, snap: RotatedRelativeSnap },
     /// `Mount.cs:4809` — the exhaust-minecart smoke. `center` is the raw
-    /// `Center`; the drain folds each per-puff anchor through the player's
-    /// `RotatedRelativePoint`.
-    ExhaustSmoke { center: Vec2, facing: i32, vel: Vec2, dust_type: i32 },
+    /// `Center`; the drain folds each per-puff anchor through `snap`.
+    ExhaustSmoke { center: Vec2, facing: i32, vel: Vec2, dust_type: i32, snap: RotatedRelativeSnap },
     /// `Mount.cs:4843` — the confetti-minecart burst. `center` is the raw
-    /// `Center`; the drain folds each per-puff anchor through the player's
-    /// `RotatedRelativePoint`.
-    ConfettiBurst { center: Vec2, facing: i32, vel: Vec2 },
+    /// `Center`; the drain folds each per-puff anchor through `snap`.
+    ConfettiBurst { center: Vec2, facing: i32, vel: Vec2, snap: RotatedRelativeSnap },
     /// `Mount.cs:4886` — the Witch Broom trinket sparkle (the caller folds
     /// the trinket swing through `RotatedRelativePoint`).
     BroomSparkle { trinket_point: Vec2 },
     /// `Mount.cs:4913` — the Witch Broom trinket trail. `pos4_base` is the
     /// un-jittered `Center + (18, 12)`; the emitter draws the pos4 NextFloat
-    /// (`:4898`, BEFORE the gate) and the drain folds it through the
-    /// player's `RotatedRelativePoint` (the `player` arg).
+    /// (`:4898`, BEFORE the gate) and the drain folds it through `snap` (the
+    /// queue-moment `RotatedRelativePoint`).
     BroomTrail {
         pos4_base: Vec2, pos5: Vec2, facing: i32, full_rotation: f32, vel_len: f32,
+        snap: RotatedRelativeSnap,
     },
     /// `Mount.cs:5125`/`:5135` — the Drill-mount exhaust trail (the caller
     /// folds the `vector6`/`vector7` fullRotation anchors).
@@ -2823,7 +2823,9 @@ pub(crate) enum MountDustRequest {
 pub(crate) fn drain_mount_dust(
     requests: Vec<MountDustRequest>,
     player_name: &str,
-    player: &crate::player::Player,
+    // c13344 — kept in the signature for the existing callers; the folds now
+    // use each request's queue-moment `RotatedRelativeSnap` (`snap.fold`).
+    _player: &crate::player::Player,
     gore: &mut GorePool,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -2882,40 +2884,40 @@ pub(crate) fn drain_mount_dust(
                     rng, dust, ctx, world,
                 );
             }
-            MountDustRequest::GemSparkle { spawn_point, dust_type } => {
+            MountDustRequest::GemSparkle { spawn_point, dust_type, snap } => {
                 gem_minecart_sparkle_folded(
                     spawn_point, dust_type,
-                    |p| player.rotated_relative_point(p, 0),
+                    |p| snap.fold(p),
                     rng, dust, ctx, world,
                 );
             }
-            MountDustRequest::SteamPuff { spawn_point, dust_type, vx, frame } => {
+            MountDustRequest::SteamPuff { spawn_point, dust_type, vx, frame, snap } => {
                 steam_minecart_puff_folded(
                     spawn_point, dust_type, vx, frame,
-                    |p| player.rotated_relative_point(p, 0),
+                    |p| snap.fold(p),
                     rng, dust, ctx, world,
                 );
             }
-            MountDustRequest::ExhaustSmoke { center, facing, vel, dust_type } => {
+            MountDustRequest::ExhaustSmoke { center, facing, vel, dust_type, snap } => {
                 exhaust_minecart_smoke_folded(
                     center, facing, vel, dust_type,
-                    |p| player.rotated_relative_point(p, 0),
+                    |p| snap.fold(p),
                     rng, dust, ctx, world,
                 );
             }
-            MountDustRequest::ConfettiBurst { center, facing, vel } => {
+            MountDustRequest::ConfettiBurst { center, facing, vel, snap } => {
                 confetti_minecart_burst_folded(
                     center, facing, vel,
-                    |p| player.rotated_relative_point(p, 0),
+                    |p| snap.fold(p),
                     rng, dust, ctx, world,
                 );
             }
             MountDustRequest::BroomSparkle { trinket_point } => {
                 broom_trinket_sparkle(trinket_point, rng, dust, ctx, world);
             }
-            MountDustRequest::BroomTrail { pos4_base, pos5, facing, full_rotation, vel_len } => {
+            MountDustRequest::BroomTrail { pos4_base, pos5, facing, full_rotation, vel_len, snap } => {
                 broom_trinket_trail(
-                    pos4_base, facing, |p| player.rotated_relative_point(p, 0),
+                    pos4_base, facing, |p| snap.fold(p),
                     pos5, full_rotation, vel_len, rng, dust, ctx, world,
                 );
             }

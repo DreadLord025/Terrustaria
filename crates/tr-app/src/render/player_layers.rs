@@ -58,6 +58,26 @@ pub(crate) fn visible_armor_kinds(
     ]
 }
 
+/// `Player.cs:36233-36270` — the werewolf (head/body/legs = 38/21/20) and
+/// merman (39/22/21) looks overwrite the effective armor SLOTS the draw and
+/// the armor-set visuals read (the `PlayerFrame` trio after the social
+/// override). The input is the resolved `[head, body, legs]` slot trio; the
+/// `flag3` face clears (`:36303-36309`) are applied by the sim's
+/// `update_frames` on `Player.face`/`face_head`/`face_mask`.
+pub(crate) fn transformed_armor_slots(
+    player: &crate::player::Player,
+    armor: [i16; 3],
+) -> [i16; 3] {
+    let mut out = armor;
+    if (player.were_wolf || player.force_werewolf) && !player.hide_wolf {
+        out = [38, 21, 20];
+    }
+    if player.merman && !player.hide_merman {
+        out = [39, 22, 21];
+    }
+    out
+}
+
 /// `Player.ItemIsVisuallyIncompatible` (`Player.cs:36835-36858`): an accessory
 /// slot keeps no art when its item clashes with the current composite arm,
 /// held food, body-96 tail layer, frog-leg legs or body-93/83 balloon.
@@ -490,6 +510,8 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
     {
         out.waist = 0;
     }
+    let mut body_front_cape = false;
+    let mut body_back_cape = false;
     if !player.dead && body >= 0 {
         let c_body = player.c_body;
         // `:36169-36187`: the body's included back cape (`IncludedCapeBack` /
@@ -512,6 +534,7 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if front_cape != -1 && out.front == -1 {
             out.front = front_cape;
             out.c_front = c_body;
+            body_front_cape = true;
         }
         // `:36195-36218`: `IncludeCapeFrontAndBack` (`ArmorIDs.cs:655-671`).
         if let Some((front_cape, back_cape)) =
@@ -520,6 +543,7 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
             if out.back == -1 && out.front == -1 {
                 out.front = front_cape;
                 out.c_front = c_body;
+                body_front_cape = true;
                 if crate::id_tables::back_draw_in_backpack(back_cape) {
                     out.backpack = back_cape;
                     out.c_backpack = c_body;
@@ -529,8 +553,21 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
                 } else if !player.sitting {
                     out.back = back_cape;
                     out.c_back = c_body;
+                    body_back_cape = true;
                 }
             }
+        }
+    }
+    // `Player.cs:36238-36245` / `:36256-36263`: behind the werewolf/merman
+    // look the body-supplied capes (`flag`/`flag2`) drop out.
+    if ((player.were_wolf || player.force_werewolf) && !player.hide_wolf)
+        || (player.merman && !player.hide_merman)
+    {
+        if body_front_cape {
+            out.front = -1;
+        }
+        if body_back_cape {
+            out.back = -1;
         }
     }
     out
@@ -2857,6 +2894,7 @@ fn push_composite_armor_piece(
     pos: [f32; 2],
     rotation: f32,
     torso: bool,
+    front_arm: bool,
     body_index: i16,
     flip: bool,
 ) {
@@ -3096,6 +3134,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 part_pos(s, shift, [0.0, 0.0], 0.0),
                 0.0,
                 false,
+                false,
                 s.body_armor,
                 flip,
             );
@@ -3136,6 +3175,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             back_pos,
             back_rotation,
             false,
+            false,
             s.body_armor,
             flip,
         );
@@ -3173,6 +3213,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 part_pos(s, shift, [0.0, 0.0], 0.0),
                 0.0,
                 false,
+                false,
                 s.coat,
                 flip,
             );
@@ -3186,6 +3227,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             back_cell,
             back_pos,
             back_rotation,
+            false,
             false,
             s.coat,
             flip,
@@ -3489,6 +3531,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             torso_pos,
             0.0,
             true,
+            false,
             s.body_armor,
             flip,
         );
@@ -3561,6 +3604,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             torso_pos,
             0.0,
             true,
+            false,
             s.coat,
             flip,
         );
@@ -3695,7 +3739,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             a.acc_face.get(face_head as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             fh_pos,
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
         // `:2598-2613`: an under-hair face (the Blindfold, slot 5) draws here
@@ -3714,7 +3758,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 a.acc_face.get(s.face as usize).copied().flatten(),
                 |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
                 base,
-                0.0,
+                s.head_rotation,
                 tint(s.light_head, ARMOR_WHITE),
             );
         }
@@ -3725,28 +3769,28 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     push_part(
         &mut out,
         PlayerPart::Head,
-        if hides_face || s.invis || has_face_head { None } else { a.head },
+        if hides_face || s.invis || has_face_head || mount_head { None } else { a.head },
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
-        0.0,
+        s.head_rotation,
         tint(s.light_head, s.skin_color),
     );
     push_part(
         &mut out,
         PlayerPart::EyeWhites,
-        if hides_face || s.invis || has_face_head { None } else { a.eye_whites },
+        if hides_face || s.invis || has_face_head || mount_head { None } else { a.eye_whites },
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
-        0.0,
+        s.head_rotation,
         tint(s.light_head, EYE_WHITE),
     );
     push_part(
         &mut out,
         PlayerPart::Eyes,
-        if hides_face || s.invis || has_face_head { None } else { a.eyes },
+        if hides_face || s.invis || has_face_head || mount_head { None } else { a.eyes },
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
-        0.0,
+        s.head_rotation,
         tint(s.light_head, s.eye_color),
     );
     // `:2554` — the eyelid strip rides right after the eyes (inside the
@@ -3776,7 +3820,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             a.acc_face.get(s.face as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             [base[0] + mount_pos[0], base[1] + mount_pos[1]],
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
     }
@@ -3787,8 +3831,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // so head <= 0 (no helmet) keeps the mask in this layer too.
     // `:2131-2134` gates it on `CanDrawOnVelociraptorMount[faceMask]`
     // on mount 54.
-    if !hides_face
-        && s.face_mask > 0
+    if s.face_mask > 0
         && (s.face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && (s.head_armor <= 0
             || s.head_armor as i32 >= crate::id_tables::ARMOR_HEAD_COUNT
@@ -3806,7 +3849,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[0] + off[0] + helmet_off[0] + mount_pos[0],
                 base[1] + off[1] + helmet_off[1] + mount_pos[1],
             ],
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
     }
@@ -3981,14 +4024,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 fp[0] + face_mount_vec[0] + face_extra_addon[0],
                 fp[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
     }
     // `:2820-2828` — the face mask the head layer does NOT own; a
     // `PreventFaceMaskDraw` head skips it here too.
-    if !hides_face
-        && s.face_mask > 0
+    if s.face_mask > 0
         && (s.face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && !crate::id_tables::draw_face_mask_under_head(s.head_armor)
         && !crate::id_tables::prevent_face_mask_draw(s.head_armor)
@@ -4005,7 +4047,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[0] + off[0] + helmet_off[0] + face_mount_vec[0] + face_extra_addon[0],
                 base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
     }
@@ -4030,7 +4072,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[0] + off[0] + helmet_off[0] + face_mount_vec[0] + face_extra_addon[0],
                 base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
-            0.0,
+            s.head_rotation,
             tint(s.light_head, ARMOR_WHITE),
         );
     }

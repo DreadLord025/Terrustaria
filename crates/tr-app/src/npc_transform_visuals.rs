@@ -22,18 +22,23 @@
 //! band block `tr_core::particles::DustPool::new_dust` already ports
 //! (`particles.rs:574-651`).
 //!
-//! KNOWN DEVIATION (the pool-less [`transform_visuals`] entry only;
-//! recorded here because nothing in `docs/ANALYSIS.md` covers it):
-//! above half of `Main.maxDustToDraw` (3000 of the live 6000) the shared
-//! `Main.rand` stream is short one band draw per spawn, and a refusal's
-//! skipped six are not modelled. Wiring the five live `npc.rs` call
-//! sites to [`transform_visuals_with_pool`] (pass the pool's first
-//! inactive slot + `SpawnCtx::max_dust_to_draw`, and the `DustSpawn`
-//! cull stamp) closes it; that argument lives outside this module's lane
-//! (`npc.rs:14129`, `:25159`, `:28528`, `:30955`, `:31073`; witness
-//! `:59699`). The menu/paused/netMode guards (`Dust.cs:78-101`) remain the
-//! caller's zero-draw contract; the off-screen cull (`:102-108`) is
-//! modelled as soon as the caller fills the [`DustSpawn`].
+//! LIVE WIRING (W4-c10 live, a04-s412): the live `npc.rs` call sites are
+//! wired. The three dust-producing transforms call
+//! [`transform_visuals_live`] — the stardust growth 406→405
+//! (`npc.rs::update_stardust_cell`), the larva 428→427
+//! (`npc.rs::update_vortex_headcrab`) and the hornet 427→426
+//! (`npc.rs::update_vortex_alien`) — which spawns the real dust/gore
+//! BODIES through `DustPool::new_dust` / `GorePool::new_gore`, so the
+//! `Dust.NewDust` guards (`Dust.cs:77-101`), the off-screen 10×10 cull
+//! (`:102-108`), the pressure bands (`:121-155`), the low-slot
+//! `dCount = 0` reset (`:156-159`) and `Gore.NewGore`'s refusal paths
+//! (`Gore.cs:1362-1394`) all run live. The two waterfowl sites
+//! (`npc.rs::ai_068_waterfowl` landing, `npc.rs::waterfowl_walker_step`
+//! takeoff) match no arm and stay on the pool-less [`transform_visuals`]
+//! (zero draws either way). [`transform_visuals`],
+//! [`transform_visuals_with_pressure`] and [`transform_visuals_with_pool`]
+//! remain the draw-order CENSUS for the module witnesses (empty pool,
+//! guards clear); the live path keeps the same `Main.rand` order.
 //!
 //! THE WATERFOWL VERDICT (the W4-c10 census): NONE of the eight
 //! waterfowl transform pairs — the dry landing's 363→362 / 365→364 /
@@ -105,8 +110,10 @@
 //! cited lines.
 #![allow(dead_code)] // the vampire/mothron arms await their lanes' kinds (the activation contract above)
 
-use tr_core::particles::DUST_SENTINEL;
-use tr_core::UnifiedRandom;
+use glam::Vec2;
+use tr_core::gore::{GorePool, GORE_SLOTS};
+use tr_core::particles::{Color, DustPool, SpawnCtx, DUST_SENTINEL};
+use tr_core::{UnifiedRandom, World};
 
 /// The cue `TransformVisuals` plays: `SoundID.Item8` =
 /// `LegacySoundStyle(2, 8)` at `base.position` (the 158↔159 arm,

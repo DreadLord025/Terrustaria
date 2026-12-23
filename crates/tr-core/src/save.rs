@@ -206,6 +206,30 @@ pub struct WorldSide {
     /// `.wld` codec carries the same list in `data.npcs.shimmered`. Empty for
     /// a pre-v28 file (no shimmered NPCs).
     pub shimmered: Vec<i32>,
+    /// `SaveNPCs` block C (`WorldFile.cs:1763-1774`) — the `SavesAndLoads`
+    /// passives (the four lunar towers), same records the `.wld` codec keeps
+    /// in `data.npcs.towers`; empty for a pre-v28 file.
+    pub towers: Vec<TowerRecord>,
+    /// `SaveTownManager` (`WorldFile.cs:3447-3451` → `TownRoomManager.Save`)
+    /// — the town rooms, the same `(npcID, X, Y)` triples the `.wld` codec
+    /// carries in `data.town_rooms`; empty for a pre-v28 file.
+    pub town_rooms: Vec<crate::wld::sections::town_rooms::WldTownRoom>,
+    /// `SaveBestiary` (`WorldFile.cs:3458-3462` → `BestiaryUnlocksTracker`) —
+    /// the two credit-id sets beside the kills in [`WorldSide::bestiary`];
+    /// empty for a pre-v28 file.
+    pub bestiary_sights: Vec<String>,
+    pub bestiary_chats: Vec<String>,
+}
+
+/// One `SavesAndLoads` passive NPC (`SaveNPCs` block C, `WorldFile.cs:1763-
+/// 1774`): the port's internal `NpcKind` id and the pixel position. A v28
+/// `.trwld` carries the list; the `.wld` codec stores the vanilla net id in
+/// `WldTower`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TowerRecord {
+    pub kind: u16,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// One town NPC — the C# `SaveNPCs` block-B record (`active`, `netID`,
@@ -1132,6 +1156,13 @@ fn write_world_at(
         }
         w.write_all(&(chest.slots.len() as u32).to_le_bytes())?;
         for slot in &chest.slots {
+            // `WorldFile.cs:1684-1688`: the C# writes a bare `(short)0` (no
+            // type/prefix) for a banned `ItemsThatShouldNotBeInInventory`
+            // item, before the negative-stack clamp below.
+            if crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&slot.kind) {
+                w.write_all(&0i32.to_le_bytes())?;
+                continue;
+            }
             // `WorldFile.cs:1689-1693`: the C# clamps a negative stack to 1 on
             // save (`if (item.stack < 0) item.stack = 1;`) and only writes the
             // type/prefix while the stack is positive.
@@ -1523,6 +1554,15 @@ fn write_flags_v23(
             world.manifest_json.len()
         );
     }
+    // The reader also caps the appended seed text at 1 MiB (and requires its
+    // length to fill the space before the footer, `read_flags_v23`): enforce
+    // the same domain here so an oversized seed is never silently dropped.
+    if world.seed_text_known && world.seed_text.len() > 1 << 20 {
+        bail!(
+            "seed text length {} exceeds the 1 MiB read cap",
+            world.seed_text.len()
+        );
+    }
     let mut b: Vec<u8> = Vec::new();
     b.write_all(&[
         u8::from(world.saved_mech),             // `WorldFile.cs:1312`
@@ -1614,6 +1654,34 @@ fn write_flags_v23(
         for &index in &side.shimmered {
             b.write_all(&index.to_le_bytes())?;
         }
+        // `SaveNPCs` block C (`WorldFile.cs:1763-1774`): the `SavesAndLoads`
+        // passives. Port-native shape: a u32 count, then per record the
+        // internal kind id (u16) and the pixel position (f32 pair).
+        b.write_all(&(side.towers.len() as u32).to_le_bytes())?;
+        for tower in &side.towers {
+            b.write_all(&tower.kind.to_le_bytes())?;
+            b.write_all(&tower.x.to_le_bytes())?;
+            b.write_all(&tower.y.to_le_bytes())?;
+        }
+        // `SaveTownManager` (`WorldFile.cs:3447-3451`): the town rooms —
+        // the same `(npcID, X, Y)` triples as `TownRoomManager.Save:98-102`.
+        b.write_all(&(side.town_rooms.len() as u32).to_le_bytes())?;
+        for room in &side.town_rooms {
+            b.write_all(&room.npc_id.to_le_bytes())?;
+            b.write_all(&room.x.to_le_bytes())?;
+            b.write_all(&room.y.to_le_bytes())?;
+        }
+        // `SaveBestiary` (`WorldFile.cs:3458-3462`): the two credit-id sets
+        // beside the kill counts (`NPCWasNearPlayerTracker`/`NPCWasChatWith
+        // Tracker`), the file's u32-length UTF-8 string shape.
+        for ids in [&side.bestiary_sights, &side.bestiary_chats] {
+            b.write_all(&(ids.len() as u32).to_le_bytes())?;
+            for id in ids {
+                let bytes = id.as_bytes();
+                b.write_all(&(bytes.len() as u32).to_le_bytes())?;
+                b.write_all(bytes)?;
+            }
+        }
     }
     // The original seed text (`WorldFile.cs:1241` writes
     // `WorldFileData.SeedText` into the `.wld`). It rides before the length
@@ -1645,8 +1713,10 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
     // `_tempBloodMoon`/`_tempEclipse` (`:1294-1295`), the downed-boss ladder
     // (`:1299-1310`: Boss1/2/3, QueenBee, MechBoss1/2/3, PlantBoss, GolemBoss,
     // SlimeKing, savedGoblin — `savedWizard`/`savedMech`/`savedStylist` etc.
-    // ride the v22 tail below), the invasion downed flags (`:1313-1316`) and
-    // `unlockedSlimeBlueSpawn` (`:1415`).
+    // ride the v22 tail below) and the invasion downed flags (`:1313-1316`).
+    // `unlockedSlimeBlueSpawn` (`:1415`) is NOT in this block: it rides the
+    // v18 fixed head [61] (`write_flags_v18`) and `downed_clown` (`:1314`)
+    // the v23 block (`write_flags_v23`).
     w.write_all(&[
         u8::from(world.blood_moon),
         u8::from(world.eclipse),
@@ -2375,6 +2445,48 @@ fn read_flags_v23(
         side.shimmered.clear();
         for _ in 0..count {
             side.shimmered.push(r.i32()?);
+        }
+        // `SaveNPCs` block C: the `SavesAndLoads` passives.
+        let count = (r.u32()? as i32).max(0) as usize;
+        if count > 1 << 16 {
+            bail!("bad tower NPC count {count}");
+        }
+        side.towers.clear();
+        for _ in 0..count {
+            side.towers.push(TowerRecord {
+                kind: r.u16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            });
+        }
+        // `SaveTownManager`: the town rooms.
+        let count = (r.u32()? as i32).max(0) as usize;
+        if count > 1 << 16 {
+            bail!("bad town room count {count}");
+        }
+        side.town_rooms.clear();
+        for _ in 0..count {
+            side.town_rooms
+                .push(crate::wld::sections::town_rooms::WldTownRoom {
+                    npc_id: r.i32()?,
+                    x: r.i32()?,
+                    y: r.i32()?,
+                });
+        }
+        // `SaveBestiary`: the sight and chat credit-id sets.
+        for list in [&mut side.bestiary_sights, &mut side.bestiary_chats] {
+            let count = (r.u32()? as i32).max(0) as usize;
+            if count > 1 << 16 {
+                bail!("bad bestiary set count {count}");
+            }
+            list.clear();
+            for _ in 0..count {
+                let len = r.u32()? as usize;
+                list.push(
+                    String::from_utf8(r.take(len)?.to_vec())
+                        .map_err(|e| anyhow!("bestiary credit id is not UTF-8: {e}"))?,
+                );
+            }
         }
     }
     // The original seed text (`WorldFile.cs:1241`) rides the same
@@ -3190,6 +3302,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -3927,6 +4040,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3963,6 +4077,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3989,6 +4104,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4025,6 +4141,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4065,6 +4182,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4093,6 +4211,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4119,6 +4238,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4151,6 +4271,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4201,6 +4322,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4236,6 +4358,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4272,6 +4395,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4318,6 +4442,7 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4386,6 +4511,7 @@ mod tests {
             ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4420,6 +4546,7 @@ mod tests {
             ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4443,6 +4570,7 @@ mod tests {
             ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4465,6 +4593,7 @@ mod tests {
             ore_tiers: Some([13, 6, 9, 8, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
+            ..Default::default()
         };
         let mut a = Vec::new();
         let mut b = Vec::new();

@@ -817,8 +817,10 @@ pub fn find_frame_extra11_with_env(
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:68728-68732` — ToRotation + PI when moving left.
-            let mut aim = i.vy.atan2(i.vx);
+            // `:68728-68732` — ToRotation + PI when moving left. XNA
+            // `Vector2.ToRotation()` = `(float)Math.Atan2((double)Y,
+            // (double)X)`: atan2 runs in double, cast once to f32.
+            let mut aim = f64::from(i.vy).atan2(f64::from(i.vx)) as f32;
             if i.vx < 0.0 {
                 aim += std::f32::consts::PI;
             }
@@ -1370,7 +1372,8 @@ mod tests {
     /// 558-560 the DD2 wyverns: the vx-sign sprite + the ToRotation aim
     /// (+PI when vx < 0, the vx*0.1 non-dive override) + the dive
     /// row-4 pin / the >=6 full-4 step. Expectations re-derived by
-    /// mechanical replay (the rotation is the one f32 transcendental).
+    /// mechanical replay (the rotation is the double `Math.Atan2` cast to
+    /// f32 — the XNA `Vector2.ToRotation` rounding).
     #[test]
     fn f27s11_wyvern_aims_and_steps_the_full_four_rows() {
         for k in [
@@ -1396,8 +1399,8 @@ mod tests {
         i.ai0 = 2.0;
         find_frame_extra11(k, &mut s, &i);
         assert_eq!((s.row, s.counter, s.sprite_dir), (4, 3.0, -1));
-        let expect = (-2.0f32).atan2(-2.0) + std::f32::consts::PI;
-        assert!((s.rotation - expect).abs() < 1e-6);
+        let expect = (-2.0f64).atan2(-2.0) as f32 + std::f32::consts::PI;
+        assert_eq!(s.rotation, expect);
         // The non-dive override: rotation = vx*0.1 (the f32 product).
         let mut s = FrameState::default();
         let mut i = input(3.0, 9.0);

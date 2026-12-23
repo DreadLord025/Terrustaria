@@ -31,9 +31,9 @@
 //!   `localAI[0] == 0` one-shot — inside 150 px it pins −1, else it
 //!   arms the 200-radius hitbox (`localAI[0] = 200`, consumed by
 //!   `Damage_GetHitbox` `:14985-14989`, already ported in
-//!   `projectile.rs::damage_hitbox`) + `HitTilesInACircle` (effectOnly
-//!   dust — zero explicit rand, skipped with the layer) + the Item14
-//!   cue. `tileCollide = false`; `rotation = atan2(dy, dx) − 1.57f`;
+//!   `projectile.rs::damage_hitbox`) + `HitTilesInACircle` dust (`:25013`,
+//!   `collision::hit_tiles_in_a_circle` + the `KillTile(fail: true,
+//!   effectOnly: true)` dust loop) + the Item14 cue. `tileCollide = false`; `rotation = atan2(dy, dx) − 1.57f`;
 //!   the <50 px catch kills; the seek normalizes to 20 (262: 30); the
 //!   262/271 sprite INVERTS against the X sign.
 //! * **The tail** (`:25051-25061`): the 23 calls

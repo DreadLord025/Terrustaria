@@ -1031,7 +1031,8 @@ fn flare_movement(
     rng: &mut dyn tr_core::loot::DropRng,
 ) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     // `:19887-20042` — `GetCollisionParams`: every flare row is the default
@@ -1358,7 +1359,7 @@ mod tests {
 
     #[test]
     fn the_plain_glowstick_bounces_x_at_minus_02_and_y_only_above_15() {
-        // `:19673-19680` — the 50 bounce.
+        // `:19691-19701` — the 50 bounce.
         let mut p = glow(GLOWSTICK);
         // X change → ×-0.2.
         p.vel = Vec2::new(0.0, 0.0);
@@ -1376,7 +1377,7 @@ mod tests {
 
     #[test]
     fn the_bouncy_glowstick_bounces_both_axes_at_minus_09_above_1() {
-        // `:18481-18488` — the 515-517 arm.
+        // `:18496-18505` — the 515-517 arm.
         let mut p = glow(BOUNCY_GLOWSTICK);
         p.vel = Vec2::new(0.0, 0.0);
         light_bounce(&mut p, Vec2::new(3.0, 3.0));
@@ -1390,7 +1391,7 @@ mod tests {
 
     #[test]
     fn the_rainbow_glowstick_reverses_at_099_with_the_small_snaps() {
-        // `:19684-19701` — the 1089 bounce.
+        // `:19702-19722` — the 1089 bounce.
         let mut p = glow(RAINBOW_GLOWSTICK);
         // A large X change → ×0.99 reverse, no snap.
         p.vel = Vec2::new(0.0, 0.0);
@@ -1408,7 +1409,7 @@ mod tests {
 
     #[test]
     fn the_fairy_glowstick_flips_to_the_hover_on_its_first_bounce() {
-        // `:19663-19669` — the full reverse + ai[1] = 1.
+        // `:19683-19689` — the full reverse + ai[1] = 1.
         let mut p = glow(FAIRY_GLOWSTICK);
         p.vel = Vec2::new(0.0, 0.0);
         light_bounce(&mut p, Vec2::new(4.0, -2.0));
@@ -1430,7 +1431,7 @@ mod tests {
 
     #[test]
     fn the_sticky_glowstick_sticks_to_a_solid_tile() {
-        // `:24911-24962` — the stick scan zeroes X, pins Y = −0.2.
+        // `:25150-25201` — the stick scan zeroes X, pins Y = −0.2.
         let mut w = air();
         // A stone block at tile (20, 20) = px (320, 320).
         let i = w.index(20, 20);
@@ -1450,7 +1451,7 @@ mod tests {
 
     #[test]
     fn the_sticky_glowstick_dies_on_a_rainbow_boulder() {
-        // `:24951-24954` — BreaksToys[740] → Kill.
+        // `:25190-25193` — BreaksToys[740] → Kill.
         let mut w = air();
         let i = w.index(20, 20);
         w.tiles[i] = tr_core::tile::Tile {
@@ -1466,7 +1467,7 @@ mod tests {
 
     #[test]
     fn the_blocked_move_consumes_exactly_one_next_3() {
-        // `:17948` — the cut roll is the first operand, consumed on every
+        // `:17964` — the cut roll is the first operand, consumed on every
         // blocked move (the ai026_c precedent).
         let mut w = air();
         // A wall of stone at tile x = 21 (px 336) — the glowstick at px 330
@@ -1484,7 +1485,7 @@ mod tests {
         p.vel = Vec2::new(6.0, 0.0);
         let mut rng = Recorder { draws: vec![] };
         light_movement(&mut p, &w, &mut rng);
-        assert_eq!(rng.draws, vec![(0, 3)], "exactly the :17948 Next(3)");
+        assert_eq!(rng.draws, vec![(0, 3)], "exactly the :17964 Next(3)");
         assert!(p.active, "a plain stone block does not break a toy");
     }
 
@@ -1723,7 +1724,7 @@ mod tests {
         w
     }
 
-    /// `Projectile.cs:24836-24847` — the 473 counter-wrap calls
+    /// `Projectile.cs:25069-25081` — the 473 counter-wrap calls
     /// AddSpotToCheck on the 10th tick ONLY, behind the distance gate; the
     /// helper's Next(4) rides the caller's stream. Ticks 1-9 draw nothing.
     #[test]
@@ -1762,7 +1763,7 @@ mod tests {
         assert_eq!(out[0].fade_in, 0.75);
     }
 
-    /// `:24836` — `Main.netMode != 2` gates the WHOLE 473 block: on the
+    /// `:25069` — `Main.netMode != 2` gates the WHOLE 473 block: on the
     /// server the counter does not even tick (the C# skips the increment).
     #[test]
     fn w4_g78_the_server_skips_the_whole_473_block() {
@@ -1786,7 +1787,7 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// `:27124-27127` — the 1008 stuck arm calls AddSpotToCheck EVERY stuck
+    /// `:27442-27449` — the 1008 stuck arm calls AddSpotToCheck EVERY stuck
     /// tick (no counter); the position dedupe means the SECOND tick rolls
     /// nothing (the helper's `_positionsChecked`), and the damage zeroes.
     #[test]
@@ -1819,7 +1820,7 @@ mod tests {
             net_mode_ok: true,
             out: &mut out,
         };
-        flare_step_with_spot(&mut p, &w, &mut rng, Some(spot));
+        flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
         assert_eq!(p.local_ai[0], 1.0, "the flare stays stuck on the stone");
         assert_eq!(rng.pos, 1, "the first stuck tick scans");
         assert_eq!(out.len(), 1);
@@ -1832,7 +1833,7 @@ mod tests {
             net_mode_ok: true,
             out: &mut out,
         };
-        flare_step_with_spot(&mut p, &w, &mut rng, Some(spot));
+        flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
         assert_eq!(rng.pos, 1, "the repeat position rolls nothing");
         assert_eq!(out.len(), 1);
     }

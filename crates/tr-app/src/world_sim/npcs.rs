@@ -3977,38 +3977,38 @@ fn apply_npc_tracked_cue(
     let handle = |n: &Npc, i: usize| SlotId::from_float(n.local_ai[i]);
     match cue {
         NpcSoundCue::BetsyWindAttack => {
-            // `NPC.cs:62718` — the one-shot, no slot storage.
+            // `NPC.cs:62718` - the one-shot, no slot storage.
             let _ = play(audio, "DD2_BetsyWindAttack");
         }
         NpcSoundCue::BetsyFlameBreath => {
-            // `NPC.cs:62028` — the dash tick's handle into `localAI[2]`.
+            // `NPC.cs:62765-62766` - the dash tick's handle into `localAI[2]`.
             n.local_ai[2] = play(audio, "DD2_BetsyFlameBreath").to_float();
         }
         NpcSoundCue::BetsyBreathFollow => {
-            // `NPC.cs:61993-61997` — the live handle follows the centre.
+            // `NPC.cs:62729-62733` - the live handle follows the centre.
             if let Some(s) = audio.get_active_sound_mut(handle(n, 2)) {
                 s.position = (x, y);
             }
         }
         NpcSoundCue::BetsyBreathHandleDrop => {
-            // `NPC.cs:62302-62305` — the dead handle drops to Invalid.
+            // `NPC.cs:63046-63051` - the dead handle drops to Invalid.
             if audio.get_active_sound(handle(n, 2)).is_none() {
                 n.local_ai[2] = SlotId::INVALID.to_float();
             }
         }
         NpcSoundCue::PortalOpen => {
-            // `NPC.cs:41435-41436` — the open one-shot + the handle reset.
+            // `NPC.cs:41435-41438` - the open one-shot + the handle reset.
             let _ = play(audio, "DD2_EtherianPortalOpen");
             n.local_ai[3] = SlotId::INVALID.to_float();
         }
         NpcSoundCue::PortalIdleEnsure => {
-            // `NPC.cs:40984-40987` — the idle-loop ensure into `localAI[3]`.
+            // `NPC.cs:41442-41448` - the idle-loop ensure into `localAI[3]`.
             if audio.get_active_sound(handle(n, 3)).is_none() {
                 n.local_ai[3] = play(audio, "DD2_EtherianPortalIdleLoop").to_float();
             }
         }
         NpcSoundCue::PortalFadeVolume(scale) => {
-            // `NPC.cs:41029-41037` — the fade ensure, then `Volume = scale`.
+            // `NPC.cs:41491-41502` - the fade ensure, then `Volume = scale`.
             if audio.get_active_sound(handle(n, 3)).is_none() {
                 n.local_ai[3] = play(audio, "DD2_EtherianPortalIdleLoop").to_float();
             }
@@ -4017,13 +4017,13 @@ fn apply_npc_tracked_cue(
             }
         }
         NpcSoundCue::PortalStop => {
-            // `NPC.cs:41044` — `activeSound?.Stop()`.
+            // `NPC.cs:41509` - `activeSound?.Stop()`.
             if let Some(s) = audio.get_active_sound_mut(handle(n, 3)) {
                 s.stop();
             }
         }
         NpcSoundCue::KoboldStopBoth => {
-            // `NPC.cs:63997-63998` — both handles stop on the explode entry.
+            // `NPC.cs:63997-63998` - both handles stop on the explode entry.
             for i in [0, 1] {
                 if let Some(s) = audio.get_active_sound_mut(handle(n, i)) {
                     s.stop();
@@ -4031,17 +4031,17 @@ fn apply_npc_tracked_cue(
             }
         }
         NpcSoundCue::KoboldExplosion => {
-            // `NPC.cs:63256` — the death-tick one-shot, no slot storage.
+            // `NPC.cs:64047` - the death-tick one-shot, no slot storage.
             let _ = play(audio, "DD2_KoboldExplosion");
         }
         NpcSoundCue::KoboldIgniteEnsure => {
-            // `NPC.cs:63265-63268` — the `!IsValid` gate (NOT the null test).
+            // `NPC.cs:64056-64061` - the `!IsValid` gate (NOT the null test).
             if !handle(n, 0).is_valid() {
                 n.local_ai[0] = play(audio, "DD2_KoboldIgnite").to_float();
             }
         }
         NpcSoundCue::KoboldLoopsPlay => {
-            // `NPC.cs:63272-63273` — the 30-tick ignite timer's pair.
+            // `NPC.cs:64064-64071` - the 30-tick ignite timer's pair.
             n.local_ai[0] = play(audio, "DD2_KoboldIgniteLoop").to_float();
             n.local_ai[1] = play(audio, "DD2_KoboldScreamChargeLoop").to_float();
         }
@@ -4056,61 +4056,61 @@ fn apply_npc_tracked_cue(
             }
         }
         NpcSoundCue::WitherAuraEnsureFollow => {
-            // `NPC.cs:63380-63388` — the aura pulse's ensure-or-follow.
+            // `NPC.cs:64184-64194` - the aura pulse's ensure-or-follow.
             if audio.get_active_sound(handle(n, 1)).is_none() {
                 n.local_ai[1] = play(audio, "DD2_WitherBeastAuraPulse").to_float();
             } else if let Some(s) = audio.get_active_sound_mut(handle(n, 1)) {
                 s.position = (x, y);
             }
         }
-        // W4-d80 final — the DD2 riders census round (research/64 final):
+        // W4-d80 final - the DD2 riders census round (research/64 final):
         // the remaining AI_107/108/109/110 one-shots and handle plays.
         NpcSoundCue::CrystalWinScene => {
-            // `NPC.cs:40764` — the win-scene one-shot, no slot storage.
+            // `NPC.cs:41211` - the win-scene one-shot, no slot storage.
             let _ = play(audio, "DD2_WinScene");
         }
         NpcSoundCue::BetsyCircleAttack => {
-            // `NPC.cs:62109` — the circle flight's one-shot.
+            // `NPC.cs:62850` - the circle flight's one-shot.
             let _ = play(audio, "DD2_BetsyFlyingCircleAttack");
         }
         NpcSoundCue::BetsyDashScream => {
-            // `NPC.cs:62136` — the dash entry's one-shot.
+            // `NPC.cs:62880` - the dash entry's one-shot.
             let _ = play(audio, "DD2_BetsyScream");
         }
         NpcSoundCue::OgreAttack => {
-            // `NPC.cs:63082` — the club swing's one-shot.
+            // `NPC.cs:63869` - the club swing's one-shot.
             let _ = play(audio, "DD2_OgreAttack");
         }
         NpcSoundCue::OgreGroundPound => {
-            // `NPC.cs:63100` — the pound's one-shot.
+            // `NPC.cs:63887` - the pound's one-shot.
             let _ = play(audio, "DD2_OgreGroundPound");
         }
         NpcSoundCue::OgreSpit => {
-            // `NPC.cs:63114` — the spit's one-shot.
+            // `NPC.cs:63901` - the spit's one-shot.
             let _ = play(audio, "DD2_OgreSpit");
         }
         NpcSoundCue::DrakinShot => {
-            // `NPC.cs:63183` — the burst's one-shot.
+            // `NPC.cs:63970` (also `:64456`) - the burst's one-shot.
             let _ = play(audio, "DD2_DrakinShot");
         }
         NpcSoundCue::DrakinBreathIn => {
-            // `NPC.cs:63187` — the engage's one-shot.
+            // `NPC.cs:63974` (also `:64460`) - the engage's one-shot.
             let _ = play(audio, "DD2_DrakinBreathIn");
         }
         NpcSoundCue::JavelinAttack => {
-            // `NPC.cs:63441` — the throw tick's one-shot.
+            // `NPC.cs:64247` - the throw tick's one-shot.
             let _ = play(audio, "DD2_JavelinThrowersAttack");
         }
         NpcSoundCue::GoblinBomberThrow => {
-            // `NPC.cs:63535` — the lob tick's one-shot.
+            // `NPC.cs:64341` - the lob tick's one-shot.
             let _ = play(audio, "DD2_GoblinBomberThrow");
         }
         NpcSoundCue::PortalSpawnEnemy => {
-            // `NPC.cs:63765`/`:65482`/`:65934` — the materialize one-shot.
+            // `NPC.cs:64573`/`:66321`/`:66791`/`:67126` - the materialize one-shot.
             let _ = play(audio, "DD2_EtherianPortalSpawnEnemy");
         }
         NpcSoundCue::WyvernDiveDown { scream } => {
-            // `NPC.cs:66452-66456` — the dive-down into `localAI[1]`, then
+            // `NPC.cs:66452-66458` - the dive-down into `localAI[1]`, then
             // the 1-in-5 scream into `localAI[2]` (the machine rolled the
             // `Next(5)` on its own stream; the drain only plays).
             n.local_ai[1] = play(audio, "DD2_WyvernDiveDown").to_float();
@@ -4119,7 +4119,7 @@ fn apply_npc_tracked_cue(
             }
         }
         NpcSoundCue::KoboldFlyerCharge => {
-            // `NPC.cs:65618-65619` — the charge scream into `localAI[1]`
+            // `NPC.cs:66464-66466` - the charge scream into `localAI[1]`
             // + the ignite one-shot (handle discarded).
             n.local_ai[1] = play(audio, "DD2_KoboldFlyerChargeScream").to_float();
             let _ = play(audio, "DD2_KoboldIgnite");
@@ -4311,7 +4311,13 @@ fn eow_expert_spit_roll(
 /// when the kind's always-fly preset skips the scan (`:52155-52179`:
 /// 87-92, 454-459, 621-623, 412-414, 402; the unported Skyblock 13-15
 /// arm aside) or when any tile overlaps.
-fn worm_tile_scan(npc: &Npc, world: &tr_core::World, rng: &mut UnifiedRandom) -> bool {
+fn worm_tile_scan(
+    npc: &Npc,
+    world: &tr_core::World,
+    rng: &mut UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) -> bool {
     if matches!(
         npc.kind,
         NpcKind::SolarCrawltipedeHead
@@ -4340,10 +4346,11 @@ fn worm_tile_scan(npc: &Npc, world: &tr_core::World, rng: &mut UnifiedRandom) ->
         for ty in y0..y1 {
             let Some(t) = world.tile(tx, ty) else { continue };
             let solid = t.active()
+                && !t.inactive()
                 && (tr_core::tiledata::TILE_SOLID.has(t.kind)
                     || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
             if !solid && t.liquid <= 64 {
-                continue; // `:52187`
+                continue; // `:52187-52190`
             }
             let tlx = (tx * 16) as f32;
             let tly = (ty * 16) as f32;
@@ -4352,23 +4359,34 @@ fn worm_tile_scan(npc: &Npc, world: &tr_core::World, rng: &mut UnifiedRandom) ->
                 && npc.y + h > tly
                 && npc.y < tly + 16.0
             {
-                flag3 = true; // `flag4` too (`:52195`)
-                // The crumble draw (`:52197`): `Main.rand.Next(100)` runs for
-                // EVERY overlapping tile — BEFORE the type-117 / active /
-                // solid guards in the C# `&&` chain, so a Leech head and
-                // liquid-only tiles consume it too. On 0 the C# fires
-                // `KillTile(fail: true, effectOnly: true)` — dust only, the
-                // tile stays; the dust effect rides the dust seam (unwired
-                // here), the DRAW cannot be skipped.
+                flag3 = true; // `flag4` too (`:52195-52196`)
+                // The crumble draw (`NPC.cs:52197`): `Main.rand.Next(100)`
+                // runs for EVERY overlapping tile — BEFORE the type-117 /
+                // nactive / solid guards in the C# `&&` chain.
                 let crumble = rng.next_max(100) == 0;
                 if crumble
                     && npc.kind != NpcKind::LeechHead
                     && t.active()
+                    && !t.inactive()
                     && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    && !matches!(t.kind, 470 | 475)
+                    && tr_core::edit::check_tile_breakability(world, tx, ty) != 2
                 {
                     // WorldGen.KillTile(tx, ty, fail: true, effectOnly: true)
-                    // — effect-only: no tile mutation (dust seam).
-                    let _ = (tx, ty);
+                    // — the fail dust loop only (no sound under `effectOnly`).
+                    let mut gen_rng = world.frame_rng.clone();
+                    crate::world_dust_tile::tile_break_burst(
+                        rng,
+                        &mut gen_rng,
+                        [255, 0, 0],
+                        dust,
+                        dust_ctx,
+                        world,
+                        tx,
+                        ty,
+                        t,
+                        true,
+                    );
                 }
             }
         }
@@ -4851,7 +4869,11 @@ fn update_worms_ctx(
         };
         // `NPC.cs:52132-52204` — the follower/tail tile scan runs before this
         // link's snap (the flag3 preset kinds skip it inside the helper).
-        let _ = worm_tile_scan(&npcs[i], world, rng);
+        {
+            let mut scratch = tr_core::particles::DustPool::new();
+            let sdust = dust.as_deref_mut().unwrap_or(&mut scratch);
+            let _ = worm_tile_scan(&npcs[i], world, rng, sdust, dust_ctx);
+        }
         let (lw, lh) = npcs[i].size();
         let dx = leader.x + leader.size().0 * 0.5 - (npcs[i].x + lw * 0.5);
         let dy = leader.y + leader.size().1 * 0.5 - (npcs[i].y + lh * 0.5);
@@ -5191,19 +5213,43 @@ fn worm_head_step(
             npc.vy += if tomb_crawler { 0.1 } else { 0.2 };
         }
     }
+    // `NPC.cs:51756-51760`: the Blood Eel head (621) is NOT in the surface
+    // `flag` list (`case 621: flag = false`), but immediately after the
+    // surface gate it runs its own daytime gate: `EncourageDespawn(60)` and
+    // `velocity.Y++` every tick while `Main.dayTime`.
+    if npc.kind == NpcKind::BloodEelHead && world.day_time {
+        npc.encourage_despawn_post_tick(60);
+        npc.vy += 1.0;
+    }
     // `flag3`: the dig-mode scan (`NPC.cs:52180-52203`). The always-fly
     // presets (`:52155-52179`) set flag3 BEFORE the scan and skip it
-    // entirely (the `!flag3 | flag2` gate `:52180` is false) — of the
-    // ported kinds only the crawltipede 412-414 (`:52167-52170`); the
-    // wyvern/DD2/621/402 presets ride their kind waves, skyblock is
-    // unported. The scan margins are `(int)(x/16) - 1 .. (int)((x+w)/16) + 2`
+    // entirely (the `!flag3 | flag2` gate `:52180` is false) — the ported
+    // kinds reaching this step are the crawltipede 412-414 (`:52167-52170`),
+    // the Phantasm Dragon 454-459 (`:52159-52162`) and the Blood Eel 621-623
+    // (`:52163-52166`); the wyvern 87-92 rides its own pass, the
+    // StardustWormHead 402 is not a worm head, skyblock is unported. The scan margins are `(int)(x/16) - 1 .. (int)((x+w)/16) + 2`
     // (EXCLUSIVE high), clamped to the world; a tile counts when
     // `nactive() && (solid || (solidTop && frameY == 0))` OR liquid > 64
     // (liquid counts on INACTIVE tiles too), and only when its 16-px box
     // actually OVERLAPS the NPC rect (`NPC.cs:52187-52193`).
     let mut flag3 = matches!(
         npc.kind,
-        NpcKind::SolarCrawltipedeHead | NpcKind::SolarCrawltipedeBody | NpcKind::SolarCrawltipedeTail
+        NpcKind::SolarCrawltipedeHead
+            | NpcKind::SolarCrawltipedeBody
+            | NpcKind::SolarCrawltipedeTail
+            // `NPC.cs:52159-52166`: `type >= 454 && type <= 459` (Phantasm
+            // Dragon) and `type >= 621 && type <= 623` (Blood Eel) preset
+            // flag3 = true BEFORE the scan, so their heads skip the tile
+            // scan (zero `Next(100)` draws) and always take the dig branch.
+            | NpcKind::CultistDragonHead
+            | NpcKind::CultistDragonBody1
+            | NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
+            | NpcKind::CultistDragonBody4
+            | NpcKind::CultistDragonTail
+            | NpcKind::BloodEelHead
+            | NpcKind::BloodEelBody
+            | NpcKind::BloodEelTail
     );
     if !flag3 {
         let x0 = ((npc.x / TILE_PX) as i32 - 1).max(0);
@@ -5300,6 +5346,22 @@ fn worm_head_step(
         let player_near = plx < nx + nw && nx < plx + 2000 && ply < ny + nh && ny < ply + 2000;
         if !player_near {
             flag3 = true; // `flag5` stayed true (`:51611-51614`)
+        }
+    }
+    // `NPC.cs:52227-52237` — `spriteDirection` from `velocity.X` for the
+    // Wyvern (87-92), Phantasm Dragon (454-459) and Blood Eel (621-623)
+    // heads (C# 1 = moving left), before the tunables / steering.
+    {
+        let tys = npc.kind.cs_id() as i32;
+        if (87..=92).contains(&tys)
+            || (454..=459).contains(&tys)
+            || (621..=623).contains(&tys)
+        {
+            if npc.vx < 0.0 {
+                npc.sprite_dir = 1;
+            } else if npc.vx > 0.0 {
+                npc.sprite_dir = -1;
+            }
         }
     }
     let (mut num45, mut num46) = npc.kind.worm_tunables();
@@ -5822,14 +5884,15 @@ fn worm_rot_vec(f: f32) -> (f32, f32) {
 /// draws on a scratch pool so the caller's RNG stream stays exact.
 fn dragon_eel_fade_tick(
     npcs: &mut [Npc],
+    i: usize,
     world: &tr_core::World,
     rng: &mut UnifiedRandom,
-    dust: Option<&mut tr_core::particles::DustPool>,
+    dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    let mut scratch = tr_core::particles::DustPool::new();
-    let dust = dust.unwrap_or(&mut scratch);
-    for i in 0..npcs.len() {
+    // One link's top-of-AI_006 fade block (`NPC.cs:51585-51635`), at its own
+    // slot position; `dust` is the live pool or the caller's scratch pool.
+    for i in i..(i + 1).min(npcs.len()) {
         if npcs[i].hp <= 0 {
             continue;
         }
@@ -12534,6 +12597,58 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].find_frame_with_rng(npcs_rng);
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
+                    } else if style == 90 {
+                        // Audit 4 c7518 — the aiStyle-90 pooled arm (the
+                        // style-86/83 precedent): the C# sibling repulsion
+                        // scans Main.npc[0..maxNPCs] (`NPC.cs:38831-38845`), so
+                        // the machine runs over the whole live pool at the
+                        // NPC's own slot turn with the slot-aligned vanilla
+                        // type table and the real `whoAmI` (`i`).
+                        live_update_preamble(npcs, i, world, step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
+                        npcs[i].gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(
+                            npcs[i].gfx_off_y,
+                            npcs[i].vx,
+                            npcs[i].step_speed,
+                        );
+                        let types90: Vec<i32> =
+                            npcs.iter().map(|m| m.kind.cs_id() as i32).collect();
+                        let cand90 = crate::npc_target::session_candidate(&*session_player);
+                        let env90 = crate::npc_ai_style90::Style90Env {
+                            world,
+                            players: &[cand90],
+                            ticker: 0,
+                            difficulty: npcs[i].difficulty,
+                            eclipse: world.eclipse,
+                        };
+                        let out = crate::npc_ai_style90::style90_step(
+                            npcs, i, &types90, &env90,
+                        );
+                        if let Some(kb) = out.knock_back_resist {
+                            npcs[i].kb_resist_override = Some(kb);
+                        }
+                        if let Some(d) = out.dont_take_damage {
+                            npcs[i].dont_take_damage = d;
+                        }
+                        if let Some(n) = out.encourage_despawn {
+                            npcs[i].encourage_despawn(n);
+                        }
+                        npcs[i].axis_band_integrate_fall(
+                            world,
+                            out.no_tile_collide,
+                            out.no_gravity,
+                            false,
+                        );
+                        npcs[i].post_ai_common(npcs_rng);
+                        npcs[i].just_hit = false;
+                        npcs[i].find_frame_with_rng(npcs_rng);
+                        npcs[i].update_trails();
+                        npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if style == 86 {
                         // Audit 4 c11403/c11405/c11408/c11409 — the aiStyle-86
                         // pooled arm (the style75/83 precedent): the C#
@@ -13307,6 +13422,73 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         });
     }
     app.npc_step.cap_backlog();
+    // Audit-4 c9847 — the parked ritual cancel (`NPC.cs:65357-65361`):
+    // `proj.ai[1] = -1f; proj.netUpdate = true;` on the live 490 marker.
+    for n in app.npcs.iter_mut() {
+        if !n.cultist_ritual_cancel {
+            continue;
+        }
+        n.cultist_ritual_cancel = false;
+        for p in app.projectiles.slots_mut().iter_mut() {
+            if p.active
+                && p.kind == crate::projectile::CULTIST_RITUAL
+                && p.ai[1] != -1.0
+            {
+                p.ai[1] = -1.0;
+                p.net_update = true;
+            }
+        }
+    }
+    // Audit-4 c9846 — the cultist despawn HitEffect (`NPC.cs:65342`/`:65375`/
+    // `:65387`: `life = 0; HitEffect(); active = false;`): the 439/440 death
+    // dust + bone/gore draws on the UpdateNPCs stream before the silent
+    // timer-0 despawn retain drops the slot (no checkDead/loot).
+    {
+        let pending: Vec<crate::npc::Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.cultist_pending_hit_effect)
+            .cloned()
+            .collect();
+        for mut npc in pending {
+            if let Some(live) = app.npcs.iter_mut().find(|n| n.uid == npc.uid) {
+                live.cultist_pending_hit_effect = false;
+            }
+            // `HitEffect()` default args: hitDirection = 0, dmg = 0.
+            npc.last_hit_dir = 0;
+            let ty = npc.kind.cs_id() as i32;
+            let (w, h) = npc.size();
+            {
+                let rng = app.rngs.stream(RngKey::UpdateNpcs);
+                let mut fx = crate::npc_death_dust::DeathFx {
+                    ty: ty as u16,
+                    pos: Vec2::new(npc.x, npc.y),
+                    w: w as i32,
+                    h: h as i32,
+                    vel: Vec2::new(npc.vx, npc.vy),
+                    hit_dir: 0,
+                    old_pos: npc.old_pos,
+                    trail_len: npc.trail_len,
+                    rng,
+                    dust: &mut app.dust,
+                    ctx: &dust_spawn_ctx,
+                    world: &app.world,
+                };
+                crate::npc_death_dust::death_dust_draws(&mut fx);
+            }
+            let _ = crate::npc_hit_effect_c::hit_effect_c(
+                &mut npc,
+                ty,
+                0.0,
+                0.0,
+                &mut app.gore,
+                &mut app.dust,
+                &dust_spawn_ctx,
+                app.rngs.stream(RngKey::UpdateNpcs),
+                &app.world,
+            );
+        }
+    }
     // W4-c10 roster tail — the EnchantedNightcrawler's flicker light
     // (`NPC.cs:34258`, the aiStyle-66 head): the AI queued the
     // `(tileX, tileY, rgb)` on `wants_critter_light` (the Next(90,111)
@@ -17355,6 +17537,45 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
             }
             None => false,
         };
+        // `CheckNotSpawningOnScreen` (`NPC.cs:5451-5469`): the C# walks all
+        // 255 `Main.player` slots and tests every ACTIVE player's inflated
+        // screen rect (`:5456-5467`) — the local player plus every remote
+        // peer (each stored `PlayerNet` is an active connected slot, as in
+        // `banner_kill_plr`). On a dual-dungeon seed a player inside
+        // unbreakable walls is skipped (`:5459`); the scan only runs when
+        // that seed is set.
+        let screen_players: Vec<spawner::ScreenPlayer> = {
+            let dual = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+            let mut v = Vec::with_capacity(1 + app.remote_players.len());
+            if let Some(p) = app.player.as_ref() {
+                v.push(spawner::ScreenPlayer {
+                    center: p.center(),
+                    inside_unbreakable_walls: dual && app.scene_metrics.inside_unbreakable_walls,
+                });
+            }
+            let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+            ids.sort_unstable();
+            for id in ids {
+                let peer = &app.remote_players[&id];
+                let center = (
+                    peer.x + crate::player::WIDTH * 0.5,
+                    peer.y + crate::player::HEIGHT * 0.5,
+                );
+                v.push(spawner::ScreenPlayer {
+                    center,
+                    inside_unbreakable_walls: dual
+                        && tr_core::scene::inside_unbreakable_walls(
+                            &app.world,
+                            (center.0 / TILE_PX) as i32,
+                            (center.1 / TILE_PX) as i32,
+                        ),
+                });
+            }
+            v
+        };
         let ctx = app.player.as_ref().and_then(|player| {
             if player.dead || journey_spawns_disabled {
                 return None;
@@ -17378,6 +17599,9 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     zone_jungle: app.scene_metrics.zone_jungle,
                     // `Player.ZoneEvil` = the corrupt or crimson zone.
                     zone_evil: app.scene_metrics.zone_corrupt || app.scene_metrics.zone_crimson,
+                    // `Player.ZoneCorrupt` (`NPC.cs:382`): the Devourer arm
+                    // tests it directly (`:3711`), independent of crimson.
+                    zone_corrupt: app.scene_metrics.zone_corrupt,
                     // The town gate's explicit `!ZoneCrimson` (`NPC.cs:799`,
                     // W4-c41) — survives the infected-seed flag clear.
                     zone_crimson: app.scene_metrics.zone_crimson,
@@ -17471,6 +17695,7 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                 nearby_active_npcs: nearby,
                 town_npcs: app.scene_metrics.town_npc_count,
                 active_players: 1 + app.remote_players.len() as i32,
+                screen_players: &screen_players,
                 day_time: app.world.day_time,
                 player_life_max: app.player.as_ref().map_or(100, |p| p.max_hp),
                 // `Spawner.luck = player.luck` (`NPC.cs:369`) — the spawn
@@ -30260,7 +30485,7 @@ mod worm_tests {
         assert_eq!(npcs[tail].kind, NpcKind::SolarCrawltipedeTail);
         let tail_x = npcs[tail].x;
         assert!(Npc::strike_melee(
-            &mut npcs, tail, 7, tail_x, 0.0, false, None, false
+            &mut npcs, tail, 7, tail_x, 0.0, false, None, false, &mut rng
             ));
         assert_eq!(npcs[0].hp, pool - 70, "the tail's hit is multiplied by ten");
     }
@@ -31878,7 +32103,7 @@ mod worm_tests {
         let tail = npcs.len() - 1;
         let tail_x = npcs[tail].x;
         assert!(Npc::strike_melee(
-            &mut npcs, tail, 9, tail_x, 0.0, false, None, false
+            &mut npcs, tail, 9, tail_x, 0.0, false, None, false, &mut rng
             ));
         assert_eq!(npcs[0].hp, pool - 9, "the tail hits the head's pool");
         assert_eq!(npcs[tail].hp, pool - 9, "the tail mirrors the carrier");
@@ -37752,7 +37977,7 @@ mod fishron_wiring_tests {
         bubble.target = 0;
         bubble.ai[3] = 1.0;
         let mut npcs = vec![bubble];
-            assert!(Npc::strike_melee(&mut npcs, 0, 50, 0.0, 0.0, false, Some(0), false));
+            assert!(Npc::strike_melee(&mut npcs, 0, 50, 0.0, 0.0, false, Some(0), false, &mut rng));
         assert_eq!(npcs[0].hp, npcs[0].max_hp, "life restored");
         assert_eq!(npcs[0].ai[0], 1.0);
         assert_eq!(npcs[0].ai[1], 4.0);
@@ -40281,7 +40506,8 @@ mod w4_f31_banner_space_tests {
             0.0,
             false,
             Some(0),
-            false
+            false,
+            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
         ));
         update_npcs(&mut app, 1.0 / 60.0);
         assert_eq!(app.banners.kills(69), 50, "the tally keys NPCtoBanner(1)");
@@ -40384,7 +40610,8 @@ mod w4_e24_banner_wiring_tests {
             0.0,
             false,
             Some(0),
-            false
+            false,
+            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
         ));
         assert!(app.npcs[idx].hp <= 0, "the strike killed the slime");
         assert!(app.npcs[idx].player_interaction[0], "the interaction latched");
@@ -40474,7 +40701,7 @@ mod w4_e24_banner_wiring_tests {
         let bubble = Npc::new(NpcKind::ForceBubble, 30.0 * TILE_PX, 110.0 * TILE_PX, 1, 0.0);
         a.npcs.push(bubble);
         let idx = a.npcs.len() - 1;
-        Npc::strike_melee(&mut a.npcs, idx, 99999, 0.0, 0.0, false, Some(0), false);
+        Npc::strike_melee(&mut a.npcs, idx, 99999, 0.0, 0.0, false, Some(0), false, a.rngs.stream(crate::app::RngKey::UpdateNpcs));
         update_npcs(&mut a, 1.0 / 60.0);
         assert_eq!(a.banners.kills(141), 0, "the excluded bubble never tallies");
         assert_eq!(a.banners.pairs().count(), 0, "no banner tally at all");
@@ -40483,7 +40710,7 @@ mod w4_e24_banner_wiring_tests {
         let zombie = Npc::new(NpcKind::Zombie, 30.0 * TILE_PX, 110.0 * TILE_PX, 1, 0.0);
         b.npcs.push(zombie);
         let idx = b.npcs.len() - 1;
-        Npc::strike_melee(&mut b.npcs, idx, 99999, 0.0, 0.0, false, Some(0), false);
+        Npc::strike_melee(&mut b.npcs, idx, 99999, 0.0, 0.0, false, Some(0), false, b.rngs.stream(crate::app::RngKey::UpdateNpcs));
         update_npcs(&mut b, 1.0 / 60.0);
         assert_eq!(b.banners.kills(87), 1, "the non-excluded zombie tallied");
     }

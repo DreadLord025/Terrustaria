@@ -1059,23 +1059,23 @@ pub(crate) fn bubble_pop_kill(p: &mut Projectile, _rng: &mut dyn DropRng) {
 }
 
 /// W4-f50 deviation 2 — the Solar Flare hurt blast's `Kill()` dust/gore
-/// burst BODIES (`Projectile.cs:72183-72224`), ported through the dust seam
+/// burst BODIES (`Projectile.cs:46075-46125`), ported through the dust seam
 /// in the g64 adapter pattern (`BlastRng`: `DustRng`/`GoreRng` over the
 /// caller's `&mut dyn DropRng`, `Next(max) = Next(0, max)` — one `Sample()`
 /// step, `UnifiedRandom.cs:120-141`; g64's `DustDraw` is the same shape,
 /// keep-one at merge). Every explicit `Main.rand` draw stays in the C#'s
 /// order AND the `NewDust`/`NewGore` internal draws now ride the pools:
-/// - 4× dust 31 (`:72183-72187`): alpha 100, scale 1.5; the position
+/// - 4× dust 31 (`:46080-46084`): alpha 100, scale 1.5; the position
 ///   overwrite `Center + UnitY.RotatedByRandom(π) * (float)NextDouble() *
 ///   width / 2f` (TWO `NextDouble` + one radius double).
-/// - 30× dust-6 pairs (`:72188-72201`): the first alpha 200 scale 3.7,
+/// - 30× dust-6 pairs (`:46085-46096`): the first alpha 200 scale 3.7,
 ///   `noGravity`, velocity ×3; the second alpha 100 scale 1.5, velocity ×2,
 ///   `noGravity`, `fadeIn = 2.5`. Each its own spin + radius triple.
-/// - 10× dust 6 (`:72202-72209`): alpha 0 scale 2.7, `noGravity`, velocity
+/// - 10× dust 6 (`:46097-46103`): alpha 0 scale 2.7, `noGravity`, velocity
 ///   ×3; the position `Center + UnitX.RotatedByRandom(π).RotatedBy(
 ///   velocity.ToRotation()) * width / 2f` — NO radius double.
-/// - 10× dust 31 (`:72210-72216`): alpha 0 scale 1.5, the same UnitX shape.
-/// - 2× gore 61-63 (`:72217-72224`): the spawn position `pos + (width *
+/// - 10× dust 31 (`:46104-46110`): alpha 0 scale 1.5, the same UnitX shape.
+/// - 2× gore 61-63 (`:46111-46118`): the spawn position `pos + (width *
 ///   Next(100) / 100f, height * Next(100) / 100f) - One * 10`, type
 ///   `Next(61, 64)`; the `NewGore` kicks (`Gore.cs:1327-1328`); the
 ///   reposition spin + radius; velocity ×0.3 then the two `Next(-10, 11) *
@@ -1136,12 +1136,12 @@ pub(crate) fn solar_flare_blast_bodies(
             scale,
         )
     };
-    // `:72183-72187` — 4× dust 31.
+    // `:46080-46084` — 4× dust 31.
     for _ in 0..4 {
         let idx = spawn(&mut r, dust, 31, 100, 1.5);
         dust.slot_mut(idx).position = ring_y(&mut r);
     }
-    // `:72188-72201` — 30× dust-6 pairs.
+    // `:46085-46096` — 30× dust-6 pairs.
     for _ in 0..30 {
         let idx = spawn(&mut r, dust, 6, 200, 3.7);
         let d = dust.slot_mut(idx);
@@ -1155,7 +1155,7 @@ pub(crate) fn solar_flare_blast_bodies(
         d.no_gravity = true;
         d.fade_in = 2.5;
     }
-    // `:72202-72209` — 10× dust 6, the velocity-rotated UnitX ring.
+    // `:46097-46103` — 10× dust 6, the velocity-rotated UnitX ring.
     for _ in 0..10 {
         let idx = spawn(&mut r, dust, 6, 0, 2.7);
         let d = dust.slot_mut(idx);
@@ -1163,7 +1163,7 @@ pub(crate) fn solar_flare_blast_bodies(
         d.no_gravity = true;
         d.velocity *= 3.0;
     }
-    // `:72210-72216` — 10× dust 31, the same ring.
+    // `:46104-46110` — 10× dust 31, the same ring.
     for _ in 0..10 {
         let idx = spawn(&mut r, dust, 31, 0, 1.5);
         let d = dust.slot_mut(idx);
@@ -1171,7 +1171,7 @@ pub(crate) fn solar_flare_blast_bodies(
         d.no_gravity = true;
         d.velocity *= 3.0;
     }
-    // `:72217-72224` — 2× gore 61-63.
+    // `:46111-46118` — 2× gore 61-63.
     for _ in 0..2 {
         let gx = (wi * r.0.next_range(0, 100)) as f32 / 100.0;
         let gy = (hi * r.0.next_range(0, 100)) as f32 / 100.0;
@@ -1256,7 +1256,7 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
         rotated(rng);
     }
     // 2× gore: the position pair, the type, the RotatedByRandom +
-    // NextDouble reposition and the two velocity kicks (`:72217-72224`).
+    // NextDouble reposition and the two velocity kicks (`:46111-46118`).
     // The `NewGore` internal kicks (`Next(10, 31)`/`Next(-20, 21)`,
     // `Gore.cs:1327-1328`) are NOT call-site draws — they ride the pool.
     for _ in 0..2 {
@@ -2521,7 +2521,7 @@ pub(crate) fn fountain_jet(jet_speed: f32, half_turn: f64, rng: &mut dyn DropRng
 
 /// `AI()`'s aiStyle-74 arm (`Projectile.cs:31067-31078`) — the Scutlix
 /// mount's laser (434). Once the charge latch flips `extraUpdates` to 1
-/// (the Update-tail `:17079-17086`), the decay arm runs: `localAI[0] *=
+/// (the Update-tail `:17090-17097`), the decay arm runs: `localAI[0] *=
 /// localAI[1]`, `localAI[1] -= 0.001f`, and the kill below 0.01. The
 /// charge latch itself reads the slot's `num_updates` field at the
 /// dispatch (the Update tail, not this AI arm).
@@ -4114,14 +4114,19 @@ pub(crate) struct FlintTick {
 /// dust windows.
 ///
 /// RNG (973): one `NextFloatDirection` (the dust angle, `:41711`), one
-/// `Next(5)` gate (`:41713`), then per opacity-dust iteration a `NextFloat`
-/// (the 75/27 type pick, `:41721`). (985): one `NextFloatDirection`
-/// (`:41770`), then THREE iterations each a `NextFloat` gate (`:41778`) plus
+/// `Next(5)` gate (`:41713`), whose taken branch spends the dust-14
+/// `NewDust(0,0,14)` six internals; then per opacity-dust iteration a
+/// `NextFloat` (the 75/27 type pick, `:41721`) plus the type's
+/// `NewDust(0,0,75|27)` internals (6, or 7 for 75). (985): one
+/// `NextFloatDirection` (`:41770`), then THREE iterations each a `NextFloat`
+/// gate (`:41778`) plus
 /// — on the taken branch only — the colour lerp's `NextFloat` (`:41780`); the
 /// damage==0 / early-out window adds four iterations each a
 /// `NextFloatDirection` + colour `NextFloat` + `NextFloat` + `NextFloat`
-/// (`:41798-41805`). The dust bodies skip; `Lighting.AddLight` (`:41775`)
-/// skips.
+/// (`:41798-41805`), the dust-107 `NewDust(0,0,107)` six internals after
+/// the third float and before the fourth. The 985 3-gate loop also spends
+/// the dust-107 six internals after the colour float; `Lighting.AddLight`
+/// (`:41775`) skips.
 ///
 /// The 973 row keeps `tileCollide = false` (free integrate); the 985 keeps
 /// stock true and its blocked-move arm (`:18104-18110`) steps once, restores
@@ -4288,9 +4293,9 @@ pub(crate) fn ai_true_nights_edge(
         }
     }
     // `:41770-41786` тАФ the dust angle draw and the three-gate dust loop. A
-    // taken iteration spends TWO floats in C#: the gate (`:41778`) and the
-    // colour lerp's `NextFloat() * 0.3f` (`:41780`); the Dust body itself
-    // draws nothing.
+    // taken iteration spends the gate (`:41778`), the colour lerp's
+    // `NextFloat() * 0.3f` (`:41780`) and the dust-107
+    // `Dust.NewDustPerfect`'s six `NewDust(0,0,107)` internals.
     let _num13 = p.rot + (rng.next_float() * 2.0 - 1.0) * std::f32::consts::FRAC_PI_2 * 0.9;
     for _ in 0..3 {
         if rng.next_float() < opacity2 + 0.1 {
@@ -4323,15 +4328,17 @@ pub(crate) fn ai_true_nights_edge(
 }
 
 /// The 985 TerraBlade2Shot's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:17888`, `:18104-18110`). The swept `TileCollision` has
-/// already resolved `position` and zeroed a blocked axis before the type
-/// arm adds `velocity` (`:18106`) — so a hit advances only along the free
-/// axes and stops at the surface; the arm then restores
-/// `lastVelocity * 0.01` and sets the `localAI[1]` retract latch. The
-/// port's per-axis destination-box probe stands in for the sweep.
+/// `Projectile.cs:17888`, `:18120-18126`). `TileCollision` clips `velocity`
+/// to the free gap before the wall before the type
+/// arm adds `velocity` (`:18122`), so a hit advances by that residual; the
+/// arm then restores `lastVelocity * 0.01`, sets the `localAI[1]` retract
+/// latch, and the `UpdatePosition` tail (`:20466`) adds that velocity to
+/// `position` too. The port uses `collision::tile_collision` for the clipped
+/// residual.
 pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last = p.vel;
@@ -5454,7 +5461,7 @@ mod tests {
         assert_eq!(rng5.doubles, 6, "the boundary tick still draws");
     }
 
-    /// Style 74 (`:30605-30616` + `:17079-17086`): the charge latch seeds
+    /// Style 74 (`:31067-31078` + `:17090-17097`): the charge latch seeds
     /// the decay pair on the wire's last sub-step; the decay arm shrinks
     /// `localAI[0]` by `localAI[1]` and kills below 0.01.
     #[test]
@@ -5498,7 +5505,7 @@ mod tests {
         assert_eq!(s.local_ai[0], 1.0, "no decay before the latch (`:30607`)");
     }
 
-    /// Style 76 (`:30621-30670`): the owner pin, the mount-type kill, the
+    /// Style 76 (`:31083-31132`): the owner pin, the mount-type kill, the
     /// local-owner mouse aim + the channel release, the remote follow.
     #[test]
     fn w4_d8_the_crosshair_pins_aims_and_releases() {
@@ -6121,7 +6128,7 @@ mod tests {
         assert!(p.vel.y.abs() < 1e-6);
     }
 
-    /// The 1116 bounce (`:18068-18078`): the blocked axis reverses at ├Ч0.25.
+    /// The 1116 bounce (`:18084-18094`): the blocked axis reverses at ├Ч0.25.
     #[test]
     fn w4_d20_the_petalstorm_bounce_reverses_at_quarter() {
         let mut w = world();
@@ -6738,6 +6745,49 @@ mod tests {
         terra_blade_move(&mut p, &w);
         assert_eq!(p.local_ai[1], 1.0, "the retract latch");
         assert!((p.vel.x - 40.0 * 0.01).abs() < 1e-6, "lastVelocity * 0.01");
+        // `:17865` clips to the 24 px gap (1632 - 1608), `:18122` adds it and
+        // `:20466` adds the restored 0.4 afterwards: 1600 + 24 + 0.4.
+        assert!((p.pos.x - 1624.4).abs() < 1e-3, "clipped residual + 0.01 tail, got {}", p.pos.x);
+    }
+
+    /// AI_191 dust sites spend `Dust.NewDustPerfect`'s `NewDust(0,0,type)`
+    /// internals (`Dust.cs:177-182`, `:197`, six draws; type 75 adds the
+    /// `:221-226` `Next(-10,6)`): the 973 dust-14 gate and the 75/27 loop.
+    #[test]
+    fn w4_d20_the_true_nights_edge_dust_census() {
+        let w = world();
+        let mut p = proj(973);
+        p.ai[1] = 30.0;
+        p.ai[2] = 1.0;
+        p.damage = 50;
+        p.vel = Vec2::new(6.0, 0.0);
+        p.local_ai[0] = 24.0; // -> 25: opacity ~0.835 -> three dust iterations
+        let mut rng = census();
+        ai_true_nights_edge(&mut p, &w, None, &mut rng);
+        assert_eq!(rng.floats, 4, "the angle + three 75/27 type picks");
+        // dust 14 (6) + 3 x type-75 (6 + Next(-10,6) = 7) = 27 ranges.
+        assert_eq!(rng.ranges.len(), 27);
+        assert_eq!(rng.ranges[0], (0, 1));
+        assert_eq!(rng.ranges[6], (0, 1), "the first dust-75 NewDust starts here");
+        assert_eq!(rng.ranges[12], (-10, 6), "the type-75 tweak");
+    }
+
+    /// 985 dust-107 sites: the 3-gate loop and the 4-iteration retract
+    /// window each spend six `NewDust(0,0,107)` internals after the explicit
+    /// floats (the retract's six sit between the 3rd and 4th float).
+    #[test]
+    fn w4_d20_the_terra_blade_dust_census() {
+        let w = world();
+        let mut p = proj(985);
+        p.ai[1] = 30.0;
+        p.ai[2] = 1.0;
+        p.damage = 0;
+        p.vel = Vec2::new(3.0, 0.0);
+        p.local_ai[0] = 0.0; // -> 1: all three gates taken + retract window
+        let mut rng = census();
+        ai_true_nights_edge(&mut p, &w, None, &mut rng);
+        assert_eq!(rng.floats, 23, "angle + 3x2 + 4x4");
+        assert_eq!(rng.ranges.len(), 42, "3x6 + 4x6 dust-107 internals");
     }
 
     /// The dispatch wires style 191: one pool update advances the age for
@@ -7113,7 +7163,7 @@ mod w4_d16_152_tests {
         assert!((p.vel.x - 10.0 * c * 0.96).abs() < 1e-4);
         // The floor at 0.
         p.alpha = 30;
-        ai_super_star_slash(&mut p, &w, &mut census());
+        slash_run(&mut p, &w, &mut census());
         assert_eq!(p.alpha, 0);
     }
 
@@ -7129,27 +7179,31 @@ mod w4_d16_152_tests {
         p.ai[0] = 0.5; // the FULL angle (no divisor)
         let mut rng = census();
         let w = World::new("t".into(), 300, 200);
-        ai_super_star_slash(&mut p, &w, &mut rng);
+        slash_run(&mut p, &w, &mut rng);
         assert_eq!(p.sound_delay, -1, "the silent latch");
         assert_eq!(p.wants_sound, None, "no cue");
         assert_eq!(p.alpha, 255, "Opacity 0 at fromValue 0");
-        assert!((p.vel.length() - 16.0).abs() < 1e-4, "4 + 12тФмтХЦ(1╤В╨Ш╨в0)");
+        assert!((p.vel.length() - 16.0).abs() < 1e-4, "4 + 12×(1−0)");
         assert_eq!(p.frame, 0, "frameCounter 1 < 2");
         assert_eq!(p.frame_counter, 1);
         assert_eq!(p.local_ai[1], 1.0, "the burst latch");
-        assert_eq!(rng.ranges, vec![(0, 3)], "the trail gate only ╤В╨Р╨д no cue draw");
-        assert_eq!(rng.floats, 20, "10 dust тФЬ╨з (angle + speed)");
+        // The `Next(3)` trail gate + trail NewDustDirect internals + 10-dust
+        // one-shot burst (10 × NewDustDirect internals), no cue draw.
+        assert_eq!(rng.ranges.len(), 1 + 6 + 10 * 6, "the trail gate + 11 NewDustDirect bodies");
+        assert_eq!(rng.ranges[0], (0, 3));
+        assert_eq!(rng.floats, 20, "10 dust × (angle + speed)");
         assert!((p.rot - to_rotation(p.vel)).abs() < 1e-6, "num = 0");
         // Second tick: the frame advances, the burst does NOT re-fire.
         let mut rng2 = census();
-        ai_super_star_slash(&mut p, &w, &mut rng2);
+        slash_run(&mut p, &w, &mut rng2);
         assert_eq!(p.frame, 1);
         assert_eq!(p.frame_counter, 0);
         assert_eq!(rng2.floats, 0, "the one-shot latch");
-        // The speed at fromValue 30 (timeLeft 30): num6 = Remap(30,0,20╤В╨Ц╨в
-        // clamped 1)тФмтХЦRemap(30,0,60,1╤В╨Ц╨в0 = 0.5) = 0.5 ╤В╨Ц╨в speed 10.
+        assert_eq!(rng2.ranges.len(), 1 + 6, "the trail gate + its NewDustDirect internals");
+        // The speed at fromValue 30 (timeLeft 30): num6 = Remap(30,0,20→
+        // clamped 1)×Remap(30,0,60,1→0 = 0.5) = 0.5 → speed 10.
         p.time_left = 30;
-        ai_super_star_slash(&mut p, &w, &mut census());
+        slash_run(&mut p, &w, &mut census());
         assert!((p.vel.length() - 10.0).abs() < 1e-4);
     }
 
@@ -7164,7 +7218,7 @@ mod w4_d16_152_tests {
         let mut p = slash(ZENITH_GRASS_SLASH);
         p.pos = Vec2::new(100.0 * 16.0, 50.0 * 16.0 - 10.0);
         let mut rng = census();
-        ai_super_star_slash(&mut p, &w, &mut rng);
+        slash_run(&mut p, &w, &mut rng);
         assert!(!p.active, "the lava kill");
         assert_eq!(p.time_left, 0);
         assert_eq!(rng.ranges, Vec::new(), "the kill precedes every draw");
@@ -7461,7 +7515,7 @@ mod w4_d16_154_tests {
         assert_eq!(p.alpha, 0);
     }
 
-    /// The dedupe (`:52157-52176`): two lenses, one owner ╤В╨Р╨д the YOUNGER
+    /// The dedupe (`:53056-53075`): two lenses, one owner ╤В╨Р╨д the YOUNGER
     /// (lower timeLeft) dies, the older survives; the scan kills the
     /// older siblings when THIS lens is the oldest.
     #[test]
@@ -7479,7 +7533,7 @@ mod w4_d16_154_tests {
         );
         assert!(pool.slots()[older].active, "the older lens survives");
         assert!(!pool.slots()[younger].active, "the younger lens dies");
-        // The foreign-owner lens is NOT deduped (`:52166`'s owner gate).
+        // The foreign-owner lens is NOT deduped (`:53065`'s owner gate).
         let mut pool2 = ProjectilePool::new();
         let a = pool2.spawn_with_data(VOID_LENS, 1600.0, 800.0, 0.0, 0.0, 0, 0.0).unwrap();
         let b = pool2.spawn_with_data(VOID_LENS, 1700.0, 800.0, 0.0, 0.0, 0, 0.0).unwrap();
@@ -7497,7 +7551,7 @@ mod w4_d16_154_tests {
 #[cfg(test)]
 mod w4_d16_155_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 155 (`AI_155_MysticSnakeCoil`,
-    //! `Projectile.cs:51939-52112` + the rope helpers `:52114-52152`, the
+    //! `Projectile.cs:52836-53011` + the rope helpers `:53013-53051`, the
     //! dispatch `:36583-36586`). WRITTEN NOT RUN (code-only mode). The
     //! row, the launch latch + rise truncation, the 60-tick burst census
     //! (4 floats тФЬ╨з 30), the trail gate's `||` short-circuit, the rope
@@ -7567,7 +7621,7 @@ mod w4_d16_155_tests {
         assert_eq!(d.alpha, 255);
     }
 
-    /// The launch latch (`:51952-51957`): spriteDirection from the
+    /// The launch latch (`:52851-52856`): spriteDirection from the
     /// owner-centre comparison, ai[1] = 1, velocity.Y = ╤В╨Ш╨в5 ╤В╨Ц╨в the rise
     /// machine's first tick truncates it to ╤В╨Ш╨в3 (localAI[1] = 1 < 15 ╤В╨Ц╨в
     /// num4 = 0 ╤В╨Ц╨в ╤В╨Ш╨в3тФмтХЦ1 = ╤В╨Ш╨в3). The trail gate rolls Next(6) (census min 0
@@ -7605,9 +7659,9 @@ mod w4_d16_155_tests {
         assert_eq!(p2.sprite_direction, 1);
     }
 
-    /// The 60-tick burst (`:51965-51982`): 30 dust, each 3 unconditional
-    /// floats (the X jitter `:51975`, the zero-angle spin `:51976`, the speed
-    /// `:51976`) plus the Y scale `:51979` only when `velocity.Y < 0` — i.e.
+    /// The 60-tick burst (`:52864-52881`): 30 dust, each 3 unconditional
+    /// floats (the X jitter `:52874`, the zero-angle spin `:52875`, the speed
+    /// `:52875`) plus the Y scale `:52878` only when `velocity.Y < 0` — i.e.
     /// when the speed draw is positive. The witness's direction draw is
     /// negative, so the 4th float never fires: 30 x 3 = 90.
     /// The trail gate's Next(6) is the `||`'s LEFT operand — it rolls
@@ -7634,9 +7688,9 @@ mod w4_d16_155_tests {
         );
     }
 
-    /// The rope placement (`:52002-52046`): the coil has risen to row 43
+    /// The rope placement (`:52901-52945`): the coil has risen to row 43
     /// (pos.y 688), the anchor row 49 ╤В╨Р╨д a solid dirt cell at row 45 trips
-    /// the blocker scan (`:52017-52024`), so the column fills rows 49..44
+    /// the blocker scan (`:52916-52923`), so the column fills rows 49..44
     /// (`> point3.Y` ╤В╨Р╨д row 43 stays empty; the dirt at 45 is neither
     /// TileEmpty nor tileCut, so it is skipped), the life re-arms to
     /// 1800, ai[1] = 2, the Top snaps to (100тФмтХЦ16+8, 43тФмтХЦ16+16) and the
@@ -7722,7 +7776,7 @@ mod w4_d16_155_tests {
         assert_eq!(rng.floats, 2, "NextVector2Circular(1.5, 0.8)");
     }
 
-    /// The timeLeft-4 re-burst + the ╤В╨Щ╨┤4 death (`:52087-52111`): the
+    /// The timeLeft-4 re-burst + the ╤В╨Щ╨┤4 death (`:52986-53010`): the
     /// conversion walks AGAIN, then the owner-gated rope removal kills
     /// every 504 cell and the coil dies.
     #[test]
@@ -7750,7 +7804,7 @@ mod w4_d16_155_tests {
         assert_eq!(rng.ranges[7], (0, 4), "the re-burst's gore gate");
     }
 
-    /// The orphan kill (`:51941-51949`): no active owner ╤В╨Ц╨в the rope
+    /// The orphan kill (`:52838-52847`): no active owner ╤В╨Ц╨в the rope
     /// column dies with the coil, ZERO draws.
     #[test]
     fn w4_d16_155_the_orphan_kill_removes_the_rope() {

@@ -2161,12 +2161,19 @@ pub fn spawn_allowed_merchant(inventory: &[(u16, u32)]) -> bool {
     false
 }
 
-/// The Dryad's arrival gate: the vanilla rides `NPC.downedBoss1` (the Eye
-/// of Cthulhu defeated) inside `CheckForNPCsToSpawn` — the port's
-/// boss-downed tracking is constants-off, so the flag passes in and the
-/// town pass feeds `false` until the boss work lands.
-pub fn spawn_allowed_dryad(downed_boss1: bool) -> bool {
-    downed_boss1
+/// The Dryad's arrival gate: the vanilla sets `townNPCCanSpawn[20]` on
+/// `(infectedSeed || NPC.downedBoss1 || NPC.downedBoss2 || NPC.downedBoss3)`
+/// (`Main.cs:67657-67660`; the priority ladder repeats the three downed
+/// flags at `:67831-67834`). The port's boss-downed tracking is
+/// constants-off, so the flags pass in and the town pass feeds them until
+/// the boss work lands.
+pub fn spawn_allowed_dryad(
+    infected_seed: bool,
+    downed_boss1: bool,
+    downed_boss2: bool,
+    downed_boss3: bool,
+) -> bool {
+    infected_seed || downed_boss1 || downed_boss2 || downed_boss3
 }
 
 /// `NPC.SpawnAllowed_Nurse` (`NPC.cs:7158-7171`): any player's
@@ -2221,42 +2228,52 @@ pub fn spawn_allowed_clothier(downed_skeletron: bool) -> bool {
     downed_skeletron
 }
 
-/// M5-SEED-2: the `vampirism` town-NPC pick — the `AddPasses` town pass's
-/// `else if (Main.vampireSeed)` arm (`WorldGen.cs:19836-19844`) places the
-/// **Zoologist** (633, `NPCID.cs`) at `Main.spawnTileX/Y` as the world's
-/// starting town NPC instead of the vanilla Guide (22, the ladder's `else`
-/// tail `:19886-19895`). `Main.vampireSeed` is `InitializeSecretSeeds`'s
-/// write for the micro seed (`WorldGen.cs:555-558`), so the port reads the
-/// world's own bit.
-///
-/// Seam (documented): the port's worldgen places NO town NPCs yet — the
-/// whole `AddPasses` town pass (`WorldGen.cs:~19760-19896`, including its
-/// birthday-party/notTheBees arms) is unported, and `NpcKind` carries no
-/// Zoologist — so this is the pure DECISION the pass will make when it
-/// lands, in the C#'s precedence order for the flags the port models
-/// (`SecretSeed.worldIsInfected` 19821-19835 → the Nurse 20 outranks
-/// `vampirism`; the remix/drunk/getGood arms between them stay unmodelled):
-/// a classic world returns the Guide, so nothing changes until the pass does.
-pub fn town_npc_at_spawn(micro_seeds: tr_core::seeds::MicroSeedFlags) -> u16 {
+/// The world-spawn town-NPC pick — the `AddPasses` town pass's else-if
+/// ladder (`WorldGen.cs:19985-20060`), in the C#'s precedence order:
+/// `SecretSeed.worldIsInfected` → the Dryad (20, `:19985-19997`),
+/// `Main.vampireSeed` → the Zoologist (633, `:19998-20005`), `remixWorldGen`
+/// → the Tax Collector (441, `:20006-20014`), `drunk && dontStarve` → the
+/// Mechanic (124, `:20015-20023`), `notTheBees && !dontStarve` → the Angler
+/// (17, `:20024-20032`), `getGoodWorldGen` → the Demolitionist (38,
+/// `:20033-20041`), `drunk` → the Party Girl (208, `:20042-20050`), else
+/// the Guide (22, `:20051-20060`). `Main.vampireSeed` is
+/// `InitializeSecretSeeds`'s write for the micro seed (`WorldGen.cs:555-558`);
+/// the port's worldgen mirror of this ladder is
+/// `tr_core::worldgen::starter_npcs::pass_starter_npcs`.
+pub fn town_npc_at_spawn(
+    seeds: tr_core::seeds::SeedFlags,
+    micro_seeds: tr_core::seeds::MicroSeedFlags,
+) -> u16 {
+    use tr_core::seeds::SeedFlags;
     if micro_seeds.contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED) {
-        20 // the Nurse (`WorldGen.cs:19821-19835`)
+        20 // the Dryad (`WorldGen.cs:19985-19997`)
     } else if micro_seeds.contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM) {
-        633 // the Zoologist (`WorldGen.cs:19836-19844`)
+        633 // the Zoologist (`WorldGen.cs:19998-20005`)
+    } else if seeds.contains(SeedFlags::REMIX) {
+        441 // the Tax Collector (`WorldGen.cs:20006-20014`)
+    } else if seeds.contains(SeedFlags::DRUNK) && seeds.contains(SeedFlags::DONT_STARVE) {
+        124 // the Mechanic (`WorldGen.cs:20015-20023`)
+    } else if seeds.contains(SeedFlags::NOT_THE_BEES) && !seeds.contains(SeedFlags::DONT_STARVE) {
+        17 // the Angler (`WorldGen.cs:20024-20032`)
+    } else if seeds.contains(SeedFlags::FOR_THE_WORTHY) {
+        38 // the Demolitionist (`WorldGen.cs:20033-20041`)
+    } else if seeds.contains(SeedFlags::DRUNK) {
+        208 // the Party Girl (`WorldGen.cs:20042-20050`)
     } else {
-        22 // the Guide (`WorldGen.cs:19886-19895`)
+        22 // the Guide (`WorldGen.cs:20051-20060`)
     }
 }
 
-/// The `SpawnOnPlayer` scan budget (`NPC.cs:80568-80574`): 500×50 for the
+/// The `SpawnOnPlayer` scan budget (`NPC.cs:81545-81551`): 500×50 for the
 /// generic arm, narrowed to 200×30 when `npcType == 316` (Ghost) or
 /// `npcType == 82` (Wraith). I7-7: the port hardcoded 500×50 for every
 /// kind, over-spending the `Main.rand` stream at the altar-smash wraith
 /// site (`world_sim/editing.rs`, `SpawnOnPlayer(plr, 82)`).
 pub fn spawn_on_player_attempts(npc_type: i32) -> (i32, i32) {
     if matches!(npc_type, 82 | 316) {
-        (200, 30) // `:80570-80574`.
+        (200, 30) // `NPC.cs:81549-81550`.
     } else {
-        (500, 50) // `:80568-80569`.
+        (500, 50) // `NPC.cs:81545-81546`.
     }
 }
 
@@ -2708,62 +2725,6 @@ fn downed_any_pre_hardmode_boss(ctx: &SpawnContext) -> bool {
 /// no pre-hardmode boss downed.
 fn spawn_armed_zombies(ctx: &SpawnContext) -> bool {
     !(ctx.world.skyblock_low_tiles && !downed_any_pre_hardmode_boss(ctx))
-}
-
-/// `Spawner.SetSpawnFlagsForChosenTile`'s underground-desert band
-/// (`NPC.cs:1178-1201`): the per-chosen-tile `spawnUndergroundDesert` latch.
-/// Behind `spawnTileY < rockLayer && spawnTileY > 200 && !ZoneDungeon &&
-/// !invaders` a `Next(3)` picks the scan arm (hit → `Next(5,15)` radius + the
-/// ±radius wall-set box scan, x-bounds-guarded, NO break on a hit) vs the
-/// else arm (the PLAYER's own tile wall, `pX/pY` = the centre tile,
-/// `:367-368`). Wall set = `WallID.Sets.AllowsUndergroundDesertEnemiesToSpawn`
-/// (`WallID.cs:42`). The `:1689` arm that reads the latch is the port's
-/// separate sleeping-golfer pass (`world_sim/npcs.rs`); the scan still
-/// consumes the vanilla draws here so the spawn stream stays aligned.
-fn set_spawn_underground_desert_flag(
-    ctx: &SpawnContext,
-    x: i32,
-    y_tile: i32,
-    rng: &mut UnifiedRandom,
-) -> bool {
-    if !((y_tile as f64) < ctx.world.rock_layer
-        && y_tile > 200
-        && !ctx.flags.zone_dungeon
-        && !ctx.invaders)
-    {
-        return false; // `:1178` — the whole block (and its Next(3)) is gated
-    }
-    let desert_wall = |tx: i32, ty: i32| {
-        ctx.world.tile(tx, ty).is_some_and(|t| {
-            matches!(
-                t.wall,
-                187 | 220 | 222 | 221 | 216 | 217 | 219 | 218 | 223
-            )
-        })
-    };
-    if rng.next_max(3) == 0 {
-        // `:1180-1195` — the scan arm: the radius draw runs even when the
-        // x-bounds guard then skips the scan (the C# draws before checking).
-        let r = rng.next_range(5, 15);
-        if x - r >= 0 && x + r < ctx.world.width {
-            for m in (x - r)..(x + r) {
-                for n in (y_tile - r)..(y_tile + r) {
-                    if desert_wall(m, n) {
-                        return true; // a hit latches; the C# keeps scanning
-                        // but the flag is already true — same result, and
-                        // the scan draws NOTHING, so the early return is
-                        // stream-identical.
-                    }
-                }
-            }
-        }
-        false
-    } else {
-        // `:1196-1200` — the else arm reads the PLAYER's tile wall.
-        let px = (ctx.player_center.0 / 16.0) as i32;
-        let py = (ctx.player_center.1 / 16.0) as i32;
-        desert_wall(px, py)
-    }
 }
 
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-5249`) for the
@@ -6801,6 +6762,7 @@ mod tests {
         }
         let mut c = ctx(&w, 350.0 * 16.0, true);
         c.flags.zone_evil = true;
+        c.flags.zone_corrupt = true;
         let mut worm_seed = None;
         let mut devourer_seed = None;
         for seed in 1..8000u64 {
@@ -9442,6 +9404,7 @@ mod tests {
         // so the head lands.
         let mut c = ctx(&w, 350.0 * 16.0, false);
         c.flags.zone_evil = true;
+        c.flags.zone_corrupt = true;
         let mut devourers = 0;
         for seed in 1..6000u64 {
             if matches!(
@@ -9504,6 +9467,7 @@ mod tests {
         {
             let mut c = ctx(&w, 25.0 * 16.0, false);
             c.flags.zone_evil = true;
+            c.flags.zone_corrupt = true;
             assert!((c.player_center.1 as f64) / 16.0 < w.world_surface);
             let hit = try_spawn_devourer(
                 &c,
@@ -9522,6 +9486,7 @@ mod tests {
         {
             let mut c = ctx(&w_classic, 25.0 * 16.0, false);
             c.flags.zone_evil = true;
+            c.flags.zone_corrupt = true;
             assert!(
                 try_spawn_devourer(
                     &c,
@@ -9539,6 +9504,7 @@ mod tests {
         {
             let mut c = ctx(&w, 25.0 * 16.0, false);
             c.flags.zone_evil = true;
+            c.flags.zone_corrupt = true;
             c.flags.infected_seed = true;
             assert!(
                 try_spawn_devourer(
@@ -9568,6 +9534,7 @@ mod tests {
         w.downed_eow = true;
         let mut c = ctx(&w, 25.0 * 16.0, false);
         c.flags.zone_evil = true;
+        c.flags.zone_corrupt = true;
         c.flags.infected_seed = true;
         assert!(
             try_spawn_devourer(

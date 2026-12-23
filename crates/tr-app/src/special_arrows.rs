@@ -568,7 +568,8 @@ pub(crate) fn bee_water_kill(p: &Projectile, world: &World) -> bool {
 /// A free move integrates normally.
 fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last = p.vel;

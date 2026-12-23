@@ -1644,10 +1644,11 @@ fn mouth_position(p: &Player) -> Vec2 {
 }
 
 /// `:44144` / `:44163`: `itemAnimation < 1` returns. The C# decremented the
-/// just-armed animation (`:43224`) before the emitters, so only a >= 2-tick
-/// animation reaches them.
+/// animation (`:43224`) before the emitters, so the gate reads the CURRENT
+/// post-decrement counter — the port's `app.swing` holds that value (`max - 1`
+/// tick on the press tick, then decaying), unlike `swing_max`.
 fn particles_animation_live(app: &App) -> bool {
-    (app.swing_max * 60.0).round() as i32 > 1
+    (app.swing * 60.0).round() as i32 > 0
 }
 
 /// The sparse colour-row lookup (`ItemID.Sets.FoodParticleColors` /
@@ -1687,7 +1688,7 @@ fn mouth_particle(app: &mut App, pos: Vec2, velocity: Vec2, color: Color, scale:
 /// `Next(2)` gate over the row, then the `NextVector2Square(-4, 4)` mouth
 /// jitter, the `direction`/`-0.8` velocity turned by `pi/5 * dir`, the colour
 /// `Next(len)` and the `0.8 + 0.2 * NextFloat` scale.
-fn emit_food_particles(app: &mut App, def: &ItemDef) {
+pub(crate) fn emit_food_particles(app: &mut App, def: &ItemDef) {
     if !particles_animation_live(app) {
         return;
     }
@@ -1718,7 +1719,7 @@ fn emit_food_particles(app: &mut App, def: &ItemDef) {
 /// `Next(2)` gate (the row alone decides), then the same jitter pair, the
 /// `(direction*0.1, -0.1)` velocity turned by `-pi/5 * dir`, the colour
 /// `Next(len) * 0.7f` and the `0.8 + 0.2 * NextFloat` scale.
-fn emit_drink_particles(app: &mut App, def: &ItemDef) {
+pub(crate) fn emit_drink_particles(app: &mut App, def: &ItemDef) {
     if !particles_animation_live(app) {
         return;
     }

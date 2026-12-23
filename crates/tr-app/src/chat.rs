@@ -1707,8 +1707,10 @@ impl ChatMonitor {
                 // author, mirroring `SendChatMessageToClientAs(clientId, …)`).
                 let team = player.map_or(0, |p| p.team);
                 if team == 0 || self.net_mode == 0 {
-                    self.new_text_local(
-                        crate::lang::text("LegacyMultiplayer.10"),
+                    // `SendNoTeamError` (`:41`): `Lang.mp[10].ToNetworkText()` =
+                    // `NetworkText.FromKey("LegacyMultiplayer.10")`.
+                    self.new_text_local_net(
+                        WireText::key("LegacyMultiplayer.10", Vec::new()),
                         COLOR_SERVER_MESSAGE,
                     );
                 } else if !text.is_empty() {
@@ -1726,13 +1728,22 @@ impl ChatMonitor {
             }
             "Roll" => {
                 // `RollCommand.ProcessIncomingMessage` (`:14-18`):
-                // `*{name} rolls a {1..100}` in the ServerMessage color —
-                // `Lang.mp[9]` = "rolls a" (`Legacy.json:839`).
+                // `NetworkText.FromFormattable("*{0} {1} {2}", name,
+                // Lang.mp[9].ToNetworkText(), num)` where `Lang.mp[9]` is
+                // `FromKey("LegacyMultiplayer.9")` (`LocalizedText.ToNetworkText`)
+                // — "rolls a" (`Legacy.json:839`), in the ServerMessage color.
                 // `Main.rand.Next(1, 101)` (`RollCommand.cs:14`) — the bare
                 // `Main.rand` stream the caller feeds (`global`).
                 let num = rng.next_range(1, 101);
-                self.new_text(
-                    format!("*{player_name} {} {num}", crate::lang::mp(9)),
+                self.new_text_net(
+                    WireText::formattable(
+                        "*{0} {1} {2}",
+                        vec![
+                            WireText::literal(player_name),
+                            WireText::key("LegacyMultiplayer.9", Vec::new()),
+                            WireText::literal(num.to_string()),
+                        ],
+                    ),
                     COLOR_SERVER_MESSAGE,
                 );
             }
@@ -1755,7 +1766,7 @@ impl ChatMonitor {
                 // `EmoteCommand.ProcessIncomingMessage` (`EmoteCommand.cs:12-19`):
                 // only a non-empty remainder broadcasts; the empty `/me`
                 // appends nothing (K8-10). The third-person line uses the
-                // hardcoded (200,100,0).
+                // hardcoded (200,100,0) and `NetworkText.FromLiteral`.
                 if !text.is_empty() {
                     self.new_text(format!("*{player_name} {text}"), [200, 100, 0]);
                 }
@@ -1775,11 +1786,12 @@ impl ChatMonitor {
                 }
             }
             "Help" => {
-                // `HelpCommand.ComposeMessage` (`:39-64`): one `NetworkText`
-                // with every `ChatCommandDescription.*` row joined by '\n',
-                // in `Language.FindAll` insertion order — the
-                // `Content.en-US.Game.json:221-233` order (K8-12). The
-                // monitor's 10-row cap clips the tail, exactly like
+                // `HelpCommand.ComposeMessage` (`:39-64`): template `"{0}\n…\n"`
+                // + one `FromKey("ChatCommandDescription.<name>")` substitution
+                // per row, in `Language.FindAll` insertion order — the
+                // `Content.en-US.Game.json:221-233` order (K8-12) — sent as one
+                // Formattable `NetworkText` to the caller only. The monitor's
+                // 10-row cap clips the tail, exactly like
                 // `Utils.WordwrapStringSmart(..., 10)`.
                 let keys = [
                     "ChatCommandDescription.Party",
@@ -1795,12 +1807,15 @@ impl ChatMonitor {
                     "ChatCommandDescription.AllPVPDeath",
                     "ChatCommandDescription.Help",
                 ];
-                let text = keys
+                let template: String = (0..keys.len()).map(|i| format!("{{{i}}}\n")).collect();
+                let subs = keys
                     .iter()
-                    .map(|k| crate::lang::text(*k))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                self.new_text_local(text, COLOR_SERVER_MESSAGE);
+                    .map(|k| WireText::key(k, Vec::new()))
+                    .collect::<Vec<_>>();
+                self.new_text_local_net(
+                    WireText::formattable(&template, subs),
+                    COLOR_SERVER_MESSAGE,
+                );
             }
             "Playing" => {
                 // `ListPlayersCommand.ProcessIncomingMessage` (`:12-16`):
@@ -1821,9 +1836,10 @@ impl ChatMonitor {
                 self.new_text_local(roster, COLOR_SERVER_MESSAGE);
             }
             "Death" => {
-                // `DeathCommand` (`:11-18`): the singular/plural keys by the
-                // counter, in the Death color. The host relayed a peer's
-                // `net::PlayerNet` counters through `deaths`.
+                // `DeathCommand` (`:11-18`): `NetworkText.FromKey(key, name,
+                // numberOfDeathsPVE)` — singular 25 at exactly 1, else 23 — in
+                // the Death color. The host relayed a peer's `net::PlayerNet`
+                // counters through `deaths`.
                 let count = deaths.map_or_else(
                     || player.map_or(0, |p| p.deaths_pve),
                     |d| d.0.max(0) as u32,
@@ -1833,8 +1849,14 @@ impl ChatMonitor {
                 } else {
                     "LegacyMultiplayer.23"
                 };
-                self.new_text(
-                    &crate::lang::text_args(key, &[player_name.to_string(), count.to_string()]),
+                self.new_text_net(
+                    WireText::key(
+                        key,
+                        vec![
+                            WireText::literal(player_name),
+                            WireText::literal(count.to_string()),
+                        ],
+                    ),
                     COLOR_DEATH,
                 );
             }
@@ -1849,8 +1871,14 @@ impl ChatMonitor {
                 } else {
                     "LegacyMultiplayer.24"
                 };
-                self.new_text(
-                    &crate::lang::text_args(key, &[player_name.to_string(), count.to_string()]),
+                self.new_text_net(
+                    WireText::key(
+                        key,
+                        vec![
+                            WireText::literal(player_name),
+                            WireText::literal(count.to_string()),
+                        ],
+                    ),
                     COLOR_DEATH,
                 );
             }
@@ -1901,8 +1929,14 @@ impl ChatMonitor {
                     } else {
                         "LegacyMultiplayer.23"
                     };
-                    self.new_text(
-                        &crate::lang::text_args(key, &[name, count.to_string()]),
+                    self.new_text_net(
+                        WireText::key(
+                            key,
+                            vec![
+                                WireText::literal(name),
+                                WireText::literal(count.to_string()),
+                            ],
+                        ),
                         COLOR_DEATH,
                     );
                 }

@@ -917,4 +917,44 @@ mod tests {
         assert!(p2.active, "an interior start is not a collision (C# branch chain)");
         assert_eq!(p2.pos.x, 1602.0);
     }
+
+    /// F444 c1939 — the Kill burst is emitted INLINE at the death-time
+    /// position (`Projectile.cs:75478-75617`) before the arm's per-tick dust
+    /// body and the movement; the pool's post-step hook skips the slot via
+    /// `gun_splash_emitted`.
+    #[test]
+    fn w4_d6_the_kill_burst_emits_at_the_death_position_before_movement() {
+        let mut w = world();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut p = proj(WATER_GUN);
+        p.ai[0] = 4.0;
+        p.vel = Vec2::new(2.0, 0.0);
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, p.pos.x, p.pos.y, 1, 0.0);
+        n.max_hp = 40;
+        n.hp = 40;
+        let mut npcs = vec![n];
+        let _ = gun_stream_dust(&mut p, &mut w, &mut npcs, None, 0, &mut rng, &mut dust, &ctx);
+        assert!(!p.active, "the contact kill");
+        assert!(p.gun_splash_emitted, "the inline burst fired at the Kill site");
+        assert!((p.pos.x - 1600.4).abs() < 1e-4, "the 0.2× velocity still integrates");
+        let mut found = 0;
+        for i in 0..50 {
+            let d = dust.slot(i);
+            if d.active && d.dust_type == 211 {
+                // Center of the DEATH-time box (1600, 800) + (9, 9).
+                assert_eq!(d.position, Vec2::new(1609.0, 809.0), "death-time centre, not post-move");
+                found += 1;
+            }
+        }
+        assert_eq!(found, 50, "the 50×211 Kill burst");
+    }
 }

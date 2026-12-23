@@ -2,11 +2,11 @@
 //! `Dust.NewDust` sites, sites 41+ of the file's line-ordered census; d53's
 //! first ~40 — `:16851-22161` — stay that lane's claim, unpushed at this
 //! writing). Batch 1 covers the aiStyle-2 thrown chain's head sites
-//! (`:23211-23417`): the 93 puff, the 968 burst, the 162/281/240 bursts and
+//! (`Projectile.cs:23367-23615`): the 93 puff, the 968 burst, the 162/281/240 bursts and
 //! the 497 trail. Later batches add the spark window / 306 trail / 54 tail
-//! (`:23541-23688`), the aiStyle-4 Vilethorn fade (`:23784-23812`), the
-//! aiStyle-5 falling-star family (`:23954-24098`), the aiStyle-6 first-tick
-//! burst (`:24128-24150`), the aiStyle-8 magic-bolt chain (`:24441-24515`)
+//! (`:23707-23879`), the aiStyle-4 Vilethorn fade (`:23972-24002`), the
+//! aiStyle-5 falling-star family (`:24144-24302`), the aiStyle-6 first-tick
+//! burst (`:24304-24358`), the aiStyle-8 magic-bolt chain (`:24441-24515`)
 //! and the STAGED aiStyle-152 emitters (`:22297-22345` — the machine is the
 //! pushed W4-d16 lane's; see the section note).
 //!
@@ -71,7 +71,7 @@ pub(crate) struct ProjDust<'a> {
 }
 
 impl ProjDust<'_> {
-    /// `Dust.NewDust` (`Dust.cs:75-256`) on the pass's stream.
+    /// `Dust.NewDust` (`Dust.cs:76-263`) on the pass's stream.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_dust(
         &mut self,
@@ -103,9 +103,9 @@ impl ProjDust<'_> {
     }
 }
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1697-1700`) — TWO `NextDouble` draws,
+/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`) — TWO `NextDouble` draws,
 /// the double subtraction, then the float-cos/sin spin (`Utils.RotatedBy`,
-/// `Utils.cs:1675-1684`). The draws ride `next_double` (the real `Sample()`,
+/// `Utils.cs:1744-1753`). The draws ride `next_double` (the real `Sample()`,
 /// the `bow_launch.rs:90` convention) so the f64 angle precision survives —
 /// `next_float() as f64` would truncate the mantissa before the spin.
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut dyn DropRng) -> Vec2 {
@@ -114,10 +114,10 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut dyn DropRng) -> Vec2 {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 2 — the thrown family (`Projectile.cs:23205-23689`).
+// aiStyle 2 — the thrown family (`Projectile.cs:23361-23880`).
 // ---------------------------------------------------------------------------
 
-/// `:23211-23218` — the type-93 (the Poison Staff's bolt) head: the `Next(5)`
+/// `:23367-23374` — the type-93 (the Poison Staff's bolt) head: the `Next(5)`
 /// gate, then the dust-57 puff with `noGravity`, `fadeIn = 1` and the ×0.3
 /// velocity damp. The gate draws EVERY tick the 93 flies (the C# `&&`
 /// evaluates `Next(5)` first).
@@ -143,7 +143,7 @@ pub(crate) fn style2_head_93(p: &Projectile, world: &World, d: &mut ProjDust) {
     }
 }
 
-/// `:23219-23236` — the 968 Pew-matic shot's one-shot 8-dust burst. The
+/// `:23375-23397` — the 968 Pew-matic shot's one-shot 8-dust burst. The
 /// caller owns the `localAI[0]` latch; this runs only on the latch tick.
 /// `owner_vel` is `Main.player[owner].velocity` (the pass snapshots it; the
 /// scratch path passes zero). Per dust: the scale arg's `NextFloat`, the
@@ -155,14 +155,14 @@ pub(crate) fn style2_burst_968(
     d: &mut ProjDust,
     owner_vel: Vec2,
 ) {
-    // `:23225` — `num2 = Remap(ownerVel.Length(), 0, 3, 0, 0.5)`.
+    // `:23381` — `num2 = Remap(ownerVel.Length(), 0, 3, 0, 0.5)`.
     let num2 = crate::projectile::remap(owner_vel.length(), 0.0, 3.0, 0.0, 0.5);
-    // `:23226` — the burst anchor: centre − (8,8) + 25 px along the velocity.
+    // `:23382` — the burst anchor: centre − (8,8) + 25 px along the velocity.
     let (cx, cy) = p.center();
     let anchor = Vec2::new(cx - 8.0, cy - 8.0)
         + crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO) * 25.0;
     for _ in 0..8 {
-        // `:23229` — the scale arg draws its NextFloat BEFORE NewDust runs.
+        // `:23385` — the scale arg draws its NextFloat BEFORE NewDust runs.
         let scale = 0.75 + d.rng.next_float() * 0.3;
         let idx = d.new_dust(
             world,
@@ -176,7 +176,7 @@ pub(crate) fn style2_burst_968(
             Color::default(),
             scale,
         );
-        // `:23230-23234` — the velocity recipe, then fadeIn/position/noGravity.
+        // `:23386-23392` — the velocity recipe, then fadeIn/position/noGravity.
         let mut vel = rotated_by_random(p.vel * (0.2 + num2), 0.699999988079071, d.rng)
             + owner_vel * 0.25;
         vel *= d.rng.next_float();
@@ -188,11 +188,11 @@ pub(crate) fn style2_burst_968(
     }
 }
 
-/// `:23292-23318` / `:23337-23363` / `:23382-23408` — the 162/281/240
+/// `:23434-23487` / `:23488-23541` / `:23542-23595` — the 162/281/240
 /// `ai[0] == 3f` burst: `n31` dust-31 puffs (×0.5 velocity + 0.1·vel), then
 /// `n6` pairs (the dust-6 ×3 + 0.2·vel noGravity, the dust-6 ×2 + 0.3·vel).
 /// The trailing `Gore.NewGore`'s TYPE argument (`Next(61,64)`,
-/// `:23312`/`:23357`/`:23402`) is an AI-level draw and stays on the stream;
+/// `:23476`/`:23530`/`:23584`) is an AI-level draw and stays on the stream;
 /// only the `Gore.NewGore` body's internal jitter is the gore lane's skip.
 pub(crate) fn style2_burst_31_6(
     p: &Projectile,
@@ -251,13 +251,13 @@ pub(crate) fn style2_burst_31_6(
         dust.velocity *= 2.0;
         dust.velocity += p.vel * 0.3;
     }
-    // `:23312`/`:23357`/`:23402` — the trailing gore's TYPE argument draws
+    // `:23476`/`:23530`/`:23584` — the trailing gore's TYPE argument draws
     // `Next(61,64)` at the call site (AI-level, stays on the stream); the
     // `Gore.NewGore` body's internal jitter is the gore lane's skip.
     let _ = d.rng.next_range(61, 64);
 }
 
-/// `:23413-23417` — the 497 Bone Throwing Knife's per-tick dust-27 trail:
+/// `:23596-23615` — the 497 Bone Throwing Knife's per-tick dust-27 trail:
 /// the position blends toward the centre, `noGravity`, ×0.3 velocity minus
 /// 0.1·vel. Runs EVERY tick (no gate).
 pub(crate) fn style2_trail_497(p: &Projectile, world: &World, d: &mut ProjDust) {
@@ -282,10 +282,10 @@ pub(crate) fn style2_trail_497(p: &Projectile, world: &World, d: &mut ProjDust) 
 }
 // ---------------------------------------------------------------------------
 // Batch 2 — the spark window, the 306 trail, the 54 tail (aiStyle 2 tail)
-// and the aiStyle-4 Vilethorn fade (`Projectile.cs:23541-23812`).
+// and the aiStyle-4 Vilethorn fade (`Projectile.cs:23707-24002`).
 // ---------------------------------------------------------------------------
 
-/// `:23541-23549` — the 504/954/979 spark family's dust window: the
+/// `:23728-23739` — the 504/954/979 spark family's dust window: the
 /// `Next(100) < num19` gate (the caller computed the fade ramp), then the
 /// dust-6 (or the 979's dust-135) with the centre blend, `noGravity`, ×2
 /// velocity, ×1.6 scale and the +vel add.
@@ -312,7 +312,7 @@ pub(crate) fn style2_spark_dust(p: &Projectile, world: &World, d: &mut ProjDust)
     dust.velocity += p.vel;
 }
 
-/// `:23614-23623` — the 306 Ichor Dart's four trail dust-184: each sits at
+/// `:23800-23822` — the 306 Ichor Dart's four trail dust-184: each sits at
 /// `centre − vel/4·i`, zero velocity, scale 0.7. The caller gates on
 /// `alpha <= 200`.
 pub(crate) fn style2_trail_306(p: &Projectile, world: &World, d: &mut ProjDust) {
@@ -340,7 +340,7 @@ pub(crate) fn style2_trail_306(p: &Projectile, world: &World, d: &mut ProjDust) 
     }
 }
 
-/// `:23685-23688` — the type-54 Poisoned Knife's tail: the `Next(20)` gate,
+/// `:23876-23879` — the type-54 Poisoned Knife's tail: the `Next(20)` gate,
 /// then the dust-40 puff (×0.1 velocity, scale 0.75, no post-arms).
 pub(crate) fn style2_tail_54(p: &Projectile, world: &World, d: &mut ProjDust) {
     if p.kind == 54 && d.rng.next_range(0, 20) == 0 {
@@ -360,18 +360,16 @@ pub(crate) fn style2_tail_54(p: &Projectile, world: &World, d: &mut ProjDust) {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 4 — the Vilethorn fade (`Projectile.cs:23784-23812`).
+// aiStyle 4 — the Vilethorn fade (`Projectile.cs:23972-24002`).
 // ---------------------------------------------------------------------------
 
-/// `:23784-23812` — the fade-out's `alpha < 170 && alpha + 5 >= 170` crossing
+/// `:23972-24002` — the fade-out's `alpha < 170 && alpha + 5 >= 170` crossing
 /// burst: the 150-152 Nettle Burst's 8 dust-7 (×0.025 velocity, alpha 200,
 /// scale 1.3, noGravity, ×0.5), the 493/494's 8 dust-`Next(68,71)` (same
 /// shape), or the Vilethorn's 3 dust-18 + 1 dust-14. The caller gates on the
-/// crossing; the 493/494 arm is implemented below (`Next(68,71)` per dust).
-/// UNWIRED in production: the live `ai_style4` (`projectile.rs:4002-4023`)
-/// still consumes the count-only `dust_new_dust_draws`; connecting this
-/// emitter needs `DustPool`/`SpawnCtx` threaded into `ai_style4`/
-/// `vilethorn_step` (F458 c2020, blocked cross-file `projectile.rs`).
+/// crossing; the 493/494 arm is implemented below (`Next(68,71)` per dust,
+/// `:23988`). Wired into the live `ai_style4` (`projectile.rs`) at the
+/// alpha-170 crossing, replacing the old count-only `dust_new_dust_draws`.
 pub(crate) fn style4_fade_burst(p: &Projectile, world: &World, d: &mut ProjDust) {
     let nettle = matches!(p.kind, 150 | 151 | 152);
     if nettle {

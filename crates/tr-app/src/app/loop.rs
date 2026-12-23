@@ -2353,21 +2353,14 @@ impl App {
         if self.chat.open || self.chest_editing() || self.sign_editing() {
             return;
         }
-        const DIGITS: [(KeyCode, usize); 10] = [
-            (KeyCode::Digit1, 0),
-            (KeyCode::Digit2, 1),
-            (KeyCode::Digit3, 2),
-            (KeyCode::Digit4, 3),
-            (KeyCode::Digit5, 4),
-            (KeyCode::Digit6, 5),
-            (KeyCode::Digit7, 6),
-            (KeyCode::Digit8, 7),
-            (KeyCode::Digit9, 8),
-            (KeyCode::Digit0, 9),
-        ];
+        // `PlayerInput.Triggers.Current.Hotbar1..10` read the live
+        // `KeyStatus["HotbarN"]` rows (`PlayerInput.cs:2110-2119`,
+        // `TriggersSet.cs:367-485`, rebindable in Manage Controls), so scan
+        // the keys each row is bound to (`hotbar_bound`), not the literal
+        // `Digit1`..`Digit0`.
         let mut held: Option<usize> = None;
-        for (code, slot) in DIGITS {
-            if self.keys.contains(&code) {
+        for slot in 0..10 {
+            if self.keys.iter().any(|&code| self.hotbar_bound(slot, code)) {
                 held = Some(slot);
             }
         }
@@ -2583,7 +2576,7 @@ impl App {
                             // Targeted `/help`/`/players`/`/p` lines stay
                             // local (`ChatHelper.SendChatMessageToClient`).
                             .filter(|l| l.broadcast)
-                            .map(|l| (l.original.clone(), l.color))
+                            .map(|l| (l.original.clone(), l.color, l.wire_text.clone()))
                             .collect::<Vec<_>>();
                         if !produced.is_empty() {
                             if let crate::app::NetRole::Host(server) = &self.net {
@@ -2591,15 +2584,27 @@ impl App {
                                     module_id, ModuleBody, ServerMessage,
                                 };
                                 let team = self.player.as_ref().map_or(0, |p| p.team as u8);
-                                for (text, color) in produced {
-                                    let sm = ServerMessage {
-                                        author: host_author,
-                                        text,
-                                        color: crate::net::Rgb(color[0], color[1], color[2]),
+                                for (text, color, wire) in produced {
+                                    let rgb = crate::net::Rgb(color[0], color[1], color[2]);
+                                    // `NetTextModule.SerializeServerMessage`:
+                                    // command outputs keep their
+                                    // Formattable/Key `NetworkText` mode
+                                    // (`RollCommand.cs:14`, `DeathCommand.cs:
+                                    // 13-18`); literal lines use mode 0.
+                                    let body = match &wire {
+                                        Some(w) => {
+                                            ServerMessage::net_text_body(host_author, w, rgb)
+                                        }
+                                        None => ServerMessage {
+                                            author: host_author,
+                                            text,
+                                            color: rgb,
+                                        }
+                                        .encode(),
                                     };
                                     let frame = crate::net::S2c::NetModule {
                                         module: module_id::TEXT,
-                                        body: sm.encode(),
+                                        body,
                                     };
                                     if is_party {
                                         // `for (i …) if (Main.player[i].team ==

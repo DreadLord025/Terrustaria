@@ -1542,8 +1542,8 @@ pub fn update_world_overground_tile_ts(
     // the whole arm (`A03-GR3-4`).
     if world.tile(x, y).is_some_and(|t| t.kind == 655) && !life_fruit_alive {
         if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-            if let Some(q) = kills.as_deref_mut() {
-                q.push(kill);
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
             }
         }
     }
@@ -1587,8 +1587,8 @@ pub fn update_world_overground_tile_ts(
         // flipping only the active bit lost the drop and the kill side effects
         // (F7).
         if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-            if let Some(q) = kills.as_deref_mut() {
-                q.push(kill);
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
             }
         }
     }
@@ -1633,14 +1633,14 @@ pub fn update_world_overground_tile_ts(
             // the record must reach the caller's queue like every other
             // growth kill (`A03-GR3-1` — the "no loot queue" note was stale).
             if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-                if let Some(q) = kills.as_deref_mut() {
-                    q.push(kill);
+                if let Some(sink) = kills.as_mut() {
+                    sink.kill(world, rng, kill);
                 }
             }
         } else {
             // `WorldGen.CheckLilyPad` (`:59203-59310` / the `:72975` call):
             // the raw-table solid closure is the C# `tileSolid`/`solidTop`
-            // walk. Its own `KillTile` records ride the same queue.
+            // walk. Its own `KillTile` records ride the same sink.
             if let Some(kill) = crate::edit::check_lily_pad(
                 world,
                 x,
@@ -1648,29 +1648,29 @@ pub fn update_world_overground_tile_ts(
                 |k| crate::tiledata::TILE_SOLID.has(k),
                 rng,
             ) {
-                if let Some(q) = kills.as_deref_mut() {
-                    q.push(kill);
+                if let Some(sink) = kills.as_mut() {
+                    sink.kill(world, rng, kill);
                 }
             }
         }
     } else if kind_now == 519 {
         // `:72173-72180`: `CheckCatTail`, then (still active) a `Next(8)`
         // roll runs one `GrowCatTail` step and a second validity sweep.
-        check_cat_tail(world, x, y, rng, kills.as_deref_mut());
+        check_cat_tail(world, x, y, rng, reborrow_sink(&mut kills));
         if world.tile(x, y).is_some_and(|t| t.active()) && rng.next_max(8) == 0 {
             grow_cat_tail(world, x, y, rng);
-            check_cat_tail(world, x, y, rng, kills.as_deref_mut());
+            check_cat_tail(world, x, y, rng, reborrow_sink(&mut kills));
         }
     } else if liquid_now > 32 {
         // `:72182-72214`: the liquid arm.
         if active_now {
             if crate::tiledata::SET_SLOWLY_DIES_IN_WATER.has(kind_now) {
                 // `:72186-72193`: the water-death `WorldGen.KillTile(i, j)`
-                // (default `noItem = false`) — the record must reach the
-                // caller's queue or the drop is lost (the C1-2 loot seam).
+                // (default `noItem = false`) — the record goes to the caller's
+                // sink at the kill point (the C1-2 loot seam).
                 if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-                    if let Some(q) = kills.as_deref_mut() {
-                        q.push(kill);
+                    if let Some(sink) = kills.as_mut() {
+                        sink.kill(world, rng, kill);
                     }
                 }
             } else if kind_now == 60 {
@@ -1727,7 +1727,7 @@ pub fn update_world_overground_tile_ts(
             // `:72234-72240`: the sea-oat water check + `Next(20)`. The
             // `KillTile(x, y)` inside CheckSeaOat rides `rng` and the caller's
             // kill queue (`:58922`).
-            if check_sea_oat_runtime(world, x, y, rng, kills.as_deref_mut())
+            if check_sea_oat_runtime(world, x, y, rng, reborrow_sink(&mut kills))
                 && rng.next_max(20) == 0
             {
                 grow_sea_oat_runtime(world, x, y);
@@ -1737,7 +1737,14 @@ pub fn update_world_overground_tile_ts(
             let num3 = (y - 1).max(10);
             if world.tile(x, num3).is_some_and(|t| !t.active()) {
                 if rng.next_max(25) == 0 {
-                    place_oasis_plant_runtime(world, x, num3, 530, rng, kills.as_deref_mut());
+                    place_oasis_plant_runtime(
+                        world,
+                        x,
+                        num3,
+                        530,
+                        rng,
+                        reborrow_sink(&mut kills),
+                    );
                 }
                 if rng.next_max(20) != 0 || !plant_sea_oat_runtime(world, x, num3, rng) {
                     if x < OCEAN_DISTANCE || x > world.width - OCEAN_DISTANCE {
@@ -1817,11 +1824,11 @@ pub fn update_world_overground_tile_ts(
         } else if kind_now == 530 {
             // `:72289-72298`: the oasis plant kills itself on a failed check.
             // C# `WorldGen.KillTile(i, j)` (default `noItem = false`) — the
-            // record rides the caller's queue (the C1-2 loot seam).
+            // record goes to the caller's sink at the kill point.
             if !oasis_plant_water_check(world, x, y, true) {
                 if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-                    if let Some(q) = kills.as_deref_mut() {
-                        q.push(kill);
+                    if let Some(sink) = kills.as_mut() {
+                        sink.kill(world, rng, kill);
                     }
                 }
             }
@@ -1931,9 +1938,14 @@ pub fn update_world_overground_tile_ts(
         if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, x, y, rng);
         }
-        if let Some(ts) = ts.as_deref_mut() {
-            try_spawning_town_npc(world, x, y, ts, rng);
-        }
+        try_spawning_town_npc_inline(
+            world,
+            x,
+            y,
+            ts.as_deref_mut(),
+            reborrow_sink(&mut kills),
+            rng,
+        );
     }
     // `:72499-72503`: the infection wall arms run for EVERY pick (C2-6).
     if world.allowed_to_spread_infections {
@@ -1953,7 +1965,14 @@ pub fn update_world_overground_tile_ts(
     {
         let roll = rng.next_max(200) as f32;
         if roll < 100.0 * max_raining && max_raining >= 0.2 {
-            dont_starve_try_watering_tile(world, x, y, wind_speed, rng, kills.as_deref_mut());
+            dont_starve_try_watering_tile(
+                world,
+                x,
+                y,
+                wind_speed,
+                rng,
+                reborrow_sink(&mut kills),
+            );
         }
     }
 }
@@ -1967,7 +1986,7 @@ fn dont_starve_try_watering_tile(
     y: i32,
     wind_speed: f32,
     rng: &mut UnifiedRandom,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
 ) {
     let Some(t) = world.tile(x, y).copied() else {
         return;
@@ -1992,10 +2011,10 @@ fn dont_starve_try_watering_tile(
         return;
     }
     // `:72932` — `WorldGen.KillTile(x, y)` (default `noItem = false`): the
-    // record rides the caller's growth-kill queue (C1-2's loot seam).
+    // record goes to the caller's sink at the kill point (C1-2's loot seam).
     if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-        if let Some(q) = kills.as_deref_mut() {
-            q.push(kill);
+        if let Some(sink) = kills.as_mut() {
+            sink.kill(world, rng, kill);
         }
     }
 }
@@ -2218,7 +2237,7 @@ pub fn update_world_ts(
     wind_speed: f32,
     rng: &mut UnifiedRandom,
     ts: Option<&mut TownSpawnWalker<'_>>,
-    kills: Option<&mut Vec<crate::edit::TileKill>>,
+    kills: Option<&mut dyn GrowthSink>,
 ) -> u32 {
     update_world_ts_split(
         world,
@@ -2262,7 +2281,7 @@ pub fn update_world_ts_split(
     life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
     ts: Option<&mut TownSpawnWalker<'_>>,
-    kills: Option<&mut Vec<crate::edit::TileKill>>,
+    kills: Option<&mut dyn GrowthSink>,
 ) -> u32 {
     update_world_ts_split_players(
         world,
@@ -2304,7 +2323,7 @@ pub fn update_world_ts_split_players(
     life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
 ) -> u32 {
     let rate = world_update_rate(day_rate, freeze_time);

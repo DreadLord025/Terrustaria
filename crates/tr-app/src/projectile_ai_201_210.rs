@@ -201,7 +201,8 @@ pub(crate) fn ai_thrown_melee(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// fired); the caller then integrates the restored velocity.
 pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last_velocity = p.vel;
@@ -1355,7 +1356,7 @@ fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
 /// bands (`Dust.cs:121-155`) stay unmodelled on this body-less seam (the
 /// `projectile_ai_rc_drone` / `npc_ai_golem` convention, on-screen cull
 /// assumed). c1902/c1905/c1899.
-fn new_dust_direct_draws(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
+pub(crate) fn new_dust_direct_draws(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
     let _ = rng.next_max(w - 4); // position X (`Dust.cs:177`)

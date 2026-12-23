@@ -1,16 +1,16 @@
 //! W4-d7 (aiStyle-63) — the Queen Spider's BabySpider (379),
 //! `Projectile.AI`'s `else if (this.aiStyle == 63)` block
-//! (`Projectile.cs:29318-29418`), its `HandleMovement` bounce arm
-//! (`:18453-18463`), its `StatusNPC` Venom roll (`:11490-11493`), its
-//! `Kill()` dust census (`:75522-75532`) and the 378 SpiderEgg's hatch
-//! producer (`:77240-77253`), ported 1:1 as PURE machines (code-only mode:
+//! (`Projectile.cs:29731-29831`), its `HandleMovement` bounce arm
+//! (`:18470-18480`), its `StatusNPC` Venom roll (`:11428-11431`), its
+//! `Kill()` dust census (`:77108-77119`) and the 378 SpiderEgg's hatch
+//! producer (`:78981-78996`), ported 1:1 as PURE machines (code-only mode:
 //! no compiler/tests were run on this branch; the witness tests below are
 //! written, not executed).
 //!
 //! ## Census (research/167 row 63)
 //!
 //! ONE vanilla member: BabySpider 379 (`ProjectileID.cs:1312`,
-//! `SetDefaults` `Projectile.cs:4635-4644`: 14×10, friendly,
+//! `SetDefaults` `Projectile.cs:4669-4678`: 14×10, friendly,
 //! `timeLeft = 300`, `penetrate = 1`, `decidesManualFallThrough = true`).
 //! The port has NO `proj_data` row for 379 (the DW-1.1 pin
 //! projectile.rs:36585 asserts it rowless; `SENTRY_SHOT` lists it,
@@ -22,40 +22,43 @@
 //! shim (the census runs in the g65 death-dust lane).
 //! 379 is NOT `Main.projPet` (no `projPet[379]` write,
 //! `Main.cs:8728-8852`) — `correctSlopeCollision` is false and the
-//! fall-through is the arm's own `shouldFallThrough` (`:17583-17586`).
-//! `CanCutTiles` excludes 379 (`:15329`).
+//! fall-through is the arm's own `shouldFallThrough` (`:17597-17600`).
+//! `CanCutTiles` excludes 379 (`:15336-15342`).
 //!
-//! ## The AI machine (verbatim, `:29318-29418`)
+//! ## The AI machine (verbatim, `:29731-29831`)
 //!
-//! * `:29320-29324` — no active owner: `active = false`, return (the
+//! * `:29733-29737` — no active owner: `active = false`, return (the
 //!   direct deactivate, NOT `Kill()` — the pirates' `:49147` shape).
-//! * `:29325-29341` — the anchor scan: `center3` starts at
+//! * `:29738-29754` — the anchor scan: `center3` starts at
 //!   `base.position` (the TOP-LEFT quirk — unused when no target is
 //!   found), the closest `CanBeChasedBy` NPC inside 2000 px with a clear
 //!   `Collision.CanHit` line wins (the strict `<` running minimum).
-//! * `:29342-29346` — no target: `vx *= 0.95`, `shouldFallThrough = false`.
-//! * `:29347-29378` — target: `shouldFallThrough = target.Y > Bottom.Y`;
+//! * `:29755-29759` — no target: `vx *= 0.95`, `shouldFallThrough = false`.
+//! * `:29760-29791` — target: `shouldFallThrough = target.Y > Bottom.Y`;
 //!   the grounded pair (5 / 0.08) vs the airborne pair (8 / 0.12, any
 //!   `vy != 0`); the grounded −6 hop when the target sits more than 50 px
 //!   above the centre; the signed X accel + the ±speed clamp.
-//! * `:29379-29380` — `Collision.StepUp` with a FRESH LOCAL
-//!   `num489 = 0f` stepSpeed (NOT `this.stepSpeed`) and the slot's
+//! * `:29792-29793` — `Collision.StepUp` with a FRESH LOCAL
+//!   `num504 = 0f` stepSpeed (NOT `this.stepSpeed`) and the slot's
 //!   `gfxOffY`; gravDir 1, holdsMatching false (the defaults).
-//! * `:29381-29407` — the frame machine: airborne (`vy != 0`) frame 3;
+//! * `:29794-29820` — the frame machine: airborne (`vy != 0`) frame 3;
 //!   grounded the counter ticks only while `|vx| > 0.2`, wraps at 9, and
 //!   the bands are ≥6 → 2, ≥3 → 1, else 0.
-//! * `:29408-29417` — `direction = Sign(vx)` when `vx != 0`,
+//! * `:29821-29830` — `direction = Sign(vx)` when `vx != 0`,
 //!   `spriteDirection = -direction`, gravity `vy += 0.2` capped 16.
 //!
-//! Movement: `HandleMovement`'s dry pass runs `TileCollision` with
-//! `flag6 = shouldFallThrough` (`decidesManualFallThrough`, `:17583`) and
-//! the `!correctSlopeCollision` slope pass (`:17670-17712`/`:17850-17907`);
-//! above the `min(colWidth, colHeight)` step cap (`:17709-17724`) it
+//! Movement: `HandleMovement`'s wet arm (`:17626-17713`, full-velocity
+//! `TileCollision`, liquid drag ×0.5/×0.25/×0.375 with blocked-axis restore
+//! and the slope pass) when `wet`; dry pass runs `TileCollision` with
+//! `flag6 = shouldFallThrough` (`decidesManualFallThrough`, `:17597-17600`)
+//! and the `!correctSlopeCollision` slope pass (`:17670-17712`/`:17863-17909`);
+//! above the `min(colWidth, colHeight)` step cap (`:17716-17724`) it
 //! chunks the move (`:17725-17845`); a flagged move draws
 //! `Main.rand.Next(3)` (`:17964`) and reaches the type-379 arm
 //! [`spider_bounce`] (`:18470-18480`, the `:18414` gate admits it);
-//! `UpdatePosition`'s shared integrate (`:20445`, 63 is not in the
-//! `:20435` skip list) is the wiring caller's.
+//! `UpdatePosition`'s shared integrate (`:20460-20466`: `wetVelocity` when
+//! wet, `velocity` dry; 63 is not in the `:20456` skip list) is the wiring
+//! caller's.
 //!
 //! ## RNG contract
 //!
@@ -64,10 +67,10 @@
 //! - `HandleMovement`'s flagged-move tile-cut gate (`:17964`): ONE
 //!   `Next(3)` on every flagged move — the draw is the first short-circuit
 //!   operand, so it runs even though `CanCutTiles()` excludes 379
-//!   (`:15329`) and the crack-break body behind it is dead. Order: after
+//!   (`:15336-15342`) and the crack-break body behind it is dead. Order: after
 //!   the collision/slope pass, before the type-379 bounce.
-//! - `StatusNPC` (`:11492`): ONE `Next(2,5)` — Venom 70, `60 *` the roll.
-//! - `Kill()` (`:75522-75532`, 379/377): 5 iterations of
+//! - `StatusNPC` (`:11430`): ONE `Next(2,5)` — Venom 70, `60 *` the roll.
+//! - `Kill()` (`:77108-77119`, 379/377): 5 iterations of
 //!   `Dust.NewDust(position, width, height, 171, 0, 0, 100)` followed by the
 //!   unconditional `Main.rand.Next(1, 10)` scale roll. The 379/377 arm lives
 //!   in the g65 death-dust lane (`projectile_death_dust.rs:3420-3431`),
@@ -81,7 +84,7 @@
 //!   `projectile.rs:49247-49249` is cross-file). The 377 SpiderHiver shares
 //!   the arm; its 66×50 box only changes the discarded position values,
 //!   because `Next(n)` is one `Sample()` step for any `n`.
-//! - The egg hatch (`:77242-77251`): `Next(2,4)` count, `Next(5)` bonus
+//! - The egg hatch (`:78983-78994`): `Next(2,4)` count, `Next(5)` bonus
 //!   gate, then per spawn the X jitter `Next(-20,21)` BEFORE the Y jitter
 //!   (the C# named-argument list evaluates SpeedX then SpeedY).
 
@@ -96,7 +99,7 @@ pub const BABY_SPIDER: u16 = 379;
 /// `ProjectileID.SpiderEgg` (`ProjectileID.cs:1310`) — the hatch producer.
 pub const SPIDER_EGG: u16 = 378;
 
-/// The `SetDefaults` row (`Projectile.cs:4635-4644`):
+/// The `SetDefaults` row (`Projectile.cs:4669-4678`):
 /// (width, height, timeLeft, penetrate); friendly +
 /// `decidesManualFallThrough = true` ride the wiring row.
 pub const SPIDER_DEFAULTS: (f32, f32, i32, i32) = (14.0, 10.0, 300, 1);
@@ -108,18 +111,18 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-63 arm (`Projectile.cs:29318-29418`), verbatim.
+/// `AI()`'s aiStyle-63 arm (`Projectile.cs:29731-29831`), verbatim.
 /// `owner_active` is `Main.player[this.owner].active` (the port's
 /// single-player fold: the dispatch simulates only owner-matched slots,
 /// so the wiring caller passes the local player's presence).
 ///
-/// The per-tick `gfxOffY` decay (`:16740-16764`) runs FIRST here: the C#
-/// applies it in `Update` before `this.AI()` (`:16775`), so it must see the
-/// pre-AI velocity and precede the arm's `Collision.StepUp` (`:29380`),
+/// The per-tick `gfxOffY` decay (`:16750-16774`) runs FIRST here: the C#
+/// applies it in `Update` before `this.AI()` (`:16785`), so it must see the
+/// pre-AI velocity and precede the arm's `Collision.StepUp` (`:29793`),
 /// which is what lifts `gfxOffY`. It therefore also runs on the
 /// owner-inactive kill tick, exactly as the C# does.
 pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active: bool) {
-    // `:16740-16764` — the StepUp draw-lift decay (pre-AI, pre-StepUp).
+    // `:16750-16774` — the StepUp draw-lift decay (pre-AI, pre-StepUp).
     let num = 1.0 + p.vel.x.abs() / 3.0;
     if p.gfx_off_y > 0.0 {
         p.gfx_off_y -= num * p.step_speed;
@@ -133,17 +136,17 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
         }
     }
     p.gfx_off_y = p.gfx_off_y.clamp(-16.0, 16.0);
-    // `:29320-29324` — the owner-inactive kill (direct, not Kill()).
+    // `:29733-29737` — the owner-inactive kill (direct, not Kill()).
     if !owner_active {
         p.active = false;
         return;
     }
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `:29325-29327` — the anchor starts at the TOP-LEFT (the quirk).
+    // `:29738-29740` — the anchor starts at the TOP-LEFT (the quirk).
     let mut center3 = p.pos;
     let mut flag27 = false;
     let mut num484 = 2000.0f32;
-    // `:29328-29341` — the closest chaseable NPC with a clear line.
+    // `:29741-29754` — the closest chaseable NPC with a clear line.
     for n in npcs {
         // `CanBeChasedBy(this)` — the pool's inline-AI gate convention
         // (the aiStyle-70 bubble's `:30314` reads the same helper).
@@ -163,17 +166,17 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
         flag27 = true;
     }
     if !flag27 {
-        // `:29342-29346` — the no-target drag + fall-through clear.
+        // `:29755-29759` — the no-target drag + fall-through clear.
         p.vel.x *= 0.95;
         p.should_fall_through = false;
     } else {
-        // `:29349` — the manual fall-through latch.
+        // `:29762` — the manual fall-through latch.
         p.should_fall_through = center3.y > p.pos.y + p.h;
-        // `:29350-29368` — the grounded/airborne steering pair.
+        // `:29763-29781` — the grounded/airborne steering pair.
         let mut num487 = 5.0f32;
         let mut num488 = 0.08f32;
         if p.vel.y == 0.0 {
-            // `:29354-29362` — the hop when the target sits >50 px above.
+            // `:29767-29775` — the hop when the target sits >50 px above.
             let flag28 = center.y - 50.0 > center3.y;
             if flag28 {
                 p.vel.y = -6.0;
@@ -182,7 +185,7 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
             num487 = 8.0;
             num488 = 0.12;
         }
-        // `:29369-29377` — the signed accel + the ±speed clamp.
+        // `:29782-29790` — the signed accel + the ±speed clamp.
         p.vel.x += csign(center3.x - center.x) * num488;
         if p.vel.x < 0.0 - num487 {
             p.vel.x = 0.0 - num487;
@@ -191,7 +194,7 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
             p.vel.x = num487;
         }
     }
-    // `:29379-29380` — StepUp with a FRESH LOCAL stepSpeed (num489 = 0f),
+    // `:29792-29793` — StepUp with a FRESH LOCAL stepSpeed (num504 = 0f),
     // the slot's gfxOffY; gravDir 1 / holdsMatching false (the defaults).
     let mut num489 = 0.0f32;
     let mut pos = [p.pos.x, p.pos.y];
@@ -208,7 +211,7 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
     );
     p.pos = Vec2::new(pos[0], pos[1]);
     p.vel = Vec2::new(vel[0], vel[1]);
-    // `:29381-29407` — the frame machine.
+    // `:29794-29820` — the frame machine.
     if p.vel.y != 0.0 {
         p.frame = 3;
     } else {
@@ -226,12 +229,12 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
             p.frame = 0;
         }
     }
-    // `:29408-29412` — the facing pair.
+    // `:29821-29825` — the facing pair.
     if p.vel.x != 0.0 {
         p.direction = csign(p.vel.x) as i32;
     }
     p.sprite_direction = -p.direction;
-    // `:29413-29417` — the gravity tail.
+    // `:29826-29830` — the gravity tail.
     p.vel.y += 0.2;
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
@@ -269,7 +272,7 @@ fn correct_slope_collision(kind: u16) -> bool {
 
 /// `Collision.SlopeCollision(vector, velocity, colWidth, colHeight, 0f,
 /// fall: true)` plus the `!correctSlopeCollision` general-arm write-back
-/// (`Projectile.cs:17670-17712`, `:17850-17907`, `:17796-17812`): flag on
+/// (`Projectile.cs:17670-17712`, `:17863-17909`, `:17795-17800`): flag on
 /// any position/velocity change, then `position = vector + (position -
 /// vector)` and the slope's velocity. The aiStyle-137 Y-only arm does not
 /// apply to 379 (aiStyle 63).
@@ -356,10 +359,10 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
     let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
     let last_velocity = p.vel;
     let mut velocity = p.vel;
-    // `:17583-17586` — `decidesManualFallThrough`: `flag6 = shouldFallThrough`.
+    // `:17597-17600` — `decidesManualFallThrough`: `flag6 = shouldFallThrough`.
     let fall = p.should_fall_through;
     let mut flag = false;
-    // `:17709-17724` — `num2 = Math.Min(colWidth, colHeight)`, clamped 3..16.
+    // `:17716-17724` — `num2 = Math.Min(colWidth, colHeight)`, clamped 3..16.
     let mut num2 = (cw as i32).min(ch as i32);
     if num2 < 3 {
         num2 = 3;
@@ -422,12 +425,12 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
                     &mut flag,
                 );
             }
-            // `flag2 = true` (`:17813`): SwitchTiles only (the `:19879`
+            // `flag2 = true` (`:17802`): SwitchTiles only (the `:19879`
             // gate); no port seam, and 379 cannot cut tiles.
             zero += velocity;
         }
         velocity = zero;
-        // `:17817-17826` — the near-equal snap back to the last velocity.
+        // `:17811-17818` — the near-equal snap back to the last velocity.
         if (velocity.x - last_velocity.x).abs() < 0.0001 {
             velocity.x = last_velocity.x;
         }
@@ -446,7 +449,7 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
             );
         }
     } else {
-        // `:17861-17907` — the single `TileCollision` + slope pass.
+        // `:17863-17909` — the single `TileCollision` + slope pass.
         let tc = crate::collision::tile_collision(
             world,
             [vector.x, vector.y],
@@ -477,7 +480,7 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
         // `:17964` — `if (Main.rand.Next(3) == 0 && owner == Main.myPlayer
         // && CanCutTiles() && ...)`: the draw is the FIRST operand and runs
         // on every flagged move (short-circuit order); the body is dead for
-        // 379 (`CanCutTiles` false, `:15329`).
+        // 379 (`CanCutTiles` false, `:15336-15342`).
         let _ = rng.next_range(0, 3);
         // `:18414`/`:18470-18480` — 379 matches no earlier arm of the flag
         // chain, `!correctSlopeCollision` holds, and 379 is not in the

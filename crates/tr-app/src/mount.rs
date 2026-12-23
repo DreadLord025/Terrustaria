@@ -3798,8 +3798,8 @@ impl MountState {
         slow_fall: bool,
         fishron_special: bool,
     ) -> f32 {
-        // The live caller does not supply the `:3507` tile probe yet (it
-        // needs the World); `false` keeps the pre-F016 controlDown-only pin.
+        // Legacy/test wrapper (no World probe): the live `player.rs` hover
+        // caller supplies `tile_blocked` to [`Self::hover_integrate_ex_state`].
         self.hover_integrate_ex_probed(
             vy,
             control_up,
@@ -4016,9 +4016,7 @@ impl MountState {
     /// from the clamped `-vy/dashSpeed` / `vx/dashSpeed` pair + origin
     /// `(width/2, height)` (`:3558-3569`). F016 c0797: the mount-side state
     /// (`outer_ring_rotation`) is updated here; the live `player.rs` hover
-    /// caller (`:22905-22918`) does not call this yet and has no `World` for
-    /// type 7's tile light — cross-file follow-up.
-    #[allow(dead_code)] // F016 c0797 cross-file caller (player.rs)
+    /// branch calls this and applies the rotation/origin/light outputs.
     pub(crate) fn hover_tail(
         &mut self,
         vx: f32,

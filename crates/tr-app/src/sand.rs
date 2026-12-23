@@ -7,10 +7,11 @@
 //! (`Dust.cs:1789-1818`) rides them on the wind with a sinusoidal fall.
 //!
 //! Port notes:
-//! * the RNG is this module's own splitmix stream (the port's per-consumer
-//!   convention — vanilla rolls `Main.rand`, one shared stream); since S1-E-1
-//!   phase 2 the spawn goes through the shared `DustPool` (`App.dust`) and
-//!   the pool's own rolls ride this same stream via `SplitmixRand`;
+//! * the RNG is the shared bare-`Main.rand` stand-in, `app.rngs.global()`
+//!   (`App::scene_scan` passes it, the `snow.rs` precedent): vanilla's
+//!   `Sandstorm.EmitDust` rolls `Main.rand` (`Sandstorm.cs:147-253`, called
+//!   from `Main.cs:17247` before every `SwapRandom` scope) and the pool's own
+//!   `NewDust` rolls ride the same `UnifiedRandom` (`DustRng`);
 //! * `Main.gfxQuality` is passed in live (`Main.cs:17056-17101`): the emit
 //!   budget scales with `gfxQuality * 0.5 + 0.5` (`Sandstorm.cs:171`);
 //! * the budget subtracts `Dust.SandStormCount` (`Sandstorm.cs:171`), the
@@ -35,10 +36,9 @@ use tr_core::lighting::LightMap;
 const MAX_SCREEN_W: f32 = 4096.0;
 
 pub struct Sand {
-    rng: u64,
     /// The colour sampler's own generator. `WeightedRandom<Color>` owns a
     /// private `UnifiedRandom` (`WeightedRandom.cs:17-20`), so vanilla's
-    /// `Get()` draw never advances `Main.rand`; a second splitmix keeps that
+    /// `Get()` draw never advances `Main.rand`; a second stream keeps that
     /// separation (and the module stream's length) while staying
     /// deterministic.
     color_rng: u64,
@@ -47,7 +47,6 @@ pub struct Sand {
 impl Sand {
     pub fn new(seed: u64) -> Self {
         Self {
-            rng: (seed ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             color_rng: (seed ^ 0xA076_1D64_78BD_642F).wrapping_mul(0xE703_7ED1_A0B4_28DB) | 1,
         }
     }
@@ -64,18 +63,9 @@ impl Sand {
         (Self::next_u64_at(state) >> 40) as f32 / (1u32 << 24) as f32
     }
 
-    fn rand01(&mut self) -> f32 {
-        Self::rand01_at(&mut self.rng)
-    }
-
-    /// `Main.rand.Next(max)` — `(int)(Sample() * max)`
-    /// (`UnifiedRandom.cs:135-141`): the multiply mapping, not a modulo.
-    /// `Next(0)` rolls 0 (XNA), so an empty range passes the caller's gate.
-    fn next_int(&mut self, max: u32) -> u32 {
-        (self.rand01() * max as f32) as u32
-    }
-
-    /// `Sandstorm.EmitDust` (`Sandstorm.cs:140-240`). `severity` is
+    /// `Sandstorm.EmitDust` (`Sandstorm.cs:140-240`). `rng` is the bare
+    /// `Main.rand` stream (`app.rngs.global()`, the C# `:17247` pre-swap
+    /// call site); `severity` is
     /// `Sandstorm.Severity`; `show_visuals` is `ShowSandstormVisuals()`; `ctx`
     /// carries the `Main` statics the pool's spawn reads (`Main.screenPosition`
     /// world px and the UI `screenWidth/Height` — the C# passes the same
@@ -84,6 +74,7 @@ impl Sand {
     /// the last scan).
     pub fn emit_dust(
         &mut self,
+        rng: &mut tr_core::UnifiedRandom,
         metrics: &SceneMetrics,
         severity: f32,
         show_visuals: bool,
@@ -109,7 +100,7 @@ impl Sand {
         // `:147`: the tail of the C# gate — `Main.rand.Next(1)` is always 0,
         // so it never returns, but it still advances the generator
         // (`UnifiedRandom.cs:134-141`); keep the draw for stream fidelity.
-        self.next_int(1);
+        rng.next_max(1);
         // `:148-153`: the wind carries the sand; dead calm returns.
         let num = wind_speed_current.signum();
         let num2 = wind_speed_current.abs();
@@ -172,20 +163,20 @@ impl Sand {
         while (attempts as f32) < num8 {
             attempts += 1;
             // `:196`: the per-attempt gate (`Next(0)` rolls 0 — XNA).
-            if self.next_int((num6 / 4).max(0) as u32) != 0 {
+            if rng.next_max((num6 / 4).max(0)) != 0 {
                 continue;
             }
-            let mut pos = Vec2::new(self.rand01() * num10 - 500.0, self.rand01() * -50.0);
+            let mut pos = Vec2::new(rng.next_float() * num10 - 500.0, rng.next_float() * -50.0);
             // `:199-205`: the screen-edge cases push spawns behind the
             // windward edge (both rolls always evaluate, C# `&&` order).
-            if self.next_int(3) == 0 && num == 1.0 {
-                pos.x = self.next_int(500) as f32 - 500.0;
-            } else if self.next_int(3) == 0 && num == -1.0 {
-                pos.x = self.next_int(500) as f32 + screen.x;
+            if rng.next_max(3) == 0 && num == 1.0 {
+                pos.x = rng.next_max(500) as f32 - 500.0;
+            } else if rng.next_max(3) == 0 && num == -1.0 {
+                pos.x = rng.next_max(500) as f32 + screen.x;
             }
             // `:207-210`: off-screen x spreads the y over the view.
             if pos.x < 0.0 || pos.x > screen.x {
-                pos.y += self.rand01() * num11 * 0.9;
+                pos.y += rng.next_float() * num11 * 0.9;
             }
             // `:214`: `position += Main.screenPosition` — verbatim: the UI-px
             // spawn offsets meet the world-px view top-left directly (at
@@ -217,7 +208,7 @@ impl Sand {
                 // on the returned index blindly (`Main.dust[6000]`,
                 // `Dust.cs:79`).
                 let idx = pool.new_dust(
-                    &mut crate::app::SplitmixRand(&mut self.rng),
+                    rng,
                     ctx,
                     world,
                     pos,
@@ -233,12 +224,12 @@ impl Sand {
                 let slot = pool.slot_mut(idx);
                 // `:222-225`: the y recipe — the rolled scale is consumed
                 // (`dust.velocity.Y *= dust.scale`), then ×0.35.
-                slot.velocity.y = 2.0 + self.rand01() * 0.2;
+                slot.velocity.y = 2.0 + rng.next_float() * 0.2;
                 slot.velocity.y *= slot.scale;
                 slot.velocity.y *= 0.35;
                 // `:226-228`: the wind recipe and the spawn fadeIn (NewDust's
                 // is 0, so this is `num13 * 0.2`).
-                slot.velocity.x = num3 * 5.0 + self.rand01() + num3 * num13 * 20.0;
+                slot.velocity.x = num3 * 5.0 + rng.next_float() + num3 * num13 * 20.0;
                 slot.fade_in += num13 * 0.2;
                 // `:229-234`: the severity scaling, the weighted colour (the
                 // sampler's `Get()` draws from its own generator, not this
@@ -255,8 +246,8 @@ impl Sand {
                 }
                 // `:245-253`: the shuffle — `RandomVector2(-10, 10)` plus the
                 // velocity's mirror; the tile re-read discards.
-                if self.next_int(max_value) != 0 {
-                    pos += Vec2::new(self.rand01() * 20.0 - 10.0, self.rand01() * 20.0 - 10.0)
+                if rng.next_max(max_value as i32) != 0 {
+                    pos += Vec2::new(rng.next_float() * 20.0 - 10.0, rng.next_float() * 20.0 - 10.0)
                         + slot.velocity * -1.1;
                 } else {
                     break;

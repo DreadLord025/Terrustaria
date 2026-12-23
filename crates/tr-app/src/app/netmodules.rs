@@ -227,6 +227,13 @@ impl ServerMessage {
                 .rgb(color),
         )
     }
+    /// `NetTextModule.SerializeServerMessage` (`NetTextModule.cs:24-31`) for
+    /// the command's actual `NetworkText`: the author byte,
+    /// `text.Serialize(writer)` (`NetworkText.cs:65-82`: mode + text + the
+    /// substitution list for modes 1/2) and the RGB.
+    pub fn net_text_body(author: u8, text: &crate::chat::WireText, color: net::Rgb) -> Vec<u8> {
+        module_body(text.write_to(net::NetWriter::open(0).u8(author)).rgb(color))
+    }
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
         let author = r.u8()?;
         // `NetTextModule.cs:36`: `NetworkText.Deserialize(reader)` — the
@@ -862,21 +869,34 @@ impl App {
                         // insert at 0), but the C# broadcasts each produced
                         // line in call order (`AllDeathCommand.cs:14-25`), so
                         // walk the scratch log back to front.
-                        let new_lines: Vec<(String, [u8; 3], bool)> = scratch
-                            .messages
-                            .iter()
-                            .rev()
-                            .map(|l| (l.original.clone(), l.color, l.broadcast))
-                            .collect();
-                        for (text, color, broadcast) in new_lines {
-                            let sm = ServerMessage {
-                                author: 255,
-                                text: text.clone(),
-                                color: net::Rgb(color[0], color[1], color[2]),
-                            };
+                        let new_lines: Vec<(String, [u8; 3], bool, Option<crate::chat::WireText>)> =
+                            scratch
+                                .messages
+                                .iter()
+                                .rev()
+                                .map(|l| {
+                                    (l.original.clone(), l.color, l.broadcast, l.wire_text.clone())
+                                })
+                                .collect();
+                        for (text, color, broadcast, wire) in new_lines {
+                            let rgb = net::Rgb(color[0], color[1], color[2]);
+                            // `NetTextModule.SerializeServerMessage`
+                            // (`NetTextModule.cs:24-31`): the command's
+                            // Formattable/Key `NetworkText` goes out with its
+                            // real mode (`NetworkText.Serialize`); only
+                            // literal lines (`/playing`, `/emote`, ...) use
+                            // mode 0.
                             let msg = S2c::NetModule {
                                 module: module_id::TEXT,
-                                body: sm.encode(),
+                                body: match &wire {
+                                    Some(w) => ServerMessage::net_text_body(255, w, rgb),
+                                    None => ServerMessage {
+                                        author: 255,
+                                        text: text.clone(),
+                                        color: rgb,
+                                    }
+                                    .encode(),
+                                },
                             };
                             if broadcast {
                                 // `ChatHelper.BroadcastChatMessage`
@@ -1131,29 +1151,31 @@ impl App {
                 let Some(bk) = BestiaryKill::read_from(&mut r) else {
                     return;
                 };
-                let Some(kind) = crate::npc::kind_from_net_id(bk.npc_net_id as i32) else {
+                // `ContentSamples.NpcsByNetId[key].GetBestiaryCreditId()`
+                // (`NetBestiaryModule.cs:52/60/67`): the credit is the net id's
+                // ModifyNPCIds-folded credit string (`credit_id_for_net`), not a
+                // kind->entry lookup — Hide critter credits (Duck2 363,
+                // RedDragonfly 595-598/600, ...) have no own ENTRIES row but are
+                // real tracker keys.
+                let credit = crate::bestiary::credit_id_for_net(bk.npc_net_id as i32);
+                if credit.is_empty() {
                     return;
-                };
-                // A `Hide = true` kind has no roster entry (`bestiary-roster`);
-                // the C# tracker would key a credit no `BestiaryEntry` reads.
-                let Some(entry) = crate::bestiary::try_entry_for_npc(kind.0, kind.1) else {
-                    return;
-                };
+                }
                 match bk.kind {
                     // `:49-56`.
                     0 => {
                         self.bestiary
                             .kills
-                            .set_kill_count_directly(entry.credit_id, bk.kill_count as i32);
+                            .set_kill_count_directly(credit, bk.kill_count as i32);
                         // `SetKillCountDirectly`'s first-key hook
                         // (`NPCKillsTracker.cs:46-49`) — the client-side reach of
                         // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
                         let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
                     }
                     // `:57-63`.
-                    1 => self.bestiary.set_was_seen_directly(entry.credit_id),
+                    1 => self.bestiary.set_was_seen_directly(credit),
                     // `:64-70`.
-                    2 => self.bestiary.set_was_chat_with_directly(entry.credit_id),
+                    2 => self.bestiary.set_was_chat_with_directly(credit),
                     _ => {}
                 }
             }

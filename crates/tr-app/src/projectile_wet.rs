@@ -490,6 +490,21 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
     (disp, Some(new_vel))
 }
 
+/// `UpdatePosition`'s `tileCollide = false` integrate (`:20460-20467`): while
+/// wet the `:16775` pre-AI `wetVelocity` capture (`p.wet_capture`, stamped by
+/// the pool sub-step loop), else the post-AI `p.vel` (`:20464-20466`). The
+/// free-move arms (`:17490` closes the whole tile pass, so `HandleMovement`
+/// never rewrites `wetVelocity`) call this instead of `pos += vel`, so a wet
+/// free mover integrates the capture rather than the AI-modified velocity.
+#[inline]
+pub(crate) fn free_move_velocity(p: &Projectile) -> glam::Vec2 {
+    if p.wet {
+        p.wet_capture.unwrap_or(p.vel)
+    } else {
+        p.vel
+    }
+}
+
 /// THE `wet_velocity` helper (S1-P-i57, R-244-1): the integrate-swap vector
 /// for the generic movement funnels — the C# `wetVelocity` local that
 /// `UpdatePosition` (`:20460-20467`) integrates while wet. PURE (no slot
@@ -909,19 +924,24 @@ mod tests {
         assert!(p.wants_wet_splash.is_none());
     }
 
-    /// `:16796-16799` + `:16800` — the 242/302/638 preamble clears wet; the
-    /// ignoreWater gate skips the whole machine (no probe, no flags).
+    /// `:16796-16799` + `:16800` — the 242/302/638 preamble clears wet;
+    /// their `SetDefaults` sets `ignoreWater = true` (Projectile.cs:3285 /
+    /// :3975 / :6910), so the `:16800` gate skips the whole machine: wet
+    /// stays false, no probe, no splash.
     #[test]
     fn w4_d53_the_preamble_and_ignore_water_gate() {
         let w = pond(LiquidKind::Water);
         for kind in [242u16, 302, 638] {
-            let mut p = shot(kind);
+            let mut p = defaulted(kind);
+            assert!(p.ignore_water, "kind {kind}: SetDefaults sets ignoreWater = true");
             p.wet = true;
             wet_block(&mut p, &w);
-            // The preamble cleared wet, then the entry edge re-latched it.
-            assert!(p.wet);
-            assert_eq!(p.wants_wet_splash.take(), Some((true, SplashKind::Water)));
+            // The preamble cleared wet, then the ignoreWater gate returned.
+            assert!(!p.wet, "kind {kind}: wet stays false");
+            assert!(p.wants_wet_splash.is_none(), "kind {kind}: no splash");
         }
+        // The gate also keeps a non-preamble slot's old state (synthetic
+        // ignoreWater=true slot: kind 3 does not set ignoreWater).
         let mut p = shot(3);
         p.ignore_water = true;
         p.wet = true;
@@ -944,9 +964,10 @@ mod tests {
         assert!(p.wants_wet_splash.is_none());
     }
 
-    /// `:17008-17013` — the dry-clear tail drops the three kind flags once
-    /// the slot is dry (the exit tick itself keeps them for the kind
-    /// resolution, the NEXT dry tick clears).
+    /// `:17008-17013` (+ the `wetCount--` `:17014-17017`) — the dry-clear
+    /// tail runs in the SAME Update call right after the exit arm: the exit
+    /// arm resolves the kind from the old flags, then `!wet` clears the
+    /// three kind flags.
     #[test]
     fn w4_d53_the_dry_clear_tail() {
         let w = pond(LiquidKind::Honey);
@@ -1064,11 +1085,13 @@ mod tests {
         assert_eq!(wet_velocity(&p, &w), Vec2::new(8.0, 4.0), "free move: full velocity");
     }
 
-    /// `:20456` skip-list gate — the golf balls (`IsAGolfBall`, `ProjectileID.
-    /// cs:428`) and the aiStyle-4/38/84/148 kinds keep full-velocity movement
-    /// while wet (the gate exempts them from the drag; their engines own the
-    /// position). The dead `AI_015_HandleMovementCollision_Old` (`:44171`, no
-    /// caller) is cited dead, not owed — no witness for it.
+    /// `:20456-20459` skip-list gate — the golf balls (`IsAGolfBall`,
+    /// `ProjectileID.cs:428`) and the aiStyle-4/38/84/148 kinds return from
+    /// `UpdatePosition` WITHOUT integrating `position += wetVelocity`, so the
+    /// displacement is zero (`HandleMovement`'s wet `TileCollision` /
+    /// velocity write-back at `:17626-17713` still runs; the slope-pass delta
+    /// is the only displacement). The dead `AI_015_HandleMovementCollision_Old`
+    /// (`:44171`, no caller) is cited dead, not owed — no witness for it.
     #[test]
     fn s1_p_i57_the_skip_list_exempts_the_drag() {
         let w = pond(LiquidKind::Water);
@@ -1079,10 +1102,15 @@ mod tests {
             p.wet = true;
             p.vel = Vec2::new(8.0, 4.0);
             assert!(update_position_skips(&p), "kind {kind} is skip-listed");
-            assert_eq!(wet_velocity(&p, &w), Vec2::new(8.0, 4.0), "kind {kind}: no drag");
+            assert_eq!(
+                wet_velocity(&p, &w),
+                Vec2::ZERO,
+                "kind {kind}: UpdatePosition returns before integrating wetVelocity"
+            );
         }
-        // A plain arrow (kind 3, aiStyle 1) is NOT skip-listed — it drags.
-        let mut a = shot(3);
+        // The Shuriken (kind 3, aiStyle 2, 22×22) is NOT skip-listed — it
+        // integrates the drag.
+        let mut a = defaulted(3);
         a.tile_collide = true;
         a.wet = true;
         a.vel = Vec2::new(8.0, 4.0);
@@ -1090,15 +1118,73 @@ mod tests {
         assert_eq!(wet_velocity(&a, &w), Vec2::new(4.0, 2.0));
     }
 
-    /// `:17590-17592` exemptions — aiStyle 10 (the falling-block arm runs its
-    /// own `TileCollision` chain, never writes `wetVelocity`) and the latched
-    /// 440/449/606 `ai[1] == 1` / 466 `localAI[1] == 1` / 580/640
-    /// `localAI[1] > 0` states keep the un-scaled capture while wet.
+    /// `:17604-17606` exemptions — the latch gate (440/449/606 `ai[1] == 1` /
+    /// 466 `localAI[1] == 1` / 580/640 `localAI[1] > 0`) and the aiStyle-10
+    /// falling-block arm (`:17606-17625`, its own `TileCollision` chain never
+    /// writes `wetVelocity`) skip the drag: the helper keeps the un-scaled
+    /// velocity. All of these kinds set `ignoreWater = true` in `SetDefaults`
+    /// (`Projectile.cs:5151`/`:5255`/`:6581`/`:5399`/`:6341`/`:6940`), so the
+    /// `wet = true` states below are forced (synthetic helper-level shapes;
+    /// the machine never latches them wet).
     #[test]
     fn s1_p_i57_the_aistyle10_and_latch_exemptions() {
         let w = pond(LiquidKind::Water);
-        // 466 (CULTIST_LIGHTNING_ORB_ARC) with localAI[1] == 1 is latched.
-        let mut p = shot(466);
+        // aiStyle 10 (kind 71, 10×10, `:1542-1551`): the falling-block arm
+        // runs its own collision chain and never writes wetVelocity.
+        let mut falling = defaulted(71);
+        assert_eq!(style_of(71), 10, "71 is the aiStyle-10 SiltBall");
+        falling.tile_collide = true;
+        falling.wet = true;
+        falling.vel = Vec2::new(8.0, 4.0);
+        assert_eq!(wet_velocity(&falling, &w), Vec2::new(8.0, 4.0), "aiStyle 10 exempts");
+        // 440/449/606 `ai[1] == 1` is the `:17604` latch (also `:20456`).
+        for kind in [440u16, 449, 606] {
+            let mut p = defaulted(kind);
+            p.tile_collide = true;
+            p.wet = true;
+            p.vel = Vec2::new(8.0, 4.0);
+            p.ai[1] = 1.0;
+            assert!(update_position_skips(&p), "kind {kind}: latch is in the skip list");
+            assert_eq!(
+                wet_velocity(&p, &w),
+                Vec2::new(8.0, 4.0),
+                "kind {kind}: the ai[1] latch exempts"
+            );
+            // Unlatched (ai[1] == 0) it drags normally.
+            p.ai[1] = 0.0;
+            assert_eq!(
+                wet_velocity(&p, &w),
+                Vec2::new(4.0, 2.0),
+                "kind {kind}: unlatched drags"
+            );
+        }
+        // 580/640 `localAI[1] > 0` latch.
+        for kind in [580u16, 640] {
+            let mut p = defaulted(kind);
+            p.tile_collide = true;
+            p.wet = true;
+            p.vel = Vec2::new(8.0, 4.0);
+            p.local_ai[1] = 1.0;
+            assert_eq!(
+                wet_velocity(&p, &w),
+                Vec2::new(8.0, 4.0),
+                "kind {kind}: localAI[1] > 0 exempts"
+            );
+            p.local_ai[1] = 0.0;
+            assert_eq!(
+                wet_velocity(&p, &w),
+                Vec2::new(4.0, 2.0),
+                "kind {kind}: localAI[1] == 0 drags"
+            );
+        }
+        // 466 (CULTIST_LIGHTNING_ORB_ARC) with localAI[1] == 1 is latched;
+        // `:5436` sets ignoreWater = true, so in vanilla it never gets wet
+        // (wet_block leaves wet false) — the wet = true below is synthetic.
+        let mut orb = defaulted(466);
+        assert!(orb.ignore_water, "466 SetDefaults ignoreWater = true");
+        wet_block(&mut orb, &w);
+        assert!(!orb.wet, "466 never turns wet");
+        let mut p = defaulted(466);
         p.tile_collide = true;
         p.wet = true;
         p.local_ai[1] = 1.0;
@@ -1139,18 +1225,39 @@ mod tests {
         let got = wet_velocity(&p, &w);
         assert_eq!(got.x, 0.0, "the blocked x keeps its full post-collision value (0)");
         assert_eq!(got.y, 1.0, "the unblocked y scales ×0.5 (2 → 1)");
-        // The dry A/B: the same slot dry integrates the full post-collision
-        // velocity (0,2) — the wet arm differs ONLY by the y factor.
+        // The dry A/B: the C# dry `HandleMovement` still runs
+        // `Collision.TileCollision` (`Projectile.cs:17865`), which blocks x
+        // at the wall face → (0,2). The dry helper itself is a passthrough
+        // of p.vel (no probe), so the caller's dry collision is mirrored here.
+        let (cw, ch, ox, oy) = get_collision_params(&p);
+        let dry_tc = crate::collision::tile_collision(
+            &w,
+            [p.pos.x + ox, p.pos.y + oy],
+            [p.vel.x, p.vel.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        assert_eq!(
+            Vec2::new(dry_tc.vel[0], dry_tc.vel[1]),
+            Vec2::new(0.0, 2.0),
+            "dry TileCollision: x blocked at the wall face"
+        );
         p.wet = false;
-        assert_eq!(wet_velocity(&p, &w), Vec2::new(6.0, 2.0), "dry: full velocity, no probe");
+        assert_eq!(
+            wet_velocity(&p, &w),
+            Vec2::new(6.0, 2.0),
+            "dry helper: pre-collision passthrough, no probe"
+        );
     }
 
-    /// `:19941-19945` + `:17602-17603` — the kind-3 6×6 arm: the probe box
-    /// is `Center - (6,6) * 0.5` = `pos + (2,2)`, not the slot box. Flush
-    /// against the same wall face (rx = 480) the 10×10 box would resolve
-    /// `velocity.X = 0`; the 6×6 box (left 472, right 478) resolves
-    /// `velocity.X = 480 - 478 = 2` (the blocked-axis restore keeps it),
-    /// while the unblocked y scales ×0.5 (2 → 1).
+    /// `:19941-19945` + `:17602-17603` — the kind-3 6×6 arm: the Shuriken
+    /// (kind 3, 22×22, aiStyle 2, `:843-851`) probes `Center - (6,6) * 0.5`
+    /// = `pos + (8,8)`, not the slot box. At pos.x = 464 the probe box is
+    /// (472..478, 1624..1630), 2 px left of the wall face (rx = 480): the
+    /// 6×6 box resolves `velocity.X = 480 - 478 = 2` (the blocked-axis
+    /// restore keeps it), while the unblocked y scales ×0.5 (2 → 1).
     #[test]
     fn s1_p_i57_kind_3_probes_the_6x6_collision_box() {
         let mut w = World::new("wall".into(), 200, 200);
@@ -1161,13 +1268,14 @@ mod tests {
                 w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
         }
-        let mut p = shot(3);
+        let mut p = defaulted(3);
+        assert_eq!((p.w, p.h, style_of(3)), (22.0, 22.0, 2), "the Shuriken defaults");
         p.tile_collide = true;
         p.wet = true;
-        p.pos = Vec2::new(470.0, 101.0 * 16.0);
+        p.pos = Vec2::new(464.0, 101.0 * 16.0);
         p.vel = Vec2::new(6.0, 2.0);
         let got = wet_velocity(&p, &w);
-        assert_eq!(got.x, 2.0, "the 6×6 box's blocked x: 480 - (470 + 2 + 6)");
+        assert_eq!(got.x, 2.0, "the 6×6 box's blocked x: 480 - (464 + 8 + 6)");
         assert_eq!(got.y, 1.0, "the unblocked y scales ×0.5 (2 → 1)");
     }
 

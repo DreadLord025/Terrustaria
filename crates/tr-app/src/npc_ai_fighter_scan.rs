@@ -636,9 +636,64 @@ pub(crate) fn fighter_obstacle_scan_g(
                 if npc.vy == 0.0 && flag6 && npc.ai[3] == 1.0 {
                     npc.vy = -5.0;
                 }
-                // `:60149-60203` — the expert-mode / type-586 hop: skipped
-                // (no expertMode flag, 586 has no port kind — the S1-D-3z
-                // module docs; the -7.9 platform hop is inside the gate).
+                // `:60844-60898` — the Expert/Master / type-586 proximity hop.
+                // `Main.expertMode` is `npc_expert_mode(world)` (Classic +
+                // For-the-Worthy included); the target's rect is the stamped
+                // `target_rect` (width/height) with the exact `player_center`
+                // supplying Top/Bottom/Center. Type 586 has no port kind, the
+                // ladder stays verbatim for its landing.
+                if npc.vy == 0.0 && (crate::npc::npc_expert_mode(world) || t == 586) {
+                    let (rw, rh) = (npc.target_rect.2 as f32, npc.target_rect.3 as f32);
+                    let ptop = player_center.1 - rh * 0.5;
+                    let pbottom = ptop + rh;
+                    let px = player_center.0 - rw * 0.5;
+                    let ccx = npc.x + (w as i32 / 2) as f32;
+                    if pbottom < npc.y
+                        && (ccx - player_center.0).abs() < rw * 3.0
+                        && crate::projectile::can_hit(world, npc.x, npc.y, w, h, px, ptop, rw, rh)
+                    {
+                        if t == 586 {
+                            let num205 = ((npc.y + h - 16.0 - pbottom) / 16.0) as i32;
+                            if num205 < 14
+                                && crate::projectile::can_hit(
+                                    world, npc.x, npc.y, w, h, px, ptop, rw, rh,
+                                )
+                            {
+                                npc.vy = if num205 < 7 {
+                                    -8.8
+                                } else if num205 < 8 {
+                                    -9.2
+                                } else if num205 < 9 {
+                                    -9.7
+                                } else if num205 < 10 {
+                                    -10.3
+                                } else if num205 < 11 {
+                                    -10.6
+                                } else {
+                                    -11.0
+                                };
+                            }
+                        }
+                        if npc.vy == 0.0 {
+                            let num206 = 6i32;
+                            if pbottom > npc.y - num206 as f32 * 16.0 {
+                                npc.vy = -7.9;
+                            } else {
+                                let num207 = (ccx / 16.0) as i32;
+                                let num208 = ((npc.y + h) / 16.0) as i32 - 1;
+                                for num209 in (num208 - num206 + 1..=num208).rev() {
+                                    if world
+                                        .tile(num207, num209)
+                                        .is_some_and(|c| nactive(c) && td::SET_PLATFORMS.has(c.kind))
+                                    {
+                                        npc.vy = -7.9;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // `:60205-60257` — the charge hop: grounded, inside the
             // 100×50 window, moving with the facing at >= 1: vx ×2 (cap
@@ -661,9 +716,34 @@ pub(crate) fn fighter_obstacle_scan_g(
                     npc.net_update = true;
                 }
             }
-            // `:60258-60261` — the type-120 rising ×1.1 (no port kind).
-            // `:60262-60272` — the type-287 dash (no port kind).
-            // `:60273-60277` — the type-460 rising boost (no port kind).
+            // `:60953-60956` — the type-120 rising ×1.1 (no port kind).
+            if t == 120 && npc.vy < 0.0 {
+                npc.vy *= 1.1;
+            }
+            // `:60957-60962` — the type-287 (BoneLee) grounded 150×50 dash.
+            if t == 287 && npc.vy == 0.0 {
+                let (px, py) = (npc.x + (w as i32 / 2) as f32, npc.y + (h as i32 / 2) as f32);
+                let (tx, ty) = player_center;
+                if (px - tx).abs() < 150.0
+                    && (py - ty).abs() < 50.0
+                    && ((npc.facing > 0 && npc.vx >= 1.0) || (npc.facing < 0 && npc.vx <= -1.0))
+                {
+                    npc.vx = 8.0 * npc.facing as f32;
+                    npc.vy = -4.0;
+                    npc.net_update = true;
+                }
+            }
+            // `:60963-60967` — the type-287 rising boost (fires on the same
+            // tick right after the dash: vx ×1.2, vy ×1.1).
+            if t == 287 && npc.vy < 0.0 {
+                npc.vx *= 1.2;
+                npc.vy *= 1.1;
+            }
+            // `:60968-60972` — the type-460 rising boost (no port kind).
+            if t == 460 && npc.vy < 0.0 {
+                npc.vx *= 1.3;
+                npc.vy *= 1.1;
+            }
         }
     } else if flag8 {
         // `:60280-60284` — no floor under the body: the bash counters

@@ -355,7 +355,7 @@ impl TileAnimator {
         self.step_ge_ge(228, 5, 3); // Main.cs:19053-19060
         self.step_ge_ge(405, 5, 8); // Main.cs:19061-19068
         self.step_ge_ge(406, 8, 6); // Main.cs:19069-19076
-        self.step_ge_ge(452, 5, 15); // Main.cs:19077-19084
+        self.step_ge_ge(452, 5, 15); // Main.cs:19357-19362
         self.step_ge_ge(455, 5, 6); // Main.cs:19085-19092
         self.step_ge_ge(499, 5, 8); // Main.cs:19093-19100
         self.step_ge_ge(129, 8, 6); // Main.cs:19101-19108

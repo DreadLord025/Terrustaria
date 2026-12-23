@@ -1894,6 +1894,11 @@ NAME_OVERRIDES = {
     573: "Music Box (Underground Hallow)",
     574: "Music Box (Boss 3)",
     575: "Soul of Flight",
+    856: "Unicorn on a Stick",
+    857: "Sandstorm in a Bottle",
+    860: "Charm of Myths",
+    866: "Pharaoh's Robe",
+    869: "Tam O' Shanter",
 }
 
 
@@ -3318,8 +3323,8 @@ SPOT_CHECKS = [
     (3061, [
         ("rare", 5, "Item.cs:27681 rare = 5"),
         ("value", 200000, "Item.cs:27682 buyPrice(0,20) = 20 gold"),
-        ("width", 30, "Item.cs:27678 width = 30"),
-        ("height", 30, "Item.cs:27679 height = 30"),
+        ("width", 30, "legacy 1.4.5.8 width = 30 (not in 1.4.6.2 Item.cs; see ItemDef::width)"),
+        ("height", 30, "legacy 1.4.5.8 height = 30"),
         ("accessory", True, "Item.cs:27680 accessory = true"),
     ]),
     (25, [
@@ -3378,8 +3383,8 @@ SPOT_CHECKS = [
         ("use_time", 17, "Item.cs:1716 useTime = 17"),
         ("use_animation", 17, "Item.cs:1715 useAnimation = 17"),
         ("value", 300, "Item.cs:1721 value = 300"),
-        ("width", 14, "Item.cs:1718 width = 14"),
-        ("height", 24, "Item.cs:1719 height = 24"),
+        ("width", 14, "legacy 1.4.5.8 width = 14 (not in 1.4.6.2 Item.cs; see ItemDef::width)"),
+        ("height", 24, "legacy 1.4.5.8 height = 24"),
     ]),
     # 4254 is a golf BALL, not a hook — DefaultToGolfBall (Item.cs:35444-35460)
     # sets its own timings; the projHook zeroing (Item.cs:48893-48898) applies

@@ -1,126 +1,128 @@
 //! The aiStyle-70 family — the Detonating Bubble (`NPC.AI()`'s
-//! `else if (this.aiStyle == 70)` arm, `NPC.cs:34884-34957`). S1-D-3,
+//! `else if (this.aiStyle == 70)` arm, `NPC.cs:35247-35320`). S1-D-3,
 //! aiStyle-70 round, CODE-ONLY MODE (no compiler invoked; the witness
 //! tests below are written, not run).
 //!
 //! ## Family identity (verified from the C#)
 //!
 //! Exactly ONE `SetDefaults` row sets `aiStyle = 70` in `NPC.cs`: the
-//! Detonating Bubble 371 (`NPCID.DetonatingBubble`, `ID/NPCID.cs:11419`,
-//! row `NPC.cs:13719-13733`). The arm has NO per-type branch — it is a
-//! single-kind machine. (`Projectile.cs:4861`'s `aiStyle = 70` is the
+//! Detonating Bubble 371 (`NPCID.DetonatingBubble`, `ID/NPCID.cs:11813`,
+//! row `NPC.cs:13759-13773`). The arm has NO per-type branch — it is a
+//! single-kind machine. (`Projectile.cs:4896`'s `aiStyle = 70` is the
 //! Flairon Bubble PROJECTILE, a different system, ported as
 //! `projectile.rs::ai_flairon_bubble` since S1-D-4b-1 — NOT touched
 //! here.) The bubble is Duke Fishron's hazard: spawned from
-//! `AI_069_DukeFishron`'s phase 3 (`NPC.cs:49246`, target left 255) and
-//! phase 7 (`:49477-49481`, target + velocity preset and `ai[3]` rolled
+//! `AI_069_DukeFishron`'s phase 3 (`NPC.cs:49825-49833`, target left 255) and
+//! phase 7 (`:50050-50068`, target + velocity preset and `ai[3]` rolled
 //! AT THE SPAWN SITE with `Next(80, 121)` — see the RNG section).
 //!
 //! The machine: a wind-blown homing bubble. On the first tick
 //! (`target == 255`) it picks a target, rolls its scale `ai[3]` in
 //! [0.80, 1.20] and its launch speed in [11, 17.66], and launches at the
-//! player with a ±100-px jitter (`:34886-34893`). Every tick it blends
-//! its velocity toward the target 40:20 (`:34894-34895`), copies
+//! player with a ±100-px jitter (`:35249-35256`). Every tick it blends
+//! its velocity toward the target 40:20 (`:35257-35258`), copies
 //! `ai[3]` to `scale`, pins `alpha` to 50 (the `-= 30` + `< 50` clamp
-//! are DEAD — the unconditional `alpha = 50` follows, `:34897-34902`),
-//! then blends in the wind and a per-axis jitter 50:1 (`:34903-34904`)
-//! and dampens a fall by 0.04 (`:34905-34908`). The fuse: while
+//! are DEAD — the unconditional `alpha = 50` follows, `:35260-35265`),
+//! then blends in the wind and a per-axis jitter 50:1 (`:35266-35267`)
+//! and dampens a fall by 0.04 (`:35268-35271`). The fuse: while
 //! `ai[0] == 0` a 40-px-expanded box scan arms the detonation when any
-//! live player intersects (`:34909-34928`), else `ai[1]` counts up to
-//! 150 (`:34929-34937`); once `ai[0] == 1`, `ai[1]` counts down from 4
+//! live player intersects (`:35272-35291`), else `ai[1]` counts up to
+//! 150 (`:35292-35300`); once `ai[0] == 1`, `ai[1]` counts down from 4
 //! and at 0 the bubble dies — `life = 0`, `HitEffect()`,
-//! `active = false`, EARLY RETURN (`:34938-34948`). While `justHit` or
-//! detonating it becomes unhittable and grows to a 100×100 box centred
-//! on its old centre, with `EncourageDespawn(3)` (`:34949-34956`).
-//! A STRUCK bubble does not die instantly: `checkDead`'s 371 arm
-//! (`:78046-78051`) re-arms `ai[0] = 1`/`ai[1] = 4` and
-//! `PrepareForDeathAnimation` (`:78032-78038`) restores full life —
-//! the strike starts the same 4-tick countdown.
+//! `active = false`, EARLY RETURN (`:35301-35311`). While `justHit` or
+//! detonating it becomes unhittable and grows to a 100×100 box placed at its
+//! old top-left minus (50, 50), with `EncourageDespawn(3)` (`:35312-35319`).
+//! A STRUCK bubble dies on the strike tick: `checkDead`'s 371 arm
+//! (`:79002-79007`) re-arms `ai[0] = 1`/`ai[1] = 4` and
+//! `PrepareForDeathAnimation` (`:78988-78994`) restores full life, but the
+//! arm has NO `return`: the shared death tail (DeathSound NPCDeath3,
+//! NPCLoot, `active = false`) runs and deactivates the slot in the same
+//! call — no surviving 4-tick fuse after a strike.
 //!
 //! ## RNG order (by construction)
 //!
 //! [`ai_style70`] takes the `Main.rand` analogue and draws, in C#
 //! order:
-//! 1. ONLY when `target == 255` (`:34886`): `TargetClosest()` FIRST
-//!    (RNG-free — `NPC.cs:77652-77781`, the `npc_target.rs` port), then
-//!    `Next(80, 121)` (`:34889`, the scale), `Next(165, 265)` (`:34890`,
+//! 1. ONLY when `target == 255` (`:35249`): `TargetClosest()` FIRST
+//!    (RNG-free — `NPC.cs:78605-78619`, the `npc_target.rs` port), then
+//!    `Next(80, 121)` (`:35252`, the scale), `Next(165, 265)` (`:35253`,
 //!    the speed), `Next(-100, 101)` X then `Next(-100, 101)` Y
-//!    (`:34891`, the jitter — C# evaluates the `Vector2` ctor arguments
+//!    (`:35254`, the jitter — C# evaluates the `Vector2` ctor arguments
 //!    left to right). FOUR draws, then `netUpdate = true`.
 //!    Short-circuit gate: the phase-7 Fishron spawn presets `target`
-//!    and `ai[3]` (`:49478-49481`, its OWN `Next(80, 121)` at the spawn
+//!    and `ai[3]` (`:50062-50066`, its OWN `Next(80, 121)` at the spawn
 //!    site), so those bubbles never run this block — the four draws
 //!    never happen for them.
 //! 2. EVERY tick, including the detonation tick (the draws precede the
 //!    state machine and its early return): `Next(-10, 11)` for the wind
-//!    X blend (`:34903`), then `Next(-10, 11)` for the Y blend
-//!    (`:34904`). TWO draws.
+//!    X blend (`:35266`), then `Next(-10, 11)` for the Y blend
+//!    (`:35267`). TWO draws.
 //!
 //! Everything else in the family's per-tick path is RNG-free:
-//! `EncourageDespawn` (`NPC.cs:7249-7256`), the box scan, the fuse, the
+//! `EncourageDespawn` (`NPC.cs:7283-7290`), the box scan, the fuse, the
 //! grow arm, `checkDead`/`PrepareForDeathAnimation`
-//! (`:78032-78051` — `SetStrikePhaseChange` `:90695-90701` is
+//! (`:78988-79007` — `SetStrikePhaseChange` `:91951-91957` is
 //! `netMode == 1`-only, inert in single-player), and
 //! `UpdateNPC_CastLights` has NO arm covering 371 (the light arms are
-//! 160 / 254..261+634/635 / 209 / …, `:92343-92409`) — the bubble
+//! 160 / 254..261+634/635 / 209 / …, `:93610-93693`) — the bubble
 //! lights nothing and draws nothing there.
 //!
-//! The detonation's `HitEffect()` (`:34944`, defaults hitDirection 0,
-//! dmg 10.0) reaches the 371 arm (`NPC.cs:84229-84256`): a tracked
-//! sound (`PlaySound(4, x, y, 3)`, `:84231` — the tracked-sound seam,
+//! The detonation's `HitEffect()` (`:35307`, defaults hitDirection 0,
+//! dmg 10.0) reaches the 371 arm (`NPC.cs:85340-85368`): a tracked
+//! sound (`PlaySound(4, x, y, 3)`, `:85342` — the tracked-sound seam,
 //! skipped) and, only when `life <= 0`, a 60-dust type-212 burst. The
 //! dust system is unported (S1-E-2/S1-E-3, other branches), so the arm
 //! is skipped WHOLESALE — the `npc_lights.rs`/spore precedent: the
 //! `Main.rand` stream stays untouched. [`bubble_hit_effect_plan`]
 //! ports the branch structure only (no RNG parameter, no draws). For
 //! the wiring wave, the arm's per-dust draw order is: `NextDouble()`
-//! then `Next(24, 41)` (`:84238` — the `vector18` pair is DEAD CODE,
+//! then `Next(24, 41)` (`:85349` — the `vector18` pair is DEAD CODE,
 //! computed and never read, but the draws HAPPEN), the `Dust.NewDust`
-//! internals (`:84239`), `Next(45, 91)` only for dusts 30..59
-//! (`:84243-84250`), and `NextDouble()` for the HSL hue (`:84251`).
+//! internals (`:85350`), `Next(45, 91)` only for dusts 30..59
+//! (`:85354-85361`), and `NextDouble()` for the HSL hue (`:85362`).
 //! The generic `HitEffect` prologue is inert for 371 (no townNPC, no
 //! daybreak, none of the 686/690/594/661 types) and the final
-//! else-chain returns at `:89813-89815` (`type != 156`) — no generic
+//! else-chain returns at `:91073-91075` (`type != 156`) — no generic
 //! dust either.
 //!
 //! ## Wiring seams (deferred — the BlazingWheel/spore precedent)
 //!
-//! `NpcKind::DetonatingBubble` exists (`npc.rs:1281`; `npc/data.rs:6324`
+//! `NpcKind::DetonatingBubble` exists (`npc.rs:1246`; `npc/data.rs:6671`
 //! maps it to aiStyle 70) and the axis IS claimed: `update_style_axis`'s
-//! `70 =>` arm (`npc.rs:8942`) routes to `ai_070_bubble`
-//! (`npc.rs:13748`), with the direct-kind arm in `update_kind_ai`
-//! (`npc.rs:16592`). What stays deferred is the seam list below; the
+//! `70 =>` arm (`npc.rs:9600`) routes to `ai_070_bubble`
+//! (`npc.rs:14974`), with the direct-kind arm in `update_kind_ai`
+//! (`npc.rs:18204`). What stays deferred is the seam list below; the
 //! consts and the hit-effect plan remain read/test seams:
 //! * `Npc` has no `justHit` field (the C# sets it in `StrikeNPC`
-//!   `:81274` and clears it at the `UpdateNPC` tail `:90516`) — the
+//!   `:82258` and clears it at the `UpdateNPC` tail `:91755`) — the
 //!   wiring caller passes it as a parameter.
 //! * `Main.windSpeedCurrent` rides `tr_core::wind::Wind::speed_current`;
 //!   the caller passes the value (no `Wind` dependency here).
 //! * The detonation sets `hp = 0` and returns
 //!   [`Style70Outcome::detonated`]; the caller owes the `HitEffect()`
 //!   death arm (the plan below) and the slot deactivation (the C#
-//!   `active = false` + `return`, `:34945-34946` — no `checkDead` on
+//!   `active = false` + `return`, `:35308-35309` — no `checkDead` on
 //!   this path). The grow/despawn tail did NOT run on that tick.
 //! * A strike's death resolution goes through [`bubble_check_dead`]
-//!   (the `checkDead` 371 arm + `PrepareForDeathAnimation`), NOT
-//!   through the sim's retain — the bubble survives the strike at full
-//!   life and detonates 4 ticks later.
-//! * `FindFrame`'s case 371 (`NPC.cs:72138-72142`) pins `frame.Y` to
-//!   row 1 every call; `Main.npcFrameCount[371] = 2` (`Main.cs:67121`,
-//!   the 370-379 row `8, 2, 4, 4, 4, 4, 2, 2, 4, 12` of the `:67082`
+//!   (the `checkDead` 371 arm + `PrepareForDeathAnimation` + the shared
+//!   death tail): the arm has NO `return`, so the bubble is deactivated
+//!   on the strike tick and never runs the 4-tick fuse afterwards.
+//! * `FindFrame`'s case 371 (`NPC.cs:73084-73088`) pins `frame.Y` to
+//!   row 1 every call; `Main.npcFrameCount[371] = 2` (`Main.cs:2086`,
+//!   the 370-379 row `8, 2, 4, 4, 4, 4, 2, 2, 4, 12` of the `:2047`
 //!   array). The consts pin both; the wiring caller sets `frame = 1`.
 //! * The C# `alpha` is an `int` and `alpha -= 30` can go negative; the
 //!   port's `u8` saturates — moot, the unconditional `alpha = 50`
-//!   (`:34902`) overwrites both paths every tick.
+//!   (`:35265`) overwrites both paths every tick.
 //! * `Vector2.Normalize` on a zero vector is NaN in XNA; the port mirrors
 //!   that with the unguarded `normalize_xna` (the style74 convention), so
 //!   an exact centre overlap yields the same NaN velocity as the C#
-//!   (`NPC.cs:34891`, `:34894`).
+//!   (`NPC.cs:35254`, `:35257`).
 //! * Difficulty: 371 is in `NPCID.Sets.NeedsExpertScaling` AND
-//!   `Sets.ProjectileNPC` (`ID/NPCID.cs:10447-10448`), so `ScaleStats`
-//!   runs but the `lifeMax < 6` bump is skipped (`:18160-18163` — the
+//!   `Sets.ProjectileNPC` (`ID/NPCID.cs:4803, 4805`), so `ScaleStats`
+//!   runs but the `lifeMax < 6` bump is skipped (`:18204-18207` — the
 //!   1-HP life survives) and the expert damage factor is 0.75 with
-//!   lifeMax untouched (`:18417-18424`, the `type != 371` gate). The
+//!   lifeMax untouched (`:18461-18468`, the `type != 371` gate). The
 //!   port is single-difficulty normal; the wiring wave carries the
 //!   expert rows.
 //!
@@ -139,17 +141,17 @@ use tr_core::{UnifiedRandom, World};
 
 /// XNA `Vector2.Normalize()` — UNGUARDED: a zero vector gives NaN,
 /// exactly like the C# (the style74 `normalize_xna` precedent). The arm's
-/// launch (`NPC.cs:34891`) and per-tick homing (`:34894`) reads are the
+/// launch (`NPC.cs:35254`) and per-tick homing (`:35257`) reads are the
 /// two sites.
 fn normalize_xna(v: Vec2) -> Vec2 {
     let n = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
     Vec2::new(v.x * n, v.y * n)
 }
 
-/// The Detonating Bubble's `SetDefaults` row (`NPC.cs:13719-13733`),
+/// The Detonating Bubble's `SetDefaults` row (`NPC.cs:13759-13773`),
 /// verbatim. Fields the row does not write keep the `SetDefaults`
-/// stock values (`npcSlots` 1f `:8510`, `value` 0f `:8544`, `scale` 1f
-/// `:8536`, `alpha` starts 0 `:8525` then the row writes 255).
+/// stock values (`npcSlots` 1f `:8550`, `value` 0f `:8584`, `scale` 1f
+/// `:8576`, `alpha` starts 0 `:8565` then the row writes 255).
 pub struct BubbleDefaults {
     pub width: i32,
     pub height: i32,
@@ -157,9 +159,9 @@ pub struct BubbleDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit3` (`ID/SoundID.cs:1259`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit3` (`ID/SoundID.cs:166`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath3` (`ID/SoundID.cs:1317`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath3` (`ID/SoundID.cs:282`).
     pub death_sound: (i32, i32),
     pub no_gravity: bool,
     pub no_tile_collide: bool,
@@ -167,7 +169,7 @@ pub struct BubbleDefaults {
     pub alpha: u8,
 }
 
-/// `NPC.cs:13719-13733` — `else if (this.type == 371)`.
+/// `NPC.cs:13759-13773` — `else if (this.type == 371)`.
 pub const DETONATING_BUBBLE: BubbleDefaults = BubbleDefaults {
     width: 36,
     height: 36,
@@ -183,32 +185,32 @@ pub const DETONATING_BUBBLE: BubbleDefaults = BubbleDefaults {
     alpha: 255,
 };
 
-/// `Main.npcFrameCount[371]` = 2 (`Main.cs:67121`, the 370-379 row of
-/// the `:67082` array).
+/// `Main.npcFrameCount[371]` = 2 (`Main.cs:2086`, the 370-379 row of
+/// the `:2047` array).
 pub const DETONATING_BUBBLE_FRAME_COUNT: u32 = 2;
 
-/// `FindFrame`'s case 371 (`NPC.cs:72138-72142`): `frame.Y = num` —
+/// `FindFrame`'s case 371 (`NPC.cs:73084-73088`): `frame.Y = num` —
 /// always row 1, never animated.
 pub const DETONATING_BUBBLE_FRAME_ROW: u32 = 1;
 
 /// The arm's per-tick side effects beyond the NPC state — the wiring
 /// seams (module docs).
 pub struct Style70Outcome {
-    /// The fuse ran out (`:34941-34946`): `hp` is already 0; the caller
+    /// The fuse ran out (`:35304-35309`): `hp` is already 0; the caller
     /// owes the `HitEffect()` death arm ([`bubble_hit_effect_plan`])
     /// and the slot deactivation. The grow/despawn tail did NOT run
     /// this tick (the C# `return`s before it).
     pub detonated: bool,
 }
 
-/// One fixed step of the aiStyle-70 arm (`NPC.cs:34884-34957`), in C#
+/// One fixed step of the aiStyle-70 arm (`NPC.cs:35247-35320`), in C#
 /// order. Draws the `Main.rand` stream exactly as the module docs
 /// enumerate: four draws on the `target == 255` init tick, two every
 /// tick.
 ///
-/// `players` feeds `TargetClosest()` (`:34888`, faceTarget true)
-/// through the shared `npc_target.rs` port (`NPC.cs:77652-77781`) and
-/// the proximity scan (`:34917-34927` — the C# walks all 255
+/// `players` feeds `TargetClosest()` (`:35251`, faceTarget true)
+/// through the shared `npc_target.rs` port (`NPC.cs:78605-78619`) and
+/// the proximity scan (`:35280-35290` — the C# walks all 255
 /// `Main.player` slots; the port walks the live candidate list).
 /// `wind_speed_current` is `Main.windSpeedCurrent`; `just_hit` is the
 /// C# `this.justHit` (the `Npc` field seam); `ticker` is
@@ -222,15 +224,15 @@ pub fn ai_style70(
     ticker: u64,
     rng: &mut UnifiedRandom,
 ) -> Style70Outcome {
-    // `:34886-34893` — the one-shot init, gated on the unset target.
+    // `:35249-35256` — the one-shot init, gated on the unset target.
     if npc.target == 255 {
-        // `:34888` — TargetClosest() FIRST (RNG-free).
+        // `:35251` — TargetClosest() FIRST (RNG-free).
         target_closest(npc, world, players, true, 70, ticker);
-        // `:34889` — ai[3] = Next(80, 121) / 100f.
+        // `:35252` — ai[3] = Next(80, 121) / 100f.
         npc.ai[3] = rng.next_range(80, 121) as f32 / 100.0;
-        // `:34890` — num1009 = Next(165, 265) / 15f.
+        // `:35253` — num1009 = Next(165, 265) / 15f.
         let speed = rng.next_range(165, 265) as f32 / 15.0;
-        // `:34891` — Normalize(playerCenter - ourCenter + jitter) *
+        // `:35254` — Normalize(playerCenter - ourCenter + jitter) *
         // speed; the jitter draws X then Y (ctor argument order).
         let (cx, cy) = npc.center();
         let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
@@ -245,10 +247,10 @@ pub fn ai_style70(
         let launch = normalize_xna(pc - Vec2::new(cx, cy) + jitter) * speed;
         npc.vx = launch.x;
         npc.vy = launch.y;
-        // `:34892`.
+        // `:35255`.
         npc.net_update = true;
     }
-    // `:34894-34895` — the 40:20 homing blend toward the target.
+    // `:35257-35258` — the 40:20 homing blend toward the target.
     let (cx, cy) = npc.center();
     let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let aim = normalize_xna(Vec2::new(
@@ -258,38 +260,38 @@ pub fn ai_style70(
     let blended = (Vec2::new(npc.vx, npc.vy) * 40.0 + aim * 20.0) / 41.0;
     npc.vx = blended.x;
     npc.vy = blended.y;
-    // `:34896` — scale rides the rolled ai[3].
+    // `:35259` — scale rides the rolled ai[3].
     npc.scale = npc.ai[3];
-    // `:34897-34901` — the fade + clamp (DEAD: overwritten below; the
+    // `:35260-35264` — the fade + clamp (DEAD: overwritten below; the
     // u8 saturates where the C# int could go negative — module docs).
     npc.alpha = npc.alpha.saturating_sub(30);
     if npc.alpha < 50 {
         npc.alpha = 50;
     }
-    // `:34902` — the unconditional pin.
+    // `:35265` — the unconditional pin.
     npc.alpha = 50;
-    // `:34903` — the wind X blend, 50:1, with the jitter draw.
+    // `:35266` — the wind X blend, 50:1, with the jitter draw.
     npc.vx = (npc.vx * 50.0
         + wind_speed_current * 2.0
         + rng.next_range(-10, 11) as f32 * 0.1)
         / 51.0;
-    // `:34904` — the Y blend against the -0.25 buoyancy, 50:1.
+    // `:35267` — the Y blend against the -0.25 buoyancy, 50:1.
     npc.vy = (npc.vy * 50.0 + -0.25 + rng.next_range(-10, 11) as f32 * 0.2) / 51.0;
-    // `:34905-34908` — a falling bubble dampens (strict > 0).
+    // `:35268-35271` — a falling bubble dampens (strict > 0).
     if npc.vy > 0.0 {
         npc.vy -= 0.04;
     }
-    // `:34909-34928` — the proximity fuse: the 40-px-expanded box.
+    // `:35272-35291` — the proximity fuse: the 40-px-expanded box.
     if npc.ai[0] == 0.0 {
         let (w, h) = npc.size();
         let (wi, hi) = (w as i32, h as i32);
-        // `:34912-34916` — getRect() truncates the position
-        // (`NPC.cs:90025-90028`); the halves are INT division.
+        // `:35275-35279` — getRect() truncates the position
+        // (`NPC.cs:91289-91292`); the halves are INT division.
         let rx = npc.x as i32 - (40 + wi / 2);
         let ry = npc.y as i32 - (40 + hi / 2);
         let rw = wi + 40 * 2;
         let rh = hi + 40 * 2;
-        // `:34917-34927` — the 255-slot walk; active && !dead only
+        // `:35280-35290` — the 255-slot walk; active && !dead only
         // (NO ghost check here), first intersecting slot wins.
         for p in players.iter() {
             if p.active && !p.dead {
@@ -308,7 +310,7 @@ pub fn ai_style70(
             }
         }
     }
-    // `:34929-34937` — the 150-tick natural fuse (no netUpdate here).
+    // `:35292-35300` — the 150-tick natural fuse (no netUpdate here).
     if npc.ai[0] == 0.0 {
         npc.ai[1] += 1.0;
         if npc.ai[1] >= 150.0 {
@@ -316,61 +318,73 @@ pub fn ai_style70(
             npc.ai[1] = 4.0;
         }
     }
-    // `:34938-34948` — the countdown; at zero the bubble dies and
+    // `:35301-35311` — the countdown; at zero the bubble dies and
     // RETURNS (the grow tail below never runs on this tick).
     if npc.ai[0] == 1.0 {
         npc.ai[1] -= 1.0;
         if npc.ai[1] <= 0.0 {
-            npc.hp = 0; // `:34943` — this.life = 0.
-            // `:34944-34946` — HitEffect() + active = false + return:
+            npc.hp = 0; // `:35306` — this.life = 0.
+            // `:35307-35309` — HitEffect() + active = false + return:
             // the caller's seam (the dust plan below; NO checkDead on
             // this path).
             return Style70Outcome { detonated: true };
         }
     }
-    // `:34949-34956` — struck or detonating: unhittable, grown to
-    // 100×100 centred on the OLD centre, despawn window 3.
+    // `:35312-35319` — struck or detonating: unhittable, grown to
+    // 100×100 from the OLD top-left, despawn window 3.
     if just_hit || npc.ai[0] == 1.0 {
         npc.dont_take_damage = true;
-        let (cx, cy) = npc.center(); // the OLD box's centre (`:34952`).
-        // `:34953` — base.width = (base.height = 100).
+        // `:35315` — `position = Center` runs while width/height are
+        // still the OLD 36: getter + setter round-trip to the OLD
+        // top-left (a no-op), so capture the old position first.
+        let (old_x, old_y) = (npc.x, npc.y);
+        // `:35316` — base.width = (base.height = 100).
         npc.size_override = Some((100.0, 100.0));
-        // `:34954` — position = centre - (width/2, height/2), INT halves.
-        npc.x = cx - 50.0;
-        npc.y = cy - 50.0;
-        // `:34955` — EncourageDespawn(3) (RNG-free, only lowers).
+        // `:35317` — position = old position - (width/2, height/2).
+        npc.x = old_x - 50.0;
+        npc.y = old_y - 50.0;
+        // `:35318` — EncourageDespawn(3) (RNG-free, only lowers).
         npc.encourage_despawn(3);
     }
     Style70Outcome { detonated: false }
 }
 
-/// `NPC.checkDead`'s 371 arm (`NPC.cs:78046-78051`) +
-/// `PrepareForDeathAnimation` (`:78032-78038`): a struck bubble does
-/// NOT die — the strike arms the 4-tick detonation and restores full
-/// life. Call when the strike resolved `life <= 0` (the `checkDead`
-/// gate `:78042`; `realLife` is -1 for the bubble, the `active` term is
-/// the caller's). `SetStrikePhaseChange` (`:78037`, `:90695-90701`) is
+/// `NPC.checkDead`'s 371 arm (`NPC.cs:79002-79007`) +
+/// `PrepareForDeathAnimation` (`:78988-78994`): the arm re-arms the
+/// fuse and restores full life, then has NO `return` — execution
+/// falls through the shared `checkDead` tail (`noSpawnCycle` `:79093`,
+/// DeathSound `:79147-79150`, NPCLoot `:79179`, `active = false`
+/// `:79181`), so a struck bubble is deactivated on the STRIKE TICK
+/// (no surviving 4-tick fuse). Call when the strike resolved
+/// `life <= 0` (the `checkDead` gate `:78998-79001`; `realLife` is -1
+/// for the bubble, the `active` term is the caller's).
+/// `SetStrikePhaseChange` (`:78993`, `:91951-91957`) is
 /// `netMode == 1`-only — inert in single-player, not ported. RNG-free.
 pub fn bubble_check_dead(npc: &mut Npc) {
-    // `:78048-78049`.
+    // `:79004-79005` — ai[0] = 1, ai[1] = 4.
     npc.ai[0] = 1.0;
     npc.ai[1] = 4.0;
-    // `:78034-78036` — PrepareForDeathAnimation.
-    npc.hp = npc.max_hp;
+    // `:78990-78992` — PrepareForDeathAnimation: life = lifeMax,
+    // dontTakeDamage = true, netUpdate = true (the life write is
+    // superseded by the shared tail, `active = false`, `:79181`).
     npc.dont_take_damage = true;
     npc.net_update = true;
+    // The port's `active = false` stand-in is `hp <= 0`: the sim's
+    // death retain (`world_sim/npcs.rs`) drops the slot, plays the
+    // kind's DeathSound (`NPCDeath3`) and finds value 0 (no drops).
+    npc.hp = 0;
 }
 
-/// The `HitEffect` 371 arm's branch structure (`NPC.cs:84229-84256`) —
+/// The `HitEffect` 371 arm's branch structure (`NPC.cs:85340-85368`) —
 /// the documented visual skip (module docs): no sound is played, no
 /// dust is spawned and NO RNG is drawn (the whole arm is skipped, the
 /// spore precedent — the stream stays untouched).
 pub enum BubbleHitEffect {
     /// `life > 0`: the sound cue only (`PlaySound(4, x, y, 3)`,
-    /// `:84231` — the tracked-sound seam), no dust (`:84232` gate).
+    /// `:85342` — the tracked-sound seam), no dust (`:85343` gate).
     Hit,
     /// `life <= 0`: the sound cue + the 60-dust type-212 burst
-    /// (`:84235-84255`): each dust re-seeded on the 25-px ring × scale,
+    /// (`:85345-85366`): each dust re-seeded on the 25-px ring × scale,
     /// dusts 0..29 keep their `NewDust` speed redirected outward,
     /// dusts 30..59 ride `Next(45, 91) / 10f`, HSL hue
     /// 0.4 + NextDouble()×0.2, sat 0.9, lum 0.5, lerped 0.3 to white,
@@ -383,9 +397,9 @@ pub enum BubbleHitEffect {
 /// `life` is the C# `this.life` AT THE CALL (the fuse death passes 0
 /// after `life = 0`; a strike may pass a negative life).
 pub fn bubble_hit_effect_plan(life: i32) -> BubbleHitEffect {
-    // `:84232` — the dust gate; the sound plays either way.
+    // `:85343` — the dust gate; the sound plays either way.
     if life <= 0 {
-        // `:84235` — the flat 60-iteration loop.
+        // `:85346` — the flat 60-iteration loop.
         BubbleHitEffect::Death { dust_count: 60 }
     } else {
         BubbleHitEffect::Hit
@@ -416,7 +430,7 @@ mod tests {
     /// A bubble-shaped NPC: the fixture rides a placeholder kind with
     /// the C# box through `size_override`, the 1-HP life and the row's
     /// alpha 255 — the machine is kind-agnostic, and the kind wiring
-    /// (`NpcKind::DetonatingBubble`, `npc.rs:8942`) is not what these
+    /// (`NpcKind::DetonatingBubble`, `npc.rs:9600`) is not what these
     /// tests exercise.
     fn bubble(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
@@ -434,8 +448,8 @@ mod tests {
         World::new("t".into(), 64, 64)
     }
 
-    /// `NPC.cs:13719-13733` — the SetDefaults row, field by field;
-    /// `Main.cs:67121` the frame count; `:72138-72142` the pinned row.
+    /// `NPC.cs:13759-13773` — the SetDefaults row, field by field;
+    /// `Main.cs:2086` the frame count; `:73084-73088` the pinned row.
     #[test]
     fn the_defaults_row_matches_the_csharp() {
         let d = &DETONATING_BUBBLE;
@@ -454,7 +468,7 @@ mod tests {
         assert_eq!(DETONATING_BUBBLE_FRAME_ROW, 1);
     }
 
-    /// `NPC.cs:34886-34893` — the init tick draws EXACTLY four, in
+    /// `NPC.cs:35249-35256` — the init tick draws EXACTLY four, in
     /// order: Next(80,121), Next(165,265), Next(-100,101) X,
     /// Next(-100,101) Y — after the RNG-free TargetClosest. Witness:
     /// a twin stream replayed by hand must stay in lockstep.
@@ -472,7 +486,7 @@ mod tests {
         let speed_roll = twin.next_range(165, 265);
         let jx = twin.next_range(-100, 101);
         let jy = twin.next_range(-100, 101);
-        // ... then the two per-tick wind draws (:34903-34904).
+        // ... then the two per-tick wind draws (:35266-35267).
         let _wx = twin.next_range(-10, 11);
         let _wy = twin.next_range(-10, 11);
         assert_eq!(rng.next(), twin.next(), "stream lockstep after the init tick");
@@ -487,14 +501,14 @@ mod tests {
         // (The tick's blends moved the velocity on; pin the scale and
         // the netUpdate/target instead, the launch maths is pinned by
         // the homing test below.)
-        assert!(n.net_update, ":34892");
+        assert!(n.net_update, ":35255");
         assert_eq!(n.target, 0, "TargetClosest picked the live slot");
         assert_eq!(n.target_set_frame, 7, "the ticker stamp");
         let _ = launch;
     }
 
-    /// `NPC.cs:34886` — the short-circuit gate: a preset target (the
-    /// phase-7 Fishron spawn, `:49478-49481`) skips the whole init
+    /// `NPC.cs:35249` — the short-circuit gate: a preset target (the
+    /// phase-7 Fishron spawn, `:50062-50066`) skips the whole init
     /// block — only the two wind draws happen.
     #[test]
     fn a_preset_target_skips_the_init_draws() {
@@ -515,7 +529,7 @@ mod tests {
         assert_eq!(n.target_set_frame, 0, "TargetClosest never ran");
     }
 
-    /// `NPC.cs:34894-34895` — the homing blend is (v*40 + aim*20)/41,
+    /// `NPC.cs:35257-35258` — the homing blend is (v*40 + aim*20)/41,
     /// computed from the pre-wind velocity. With the target straight
     /// right and zero wind/jitter the maths is exact.
     #[test]
@@ -547,7 +561,7 @@ mod tests {
         assert!((n.vy - ey).abs() < 1e-5, "vy {ey} vs {}", n.vy);
     }
 
-    /// `NPC.cs:34896-34902` — scale copies ai[3]; alpha pins to 50
+    /// `NPC.cs:35259-35265` — scale copies ai[3]; alpha pins to 50
     /// from ANY start (the -= 30 / clamp pair is dead).
     #[test]
     fn the_scale_copies_ai3_and_alpha_pins_to_fifty() {
@@ -565,7 +579,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:34903-34908` — the wind term is windSpeedCurrent*2 in
+    /// `NPC.cs:35266-35271` — the wind term is windSpeedCurrent*2 in
     /// the X blend only; a falling bubble loses 0.04 AFTER the blend,
     /// a rising one does not.
     #[test]
@@ -589,7 +603,7 @@ mod tests {
         let wy = twin.next_range(-10, 11) as f32;
         let _ = ai_style70(&mut n, &w, &players, 0.5, false, 0, &mut rng);
         // GATE FIX (L-B): the hand arithmetic skipped the 40:20 homing
-        // blend (`:34894-34895` divides by 41 — even a zero aim decays
+        // blend (`:35257-35258` divides by 41 — even a zero aim decays
         // the velocity 40/41); the machine is the faithful C# order.
         let bx = (0.0f32 * 40.0 + aim.x * 20.0) / 41.0;
         let by = (51.0f32 * 40.0 + aim.y * 20.0) / 41.0;
@@ -612,7 +626,7 @@ mod tests {
         assert!((m.vy - ey2).abs() < 1e-5, "no -0.04 on a rise");
     }
 
-    /// `NPC.cs:34909-34928` — the proximity scan: the 36-box expanded
+    /// `NPC.cs:35272-35291` — the proximity scan: the 36-box expanded
     /// by 40 + half-size (58 per side, 116 wide) arms ai[0]=1/ai[1]=4,
     /// and the countdown block decrements to 3 the SAME tick.
     #[test]
@@ -628,7 +642,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(3);
         let _ = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
         assert_eq!(n.ai[0], 1.0);
-        assert_eq!(n.ai[1], 3.0, "4 then the same-tick -- (:34940)");
+        assert_eq!(n.ai[1], 3.0, "4 then the same-tick -- (:35303)");
         assert!(n.net_update);
         // Far player: no arm, the natural fuse counts.
         let far = [cand(3000.0, 3000.0)];
@@ -639,7 +653,7 @@ mod tests {
         let _ = ai_style70(&mut m, &w, &far, 0.0, false, 0, &mut rng);
         assert_eq!(m.ai[0], 0.0);
         assert_eq!(m.ai[1], 11.0);
-        // A dead player never arms it (:34920 — active && !dead).
+        // A dead player never arms it (:35283 — active && !dead).
         let mut dead = cand(1050.0, 1000.0);
         dead.dead = true;
         let mut k = bubble(1000.0, 1000.0);
@@ -649,7 +663,7 @@ mod tests {
         assert_eq!(k.ai[0], 0.0);
     }
 
-    /// `NPC.cs:34929-34937` — the natural fuse: ai[1] 149 → 150 arms
+    /// `NPC.cs:35292-35300` — the natural fuse: ai[1] 149 → 150 arms
     /// ai[0]=1/ai[1]=4 (then the same-tick decrement to 3); NO
     /// netUpdate on this path.
     #[test]
@@ -665,10 +679,10 @@ mod tests {
         let _ = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
         assert_eq!(n.ai[0], 1.0);
         assert_eq!(n.ai[1], 3.0);
-        assert!(!n.net_update, ":34934-34935 writes no netUpdate");
+        assert!(!n.net_update, ":35297-35298 writes no netUpdate");
     }
 
-    /// `NPC.cs:34938-34948` — the detonation: ai[1] 1 → 0 sets hp 0,
+    /// `NPC.cs:35301-35311` — the detonation: ai[1] 1 → 0 sets hp 0,
     /// flags the seam and RETURNS — the grow tail never runs.
     #[test]
     fn the_fuse_death_returns_before_the_grow_tail() {
@@ -687,7 +701,7 @@ mod tests {
         assert_eq!(n.hp, 0);
         assert_eq!(n.ai[1], 0.0);
         assert_eq!(n.size_override, Some((36.0, 36.0)), "no grow on the death tick");
-        assert!(!n.dont_take_damage, "the grow tail (:34951) never ran");
+        assert!(!n.dont_take_damage, "the grow tail (:35314) never ran");
         assert_eq!(n.despawn_timer, 120, "EncourageDespawn(3) never ran");
         // The two wind draws still happened BEFORE the state machine.
         let _wx = twin.next_range(-10, 11);
@@ -695,10 +709,11 @@ mod tests {
         assert_eq!(rng.next(), twin.next(), "the death tick draws two");
     }
 
-    /// `NPC.cs:34949-34956` — justHit OR ai[0]==1 grows the box to
-    /// 100×100 centred on the OLD centre and encourages despawn 3.
+    /// `NPC.cs:35312-35319` — justHit OR ai[0]==1 grows the box to
+    /// 100×100 from the OLD top-left (position = old - (50, 50)) and
+    /// encourages despawn 3.
     #[test]
-    fn the_grow_arm_centres_the_hundred_box_and_encourages_three() {
+    fn the_grow_arm_offsets_the_hundred_box_from_the_old_top_left_and_encourages_three() {
         let w = air();
         let players = [cand(3000.0, 3000.0)];
         for (just_hit, ai0) in [(true, 0.0f32), (false, 1.0), (true, 1.0)] {
@@ -713,9 +728,10 @@ mod tests {
             assert!(!out.detonated);
             assert!(n.dont_take_damage, "({just_hit},{ai0})");
             assert_eq!(n.size_override, Some((100.0, 100.0)));
-            // Old centre (1018, 1018) → new position (968, 968).
-            assert_eq!(n.x, 968.0);
-            assert_eq!(n.y, 968.0);
+            // Old top-left (1000, 1000) → new position (950, 950):
+            // box 950..1050, centred at the old top-left (1000, 1000).
+            assert_eq!(n.x, 950.0);
+            assert_eq!(n.y, 950.0);
             assert_eq!(n.despawn_timer, 3);
             // A tighter window is never extended.
             n.despawn_timer = 2;
@@ -732,36 +748,25 @@ mod tests {
         assert_eq!(m.size_override, Some((36.0, 36.0)));
     }
 
-    /// `NPC.cs:78046-78051` + `:78032-78038` — a struck bubble re-arms
-    /// the countdown at FULL life, unhittable, netUpdate.
+    /// `NPC.cs:79002-79007` + `:78988-78994` — the `checkDead` 371 arm
+    /// has NO `return`: after the re-arm + `PrepareForDeathAnimation`
+    /// writes the shared tail deactivates the slot on the strike tick
+    /// (`active = false`, `:79181`; the port's `hp <= 0` death retain
+    /// drops it and plays `NPCDeath3`). No post-strike 4-tick fuse.
     #[test]
-    fn a_struck_bubble_rearms_at_full_life() {
+    fn a_struck_bubble_dies_on_the_strike_tick() {
         let mut n = bubble(1000.0, 1000.0);
         n.hp = 0;
         n.net_update = false;
         bubble_check_dead(&mut n);
         assert_eq!(n.ai[0], 1.0);
         assert_eq!(n.ai[1], 4.0);
-        assert_eq!(n.hp, 1, "PrepareForDeathAnimation restores lifeMax");
+        assert_eq!(n.hp, 0, "checkDead falls through to active = false (hp <= 0)");
         assert!(n.dont_take_damage);
         assert!(n.net_update);
-        // The next AI ticks then count 4 → 3 → 2 → 1 → detonate.
-        let w = air();
-        let players = [cand(3000.0, 3000.0)];
-        n.target = 0;
-        n.ai[3] = 1.0;
-        let mut rng = UnifiedRandom::new(17);
-        for expected in [3.0f32, 2.0, 1.0] {
-            let out = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
-            assert!(!out.detonated);
-            assert_eq!(n.ai[1], expected);
-        }
-        let out = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
-        assert!(out.detonated);
-        assert_eq!(n.hp, 0);
     }
 
-    /// `NPC.cs:84229-84256` — the HitEffect plan: sound always, the
+    /// `NPC.cs:85340-85368` — the HitEffect plan: sound always, the
     /// 60-dust burst only at life <= 0; NO draws (the wholesale skip).
     #[test]
     fn the_hit_effect_plan_gates_the_dust_on_life() {

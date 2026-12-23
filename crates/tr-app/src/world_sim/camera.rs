@@ -37,8 +37,8 @@ pub(crate) fn pan_camera(app: &mut App, dt: f32) {
     }
 }
 
-/// The draw-time camera state the C# keeps on `Main` (`Main.cs:463`/`:477`/
-/// `:1097-1099`): the teleport-transition lerp, its timer pair, the
+/// The draw-time camera state the C# keeps on `Main` (`Main.cs:471-475`/
+/// `:558`/`:1196-1198`): the teleport-transition lerp, its timer pair, the
 /// object-tracking pan and the vestigial `DebugCameraPan` accumulator pair
 /// (nothing writes them in 1.4.5.8 — only `DoDraw_UpdateCameraPosition`'s
 /// decay arms run — but the arms are ported for the 1:1 shape).
@@ -930,22 +930,224 @@ mod tests {
         assert_eq!(even, Vec2::new(1610.0, 1000.0));
     }
 
-    /// F-07 — the clamp half-view and the rounded bounds use the full render
-    /// zoom (`ForcedMinimumZoom * GameZoomTarget`, `:61999`), and both bounds
-    /// are banker's-rounded (`Utils.Round`, `:63946-63948`).
+    /// F-07 — the clamp bounds use the full render zoom
+    /// (`ForcedMinimumZoom * GameZoomTarget`, `:61999`) and the C# clamp
+    /// order (`ClampScreenPositionToWorld`, `Main.cs:65661-65671`): at zoom
+    /// 1.5 on the 200x200 ground world the translated view is 854x480 with
+    /// translation (213, 120), so the play area clamps the centre into
+    /// [1067..2133] x [880..2320].
     #[test]
     fn f07_the_camera_clamp_uses_the_render_zoom_and_rounds_the_bounds() {
-        let src = include_str!("camera.rs");
-        let body = &src[src.find("let zoom = App::forced_minimum_zoom").expect("the clamp zoom")..];
-        assert!(
-            body.contains("* app.last_draw_zoom"),
-            "the clamp must use ForcedMinimumZoom * the last draw's GameZoomTarget"
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.follow_player = true;
+        app.zoom = 1.5;
+        app.last_draw_zoom = 1.5;
+        if let Some(p) = app.player.as_mut() {
+            p.x = 700.0;
+            p.y = 700.0;
+        }
+        // A large negative pan pins the centre at the play area's top-left
+        // bound (`round(640 - translation) + screen/2`).
+        let mut state = CameraState::default();
+        state.current_pan = Vec2::new(-5000.0, -5000.0);
+        update_camera_at_draw(&mut app, &mut state);
+        assert_eq!(app.camera, Vec2::new(1067.0, 880.0), "zoom 1.5 lower clamp");
+        // A large positive pan pins it at the bottom-right bound
+        // (`round(world - 640 - ScaledSize - translation) + screen/2`).
+        let mut state = CameraState::default();
+        state.current_pan = Vec2::new(5000.0, 5000.0);
+        update_camera_at_draw(&mut app, &mut state);
+        assert_eq!(app.camera, Vec2::new(2133.0, 2320.0), "zoom 1.5 upper clamp");
+    }
+
+    /// c23813 — the in-world chest-rename keyboard is `IngameFancyUI`
+    /// (`Main.editChest` keeps `gameMenu == false`), so the draw-time camera
+    /// still snaps/updates while it is open (`Main.cs:64303-64306`).
+    #[test]
+    fn the_chest_rename_keyboard_keeps_the_camera_update_live() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.follow_player = true;
+        app.open_keyboard_with_tail(
+            crate::ui::keyboard::Request {
+                label: crate::ui::keyboard::enter_new_name(),
+                initial: String::new(),
+                allow_empty: false,
+                max_length: 20,
+                context: crate::ui::keyboard::Context::Chest,
+            },
+            None,
+            crate::app::flow::KeyboardTail::ChestRename,
         );
-        assert!(
-            body.contains("min_tl.x.round_ties_even()")
-                && body.contains("max_tl.y.round_ties_even()"),
-            "both play-area bounds round with Utils.Round (banker's)"
+        assert!(app.chest_editing(), "the chest rename keyboard is up");
+        let p = app.player.as_mut().unwrap();
+        p.x = 1600.0;
+        p.y = 1600.0;
+        let expected = Vec2::new(
+            (p.x + crate::player::WIDTH as f32 * 0.5).trunc(),
+            (p.y + crate::player::HEIGHT as f32 + p.gfx_off_y - 21.0).trunc(),
         );
+        let mut state = CameraState::default();
+        update_camera_at_draw(&mut app, &mut state);
+        assert_eq!(app.camera, expected, "the camera still follows the player");
+    }
+
+    /// c23816 — XNA `Vector2.Clamp` applies the max bound then the min bound:
+    /// when the view is wider than the play area (`min > max`) the result is
+    /// the min bound, not an in-between value (`Main.cs:65670`). A 100x100
+    /// (1600 px) world at zoom 1 has play area 640..960 x 640..960 — the
+    /// 1280x720 view is wider, so min_center (1280, 1000) beats max_center
+    /// (320, 600) and the camera lands on the min bound.
+    #[test]
+    fn the_play_area_clamp_follows_the_xna_bound_order() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("small".into(), 100, 100);
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.follow_player = true;
+        if let Some(p) = app.player.as_mut() {
+            p.x = 800.0;
+            p.y = 800.0;
+        }
+        let mut state = CameraState::default();
+        update_camera_at_draw(&mut app, &mut state);
+        assert_eq!(
+            app.camera,
+            Vec2::new(1280.0, 1000.0),
+            "min bound wins when the view is wider than the play area"
+        );
+    }
+
+    /// c23812 / c23817 — the far-teleport arm runs `BlackFadeCameraTeleport`:
+    /// the instant-BG counter, background delay/style, `skipTransitions`, the
+    /// scene-metrics rescan and the `maxQ` arm (`Main.cs:64258-64276`).
+    #[test]
+    fn the_far_teleport_arm_runs_the_black_fade_reset() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.bg_instant = 0;
+        app.bg_delay = 7;
+        app.scene_state.skip_transitions = false;
+        let mut state = CameraState::default();
+        let mut camera = app.camera;
+        let bfd = black_fade_dist(&app);
+        start_camera_transition_for_player_teleport(
+            &mut app,
+            &mut state,
+            &mut camera,
+            Vec2::ZERO,
+            Vec2::new(bfd + 1000.0, bfd + 1000.0),
+            Vec2::new(bfd + 1010.0, bfd + 1000.0 + crate::player::HEIGHT as f32),
+            0.0,
+            bfd,
+            0.1,
+            0,
+        );
+        assert_eq!(app.bg_instant, 10, "instantBGTransitionCounter = 10");
+        assert_eq!(app.bg_delay, 0, "bgDelay = 0");
+        assert_eq!(app.bg_style, app.preferred_bg_style(), "bgStyle re-picks");
+        assert!(app.scene_state.skip_transitions, "SceneState.skipTransitions = true");
+        assert!(state.camera_lerp == 0.0, "the far arm snaps instead of lerping");
+    }
+
+    /// c23812 / c23817 — the far-pan snap arm (`CurrentPan = targetPan`) runs
+    /// the same `BlackFadeCameraTeleport` (`Main.cs:64419-64423`).
+    #[test]
+    fn the_far_pan_snap_runs_the_black_fade_reset() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.follow_player = true;
+        app.bg_instant = 2;
+        app.bg_delay = 7;
+        app.scene_state.skip_transitions = false;
+        let mut state = CameraState::default();
+        state.current_pan = Vec2::new(1.0e6, 0.0);
+        update_camera_pan(&mut app, &mut state);
+        assert_eq!(state.current_pan, Vec2::ZERO, "the pan snapped to targetPan");
+        assert_eq!(app.bg_instant, 10, "BlackFadeCameraTeleport ran on the pan snap");
+        assert_eq!(app.bg_delay, 0);
+        assert!(app.scene_state.skip_transitions);
+    }
+
+    /// c23814 / c23815 — `CameraModifierStack` port: a punch added to the
+    /// stack shifts `ApplyTo`'s camera centre by `direction * strength` on
+    /// its first frame (cos 0 = 1, remap 1, falloff 1) before the `(int)`
+    /// truncation, honours the `use_screen_shake` add gate, and expires at
+    /// its frame count (`PunchCameraModifier.cs:40-55`).
+    #[test]
+    fn camera_modifiers_apply_before_truncation_and_expire() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let mut stack = CameraModifierStack::default();
+        let punch = PunchCameraModifier::new(
+            Vec2::new(1600.0, 1600.0),
+            Vec2::new(1.0, 0.0),
+            5.0,
+            6.0,
+            15,
+            -1.0,
+            Some("NoMoreTargets"),
+        );
+        stack.add_punch(punch, false);
+        assert!(stack.modifiers.is_empty(), "screen shake is dropped when UseScreenShake is off");
+        stack.add_punch(
+            PunchCameraModifier::new(
+                Vec2::new(1600.0, 1600.0),
+                Vec2::new(1.0, 0.0),
+                5.0,
+                6.0,
+                15,
+                -1.0,
+                Some("NoMoreTargets"),
+            ),
+            true,
+        );
+        let mut center = Vec2::new(1600.0, 1600.0);
+        stack.apply_to(&mut center, screen);
+        assert_eq!(center, Vec2::new(1605.0, 1600.0), "frame 0 offset is direction * strength");
+        for _ in 1..15 {
+            let mut c = center;
+            stack.apply_to(&mut c, screen);
+        }
+        let mut after = Vec2::new(1600.0, 1600.0);
+        stack.apply_to(&mut after, screen);
+        assert_eq!(after, Vec2::new(1600.0, 1600.0), "the finished modifier is dropped");
+    }
+
+    /// c23814 / c23815 — `update_camera_at_draw` applies the modifier stack
+    /// between the lerp and the `(int)` truncation (`Main.cs:64356-64358`):
+    /// a `FixedMovePerFrameCameraModifier` y-offset lands on the centre.
+    #[test]
+    fn update_camera_at_draw_applies_the_camera_modifier_before_truncation() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        app.follow_player = true;
+        if let Some(p) = app.player.as_mut() {
+            p.x = 1600.0;
+            p.y = 1600.0;
+        }
+        let p = app.player.as_ref().unwrap();
+        let base = Vec2::new(
+            p.x + crate::player::WIDTH as f32 * 0.5,
+            p.y + crate::player::HEIGHT as f32 + p.gfx_off_y - 21.0,
+        );
+        app.camera_modifiers.add_fixed_move(
+            FixedMovePerFrameCameraModifier::new(Vec2::new(0.0, 20.0), 0.0, 2.0, Some("StoolJump")),
+            true,
+        );
+        let mut state = CameraState::default();
+        update_camera_at_draw(&mut app, &mut state);
+        assert_eq!(app.camera, base + Vec2::new(0.0, 20.0), "the fix-move offset hit the centre");
     }
 
     /// S1-B-4 — the teleport transition: `SetCameraLerp` (`:3140-3144`) arms
@@ -963,6 +1165,7 @@ mod tests {
         let mut state = CameraState::default();
         let mut camera = app.camera;
         start_camera_transition_for_player_teleport(
+            &mut app,
             &mut state,
             &mut camera,
             Vec2::ZERO,

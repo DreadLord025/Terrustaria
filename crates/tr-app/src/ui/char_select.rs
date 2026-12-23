@@ -1084,9 +1084,8 @@ fn card_hovered(l: &Layout, cards: usize, card: [f32; 4], mouse: Vec2) -> bool {
 }
 
 /// Which card button owns the pointer while the card is `hovered` (ctor order,
-/// `:73-121`). `CloudMouseOver` (`UICharacterListItem.cs:158-168`) feeds the
-/// same left-hand `_buttonLabel` as play/favourite/rename, so the cloud button
-/// surfaces here too; delete keeps its own right-hand [`CardLayout::delete_label`].
+/// `:73-121`; no cloud button under `SocialAPI.Cloud == null`). Delete keeps
+/// its own right-hand [`CardLayout::delete_label`].
 fn hovered_card_button(mouse: Vec2, hovered: bool, c: &CardLayout) -> Option<usize> {
     if !hovered {
         return None;
@@ -1095,8 +1094,6 @@ fn hovered_card_button(mouse: Vec2, hovered: bool, c: &CardLayout) -> Option<usi
         Some(BUTTON_PLAY)
     } else if in_rect(mouse, c.favorite) {
         Some(BUTTON_FAVORITE)
-    } else if in_rect(mouse, c.cloud) {
-        Some(BUTTON_CLOUD)
     } else if in_rect(mouse, c.rename) {
         Some(BUTTON_RENAME)
     } else if in_rect(mouse, c.delete) {
@@ -1104,6 +1101,19 @@ fn hovered_card_button(mouse: Vec2, hovered: bool, c: &CardLayout) -> Option<usi
     } else {
         None
     }
+}
+
+/// The hover flags `draw_card` paints from (`(card hovered, hovered button)`):
+/// `UserInterface.Update` raises MouseOver in `GetElementAt` (`:206-215`)
+/// BEFORE `UIList.DrawSelf` lifts the rows to the live scroll (`UIList.cs:
+/// 179-186`), so the hover is resolved at the LAST DRAWN offset
+/// ([`Layout::input_list`], the same snapshot the input pass tests,
+/// `a11-cs-02-5`) while the card itself is painted at the live
+/// [`Layout::inner_list`] offset (c22175/c22176).
+fn hover_state(l: &Layout, cards: usize, index: usize, mouse: Vec2) -> (bool, Option<usize>) {
+    let c_in = card_layout(l.input_list(), index);
+    let hovered = card_hovered(l, cards, c_in.card, mouse);
+    (hovered, hovered_card_button(mouse, hovered, &c_in))
 }
 
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
@@ -1125,9 +1135,10 @@ fn draw_card(
     // MouseOver on exactly one `GetElementAt` hit (`UserInterface.cs:206-215`),
     // so the header/Back/New chrome that overlaps a card keeps it unhovered
     // (`a11-cs-01-5`) and the attached scrollbar takes its own strip, while a
-    // detached bar is not a panel child (`UICharacterSelect.cs:92-103`).
-    let hovered = card_hovered(l, cards, c.card, mouse);
-    let hovered_button = hovered_card_button(mouse, hovered, &c);
+    // detached bar is not a panel child (`UICharacterSelect.cs:92-103`). It is
+    // resolved at the LAST DRAWN scroll (`hover_state`), not the live one the
+    // paint below uses (`a11-cs-02-5`, c22175/c22176).
+    let (hovered, hovered_button) = hover_state(l, cards, index, mouse);
     let (bg, border) = card_colors(hovered);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, c.card, color::tint(bg));
@@ -1233,30 +1244,37 @@ fn draw_card(
     if let Some(sheet) = lookups.ui_player_background {
         push_whole(r, lookups, &sheet, c.preview, [1.0; 4]);
     }
-    // The pet branch stays deferred (`a11-cs-01-4`): `PreparePetProjectiles`
-    // (`UICharacter.cs:55-66`) reads `miscEquips[0]`/`hideMisc[0]`, which
-    // [`save_list::PlayerEntry`] does not carry, and `DrawPets` (`:132-152`)
-    // needs a projectile preview draw the UI path has none of — so this is the
-    // no-pet anchor (`:124-129`, without the `result.X -= 10f` pet shift; the
-    // pure helpers are already in `ui/char_creation.rs:1680-1707`).
-    let anchor = [
-        c.preview[0] + c.preview[2] * 0.5 - 10.0,
-        c.preview[1] + c.preview[3] * 0.5 - 21.0,
-    ];
+    // `PreparePetProjectiles` (`UICharacter.cs:55-66`): the equipped pet
+    // (`miscEquips[0]`, unless `hideMisc[0]` or air) becomes a preview dummy;
+    // `GetPlayerPosition` shifts the player 10 px left when it exists
+    // (`:122-130`) and `DrawPets` (`:132-152`) draws it at
+    // `playerPosition + (20, height - projectile.height)` BEFORE the player.
+    let pet_shoot = entry.appearance.pet_shoot();
+    let anchor =
+        crate::ui::char_creation::preview_anchor_with_pet(c.preview, pet_shoot.is_some());
+    if let Some(shoot) = pet_shoot {
+        if let Some((uv, w, h)) = lookups.proj_frame(shoot.max(0) as u16, 0) {
+            let pet_pos = crate::ui::char_creation::preview_pet_position(anchor, h);
+            r.push_ui_sprite(pet_pos, [w, h], uv, [1.0; 4]);
+        }
+    }
     // `UICharacterListItem.cs:66` builds the inner `UICharacter` from
     // `data.Player`, so the card reads the entry's own `skinVariant`/`hair`
     // (`Player.cs:3405-3409`) through the per-variant
     // `TextureAssets.Players[variant, part]` chain — the shared `Player_0_*`
-    // set was always the male starter (K4-3).
+    // set was always the male starter (K4-3). The `draw_character_preview` twin
+    // also draws the equipped head/body/legs armor from `Player.armor[0..3]`
+    // (`PlayerRenderer.DrawPlayer`, `UICharacter.cs:118`, c22177).
     let (female, hair) = preview_variant_inputs(&entry.appearance);
     let assets = crate::ui::char_creation::variant_player_assets(
         r,
         entry.appearance.skin_variant,
         hair,
     );
-    crate::render::entities::draw_player_preview(
+    crate::ui::char_creation::draw_character_preview(
         r,
         &assets,
+        entry.appearance.skin_variant,
         anchor,
         1.0,
         // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
@@ -1267,9 +1285,11 @@ fn draw_card(
         } else {
             0
         },
+        entry.appearance.armor_kinds(),
         &entry.appearance.preview_colors(),
         // `Player.Male` (`Player.cs:3405-3409`) shifts the composite
         // torso/shoulder cells two rows down (`PlayerDrawSet.cs:2037-2042`).
+        false,
         female,
         // `Player.hair` selects `TextureAssets.PlayerHair[hair]`; the variant
         // assets above already resolved it.

@@ -1,11 +1,12 @@
 //! The chest Sort button's engine — a 1:1 port of `Terraria/UI/ItemSorting.cs`
-//! (1.4.5.8), the 52-layer sorter behind `ChestUI` button id 4
-//! (`ChestUI.cs:227`, `:282-308`).
+//! (the repo's `decompiled` 1.4.6.2 source; all `ItemSorting.cs` line
+//! citations below are that file), the 52-layer sorter behind `ChestUI`
+//! button id 4 (`ChestUI.cs:227`, `:282-308`).
 //!
 //! Structure mirrors the source: [`SETUP_LAYERS`] is the fixed layer list
-//! `SetupWhiteLists` runs (`ItemSorting.cs:1328-1410`), [`sort_order`] is
-//! `SetupSortingPriorities` (`:1437-1490`) with the damage-ranked weapon order
-//! (`:1412-1435`), and [`sort`] is `ItemSorting.Sort` (`:1492-1597`).
+//! `SetupWhiteLists` runs (`ItemSorting.cs:1272-1354`), [`sort_order`] is
+//! `SetupSortingPriorities` (`:1381-1434`) with the damage-ranked weapon order
+//! (`:1356-1379`), and [`sort`] is `ItemSorting.Sort` (`:1436-1541`).
 //!
 //! Faithfulness notes (all verified against the source):
 //! * `Item.OriginalRarity/Damage/Defense` are `ContentSamples.ItemsByType[type]`
@@ -14,16 +15,17 @@
 //! * `Item.Name` is `Lang.GetItemNameValue(type)` (`lang::item_name`); the port
 //!   compares the localized name ordinally, ignoring case
 //!   (`string.Compare(..., OrdinalIgnoreCase)`).
-//! * Chest slots can never be favorited (`can_favorite_at` excludes ctx 3,
-//!   `app/clicks.rs`), so the `!favorited` term of the `Sort` pre-filter is
-//!   always true here.
+//! * World chest slots can never be favorited (`can_favorite_at` excludes
+//!   ctx 3, `app/clicks.rs`), so [`sort_chest`]'s `!favorited` term is always
+//!   true; the void vault (bank4, ctx 32) can be favorited, and its bank Sort
+//!   arm passes `p.vault_favorites` to [`sort_fav`].
 //! * `Validate` (`ItemSortingLayer.Validate`, `:23-29`) keeps only the item
 //!   types the layer claimed in the synthetic full-inventory sweep. Because each
 //!   type is claimed by exactly one layer, that is a per-type "first claiming
 //!   layer" index — [`layer_of_table`] precomputes it once. The C# build asserts
-//!   the `LastNotTrash` whitelist is empty (`:1409`); the port's
+//!   the `LastNotTrash` whitelist is empty (`:1353`); the port's
 //!   `setup_whitelists_covers_every_item` test asserts the same invariant.
-//! * `withFeedback` drives `ItemSlot.SetGlow` (`:1584-1587`); the resulting
+//! * `withFeedback` drives `ItemSlot.SetGlow` (`:1528-1531`); the resulting
 //!   order is identical without it. Both the chest path and the
 //!   player-inventory path (`sort_inventory`) return the glow pairs for the
 //!   caller's `slot_glow` (the inventory arm passes `chest = false`), and

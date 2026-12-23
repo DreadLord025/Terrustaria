@@ -31,14 +31,20 @@
 //! The helper's `Main.rand` is the caller's stage stream (the `DropRng`
 //! seam, the d60 particles convention): `UpdateProjectiles` for the two
 //! projectile callers, `UpdatePlayers` for the held 3002. The dust spawns
-//! are returned as [`SpelunkerDust`] requests the caller drains into
-//! `app.dust` via `DustPool::new_dust_direct` (16×16 box, speed 0/0, alpha
-//! 150, scale 0.3) + the fadeIn 0.75 / velocity ×0.1 / noLight post-arms;
-//! this module never spawns.
+//! are returned as [`SpelunkerDust`] records whose `Dust.NewDust` default
+//! block (16×16 box, alpha 150, scale 0.3) was ALREADY rolled inline in
+//! `check_spot`, right after each successful `Next(4)` (C#
+//! `SpelunkerProjectileHelper.cs:54-61` runs `Dust.NewDustDirect` inside the
+//! tile loop); the caller drains them into `app.dust` via
+//! [`spawn_spelunker_dust`] (no further RNG) + the fadeIn 0.75 / velocity
+//! ×0.1 / noLight post-arms.
 //!
 //! RNG census: ONE `Main.rand.Next(4)` per NEWLY-checked spelunkable tile
 //! (`:54` — `_tilesChecked.Add(item) && Main.rand.Next(4) == 0`, the `&&`
-//! short-circuits: a tile already in the set rolls NOTHING). The dedupe sets
+//! short-circuits: a tile already in the set rolls NOTHING), and on a 0 the
+//! SIX `NewDust` default-block draws follow immediately (`Next(12)` x2,
+//! `Next(-20,21)` x2, `Next(3)`, `Next(-20,21)`) before the next tile's
+//! gate. The dedupe sets
 //! clear every 10th `OnPreUpdateAllProjectiles` call (`:19-24`), so a parked
 //! glowstick re-rolls its whole window every 10 ticks.
 //!
@@ -199,8 +205,10 @@ impl SpelunkerProjectileHelper {
     /// the **UpdatePlayers** stage stream — the player tick runs BEFORE the
     /// projectile pass (`Main.cs:17754` vs `:17775`), so the held scan's
     /// Next(4) draws land before the pass's UpdateProjectiles draws (§1.2).
-    /// WIRED: `world_sim/player.rs`'s ItemCheck block calls
-    /// `ProjectilePool::held_spelunker_tick` on the `UpdatePlayers` stream.
+    /// WIRED: the ItemCheck held-item path (`world_sim/editing.rs` /
+    /// `world_sim/player.rs`, behind `held.kind == 3002 && !p.pulley &&
+    /// !just_dropped_an_item && held_items_allowed`) passes the shared helper
+    /// instance and `p.spelunker_timer`.
     pub fn held_3002_tick(
         &mut self,
         world: &World,
@@ -209,13 +217,13 @@ impl SpelunkerProjectileHelper {
         rng: &mut dyn tr_core::loot::DropRng,
         out: &mut Vec<SpelunkerDust>,
     ) {
-        // `:50094-50098` — the counter wrap: ++ then >= 10 resets and scans.
+        // `:50765-50769` — the counter wrap: ++ then >= 10 resets and scans.
         *spelunker_timer = spelunker_timer.wrapping_add(1);
         if *spelunker_timer >= 10 {
             *spelunker_timer = 0;
-            // `:50098` — `AddSpotToCheck(base.Center)`: the SAME shared
+            // `:50769` — `AddSpotToCheck(base.Center)`: the SAME shared
             // helper instance (`Main.instance.SpelunkerProjectileHelper`,
-            // `Main.cs:2233`) — the held scan dedupes against the projectile
+            // `Main.cs:2415`) — the held scan dedupes against the projectile
             // callers' sets and the pass-head 10-tick clear (§1.1).
             self.add_spot_to_check(world, center, rng, out);
         }
@@ -224,7 +232,12 @@ impl SpelunkerProjectileHelper {
     /// `CheckSpot` (`:35-66`): the ±30-tile window around the spot's tile
     /// (clamped to the box), x outer / y inner; an active spelunkable tile
     /// within 30 tiles (`!(Length() > 30f)`) that is NEW to `_tilesChecked`
-    /// rolls `Next(4)` — a 0 spawns the 204 dust request.
+    /// rolls `Next(4)` — a 0 immediately runs `Dust.NewDustDirect`'s `NewDust`
+    /// default block on the SAME stream (position/velocity/frame/scale,
+    /// `Dust.cs:177-197`) and emits the rolled 204 dust record. The
+    /// off-screen cull and pool pressure-band rolls of `NewDust`
+    /// (`Dust.cs:97-152`) stay outside this pre-roll (on-screen, low-pressure
+    /// path — the `projectile_ai_201_210::new_dust_direct_draws` convention).
     fn check_spot(
         &mut self,
         world: &World,
@@ -257,15 +270,34 @@ impl SpelunkerProjectileHelper {
                 if (dx * dx + dy * dy).sqrt() > 30.0 {
                     continue;
                 }
-                // `:54` — the Add && Next(4) short-circuit: only a NEW tile
-                // rolls; a repeat tile draws nothing.
+                // `:54-61` — the Add && Next(4) short-circuit: only a NEW
+                // tile rolls; a repeat tile draws nothing. On 0, C#'s
+                // `Dust.NewDustDirect(position, 16, 16, 204, 0f, 0f, 150,
+                // default, 0.3f)` (`Dust.cs:65-73`, `:177-197`) rolls the
+                // default block from the SAME `Main.rand` stream RIGHT HERE,
+                // before the loop advances to the next tile (`Next(12)`x2
+                // position, `Next(-20, 21)`x2 velocity, `Next(3)` frame row,
+                // `Next(-20, 21)` scale).
                 if self.tiles_checked.insert((i, j)) && rng.next_range(0, 4) == 0 {
+                    let px = rng.next_max(12);
+                    let py = rng.next_max(12);
+                    let vx = rng.next_range(-20, 21);
+                    let vy = rng.next_range(-20, 21);
+                    let row = rng.next_max(3);
+                    let sc = rng.next_range(-20, 21);
                     out.push(SpelunkerDust {
-                        x: (i * 16) as f32,
-                        y: (j * 16) as f32,
+                        x: (i * 16) as f32 + px as f32 + 4.0,
+                        y: (j * 16) as f32 + py as f32 + 4.0,
                         dust_type: 204,
                         alpha: 150,
-                        scale: 0.3,
+                        scale: (1.0 + sc as f32 * 0.01) * 0.3,
+                        velocity_x: vx as f32 * 0.1,
+                        velocity_y: vy as f32 * 0.1,
+                        // `Dust.cs:181-193`: 204 crosses the per-100 loop
+                        // twice (204 -> 104 -> 4): frame.X 2040-2000 = 40,
+                        // frame.Y 10*row + 60.
+                        frame_x: 10 * 204 - 2 * 1000,
+                        frame_y: 10 * row + 2 * 30,
                         fade_in: 0.75,
                         velocity_scale: 0.1,
                         no_light: true,
@@ -274,6 +306,55 @@ impl SpelunkerProjectileHelper {
             }
         }
     }
+}
+
+/// Spawns a pre-rolled [`SpelunkerDust`] into `pool` WITHOUT touching any
+/// RNG: the `Dust.NewDust` default-block draws were already consumed inline
+/// in [`SpelunkerProjectileHelper::check_spot`] (so the `Main.rand` order
+/// matches `SpelunkerProjectileHelper.cs:54-61`: gate, dust rolls, next
+/// gate, ...). Reproduces the taken slot's fields (`Dust.cs:171-200`) plus
+/// the three C# post-arms (`fadeIn = 0.75f`, `velocity *= 0.1f`,
+/// `noLight = true`). The pool's off-screen cull / pressure bands are the
+/// documented pre-roll caveat (see `check_spot`).
+pub fn spawn_spelunker_dust(
+    pool: &mut tr_core::particles::DustPool,
+    d: &SpelunkerDust,
+) -> usize {
+    let limit = pool
+        .slots()
+        .len()
+        .saturating_sub(1)
+        .min(tr_core::particles::DUST_SENTINEL);
+    for i in 0..limit {
+        if pool.slots()[i].active {
+            continue;
+        }
+        let slot = pool.slot_mut(i);
+        slot.fade_in = d.fade_in;
+        slot.active = true;
+        slot.lit = false;
+        slot.light_scale_sample = 0.0;
+        slot.dust_type = d.dust_type;
+        slot.no_gravity = false;
+        slot.color = tr_core::particles::Color::TRANSPARENT;
+        slot.alpha = d.alpha;
+        slot.position.x = d.x;
+        slot.position.y = d.y;
+        slot.velocity.x = d.velocity_x * d.velocity_scale;
+        slot.velocity.y = d.velocity_y * d.velocity_scale;
+        slot.frame_x = d.frame_x;
+        slot.frame_y = d.frame_y;
+        slot.frame_w = 8;
+        slot.frame_h = 8;
+        slot.rotation = 0.0;
+        slot.scale = d.scale;
+        slot.no_light = d.no_light;
+        slot.no_light_emittance = false;
+        slot.full_bright = false;
+        slot.first_frame = true;
+        return i;
+    }
+    tr_core::particles::DUST_SENTINEL
 }
 
 #[cfg(test)]
@@ -346,7 +427,7 @@ mod tests {
         assert!(!is_tile_spelunkable(186, 0, 0));
     }
 
-    /// `Projectile.cs:24842` / `:27124` — the caller-side distance gate:
+    /// `Projectile.cs:25076` / `:27445` — the caller-side distance gate:
     /// strictly `< screenWidth + 480`; exactly-at-the-boundary fails; no
     /// player fails closed. screenWidth 1280 → the boundary is 1760 px.
     #[test]
@@ -374,7 +455,7 @@ mod tests {
         assert!(!SpelunkerProjectileHelper::spot_in_range(pc, None, 1280.0));
     }
 
-    /// `Main.cs:21789-21796`: the 185 window needs frameY 18 AND frameX
+    /// `Main.cs:22208-22215`: the 185 window needs frameY 18 AND frameX
     /// 576..=882 (inclusive); the 186 window is frameX 864..=1170 at ANY
     /// frameY.
     #[test]
@@ -461,7 +542,7 @@ mod tests {
         assert_eq!(h.frame_counter, 0, "the counter wrapped");
     }
 
-    /// `Player.cs:50094-50098` — the held-3002 counter: 9 ticks roll nothing
+    /// `Player.cs:50765-50769` — the held-3002 counter: 9 ticks roll nothing
     /// (timer 1..9); the 10th wraps to 0 and runs ONE AddSpotToCheck on the
     /// UpdatePlayers stream. The counter is the caller's field, not the
     /// helper's — a fresh helper with timer 9 scans on the FIRST tick.
@@ -491,7 +572,7 @@ mod tests {
         assert_eq!(rng.pos, 2);
     }
 
-    /// `Player.cs:50098` + `Main.cs:2233` — the held scan shares the ONE
+    /// `Player.cs:50769` + `Main.cs:2415` — the held scan shares the ONE
     /// helper instance with the projectile callers: a 473-style
     /// add_spot_to_check on the same position dedupes the held wrap's scan
     /// (no second scan, no rolls), and the pass-head 10-tick clear reopens
@@ -523,7 +604,7 @@ mod tests {
         assert_eq!(out.len(), 4);
     }
 
-    /// `Player.cs:810` — the counter is a `byte`: the port's u8 wraps like
+    /// `Player.cs:796` — the counter is a `byte`: the port's u8 wraps like
     /// the C# `byte++` (255 → 0). The wrap is unreachable while held (the
     /// >= 10 reset fires at 10), but the field arithmetic must match if a
     /// caller ever feeds a pre-loaded value: 255 + 1 = 0, NO scan.

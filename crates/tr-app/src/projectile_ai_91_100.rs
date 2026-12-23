@@ -508,7 +508,8 @@ pub(crate) fn ai_shadowflame(p: &mut Projectile) {
 /// (`:19957-19961`), centered (`resizeAnchor` 0.5).
 pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last = p.vel;
@@ -862,7 +863,8 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
 /// the skip list).
 pub(crate) fn toxic_bubble_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let off = Vec2::new(p.w * 0.5 - 5.0, p.h * 0.5 - 5.0);

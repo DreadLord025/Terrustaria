@@ -4771,6 +4771,41 @@ impl App {
         // `:45242-45246`: the relocation of the carried NPC.
         let n = self.mouse_npc_index;
         if n >= 0 {
+            // `Main.TryMovingNPC` (`Main.cs:45172-45180`) -> `WorldGen.
+            // moveRoom` (`WorldGen.cs:4749-4755`): under `Main.netMode == 1`
+            // `MoveTownNPC` still validates (NoRoomCheckFeedback.WithText)
+            // locally, then `moveRoom` only sends message 60 (`n`, x, y,
+            // status 0) and returns — NO local NPC/room mutation; the host
+            // applies `moveRoom` and relays the `60` (client S2c arm,
+            // `MessageBuffer.cs:2715-2728`).
+            if self.is_client() {
+                let out = crate::town::move_town_npc(
+                    &self.world,
+                    &self.npcs,
+                    x,
+                    y,
+                    Some(n as usize),
+                    0,
+                    self.world.unlocked_truffle_spawn,
+                    true,
+                    &mut self.chat,
+                );
+                if out.ok {
+                    if let NetRole::Client(client) = &self.net {
+                        client.send(&net::C2s::NpcHouse(net::NpcHouse {
+                            npc: n as i16,
+                            home_x: x as i16,
+                            home_y: y as i16,
+                            status: 0,
+                        }));
+                    }
+                    // `Main.TryMovingNPC`: clear the head, sound 12.
+                    self.mouse_npc_index = -1;
+                    self.mouse_npc_type = -1;
+                    self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                }
+                return;
+            }
             let mut rooms = std::mem::take(&mut self.town_rooms);
             let moved = crate::town::try_moving_npc(
                 &self.world,
@@ -4967,6 +5002,8 @@ impl App {
             if left > 0 && vault_enabled {
                 if let Some(p) = player.as_mut() {
                     if crate::bank::can_void_vault_accept(g.item) {
+                        let mut carry =
+                            crate::item::carry_slots_mut(inventory, &mut equip.coins, None);
                         let taken = crate::bank::void_vault_take(
                             &mut p.banks[3],
                             g.item,
@@ -4974,6 +5011,7 @@ impl App {
                             left,
                             registry::max_stack(g.item),
                             is_coin,
+                            Some(&mut carry),
                             audio,
                             rng,
                         );
@@ -8391,55 +8429,20 @@ impl App {
     ///
     /// The C# scans `Main.displayWidth/displayHeight[0..numDisplayModes]` —
     /// `CacheSupportedDisplaySizes`' `CollectDisplayResolutionsFromAdapter`
-    /// (`Main.cs:10961-11011`): the current monitor's supported modes inside
-    /// `minScreenW/H..maxScreenW/H`, deduplicated, in enumeration order, with
-    /// the `800x600` floor when none survive. Without a window (headless) the
-    /// static header set stands.
+    /// (`Main.cs:10961-11011`): every adapter's supported modes (the primary
+    /// monitor first, then the rest), each monitor's modes ascending,
+    /// deduplicated by resolution, inside `minScreenW/H..maxScreenW/H`, with
+    /// the `800x600` floor when none survive. The shared
+    /// `ui::ingame_options::display_modes`/`max_screen_size` helpers own that
+    /// walk and the profile-based ceiling (`Main.cs:11117-11121`), so the
+    /// front-end row and the in-game page list the same modes. Without a
+    /// window (headless) the static header set stands.
     fn cycle_pending_resolution(&mut self) {
         let modes: Vec<(u32, u32)> = match self.window.as_ref() {
             Some(window) => {
-                let monitor = window.current_monitor();
-                let (mon_w, mon_h) = monitor
-                    .as_ref()
-                    .map(|m| {
-                        let s = m.size();
-                        (s.width, s.height)
-                    })
-                    .unwrap_or((0, 0));
-                let adapter_supports_hidef = self.gpu.as_ref().is_some_and(|g| {
-                    g.adapter.limits().max_texture_dimension_2d >= 4096
-                });
-                // `Main.maxScreenW/H` (`Main.cs:764-770`, `:3915-3932`): the
-                // HiDef profile's 4096x4096 takes over only when the monitor
-                // exceeds the 1920x1200 Reach ceiling (`ui::ingame_options::
-                // screen_cap`).
-                let max_screen = if adapter_supports_hidef && (mon_w > 1920 || mon_h > 1200) {
-                    (4096u32, 4096u32)
-                } else {
-                    (1920u32, 1200u32)
-                };
-                let mut modes: Vec<(u32, u32)> = Vec::new();
-                if let Some(monitor) = monitor.as_ref() {
-                    for mode in monitor.video_modes() {
-                        let size = mode.size();
-                        let (w, h) = (size.width, size.height);
-                        // `Main.cs:10982`: the adapter window, then the
-                        // same-resolution skip (`IsModeOfSameResolutionRegistered`,
-                        // `:11001-11011`).
-                        if w >= 800
-                            && w <= max_screen.0
-                            && h >= 600
-                            && h <= max_screen.1
-                            && !modes.contains(&(w, h))
-                        {
-                            modes.push((w, h));
-                        }
-                    }
-                }
-                if modes.is_empty() {
-                    modes.push((800, 600)); // `:10972-10975`
-                }
-                modes
+                let max_screen =
+                    crate::ui::ingame_options::max_screen_size(self, window);
+                crate::ui::ingame_options::display_modes(window, max_screen)
             }
             None => vec![(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)],
         };

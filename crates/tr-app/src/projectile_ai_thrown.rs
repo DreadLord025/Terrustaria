@@ -158,7 +158,8 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
 /// dies on contact only once `ai[1] >= 5`.
 fn kill_step(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let nx = p.pos.x + p.vel.x;

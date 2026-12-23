@@ -919,16 +919,16 @@ pub(crate) fn ai_spore(p: &mut Projectile) {
     }
 }
 
-/// `AI()`'s aiStyle-44 arm (`Projectile.cs:27893-27948`) for the spear's
-/// riders: the ChlorophytePartisan's spore cloud (228, `:27896-27904`), the
-/// ThunderSpear's bolt (732, `:27905-27921`) and — W4-g2 (d5 F6) — the
-/// Partisan's orb (229, `:27922-27940`). The shared frame machine
+/// `AI()`'s aiStyle-44 arm (`Projectile.cs:28229-28286`) for the spear's
+/// riders: the ChlorophytePartisan's spore cloud (228, `:28232-28240`), the
+/// ThunderSpear's bolt (732, `:28241-28258`) and — W4-g2 (d5 F6) — the
+/// Partisan's orb (229, `:28259-28277`). The shared frame machine
 /// (`:28278-28285`) advances `frame` every `num321` ticks (6 for 228/229,
 /// 3 for 732), wrapping at `Main.projFrames`. The 732's `Next(5)` dust gate
-/// (`:27913`) is RE-ARMED on the live pool (`trail_732`, the gate draw every
+/// (`:28249`) is RE-ARMED on the live pool (`trail_732`, the gate draw every
 /// tick, the kill tick included — the C# spawns after `Kill()` on the same
-/// tick); its light (`:27920`) is skipped and `rotation = velocity.ToRotation()`
-/// (`:27919`) is pinned. The 229's four dust-157 spawns
+/// tick); its light (`:28257`) is skipped and `rotation = velocity.ToRotation()`
+/// (`:28256`) is pinned. The 229's four dust-157 spawns
 /// (`Projectile.cs:28271-28276`, two `NextDouble` draws via
 /// `NextVector2Square(-4, 4)` each) run through the live pool in C# order
 /// (c1968).
@@ -941,7 +941,7 @@ pub(crate) fn ai_spear_subshot_44(
 ) {
     let num321 = match p.kind {
         228 => {
-            // `:27898-27903` — the fade: velocity * 0.96, alpha += 2, kill at
+            // `:28234-28239` — the fade: velocity * 0.96, alpha += 2, kill at
             // alpha > 200.
             p.vel *= 0.96;
             p.alpha += 2;
@@ -951,7 +951,7 @@ pub(crate) fn ai_spear_subshot_44(
             6
         }
         732 => {
-            // `:27907-27920` — alpha += 12, kill at alpha > 255; the dust
+            // `:28243-28257` — alpha += 12, kill at alpha > 255; the dust
             // gate draws between the kill and the rotation pin (the C#
             // order — the kill does not abort the arm); the light skipped.
             p.alpha += 12;
@@ -971,7 +971,7 @@ pub(crate) fn ai_spear_subshot_44(
             3
         }
         229 => {
-            // `:27924-27927` — the first-tick cue: `ai[0] == 0` and a clear
+            // `:28261-28264` — the first-tick cue: `ai[0] == 0` and a clear
             // `CanHitLine(Center, 1, 1, Center + velocity * 10, 1, 1)` play
             // `SoundID.Item8` (the int overload — style 0). The cue rides
             // `wants_sound` (the S1-E-21h drain); the line test runs even
@@ -985,7 +985,7 @@ pub(crate) fn ai_spear_subshot_44(
                     p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
                 }
             }
-            // `:27928-27933` — the age counter, then past 20 the gravity
+            // `:28265-28270` — the age counter, then past 20 the gravity
             // `+0.3` and the X friction `*0.98`.
             p.ai[0] += 1.0;
             if p.ai[0] > 20.0 {

@@ -8210,6 +8210,76 @@ fn last_emit() -> Option<(String, f32, f32)> {
 mod tests {
     use super::*;
 
+    /// AUDIT-4 c4000-c4002 — the Rainbow Boulder 102/103 arm and the
+    /// invasion-group tracks (`Main.cs:12819-12909`; TOW re-slot
+    /// `:12039-12056` → 82), plus the 102 play callback (`:63313-63323`).
+    #[test]
+    fn audit4_rainbow_boulder_and_invasion_music_arms() {
+        let mut m = system();
+        let mut e = env(true);
+        for (track, expect) in [(35u32, 35u32), (39, 39), (41, 41), (37, 37), (13, 13)] {
+            e.invasion_music = Some(track);
+            m.decide_new_music(e);
+            assert_eq!(m.new_music, expect, "invasion group track {track}");
+        }
+        // Rainbow Boulder 102 beats pirate/goblin/Old One's Army (arms below
+        // `:12895`) but loses to martian 37 and frost legion 13 (above it).
+        e.rainbow_boulder_music = true;
+        e.rainbow_boulder_finished = false;
+        for track in [35u32, 39, 41] {
+            e.invasion_music = Some(track);
+            m.decide_new_music(e);
+            assert_eq!(m.new_music, 102);
+        }
+        for track in [37u32, 13] {
+            e.invasion_music = Some(track);
+            m.decide_new_music(e);
+            assert_eq!(m.new_music, track);
+        }
+        e.invasion_music = None;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 102);
+        e.rainbow_boulder_finished = true;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 103);
+        e.boss_music = Some(93);
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 93);
+        // TOW: any invasion group → 82; a boss keeps its TOW track.
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut e = env(true);
+        e.drunk = true;
+        e.invasion_music = Some(35);
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 82);
+        e.invasion_music = None;
+        e.boss_music = Some(93);
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 81);
+        // Counter: 6 during the 1047 draw, decremented once per draw frame.
+        let mut m = system();
+        assert!(!m.should_play_rainbow_boulder_music());
+        m.count_rainbow_boulder_draw(true);
+        assert_eq!(m.rainbow_boulder_music_frames, 6);
+        assert!(m.should_play_rainbow_boulder_music());
+        for _ in 0..6 {
+            m.count_rainbow_boulder_draw(false);
+        }
+        assert!(!m.should_play_rainbow_boulder_music());
+        // Callback: the first 102 start only sets the fade; the second
+        // (sequentialTimesPlayed >= 1) flips to 103.
+        let mut m = system();
+        m.rainbow_boulder_music_play_callback();
+        assert!(!m.rainbow_boulder_started());
+        assert_eq!(m.music_fade[102], 1.0);
+        m.track_loop_counts[102] = 1;
+        m.rainbow_boulder_music_play_callback();
+        assert!(m.rainbow_boulder_started());
+        assert_eq!(m.cur_music, 103);
+        assert_eq!(m.music_fade[102], 0.0);
+        assert_eq!(m.music_fade[103], 1.0);
+    }
+
     /// S1-E-21g — the roar plays are stream-NEUTRAL: case 15
     /// (`LegacySoundPlayer.cs:826-842`) and case 36 (`:1309-1325`) draw
     /// nothing from `Main.rand` and no NextFloat — the attenuation gate

@@ -95,6 +95,18 @@ impl StarField {
         f
     }
 
+    /// An inert placeholder for the per-step move into the projectile pool
+    /// (the aiStyle-148 inline `Star.StarFall` seam, c18068): carries no
+    /// stars and draws nothing.
+    pub fn empty() -> Self {
+        Self {
+            stars: Vec::new(),
+            day_check: false,
+            spawn_counter: 0,
+            seed: 0,
+        }
+    }
+
     /// The per-call spawn stream: `FastRandom.CreateWithRandomSeed()`
     /// (`Star.cs:88`) is OS-random; the port mixes the world seed with the
     /// call counter (the make_stars deviation, kept).
@@ -179,13 +191,15 @@ impl StarField {
     /// live non-falling star to the spawner's world X (mapped into the
     /// 1920 design space through `rightWorld`, `WorldGen.cs:6554`) starts
     /// falling. `rng` is the caller's stage stream (`Fall`'s two rolls,
-    /// `Star.cs:166-167`). `any_secret_seed` gates the Fall
-    /// (`Star.cs:162` — the port has no starGame).
+    /// `Star.cs:166-167`; any `DropRng` — the aiStyle-148 dispatch passes
+    /// the erased `UpdateProjectiles` stream inline, c18068).
+    /// `any_secret_seed` gates the Fall (`Star.cs:162` — the port has no
+    /// starGame).
     pub fn star_fall(
         &mut self,
         position_x: f32,
         right_world: f32,
-        rng: &mut tr_core::UnifiedRandom,
+        rng: &mut dyn tr_core::loot::DropRng,
         any_secret_seed: bool,
     ) {
         let target = position_x / right_world * 1920.0;

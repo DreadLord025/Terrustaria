@@ -871,7 +871,7 @@ impl Wiring {
     /// releases. An unpressed plate is a no-op (the `TryGetValue` gate). Called
     /// from `KillTile_GetItemDrops`' case 428 (`WorldGen.cs:65327`).
     pub fn destroy_plate(&mut self, world: &mut World, i: i32, j: i32) {
-        if self.pressure_plates_pressed.remove(&(i, j)) {
+        if self.pressure_plates_pressed.remove(&(i, j)).is_some() {
             // `PressurePlatesPressed.Remove(location)` (`PressurePlateHelper.cs:96-100`):
             // the serialized store drops the point with the live set.
             world.pressure_plates.retain(|p| p.x != i || p.y != j);
@@ -5206,6 +5206,37 @@ mod tests {
             wiring.block_player_teleportation(),
             "no poke on an unpressed plate — the flag is untouched"
         );
+    }
+
+    /// c2934-c2941 — `PressurePlateHelper.PressurePlatesPressed` is a
+    /// `bool[255]` per plate: a second player on the plate sets only their
+    /// own bit (`MoveInto` `:118-133`) and `ResetPlayer`/`MoveAwayFrom`
+    /// (`:42-49`/`:135-155`) clears only the leaving player's bit, keeping
+    /// the plate pressed (no poke) while someone else still holds it.
+    #[test]
+    fn a_plate_stays_down_while_another_player_holds_it() {
+        let mut w = world();
+        put_device(&mut w, 10, 20, 428, 0, 0);
+        let mut wiring = Wiring::new();
+        wiring.press_plate_for(&mut w, 10, 20, 1);
+        wiring.press_plate_for(&mut w, 10, 20, 2);
+        assert!(wiring.plate_is_pressed(10, 20));
+        assert_eq!(w.pressure_plates.len(), 1, "one entry for both players");
+        wiring.release_plate_for(&mut w, 10, 20, 1);
+        assert!(wiring.plate_is_pressed(10, 20), "player 2 still holds it");
+        assert_eq!(w.pressure_plates.len(), 1, "still stored while held");
+        assert!(
+            !wiring.block_player_teleportation(),
+            "no poke while another player remains on the plate"
+        );
+        wiring.release_player_plates(&mut w, 1);
+        assert!(
+            wiring.plate_is_pressed(10, 20),
+            "ResetPlayer(1) leaves player 2's bit alone"
+        );
+        wiring.release_player_plates(&mut w, 2);
+        assert!(!wiring.plate_is_pressed(10, 20), "the last bit releases it");
+        assert!(w.pressure_plates.is_empty(), "the serialized store drops it");
     }
 
     #[test]

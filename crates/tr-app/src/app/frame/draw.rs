@@ -32,6 +32,36 @@ use crate::ui::text::{border_string, hud_text, hud_text_width};
 
 use super::draw_phase;
 
+/// c1443-c1445: move the `world`-range instances pushed since `start` into the
+/// `fx` range, converting world coordinates to the `fx` range's screen-pixel
+/// space (`screen = (world - cam) * zoom + screen * 0.5`, the `sprite.wgsl`
+/// world transform; the `fx` range rides the identity `bind_ui` transform).
+/// Used to composite the post-projectile entity tail (`Main.cs:63961-63983`)
+/// and the foreground water (`:64005`) after `DrawProjectiles` (`:63956`) and
+/// at their C# `DoDraw` positions — the world pass used to draw them under
+/// every `fx` pass.
+fn retag_world_range_to_fx(
+    renderer: &mut tr_render::SpriteRenderer,
+    start: usize,
+    cam: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    if renderer.world.len() <= start {
+        return;
+    }
+    let half = screen * 0.5;
+    let moved: Vec<_> = renderer.world.drain(start..).collect();
+    renderer.fx.extend(moved.into_iter().map(|mut inst| {
+        inst.pos = [
+            (inst.pos[0] - cam.x) * zoom + half.x,
+            (inst.pos[1] - cam.y) * zoom + half.y,
+        ];
+        inst.size = [inst.size[0] * zoom, inst.size[1] * zoom];
+        inst
+    }));
+}
+
 /// `Main.UpdateMenu`'s fast menu clock (`Main.cs:19963-19993`, the
 /// `netMode == 0 && gameMenu` arm): one drawn menu frame advances the title
 /// world's clock by `33.88235294117647` (day) / `30.857142857142858` (night)
@@ -1116,6 +1146,15 @@ impl App {
                 self.craft_raw_and_owned()
             } else {
                 (Vec::new(), std::collections::HashMap::new())
+            };
+            // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): keep
+            // the persistent `_recipes` / `_filteredRecipes` grid cache current
+            // while the panel is visible (the click path syncs it too).
+            let craft_shown_pre = if self.inventory_open && self.crafting_open {
+                self.craft_grid_sync(&craft_raw_pre);
+                self.craft_grid_shown.clone()
+            } else {
+                Vec::new()
             };
             let worldgen_debug_pre = self.worldgen_debug_feed();
             // `Main.cs:47166-47176`: the Destroyer bar's nearest-segment scan
@@ -3698,16 +3737,11 @@ impl App {
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
                     }
-                    // `Main.essScale`'s drift (`Main.cs:63969-63982`) on a
-                    // G6-cached frame: the fused `draw_tiles` above did not
-                    // run, so step the shared field here once per draw (still
-                    // behind `!Main.gamePaused`).
-                    if reuse_world && !layer_targets_on && !game_paused_for_specials {
-                        crate::item_lights::update_ess_scale(
-                            &mut self.ess_scale,
-                            &mut self.ess_dir,
-                        );
-                    }
+                    // `Main.essScale`'s drift (`Main.cs:63969-63982`) now runs
+                    // once per draw from the post-projectile tail below (between
+                    // the over-player NPCs and `DrawItems`), for cached and
+                    // fresh frames alike; the layer path steps it at its own
+                    // seam (`layer_targets_on` below).
 
                     // W4-c46 — the hardcore ghost (`LegacyPlayerRenderer.
                     // DrawPlayerFull`'s ghost arm, `:274-281`): the dead
@@ -4229,6 +4263,121 @@ impl App {
                         renderer.fx.extend(moved);
                     }
 
+                    // c1443-c1445/c1447: `Main.DoDraw` draws the after-projectile
+                    // tail — `DrawPlayers_AfterProjectiles` (`Main.cs:63961`),
+                    // the cached over-player NPCs (`:63968`), the `essScale`
+                    // drift (`:63969-63982`) and `DrawItems` (`:63983`) — AFTER
+                    // `DrawProjectiles` (`:63956`) and BEFORE `DrawRain`
+                    // (`:63984`). The fused world pass stops at
+                    // `npcs_projectiles` now, so the tail pushes in the
+                    // per-frame range and is re-tagged into `fx` after the
+                    // projectiles (before rain/gore/dust).
+                    if !layer_targets_on {
+                        let tail_start = renderer.world.len();
+                        let tail_held = match render_player.as_ref() {
+                            Some(_)
+                                if *swing > 0.0
+                                    || inventory.get(*selected).is_some_and(|s| {
+                                        s.kind != 0 && item::hold_style(s.kind) != 0
+                                    }) =>
+                            {
+                                inventory
+                                    .get(*selected)
+                                    .filter(|slot| slot.kind != 0)
+                                    .map(|slot| {
+                                        (
+                                            slot.kind,
+                                            *swing / self.swing_max.max(f32::EPSILON),
+                                            slot.prefix,
+                                        )
+                                    })
+                            }
+                            _ => None,
+                        };
+                        let tail_armor = [
+                            {
+                                let real = self
+                                    .equip
+                                    .armor
+                                    .first()
+                                    .map_or(0, |s| if s.count > 0 { s.kind } else { 0 });
+                                let vanity = self
+                                    .equip
+                                    .armor
+                                    .get(10)
+                                    .map_or(0, |s| if s.count > 0 { s.kind } else { 0 });
+                                if crate::registry::get(vanity)
+                                    .is_some_and(|d| d.head_slot >= 0)
+                                {
+                                    vanity
+                                } else {
+                                    real
+                                }
+                            },
+                            self.equip
+                                .armor
+                                .get(1)
+                                .map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
+                            self.equip
+                                .armor
+                                .get(2)
+                                .map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
+                        ];
+                        let tail_sparkle_seed =
+                            (*frame_count as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ world.seed;
+                        let mut tail_peers: Vec<_> =
+                            remote_players.values().cloned().collect();
+                        tail_peers.sort_by_key(|rp| rp.id);
+                        draw_phase("player");
+                        draw_phase("npcs_over_players");
+                        let _ = crate::render::tiles::draw_post_projectile_players_and_npcs(
+                            renderer,
+                            world,
+                            lookups,
+                            player_assets,
+                            render_player.as_ref(),
+                            tail_held,
+                            tail_armor,
+                            &*light,
+                            &style,
+                            anim_time,
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                            tail_sparkle_seed,
+                            &tail_peers,
+                            npc_assets,
+                            npcs,
+                            filter_driver.latest_filter_strength,
+                        );
+                        // `Main.cs:63969-63982`: the `essScale` drift sits
+                        // between the over-player NPCs and `DrawItems`, behind
+                        // `!Main.gamePaused` — the items below read the stepped
+                        // value, everything above read the previous draw's.
+                        if !game_paused_for_specials {
+                            crate::item_lights::update_ess_scale(
+                                &mut self.ess_scale,
+                                &mut self.ess_dir,
+                            );
+                        }
+                        draw_phase("items");
+                        for it in items.iter() {
+                            let _ = it.draw(
+                                renderer,
+                                lookups,
+                                light,
+                                &style,
+                                anim_time,
+                                params.mouse_text_color,
+                                self.ess_scale,
+                                params.disco,
+                            );
+                        }
+                        retag_world_range_to_fx(
+                            renderer, tail_start, draw_cam, world_zoom, screen,
+                        );
+                    }
+
                     draw_phase("rain");
                     rain.draw(
                         renderer,
@@ -4243,6 +4392,7 @@ impl App {
                     // `Main.DrawGore` (`Main.cs:63987`, body `:22292-22326`):
                     // the gore pool's front pass between the rain and the
                     // dust, in the same world-effect range (S1-E-4b).
+                    draw_phase("gore");
                     crate::render::gore::draw(
                         gore, renderer, lookups, light, &style, anim_time, draw_cam, world_zoom,
                         screen,
@@ -4250,6 +4400,7 @@ impl App {
                     // `Main.DrawDust`'s 268 entries: the flying sand, the same
                     // world-effect range as the rain (`Main.DrawRain`'s draw call
                     // site — world content, under the map batches and the UI).
+                    draw_phase("dust");
                     crate::sand::draw(
                         dust,
                         renderer,
@@ -6049,11 +6200,11 @@ impl App {
                             );
                             self.craft_last_available = craft_available.clone();
                         }
-                        // `NewCraftingUI.UpdateContents` (`:596-611`): the
-                        // grid shows only the recipes whose product passes
-                        // the filterer (`_filteredRecipes`); the raw list
-                        // above stays the focus/available index space.
-                        let craft_shown = self.craft_filters.shown(craft_available.clone());
+                        // `NewCraftingUI.UpdateContents` (`:596-617`): the
+                        // persistent `_filteredRecipes` list (synced before the
+                        // field destructure, includes lapsed unavailable rows);
+                        // the raw list above stays the focus/available index space.
+                        let craft_shown = craft_shown_pre.clone();
                         // The unified open-container state (`Player.chest`,
                         // `Player.cs:2876`/`:2878`/:2880) — the panel reads the
                         // player's fields now that one field covers every kind.
@@ -7063,7 +7214,10 @@ impl App {
                                 .iter()
                                 .chain(self.equip.misc_equips.iter())
                                 .any(|s| s.kind == 5075 && s.count > 0);
-                            ui::cursor::draw_thick_cursor_smart(
+                            // `IngameFancyUI.cs:227` / `Main.cs:63843` draw the
+                            // non-smart `DrawCursor(DrawThickCursor())`, so the
+                            // fancy-UI tail keeps the plain Cursor_0 arm.
+                            ui::cursor::draw_thick_cursor(
                                 renderer,
                                 lookups,
                                 &self.cursor,
@@ -7071,7 +7225,6 @@ impl App {
                                 rainbow_cursor,
                                 anim_time % 3600.0,
                                 settings.mouse_border_color,
-                                crate::world_sim::smart_cursor::enabled(self),
                             );
                         }
                     }
@@ -8131,7 +8284,7 @@ impl App {
             &in_range,
             &adj,
             &zones,
-            self.craft_filter.as_ref(),
+            None,
             None,
             &gates,
         );
@@ -8857,12 +9010,11 @@ mod fix15_order_tests {
         let ach = ["ui::achievements::", "draw_screen("].concat();
         let dbg = ["ui::debug_commands::", "draw_screen("].concat();
         let pops = ["ui::notifications::", "draw("].concat();
-        // The tail is vanilla's `DrawCursor(DrawThickCursor(smart: true),
-        // smart: true)` pair (`IngameFancyUI.cs:227`, `Main.cs:46478-46480`),
-        // which the port emits as the combined `draw_thick_cursor_smart` (the
-        // old plain `cursor::draw` call grew the thick-border bonus in the
-        // same sweep).
-        let cursor_needle = ["ui::cursor::", "draw_thick_cursor_smart("].concat();
+        // The tail is vanilla's non-smart `DrawCursor(DrawThickCursor())` pair
+        // (`IngameFancyUI.cs:227`, `Main.cs:63843`), which the port emits as
+        // the combined `draw_thick_cursor` (the old plain `cursor::draw` call
+        // grew the thick-border bonus in the same sweep).
+        let cursor_needle = ["ui::cursor::", "draw_thick_cursor("].concat();
         let achievements = draw_src.find(ach.as_str()).expect("the achievements overlay");
         let debug = draw_src.find(dbg.as_str()).expect("the debug overlay");
         let popups = draw_src.find(pops.as_str()).expect("the popups");

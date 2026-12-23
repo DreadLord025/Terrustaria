@@ -32,7 +32,7 @@ pub(crate) mod worldgen_job;
 
 // The RNG helpers live in `frame` with their main consumer, but the world
 // simulation and the sky reach them through the app root.
-pub(crate) use frame::{SplitmixRand, next_rand};
+pub(crate) use frame::next_rand;
 pub(crate) use rng::{NamedRngs, RngKey};
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -883,6 +883,10 @@ pub(crate) struct App {
     pub(crate) net_status_text: String,
     pub(crate) net_status_max: i32,
     pub(crate) net_status_count: i32,
+    /// `Netplay.Connection.ServerSpecialFlags` (`RemoteServer.cs:29-33`): the
+    /// `9 Status` trailing flags (bit 0 `HideStatusTextPercent`, bit 1
+    /// `StatusTextHasShadows`) — `MessageBuffer.cs:928-933`.
+    pub(crate) net_status_flags: u8,
     /// The last received frame stamp — the client-side `TimeOutTimer`
     /// (`Main.cs:64540-64544`).
     pub(crate) net_last_recv: Instant,
@@ -1873,6 +1877,10 @@ pub(crate) struct App {
     /// The swing's `useStyle` — the held item's at the swing start
     /// (`Player.cs:4449`'s `ApplyItemAnimation` carries it).
     pub(crate) swing_style: u8,
+    /// The held item's kind at the swing start (`ItemCheck`'s held-item
+    /// emitters read it every animation tick, `Player.cs:43260-43261`; the
+    /// slot may already be zeroed on the consume tick).
+    pub(crate) swing_kind: u16,
     /// The aim angle (the mouse direction, radians) the shooting/throwing
     /// styles read — `Player.itemRotation`'s source for useStyle 5.
     pub(crate) swing_aim: f32,
@@ -7916,6 +7924,7 @@ impl App {
             net_status_text: String::new(),
             net_status_max: 0,
             net_status_count: 0,
+            net_status_flags: 0,
             net_last_recv: Instant::now(),
             net_dropped: false,
             net_npcs: HashMap::new(),
@@ -8253,6 +8262,7 @@ impl App {
             dust_step: FixedStepper::new(1.0 / 60.0, 8),
             swing: 0.0,
             swing_style: 0,
+            swing_kind: 0,
             swing_aim: 0.0,
             shot_fired: false,
             swing_max: 0.0,
@@ -8304,7 +8314,7 @@ impl App {
             },
         };
         // The wiring RNG (`Main.rand` in the C#, `Wiring.cs:811-812`) seeds
-        // from the world; vanilla seeds it from the clock (`Main.cs:6461-6463`).
+        // from the world; vanilla seeds it from the clock (`Main.cs:6744-6747`).
         app.wiring.seed_rand(world_seed | 1);
         // W4-g34 union (research/197 §2.6/§4): the cage warm-up —
         // `Initialize_TileAndNPCData2`'s 3600 forced ticks
@@ -8321,9 +8331,6 @@ impl App {
         // (the recorded approximation, research/197 §4 residual). Runs
         // ONCE per App, before any world-load or ambience draw.
         app.cage_anim.warm_up(&mut tr_core::UnifiedRandom::new(world_seed as i32));
-        // `WorldGen.cs:7944`: the load-time `BackgroundsCache.UpdateCache`
-        // snapshot — a non-zero loaded style latches its change flash.
-        app.bg_flash.update_cache(&app.world);
         // W4-g72: the boot cave-background roll — `WorldGen.RandomizeCaveBackgrounds()`
         // (`Main.cs:6603`, `Initialize_AlmostEverything`, fired once per
         // process from the splash tail `:52572` / dedServ `:6499`).
@@ -9850,12 +9857,14 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
         let t = Instant::now();
         // `GenOptions::default()` carries no seed flags — no remix table.
         let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, false);
-        let world = worldgen::generate_with_chest_stock(
+        let mut chest_prefix_sweep = crate::chest_gen::chest_prefix_sweep_hook();
+        let world = worldgen::generate_with_chest_sweep(
             &worldgen::GenOptions {
                 seed,
                 ..Default::default()
             },
             Some(&mut chest_stock),
+            Some(&mut chest_prefix_sweep),
         );
         // The gen-time chest loot rides the save's native v7 section (S1-A-4).
         let side = save::WorldSide {

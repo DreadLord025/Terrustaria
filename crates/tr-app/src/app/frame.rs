@@ -3533,95 +3533,56 @@ mod tests {
 
     // ---- AUDIT 3 F270: c0121, c0123, c0161 (F207 cross-file patch) ----
 
-    /// c0123/a13-037 - `SplitmixRand::next_range`/`next_max` must follow
-    /// `UnifiedRandom.Next(minValue, maxValue)` (`UnifiedRandom.cs:121-133`)
-    /// and `Next(maxValue)` (`:135-142`): the guards, the i64 span and the
-    /// two-draw `GetSampleForLargeRange` arm (`:111-119`).
+    /// c0123/a13-037 - the dust `DustRng` seam IS the C# `UnifiedRandom`
+    /// (`UnifiedRandom.cs:121-142`): `tr_core::UnifiedRandom` implements the
+    /// trait with the 56-int subtractive generator and its 31-bit `Sample()`,
+    /// pinned here against the dotnet-oracle vectors
+    /// (`tr-core/src/unified_random.rs`): a normal range, the empty range that
+    /// still pays one `Sample()`, the two-draw `GetSampleForLargeRange` arm
+    /// (`:111-119`) and `Next(maxValue)` (`:141`).
     #[test]
-    fn fix_f270_c0123_splitmix_next_range_matches_the_unified_random_contract() {
+    fn fix_f270_c0123_dust_rng_seam_is_the_unified_random_golden_stream() {
         use tr_core::particles::DustRng;
-        // A normal range pays one Sample() draw and stays in [min, max).
-        let mut state = 7u64;
-        let mut expected = 7u64;
-        super::next_rand(&mut expected);
-        let v = {
-            let mut rng = super::SplitmixRand(&mut state);
-            rng.next_range(10, 20)
-        };
-        assert!((10..20).contains(&v), "Next(10, 20) in range ({v})");
-        assert_eq!(state, expected, "a span <= i32::MAX pays one draw");
-        // min == max: C# still draws `Sample() * 0 + min` (`:130`).
-        let mut state = 7u64;
-        let mut expected = 7u64;
-        super::next_rand(&mut expected);
-        let v = {
-            let mut rng = super::SplitmixRand(&mut state);
-            rng.next_range(5, 5)
-        };
-        assert_eq!(v, 5);
-        assert_eq!(state, expected, "the empty range still advances the stream");
-        // A span wider than i32::MAX (min = i32::MIN, max = i32::MAX): the old
-        // i32 `max - min` overflowed; C# takes the large-range arm (2 draws).
-        let mut expected = 7u64;
-        let d1 = {
-            let first = super::next_rand(&mut expected);
-            (first >> 11) as f64 / (1u64 << 53) as f64
-        };
-        let d2 = {
-            let second = super::next_rand(&mut expected);
-            (second >> 11) as f64 / (1u64 << 53) as f64
-        };
-        let mut num = (d1 * i32::MAX as f64) as i32;
-        if ((d2 * i32::MAX as f64) as i32) % 2 == 0 {
-            num = -num;
-        }
-        let frac = (num as f64 + 2147483646.0) / 4294967293.0;
-        let span = i32::MAX as i64 - i32::MIN as i64;
-        let want = ((frac * span as f64) as i64 + i32::MIN as i64) as i32;
-        let mut state = 7u64;
-        let v = {
-            let mut rng = super::SplitmixRand(&mut state);
-            rng.next_range(i32::MIN, i32::MAX)
-        };
-        assert_eq!(state, expected, "the large-range arm pays two draws");
-        assert_eq!(
-            v, want,
-            "GetSampleForLargeRange branch (UnifiedRandom.cs:132)"
-        );
-        assert!(v < i32::MAX, "the result stays below max");
-        // next_max scales one Sample() draw like C# `Next(maxValue)` (:141)
-        // and rejects a negative max (:137-140).
-        let mut state = 7u64;
-        let mut expected = 7u64;
-        super::next_rand(&mut expected);
-        let v = {
-            let mut rng = super::SplitmixRand(&mut state);
-            rng.next_max(i32::MAX)
-        };
-        assert_eq!(
-            v,
-            (d1 * i32::MAX as f64) as i32,
-            "next_max scales the Sample() draw"
-        );
-        assert_eq!(state, expected, "next_max pays one draw");
+        use tr_core::UnifiedRandom;
+        // Seed 42 oracle (tr-core/src/unified_random.rs golden_next_range):
+        // Next(10, 20) -> 16, 11, ...
+        let mut r = UnifiedRandom::new(42);
+        assert_eq!(DustRng::next_range(&mut r, 10, 20), 16);
+        assert_eq!(DustRng::next_range(&mut r, 10, 20), 11);
+        // min == max: C# still draws `Sample() * 0 + min` (`:130`), so the next
+        // raw draw is the SECOND InternalSample value (302596119).
+        let mut r = UnifiedRandom::new(42);
+        assert_eq!(DustRng::next_range(&mut r, 5, 5), 5);
+        assert_eq!(r.next(), 302596119, "the empty range paid one Sample() draw");
+        // A span wider than i32::MAX takes the large-range arm (`:132`): two
+        // InternalSample draws per call (golden_next_large_range).
+        let mut r = UnifiedRandom::new(42);
+        assert_eq!(DustRng::next_range(&mut r, i32::MIN, i32::MAX), 1434747709);
+        assert_eq!(DustRng::next_range(&mut r, i32::MIN, i32::MAX), -269548476);
+        // Next(100) (`:141`) and NextFloat = (float)NextDouble (`Utils.cs:1227`).
+        let mut r = UnifiedRandom::new(42);
+        assert_eq!(DustRng::next_max(&mut r, 100), 66);
+        assert_eq!(DustRng::next_max(&mut r, 100), 14);
+        let mut r = UnifiedRandom::new(42);
+        assert_eq!(DustRng::next_float(&mut r).to_bits(), 0x3f2b0906);
     }
 
     #[test]
     #[should_panic(expected = "minValue must be less than maxValue")]
     fn fix_f270_c0123_next_range_rejects_min_above_max() {
         use tr_core::particles::DustRng;
-        let mut state = 1u64;
-        let mut rng = super::SplitmixRand(&mut state);
-        let _ = rng.next_range(10, 9);
+        use tr_core::UnifiedRandom;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = DustRng::next_range(&mut rng, 10, 9);
     }
 
     #[test]
     #[should_panic(expected = "maxValue must be positive.")]
     fn fix_f270_c0123_next_max_rejects_negative_max() {
         use tr_core::particles::DustRng;
-        let mut state = 1u64;
-        let mut rng = super::SplitmixRand(&mut state);
-        let _ = rng.next_max(-1);
+        use tr_core::UnifiedRandom;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = DustRng::next_max(&mut rng, -1);
     }
 
     /// c0161/a13-237 (F207 cross-file patch) - `Main.UpdateAudio()`
@@ -3745,66 +3706,4 @@ pub(crate) fn next_rand(state: &mut u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
-}
-
-/// The dust pool's draw seam over the port's splitmix u64 stream state
-/// (S1-E-1 phase 2): a private per-system stream, not the C# 56-bit
-/// subtractive generator (`UnifiedRandom.cs:28-88`). One splitmix step per
-/// draw yields a 53-bit fraction that the `next_max`/`next_range` arms scale
-/// like the C# `(int)(Sample() * max)` conversions (`UnifiedRandom.cs:120-141`);
-/// the C# `Sample()` itself is 31-bit, while the `Next(min, max)` range
-/// guards and the two-draw `GetSampleForLargeRange` arm are carried here
-/// (`UnifiedRandom.cs:111-141`, c0123/a13-037).
-pub(crate) struct SplitmixRand<'a>(pub(crate) &'a mut u64);
-
-impl SplitmixRand<'_> {
-    /// One draw's `[0,1)` sample: one `next_rand` step, 53 fraction bits.
-    fn sample(&mut self) -> f64 {
-        (next_rand(self.0) >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    /// `InternalSample()` (`UnifiedRandom.cs:68-89`) stand-in for the
-    /// large-range branch: one draw in `[0, i32::MAX)`.
-    fn internal_sample(&mut self) -> i32 {
-        (self.sample() * i32::MAX as f64) as i32
-    }
-
-    /// `GetSampleForLargeRange` (`UnifiedRandom.cs:111-119`): two draws,
-    /// the second's parity flips the first's sign.
-    fn sample_for_large_range(&mut self) -> f64 {
-        // :113
-        let mut num = self.internal_sample();
-        // :114-117 - the second draw decides the sign.
-        if self.internal_sample() % 2 == 0 {
-            num = -num;
-        }
-        // :118
-        (num as f64 + 2147483646.0) / 4294967293.0
-    }
-}
-
-impl tr_core::particles::DustRng for SplitmixRand<'_> {
-    fn next_max(&mut self, max: i32) -> i32 {
-        // `UnifiedRandom.cs:137-140`: throw on a negative max.
-        assert!(max >= 0, "maxValue must be positive.");
-        // :141
-        (self.sample() * max as f64) as i32
-    }
-    fn next_range(&mut self, min: i32, max: i32) -> i32 {
-        // `UnifiedRandom.cs:123-126`: throw when min > max.
-        assert!(min <= max, "minValue must be less than maxValue");
-        // :127 `long num = (long)maxValue - (long)minValue;` - i64, so a
-        // span wider than `i32::MAX` no longer overflows the subtraction.
-        let num = max as i64 - min as i64;
-        // :128-131
-        if num <= i32::MAX as i64 {
-            (self.sample() * num as f64) as i32 + min
-        } else {
-            // :132 `(int)((long)(GetSampleForLargeRange() * (double)num) + minValue)`.
-            ((self.sample_for_large_range() * num as f64) as i64 + min as i64) as i32
-        }
-    }
-    fn next_float(&mut self) -> f32 {
-        self.sample() as f32
-    }
 }

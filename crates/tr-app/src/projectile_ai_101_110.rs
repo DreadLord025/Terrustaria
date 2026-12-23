@@ -158,15 +158,20 @@ fn slot_center(p: &Projectile) -> Vec2 {
 /// is the host's `target` player centre (the single-player port folds
 /// every `Main.player[target]` to the local player).
 ///
-/// RNG census (the dust bodies skip, the gate rolls stay):
-/// - 539 hold: `Next(12)` (`:33303`); release: `Next(2)` (`:33418`) then
-///   `Next(50)` scale (`:33421`) + `NextFloat` fadeIn (`:33424`) when
-///   taken, then `Next(3)` (`:33426`) + `Next(50)` (`:33429`) +
-///   `NextFloat` (`:33432`) when taken.
-/// - 573 hold: `Next(2)` (`:33322`); release: `Next(4)` (`:33437`).
-/// - 574 hold: `Next(10)` (`:33334`).
+/// RNG census (the dust BODIES skip, every gate + the `Dust.NewDust`
+/// internal draws stay — `new_dust_direct_draws`, `Dust.cs:177-197`):
+/// - 539 hold: `Next(12)` (`:33859`) + on the taken arm the six
+///   `Dust.NewDust(Center, 8, 8, 180)` internals (`:33861`); release:
+///   `Next(2)` (`:33975`) + the 180 internals (`:33977`) + `Next(50)`
+///   scale (`:33979`) + `NextFloat` fadeIn (`:33983`) when taken, then
+///   `Next(3)` (`:33985`) + the 176 internals (`:33987`) + `Next(50)`
+///   (`:33989`) + `NextFloat` (`:33993`) when taken.
+/// - 573 hold: `Next(2)` (`:33879`) + the type-242 internals (`:33881`,
+///   7 draws: the six + the per-type `Next(-10,6)`, `Dust.cs:223`);
+///   release: `Next(4)` (`:33998`) + type-242 internals (`:34000`).
+/// - 574 hold: `Next(10)` (`:33891`) + type-242 internals (`:33893`).
 /// - ALL kinds, the release tick: `Next(-50,51)` ×2 then
-///   `Next(80,121)` ×2 (`:33380-33383`).
+///   `Next(80,121)` ×2 (`:33937-33940`).
 pub(crate) fn ai_tower_orb(
     p: &mut Projectile,
     world: &World,
@@ -224,11 +229,13 @@ pub(crate) fn ai_tower_orb(
                 p.vel *= 6.0 / l;
             }
         }
-        // `:33301-33353` — the per-kind hold-state dust + frames.
+        // `:33857-33910` — the per-kind hold-state dust + frames.
         match p.kind {
             539 => {
                 if rng.next_range(0, 12) == 0 {
-                    // `:33305-33308` — the 180 dust (body skipped).
+                    // `:33861` — Dust.NewDust(Center, 8, 8, 180): the six
+                    // internal draws (body skipped).
+                    crate::projectile_ai_201_210::new_dust_direct_draws(rng, 180, 8, 8);
                 }
                 p.frame_counter += 1;
                 if p.frame_counter >= 4 {
@@ -242,13 +249,17 @@ pub(crate) fn ai_tower_orb(
             }
             573 => {
                 if rng.next_range(0, 2) == 0 {
-                    // `:33324-33328` — the 242 dust (body skipped).
+                    // `:33881` — Dust.NewDust(Center, 8, 8, 242): six
+                    // internals + the per-type Next(-10,6) (body skipped).
+                    crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
                 }
                 p.alpha = 255;
             }
             574 => {
                 if rng.next_range(0, 10) == 0 {
-                    // `:33336-33340` — the 242 dust (body skipped).
+                    // `:33893` — Dust.NewDust(Center, 8, 8, 242): six
+                    // internals + the per-type Next(-10,6) (body skipped).
+                    crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
                 }
                 if flag51 {
                     // `:33344-33350` — the aim lerp: the host's target
@@ -347,17 +358,22 @@ pub(crate) fn ai_tower_orb(
                 }
             }
             if rng.next_range(0, 2) == 0 {
-                let _ = rng.next_range(0, 50); // `:33421` scale bump
-                let _ = rng.next_float(); // `:33424` fadeIn
+                // `:33977` — Dust.NewDust(base.position, width, height, 180)
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 180, p.w as i32, p.h as i32);
+                let _ = rng.next_range(0, 50); // `:33979` scale bump
+                let _ = rng.next_float(); // `:33983` fadeIn
             }
             if rng.next_range(0, 3) == 0 {
-                let _ = rng.next_range(0, 50); // `:33429` scale bump
-                let _ = rng.next_float(); // `:33432` fadeIn
+                // `:33987` — Dust.NewDust(base.position, width, height, 176)
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 176, p.w as i32, p.h as i32);
+                let _ = rng.next_range(0, 50); // `:33989` scale bump
+                let _ = rng.next_float(); // `:33993` fadeIn
             }
         }
         573 => {
             if rng.next_range(0, 4) == 0 {
-                // `:33439-33443` — the 242 dust (body skipped).
+                // `:34000` — Dust.NewDust(Center, 8, 8, 242) (body skipped).
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 242, 8, 8);
             }
             p.alpha = 0;
         }

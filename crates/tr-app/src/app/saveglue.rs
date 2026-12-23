@@ -623,6 +623,29 @@ impl App {
                 // shimmered town-NPC truth indices, the same list the `.wld`
                 // path carries in `data.npcs.shimmered`.
                 shimmered: self.shimmered_npcs.to_wld_indices(),
+                // v28: `SaveNPCs` block C (`WorldFile.cs:1763-1774`) — the
+                // `SavesAndLoads` passives (the lunar towers), mirroring
+                // `npc::to_wld`'s tower arm for the `.wld` path.
+                towers: self
+                    .npcs
+                    .iter()
+                    .filter(|n| {
+                        tr_core::wld::sections::npcs::SAVES_AND_LOADS.contains(&n.kind.net_id())
+                    })
+                    .map(|n| save::TowerRecord {
+                        kind: n.kind.to_u16(),
+                        x: n.x,
+                        y: n.y,
+                    })
+                    .collect(),
+                // v28: `SaveTownManager` (`WorldFile.cs:3447-3451`) — the town
+                // rooms, the same triples `data.town_rooms` carries for `.wld`.
+                town_rooms: self.town_rooms.to_wld_rooms(),
+                // v28: `SaveBestiary` (`WorldFile.cs:3458-3462`) — the sight and
+                // chat credit-id sets beside the kill counts (same as the
+                // `.wld` codec's `bestiary::to_wld`).
+                bestiary_sights: self.bestiary.sight_ids().map(str::to_string).collect(),
+                bestiary_chats: self.bestiary.chat_ids().map(str::to_string).collect(),
             };
             match save::save(&self.world_path, &self.world, &side) {
                 Ok(()) => {

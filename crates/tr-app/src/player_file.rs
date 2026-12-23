@@ -1474,11 +1474,24 @@ fn read_player_fields(
     // bank + bank2: 40 slots x (id, stack, prefix) each (`:55449-55462`);
     // a pre-58 file reads 20 (`:55464-55477`, D3-5).
     let bank_count = if version >= 58 { 40 } else { 20 };
+    // The legacy arm gates bank2 on `release >= 20` (`:56281-56292`); the
+    // numeric arm (>= 38) always reads it, and 38 >= 20.
+    let bank2_count = if version >= 20 { bank_count } else { 0 };
     for slot in tail.bank.iter_mut().take(bank_count) {
-        *slot = read_bank_item(r, "bank")?;
+        // c13959: a pre-38 file reads the legacy string-item form
+        // (`Player.cs:56272-56280`), not the numeric triple.
+        *slot = if version < 38 {
+            read_legacy_stack_item(r, version)?
+        } else {
+            read_bank_item(r, "bank")?
+        };
     }
-    for slot in tail.bank2.iter_mut().take(bank_count) {
-        *slot = read_bank_item(r, "bank2")?;
+    for slot in tail.bank2.iter_mut().take(bank2_count) {
+        *slot = if version < 38 {
+            read_legacy_stack_item(r, version)?
+        } else {
+            read_bank_item(r, "bank2")?
+        };
     }
     if version >= 182 {
         for slot in tail.bank3.iter_mut() {
@@ -2701,6 +2714,86 @@ impl Default for PlayerFileWrite {
     }
 }
 
+/// The read `.plr` into the write model: every field the `Deserialize` walk
+/// captured rides into [`PlayerFileWrite`] verbatim, so re-serialising the
+/// loaded character is the C# `SavePlayer` of the live `Player`. The save path
+/// stamps its own `last_saved_binary` (`Serialize:55632`).
+impl From<PlayerFile> for PlayerFileWrite {
+    fn from(f: PlayerFile) -> Self {
+        PlayerFileWrite {
+            name: f.name,
+            difficulty: f.difficulty,
+            revision: f.revision,
+            is_favorite: f.is_favorite,
+            play_time_ticks: f.play_time_ticks,
+            hair_dye: f.hair_dye,
+            team: f.team,
+            extra_accessory: f.extra_accessory,
+            unlocked_biome_torches: f.unlocked_biome_torches,
+            using_biome_torches: f.using_biome_torches,
+            ate_artisan_bread: f.ate_artisan_bread,
+            used_upgrades: f.used_upgrades,
+            downed_dd2_any_difficulty: f.downed_dd2_any_difficulty,
+            tax_money: f.tax_money,
+            deaths_pve: f.deaths_pve,
+            deaths_pvp: f.deaths_pvp,
+            hb_locked: f.hb_locked,
+            skin_variant: f.skin_variant,
+            hair: f.hair,
+            life: f.life,
+            life_max: f.life_max,
+            mana: f.mana,
+            mana_max: f.mana_max,
+            used_aegis_crystal: f.used_aegis_crystal,
+            used_arcane_crystal: f.used_arcane_crystal,
+            used_galaxy_pearl: f.used_galaxy_pearl,
+            used_gummy_worm: f.used_gummy_worm,
+            used_ambrosia: f.used_ambrosia,
+            hair_color: f.hair_color,
+            skin_color: f.skin_color,
+            eye_color: f.eye_color,
+            shirt_color: f.shirt_color,
+            undershirt_color: f.undershirt_color,
+            pants_color: f.pants_color,
+            shoe_color: f.shoe_color,
+            inventory: f.inventory,
+            inv_favorites: f.inv_favorites,
+            used_aegis_fruit: f.used_aegis_fruit,
+            last_saved_binary: 0,
+            current_loadout: f.current_loadout,
+            loadouts: f.loadouts,
+            void_vault_info: f.void_vault_info,
+            buffs: f.buffs,
+            spawn_points: f.spawn_points,
+            bank: f.bank,
+            bank2: f.bank2,
+            bank3: f.bank3,
+            bank4: f.bank4,
+            research: f.research,
+            armor: f.armor,
+            dye: f.dye,
+            misc: f.misc,
+            hide_visible_accessory: f.hide_visible_accessory,
+            hide_misc: f.hide_misc,
+            hide_info: f.hide_info,
+            powers: f.powers,
+            angler_quests_finished: f.angler_quests_finished,
+            dpad_bindings: f.dpad_bindings,
+            builder_acc_status: f.builder_acc_status,
+            bartender_quest_log: f.bartender_quest_log,
+            dead: f.dead,
+            respawn_timer: f.respawn_timer,
+            golfer_score: f.golfer_score,
+            voice_variant: f.voice_variant,
+            voice_pitch_offset: f.voice_pitch_offset,
+            temp_slots: f.temp_slots,
+            super_cart: f.super_cart,
+            refunds: f.refunds,
+            dialogues: f.dialogues,
+        }
+    }
+}
+
 /// The `SavePlayer` mirror (`Player.cs:55457-55465`): release 329, the
 /// `FileMetadata`, then the FULL `Serialize` (`Player.cs:55473-55657`) тАФ
 /// S1-J-5 increment 3. Encrypted like `:55396`'s CryptoStream with the
@@ -3135,63 +3228,35 @@ pub fn kill_player_files(path: &Path) {
     }
 }
 
-/// `PlayerFileData.Rename` (`IO/PlayerFileData.cs:210-217`) for a card the
-/// port has no live `Player` for: the trimmed name lands on the stored
-/// character and `Player.SavePlayer` re-writes the file. The vanilla mutates
-/// `Player.name` then serializes the WHOLE live player; the port models only
-/// the card state, so the write is a read-modify-write splice: decrypt
-/// (`LoadPlayer:55797-55801`), replace ONLY `Serialize`'s first field
-/// (`Player.cs:55475`'s name string — right after the 4-byte release, plus
-/// the 20-byte `FileMetadata` at release >= 135 only; a pre-135 file carries
-/// no metadata and its name starts at offset 4, `Player.cs:55804-55811`,
-/// c1456), keep every other byte (including
-/// the unmodelled tail the writer would default), re-encrypt with the
-/// write-side PKCS7 envelope (`:55457-55465`). The `.bak` copy is
-/// `InternalSavePlayerFile:55453-55456` тАФ the previous file before the
-/// overwrite. `Player.GetFileData` skips files that cannot load
-/// (`Player.GetFileData:56589-56612`), so the read gate runs first.
-///
-/// The C# rename goes through `SavePlayer`, i.e. a full re-`Serialize`: the
-/// in-file `lastTimePlayerWasSaved` therefore moves to the wall clock
-/// (`:55632`) and the envelope is PKCS7 over the *logical* body, padded ONCE.
-/// The splice strips the read-side pad and re-stamps the field in place,
-/// located by the serialized field layout rather than the old value (a08-f03-1,
-/// c1457).
+/// `PlayerFileData.Rename` (`IO/PlayerFileData.cs:210-217`): trims the name and
+/// calls `Player.SavePlayer(this)`, whose `InternalSavePlayerFile`
+/// (`Player.cs:55440-55471`) is a FULL re-save — `binaryWriter.Write(329)`
+/// (`:55461`), `playerFile.Metadata.Write` (`:55462`; a pre-135 load synthesises
+/// the metadata via `FileMetadata.FromCurrentSettings`, `:55808-55811`), the
+/// full `Serialize` (`:55463`, with the wall-clock `lastTimePlayerWasSaved` at
+/// `:55632`) and the previous bytes copied to `.bak` (`:55453-55456`). There is
+/// NO version gate: a renamed pre-135 character is upgraded to a release-329
+/// file with the 20-byte metadata (c13960/c13962/c13964). The load gate is
+/// `Player.GetFileData`'s (`:56589-56612`): a file that cannot load cannot be
+/// renamed either.
 pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileError> {
     let raw = std::fs::read(path)?;
     // D3-9: a ragged ciphertext is a failed load, not a prefix parse.
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
-    read_player_bytes(&plain)?;
-    // The splice offset: `Serialize`'s first field (`Player.cs:55475`) sits
-    // after the 4-byte release + the 20-byte `FileMetadata` when release >= 135
-    // (`LoadPlayer:55804-55811`, `FileMetadata.cs:22-27`); a pre-135 file has
-    // NO `FileMetadata` (the C# synthesises `FromCurrentSettings`) and its
-    // name sits at offset 4. `PlayerFileData.Rename` (`IO/PlayerFileData.cs:
-    // 210-217`) has no version gate: it trims the name and re-saves the whole
-    // player (c1456).
-    let version = Reader::new(&plain)
-        .i32()
-        .ok_or(PlayerFileError::Truncated("version"))?;
-    let prologue_len = if version >= 135 { 4 + 20 } else { 4 };
-    let mut spliced = rename_plaintext_name(&plain, new_name.trim(), prologue_len)
-        .ok_or(PlayerFileError::Truncated("rename name field"))?;
-    // `cbc_encrypt` appends a FRESH PKCS7 pad; the decrypted buffer still
-    // carries the old one (`decrypt_player_ciphertext` keeps it, the
-    // `PaddingMode.None` read side). Strip it so the re-encrypt pads once —
-    // the C# re-serializes the logical body, never a double-padded one.
-    strip_pkcs7(&mut spliced);
+    // It yields the Player the C# then re-serialises (the read walk already
+    // applied `LoadPlayer_LastMinuteFixes` / `FixLoadedData`).
+    let mut file = PlayerFileWrite::from(read_player_bytes(&plain)?);
+    file.name = new_name.trim().to_string(); // `PlayerFileData.cs:214`
     // `Serialize:55632` stamps `DateTime.UtcNow.ToBinary()` on every save; a
-    // rename is a save in the C# (`PlayerFileData.cs:210-217`). The stamp is
-    // located by walking the field layout, not by searching for the old
-    // value, so a zero or duplicated old stamp is re-stamped too (c1457).
-    restamp_last_saved(&mut spliced, version, utc_now_binary());
+    // rename is a save in the C#.
+    file.last_saved_binary = utc_now_binary();
     // `InternalSavePlayerFile:55453-55456`: `FileUtilities.Copy(path, path +
-    // ".bak")` when the file exists тАФ it does (the read above succeeded).
+    // ".bak")` when the file exists — it does (the read above succeeded).
     let mut bak = path.as_os_str().to_os_string();
     bak.push(".bak");
     std::fs::write(PathBuf::from(bak), &raw)?;
-    std::fs::write(path, cbc_encrypt(&spliced))?;
+    std::fs::write(path, write_player_bytes(&file))?;
     Ok(())
 }
 

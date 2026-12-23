@@ -514,6 +514,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         &mut app.dust,
     );
     app.sand.emit_dust(
+        app.rngs.global(),
         &app.scene_metrics,
         sandstorm.severity,
         show,

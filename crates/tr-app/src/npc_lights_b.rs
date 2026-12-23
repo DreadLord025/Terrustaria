@@ -461,7 +461,7 @@ pub(crate) fn torch_zombie_light(n: &Npc, world: &World) -> Option<Light> {
 /// while DRY, the light sits at the Vector2 point `(Center.X - 36,
 /// position.Y + 24)` facing left / `(Center.X + 28, position.Y + 24)`
 /// facing right — the Vector2 overload truncates the quotient per axis
-/// (`Lighting.cs:140-143`). (1, 0.95, 0.8). netOffset added
+/// (`Lighting.cs:139-147`). (1, 0.95, 0.8). netOffset added
 /// (`:57626`/`:57646`); the `ai[2] == 0 && Next(30)` dust is the
 /// wholesale skip. `NpcKind::ArmedTorchZombie` is ported (cs_id 591).
 pub(crate) fn armed_torch_zombie_light(n: &Npc) -> Option<Light> {
@@ -480,7 +480,7 @@ pub(crate) fn armed_torch_zombie_light(n: &Npc) -> Option<Light> {
 }
 
 /// Sites 55-59 — `AI_003_Fighters`' unconditional type tail
-/// (`NPC.cs:58402-58421`): the hell Armored Bones 277-280 light
+/// (`NPC.cs:59083-59105`): the hell Armored Bones 277-280 light
 /// (0.2, 0.1, 0) at the TRUNCATED centre (`(int)Center.X / 16` —
 /// truncate before dividing); the MartianWalker 520 lights
 /// `Top + (0, 20)` with (0.3, 0.3, 0.7); the Desert Ghouls 525/526/527
@@ -513,40 +513,36 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 }
 
 /// Sites 60/63/64/65/66 — `AI_001_Slimes`' light arms, in C# order:
-/// * `:60343-60346` — type 1 with the lantern content `ai[1] == 75`:
-///   (0.8, 0.7, 0.1)×0.3 at the quotient-truncated centre. Unreachable
-///   until the content init lands (`npc_ai_slime.rs`'s A1-5 census).
-/// * `:61053-61057` — RainbowSlime 244: `Main.DiscoR/G/B / 255` at the
+/// * `:61038-61041` — type 1 with the lantern content `ai[1] == 75`:
+///   (0.8, 0.7, 0.1)×0.3 at the quotient-truncated centre. FED SIM-SIDE:
+///   `npc_ai_slime::ai_001_slimes` pushes it onto `Npc::wants_ai_light`
+///   at the C# AddLight point (`init_slime_item` is ported), so it is NOT
+///   emitted here — emitting it here too double-fed the light (c12625).
+/// * `:61751-61761` — RainbowSlime 244: `Main.DiscoR/G/B / 255` at the
 ///   quotient-truncated centre (the named-argument overload's `i`/`j`
 ///   are the integer-half form).
-/// * `:61109-61112` — GoldenSlime 667: the fixed (204, 181, 72) bytes
+/// * `:61811-61814` — GoldenSlime 667: the fixed (204, 181, 72) bytes
 ///   /255 ×1.1 at the quotient-truncated centre.
-/// * `:61128-61130` — ShimmerSlime 676: `AddLight(Center, 23)` — the
-///   torch-id overload (`Lighting.cs:151-155`) truncates the centre
+/// * `:61830-61832` — ShimmerSlime 676: `AddLight(Center, 23)` — the
+///   torch-id overload (`Lighting.cs:155-159`) truncates the centre
 ///   BEFORE dividing (`(int)position.X / 16`), full shimmer-torch colour.
 ///   Fed by `npc_lights::shimmer_slime_light` (the draw pass), NOT below
 ///   (`slime_lights`) — the two copies fed it twice per frame.
-/// * `:61451-61454` — LavaSlime 59: (1, 0.3, 0.1) at the
-///   quotient-truncated centre, netOffset ADDED (`:61453`/`:61457` —
-///   the only slime light arm that wraps).
-/// The ore-slime (`:60760`, needs `NPC.color`) and herb (`:60896`)
-/// content arms are the cited skips (module docs). Every dust gate is
-/// the wholesale skip. The `ai[0] == -999` freeze return (`:61046-61052`)
-/// only ever hits the type-1 balloon slimes (`:47908`) whose sole light
-/// arm sits BEFORE it — the 244/667/59 arms below are unaffected.
+/// * `:62168-62174` — LavaSlime 59: (1, 0.3, 0.1) at the
+///   quotient-truncated centre, netOffset ADDED (`:62170`/`:62174` —
+///   the only slime light arm that wraps). FED SIM-SIDE
+///   (`npc_ai_slime::ai_001_slimes` -> `Npc::wants_ai_light`), so it is
+///   NOT emitted here (c12625 double-feed).
+/// The ore-slime (`:61455`) and herb (`:61592`) content lights are
+/// sim-side too (`npc_ai_slime::ai_001_slimes`); every dust gate is the
+/// wholesale skip. The `ai[0] == -999` freeze return (`:61744-61750`)
+/// only ever hits the type-1 balloon slimes (`:48488`) whose sole light
+/// arm sits BEFORE it — the 244/667 arms below are unaffected.
 pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
     let (w, h) = n.size();
     let raw = n_pos(n);
-    if t == 1 && n.ai[1] == 75.0 {
-        let num = 0.3;
-        out.push((
-            tile_x(raw, w, XAnchor::Center),
-            tile_y(raw, h, XAnchor::Center),
-            [0.8 * num, 0.7 * num, 0.1 * num],
-        ));
-    }
     if t == 244 {
         out.push((
             tile_x_pos(raw.x, w),
@@ -570,22 +566,14 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
             ],
         ));
     }
-    // `:61128-61130` ShimmerSlime 676 is NOT fed here: the draw pass calls
+    // `:61830-61832` ShimmerSlime 676 is NOT fed here: the draw pass calls
     // the dedicated `npc_lights::shimmer_slime_light` (same CenterTruncated
     // + torch 23), and feeding it here too fed the light TWICE per frame
     // (audit bundle-463 B463-1).
-    if t == 59 {
-        let pos = raw + n.net_offset;
-        out.push((
-            tile_x_pos(pos.x, w),
-            tile_y_pos(pos.y, h),
-            [1.0, 0.3, 0.1],
-        ));
-    }
     out
 }
 
-/// Site 67 — the HeadlessHorseman's gallop light (`NPC.cs:62420`) is
+/// Site 67 — the HeadlessHorseman's gallop light (`NPC.cs:63168`) is
 /// ALREADY landed: `npc_ai_unicorn_b::horseman_light`, fed by the draw
 /// pass (`app/frame/draw.rs`). NO double-feed here — the site is recorded
 /// for the census only.
@@ -603,7 +591,7 @@ fn trailing_mode(t: i32) -> i32 {
 /// Site 68 — `UpdateNPC_UpdateTrails`' mode-4 light (`NPC.cs:92090-92101`,
 /// `:92097`): the shift loop adds (0.3, 0, 0.2) at the RAW-position tile
 /// (`(int)position.X / 16`, `(int)position.Y / 16` — truncate before
-/// dividing) NINE times per tick (`oldPos.Length - 1`, `NPC.cs:6119`:
+/// dividing) NINE times per tick (`oldPos.Length - 1`, `NPC.cs:6133`:
 /// `new Vector2[10]`). The duplicates are verbatim — the engine
 /// max-merges, but the list count is the C#'s. All three mode-4 kinds are
 /// ported (`ChaosElemental` 120, `IlluminantBat` 137, `IlluminantSlime`
@@ -617,13 +605,14 @@ pub(crate) fn trail_light(n: &Npc) -> Vec<Light> {
     vec![(x, y, [0.3, 0.0, 0.2]); 9]
 }
 
-/// `NPC.canDisplayBuffs` (`NPC.cs:6199`, default true; reset true at
-/// `:8491`): the ONLY clears are the Golem 245/246/247/248 rows inside
-/// `getGoodAdjustments` (`:18010`/`:18015`/`:18020`), which `SetDefaults`
-/// runs only under `Main.getGoodWorld` (`:17843-17846`). The port's NPC
+/// `NPC.canDisplayBuffs` (`NPC.cs:6213`, default true; reset true at
+/// `:8531`): the ONLY clears are the Golem 245/246/247/248 rows inside
+/// `getGoodAdjustments` (`:18052`/`:18057`/`:18062`, `canDisplayBuffs =
+/// false` at `:18054`/`:18059`/`:18064`), which `SetDefaults`
+/// runs only under `Main.getGoodWorld` (`:17887-17889`). The port's NPC
 /// machines run the stock config (`get_good_world: false` — the
 /// `npc_ai_golem.rs`/`npc_ai_style37.rs` convention), so the flag folds
-/// to TRUE for every kind here. The `:91145` gate below is kept explicit
+/// to TRUE for every kind here. The `:92405` gate below is kept explicit
 /// so the FTW wiring has its seam (the flag IS read there — the draft's
 /// "no other reader" claim was wrong).
 fn can_display_buffs(_n: &Npc) -> bool {
@@ -631,61 +620,62 @@ fn can_display_buffs(_n: &Npc) -> bool {
 }
 
 /// Sites 69-75 — `UpdateNPC_BuffApplyVFX`'s seven fire lights
-/// (`NPC.cs:91233-91513`), in C# order: OnFire! 24 / Hellfire 323 /
+/// (`NPC.cs:92403-92806`), in C# order: OnFire! 24 / Hellfire 323 /
 /// Daybreak 189 light (1, 0.3, 0.1); Betsy's Curse 203 lights
 /// (0.6, 0.1, 0.9); Frostburn 44 / Frostfire 324 light (0.1, 0.6, 1);
 /// Cursed Inferno 39 lights (1, 0.3, 0.1). All at
 /// `((int)(position.X / 16f), (int)(position.Y / 16f + 1f))` — the +1
 /// rides INSIDE the truncation. The C# adds `netOffset` once at the
-/// method head (`:91149`) and the `canDisplayBuffs` gate (`:91145`)
+/// method head (`:92409`) and the `canDisplayBuffs` gate (`:92405`)
 /// returns early (the fold above). The buff flags are derived from the
 /// live buff slots (`npc_buffs.rs`'s `set_flags_tick` map,
-/// `NPC.cs:92009-92132`); every dust arm is the wholesale skip.
+/// `NPC.cs:93227-93412` `UpdateNPC_BuffSetFlags`); every dust arm is the
+/// wholesale skip.
 pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     if !can_display_buffs(n) {
-        return out; // `:91145-91148`
+        return out; // `:92405-92408`
     }
     let pos = n_pos(n) + n.net_offset;
     let x = (pos.x / 16.0) as i32;
     let y = (pos.y / 16.0 + 1.0) as i32;
     let b = &n.buffs;
     if b.has_buff(24) {
-        out.push((x, y, [1.0, 0.3, 0.1])); // `:91247`
+        out.push((x, y, [1.0, 0.3, 0.1])); // `:92507`
     }
     if b.has_buff(323) {
-        out.push((x, y, [1.0, 0.3, 0.1])); // `:91264`
+        out.push((x, y, [1.0, 0.3, 0.1])); // `:92524`
     }
     if b.has_buff(189) {
-        out.push((x, y, [1.0, 0.3, 0.1])); // `:91280`
+        out.push((x, y, [1.0, 0.3, 0.1])); // `:92540`
     }
     if b.has_buff(203) {
-        out.push((x, y, [0.6, 0.1, 0.9])); // `:91295`
+        out.push((x, y, [0.6, 0.1, 0.9])); // `:92555`
     }
     if b.has_buff(44) {
-        out.push((x, y, [0.1, 0.6, 1.0])); // `:91480`
+        out.push((x, y, [0.1, 0.6, 1.0])); // `:92740`
     }
     if b.has_buff(324) {
-        out.push((x, y, [0.1, 0.6, 1.0])); // `:91496`
+        out.push((x, y, [0.1, 0.6, 1.0])); // `:92756`
     }
     if b.has_buff(39) {
-        out.push((x, y, [1.0, 0.3, 0.1])); // `:91512`
+        out.push((x, y, [1.0, 0.3, 0.1])); // `:92772`
     }
     out
 }
 
 /// Sites 79/80 — `UpdateNPC_CastLights`' RNG-free arms
-/// (`NPC.cs:92397-92413`): the Cyborg 209's rocket-pose light
+/// (`NPC.cs:93684-93692`): the Cyborg 209's rocket-pose light
 /// (`ai[0] == 12`, `base.Top`, (0.3, 0.1, 0.1) — the Top overload
 /// truncates the quotient per axis) and the UndeadMiner 44's helmet
 /// lamp at `((int)(position.X + width/2) / 16, (int)(position.Y + 4) /
 /// 16)` — TRUNCATED centre x, +4 y — (0.9, 0.75, 0.5). RAW position
 /// (the method's only netOffset wrap is the gold-critter block's,
-/// `:92347`/`:92367`). The 160/254-261/634/635/209 flicker arms draw
+/// `:93614`/`:93634`). The 160/254-261/634/635/209 flicker arms draw
 /// `Main.rand.Next(28, 42)` every tick — [`cast_flicker_light`] consumes it
 /// at the tick head for 160/209/634/635 and the 254-260 mushroom kinds
-/// (261 rides `fungi_spore_light`; the `npc.rs` caller gate is the wiring
-/// remainder for 254-260).
+/// via `Npc::cast_flicker_lights` (`npc.rs:8448-8467`; 261 rides
+/// `fungi_spore_light`).
 pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
@@ -757,11 +747,15 @@ pub(crate) fn cast_flicker_light(
 /// `:91751` UpdateTrails). The AI arms are mutually exclusive by
 /// aiStyle/type in the C#; the port evaluates each gate independently
 /// (the same set fires). No arm draws RNG — the feed is draw-side safe.
-/// Known post-tick skew (F171 c1205, cross-file): the state-gated arms
-/// (Medusa 480 `ai[2]`, town states 14/24/25, Cyborg 209 `ai[0] == 12`,
-/// buff VFX) read the state AFTER the tick, whereas C# Adds the light at
-/// the in-tick point before that tick's transition; the exact fix is the
-/// sim-side `wants_ai_light` push (FungiSpore / Hungry II precedent).
+/// State-gated arms that C# adds INSIDE the tick's state branch are fed
+/// sim-side in-tick now (audit 4 c12629): the town states 14/24/25 push
+/// onto `Npc::wants_ai_light` / `entity_lights` from `npc_ai_town`, and
+/// the 75/ore/314/59 slime lights push from `npc_ai_slime` — the draw
+/// side no longer reads their post-tick `ai[]`. Medusa 480's `ai[2]` gate
+/// stays here only because the type-480 AI arm is still deferred
+/// (`npc_ai_style3.rs` header; `ai[2]` stays >= 0, so the gate never
+/// fires today) — once that arm lands it must push at `NPC.cs:57066`/
+/// `:57073` and [`medusa_light`] is dropped.
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));
@@ -770,15 +764,6 @@ pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light
         out.push(l);
     }
     if let Some(l) = probe_light(n, world) {
-        out.push(l);
-    }
-    if let Some(l) = town_shimmer_light(n, p) {
-        out.push(l);
-    }
-    if let Some(l) = town_magic_light(n) {
-        out.push(l);
-    }
-    if let Some(l) = town_arrival_light(n) {
         out.push(l);
     }
     if let Some(l) = town_slime_light(n, p) {
@@ -843,7 +828,7 @@ mod tests {
 
     #[test]
     fn destroyer_head_lights_while_airborne_and_goes_dark_over_ground() {
-        // `:49925-49929` — the head (134, 48×48) at (160, 160) in an air
+        // `:50514-50518` — the head (134, 48×48) at (160, 160) in an air
         // world: centre (184, 184) → tile (11, 11), (0.3, 0.1, 0.05).
         let mut n = Npc::new(NpcKind::TheDestroyer, 160.0, 160.0, 1, 0.0);
         let w = air();
@@ -861,7 +846,7 @@ mod tests {
 
     #[test]
     fn destroyer_body_ai2_one_stays_dark_but_the_tail_does_not() {
-        // `:49927` — only the BODY (135) skips in its ai[2] == 1 state.
+        // `:50516` — only the BODY (135) skips in its ai[2] == 1 state.
         let mut body = Npc::new(NpcKind::TheDestroyerBody, 160.0, 160.0, 1, 0.0);
         let w = air();
         body.ai[2] = 1.0;
@@ -875,7 +860,7 @@ mod tests {
 
     #[test]
     fn probe_lights_only_when_the_snapped_centre_is_open() {
-        // `:50624-50630` — the Probe's 30×30 box at (160, 160). BOTH the
+        // `:51226-51232` — the Probe's 30×30 box at (160, 160). BOTH the
         // gate and the light truncate a centre computed from the raw
         // position: the gate `(int)160 + 30/2 = 175` then `/16 = 10`, the
         // light `(int)((160 + 15) / 16) = (int)10.9375 = 10` — the SAME
@@ -902,45 +887,53 @@ mod tests {
     }
 
     #[test]
-    fn town_shimmer_emits_zero_amount_below_30_and_ramps_after() {
-        // `:53232` fires for EVERY reached state-25 tick: ai[1] = 10 →
-        // Remap clamps to 0 (the source still enters the list); the
-        // ai[2] > 0 countdown returns first (`:53206-53214`).
-        let mut n = Npc::new(NpcKind::Guide, 160.0, 160.0, 1, 0.0);
-        let mut p = LightParams::default();
-        p.time_for_visuals = 180.0; // hue 0.5
-        n.ai[0] = 25.0;
-        n.ai[1] = 10.0;
-        let l = town_shimmer_light(&n, &p).expect("state 25 always emits");
-        assert_eq!(l.2, [0.0, 0.0, 0.0]);
-        n.ai[1] = 60.0; // Remap(60, 30, 90, 0, 0.7) = 0.35
-        let l = town_shimmer_light(&n, &p).unwrap();
-        let rgb = hsl_to_rgb(0.5, 0.6, 0.65);
-        assert_eq!(l.2, [rgb[0] * 0.35, rgb[1] * 0.35, rgb[2] * 0.35]);
-        n.ai[2] = 5.0; // the countdown return
-        assert!(town_shimmer_light(&n, &p).is_none());
+    fn town_state_lights_are_sim_side_not_draw_fed() {
+        // Audit 4 c12629: the state-gated town arms (shimmer state 25
+        // `NPC.cs:53845`, magic-attack state 14 `:55617`, arrival state 24
+        // `:55765`) run INSIDE the tick in C#, before that tick's state
+        // reset (`:53864`/`:55619`/`:55766`). They are fed sim-side in-tick
+        // (`npc_ai_town`: `ShimmerFx::Light` / `magic_aura_color` ->
+        // `wants_ai_light`), so the post-tick draw feed must emit NOTHING
+        // for a town NPC in those states — no one-tick-late gate and no
+        // double feed.
+        let w = air();
+        let p = LightParams::default();
+        for (kind, name) in [(NpcKind::Guide, "Guide"), (NpcKind::Dryad, "Dryad")] {
+            let mut n = Npc::new(kind, 160.0, 160.0, 1, 0.0);
+            for state in [14.0, 24.0, 25.0] {
+                n.ai[0] = state;
+                n.ai[1] = 60.0;
+                n.ai[2] = 0.0;
+                assert!(
+                    npc_lights_b(&n, &w, &p).is_empty(),
+                    "{name} state {state}: the sim-side push owns the light"
+                );
+            }
+        }
     }
 
     #[test]
-    fn town_magic_and_arrival_aura_are_town_only() {
-        // The Dryad (20) base aura (40, 255, 80)/255; variation 1 swaps
-        // to (90, 20, 210)/255 (`:52923-52926`).
-        let mut n = Npc::new(NpcKind::Dryad, 160.0, 160.0, 1, 0.0);
-        n.ai[0] = 14.0;
-        let l = town_magic_light(&n).expect("attack aura");
-        assert_eq!(l.2, [40.0 / 255.0, 1.0, 80.0 / 255.0]);
-        n.variation_index = 1;
+    fn magic_aura_color_is_the_csharp_five_row_palette() {
+        // `NPC.GetMagicAuraColor` (`NPC.cs:53529-53545`) + the
+        // `MagicAuraColor` rows: the Dryad (20) base aura (40, 255, 80)/255;
+        // variation 1 swaps to (90, 20, 210)/255 (`:53536-53539`).
         assert_eq!(
-            town_magic_light(&n).unwrap().2,
-            [90.0 / 255.0, 20.0 / 255.0, 210.0 / 255.0]
+            magic_aura_color(20, 0),
+            Some([40.0 / 255.0, 1.0, 80.0 / 255.0])
         );
-        n.ai[0] = 24.0;
-        assert!(town_arrival_light(&n).is_some());
-        // A non-town machine's state 14 never lights (the aiStyle-7
-        // dispatch gate, `:20812-20816`).
-        let mut bat = Npc::new(NpcKind::CaveBat, 160.0, 160.0, 1, 0.0);
-        bat.ai[0] = 14.0;
-        assert!(town_magic_light(&bat).is_none());
+        assert_eq!(
+            magic_aura_color(20, 1),
+            Some([90.0 / 255.0, 20.0 / 255.0, 210.0 / 255.0])
+        );
+        // Truffle 160 variation 1 swaps R<->B (`:53532-53535`); Princess
+        // 663 variation 1 is (255, 0, 77)/255 (`:53540-53543`); an unrowed
+        // type has no aura row.
+        assert_eq!(
+            magic_aura_color(160, 1),
+            Some([255.0 / 255.0, 80.0 / 255.0, 40.0 / 255.0])
+        );
+        assert_eq!(magic_aura_color(663, 1), Some([255.0 / 255.0, 0.0, 77.0 / 255.0]));
+        assert_eq!(magic_aura_color(1, 0), None);
     }
 
     #[test]

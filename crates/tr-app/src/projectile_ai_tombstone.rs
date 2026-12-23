@@ -515,10 +515,10 @@ pub(crate) fn tombstone_move(
         // FIRST (no call-site rand), through the shared walk. Its
         // gate is `owner == Main.myPlayer` + `CanCutTiles()` (passes:
         // aiStyle 17 is not on the style refusal list and no tomb
-        // kind is on the type list) + `damage > 0`; the FTW-only
-        // spawn damage (`Player.cs:39510-39513`) stands in for the
-        // `(friendly || hostile)` flip that the same For-the-Worthy
-        // arm sets (`:1295-1299`/`:2913-2917`/`:6018-6022`).
+        // kind is on the type list) + `(friendly || hostile)` + `damage > 0`
+        // (`:17926`; the shared walk reads the flags directly). The
+        // For-the-Worthy spawn sets both flags + damage 70
+        // (`:1295-1299`/`:2913-2917`/`:6018-6022`, `Player.cs:39510-39513`).
         crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
         // `:17948` — the prologue's Next(3) is the FIRST operand: it
         // fires on EVERY blocked move even when the cut gates fail;

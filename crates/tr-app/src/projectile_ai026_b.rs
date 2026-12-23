@@ -218,7 +218,7 @@ fn boss_head_spin_arm(
     let mut speed = 8.0f32;
     let raw_dist = dist;
     let teleport = dist > 2000.0;
-    // `:60106-60109` — the grounded rise clamp.
+    // `:61096-61099` — the grounded rise clamp.
     if dist < range
         && owner.vel_y == 0.0
         && p.pos.y + p.h <= owner.bottom
@@ -227,7 +227,7 @@ fn boss_head_spin_arm(
     {
         p.vel.y = -6.0;
     }
-    // `:60110-60129` — the near damping / the far normalization.
+    // `:61100-61119` — the near damping / the far normalization.
     if dist < 10.0 {
         p.vel *= 0.9;
         if p.vel.length() < 0.5 {
@@ -243,25 +243,52 @@ fn boss_head_spin_arm(
         dx *= dist;
         dy *= dist;
     }
-    // `:60130-60149` — the teleport: 12 dusts × (SpeedX NextFloat, then
-    // SpeedY NextFloat, then the six `Dust.NewDust` internals —
-    // `Dust.cs:177-180,182,197`), the center snap and the velocity zero.
-    // The dust bodies and the `:102-108` cull / `:114-152` pool gates are
-    // the unported layer; the 96 visible-dust draws are CONSUMED (module
-    // doc). `netUpdate` (`:60145-60148`) is the single-player no-op.
+    // `:61120-61141` — the teleport: 12 dusts (`:61127-61134`), each SpeedX
+    // NextFloat, then SpeedY NextFloat, then the shared `Dust.NewDust`
+    // port (`:61131` → `Dust.cs:75-256`): the guards (`:77-101`), the
+    // off-screen cull (`:102-108`, margin `400*(1-dCount)`, returns 6000
+    // before the internals), the pool scan + pressure bands (`:110-155`),
+    // the six default-block internals (`:177-180,182,197`) and the 59..=65
+    // `Next(-10, 6)` redraw (`:221-223`, the 889's type 60). The returned
+    // slot gets `noLightEmittance` / `noGravity` (`:61132-61133`) — a
+    // refusal is the C# `Main.dust[6000]` sentinel write
+    // (`Main.cs:1716`), a no-op. Then the center snap and the velocity
+    // zero. `netUpdate` (`:61137-61140`) is the single-player no-op.
     if teleport {
         let width = p.w as i32;
         let height = p.h as i32;
+        // `:61122-61126` — `int num82 = 234; if (type == 889) num82 = 60;`
+        let dust_type: i32 = if p.kind == SKELETRON_PRIME_PET { 60 } else { 234 };
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: dust,
+            ctx: dust_ctx,
+            rng,
+        };
         for _ in 0..12 {
-            let _speed_x = 1.0 - rng.next_float() * 2.0;
-            let _speed_y = 1.0 - rng.next_float() * 2.0;
-            dust_new_dust_draws(rng, width, height);
+            let speed_x = 1.0 - d.rng.next_float() * 2.0; // `:61129`
+            let speed_y = 1.0 - d.rng.next_float() * 2.0; // `:61130`
+            let idx = d.new_dust(
+                world,
+                p.pos,
+                width,
+                height,
+                dust_type,
+                speed_x,
+                speed_y,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            // `:61132-61133` — the two post-spawn writes.
+            let slot = d.pool.slot_mut(idx);
+            slot.no_light_emittance = true;
+            slot.no_gravity = true;
         }
         p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
         p.vel = Vec2::ZERO;
     }
-    // `:60150-60181` — the steering. The same-sign second boost has NO
-    // target-sign guard here (unlike the ground machine's `:60584+`) —
+    // `:61142-61173` — the steering. The same-sign second boost has NO
+    // target-sign guard here (unlike the ground machine's `:61578+`) —
     // verbatim.
     if p.vel.x < dx {
         p.vel.x += accel;
@@ -287,12 +314,12 @@ fn boss_head_spin_arm(
             p.vel.y -= accel;
         }
     }
-    // `:60182-60183` — the head faces AGAINST the owner; the sprite
+    // `:61174-61175` — the head faces AGAINST the owner; the sprite
     // faces with them.
     p.direction = -owner.dir;
     p.sprite_direction = -p.direction;
-    // `:60184-60207` — the far spin (the test reads the PRE-scale
-    // distance `num77`).
+    // `:61176-61199` — the far spin (the test reads the PRE-scale
+    // distance `num80`).
     if raw_dist >= range {
         p.rot += 0.5;
         if p.rot > std::f32::consts::PI * 2.0 {
@@ -311,13 +338,13 @@ fn boss_head_spin_arm(
         }
         return;
     }
-    // `:60208-60212` — the near rotation ease (the `< 0.05` test also
+    // `:61200-61204` — the near rotation ease (the `< 0.05` test also
     // zeroes NEGATIVE rotations — verbatim quirk).
     p.rot *= 0.95;
     if p.rot < 0.05 {
         p.rot = 0.0;
     }
-    // `:60213-60239` — the walk counter and the per-type accumulators.
+    // `:61205-61231` — the walk counter and the per-type accumulators.
     p.frame_counter += 1;
     if p.kind == SKELETRON_PET {
         match p.frame_counter {
@@ -334,7 +361,7 @@ fn boss_head_spin_arm(
             p.local_ai[0] = 0.0;
         }
     }
-    // `:60240-60251` — the 5-tick frame step (frames 0-5) and the 40-tick
+    // `:61232-61243` — the 5-tick frame step (frames 0-5) and the 40-tick
     // counter wrap.
     if p.frame_counter % 5 == 0 {
         p.frame += 1;
@@ -373,14 +400,27 @@ mod tests {
         }
     }
 
-    /// The 12-dust teleport stream (`:60137-60142`): per dust two
-    /// `NextFloat` (SpeedX then SpeedY) followed by `Dust.NewDust`'s six
-    /// unconditional internals (`Dust.cs:177-180,182,197`) — 8 draws × 12
-    /// = 96.
-    fn teleport_expected(width: i32, height: i32) -> Vec<String> {
+    /// The culled teleport stream: 12 × two `NextFloat` (`:61129-61130`);
+    /// `Dust.NewDust`'s off-screen cull (`Dust.cs:102-108`) returns 6000
+    /// before its internals — 24 draws, no body.
+    fn teleport_culled_expected() -> Vec<String> {
+        let mut out = Vec::with_capacity(24);
+        for _ in 0..12 {
+            out.push("float".to_string());
+            out.push("float".to_string());
+        }
+        out
+    }
+
+    /// The 12-dust teleport stream on the shared `Dust.NewDust` port
+    /// (`:61127-61134`): per dust two `NextFloat` (SpeedX then SpeedY), the
+    /// six default-block internals (`Dust.cs:177-180,182,197`) and — for
+    /// the 889's type 60 — the 59..=65 `Next(-10, 6)` redraw
+    /// (`Dust.cs:221-223`): 8 draws × 12 = 96 (885), 9 × 12 = 108 (889).
+    fn teleport_expected(width: i32, height: i32, prime: bool) -> Vec<String> {
         let w = width.max(5);
         let h = height.max(5);
-        let one = [
+        let mut one = vec![
             format!("range(0,{})", w - 4),
             format!("range(0,{})", h - 4),
             "range(-20,21)".to_string(),
@@ -388,13 +428,40 @@ mod tests {
             "range(0,3)".to_string(),
             "range(-20,21)".to_string(),
         ];
-        let mut out = Vec::with_capacity(12 * 8);
+        if prime {
+            one.push("range(-10,6)".to_string());
+        }
+        let mut out = Vec::with_capacity(12 * 9);
         for _ in 0..12 {
             out.push("float".to_string());
             out.push("float".to_string());
             out.extend(one.iter().cloned());
         }
         out
+    }
+
+    /// The `Dust.NewDust` frame statics (`Dust.cs:102-103`): a screen wide
+    /// enough to see the far teleport fixture (x ≈ 2960), the default
+    /// 6000-slot budget and no menu/paused/generating guard.
+    fn dust_ctx() -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            screen_size: Vec2::new(4000.0, 2000.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        }
+    }
+
+    /// A scratch pool + [`dust_ctx`] — the production corridor threads the
+    /// live `app.dust` + `spawn_ctx()` (`projectile.rs`'s `update_dust`).
+    fn tick(
+        p: &mut Projectile,
+        w: &World,
+        pl: Option<&mut Player>,
+        rng: &mut dyn DropRng,
+    ) -> bool {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = dust_ctx();
+        ai026_b_tick(p, w, pl, rng, &mut dust, &ctx)
     }
 
     fn world() -> World {
@@ -471,7 +538,7 @@ mod tests {
             let mut slot = pet(kind, 480.0, 480.0);
             let before = slot.clone();
             let mut rng = RecordRng::default();
-            assert!(!ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(!tick(&mut slot, &w, Some(&mut p), &mut rng));
             assert_eq!(slot.pos, before.pos);
             assert_eq!(slot.vel, before.vel);
             assert_eq!(slot.time_left, before.time_left);
@@ -485,7 +552,7 @@ mod tests {
         let w = world();
         let mut slot = pet(SKELETRON_PET, 480.0, 480.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_b_tick(&mut slot, &w, None, &mut rng));
+        assert!(tick(&mut slot, &w, None, &mut rng));
         assert!(!slot.active);
     }
 
@@ -499,11 +566,11 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, pos.x, pos.y);
         p.pet_flags[usize::from(SKELETRON_PET)] = true;
         let mut rng = RecordRng::default();
-        assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         assert_eq!(slot.time_left, 2, "the standing flag pins");
         slot.time_left = 18000;
         p.dead = true;
-        assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         assert!(!p.pet_flags[usize::from(SKELETRON_PET)], "death clears");
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
@@ -518,7 +585,7 @@ mod tests {
             let mut slot = pet(SKELETRON_PRIME_PET, pos.x, pos.y);
             slot.ai[0] = state;
             let mut rng = RecordRng::default();
-            assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
             assert_eq!(slot.time_left, 2, "ai[0] = {state}");
         }
     }
@@ -535,7 +602,7 @@ mod tests {
         let mut s885 = pet(SKELETRON_PET, hover.x + 200.0, hover.y);
         s885.local_ai[0] = 2.0;
         s885.rot = std::f32::consts::PI * 2.0 - 0.1;
-        assert!(ai026_b_tick(&mut s885, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut s885, &w, Some(&mut p), &mut rng));
         assert_eq!(s885.frame, 6);
         assert_eq!(s885.frame_counter, 0);
         assert_eq!(s885.local_ai[0], 0.0, "the 885 resets");
@@ -549,7 +616,7 @@ mod tests {
         let hover = hover_pos(&p, SKELETRON_PRIME_PET);
         let mut s889 = pet(SKELETRON_PRIME_PET, hover.x + 200.0, hover.y);
         s889.local_ai[0] = 99.0;
-        assert!(ai026_b_tick(&mut s889, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut s889, &w, Some(&mut p), &mut rng));
         assert_eq!(s889.local_ai[0], 100.0, "the 889 caps at 100");
         assert!(rng.draws.is_empty(), "the spin draws no rand");
     }
@@ -566,7 +633,7 @@ mod tests {
         let mut rng = RecordRng::default();
         let mut ladder = Vec::new();
         for tick in 1..=40 {
-            assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
             // Re-pin the hover point: the arm integrates the (zero)
             // velocity, so the pet stays put — but keep the fixture
             // explicit.
@@ -601,7 +668,7 @@ mod tests {
         slot.local_ai[0] = 7.0;
         let mut rng = RecordRng::default();
         for expected in [4.0f32, 1.0, 0.0, 0.0] {
-            assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
             slot.pos = pos;
             assert_eq!(slot.local_ai[0], expected);
         }
@@ -621,7 +688,7 @@ mod tests {
         slot.vel = Vec2::new(5.0, 5.0);
         let data = proj_data(SKELETRON_PET).expect("row");
         let mut rng = RecordRng::default();
-        assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         assert_eq!(
             rng.draws,
             teleport_expected(data.w as i32, data.h as i32),
@@ -648,7 +715,7 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, pos.x, pos.y);
         slot.vel = Vec2::new(0.0, -10.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         // -10 → clamp -6 → damping ×0.9 = -5.4 (accel 0 inside 10 px).
         assert!(
             (slot.vel.y - (-5.4)).abs() < 1e-4,
@@ -671,7 +738,7 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, hover.x + 50.0, hover.y);
         slot.vel = Vec2::new(8.2, 0.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         // dx = -8: 8.2 > -8 → -= 0.15 → 8.05 > 0 → -= 0.15 → 7.9.
         assert!((slot.vel.x - 7.9).abs() < 1e-4, "vel.x = {}", slot.vel.x);
         // `:60182-60183` — the head faces against the owner.

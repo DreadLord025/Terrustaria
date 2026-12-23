@@ -1003,8 +1003,8 @@ mod tests {
 
     /// `NPC.cs:78736` — every retarget stamps `targetSetFrame` with
     /// `Main.EverLastingTicker`; the machine forwards `env.ticker`
-    /// verbatim (the live axis still passes 0 — the `npc.rs`
-    /// `axis_style86` plumbing gap).
+    /// verbatim (the live sim's pooled style-86 arm passes
+    /// `app.frame_count`, the EverLastingTicker stand-in).
     #[test]
     fn w4_d32_s86_the_retarget_stamps_the_everlasting_ticker() {
         let w = air();

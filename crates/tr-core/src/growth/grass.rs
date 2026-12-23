@@ -741,14 +741,33 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
     }
 }
 
-/// `WorldGen.PlaceTile(…, 184)`'s case (`:59703-59720`): the support gate — a
+/// `WorldGen.PlaceTile(…, 184)`'s case (`:60300-60318`): the support gate — a
 /// SOLID neighbour carrying moss (`TILE_MOSS`) or moss brick
 /// (`SET_TILE_MOSS_BRICK`) — then `frameX = 0`, `frameY = Next(3)*18`,
 /// `SquareTileFrame`. The two support sets are checked independently, so a
 /// cell supported by both runs the write (and its `Next(3)`) twice — the C#
-/// shape. Returns whether any branch placed.
+/// shape. The inactive seat is cleared first (`:60070-60073`
+/// `Clear(Tile | TilePaint | Slope)`), and `PlaceTile`'s active tail
+/// (`:60852-60859`) runs one more `SquareTileFrame` and returns whether the
+/// cell is active.
 fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
-    let mut placed = false;
+    // `WorldGen.cs:60070-60073`: an inactive seat is cleared before the type
+    // dispatch — `Clear(Tile)` (kind/frames), `Clear(TilePaint)` (paint, Glow,
+    // Echo), `Clear(Slope)` (slope, half-brick). The wall (with its paint and
+    // coatings), liquid and wiring survive; 184 is not in
+    // `ResetsHalfBrickPlacementAttempt`, so the active arm does not apply.
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        let idx = world.index(x, y);
+        let tile = &mut world.tiles[idx];
+        tile.kind = 0;
+        tile.frame_x = 0;
+        tile.frame_y = 0;
+        tile.meta = 0;
+        tile.flags &= !(FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        if world.invisible_block(x, y) {
+            world.set_invisible_block(x, y, false);
+        }
+    }
     for brick in [false, true] {
         let supported = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
             let (nx, ny) = (x + dx, y + dy);
@@ -772,17 +791,25 @@ fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
         }
         // 184 is `Main.tileFrameImportant[184] = true` (`Main.cs:7414`): its
         // case-184 arm lives in `TileFrameImportant`. Mark the world so the
-        // post-edit `reframe_tiles_area` keeps the just-rolled frameY instead
-        // of re-running the cosmetic framing (which would overwrite it) — the
-        // same guard `grow_cactus` sets for kind 80 (`:305-308`).
+        // post-edit cosmetic reframe keeps the just-rolled frameY instead of
+        // overwriting it — the same guard `grow_cactus` sets for kind 80
+        // (`:305-308`). `SquareTileFrame(i, j)` (`:60308`/`:60316`) runs its
+        // `Check*` dispatch (`check_long_moss`, which always draws a
+        // `Next(3)`, `:86686`) from the caller's `genRand` stream.
         if world.frame_important.len() <= 184 {
             world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
         }
         world.frame_important[184] = true;
-        crate::edit::square_tile_frame_default(world, x, y, rng);
-        placed = true;
+        super::decorations::square_tile_frame_runtime(world, x, y, true, rng);
     }
-    placed
+    // `WorldGen.PlaceTile`'s tail (`:60852-60859`): an active cell runs one
+    // more `SquareTileFrame` (184 is not in `TruncatesWalls`, so no
+    // `SquareWallFrame`) and PlaceTile reports true; c28227/c28229.
+    let active = world.tile(x, y).is_some_and(|t| t.active());
+    if active {
+        super::decorations::square_tile_frame_runtime(world, x, y, true, rng);
+    }
+    active
 }
 
 // --- M5-SPREAD-1: the underground dispatcher + its wall arms -----------------
@@ -849,24 +876,26 @@ pub(crate) fn conversion_dirt_walls_contains(wall: u16) -> bool {
 pub(crate) fn conversion_new_wall_set(wall: u16) -> Option<usize> {
     CONVERSION_NEW_WALLS.iter().position(|set| set.contains(&wall))
 }
-/// `TileID.Sets.SpreadUnderground` (`TileID.cs:622`) — the underground tiles
-/// the growth pass runs the grass arm over.
+/// `TileID.Sets.SpreadUnderground` (`ID/TileID.cs:419`) — the underground
+/// tiles the growth pass runs the grass arm over.
 pub(super) const SPREAD_UNDERGROUND: [u16; 9] = [23, 661, 109, 199, 662, 60, 70, 633, 226];
 
 /// `WorldGen.Convert`'s wall chains — every conversion type's wall arm
-/// (`WorldGen.cs:55100+` crimson, `:55176+` hallow, `:55261+` corruption,
-/// `:55337+` glowing mushroom, `:55363+` desert, `:55409+` snow, `:55446+`
-/// purify, `:55527+` cleanse, `:55764+` jungle-mud, `:55883+` corruption-II):
+/// (`WorldGen.cs:55654+` crimson/type 4, `:55730+` hallow/type 2, `:55815+`
+/// corruption/type 1, `:55891+` glowing mushroom/type 3, `:55917+` desert/
+/// type 5, `:55963+` snow/type 6, `:56000+` purify/type 7, `:56081+`
+/// cleanse/type 0, `:56318+` jungle-mud/type 11, `:56437+` corruption-II/
+/// type 12):
 /// the cell's wall set picks the new wall and the chain skips a cell that
 /// already carries it. M5-SPREAD-2c extends the three evil types with the
 /// 0/3/5/6/7/11/12 arms.
 ///
 /// `y`/`world_surface`/`rng` carry the 0/11-case's `Next(10)` surface roll
-/// (`:55529-55537`, `:55780-55785`); the pure types pass `None`.
+/// (`:56087-56091`, `:56335-56339`); the pure types pass `None`.
 ///
 /// Self-contained seams: the type 0/11 `61/185/204-207` no-op cases and type
 /// 7's `HardenedSand | Snow | Dirt` union live here (the callers used to gate
-/// them). Type 0's wall-80 band arm (`:55582-55591`) stays in
+/// them). Type 0's wall-80 band arm (`:56136-56146`) stays in
 /// [`crate::spread`]'s type-0 cell: it needs the world height + rock layer,
 /// which this signature does not carry.
 pub(crate) fn convert_wall_by_case(
@@ -910,7 +939,7 @@ pub(crate) fn convert_wall_by_case(
             (7, 195),
         ],
     };
-    // The 0/3/5/6/7/11/12 arms (`:55527+`, `:55764+`, `:55883+`) are not the
+    // The 0/3/5/6/7/11/12 arms (`:56081+`, `:56318+`, `:56437+`) are not the
     // flat Grass/Stone/HardenedSand/Sandstone/NewWall ladder — each is its own
     // set union and switch arms.
     match conversion_type {
@@ -922,7 +951,7 @@ pub(crate) fn convert_wall_by_case(
             return None;
         }
         // Desert: (Stone | NewWall1-4 | Ice | Sandstone) -> 187, else
-        // (HardenedSand | Dirt | Snow) -> 216 (`:55364-55374`).
+        // (HardenedSand | Dirt | Snow) -> 216 (`:55918-55928`).
         5 => {
             let stone_side = CONVERSION_STONE_WALLS.contains(&wall)
                 || CONVERSION_SANDSTONE_WALLS.contains(&wall)
@@ -943,7 +972,7 @@ pub(crate) fn convert_wall_by_case(
             }
             return None;
         }
-        // Snow: the same two unions at 71 / 40 (`:55410-55420`).
+        // Snow: the same two unions at 71 / 40 (`:55964-55974`).
         6 => {
             let stone_side = CONVERSION_STONE_WALLS.contains(&wall)
                 || CONVERSION_SANDSTONE_WALLS.contains(&wall)
@@ -964,12 +993,12 @@ pub(crate) fn convert_wall_by_case(
             }
             return None;
         }
-        // Purify (7) / jungle-mud (11) / cleanse (0) (`:55446-55488`,
-        // `:55764-55842`, `:55527-55609`) — the three share the switch and
+        // Purify (7) / jungle-mud (11) / cleanse (0) (`:56001-56042`,
+        // `:56319-56399`, `:56082-56165`) — the three share the switch and
         // the NewWall ladder; the natural-wall and sand-family arms differ.
         0 | 7 | 11 => {
             // Type 0/11's switch carries explicit no-op cases 61/185/204-207
-            // (`:55602-55608` cleanse / `:55836-55842` jungle-mud): the case
+            // (`:56156-56162` cleanse / `:56390-56396` jungle-mud): the case
             // breaks WITHOUT converting, before the default Stone→349 arm can
             // catch 61/185. Type 7 has no such cases (its default chain does
             // not reach Stone either).
@@ -978,7 +1007,7 @@ pub(crate) fn convert_wall_by_case(
             {
                 return None;
             }
-            // Type 7's natural arm (the C#'s first branch, `:55449-55456`);
+            // Type 7's natural arm (the C#'s first branch, `:56003-56007`);
             // types 0/11 carry it in their default chain after the switch.
             let natural = conversion_type == 7
                 && (CONVERSION_STONE_WALLS.contains(&wall)
@@ -988,14 +1017,14 @@ pub(crate) fn convert_wall_by_case(
             if natural && wall != 349 && !flag {
                 return Some(349);
             }
-            // The switch is the flag ids' own arm (`:55456-55463`) — it runs
+            // The switch is the flag ids' own arm (`:56010-56018`) — it runs
             // exactly when the natural arm did not, so no flag gate here.
             match wall {
                 262 => return Some(61),
                 274 => return Some(185),
                 _ => {}
             }
-            // Cleanse's 292-295 -> 204-207 (`:55551-55590`).
+            // Cleanse's 292-295 -> 204-207 (`:56103-56114`).
             if matches!(conversion_type, 0 | 11) {
                 if let Some(off) = [292u16, 293, 294, 295]
                     .iter()
@@ -1013,8 +1042,8 @@ pub(crate) fn convert_wall_by_case(
                     return Some(64);
                 }
             }
-            // Type 7's dirt arm unions HardenedSand | Snow | Dirt (`:55465`);
-            // type 11's is Dirt only (`:55807`). Both run before the NewWall
+            // Type 7's dirt arm unions HardenedSand | Snow | Dirt (`:56019-56022`);
+            // type 11's is Dirt only (`:56361-56364`). Both run before the NewWall
             // ladder (source order).
             let dirt_side = CONVERSION_DIRT_WALLS.contains(&wall)
                 || (conversion_type == 7
@@ -1032,10 +1061,10 @@ pub(crate) fn convert_wall_by_case(
                     return Some(target);
                 }
             }
-            // The default chain's tail (`:55789-55818` jungle-mud,
-            // `:55624-55658` cleanse): the NewWall family → 212-215, the
+            // The default chain's tail (`:56365-56388` jungle-mud,
+            // `:56115-56154` cleanse): the NewWall family → 212-215, the
             // HardenedSand → 216, the Sandstone → 187. Type 7's dirt arm
-            // replaces it (`:55465`).
+            // replaces it (`:56019-56022`).
             if conversion_type != 7 && CONVERSION_STONE_WALLS.contains(&wall) && wall != 349 {
                 return Some(349);
             }
@@ -1047,7 +1076,7 @@ pub(crate) fn convert_wall_by_case(
             }
             return None;
         }
-        // Corruption-II (`:55886-55906`): the NewWall family -> the corruption
+        // Corruption-II (`:56438-56459`): the NewWall family -> the corruption
         // analog, else any non-zero non-ebonstone wall -> 3.
         12 => {
             if CONVERSION_NEW_WALLS[0].contains(&wall) && wall != 188 {
@@ -1090,21 +1119,21 @@ pub(crate) fn convert_wall_by_case(
     None
 }
 
-/// The crimson source tile set (`TileID.Sets.SpreadsCrimson`, `TileID.cs:589`).
+/// The crimson source tile set (`TileID.Sets.SpreadsCrimson`, `ID/TileID.cs:353`).
 fn crimson_set_slice() -> [u16; 10] {
     crate::spread::SPREADS_CRIMSON
 }
-/// The corruption source tile set (`TileID.Sets.SpreadsCorruption`, `TileID.cs:580`).
+/// The corruption source tile set (`TileID.Sets.SpreadsCorruption`, `ID/TileID.cs:335`).
 fn corrupt_set_slice() -> [u16; 10] {
     crate::spread::SPREADS_CORRUPTION
 }
-/// The hallow source tile set (`TileID.Sets.SpreadsHallow`).
+/// The hallow source tile set (`TileID.Sets.SpreadsHallow`, `ID/TileID.cs:343`).
 fn hallow_set_slice() -> [u16; 10] {
     SPREADS_HALLOW
 }
 
 /// The `wallDist` box scan for the source tile kind (the wall arms'
-/// `:74895-74906` shape).
+/// `:75732-75746` shape).
 fn box_has_source(
     world: &World,
     wall_dist: i32,

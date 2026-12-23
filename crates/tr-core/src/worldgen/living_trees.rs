@@ -556,7 +556,7 @@ fn tile_nearby_kind(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> 
 /// spider-wall/jungle-mud cell (41/43/44/481/482/483) always rejects the
 /// site; the cloud family (189/196/460/717/718/719) rejects it only when
 /// `extraLivingTrees` is off. Runs BEFORE `GrowLivingTree` — the separate
-/// clearance scan (`:28076-28101`) rejects any active cell unconditionally.
+/// clearance scan (`:28359-28386`) rejects any active cell unconditionally.
 fn living_tree_site_ok(world: &World, x: i32, y: i32, extra_living: bool) -> bool {
     for k in (x - 50)..(x + 50) {
         for l in (y - 50)..(y + 50) {
@@ -576,7 +576,7 @@ fn living_tree_site_ok(world: &World, x: i32, y: i32, extra_living: bool) -> boo
     true
 }
 
-/// `WorldGen.cs:28025-28069`: the trunk width. Two `Next(2, 3)` draws (always
+/// `WorldGen.cs:28310-28354`: the trunk width. Two `Next(2, 3)` draws (always
 /// 2) give a four-tile base; the seed arms then widen it, a 1-in-5 taper
 /// widens one side once, and `flag = num5 >= 4` is captured BEFORE the patch
 /// pair reassigns the edges (so a patch tree still keeps the hollow passage).
@@ -606,16 +606,16 @@ fn living_tree_trunk_edges(
         .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
         && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     if skyblock {
-        // `WorldGen.cs:28027-28031`: skyblock widens by one on each side,
+        // `WorldGen.cs:28312-28316`: skyblock widens by one on each side,
         // drawing nothing.
         left -= 1;
         right += 1;
     } else if extra_living {
-        // `WorldGen.cs:28032-28036`.
+        // `WorldGen.cs:28317-28321`.
         left -= rng.range(0, 3);
         right += rng.range(0, 3);
     } else if not_the_bees {
-        // `WorldGen.cs:28037-28041`.
+        // `WorldGen.cs:28322-28326`.
         left -= rng.range(0, 2);
         right += rng.range(0, 2);
     }
@@ -629,7 +629,7 @@ fn living_tree_trunk_edges(
     let width_pre = right - left;
     let mut hollow = width_pre >= 4;
     if patch {
-        // `WorldGen.cs:28057-28068`: the patch pair is drawn AFTER the taper
+        // `WorldGen.cs:28342-28353`: the patch pair is drawn AFTER the taper
         // and overwrites the edges; `flag` is re-read from the pre-patch width.
         left = i - rng.range(1, 3);
         right = i + rng.range(1, 3);

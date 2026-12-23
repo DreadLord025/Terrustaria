@@ -556,65 +556,260 @@ pub(crate) struct GamepadCursorGeometry {
     pub size: [f32; 2],
 }
 
-/// `Main.DrawCursor`'s gamepad branch (`Main.cs:49337-49381`) plus the
-/// gamepad `DrawThickCursor` ring (`Main.cs:49402-49473`): when `ThickMouse`
-/// (`MouseBorderColor != Color.Transparent`, `:2798`/`:49404`) four
-/// `Cursors[15]` copies at `mouse + (1, 1)` tinted `Main.MouseBorderColor`
-/// (`:49450-49468`) and the main cursor at `mouse + (2, 2)`; with a
-/// transparent border the ring pass and its `(2, 2)` bonus are skipped
-/// (`:49472` returns `Vector2.Zero`), so only the white main cursor at
-/// `mouse` is drawn (`:49377-49379`).
+/// `Main.DrawCursor`'s gamepad branch (`Main.cs:49337-49380`) plus the
+/// gamepad `DrawThickCursor` ring (`Main.cs:49402-49473`).
+///
+/// The C# statics the draw reads arrive as arguments:
+/// * `smart` — `DrawCursor`'s `smart` parameter (`Main.SmartCursorIsUsed`);
+/// * `flag` — `UILinkPointNavigator.Available && !PlayerInput.InBuildingMode`
+///   (`:49336`/`:49423`); while it is set the smart arms fall back to the
+///   plain `Cursors[15]` shapes;
+/// * `gamepad_cursor_alpha` — `Main.GamepadCursorAlpha` (`Main.cs:2647`,
+///   `PlayerInput.cs:1708`); dims the smart arms only;
+/// * `smart_pointer` — `PlayerInput.smartSelectPointer.GetPointerPosition()`
+///   (`:49349`), the moving pointer the `Cursors[17]` arrow rides;
+/// * `global_time` — `Main.GlobalTimeWrappedHourly`, the `Cursors[17]`
+///   rotation clock (`:49366`).
+///
+/// When `ThickMouse` (`MouseBorderColor != Color.Transparent`, `:2798`/`:49404`)
+/// the ring pass draws four copies at `mouse + (1, 1)` (`:49450-49469`):
+/// `Cursors[15]` tinted `Main.MouseBorderColor` (`:49461-49466`), or under
+/// `smart && !flag` `Cursors[13].Frame(2, 1, 0)` with origin `frame.Size()/2`
+/// (its own size) and `mouseBorderColor *= GamepadCursorAlpha` — inside the
+/// loop in the C#, so each copy is dimmed one more time (`:49452-49460`). A
+/// transparent border skips the ring and its `(2, 2)` bonus (`:49472`
+/// returns `Vector2.Zero`).
+///
+/// The main pass (`:49359-49380`) draws the rotated `Cursors[17]` pointer at
+/// `t2 + bonus` (`Color.White * GamepadCursorAlpha`, `PI/2 * global_time`)
+/// when the smart-select pointer is away from the mouse, then
+/// `Cursors[13].Frame(2, 1, 0)` at `t + bonus` under `smart && !flag`
+/// (`Color.White * GamepadCursorAlpha * num`, `num` = 0.3 while the pointer
+/// rides, else 1), or the white `Cursors[15]` at the raw mouse + bonus
+/// otherwise.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_gamepad(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     pos: Vec2,
     scale: f32,
     border_color: [u8; 4],
+    smart: bool,
+    flag: bool,
+    gamepad_cursor_alpha: f32,
+    smart_pointer: Vec2,
+    global_time: f32,
 ) -> bool {
-    let Some(rect) = gamepad_cursor_rect(lookups) else {
-        return false;
-    };
-    let Some(uv) = lookups.hud_uv(Some(&rect)) else {
-        return false;
-    };
-    // `Main.DrawThickCursor`'s `ThickMouse` gate (`Main.cs:49404`, `:49472`):
-    // the bonus is `(2, 2)` only when the border is opaque (`:49470`).
-    let bonus = thick_cursor_bonus(border_color);
-    let geometry = gamepad_cursor_geometry(
-        [pos.x, pos.y],
-        [rect.width as f32, rect.height as f32],
+    let sprites = gamepad_cursor_sprites(
+        lookups,
+        pos,
         scale,
-        [bonus.x, bonus.y],
+        border_color,
+        smart,
+        flag,
+        gamepad_cursor_alpha,
+        smart_pointer,
+        global_time,
     );
-    if bonus != Vec2::ZERO {
-        let ring_scale = scale * 1.1;
-        let ring_size = [
-            geometry.size[0] * ring_scale,
-            geometry.size[1] * ring_scale,
-        ];
-        let ring_tint = [
-            border_color[0] as f32 / 255.0,
-            border_color[1] as f32 / 255.0,
-            border_color[2] as f32 / 255.0,
-            border_color[3] as f32 / 255.0,
-        ];
-        // `Main.cs:49427-49469`: four identical copies in gamepad non-smart mode.
-        for _ in 0..4 {
-            r.push_ui_sprite(geometry.ring, ring_size, uv, ring_tint);
+    let drawn = !sprites.is_empty();
+    for s in sprites {
+        if s.rot == 0.0 {
+            r.push_ui_sprite(s.pos, s.size, s.uv, s.tint);
+        } else {
+            r.push_ui_sprite_rot(s.pos, s.size, s.uv, s.tint, s.rot);
         }
     }
-    // `Main.cs:49375-49380`: white, centre origin, `cursorScale`, at
-    // `mouse + bonus`.
-    r.push_ui_sprite(
-        geometry.main,
-        [
-            geometry.size[0] * scale,
-            geometry.size[1] * scale,
-        ],
-        uv,
-        [1.0, 1.0, 1.0, 1.0],
-    );
-    true
+    drawn
+}
+
+/// One gamepad-cursor sprite: the renderer's no-origin top-left `pos`/`size`,
+/// the source `uv`, the `tint` and the `rot` (only the `Cursors[17]` pointer
+/// rotates; every other copy is axis-aligned, `rot = 0`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GamepadSprite {
+    pub pos: [f32; 2],
+    pub size: [f32; 2],
+    pub uv: [f32; 4],
+    pub tint: [f32; 4],
+    pub rot: f32,
+}
+
+/// XNA `Color * float`: each channel is `(byte)(c * f)`, truncated per channel.
+fn scale_color_bytes(color: [u8; 4], f: f32) -> [u8; 4] {
+    let ch = |b: u8| -> u8 { (b as f32 * f) as u8 };
+    [ch(color[0]), ch(color[1]), ch(color[2]), ch(color[3])]
+}
+
+/// The unit-float tint (`[f32; 4]`) of an RGBA byte colour.
+fn byte_tint(color: [u8; 4]) -> [f32; 4] {
+    [
+        color[0] as f32 / 255.0,
+        color[1] as f32 / 255.0,
+        color[2] as f32 / 255.0,
+        color[3] as f32 / 255.0,
+    ]
+}
+
+/// `TextureAssets.Cursors[i].Frame(columns, 1, 0)` (`Utils.cs:1381-1386`):
+/// `W / columns` wide, the full sheet height, frame 0 at the left edge
+/// (`Utils.Frame` adds no padding). Returns the frame's source uv and size.
+fn gamepad_frame(
+    lookups: &assets::Lookups,
+    rect: &tr_render::SheetRect,
+    columns: u32,
+) -> Option<([f32; 4], [f32; 2])> {
+    if columns == 0 || rect.height == 0 {
+        return None;
+    }
+    let fw = rect.width / columns;
+    if fw == 0 {
+        return None;
+    }
+    let fh = rect.height;
+    let uv = assets::uv_rect(rect, lookups.atlas_size, 0, 0, fw, fh);
+    Some((uv, [fw as f32, fh as f32]))
+}
+
+/// The smart-select pointer swap of the gamepad arm (`Main.cs:49343-49358`):
+/// `t` starts at the mouse and `t2` at the pointer; with `smart` on, a
+/// pointer more than 1 px away swaps them — the rotating `Cursors[17]` rides
+/// the mouse (`t2`) and the `Cursors[13]` arrow the smart-select target
+/// (`t`). Returns `(t, t2, flag2)`; `flag2` is false while the pointer is
+/// within 1 px of the mouse (no pointer draw, `num = 1`).
+pub(crate) fn gamepad_smart_pointer(pos: Vec2, smart: bool, pointer: Vec2) -> (Vec2, Vec2, bool) {
+    let mut t = pos;
+    let mut t2 = Vec2::ZERO;
+    let mut flag2 = smart;
+    if flag2 {
+        t2 = pointer;
+        if t2.distance(t) < 1.0 {
+            flag2 = false;
+        } else {
+            std::mem::swap(&mut t, &mut t2);
+        }
+    }
+    (t, t2, flag2)
+}
+
+/// The sprite list `Main.DrawCursor`'s gamepad branch and the gamepad
+/// `DrawThickCursor` ring emit, in C# draw order (`Main.cs:49450-49469` ring
+/// first, then `:49359-49380`). Pure so the smart-select frames, geometry and
+/// tints are pinned by the inline tests without a GPU renderer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gamepad_cursor_sprites(
+    lookups: &assets::Lookups,
+    pos: Vec2,
+    scale: f32,
+    border_color: [u8; 4],
+    smart: bool,
+    flag: bool,
+    gamepad_cursor_alpha: f32,
+    smart_pointer: Vec2,
+    global_time: f32,
+) -> Vec<GamepadSprite> {
+    let mut out = Vec::new();
+    // `Main.DrawThickCursor`'s `ThickMouse` gate (`Main.cs:2798`, `:49404`).
+    let bonus = thick_cursor_bonus(border_color);
+    let smart_arm = smart && !flag;
+
+    // `DrawThickCursor`'s gamepad ring (`Main.cs:49450-49469`).
+    if bonus != Vec2::ZERO {
+        let (rect, columns) = if smart_arm {
+            (lookups.cursor_gamepad_smart, 2)
+        } else {
+            (lookups.cursor_gamepad, 1)
+        };
+        if let Some(rect) = rect {
+            if let Some((uv, size)) = gamepad_frame(lookups, &rect, columns) {
+                let ring_scale = scale * 1.1;
+                // `vector = Vector2.One`; origin `Frame.Size()/2`, already
+                // scaled into screen pixels.
+                let origin = [size[0] * ring_scale / 2.0, size[1] * ring_scale / 2.0];
+                let top_left = [pos.x + 1.0 - origin[0], pos.y + 1.0 - origin[1]];
+                let mut tint_bytes = border_color;
+                for _ in 0..4 {
+                    // `mouseBorderColor *= GamepadCursorAlpha` sits inside the
+                    // C# loop (`:49459`), so the copies compound it.
+                    if smart_arm {
+                        tint_bytes = scale_color_bytes(tint_bytes, gamepad_cursor_alpha);
+                    }
+                    out.push(GamepadSprite {
+                        pos: top_left,
+                        size: [size[0] * ring_scale, size[1] * ring_scale],
+                        uv,
+                        tint: byte_tint(tint_bytes),
+                        rot: 0.0,
+                    });
+                }
+            }
+        }
+    }
+
+    // `Main.DrawCursor`'s gamepad branch (`Main.cs:49359-49380`).
+    let (t, t2, flag2) = gamepad_smart_pointer(pos, smart, smart_pointer);
+    let num = if flag2 { 0.3 } else { 1.0 };
+    if flag2 {
+        // `:49360-49366`: `Cursors[17].Frame(1, 1, 0)` at `t2 + bonus`,
+        // `Color.White * GamepadCursorAlpha`, rotated `PI/2 *
+        // GlobalTimeWrappedHourly` about the frame's centre; `num = 0.3` only
+        // dims the arrow's tint, not this pointer's scale or tint.
+        if let Some(rect) = lookups.cursor_gamepad_smart_select {
+            if let Some((uv, size)) = gamepad_frame(lookups, &rect, 1) {
+                let rot = std::f32::consts::FRAC_PI_2 * global_time;
+                let (s, c) = rot.sin_cos();
+                let anchor = [t2.x + bonus.x, t2.y + bonus.y];
+                let ox = size[0] * scale / 2.0;
+                let oy = size[1] * scale / 2.0;
+                out.push(GamepadSprite {
+                    // `origin = Frame.Size()/2` is in texture pixels, so the
+                    // scaled pivot is `size * scale / 2`; `pos` is the
+                    // pre-rotation top-left `anchor - R(rot) * origin`.
+                    pos: [anchor[0] - (ox * c - oy * s), anchor[1] - (ox * s + oy * c)],
+                    size: [size[0] * scale, size[1] * scale],
+                    uv,
+                    tint: byte_tint(scale_color_bytes([255; 4], gamepad_cursor_alpha)),
+                    rot,
+                });
+            }
+        }
+    }
+    if smart_arm {
+        // `:49368-49373`: `Cursors[13].Frame(2, 1, 0)` at `t + bonus`,
+        // `Color.White * GamepadCursorAlpha * num`.
+        if let Some(rect) = lookups.cursor_gamepad_smart {
+            if let Some((uv, size)) = gamepad_frame(lookups, &rect, 2) {
+                let anchor = [t.x + bonus.x, t.y + bonus.y];
+                let origin = [size[0] * scale / 2.0, size[1] * scale / 2.0];
+                out.push(GamepadSprite {
+                    pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
+                    size: [size[0] * scale, size[1] * scale],
+                    uv,
+                    tint: byte_tint(scale_color_bytes(
+                        scale_color_bytes([255; 4], gamepad_cursor_alpha),
+                        num,
+                    )),
+                    rot: 0.0,
+                });
+            }
+        }
+    } else {
+        // `:49375-49379`: the plain white `Cursors[15]` at the raw mouse +
+        // bonus (not `t`), whole sheet, centre origin.
+        if let Some(rect) = lookups.cursor_gamepad {
+            if let Some((uv, size)) = gamepad_frame(lookups, &rect, 1) {
+                let anchor = [pos.x + bonus.x, pos.y + bonus.y];
+                let origin = [size[0] * scale / 2.0, size[1] * scale / 2.0];
+                out.push(GamepadSprite {
+                    pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
+                    size: [size[0] * scale, size[1] * scale],
+                    uv,
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                    rot: 0.0,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The ring/main top-left positions after the centre origin

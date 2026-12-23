@@ -1089,6 +1089,15 @@ impl App {
         step.cap_backlog();
     }
 
+    /// `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`, call `:17426`):
+    /// right after `AnimateTiles` (`:17425`) in the same pre-gate Animate
+    /// cluster. Only the 5644 scrying orb's `DrawAnimationScryingOrb.Update`
+    /// draws from `Main.rand` (`rngs.global()`).
+    fn animate_item_icons_phase(&mut self) {
+        self.phase("animate_item_icons");
+        crate::ui::slot::update_item_animations(self.rngs.global());
+    }
+
     /// S1-B-3: the post-gate weather cluster (`Main.cs:17222`'s
     /// `Rain.MakeRain`, `:17228-17231`'s dayRate walks) — frozen while the
     /// pause gate holds, live on stepper-blocked frames.
@@ -1817,6 +1826,10 @@ impl App {
         // cluster, right after `DoUpdate_AnimateWalls` (`:17422`); the
         // waterfall pass above stands in for the walls animator's slot.
         self.animate_tiles_phase(dt);
+        // `DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`, call `:17426`) —
+        // the 5644 scrying orb's `DrawAnimationScryingOrb.Update` on
+        // `Main.rand`, right after `AnimateTiles` (`:17425`).
+        self.animate_item_icons_phase();
         // F-03: `Main.UpdateWindyDayState` (`Main.cs:17406`) is pre-gate too.
         self.windy_day_phase();
         // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
@@ -2499,6 +2512,7 @@ mod fix_f573_tests {
             .set(crate::creative::PowerId::FreezeTime, crate::creative::PowerState::Toggle(true));
         assert_eq!(app.creative_powers.time_rate(), 0.0);
         app.world.day_time = true;
+        app.world.time = 1000.0;
         app.world.blood_moon = true;
         app.world.spawn_hard_boss = 3;
         app.world.spawn_eye = true;

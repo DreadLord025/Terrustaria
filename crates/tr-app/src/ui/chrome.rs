@@ -1464,9 +1464,9 @@ mod tests {
     #[test]
     fn defense_shield_offset() {
         // `(inventoryX - 10 - 47 - 47 - 14, inventoryY + InventoryBack.Height()*0.5)`
-        // (`Main.cs:42110`); the 56 px `Inventory_Back` sheet gives `y + 28`.
-        let p = defense_shield_pos(100.0, 200.0, 56.0);
-        assert_eq!(p, Vec2::new(100.0 - 118.0, 200.0 + 28.0));
+        // (`Main.cs:43235`); the 52 px retail `Inventory_Back` sheet gives `y + 26`.
+        let p = defense_shield_pos(100.0, 200.0, 52.0);
+        assert_eq!(p, Vec2::new(100.0 - 118.0, 200.0 + 26.0));
     }
 
     #[test]

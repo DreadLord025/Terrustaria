@@ -436,7 +436,8 @@ fn chlorophyte_homing(
 /// typhoon 409 arm does (projectile.rs `ai_typhoon`).
 fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: &[i32]) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last = p.vel;

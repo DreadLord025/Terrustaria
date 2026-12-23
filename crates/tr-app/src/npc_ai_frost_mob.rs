@@ -864,7 +864,7 @@ pub(crate) fn frost_mob_step(
                 world,
                 WalkerParams {
                     speed: 3.5,
-                    jump: -6.2,
+                    jump: -6.0,
                     aggro_x: 0.0,
                     aggro_y: 0.0,
                 },
@@ -939,7 +939,7 @@ pub(crate) fn frost_mob_step(
                 world,
                 WalkerParams {
                     speed: 2.0,
-                    jump: -6.2,
+                    jump: -6.0,
                     aggro_x: 0.0,
                     aggro_y: 0.0,
                 },
@@ -1113,7 +1113,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         world,
         WalkerParams {
             speed: 1.0,
-            jump: -6.2,
+            jump: -6.0,
             aggro_x: 0.0,
             aggro_y: 0.0,
         },
@@ -1876,7 +1876,7 @@ mod tests {
                 &w,
                 crate::npc_ai::WalkerParams {
                     speed: 1.0,
-                    jump: -6.2,
+                    jump: -6.0,
                     aggro_x: 0.0,
                     aggro_y: 0.0,
                 },

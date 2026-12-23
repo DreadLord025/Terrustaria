@@ -514,9 +514,10 @@ fn impact_explosion_sleepy_octopod(
             // NextFloats (the Y scale `:70781` + the X kick's
             // `0.3+0.7*NextFloat` `:70782`).
             let amount = crate::projectile_ai_misc::kill_tile_dust_amount_fail(t.kind, t.frame_x)
-                * dust_amount_multiplier;
+                * dust_amount_multiplIER_PLACEHOLDER;
             for _ in 0..amount {
                 crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
+                new_dust_draws(rng, 16, 16); // `:70779` — `Dust.NewDust(16x16)` internals (WorldGen.cs:69922)
                 let _ = rng.next_float();
                 let _ = rng.next_float();
             }
@@ -525,6 +526,7 @@ fn impact_explosion_sleepy_octopod(
             // (`:70790`) then ONE NextFloat (`:70792`).
             for _ in 0..(amount - 1) {
                 crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
+                new_dust_draws(rng, 16, 16); // `:70790` — `Dust.NewDust(16x16)` internals
                 let _ = rng.next_float();
             }
             if amount > 0 {

@@ -3273,27 +3273,44 @@ mod tests {
     /// (and the still-cross-file player-colour rows) stays transparent.
     #[test]
     fn k1_item_color_second_pass_includes_the_alpha_zero_rows() {
-        assert_eq!(item_color(22), [160, 145, 130, 110]);
-        assert_eq!(item_color(23), [0, 80, 255, 100]);
-        assert_eq!(item_color(65), [150, 150, 150, 0]);
-        assert_eq!(item_color(319), [123, 167, 163, 255]);
+        let stock = crate::ui::PlayerColors::default();
+        assert_eq!(item_color(22, stock), [160, 145, 130, 110]);
+        assert_eq!(item_color(23, stock), [0, 80, 255, 100]);
+        assert_eq!(item_color(65, stock), [150, 150, 150, 0]);
+        assert_eq!(item_color(319, stock), [123, 167, 163, 255]);
         for kind in [282, 286, 823, 3002, 3112, 4776] {
-            assert_eq!(item_color(kind), [255, 255, 255, 0], "kind {kind}");
-            assert_ne!(item_color(kind), [0, 0, 0, 0], "not Color.Transparent");
+            assert_eq!(item_color(kind, stock), [255, 255, 255, 0], "kind {kind}");
+            assert_ne!(item_color(kind, stock), [0, 0, 0, 0], "not Color.Transparent");
             assert_eq!(
                 crate::render::te_furniture::item_get_color(
-                    item_color(kind),
+                    item_color(kind, stock),
                     [200, 150, 100, 255]
                 ),
                 [200, 150, 100, 0],
                 "GetColor keeps the env-light RGB at alpha 0"
             );
         }
-        assert_eq!(item_color(1), [0, 0, 0, 0], "plain item: Transparent");
-        assert_eq!(item_color(269), [0, 0, 0, 0], "player-colour row: cross-file");
-        assert_eq!(item_color(5106), [0, 0, 0, 0], "player-colour row: cross-file");
-        assert_eq!(item_color(5136), [0, 0, 0, 0], "player-colour row: cross-file");
-        assert_eq!(item_color(5305), [0, 0, 0, 0], "player-colour row: cross-file");
+        assert_eq!(item_color(1, stock), [0, 0, 0, 0], "plain item: Transparent");
+        // `Item.cs:4008/4014/4020` (269 shirt, 270 pants, 271 hair),
+        // `:34619` (5104-5106 hair), `:34843`/`:35638` (5136/5305 skin): the
+        // local player's live colours ride `UiPulse::player_colors`.
+        let pc = crate::ui::PlayerColors {
+            hair: [1, 2, 3, 255],
+            skin: [4, 5, 6, 255],
+            shirt: [7, 8, 9, 255],
+            pants: [10, 11, 12, 255],
+        };
+        assert_eq!(item_color(269, pc), [7, 8, 9, 255]);
+        assert_eq!(item_color(270, pc), [10, 11, 12, 255]);
+        assert_eq!(item_color(271, pc), [1, 2, 3, 255]);
+        for kind in [5104, 5105, 5106] {
+            assert_eq!(item_color(kind, pc), [1, 2, 3, 255], "kind {kind}");
+        }
+        assert_eq!(item_color(5136, pc), [4, 5, 6, 255]);
+        assert_eq!(item_color(5305, pc), [4, 5, 6, 255]);
+        // Stock defaults (`Player.cs:2538-2548`) keep the second pass live.
+        assert_eq!(item_color(269, stock), [175, 165, 140, 255]);
+        assert_eq!(item_color(5136, stock), [255, 125, 90, 255]);
     }
 
     /// c2591 — `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`):

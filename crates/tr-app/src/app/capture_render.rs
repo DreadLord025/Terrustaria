@@ -956,9 +956,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // Pylons/trophies/void lenses need the tile RNG, `&mut` entity lights
         // and the smart-interact state (`draw_pylons_trophies_void`), which
         // `CaptureWorld` does not carry — cross-file follow-up.
+        let tile_cam = screen_position + chunk_screen * 0.5;
+        let tile_screen = chunk_screen;
         renderer.begin_world_batch();
         let _ = draw_capture_tiles(
-            renderer, &mut self.cw, TileFilter::ScreenExtras, camera, screen, &liquid_alpha, ws,
+            renderer, &mut self.cw, TileFilter::ScreenExtras, tile_cam, tile_screen, &liquid_alpha, ws,
         );
         renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
         if capture_entities && self.entities.is_some() {

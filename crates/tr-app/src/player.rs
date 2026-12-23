@@ -320,6 +320,11 @@ pub struct PlayerInput {
     pub up: bool,
     /// `Player.controlHook` (the quick-grapple key).
     pub hook: bool,
+    /// `PlayerInput.Triggers.Current.Dash` (the dedicated `Dash` bind row,
+    /// `input_profiles.rs` KNOWN_TRIGGERS): feeds `Player.controlDash`
+    /// (`TriggersSet.cs:825-826`); `Player.releaseDash` is the player's own
+    /// latch (`release_dash |= !control_dash`).
+    pub dash: bool,
     /// `player.itemAnimation > 0` at the movement pass — the swing-state
     /// half of the `useTurn` direction lock (`Player.cs:19837`). The
     /// world-sim fills it from `app.swing`; the plain `update` harness
@@ -2813,6 +2818,9 @@ pub struct Player {
     /// player_input` are the pending cross-file half — a caller sets this bit
     /// each tick beside the other controls.
     pub control_armor_set_ability: bool,
+    /// `Player.controlDash` (`Player.cs:1734`): the dedicated `Dash` trigger
+    /// (`TriggersSet.cs:825`), fed from `PlayerInput.dash`.
+    pub control_dash: bool,
     /// Remaining ticks of the held-jump boost (`Player.jump`).
     pub(crate) jump: i32,
     /// Jump was held on the previous fixed step, for press-edge detection.
@@ -3416,11 +3424,6 @@ pub struct Player {
     /// `Player.cs:3084-3096` etc.) — `luck.rs`, rebuilt every tick by
     /// `RecalculateLuck` (`Player.cs:29137-29164`).
     pub luck_state: LuckState,
-    /// `Main.Difficulty` (`Main.cs:2901-2923`) folded from the live app
-    /// (`App::world_difficulty`) each tick by `world_sim/player::update_player`;
-    /// the Classic 1.0 default covers the app-less test harnesses. Read by
-    /// `update_luck`'s Torch God ctx (`Player.cs:17988`).
-    pub world_difficulty: f32,
     /// `Main.dayRate` (`Main.cs:6482-6508`) folded with the Journey powers
     /// (`weather_day_rate`) each tick by `world_sim/player::update_player`;
     /// `None` falls back to the base `World::day_rate()` (test harnesses).
@@ -3654,6 +3657,11 @@ pub struct Player {
     /// 1261`, `Player.cs:25196-25199`). No C# initializer — the bool default is
     /// false, so the first tick with the key up arms it (F514 c1358).
     release_armor_set_ability: bool,
+    /// `Player.releaseDash` (`Player.cs:1778`): the dedicated-dash release
+    /// latch (`releaseDash |= !controlDash`, `TriggersSet.cs:826`; cleared by
+    /// `DoCommonDashHandle` when a dash starts while the key is held,
+    /// `Player.cs:21764-21767`).
+    release_dash: bool,
     /// M1 keep-one — `releaseUp` snapshot before the tick-end
     /// `UpdateControlHolds` refresh: the cardinal double-tap loop runs BEFORE
     /// `UpdateControlHolds` in C# (`:25219` vs `:26676`/`:26927`/`:27584`),
@@ -3733,7 +3741,7 @@ pub struct Player {
     /// slider, `App::game_mode_difficulty_override`), synced each tick by the
     /// world-sim so `Main.Difficulty` (`App::world_difficulty`) is rebuilt
     /// inside the player tick (`Player.cs:25402`).
-    game_mode_difficulty_override: Option<f32>,
+    pub(crate) game_mode_difficulty_override: Option<f32>,
     /// `Player.downDashTime` (`Player.cs:2646`, `:24787-24794`): ticks spent
     /// in `isPerformingJump_DownDash`; the ground-pound crit gate reads it
     /// (`32 * downDashTime > 300`, `:29025`).
@@ -3928,6 +3936,11 @@ pub struct Player {
     /// `UpdateLifeRegen` after `DelBuff` deletes the slot, so `holding()`
     /// keeps answering true for them until the next `ResetEffects` clear.
     held_before_purge: Vec<i32>,
+    /// c13307 — the buff that `DelBuff` shifted into the Wet (103) slot on the
+    /// lava-deletion tick (`Player.cs:11819-11820` `DelBuff(j); continue;`
+    /// without rescan, the next `j++` skips the compacted entry now at `j`).
+    /// `(slot, buff_type)`; cleared by `ResetEffects` each tick.
+    wet_del_skipped: Option<(usize, i32)>,
     /// S1-E-21f - the drowning gasp (`Player.CheckDrowning`'s breath-zero
     /// arm, `Player.cs:23257`: `PlaySound(23)` — unpositioned). A bare flag:
     /// the case draws nothing, the drain plays `Drown` on no stream.
@@ -4020,7 +4033,13 @@ pub struct Player {
     /// W4-e10 — the rocket-boot trigger cue (`SoundID.Item13`/`Item24`,
     /// `Player.cs:26889`/`:26894`): `(style_index, position.X,
     /// position.Y)` — the wave-A façade, gated by `rocketSoundDelay`.
-    pending_rocket_sound: Option<(u16, f32, f32)>,
+    /// W4-e10 + audit-4 c13385 — the rocket-boot sound cues of the current
+    /// tick, in the C# call order: `(stage, style_index, x, y)` with stage
+    /// 0 = the wings-4 glide cadence (`Player.cs:27340`), 1 = `WingFrame`'s
+    /// wings-4/45 cadence (`:29721`/`:30460`), 2 = the boot trigger
+    /// (`:27075`/`:27080`). One slot lost a cue when two cadences coincided;
+    /// the drain plays every entry (world_sim/player.rs).
+    pending_rocket_sound: Vec<(u8, u16, f32, f32)>,
     /// `Player.ManaEffect` (`Player.cs:4531-4538`): the mana-restore combat
     /// text the cuffs arm queues from `Hurt` (`:38291-38303`) — the caller
     /// owns `Main.combatText`, so the Player hands the amount over (the
@@ -6173,6 +6192,7 @@ impl Player {
             control_down: false,
             control_up: false,
             control_armor_set_ability: false,
+            control_dash: false,
             control_torch: false,
             jump: 0,
             jump_held: false,
@@ -6297,7 +6317,6 @@ impl Player {
             death_reason: None,
             next_hurt_reason: None,
             luck_state: LuckState::default(),
-            world_difficulty: 1.0,
             main_day_rate: None,
             talk_npc_reset: false,
             zones: tr_core::scene::Zones::default(),
@@ -6318,7 +6337,7 @@ impl Player {
             under_shirt_color: [160, 180, 215, 255],
             rocket_sound_delay: 0,
             pending_wall_dust: None,
-            pending_rocket_sound: None,
+            pending_rocket_sound: Vec::new(),
             rocket_time: 0,
             rocket_time_max: 7,
             rocket_delay: 0,
@@ -6360,6 +6379,7 @@ impl Player {
             // `:1756` — no C# initializer, the bool default is false.
             release_up: false,
             release_armor_set_ability: false,
+            release_dash: false,
             release_up_prev: false,
             has_jump_options: [false; 9],
             can_jump_again: [false; 9],
@@ -6441,6 +6461,7 @@ impl Player {
             pending_splash_sound: None,
             wet_count: 0,
             held_before_purge: Vec::new(),
+            wet_del_skipped: None,
             pending_drown_sound: false,
             pending_mana_full: false,
             pending_stoned_transition: false,
@@ -7409,10 +7430,25 @@ impl Player {
         self.pending_flap_sound.take()
     }
 
-    /// W4-e10 — takes the rocket-boot trigger cue (`Player.cs:26889`/
-    /// `:26894`) — `(style_index, position.X, position.Y)`.
+    /// W4-e10 — pops the oldest rocket-boot cue (`Player.cs:26889`/
+    /// `:26894`, `:27340`, `:29721`/`:30460`) — `(style_index, position.X,
+    /// position.Y)`.
     pub(crate) fn take_rocket_sound(&mut self) -> Option<(u16, f32, f32)> {
-        self.pending_rocket_sound.take()
+        if self.pending_rocket_sound.is_empty() {
+            return None;
+        }
+        let (_, idx, x, y) = self.pending_rocket_sound.remove(0);
+        Some((idx, x, y))
+    }
+
+    /// audit-4 c13385/6 — pops the oldest rocket cue of one stage only
+    /// (`0` glide, `1` WingFrame, `2` trigger), so the `UpdatePlayers` drain
+    /// plays the glide cue at its own C# spot (`Player.cs:27340`) without
+    /// touching a later stage's cue.
+    pub(crate) fn take_rocket_sound_for_stage(&mut self, stage: u8) -> Option<(u16, f32, f32)> {
+        let pos = self.pending_rocket_sound.iter().position(|c| c.0 == stage)?;
+        let (_, idx, x, y) = self.pending_rocket_sound.remove(pos);
+        Some((idx, x, y))
     }
 
     /// W4-e10 — `Player.Male` (`Player.cs:3405-3410`): the
@@ -7937,12 +7973,14 @@ impl Player {
 
     /// W4-g66 gap-fill — queues one Item13/Item24 style play at the C#
     /// read moment (`SoundEngine.PlaySound(SoundID.ItemN, base.position)`).
-    fn queue_rocket_sound(&mut self, name: &str) {
+    /// `stage`: 0 = glide (`:27340`), 1 = `WingFrame` (`:29721`/`:30460`).
+    fn queue_rocket_sound(&mut self, name: &str, stage: u8) {
         if let Some(idx) = crate::soundid::SOUND_STYLES
             .iter()
             .position(|s| s.name == name)
         {
-            self.pending_rocket_sound = Some((idx as u16, self.x, self.y));
+            self.pending_rocket_sound
+                .push((stage, idx as u16, self.x, self.y));
         }
     }
 
@@ -8261,7 +8299,7 @@ impl Player {
         self.pending_walk_effect_dust = None;
         self.pending_rudolph_trail = None;
         self.pending_wing_frame_dust = None;
-        self.pending_rocket_sound = None;
+        self.pending_rocket_sound.clear();
         self.pending_sticky_kill = None;
         self.pending_mana_effect = None;
         self.pending_heal_effect = None;
@@ -14322,6 +14360,10 @@ impl Player {
         self.control_jump = input.jump;
         self.control_down = input.down;
         self.control_up = input.up;
+        // `TriggersSet.cs:825-826` (CopyInto): `controlDash = Dash;
+        // releaseDash |= !controlDash;` — the dedicated dash key + latch.
+        self.control_dash = input.dash;
+        self.release_dash |= !self.control_dash;
         // `Player.cs:25174-25182`: Confused (31) swaps the controls AFTER
         // they land: `flag2 = controlLeft`, `flag3 = controlUp`, then
         // left↔right, `controlUp = controlRight` (post-swap, i.e. the old
@@ -19615,6 +19657,11 @@ impl Player {
         self.held_before_purge.clear();
         for i in 0..MAX_BUFFS {
             let t = self.buffs.buff_type[i];
+            // c13307 — the entry `DelBuff` compacted into the Wet slot on the
+            // lava-deletion tick was never visited by the C# slot walk.
+            if matches!(self.wet_del_skipped, Some((slot, ty)) if slot == i && ty == t) {
+                continue;
+            }
             if t > 0 && self.buffs.buff_time[i] >= 0 {
                 self.held_before_purge.push(t);
             }
@@ -19630,6 +19677,11 @@ impl Player {
     /// before the purge deletes it (`:26196-26202`).
     fn holding_index(&self, buff_type: i32) -> Option<usize> {
         (0..MAX_BUFFS).find(|&i| {
+            // c13307 — the buff that shifted into the deleted Wet slot is
+            // skipped by the C# `DelBuff(j); continue;` + `j++` walk.
+            if matches!(self.wet_del_skipped, Some((slot, ty)) if slot == i && ty == buff_type) {
+                return false;
+            }
             self.buffs.buff_time[i] >= 0 && self.buffs.buff_type[i] == buff_type
         })
     }
@@ -19654,6 +19706,14 @@ impl Player {
         if let Some(i) = self.holding_index(103) {
             if self.lava_wet_prev {
                 self.buffs.del_buff(i);
+                // c13307 — `Player.cs:11819-11820`: `DelBuff(j); continue;`
+                // compacts the next buff into slot `j`, and the loop's `j++`
+                // moves past it, so that single entry's flags/DoT arm are not
+                // visited this tick. Remember it so `holding()` skips it.
+                let shifted = self.buffs.buff_type[i];
+                if shifted > 0 {
+                    self.wet_del_skipped = Some((i, shifted));
+                }
             } else {
                 // `:11822`: `dripping = true` (the Wet buff's drip visuals).
                 self.dripping = true;
@@ -20350,9 +20410,10 @@ impl Player {
     /// DashPreference.AllowDoubleTap` (`:21722` `flag`) exactly as the C# ANDs
     /// the two movement press edges with it (`:21734`/`:21749`). The first tap
     /// arms `dashTime = ±15`, the same-direction press edge inside the window
-    /// fires. The dedicated dash button (`controlDash` + `releaseDash`, the
-    /// `num`/`dashStartAction` half at `:21723-21733`) has no port input
-    /// binding yet.
+    /// fires. The dedicated dash button (`controlDash && !CCed && releaseDash`,
+    /// `:21723-21733`) fires regardless of the preference (`num == ±1`) and
+    /// overrides the direction when the held keys point opposite to
+    /// `direction`; the `:21764-21767` tail clears `releaseDash`.
     fn do_common_dash_handle(&mut self, input: PlayerInput) -> Option<(i32, bool)> {
         if self.dash_time > 0 {
             self.dash_time -= 1;
@@ -20367,26 +20428,46 @@ impl Player {
         let allow_double_tap = self.dash_control == 0;
         let right_edge = allow_double_tap && input.right && !self.right_prev;
         let left_edge = allow_double_tap && input.left && !self.left_prev;
-        if right_edge {
-            if self.dash_time > 0 {
-                // `:21740`: the dash start zeroes the dash timer.
-                self.dash_time = 0;
-                // `:21741`: the dash start zeroes the dash-age counter.
-                self.time_since_last_dash_started = 0;
-                return Some((1, true));
+        // `:21723-21733`: the dedicated dash hotkey (`num`).
+        let mut num = 0;
+        if self.control_dash && !self.cced() && self.release_dash {
+            let num2 = self.facing;
+            let num3 = self.control_right as i32 - self.control_left as i32;
+            let mut num4 = num2;
+            if num3 == -num2 {
+                num4 = num3;
             }
-            self.dash_time = 15;
-        } else if left_edge {
-            if self.dash_time < 0 {
-                // `:21755`: the dash start zeroes the dash timer.
-                self.dash_time = 0;
-                // `:21756`: the dash start zeroes the dash-age counter.
-                self.time_since_last_dash_started = 0;
-                return Some((-1, true));
-            }
-            self.dash_time = -15;
+            num = num4;
         }
-        None
+        let mut dir = 0;
+        let mut dashing = false;
+        if right_edge || num == 1 {
+            if self.dash_time > 0 || num == 1 {
+                dir = 1;
+                dashing = true;
+                // `:21740`/`:21741`: the dash start zeroes the dash timer and
+                // the dash-age counter.
+                self.dash_time = 0;
+                self.time_since_last_dash_started = 0;
+            } else {
+                self.dash_time = 15;
+            }
+        } else if left_edge || num == -1 {
+            if self.dash_time < 0 || num == -1 {
+                dir = -1;
+                dashing = true;
+                // `:21755`/`:21756`: the dash start zeroes both timers.
+                self.dash_time = 0;
+                self.time_since_last_dash_started = 0;
+            } else {
+                self.dash_time = -15;
+            }
+        }
+        // `:21764-21767`: a hotkey dash clears the release latch.
+        if dashing && self.control_dash {
+            self.release_dash = false;
+        }
+        if dashing { Some((dir, true)) } else { None }
     }
 
     /// `WorldGen.SolidOrSlopedTile` on the two launch-probe points
@@ -21506,6 +21587,30 @@ impl Player {
         let center = Vec2::new(cx, cy);
         let vel = Vec2::new(self.vx, self.vy);
         let dir = Vec2::new(self.facing as f32, 1.0);
+        // c13344 — snapshot the affine `RotatedRelativePoint(p, 0)` map at the
+        // C# `Mount.UpdateEffects` moment (`Player.cs:25839`, before the tick's
+        // movement/rotation/gfxOffY updates): the drain folds the jittered
+        // anchors with this, not with the post-tick `player`
+        // (`T(p) = R(angle)·p + offset`, the `:4212-4239` maths).
+        let fold_snap = {
+            let num = if self.sleeping { 0.0 } else { self.full_rotation };
+            let bottom = Vec2::new(self.x + self.width * 0.5, self.y + self.height);
+            let vector = bottom + Vec2::new(0.0, self.gfx_off_y);
+            let num2 = (self.mount.player_offset() / 2 + 4) as f32;
+            let vector2 =
+                Vec2::new(0.0, -num2) + Vec2::new(0.0, num2).rotate(Vec2::from_angle(num));
+            let g = Vec2::new(0.0, self.gfx_off_y);
+            let mut offset = vector + (g - vector).rotate(Vec2::from_angle(num)) + vector2;
+            if self.sleeping {
+                let off = crate::render::player_layers::bed_visual_offset(self.sleeping_style);
+                offset += Vec2::new(self.facing as f32 * off[0], off[1]);
+            }
+            if self.sitting {
+                offset += Vec2::new(self.seat_pos_offset.0, self.seat_pos_offset.1)
+                    + Vec2::new(0.0, self.seat_y_offset as f32);
+            }
+            crate::mount_dust::RotatedRelativeSnap { angle: num, offset }
+        };
         match kind {
             // `:4922-4942` — the gem carts (the per-cart dust id).
             25..=31 => {
@@ -21514,10 +21619,10 @@ impl Player {
                     29 => 90, 30 => 91, _ => 262,
                 };
                 // `:4754-4757` — Center + (0,10)*Directions, UN-rotated: the
-                // emitter adds the jitter then folds through
-                // `RotatedRelativePoint` (the C# puts the jitter inside).
+                // emitter adds the jitter then folds through the snapshot
+                // (the C# puts the jitter inside).
                 let spawn_point = center + Vec2::new(0.0, 10.0) * dir;
-                self.pending_mount_dust.push(Req::GemSparkle { spawn_point, dust_type });
+                self.pending_mount_dust.push(Req::GemSparkle { spawn_point, dust_type, snap: fold_snap });
             }
             // `:4877-4921` — the Witch Broom sparkle + trail.
             23 => {
@@ -22615,8 +22720,9 @@ impl Player {
         self.pending_teleport_effect =
             Some((self.x, self.y, new_x, new_y, style, extra_info2, extra_info, mult));
         // `:37822-37828` — the post-move portal hand-off: the Exit effect
-        // reads the NEW colour (`extraInfo`), the flag/gravity writes are the
-        // portal physics lane's (cited skip — no portal caller yet).
+        // reads the NEW colour (`extraInfo`); the `portalPhysicsFlag = true`
+        // write (`:37826`) rides `teleport_move_core` (both paths run it once
+        // after the move); `gravity = 0f` (`:37827`) has no port field.
         if style == 4 {
             self.last_portal_color_index = extra_info;
         }
@@ -22665,6 +22771,15 @@ impl Player {
         self.fall_start = (new_y / TILE_PX) as i32;
         self.prev_x = new_x;
         self.prev_y = new_y;
+        // `:37822-37828` — the Style == 4 portal arm after the move:
+        // `portalPhysicsFlag = true` (`:37826`), which arms the 30-tick
+        // `_portalPhysicsTime` in the UpdateEquips tail (`:25833-25836`) and
+        // `PortalPhysicsEnabled` (`:4019-4027`). The C# `gravity = 0f`
+        // (`:37827`) has no port field: the tick recomputes gravity from the
+        // `:24543-24546` defaults.
+        if style == 4 {
+            self.portal_physics_flag = true;
+        }
         // W4-e1 — `:37830-37835`: `ResetAdvancedShadows` runs BEFORE the
         // three `UpdateSocialShadow` calls, and `oldPosition = position +
         // BlehOldPositionFixer` (`:3222`, `-Vector2.UnitY`) AFTER them — the
@@ -23517,8 +23632,9 @@ impl Player {
         if flag19 {
             self.pending_wing_air_dust = Some(WingAirDust {
                 // `WingAirVisuals` keys every arm on the DRAWN wings id
-                // (`Player.cs:31041` `/`:31055`, a08-p47-2): `visible_wings()`.
-                wings: self.visible_wings(),
+                // (`Player.cs:31041` `/`:31055`, a08-p47-2): the mid-Update
+                // `wings` (`:26818` zeroes it on a `!CanUseWings` mount).
+                wings: self.update_wings(),
                 x: self.x,
                 y: self.y,
                 width: self.width,
@@ -23526,7 +23642,7 @@ impl Player {
                 vx: self.vx,
                 vy: self.vy,
                 facing: self.facing,
-                no_light_emittance: self.wings_logic != self.visible_wings(),
+                no_light_emittance: self.wings_logic != self.update_wings(),
             });
             self.wing_movement();
         }
@@ -23538,11 +23654,11 @@ impl Player {
         // run their own frame machines and queue their rolls here; the
         // gap-fill adds the 33/38 appearance arms + the 47/49/50 machines.
         self.wing_frame_visuals(flag19);
-        // The port runs the DEFAULT arm's frame machine (`:30736-30815`:
-        // num35 = 4, num36 = 4, num37 = 0, num38 = 0, num39 = 1 — the
-        // wings-43/48/32 constants and the hover wings' own tables are visual
-        // seams): counter > 4 wraps the frame 0..3, the airborne rest frame 1,
-        // the grounded 0. The machine sits behind the C#'s exclusion gate
+        // The DEFAULT arm's frame machine (`:30736-30815`): num35 = 4,
+        // num36 = 4, num37 = 0, num38 = 0, num39 = 1 with the wings-43/48/32
+        // overrides below — counter > num35 steps the frame, wrap at num36 to
+        // num37, the airborne rest frame num39 (32/43 overrides), grounded
+        // num38. The machine sits behind the C#'s exclusion gate
         // (`:27021`: wings 4/22/0/24/28/30/33/45 — the early-return arms own
         // their frames; the gap-fill adds 38/47/49/50 — their `WingFrame`
         // arms early-return at `:30650`/`:30195`/`:30281`/`:30367`). a08-p47-3:
@@ -23554,7 +23670,7 @@ impl Player {
         // The `wingFrame == 3` flap edge (`:27021-27043`) runs AFTER the
         // rocket→wing conversion below, in the C# order; wings 43/44 read
         // frame 4 and 49 reads frame 5 — 49's machine landed with the
-        // gap-fill, 43/44's tables stay unported (the documented deviation).
+        // gap-fill; 43/48/32 cadences + rest frames are in the machine below).
         // The 12/51 machines (`:29907-29945`/`:30151-30194`) stay
         // unconditional exclusions. The gate reads the DRAWN wing id
         // (`wings`, `visible_wings()` — C# `WingFrame` keys every arm on
@@ -23565,27 +23681,56 @@ impl Player {
         // the frame; otherwise control falls through to the default machine
         // (`:30736-30814`) as in the C# (c1348: wings 28 — `:29786` returns
         // only inside the gate, so a false gate must reach the machine).
-        let wings = self.visible_wings();
+        let wings = self.update_wings();
         let gated_always_animated = matches!(wings, 28 | 34 | 39 | 44 | 45)
             && self.should_draw_wings_that_are_always_animated(false);
         if !gated_always_animated
             && !matches!(
                 wings,
-                4 | 12 | 22 | 0 | 24 | 30 | 33 | 38 | 47 | 49 | 50 | 51
+                4 | 12 | 22 | 24 | 30 | 33 | 38 | 47 | 49 | 50 | 51
             )
         {
+            // `:30736-30756` — the per-wing cadence/wrap constants (43, 48, 32
+            // override the 4/4/0 defaults).
+            let (mut num35, mut num36, mut num37) = (4, 4, 0);
+            let num38 = 0;
+            let num39 = 1;
+            if wings == 43 {
+                num36 = 7;
+                num37 = 1;
+                num35 = 3;
+            }
+            if wings == 48 {
+                num36 = 8;
+                num37 = 0;
+                num35 = 2;
+            }
+            if wings == 32 {
+                num35 = 3;
+            }
             if flag19 || self.jump > 0 {
                 self.wing_frame_counter += 1;
-                if self.wing_frame_counter > 4 {
+                if self.wing_frame_counter > num35 {
                     self.wing_frame += 1;
                     self.wing_frame_counter = 0;
-                    if self.wing_frame >= 4 {
-                        self.wing_frame = 0;
+                    if self.wing_frame >= num36 {
+                        self.wing_frame = num37;
                     }
                 }
             } else if self.vy != 0.0 {
-                // `:30770-30772` — the airborne rest frame (num39 = 1).
-                self.wing_frame = 1;
+                // `:30770-30784` — the airborne rest frame (num39 = 1) with
+                // the per-wing overrides (32 → 3; 43 → 2, or num38 when
+                // `ShouldFloatInWater && wet`).
+                self.wing_frame = num39;
+                if wings == 32 {
+                    self.wing_frame = 3;
+                }
+                if wings == 43 {
+                    self.wing_frame = 2;
+                    if self.should_float_in_water() && self.wet {
+                        self.wing_frame = num38;
+                    }
+                }
                 // W4-g66 — `:30793-30809`: the Nebula-29 rest roll (1/5
                 // type-6 scale 2.4 + the 1/10 fadeIn 2), drained on
                 // `UpdatePlayers`. c1344: the gate is the drawn `wings` id
@@ -23596,7 +23741,7 @@ impl Player {
                 }
             } else {
                 // `:30811-30814` — the grounded rest frame (num38 = 0).
-                self.wing_frame = 0;
+                self.wing_frame = num38;
             }
         }
         // The wings-4/45 flap cues are queued inside `wing_frame_visuals`'
@@ -23625,7 +23770,7 @@ impl Player {
         // field (`UpdateVisibleAccessory`). `wingFrame == 3` plays
         // `SoundID.Item32` once through the `flapSound` latch; the façade
         // draw rides the drain. 43/44 read frame 4, 49 frame 5 (a08-p46-1).
-        let flap_wings = self.visible_wings();
+        let flap_wings = self.update_wings();
         if flag19 && !matches!(flap_wings, 4 | 22 | 0 | 24 | 28 | 30 | 33 | 45) {
             let flap_edge = if flap_wings == 43 || flap_wings == 44 {
                 self.wing_frame == 4
@@ -23692,7 +23837,8 @@ impl Player {
                             .iter()
                             .position(|s| s.name == name)
                         {
-                            self.pending_rocket_sound = Some((idx as u16, self.x, self.y));
+                            self.pending_rocket_sound
+                                .push((2, idx as u16, self.x, self.y));
                         }
                         // ONE cue only: the cart-string list would replay the
                         // same Item13/Item24 a second time on the same tick.
@@ -23930,7 +24076,7 @@ impl Player {
                 // the gravity write); the drain replays the per-wing chain.
                 self.pending_wing_glide_dust = Some(WingGlideDust {
                     // The glide arms also key on the DRAWN wings id (`:27226`).
-                    wings: self.visible_wings(),
+                    wings: self.update_wings(),
                     x: self.x,
                     y: self.y,
                     width: self.width,
@@ -23939,7 +24085,7 @@ impl Player {
                     vy: self.vy,
                     facing: self.facing,
                     always_animated: self.should_draw_wings_that_are_always_animated(false),
-                    no_light_emittance: self.wings_logic != self.visible_wings(),
+                    no_light_emittance: self.wings_logic != self.update_wings(),
                 });
                 // `:27337-27342` is the same `WingFrame` arm-4 cadence already
                 // stepped in `wing_frame_visuals`; the glide path must not
@@ -23971,9 +24117,10 @@ impl Player {
     /// queue on the `pending_rocket_sound` seam (gap-fill).
     fn wing_frame_visuals(&mut self, wing_flap: bool) {
         // a08-p47-2 — the C# `WingFrame` keys EVERY arm on `wings` (the drawn
-        // slot, `Player.cs:29713-30815`); `wingsLogic` only feeds
-        // `noLightEmittance` and `GetWingsFunctionalityForVisuals`.
-        match self.visible_wings() {
+        // slot, `Player.cs:29713-30815`), which the mount block zeroes for a
+        // `!CanUseWings` mount (`:26818` → `update_wings()`); `wingsLogic`
+        // only feeds `noLightEmittance` and `GetWingsFunctionalityForVisuals`.
+        match self.update_wings() {
             // `:29714-29785`: the jetpack — flames while flapping or in the
             // initial jump burst; the rest frame 3 otherwise.
             4 => {
@@ -23981,7 +24128,7 @@ impl Player {
                     self.rocket_delay2 -= 1;
                     if self.rocket_delay2 <= 0 {
                         // `:29721`: the Item13 flap cue (gap-fill).
-                        self.queue_rocket_sound("Item13");
+                        self.queue_rocket_sound("Item13", 1);
                         self.rocket_delay2 = 60;
                     }
                     let mut b = WingFrameDust::base(4, self);
@@ -24261,7 +24408,7 @@ impl Player {
                     self.rocket_delay2 -= 1;
                     if self.rocket_delay2 <= 0 {
                         // `:30460`: the Item24 flutter cue (gap-fill).
-                        self.queue_rocket_sound("Item24");
+                        self.queue_rocket_sound("Item24", 1);
                         self.rocket_delay2 = 30;
                     }
                 }
@@ -24475,7 +24622,7 @@ impl Player {
                 // ticks, so the two never double-tick.
                 self.rocket_delay2 -= 1;
                 if self.rocket_delay2 <= 0 {
-                    self.queue_rocket_sound("Item13");
+                    self.queue_rocket_sound("Item13", 0);
                     self.rocket_delay2 = 60;
                 }
                 self.wing_frame_counter += 1;
@@ -25242,9 +25389,10 @@ impl Player {
             } else {
                 self.vx = 0.0;
             }
-        } else {
-            // `:20187-20201`: the airborne friction, halved.
-            // (`PortalPhysicsEnabled` has no port system.)
+        } else if !(self.portal_physics_time > 0 && !self.mount.is_active()) {
+            // `:20187-20201`: the airborne friction, halved — skipped while
+            // `PortalPhysicsEnabled` (`:4019-4027`: `_portalPhysicsTime > 0 &&
+            // !mount.Active`).
             if self.vx > self.run_slowdown * 0.5 {
                 self.vx -= self.run_slowdown * 0.5;
             } else if self.vx < -self.run_slowdown * 0.5 {
@@ -25454,10 +25602,10 @@ impl Player {
             unlocked_biome_torches: self.unlocked_biome_torches,
             pos_y: self.y,
             has_favor: self.has_torch_gods_favor,
-            // `Main.Difficulty` (`Player.cs:17988`): the world-sim stamps
-            // `App::world_difficulty()` each tick; 1.0 (Classic) in the
-            // app-less harnesses.
-            difficulty: self.world_difficulty,
+            // `Main.Difficulty` (`Player.cs:17988`): the live world
+            // difficulty rebuilt from the Journey override + game mode + the
+            // For-the-Worthy bump (`main_difficulty`, = `App::world_difficulty`).
+            difficulty: self.main_difficulty(world),
         };
         let pending = crate::luck::torch_scan_step_event(
             &mut self.luck_state,

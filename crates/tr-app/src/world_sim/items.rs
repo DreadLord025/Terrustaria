@@ -719,6 +719,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     // `:39534`, S1-P-i43) on the `UpdatePlayers` stream.
                     if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind)
                     {
+                        let mut carry =
+                            crate::item::carry_slots_mut(inventory, coin_rows, None);
                         let taken = crate::bank::void_vault_take(
                             &mut player.as_mut().unwrap().banks[3],
                             kind,
@@ -726,6 +728,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             remaining,
                             cap,
                             true,
+                            Some(&mut carry),
                             audio,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
@@ -832,6 +835,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     && vault_enabled
                     && crate::bank::can_void_vault_accept(kind)
                 {
+                    let mut carry =
+                        crate::item::carry_slots_mut(inventory, coin_rows, None);
                     let taken = crate::bank::void_vault_take(
                         &mut player.as_mut().unwrap().banks[3],
                         kind,
@@ -839,6 +844,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         remaining,
                         registry::max_stack(kind),
                         registry::is_coin(kind),
+                        Some(&mut carry),
                         audio,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     );

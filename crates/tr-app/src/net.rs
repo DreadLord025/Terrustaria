@@ -1576,6 +1576,32 @@ pub struct PlayerNet {
     /// runs). 0 until the info lands. The tombstone gate
     /// (`NPC.cs:79111-79119`) reads it for every active peer.
     pub difficulty: i32,
+    /// `Player.skinVariant`..`shoeColor` — the `4 PlayerInfo` appearance block
+    /// (`MessageBuffer.cs:322-347`), stored on the peer snapshot so a remote
+    /// body keeps the sender's look (c2950).
+    pub skin_variant: u8,
+    pub voice_variant: u8,
+    pub voice_pitch_offset: f32,
+    pub hair: u8,
+    pub hair_dye: u8,
+    pub hide_visible_accessory: u16,
+    pub hide_misc: u8,
+    pub hair_color: Rgb,
+    pub skin_color: Rgb,
+    pub eye_color: Rgb,
+    pub shirt_color: Rgb,
+    pub under_shirt_color: Rgb,
+    pub pants_color: Rgb,
+    pub shoe_color: Rgb,
+    /// `Player.extraAccessory` — `4 PlayerInfo` bitsByte24 bit 2
+    /// (`MessageBuffer.cs:366`).
+    pub extra_accessory: bool,
+    /// `Player.unlockedSuperCart`/`.enabledSuperCart` — bitsByte25 bits 3/4
+    /// (`MessageBuffer.cs:370-371`).
+    pub unlocked_super_cart: bool,
+    pub enabled_super_cart: bool,
+    /// `Player.usedAegisFruit` — bitsByte26 bit 1 (`MessageBuffer.cs:373`).
+    pub used_aegis_fruit: bool,
     /// `Player.talkNPC` — fed by `40 SyncTalkNPC`
     /// (`MessageBuffer.cs:2264`); `-1` = not talking, the C# field default.
     /// `None` is the port's `-1` (the `Default`).
@@ -1762,6 +1788,24 @@ impl Default for PlayerNet {
             deaths_pvp: 0,
             dead: false,
             difficulty: 0,
+            skin_variant: 0,
+            voice_variant: 1,
+            voice_pitch_offset: 0.0,
+            hair: 0,
+            hair_dye: 0,
+            hide_visible_accessory: 0,
+            hide_misc: 0,
+            hair_color: Rgb(0, 0, 0),
+            skin_color: Rgb(0, 0, 0),
+            eye_color: Rgb(0, 0, 0),
+            shirt_color: Rgb(0, 0, 0),
+            under_shirt_color: Rgb(0, 0, 0),
+            pants_color: Rgb(0, 0, 0),
+            shoe_color: Rgb(0, 0, 0),
+            extra_accessory: false,
+            unlocked_super_cart: false,
+            enabled_super_cart: false,
+            used_aegis_fruit: false,
             talk_npc: None,
             mana: 0,
             max_mana: 20,
@@ -4877,9 +4921,13 @@ pub enum S2c {
     WorldInfo(Box<WorldInfo>),
     /// `9 Status` — the load progress (`max` is the message count expected,
     /// the client counts received messages — `MessageBuffer.cs:143-146`).
+    /// `flags` is the trailing `BitsByte` the server writes from its `number2`
+    /// (`NetMessage.cs:422-426`): bit 0 `HideStatusTextPercent`, bit 1
+    /// `StatusTextHasShadows` (`MessageBuffer.cs:929-933`, `RemoteServer.cs:31-33`).
     Status {
         text: String,
         max: i32,
+        flags: u8,
     },
     /// `49 InitialSpawn` - the server's "spawn in now", no body
     /// (`MessageBuffer.cs:874`/`:2447-2453`).
@@ -6981,7 +7029,9 @@ impl S2c {
                 item,
             } => write_synced_inventory(w, *player_id, *slot, item),
             Self::WorldInfo(wi) => wi.write_to(w),
-            Self::Status { text, max } => NetText(text.clone()).write_to(w.i32(*max)).u8(0),
+            Self::Status { text, max, flags } => NetText(text.clone())
+                .write_to(w.i32(*max))
+                .u8(*flags),
             // `NetMessage.cs:427-432` — four (short)s, verbatim order.
             Self::TileFrameSection(t) => w.i16(t.start_x).i16(t.start_y).i16(t.end_x).i16(t.end_y),
             Self::ServerInfo(s) => s.write_to(w),
@@ -7599,8 +7649,10 @@ impl S2c {
             id::STATUS => {
                 let max = r.i32()?;
                 let text = NetText::read_from(r)?.0;
-                let _flags = r.u8()?; // the server's special flags, MessageBuffer.cs:884
-                Self::Status { text, max }
+                // `MessageBuffer.cs:928-933`: bits 0/1 are saved in
+                // `ServerSpecialFlags` (HideStatusTextPercent / StatusTextHasShadows).
+                let flags = r.u8()?;
+                Self::Status { text, max, flags }
             }
             id::TILE_BLOCK => Self::TileBlock(Box::new(TileBlock::decode_from(r)?)),
             // `MessageBuffer.cs:895-899` — four (short)s into SectionTileFrame.
@@ -11987,6 +12039,7 @@ mod tests {
             S2c::Status {
                 text: "Receiving world".into(),
                 max: 12,
+                flags: 0,
             },
             S2c::TileBlock(Box::new(TileBlock {
                 x: 0,

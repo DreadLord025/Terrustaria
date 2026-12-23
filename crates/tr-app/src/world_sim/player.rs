@@ -975,9 +975,21 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // star-cloak/bee-cloak `:38832` master multipliers) see the world truth.
     let expert_now = app.expert_mode();
     let master_now = app.master_mode();
+    let difficulty_override_now = app.game_mode_difficulty_override;
     if let Some(pl) = app.player.as_mut() {
         pl.buffs.expert_mode = expert_now;
         pl.buffs.master_mode = master_now;
+        // c13270 — `Main.Difficulty` (`Main.cs:2901-2923`) reads the Journey
+        // override first; mirror it on the player so the tick's petrify-
+        // entry hit (`Player.cs:25402`) samples the live value.
+        pl.game_mode_difficulty_override = difficulty_override_now;
+    }
+    // `Main.dayRate` (`Main.cs:6482-6508`) folded with the Journey powers
+    // (`weather_day_rate`): stamped each tick so `Player::update_luck`'s
+    // luck decays (`Player.cs:18208`, `:18941`, `:29415`) read the live value.
+    let main_day_rate_now = crate::world_sim::weather::weather_day_rate(app);
+    if let Some(pl) = app.player.as_mut() {
+        pl.main_day_rate = Some(main_day_rate_now);
     }
     // `Player.Update`'s overhead timer runs for every active `Main.player`
     // slot (`Player.cs:24732-24735`); the peer snapshots carry their own
@@ -2392,6 +2404,77 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
+            // c13273/c13274 — `Player.DoDeadCellsGroundPoundEffect`
+            // (`Player.cs:29015-29051`, called at `:25503`): the particle
+            // request first (`DeadCellsDownDashExplosion`), then the 30-dmg
+            // knockback 10/20 sweep over the active hostile NPCs within
+            // 128 px (176 px + crit when `32 * downDashTime > 300`).
+            if let Some(gp) = p.take_ground_pound() {
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: gp.position,
+                    movement: gp.movement,
+                    info: gp.info,
+                    invoker: app.local_id as u8,
+                };
+                let disco = app.disco;
+                let mut gen_rng = app.world.frame_rng.clone();
+                {
+                    let players = [Some(&*p)];
+                    crate::orchestrator_dust::spawn_orchestra(
+                        crate::orch_dispatch::d54_kind::DEAD_CELLS_DOWN_DASH_EXPLOSION,
+                        &settings,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut gen_rng,
+                        disco,
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                        &players[..],
+                    );
+                }
+                app.world.frame_rng = gen_rng;
+                let owner = app.local_id as u8;
+                for idx in 0..app.npcs.len() {
+                    let dir = {
+                        let n = &app.npcs[idx];
+                        if n.hp <= 0 || n.friendly || n.dont_take_damage {
+                            continue;
+                        }
+                        // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no
+                        // projectile): the critter shield (`:20669`).
+                        if gp.critter_shield
+                            && crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id())
+                        {
+                            continue;
+                        }
+                        // `Vector2 vector = nPC.Center - Center;
+                        // if (!(vector.Length() > num))` (`:29043-29044`).
+                        let (nw, nh) = n.size();
+                        let v = Vec2::new(
+                            n.x + nw * 0.5 - gp.center.x,
+                            n.y + nh * 0.5 - gp.center.y,
+                        );
+                        if v.length() > gp.radius {
+                            continue;
+                        }
+                        // `int num2 = (vector.X > 0f) ? 1 : (-1)` (`:29046`).
+                        if v.x > 0.0 { 1 } else { -1 }
+                    };
+                    // `ApplyDamageToNPC(nPC, 30, knockback, num2, crit, null, 5465)`
+                    // (`:29047`): the strike core.
+                    crate::npc::Npc::strike_projectile_with_hit_direction(
+                        &mut app.npcs,
+                        idx,
+                        30,
+                        gp.knockback,
+                        gp.crit,
+                        Some(owner),
+                        expert_now,
+                        dir,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+            }
             // Which hurt lane queued the pending reactions this tick:
             // - General/immune armed during the tick (`Pre` vs the head
             //   decrement) = fall/petrify (`Player.cs:25403`/`:25533`/`:25551`),
@@ -3385,7 +3468,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // `pending_rocket_sound`; drain it here for this arm only so
                 // the flag19 / rocket-boot (`:27075`) order is untouched.
                 if burst.wings == 4 {
-                    if let Some((idx, sx, sy)) = p.take_rocket_sound() {
+                    if let Some((idx, sx, sy)) = p.take_rocket_sound_for_stage(0) {
                         app.audio.play_use_sound(
                             idx,
                             sx,
@@ -3422,7 +3505,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // W4-e10 — the rocket-boot trigger cue (`Player.cs:27075`/
             // `:27080`): wave A's façade, gated by `rocketSoundDelay`; it
             // follows WingFrame/flap and precedes `RocketBootVisuals` (`:27104`).
-            if let Some((idx, sx, sy)) = p.take_rocket_sound() {
+            // audit-4 c13385/6 — every queued cue of the tick plays, in push
+            // order: the `WingFrame` cadence (`:29721`/`:30460`, stage 1)
+            // then the boot trigger (`:27075`/`:27080`, stage 2); the glide
+            // cue (stage 0) drained above. A single slot used to drop one.
+            while let Some((idx, sx, sy)) = p.take_rocket_sound() {
                 app.audio.play_use_sound(
                     idx,
                     sx,

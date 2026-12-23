@@ -275,6 +275,7 @@ pub struct CaseEnv<'a> {
 /// with `None`); the live callers (`render/tiles.rs`, `render/tile_outlines.rs`)
 /// pass `Some(&app.temporary_animations)` through
 /// [`case_draw_data_with_temporary_animations`].
+#[allow(dead_code)] // the None-registry wrapper: the tests' baseline path
 pub fn case_draw_data(
     kind: u16,
     x: i32,

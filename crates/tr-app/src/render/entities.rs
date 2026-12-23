@@ -577,6 +577,12 @@ pub(crate) struct NpcAssets {
     /// still pending, so it rides `npc_tex_if_packed` (the F459/F462/F491
     /// precedent) and no-draws until that row lands.
     pub(crate) extra_289: Option<BgTex>,
+    /// `Images/Glow_224` — the DD2 Wither Beasts' (568/569) glow mask
+    /// (`Main.cs:23911-23924`, gated on `localAI[3] >= 60`).
+    pub(crate) glow_224: Option<BgTex>,
+    /// `Images/Extra_89` — the Wither Beasts' (568/569) 16-sprite
+    /// materialise circle (`Main.cs:23925-23950`, `localAI[0] > 0`).
+    pub(crate) extra_89: Option<BgTex>,
     pub(crate) plantera: Option<BgTex>,
     pub(crate) brain: Option<BgTex>,
     pub(crate) creeper: Option<BgTex>,
@@ -753,6 +759,10 @@ pub(crate) struct NpcAssets {
     /// `NPC_566/567` — the DD2 skeletons' materialise sheets (9 and 9
     /// frames of 48x52 — `Main.npcFrameCount[566] = [567] = 9`).
     pub(crate) dd2_skeletons: Option<BgTex>,
+    /// `NPC_567` — the DD2 skeleton tier-3 sheet (`Main.cs:23609-23650`;
+    /// `DrawNPCDirect` draws `TextureAssets.Npc[type]`, so 567 has its own
+    /// art distinct from the T1/T2 `NPC_566`).
+    pub(crate) dd2_skeletons_t3: Option<BgTex>,
     /// `NPC_564` — the Dark Mage (20-frame caster strip of 34x62).
     pub(crate) dark_mage: Option<BgTex>,
     /// `NPC_551` — Betsy (11-frame dragon strip of 190x90).
@@ -766,6 +776,7 @@ pub(crate) struct NpcAssets {
     pub(crate) dd2_wyverns_t3: Option<BgTex>,
     /// `NPC_574/575` — the kobold gliders (10-frame strips of 38x38).
     pub(crate) dd2_gliders: Option<BgTex>,
+    pub(crate) dd2_gliders_t3: Option<BgTex>,
     /// `NPC_565` — the Dark Mage T3 (the T1's 20-frame 34x62 strip).
     pub(crate) dark_mage_t3: Option<BgTex>,
     /// `NPC_569` — the Wither Beast T3 (17-frame humanoid strip of 18x40).
@@ -776,8 +787,10 @@ pub(crate) struct NpcAssets {
     pub(crate) dd2_drakins_t3: Option<BgTex>,
     /// `NPC_572/573` — the kobold walkers (18-frame strips of 18x40).
     pub(crate) dd2_kobolds: Option<BgTex>,
+    pub(crate) dd2_kobolds_t3: Option<BgTex>,
     /// `NPC_576/577` — the ogres (10-frame strips of 96x124).
     pub(crate) dd2_ogres: Option<BgTex>,
+    pub(crate) dd2_ogres_t3: Option<BgTex>,
     /// `NPC_550` — the tavernkeeper (16-frame humanoid strip of 18x40),
     /// `NPC_548` — the Etheria Crystal (40x40).
     pub(crate) tavern: Option<BgTex>,
@@ -1336,6 +1349,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         spazmatism: npc_tex(atlas, "NPC_126"),
         eye_laser: npc_tex(atlas, "Eye_Laser"),
         extra_289: npc_tex_if_packed(atlas, "Extra_289"),
+        glow_224: npc_tex_if_packed(atlas, "Glow_224"),
+        extra_89: npc_tex_if_packed(atlas, "Extra_89"),
         plantera: npc_tex(atlas, "NPC_262"),
         brain: npc_tex(atlas, "NPC_266"),
         creeper: npc_tex(atlas, "NPC_267"),
@@ -1474,6 +1489,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dd2_goblin_t1: npc_tex(atlas, "NPC_552"),
         dd2_goblin_t3: npc_tex(atlas, "NPC_554"),
         dd2_skeletons: npc_tex(atlas, "NPC_566"),
+        dd2_skeletons_t3: npc_tex(atlas, "NPC_567"),
         dark_mage: npc_tex(atlas, "NPC_564"),
         betsy: npc_tex(atlas, "NPC_551"),
         wither_beast: npc_tex(atlas, "NPC_568"),
@@ -1481,12 +1497,15 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dd2_wyverns_t2: npc_tex(atlas, "NPC_559"),
         dd2_wyverns_t3: npc_tex(atlas, "NPC_560"),
         dd2_gliders: npc_tex(atlas, "NPC_574"),
+        dd2_gliders_t3: npc_tex(atlas, "NPC_575"),
         dark_mage_t3: npc_tex(atlas, "NPC_565"),
         wither_beast_t3: npc_tex(atlas, "NPC_569"),
         dd2_drakins: npc_tex(atlas, "NPC_570"),
         dd2_drakins_t3: npc_tex(atlas, "NPC_571"),
         dd2_kobolds: npc_tex(atlas, "NPC_572"),
+        dd2_kobolds_t3: npc_tex(atlas, "NPC_573"),
         dd2_ogres: npc_tex(atlas, "NPC_576"),
+        dd2_ogres_t3: npc_tex(atlas, "NPC_577"),
         tavern: npc_tex(atlas, "NPC_550"),
         crystal: npc_tex(atlas, "NPC_548"),
         cultist: npc_tex(atlas, "NPC_439"),
@@ -4890,9 +4909,16 @@ fn player_draw_layers_with_shadow(
     // character naked even when a cosmetic set was worn.
     let [head_kind, body_kind, legs_kind] =
         super::player_layers::visible_armor_kinds(player, armor);
-    let head_armor = registry::get(head_kind).map_or(-1, |d| d.head_slot);
-    let body_armor = registry::get(body_kind).map_or(-1, |d| d.body_slot);
-    let leg_armor = registry::get(legs_kind).map_or(-1, |d| d.leg_slot);
+    // c13276 — `Player.cs:36233-36270`: the werewolf (38/21/20) / merman
+    // (39/22/21) looks replace the effective armor slots the draw reads.
+    let [head_armor, body_armor, leg_armor] = super::player_layers::transformed_armor_slots(
+        player,
+        [
+            registry::get(head_kind).map_or(-1, |d| d.head_slot),
+            registry::get(body_kind).map_or(-1, |d| d.body_slot),
+            registry::get(legs_kind).map_or(-1, |d| d.leg_slot),
+        ],
+    );
     // `PlayerDrawSet.cs:318-347`: the seated/sleeping draw inputs — the
     // seat posOffset (`GetSittingOffsetInfo`, stack index 0 in SP) with the
     // torso drop, plus the mounts 17/23/45 `isSitting` forcing (`:327-338`),
@@ -5287,9 +5313,16 @@ fn armor_effect_ghosts(
     // same visible trio here so a vanity/functional split gates the effects
     // like the C# (the functional `armor` argument alone is wrong).
     let [head_kind, body_kind, legs_kind] = super::player_layers::visible_armor_kinds(player, armor);
-    let head = slot(head_kind, |d| d.head_slot);
-    let body = slot(body_kind, |d| d.body_slot);
-    let legs = slot(legs_kind, |d| d.leg_slot);
+    // c13276 — `Player.cs:36233-36270` / `:36283`: `SetArmorEffectVisuals`
+    // runs after the werewolf/merman trio overrides.
+    let [head, body, legs] = super::player_layers::transformed_armor_slots(
+        player,
+        [
+            slot(head_kind, |d| d.head_slot),
+            slot(body_kind, |d| d.body_slot),
+            slot(legs_kind, |d| d.leg_slot),
+        ],
+    );
     let mut flags = (false, false, false, false, false);
     let mut set = |out: bool, forb: bool, shadow: bool, lokis: bool, subtle: bool| {
         flags.0 |= out;
@@ -8070,7 +8103,13 @@ pub(crate) fn draw_npcs(
             // 9 rows (`Main.npcFrameCount[566] = [567] = 9`) — the v1 read
             // NPC_556 (a bomber) and divided by 14.
             NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 => {
-                generic_anchor(assets.dd2_skeletons.as_ref(), 9, n, w, h)
+                // `TextureAssets.Npc[type]` (`Main.cs:23611`): 566 T1/T2 vs
+                // the distinct 567 T3 sheet.
+                let t = match n.kind {
+                    NpcKind::DD2SkeletonT3 => assets.dd2_skeletons_t3.as_ref(),
+                    _ => assets.dd2_skeletons.as_ref(),
+                };
+                generic_anchor(t, 9, n, w, h)
             }
             // fix15 H36 — the Dark Mage: NPC_564 is a 600x972 5x9 GRID (120x108
             // cells, `Main.npcFrameCount[564]` = 9 rows, the dedicated arm
@@ -8096,12 +8135,19 @@ pub(crate) fn draw_npcs(
             // FlipHorizontally` (`:23537`) cancels the generic flip, so the
             // body faces the sprite's own direction instead of the mirrored
             // one (the arm below keeps the XOR).
-            NpcKind::DD2Betsy => (
-                assets.betsy.as_ref(),
-                assets.betsy.as_ref().map_or(170.0, |t| t.h / 11.0),
-                [302.0, 170.0],
-                [n.x + w * 0.5 - 150.5, n.y + h * 0.5 - 78.0],
-            ),
+            NpcKind::DD2Betsy => {
+                // `Main.cs:24031-24034`: when `spriteEffects2` (the generic
+                // flip XOR'd with FlipHorizontally, i.e. `spriteDirection != 1`)
+                // is flipped, the origin X mirrors to `frame.Width - 150.5` =
+                // 151.5 (1-px shift).
+                let ox = if n.sprite_dir == 1 { 150.5 } else { 302.0 - 150.5 };
+                (
+                    assets.betsy.as_ref(),
+                    assets.betsy.as_ref().map_or(170.0, |t| t.h / 11.0),
+                    [302.0, 170.0],
+                    [n.x + w * 0.5 - ox, n.y + h * 0.5 - 78.0],
+                )
+            }
             // The WitherBeast: 17 rows of 68x54 (`Main.npcFrameCount[568]`).
             NpcKind::DD2WitherBeast => (
                 assets.wither_beast.as_ref(),
@@ -8124,12 +8170,20 @@ pub(crate) fn draw_npcs(
                 let fw = t.map_or(84.0, |t| t.w);
                 (t, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5])
             }
-            NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => (
-                assets.dd2_gliders.as_ref(),
-                assets.dd2_gliders.as_ref().map_or(114.0, |t| t.h / 10.0),
-                [86.0, 114.0],
-                [n.x + w * 0.5 - 43.0, n.y + h * 0.5 - 57.0],
-            ),
+            NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => {
+                // `TextureAssets.Npc[type]` (`Main.cs:23611`): 574 T2 vs the
+                // distinct 575 T3 sheet.
+                let t = match n.kind {
+                    NpcKind::DD2KoboldFlyerT3 => assets.dd2_gliders_t3.as_ref(),
+                    _ => assets.dd2_gliders.as_ref(),
+                };
+                (
+                    t,
+                    t.map_or(114.0, |t| t.h / 10.0),
+                    [86.0, 114.0],
+                    [n.x + w * 0.5 - 43.0, n.y + h * 0.5 - 57.0],
+                )
+            }
             NpcKind::DD2DarkMageT3 => {
                 let fw = assets.dark_mage_t3.as_ref().map_or(120.0, |t| t.w / 5.0);
                 let fh = assets.dark_mage_t3.as_ref().map_or(108.0, |t| t.h / 9.0);
@@ -8156,25 +8210,41 @@ pub(crate) fn draw_npcs(
                 let fw = t.map_or(108.0, |t| t.w);
                 (t, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5])
             }
-            NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => (
-                assets.dd2_kobolds.as_ref(),
-                assets.dd2_kobolds.as_ref().map_or(56.0, |t| t.h / 18.0),
-                [54.0, 56.0],
-                [n.x + w * 0.5 - 27.0, n.y + h * 0.5 - 28.0],
-            ),
-            NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => (
-                assets.dd2_ogres.as_ref(),
-                assets.dd2_ogres.as_ref().map_or(174.0, |t| t.h / 10.0),
-                [232.0, 174.0],
-                // B08: the Ogre's own block (`Main.cs:23791-23826`) anchors
-                // at `Bottom` with `origin = (94 | frameWidth - 94, 170)`
-                // (`origin.Y` = frame half-height 87 + 4 less 4 = 170):
-                // top-left = (Bottom.X - origin.X, Bottom.Y - 170).
-                {
-                    let ox = if n.sprite_dir == 1 { 94.0 } else { 232.0 - 94.0 };
-                    [n.x + w * 0.5 - ox, n.y + h - 170.0]
-                },
-            ),
+            NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => {
+                // `TextureAssets.Npc[type]` (`Main.cs:23611`): 572 T2 vs the
+                // distinct 573 T3 sheet.
+                let t = match n.kind {
+                    NpcKind::DD2KoboldWalkerT3 => assets.dd2_kobolds_t3.as_ref(),
+                    _ => assets.dd2_kobolds.as_ref(),
+                };
+                (
+                    t,
+                    t.map_or(56.0, |t| t.h / 18.0),
+                    [54.0, 56.0],
+                    [n.x + w * 0.5 - 27.0, n.y + h * 0.5 - 28.0],
+                )
+            }
+            NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => {
+                // `Main.cs:24267-24269` `TextureAssets.Npc[type]`: 576 T2 vs
+                // the distinct 577 T3 sheet.
+                let t = match n.kind {
+                    NpcKind::DD2OgreT3 => assets.dd2_ogres_t3.as_ref(),
+                    _ => assets.dd2_ogres.as_ref(),
+                };
+                (
+                    t,
+                    t.map_or(174.0, |t| t.h / 10.0),
+                    [232.0, 174.0],
+                    // B08: the Ogre's own block (`Main.cs:23791-23826`) anchors
+                    // at `Bottom` with `origin = (94 | frameWidth - 94, 170)`
+                    // (`origin.Y` = frame half-height 87 + 4 less 4 = 170):
+                    // top-left = (Bottom.X - origin.X, Bottom.Y - 170).
+                    {
+                        let ox = if n.sprite_dir == 1 { 94.0 } else { 232.0 - 94.0 };
+                        [n.x + w * 0.5 - ox, n.y + h - 170.0]
+                    },
+                )
+            }
             // The tavernkeeper: the NPC_550 town strip over the 18x40 frames —
             // `Main.npcFrameCount[550] = 25` (`Main.cs:2104`) and the port's
             // own row table agrees (`NpcKind::DD2Bartender => 25`,
@@ -10614,6 +10684,20 @@ pub(crate) fn draw_npcs(
                 ml[1] as f32 / 255.0 * fade,
                 ml[2] as f32 / 255.0 * fade,
                 fade,
+            ]
+        } else if matches!(n.kind, NpcKind::DD2WitherBeast | NpcKind::DD2WitherBeastT3)
+            && n.local_ai[3] < 60.0
+        {
+            // `Main.cs:23695-23703` — while the Wither Beast (568/569)
+            // materialises (`localAI[3] < 60`), `color11 = Lerp(Transparent,
+            // npcColor, t²)` before `GetAlpha` (`NPC.cs:94695-94699`).
+            let t = (n.local_ai[3] / 60.0).max(0.0);
+            let k = t * t;
+            [
+                c[0] * k * fade,
+                c[1] * k * fade,
+                c[2] * k * fade,
+                (k - n.alpha as f32 / 255.0).max(0.0),
             ]
         } else {
             tint
