@@ -4911,16 +4911,16 @@ fn spawn_npc_at_raw(
     // hardmode roll + the 34 Cursed Skull's 1/7 roll. The arm sits AFTER
     // the water ladder (`:2217-2322`'s terminal water block) and the
     // bound-NPC rolls (`:2094-2105`, now evaluated above in their vanilla
-    // slot) and BEFORE the surface/moon ladders. The unmodelled pre-dungeon
-    // arms (the wall-244
-    // spider/gnome/critter chain `:1584-1655`, the bartender/spider/
-    // underground-desert/golfer specials `:1656-1695`, the evil-water
-    // hardmode arms `:1763-1774`, the beach/angler chains, the granite/
-    // marble scan's two `SetSpawnFlagsForChosenTile` draws `:1076-1077`
-    // and the surface tile-switch critter arms `:2323-2624`) are the
-    // documented consume-skip deviation: on a dungeon spawn tile they
-    // consume nothing here, exactly as the port's other unmodelled
-    // branches do (ANALYSIS "the dungeon band").
+    // slot) and BEFORE the surface/moon ladders. The pre-dungeon arms it
+    // follows (the wall-244 spider/gnome/critter chain `:1584-1655`, the
+    // bartender/spider/underground-desert/golfer specials `:1656-1695`, the
+    // evil-water hardmode arms `:1763-1784`, the water/beach/angler chains
+    // `:1785-1938`) now run above in their vanilla order; the remaining
+    // unmodelled pre-dungeon arms (the granite/marble scan's two
+    // `SetSpawnFlagsForChosenTile` draws `:1076-1077` and the surface
+    // tile-switch critter arms `:2323-2624`) are the documented consume-skip
+    // deviation: on a dungeon spawn tile they consume nothing here, exactly
+    // as the port's other unmodelled branches do (ANALYSIS "the dungeon band").
     if ctx.flags.zone_dungeon {
         // `NPC.cs:2636-2803`'s `waterTile` gates (`:2663`, the bound Mechanic)
         // read the SetSpawnFlagsForChosenTile probe (`:1058`, `water_tile_now`).

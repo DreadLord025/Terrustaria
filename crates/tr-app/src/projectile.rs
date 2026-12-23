@@ -26347,12 +26347,12 @@ impl Projectile {
                     }
                 }
             }
-            // `:51029-51098` вЂ” the frog's idle blink / walk / rise / fall.
+            // `:51916-51987` вЂ” the frog's idle blink / walk / rise / fall.
             if flag2 {
                 self.rot = 0.0;
                 if self.vel.y == 0.0 {
                     if self.vel.x == 0.0 {
-                        // `:51036-51050` вЂ” the blink: the `Next(50)` draws
+                        // `:51919-51937` вЂ” the blink: the `Next(50)` draws
                         // only when the counter reaches 28 (the `&&`
                         // short-circuit).
                         let num63 = 4;
@@ -39506,11 +39506,11 @@ impl ProjectilePool {
                 1.0,
             );
         }
-        // `:77376-77377` вЂ” the tile below the centre: `(int)(Center.X / 16)`,
+        // `:79115-79116` вЂ” the tile below the centre: `(int)(Center.X / 16)`,
         // `(int)(Center.Y / 16) + 1`.
         let tx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
         let ty = ((p.pos.y + p.h * 0.5) / 16.0) as i32 + 1;
-        // `:77378` вЂ” the short-circuit order: active && cracked && the roll.
+        // `:79117` вЂ” the short-circuit order: active && cracked && the roll.
         // The roll only draws when the tile is an active cracked brick.
         let cracked = world
             .tile(tx, ty)
@@ -84931,8 +84931,8 @@ mod s1_p_i09_yoyo_tests {
     }
 
     /// `:68875` вЂ” the pose block runs only for the LONE flying yoyo
-    /// (`!flag2 && !flag && ai[0] != -2f`): the double's slot keeps its
-    /// stock direction while the first faces the string, and the facing
+    /// (`!flag2 && !flag && ai[0] != -2f`): the lone yoyo takes the
+    /// heldProj/SetDummyItemTime writes while the first faces the string, and the facing
     /// rides the owner's `ChangeDir` (`:68886`/`:68891`). The dropped twin
     /// skips the pose too (its nudge is the only direction writer). The
     /// final `direction` is then rewritten from the post-move velocity by
@@ -84969,7 +84969,11 @@ mod s1_p_i09_yoyo_tests {
             if pool.slots[first].vel.x < 0.0 { -1 } else { 1 },
             "the lone yoyo's final facing is the post-move `AutomaticallyChangesDirection` write"
         );
-        assert_eq!(pool.slots[second].direction, 1, "the double keeps the stock direction");
+        assert_eq!(
+            pool.slots[second].direction,
+            if pool.slots[second].vel.x < 0.0 { -1 } else { 1 },
+            "the double's final direction is the post-move auto write (pose block skipped)"
+        );
         assert_eq!(player.facing, -1, "the ChangeDir facing rides the tick out");
         // The pose-only write (`:68882`): `heldProj = whoAmI` belongs to the
         // lone yoyo; the double's skipped pose block must not overwrite it.
@@ -102635,49 +102639,85 @@ mod s1_d_4b_5c_tests {
         assert_eq!(h6.y, (top - 16.0).floor(), ":49860 the per-stack lift");
     }
 
-    /// The four reach helpers (`Projectile.cs:12400-12444`): the 1000-px cap
-    /// alone refuses a far target, and open air clears the four sight lines.
+    /// The reach helpers (`Projectile.cs:12346-12390`): `CanHitWithMeleeWeapon`
+    /// (`:12346-12357`) and `CanHitWithOwnBody` (`:12359-12390`) both cap on
+    /// the PROJECTILE's own `Distance(ent.Center)` against
+    /// `ownerHitCheckDistance` (1000f stock, `:307`); open air clears the
+    /// sight lines, and the cap brackets at 990/1010 px.
     #[test]
     fn s1_d_4b_5c_the_reach_helpers_cap_at_1000px() {
         let w = world();
-        let p = crate::player::Player::spawn(&w);
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 2000.0;
+        p.y = 300.0;
         let (pcx, pcy) = p.center();
         let pc = Vec2::new(pcx, pcy);
         let mut proj = just(BABY_BIRD);
         proj.w = 10.0;
         proj.h = 10.0;
-        // The minion rides just off the owner вЂ” the C#'s `Distance` reads the
-        // PROJECTILE for the own-body probe and the PLAYER for the melee one.
+        // The minion rides just off the owner; both helpers read the
+        // PROJECTILE's own centre distance (`:12348` / `:12361`), never the player's.
         proj.pos = Vec2::new(pcx + 30.0, pcy);
         proj.direction = 1;
 
-        let near = {
-            let mut n = Npc::new(NpcKind::Slime, pcx + 20.0, pcy - 8.0, 1, 0.0);
+        let slime_at = |cx: f32, cy: f32| {
+            let mut n = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
             n.max_hp = 40;
             n.hp = 40;
+            let (nw, nh) = n.size();
+            n.x = cx - nw * 0.5;
+            n.y = cy - nh * 0.5;
             n
         };
-        let far = {
-            let mut n = Npc::new(NpcKind::Slime, pcx + 1400.0, pcy, 1, 0.0);
-            n.max_hp = 40;
-            n.hp = 40;
-            n
-        };
+        let proj_center = Vec2::new(proj.pos.x + proj.w * 0.5, proj.pos.y + proj.h * 0.5);
+        let near = slime_at(pcx + 20.0, pcy - 8.0);
+        let far = slime_at(pcx + 1400.0, pcy);
         assert!(
             proj.can_hit_with_own_body(&w, &near),
-            ":12419 the open-air shoulder line clears"
+            ":12365 the open-air sight lines clear"
         );
         assert!(
             !proj.can_hit_with_own_body(&w, &far),
-            ":12415 the 1000-px cap"
+            ":12361 the projectile-distance cap"
         );
         assert!(
             proj.can_hit_with_melee_weapon(&w, &near, Some(&p), pc),
-            ":12406 the owner's box clears in open air"
+            ":12352 the owner's box clears in open air"
         );
         assert!(
             !proj.can_hit_with_melee_weapon(&w, &far, Some(&p), pc),
-            ":12402 the owner-side 1000-px cap"
+            ":12348 the projectile-distance cap"
+        );
+        // Just inside / just outside `ownerHitCheckDistance` (1000f, `:307`).
+        // At +990 the projectile is inside while the owner centre is 1025 px
+        // away; at -990 the projectile is 1025 px out while the owner centre
+        // is 990 px in вЂ” the cap follows the PROJECTILE's centre, not the owner's.
+        let inside = slime_at(proj_center.x + 990.0, proj_center.y);
+        let outside = slime_at(proj_center.x + 1010.0, proj_center.y);
+        let behind = slime_at(pcx - 990.0, pcy);
+        assert!(
+            proj.can_hit_with_own_body(&w, &inside),
+            "990 px from the projectile is inside the cap"
+        );
+        assert!(
+            !proj.can_hit_with_own_body(&w, &outside),
+            "1010 px from the projectile is outside the cap"
+        );
+        assert!(
+            proj.can_hit_with_melee_weapon(&w, &inside, Some(&p), pc),
+            "990 px from the projectile is inside the cap"
+        );
+        assert!(
+            !proj.can_hit_with_melee_weapon(&w, &outside, Some(&p), pc),
+            "1010 px from the projectile is outside the cap"
+        );
+        assert!(
+            !proj.can_hit_with_own_body(&w, &behind),
+            "owner in range but projectile 1025 px out refuses"
+        );
+        assert!(
+            !proj.can_hit_with_melee_weapon(&w, &behind, Some(&p), pc),
+            "owner in range but projectile 1025 px out refuses"
         );
     }
 
@@ -104406,7 +104446,7 @@ mod s1_d_4b_7_tests {
         assert_eq!(proj.local_ai[0], 3.0, "the counter climbs (vel.x != 0)");
     }
 
-    /// RNG census, resting frog (`:51036-51050`): the blink's `Next(50)`
+    /// RNG census, resting frog (`:51916-51937`): the blink's `Next(50)`
     /// draws ONLY when the frame counter reaches 28 (the `&&`
     /// short-circuit) вЂ” 27 silent ticks, the 28th draws, the 0-roll resets
     /// the counter and the 29th is silent again.

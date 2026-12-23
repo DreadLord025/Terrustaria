@@ -6562,6 +6562,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             HORNET => (24.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
             FLYING_IMP => (34.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
             TEMPEST => (28.0, 40.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:4929-4937` — the Tempest Staff's shot (408, what
+            // the 407 minion's AI_062 builds as `num48`, `:67053-67057`): 10x10,
+            // aiStyle 1, friendly, `alpha = 255`, `ignoreWater` (the overlay
+            // below); the stock penetrate 1 / timeLeft 3600 / tileCollide true
+            // stand.
+            408 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
             UFO_MINION => (28.0, 28.0, 62, -1, 18000, 0, true, false, false, RESET_STATE),
             STARDUST_CELL => (24.0, 24.0, 62, -1, 18000, 0, true, false, false, RESET_STATE),
             ABIGAIL => (30.0, 48.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
@@ -12234,5 +12240,30 @@ mod tests {
         for kind in [1u16, 14, 1007, 1135] {
             assert!(!set_defaults_uses_owner_light(kind), "kind {kind}");
         }
+    }
+
+    /// c14344/c14345 — the Tempest Staff's shot (408) `SetDefaults` arm
+    /// (`Projectile.cs:4929-4937`): 10x10, aiStyle 1, friendly, alpha 255,
+    /// `ignoreWater`, stock penetrate 1 / timeLeft 3600 / tileCollide true.
+    /// Before the row landed `proj_data(408)` was None and every AI_062 fire
+    /// was dropped.
+    #[test]
+    fn c14344_the_tempest_shot_408_row_matches_set_defaults() {
+        let d = proj_data(408).expect("the 408 row");
+        assert_eq!((d.w, d.h), (10.0, 10.0), "(:4931-4932)");
+        assert_eq!(d.ai_style, 1, "(:4933)");
+        assert_eq!(d.penetrate, 1, "the stock :774");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :787");
+        assert_eq!(d.extra_updates, 0, "the stock :780");
+        assert!(d.tile_collide, "the stock :775");
+        assert_eq!(d.alpha, 255, "(:4935)");
+        assert_eq!(d.scale, 1.0, "the stock :785");
+        assert!(d.ignore_water, "(:4936)");
+        assert_eq!(
+            set_defaults_loyalty(408),
+            (true, false),
+            "friendly=true (:4934), hostile stock false"
+        );
+        assert!(!d.minion && !d.sentry);
     }
 }

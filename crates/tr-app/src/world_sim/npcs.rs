@@ -10375,6 +10375,7 @@ fn solid_tiles_rect(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 /// live `&mut app.rngs` borrow would block) and written back after EVERY
 /// path — the gate-miss and validity-refusal arms spend draws too, so the
 /// write-back covers them (the copy is the same subtractive state).
+#[allow(dead_code)] // test-only wrapper: `spawn_npcs` calls `slime_rain_spawns_slot`
 fn slime_rain_spawns(app: &mut App) {
     let slot = match app.player.as_ref() {
         Some(p) => SlimeRainSlot {
@@ -21884,7 +21885,7 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         // metrics in the port: its zone flags stay at the `false` defaults
         // while the world-wide flags mirror the live world.
         let flags = if view.is_local {
-            if let Some(player) = app.player.as_ref() {
+            if app.player.is_some() {
                 spawner::SpawnFlags {
                     zone_dungeon: app.scene_metrics.zone_dungeon,
                     // `Spawner.hardDungeon` (`NPC.cs:380`): Plantera downed
@@ -22193,6 +22194,7 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         if spawned.is_some() || spawn_extras.len() > extras_before {
             break;
         }
+    }
     }
     // The C# extras precede the arm's returned NPC in `Main.npc`. Each is
     // its own `NPC.NewNPC` call, which fails when the roster is full
@@ -50303,6 +50305,38 @@ mod f094_audit3_tests {
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Slime),
             "the carrier spawned"
+        );
+    }
+
+    // ---- audit 4 c25923: Spawner.SpawnNPC walks every player slot ----
+    // (`NPC.cs:292-306`): a live remote slot still gets the spawn attempt
+    // (the SpawnNPC stream advances) even while the local player is dead.
+    #[test]
+    fn c25923_spawn_npcs_tries_each_alive_player_slot() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        if let Some(p) = app.player.as_mut() {
+            p.dead = true;
+        }
+        app.remote_players.insert(
+            1,
+            PlayerNet {
+                id: 1,
+                name: "Peer".into(),
+                x: 200.0,
+                y: 100.0,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        app.npc_timer = 0.0;
+        let before = *app.rngs.stream(RngKey::SpawnNpc);
+        spawn_npcs(&mut app);
+        assert_ne!(
+            *app.rngs.stream(RngKey::SpawnNpc),
+            before,
+            "the live remote slot runs TrySpawnAnNPC (NPC.cs:292-306)"
         );
     }
 
