@@ -3049,7 +3049,7 @@ mod tests {
             .lines()
             .map(|l| {
                 let toks: Vec<&str> = l.split_whitespace().collect();
-                if toks.len() == 71 {
+                if toks.len() == 71 || toks.len() == 101 {
                     toks[..41].join(" ")
                 } else {
                     l.to_string()

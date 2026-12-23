@@ -124,6 +124,11 @@ pub(crate) const TILE_GOLF_TEE: u16 = 494;
 #[derive(Clone, Debug)]
 pub(crate) struct GolfContext {
     pub golf_state: GolfState,
+    /// `Main.gameTimeCache.TotalGameTime.TotalSeconds` — the port's game clock
+    /// (`app.anim_time`, the same value `world_sim/camera.rs` feeds
+    /// `GolfState::try_get_camera_tracking_position`). Stamped by the cup's
+    /// `RecordBallInfo` (`GolfState.cs:140-141`).
+    pub game_time_seconds: f64,
     pub mouse_world: Vec2,
     pub mouse_right: bool,
     pub mouse_right_release: bool,
@@ -181,8 +186,13 @@ pub(crate) enum GolfEffect {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GolfBallTick {
     /// `GolfContact::InCup` — `(tile_x, tile_y, impact_point, normal)`; the
-    /// pool resolves `PutBallInCup` (`GolfHelper.cs:84-113`).
+    /// pool resolves `PutBallInCup` (`GolfHelper.cs:86-115`).
     pub in_cup: Option<(i32, i32, Vec2, Vec2)>,
+    /// The pre-step ball snapshot `PutBallInCup` sees mid-step
+    /// (`BallCollision.cs:26-27`, `:74`, `:85-87`: `entity.position` and
+    /// its `localAI[1]` still hold the pre-Step values while `PutBallInCup`
+    /// runs from `OnCollision`) — `RecordBallInfo`/`LandBall` read it.
+    pub in_cup_ball: Option<GolfBall>,
     /// `Collision.SwitchTiles(this, position, width, height, oldPosition,
     /// 4)` (`Projectile.cs:20364-20368`) — the moving owned ball's pad
     /// probe: `(pos, old_pos, w, h)`.
@@ -235,6 +245,12 @@ pub(crate) fn ai_golf_ball(
         size: Vec2::new(p.w, p.h),
     };
     let mut angular = p.local_ai[0];
+    // The pre-step snapshot `PutBallInCup` reads in C#: `OnCollision`
+    // (`BallCollision.cs:74`) runs mid-sub-step, while `entity.position`
+    // and `localAI[1]` still hold the values from before `Step` wrote them
+    // back (`:85-87`; the `AI_149` latch `:20377` runs after `StepGolfBall`).
+    let (pre_cx, pre_cy) = p.center();
+    let pre_step = (p.pos, Vec2::new(pre_cx, pre_cy), p.local_ai[1]);
     let result = golf::step_golf_ball(&mut body, &mut angular, (), world, &listener);
     // The engine writes the entity back only on the non-OutOfBounds paths
     // (`BallCollision.cs:85-87`) — `step` already keeps that contract, so
@@ -301,6 +317,16 @@ pub(crate) fn ai_golf_ball(
                 // ran (the engine already did it).
                 if alive && tick.in_cup.is_none() {
                     tick.in_cup = Some((tile_x, tile_y, impact_point, normal));
+                    tick.in_cup_ball = Some(GolfBall {
+                        who_am_i: 0, // filled by `put_ball_in_cup`
+                        kind: p.kind as i32,
+                        owner: p.owner as i32,
+                        active: true,
+                        position: pre_step.0,
+                        center: pre_step.1,
+                        ai1: p.ai[1],
+                        local_ai1: pre_step.2,
+                    });
                     alive = false;
                 }
             }
@@ -309,13 +335,15 @@ pub(crate) fn ai_golf_ball(
                 p.time_left = 0;
                 alive = false;
             }
-            // `GolfHelper.cs:75-81` — the bounce dust's ONE NextFloat
-            // (`NextVector2CircularEdge(0.5, 0.4)` = one `NextVector2Unit`
-            // angle, `Utils.cs:1261-1264`), gated on the ball still being
+            // `GolfHelper.cs:77-83` — the bounce dust: `Dust.NewDustPerfect`
+            // (`:79`, the six internal `NewDust` draws) THEN the ONE
+            // `NextVector2CircularEdge` draw (`:82` = one `NextVector2Unit`
+            // angle, `Utils.cs:1298-1301`), gated on the ball still being
             // active (the kill contacts above are the C#'s `projectile
             // .active` re-read). The dust body is the layer skip.
             GolfContact::BounceDust => {
                 if alive {
+                    new_dust_perfect_draws(rng);
                     let _ = rng.next_float();
                 }
             }
@@ -485,13 +513,19 @@ pub(crate) fn ai_golf_club_helper(
                 continue;
             }
             // `:52457` — the ONE NextFloatDirection per struck ball,
-            // BEFORE the dust ring (the ring rolls nothing — fixed
-            // velocities). `Utils.cs:1203-1206`: NextDouble()*2-1; the
-            // DropRng seam's next_float IS NextDouble (one Sample()).
+            // BEFORE the dust ring. `Utils.cs:1203-1206`: NextDouble()*2-1;
+            // the DropRng seam's next_float IS NextDouble (one Sample()).
             let _num = rng.next_float() * 2.0 - 1.0;
-            // `:52458-52466` — the 10-dust ring: no draws (the
-            // `num2 % 0.2f == 0f` velocity scale is dust-body only).
-            // `:52467` — SoundID.Item126 at the ball.
+            // `Projectile.cs:53358-53366` — the 10-dust ring: each
+            // `Dust.NewDustPerfect(..., 31, ...)` burns the six internal
+            // `NewDust` draws (`Dust.cs:55-64`); the f32 `num2 += 0.1f`
+            // loop runs 10 times (0.0 .. 0.9, then 1.0000001f stops it).
+            // `Projectile.cs:53367` — SoundID.Item126 at the ball.
+            let mut num2 = 0.0f32;
+            while num2 < 1.0 {
+                new_dust_perfect_draws(rng);
+                num2 += 0.1;
+            }
             tick.sounds.push((2, 126, qcx, qcy, 0.0, 1.0));
             // `:52468-52473` — the local-owner strike: the strength off
             // the HELPER's centre and the owner's held club, the velocity
@@ -792,48 +826,73 @@ pub(crate) fn simple_tee_reach(
     (lx, ly, hx, hy)
 }
 
+/// `Dust.NewDustPerfect`'s internal `NewDust` draws (`Dust.cs:55-64` →
+/// `NewDust(Position, 0, 0, Type, ...)`): the six fixed `Main.rand` draws of
+/// `Dust.cs:170-182`/`:197` — the box clamps to 5, so the two `Next(1)`
+/// draws are still one Sample each, then the velocity `Next(-20, 21)` pair,
+/// the frame `Next(3)` and the scale `Next(-20, 21)`. Golf's dust types 31
+/// and 278 take no per-type redraw (`Dust.cs:221`). The dust body is a
+/// skipped visual; the slot-scan pressure bands (`Dust.cs:113-155`) depend
+/// on the unmodelled `Main.dust` occupancy and stay with the dust layer.
+fn new_dust_perfect_draws(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(1); // `:177` Next(num2 - 4), num2 = 5
+    let _ = rng.next_max(1); // `:178` Next(num3 - 4), num3 = 5
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
 /// `GolfHelper.ContactListener.EmitGolfballExplosion`
-/// (`GolfHelper.cs:154-214`) — the DRAW half: the dust bodies are the
-/// layer skip, but every explicit `Main.rand` draw stays on the stream in
-/// the C#'s order (the module doc's RNG contract). The sound
-/// (`SoundID.Item129`, `:156`) rides the returned cue.
+/// (`GolfHelper.cs:166-226`) — the DRAW half: the dust bodies are the
+/// layer skip, but every `Main.rand` draw stays on the stream in the C#'s
+/// order (the module doc's RNG contract), including the six internal
+/// `NewDust` draws of every `Dust.NewDustPerfect`. The sound
+/// (`SoundID.Item129`, `:168`) rides the returned cue.
 ///
 /// Returns the cue `(sound id 2, style 129, x, y, pitch 0)`.
 pub(crate) fn emit_golf_ball_explosion_draws(
     center: Vec2,
     rng: &mut dyn DropRng,
 ) -> (u16, i32, f32, f32, f32, f32) {
-    // `:157-167` — the 0.085 ring: one NextFloat colour per dust.
+    // `:169-179` — the 0.085 ring: `Dust.NewDustPerfect` (six `NewDust`
+    // draws) then one `NextFloat` colour per dust.
     let mut num = 0.0f32;
     while num < 1.0 {
+        new_dust_perfect_draws(rng);
         let _ = rng.next_float();
         num += 0.085;
     }
-    // `:168-169` — the hue seed + the spoke count.
+    // `:180-181` — the hue seed + the spoke count.
     let _num2 = rng.next_float();
     let num3 = rng.next_range(5, 10);
-    // `:170-188` — per spoke: the dust count, the radius wobble, then per
-    // dust the NextVector2Circular pair (TWO NextFloats).
+    // `:182-200` — per spoke: the dust count, the radius wobble, then per
+    // dust `Dust.NewDustPerfect` (six draws) before the
+    // `NextVector2Circular(0.05, 0.05)` pair (TWO NextFloats).
     for _i in 0..num3 {
         let num4 = rng.next_range(5, 22);
         let _ = rng.next_float();
         for _j in 0..num4 {
+            new_dust_perfect_draws(rng);
             let _ = rng.next_float();
             let _ = rng.next_float();
         }
     }
-    // `:189-199` — the 0.2 ring: one NextFloat colour per dust.
+    // `:201-211` — the 0.2 ring: `Dust.NewDustPerfect` then one
+    // `NextFloat` colour per dust.
     let mut num5 = 0.0f32;
     while num5 < 1.0 {
+        new_dust_perfect_draws(rng);
         let _ = rng.next_float();
         num5 += 0.2;
     }
-    // `:200-213` — the NextFloatDirection, then the 0.15 ring's TWO
-    // NextFloat colour draws per dust (`hslToRgb(NextFloat(), 1, 0.6 +
-    // NextFloat()*0.2)`).
+    // `:212-225` — the NextFloatDirection, then the 0.15 ring's
+    // `Dust.NewDustPerfect` + TWO `NextFloat` colour draws per dust
+    // (`hslToRgb(NextFloat(), 1, 0.6 + NextFloat()*0.2)`).
     let _num6 = rng.next_float();
     let mut num7 = 0.0f32;
     while num7 < 1.0 {
+        new_dust_perfect_draws(rng);
         let _ = rng.next_float();
         let _ = rng.next_float();
         num7 += 0.15;
@@ -873,14 +932,19 @@ pub(crate) fn put_ball_in_cup_text(
     (Some(text), Some(cue))
 }
 
-/// `GolfHelper.ContactListener.PutBallInCup` (`GolfHelper.cs:84-113`) —
+/// `GolfHelper.ContactListener.PutBallInCup` (`GolfHelper.cs:86-115`) —
 /// the pool-side scoring half. `ball` is the captured slot (still active
-/// at entry — the C# `projectile.active` gate at `:63`), `hit_location`
-/// the `(ImpactPoint - Normal*0.5).ToTileCoordinates()` cell (`:88`).
+/// at entry — the C# `projectile.active` gate at `:65`), `hit_location`
+/// the `(ImpactPoint - Normal*0.5).ToTileCoordinates()` cell (`:90`).
 ///
 /// Returns `(chat text, cue, hit_switch cell)` — the caller owns the chat
-/// monitor, the audio queue and the wiring (`Wiring.HitSwitch`, `:105`).
-/// The ball ALWAYS dies (`:112`), scored or not.
+/// monitor, the audio queue and the wiring (`Wiring.HitSwitch`, `:107`).
+/// The ball ALWAYS dies (`:114`), scored or not.
+///
+/// `total_game_time_seconds` is `Main.gameTimeCache.TotalGameTime.TotalSeconds`
+/// (`GolfContext::game_time_seconds`), stamped into `RecordBallInfo`
+/// (`GolfState.cs:141`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn put_ball_in_cup(
     ball: &mut Projectile,
     who_am_i: usize,
@@ -889,19 +953,20 @@ pub(crate) fn put_ball_in_cup(
     golfer_score: &mut i32,
     player_name: &str,
     local_owner: u8,
+    total_game_time_seconds: f64,
     rng: &mut dyn DropRng,
 ) -> (Option<String>, Option<(u16, i32, f32, f32, f32, f32)>, Option<(i32, i32)>) {
     let mut out = (None, None, None);
-    // `:86` — the scoring gate: the local owner AND the 90-tick delay.
+    // `:88` — the scoring gate: the local owner AND the 90-tick delay.
     if ball.owner == local_owner && golf_state.should_score_hole() {
         let num = ball.ai[1] as i32;
-        // `:92-95` — a multi-stroke hole pins the score timer to max.
+        // `:94-97` — a multi-stroke hole pins the score timer to max.
         if num > 1 {
             golf_state.set_score_time();
         }
-        // `:96-97` — RecordBallInfo + LandBall. The port's GolfState takes
+        // `:98-99` — RecordBallInfo + LandBall. The port's GolfState takes
         // the live-ball snapshot for RecordBallInfo's GetLastHitBall
-        // re-validation; the ball is still live here (the Kill is `:112`).
+        // re-validation; the ball is still live here (the Kill is `:114`).
         let (cx, cy) = ball.center();
         let snap = GolfBall {
             who_am_i,
@@ -914,35 +979,31 @@ pub(crate) fn put_ball_in_cup(
             local_ai1: ball.local_ai[1],
         };
         // `GolfState.cs:136-143` — `RecordBallInfo` stamps
-        // `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime.TotalSeconds`.
-        // The port has no game-time clock at this seam (`Main.gameTimeCache`
-        // — `Main.cs:423`, `:17106` — is unported), so the recorded time is
-        // the explicit 0.0 fold (F416 c1936). The only consumer is
-        // `GolfState.TryGetCameraTrackingPosition` (`GolfState.cs:60`:
-        // `_lastRecordedBallTime + 2.0 >= Main.gameTimeCache.TotalGameTime
-        // .TotalSeconds`, ported as `GolfState::try_get_camera_tracking_position`);
-        // it is not wired into the app yet. Threading the real seconds
-        // needs the clock in `GolfContext` + `projectile.rs`'s call site.
-        golf_state.record_ball_info(&snap, Some(&snap), local_owner as i32, 0.0);
+        // `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime.TotalSeconds`
+        // (`:141`). The clock is threaded from the App's `anim_time` through
+        // `GolfContext::game_time_seconds` (the same seconds the camera's
+        // `TryGetCameraTrackingPosition` consumer compares against,
+        // `GolfState.cs:60`).
+        golf_state.record_ball_info(&snap, Some(&snap), local_owner as i32, total_game_time_seconds);
         golf_state.land_ball(&snap);
         let score = golf_state.get_golf_ball_score(&snap);
-        // `:99-102` — the score accumulates only for a struck ball.
+        // `:100-104` — the score accumulates only for a struck ball.
         if num > 0 {
             *golfer_score = crate::angler::accumulate_golfing_score(*golfer_score, score);
         }
-        // `:103` — the text + effects.
+        // `:105` — the text + effects.
         let (text, cue) = put_ball_in_cup_text(player_name, num, ball.kind, hit_location, rng);
-        // `:104-105` — the timer reset + the wiring trip.
+        // `:106-108` — the timer reset + the wiring trip.
         golf_state.reset_score_time();
         out = (text, cue, Some(hit_location));
     }
-    // `:112` — the unconditional kill.
+    // `:114` — the unconditional kill.
     ball.active = false;
     ball.time_left = 0;
     out
 }
 
-/// `NewProjectile`'s golf-ball cull (`Projectile.cs:10932-10955`): when a
+/// `NewProjectile`'s golf-ball cull (`Projectile.cs:10996-11017`): when a
 /// fresh damage-0 golf ball spawns for the local owner, the 11th+ active
 /// damage-0 owned ball kills the OLDEST (lowest timeLeft). Runs AFTER the
 /// spawn (the C# scans the pool with the new ball already in it).
@@ -984,18 +1045,23 @@ pub(crate) fn default_materials() -> DefaultMaterials {
 /// [`crate::app::App::render_zoom`], the same factor `App::mouse_world`
 /// divides by). The `(int)` truncates toward zero in the zoom-space screen
 /// coordinates BEFORE the screen position is added (F444 c1937).
+///
+/// `camera` is the view CENTRE (`App::camera`), not `Main.screenPosition`:
+/// the port's `screenPosition` is `camera - screen/2` (`Main.cs:64278-64281`),
+/// so the caller passes `app.camera` and the half-screen is subtracted here
+/// (identical to [`crate::app::App::mouse_world`]).
 pub(crate) fn tee_mouse_world(camera: Vec2, mouse_pos: Vec2, screen: Vec2, render_zoom: f32) -> Vec2 {
     let zoom_space = screen * 0.5 + (mouse_pos - screen * 0.5) / render_zoom;
-    camera + Vec2::new(zoom_space.x as i32 as f32, zoom_space.y as i32 as f32)
+    camera - screen * 0.5 + Vec2::new(zoom_space.x as i32 as f32, zoom_space.y as i32 as f32)
 }
 
 /// The App-side tee placement — `Player.TryPlacingAGolfBallNearANearbyTee`
-/// with the player/inventory reads resolved (`Player.cs:49677-49737`):
+/// with the player/inventory reads resolved (`Player.cs:50296-50356`):
 /// the reach region off the player's tile ranges, the preferred ball off
 /// the held item / armour / inventory shoots, the spawn owned by the local
 /// player. `place_position` is the caller's argument (the helper passes
-/// `player.Center`, `Projectile.cs:52444`; the ball-item use passes the
-/// mouse world point, `Player.cs:47523`).
+/// `player.Center`, `Projectile.cs:53344`; the ball-item use passes the
+/// mouse world point, `Player.cs:48030`).
 pub(crate) fn try_place_golf_ball_near_tee_app(app: &mut crate::app::App, place_position: Vec2) -> bool {
     let Some(p) = app.player.as_ref() else {
         return false;
@@ -1023,7 +1089,7 @@ pub(crate) fn try_place_golf_ball_near_tee_app(app: &mut crate::app::App, place_
         preferred,
     );
     if placed {
-        // `NewProjectile`'s >10-ball cull (`Projectile.cs:10932-10955`):
+        // `NewProjectile`'s >10-ball cull (`Projectile.cs:10996-11017`):
         // the tee spawn is damage 0 and owned by the local player, so the
         // `Owner == Main.myPlayer` gate holds.
         cull_extra_golf_balls(&mut app.projectiles, owner, preferred, 0);

@@ -1057,7 +1057,7 @@ fn ai_boulder(
 
 /// `WorldGen.CanCutTile` (`WorldGen.cs:86828-86839`) — the below-tile
 /// planter/rope refusal (the 254 frame arm never fires for the cut kinds).
-fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
+pub(crate) fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(below) = world.tile(x, y + 1) else {
         return false;
     };
@@ -1096,7 +1096,7 @@ const BOULDER_DISCO: [u8; 3] = [255, 0, 0];
 /// `UpdateProjectiles` stream, `gen_rng` = the `frame_rng` snapshot).
 /// Scripted test streams replay the `genRand` type-pick draws only.
 #[allow(clippy::too_many_arguments)]
-fn kill_tile_dust(
+pub(crate) fn kill_tile_dust(
     x: i32,
     y: i32,
     tile: &tr_core::tile::Tile,
@@ -1129,7 +1129,7 @@ fn kill_tile_dust(
 /// amount — the draws (`Main.rand` internals + the `genRand` type ladder)
 /// and the dust bodies run through [`kill_tile_dust`].
 #[allow(clippy::too_many_arguments)]
-fn hit_tiles_dust(
+pub(crate) fn hit_tiles_dust(
     world: &World,
     pos: Vec2,
     vel: Vec2,
@@ -1188,7 +1188,7 @@ fn dig(
 /// `wants_dart_spawns` queue, drained by the pool right after the slot's
 /// sub-steps (`projectile.rs` `update_dust`).
 #[allow(clippy::too_many_arguments)]
-fn cut_tile_kill(
+pub(crate) fn cut_tile_kill(
     p: &mut Projectile,
     world: &mut World,
     x: i32,

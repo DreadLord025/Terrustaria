@@ -7,7 +7,7 @@
 //! only seams are the `pub(super)` test helpers and the re-exports at `edit::`.
 
 use super::{
-    after_edit, after_edit_with, is_locked_door, liquid_flags, touch, ALCH_SOILS,
+    after_edit_3x3, after_edit_3x3_with, is_locked_door, liquid_flags, touch, ALCH_SOILS,
     WALL_UNBREAKABLE,
 };
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_ACTUATOR, FLAG_HALF_BRICK};
@@ -36,13 +36,12 @@ pub struct ObjectDrop {
     pub x: i32,
     pub y: i32,
     /// The item the check spawned with the destruction, if any (see above).
-    /// The tile-entity arms' `DropItem()` (`TEItemFrame.cs:64` etc.) also
-    /// carries `this.item.prefix`; the port's `ObjectDrop` has no prefix
-    /// slot, so a stored frame/rack/platter/jar item is re-spawned
-    /// prefix-less (`stack` is never lost — the C# passes 1). Documented
-    /// deviation (ANALYSIS "Tile entities (M7-TE-1)"); a `prefix` field would
-    /// have to ride every `ObjectDrop` literal and the app spawn seam.
     pub item: Option<i32>,
+    /// Explicit `Item.NewItem` prefix the drop carries (`None` = the default
+    /// `-1` natural roll). The tile-entity arms' `DropItem()` (`TEItemFrame.cs:64`
+    /// etc.) and the old weapons rack 334 (`WorldGen.cs:64264`) pass the stored
+    /// item's `prefix`; every other check leaves it `None`.
+    pub prefix: Option<i32>,
     /// The object's style index (`frameX / 36` for chests/benches,
     /// `frameY / 54 + frameX / (54|72) * 36` for doors, `frameX / 54` for
     /// tables, the style row for lanterns/lamps) - the
@@ -1104,6 +1103,7 @@ fn te_item_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Option<Objec
         x: ox,
         y: oy,
         item: Some(i32::from(item.kind)),
+        prefix: Some(i32::from(item.prefix)),
     })
 }
 
@@ -1113,9 +1113,9 @@ fn te_item_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Option<Objec
 /// 54850`). When the anchor cell carries `frameX >= 5000`, the item id is
 /// `frameX % 5000 - 100` and the rack's two-cell `frameX` pair is reset to its
 /// empty column (`(n-1)*18` / `+18`). The C# passes the prefix (the second
-/// cell's `frameX - 10000`/`- 25000`) to `Item.NewItem`; `ObjectDrop` has no
-/// prefix slot (documented deviation, see [`ObjectDrop::item`]). Returns `None`
-/// for an empty rack (the frames are untouched).
+/// cell's `frameX - 10000`/`- 25000`, `:64263-64264`) to `Item.NewItem`;
+/// [`ObjectDrop::prefix`] carries it. Returns `None` for an empty rack (the
+/// frames are untouched).
 fn weapons_rack_334_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Option<ObjectDrop> {
     if head.kind != 334 {
         return None;
@@ -1150,6 +1150,15 @@ fn weapons_rack_334_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Opt
     // `:64259-64268` — the stored item id and the drop rect `(i*16, j*16,
     // 16, 16)` at the HIT cell.
     let item = anchor_frame_x % 5000 - 100;
+    // `:64263-64264` — the stored prefix rides the second rack cell's frameX.
+    let next_frame_x = world
+        .tile(origin_x + 1, y)
+        .map_or(0, |t| i32::from(t.frame_x));
+    let prefix = if next_frame_x < 25000 {
+        next_frame_x - 10000
+    } else {
+        next_frame_x - 25000
+    };
     // `:64269-64281` — strip the style blocks off the anchor frame and write
     // the empty two-cell pair (`(n-1)*18`, `+18`).
     let mut new_frame = anchor_frame_x;
@@ -1833,7 +1842,13 @@ fn square_tile_frame_ordered(
                 // `KillTile_DropItems` and `SquareTileFrame` cascade in C#,
                 // `:59483`/`:59488`).
                 let mut inner_kills = Vec::new();
-                crate::growth::check_cat_tail(world, cx, cy, rng, Some(&mut inner_kills));
+                crate::growth::check_cat_tail(
+                    world,
+                    cx,
+                    cy,
+                    rng,
+                    Some(crate::growth::kill_queue_sink(&mut inner_kills)),
+                );
                 for inner in inner_kills {
                     merge_cascade_record(kill, inner);
                 }

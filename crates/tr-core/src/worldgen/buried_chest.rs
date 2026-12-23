@@ -19,16 +19,20 @@
 //!
 //! Deviations (the S1-A-4 seam, ANALYSIS "World chest loot"): the
 //! stocking block (`:36218-37550`) lives in the tr-app hook
-//! (`chest_stock::stock_placed_chest`) — the family MAIN-ITEM draws
-//! (the desert/ice `SelectRandom` tables, the getGoodWorld `Next(num)`
-//! overrides) ride the hook, not this core; the core resolves the
-//! style/kind dispatch from the same world-state probes without
-//! re-drawing them (the pass-granularity stand-in). The `errorWorld`
-//! style shuffle (`:35986-36014`) and the `noTraps` gold→mahogany swap
-//! (`:36201-36205`) DO draw here — they change the placed tile, not the
-//! loot. The `dualDungeons` desert-loot alternation (`:36034-36038`) is an
-//! unported seed arm; the `notTheBees` beach band (`:36049-36063`) draws
-//! here; the `Main.starGame` /
+//! (`chest_stock::stock_placed_chest`) — the desert/ice family MAIN-ITEM
+//! draws (`:36459-36463`, `:36491-36503`) DO run here, inside the
+//! placement loop at their C# position, and are returned in
+//! `BuriedChestPlace::main_item` (the hook consumes the resolved preset
+//! without re-rolling); the remaining getGoodWorld `Next(num)` overrides
+//! (jungle `:36526`, hell `:36537`, style 17 `:36545`, living-tree
+//! `:36561`, style 32 `:36570`) still ride the hook. The `errorWorld`
+//! style shuffle (`:36402-36430`) and the `noTraps` gold→mahogany swap
+//! (`:36617-36621`) DO draw here — they change the placed tile, not the
+//! loot. The `dualDungeons` desert-loot alternation
+//! (`:36450-36454`) is ported (world state `desert_chest_loot_state`);
+//! `SkipOnDualDungeons` (`:36475-36478`) needs the dungeon pass's
+//! `DualDungeonSetup`/sets and stays unported. The `notTheBees` beach band
+//! (`:36465-36479`) draws here; the `Main.starGame` /
 //! `vampireSeed` / `rainbowStuff` loot arms ride the hook's deferrals.
 //! `PlaceChest`'s `TileObject.CanPlace` is the port's `edit::place_chest`
 //! 2×2 clearance (the edit.rs `PlaceChest` port); the chest record rides the
@@ -61,6 +65,10 @@ pub(crate) struct ChestSeedFlags {
     pub error_world: bool,
     pub crimson: bool,
     pub crimson_left: bool,
+    /// `SecretSeed.dualDungeons.Enabled` (`MicroSeedFlags::DUAL_DUNGEONS`):
+    /// the desert `flag20` loot alternation (`WorldGen.cs:36450-36454`) and
+    /// the jungle-arm styles 8/29 disjunct (`:36505`).
+    pub dual_dungeons: bool,
 }
 
 /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) — the
@@ -136,6 +144,18 @@ fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
+/// `AddBuriedChest`'s `flag3` main tables (`WorldGen.cs:36459`):
+/// `Utils.SelectRandom(genRand, …)` over the shallow four (4056, 4055,
+/// 4262, 4263) or, when `flag20` holds, the deep three (4061, 4062, 4276).
+const DESERT_CHEST_SHALLOW: [u16; 4] = [4056, 4055, 4262, 4263];
+const DESERT_CHEST_DEEP: [u16; 3] = [4061, 4062, 4276];
+/// The `flag2` ice main table (`WorldGen.cs:36491`): `Utils.SelectRandom`
+/// over seven items, the remix 1319→725 swap (`:36492-36495`), the 1/20
+/// Extractinator 997 (`:36496-36499`).
+const ICE_CHEST: [u16; 7] = [670, 724, 950, 1319, 987, 1579, 6153];
+/// The getGoodWorld override (`WorldGen.cs:36462`/`:36502`: `num10 = 52`).
+const GET_GOOD_ITEM: u16 = 52;
+
 /// The resolved placement — the core's output for the stocking seam.
 pub(crate) struct BuriedChestPlace {
     /// The 2×2 top-left anchor (`PlaceChest(i-1, num7-1)`'s bottom-left
@@ -144,8 +164,10 @@ pub(crate) struct BuriedChestPlace {
     pub y: i32,
     pub style: i32,
     pub kind: u16,
-    /// The caller-preset `mainItemInChest` (`num10 > 0`): a locked biome
-    /// chest's unique weapon. `0` when the stocking hook resolves the main.
+    /// The resolved `num10`: the caller-preset `mainItemInChest` (`> 0`), or
+    /// the core-drawn desert (`:36459-36463`) / ice (`:36491-36503`) / hell
+    /// (`:36534`) pick. `0` only when no arm set a main (the hook rolls the
+    /// synthetic fallback).
     pub main_item: u16,
     /// `flag14` — the hell arm advanced the counter.
     pub hell: bool,
@@ -162,8 +184,10 @@ pub(crate) struct BuriedChestPlace {
 /// hell arm's success, `:36626-36633`) and `hell_items` the shuffled
 /// `GenVars.hellChestItem` table (`:36534`'s main pick);
 /// `hive_high`/`hive_low` are the `GenVars.desertHiveHigh/Low` pair the
-/// desert `flag20` reads (`:36457`). The main-item dispatch draws ride the
-/// stocking hook (the module note).
+/// desert `flag20` reads (`:36457`). The desert and ice family main picks
+/// draw here at their C# position (`:36459`, `:36491`) and return in
+/// `BuriedChestPlace::main_item`; the remaining family getGood overrides
+/// ride the stocking hook (the module note).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_buried_chest(
     world: &mut World,
@@ -185,8 +209,8 @@ pub(crate) fn add_buried_chest(
 ) -> Option<BuriedChestPlace> {
     let mut main_item = main_item;
     let mut chest_tile_type = if chest_tile_type == 0 { 21 } else { chest_tile_type };
-    // `:35884-35888` — the anniversary rarity denominator (the loot
-    // overrides ride the hook; the core keeps the value for the dispatch).
+    // `:36300-36304` — the anniversary rarity denominator (`num = 15`; the
+    // loot overrides use it for the getGoodWorld draws).
     let mut num = 15;
     if flags.anniversary {
         num *= 3;
@@ -194,14 +218,14 @@ pub(crate) fn add_buried_chest(
     for k in j..world.height - 10 {
         let mut num2: i32 = -1;
         let mut num3: i32 = -1;
-        // `:35906-35913` — the shimmer / planter's-bulb aborts.
+        // `:36322-36329` — the shimmer / planter's-bulb aborts.
         if world.tile(i, k).is_some_and(|t| {
             (t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer)
                 || (t.active() && t.kind == 231)
         }) {
             return None;
         }
-        // `:35914-35944` — the trySlope arm: the style-17 61×61 chest
+        // `:36330-36360` — the trySlope arm: the style-17 61×61 chest
         // exclusion, then the two top-slope flattens (restored on failure).
         if try_slope
             && world.tile(i, k).is_some_and(|t| {
@@ -236,7 +260,7 @@ pub(crate) fn add_buried_chest(
                 }
             }
         }
-        // `:35945-35948` — the remix centre-bottom abort.
+        // `:36361-36364` — the remix centre-bottom abort.
         if flags.remix
             && (i as f64) > world.width as f64 * 0.37
             && (i as f64) < world.width as f64 * 0.63
@@ -244,7 +268,7 @@ pub(crate) fn add_buried_chest(
         {
             return None;
         }
-        // `:35949-35959` — the 5×5 boulder/altar exclusion (fluff 100).
+        // `:36365-36375` — the 5×5 boulder/altar exclusion (fluff 100).
         for n in i - 2..=i + 2 {
             for m in k - 2..=k + 2 {
                 if in_world(world, n, m, 100)
@@ -256,12 +280,12 @@ pub(crate) fn add_buried_chest(
                 }
             }
         }
-        // `:35960-35963` — the floor gate.
+        // `:36376-36379` — the floor gate.
         if !solid_tile(world, i, k) {
             continue;
         }
         let num7 = k;
-        // `:35966-35985` — the style default (flag15) and the overrides.
+        // `:36380-36401` — the style default (flag15) and the overrides.
         let mut num9;
         let mut num10: i32 = 0;
         let flag15 = if flags.remix {
@@ -273,9 +297,9 @@ pub(crate) fn add_buried_chest(
         if chest_style >= 0 {
             num9 = chest_style;
         }
-        // `:35982-35985` — mainItemInChest >= 0 always (the default 0).
+        // `:36398-36401` — mainItemInChest >= 0 always (the default 0).
         num10 = main_item as i32;
-        // `:35986-36014` — the errorWorld style shuffle (a placement draw).
+        // `:36402-36430` — the errorWorld style shuffle (a placement draw).
         if flags.error_world && chest_tile_type == 21 && rng.range(0, 2) == 0 {
             let mut num11: i32 = -1;
             match num9 {
@@ -293,7 +317,7 @@ pub(crate) fn add_buried_chest(
                 num9 = num11;
             }
         }
-        // `:36015-36018` — the seed combo flags.
+        // `:36431-36434` — the seed combo flags.
         let flag16 = flags.remix && flags.get_good;
         let flag17 = flags.drunk && flags.anniversary;
         let flag18 = flags.not_the_bees && flags.anniversary;

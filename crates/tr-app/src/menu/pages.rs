@@ -122,7 +122,21 @@ pub(super) fn default_map_binds() -> [String; 6] {
 /// `Convert.ToInt32` accepts surrounding whitespace and a sign
 /// (`NumberStyles.Integer`), so the port trims before parsing.
 pub(super) fn port_is_valid(text: &str) -> bool {
-    text.trim().parse::<i32>().is_ok_and(|port| port > 0 && port <= 65535)
+    parse_port(text).is_some()
+}
+
+/// The parsed port when `Convert.ToInt32(Main.getPort)` lands in
+/// `1..=65535` (`Main.cs:52289-52293`). `OnSubmitServerPort` connects on the
+/// parsed INTEGER (`Netplay.ListenPort = ushort.Parse(candidatePort)`,
+/// `Main.cs:53448-53455`), so the join address is built from this value —
+/// never from the raw text (`" 5 "` would make `to_socket_addrs` reject
+/// `"host: 5 "`).
+pub(super) fn parse_port(text: &str) -> Option<u16> {
+    text.trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|port| *port > 0 && *port <= 65535)
+        .map(|port| port as u16)
 }
 
 /// The password row text of the menuMode 30/31 screens
@@ -971,13 +985,25 @@ impl Menu {
                     Item::new(format!("{} ", self.get_port), Act::None).at(-20.0).heading()
                 },
                 if accept_ready {
-                    Item::new(crate::lang::menu(4), Act::Nav(Page::JoinPassword)).at(20.0)
+                    // `OnSubmitServerPort(getPort)` (`Main.cs:52339-52342` ->
+                    // `:53446-53455`): connect straight to `getIP` on the
+                    // parsed port (menuMode 14), no password (autoPass =
+                    // false); the password screen (31) is opened ONLY by the
+                    // server's 37 request (`MessageBuffer.cs:2278-2289`).
+                    Item::new(
+                        crate::lang::menu(4),
+                        Act::Out(Action::Join {
+                            addr: self.join_addr(),
+                            password: String::new(),
+                        }),
+                    )
+                    .at(20.0)
                 } else {
                     Item::new(crate::lang::menu(4), Act::None).at(20.0).heading()
                 },
-                // Row 3 (`:50954-50959`): vanilla Back returns to the
-                // character select, the port returns to the IP screen.
-                Item::new(crate::lang::menu(5), Act::Nav(Page::JoinIp)),
+                // Row 3 (`Main.cs:52333-52338`): Back plays 11 and sets
+                // `menuMode = 1` (the character select).
+                Item::new(crate::lang::menu(5), Act::Out(Action::CharSelect)),
             ]
     }
 
@@ -1008,10 +1034,11 @@ impl Menu {
                 }),
             )
             .at(20.0),
-            // Row 3 (`:48716-48720`): vanilla Back runs
-            // `ExitServerPasswordMenu` (Steam 889, else the world select,
-            // `:52018-52028`); the port returns to the multiplayer menu.
-            Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)),
+            // Row 3 (`Main.cs:50061-50065`): `ExitServerPasswordMenu`
+            // (`:53419-53430`) — silent; clears `Netplay.ServerPassword`;
+            // menuMode 889 when `SocialAPI.Network != null`, else menuMode 6
+            // (the world select — the port has no Steam network).
+            Item::new(crate::lang::menu(5), Act::Out(Action::ExitServerPassword)),
         ]
     }
 
@@ -1037,18 +1064,19 @@ impl Menu {
             Item::new(
                 crate::lang::menu(4),
                 Act::Out(Action::Join {
-                    // `OnSubmitServerPort` connects to `Main.getIP` on the
-                    // parsed port (`Main.cs:52047-52054`).
-                    addr: format!("{}:{}", self.get_ip, self.get_port),
+                    // `OnSubmitServerPasswordFromRequest` (`Main.cs:53331-
+                    // 53335`): `NetMessage.SendData(38)` + `menuMode = 14`;
+                    // the address is the one `OnSubmitServerPort` stored
+                    // (parsed port, `:53448`).
+                    addr: self.join_addr(),
                     password: self.join_password.clone(),
                 }),
             )
             .at(20.0),
-            // Row 3 (`:48592-48596`): vanilla Back runs
-            // `CanceledGivingServerPassword` (back to menuMode 0 and
-            // disconnects, `:51950-51957`); the port returns to the port
-            // screen (plan deviation).
-            Item::new(crate::lang::menu(5), Act::Nav(Page::JoinIp)),
+            // Row 3 (`Main.cs:49938-49942`): Back / `flag5` runs
+            // `CanceledGivingServerPassword` (`:53337-53343`): 11 +
+            // menuMode 0 + disconnect + clear the password.
+            Item::new(crate::lang::menu(5), Act::Out(Action::CancelConnect)),
         ]
     }
 

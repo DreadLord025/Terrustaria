@@ -139,6 +139,62 @@ pub(crate) fn start_hardmode(app: &mut App) -> bool {
     true
 }
 
+/// The App-side [`tr_core::growth::GrowthSink`] (audit c25114-c25118):
+/// resolves each growth-pass `KillTile` record (`resolve_growth_edit_kills`)
+/// and each accepted `TrySpawningTownNPC` request (`spawn_town_npc_inline`)
+/// AT the C# inline call point inside the tile loops
+/// (`WorldGen.cs:72862`/`:73303`/`:74062`/`:74376`/`:74628`), on the
+/// `UpdateWorldGen` stream. The walker runs against a detached `world` +
+/// `rng`; [`GrowthInlineSink::with_live`] swaps them back into `app` for the
+/// duration of the resolve and out again so tr-core continues with the
+/// advanced stream/world state.
+struct GrowthInlineSink<'a> {
+    app: &'a mut App,
+}
+
+impl GrowthInlineSink<'_> {
+    fn with_live<R>(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        f: impl FnOnce(&mut App) -> R,
+    ) -> R {
+        std::mem::swap(&mut self.app.world, world);
+        let key = RngKey::UpdateWorldGen;
+        *self.app.rngs.stream(key) = rng.clone();
+        let out = f(self.app);
+        *rng = self.app.rngs.stream(key).clone();
+        std::mem::swap(&mut self.app.world, world);
+        out
+    }
+}
+
+impl tr_core::growth::GrowthSink for GrowthInlineSink<'_> {
+    fn kill(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        kill: tr_core::edit::TileKill,
+    ) {
+        self.with_live(world, rng, |app| {
+            crate::world_sim::editing::resolve_growth_edit_kills(app, vec![kill]);
+        });
+    }
+
+    fn town_spawn(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        x: i32,
+        y: i32,
+    ) -> bool {
+        self.with_live(world, rng, |app| {
+            crate::town_spawn::spawn_town_npc_inline(app, x, y);
+        });
+        true
+    }
+}
+
 pub(crate) fn update_growth(app: &mut App, dt: f32) {
     // The hardmode switch (`WorldGen.StartHardmode`, `WorldGen.cs:31701-
     // 31719`): the dev trigger `TR_HARDMODE=1` runs the runner half only —

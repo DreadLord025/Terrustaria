@@ -146,12 +146,12 @@ pub fn update_world_grass_growth(
                 if n.kind == soil as u16 {
                     spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng);
                     if world.tile(k, l).is_some_and(|t| t.kind == grass as u16) {
-                        crate::framing::reframe_tiles_area(world, k, l, 1, true);
+                        super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
                     spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng);
                     if world.tile(k, l).is_some_and(|t| t.kind == grass2 as u16) {
-                        crate::framing::reframe_tiles_area(world, k, l, 1, true);
+                        super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
                 }
             }

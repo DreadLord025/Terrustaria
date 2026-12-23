@@ -453,7 +453,7 @@ mod tests {
 
     /// A scratch pool + [`dust_ctx`] — the production corridor threads the
     /// live `app.dust` + `spawn_ctx()` (`projectile.rs`'s `update_dust`).
-    fn tick(
+    fn arm_tick(
         p: &mut Projectile,
         w: &World,
         pl: Option<&mut Player>,
@@ -538,7 +538,7 @@ mod tests {
             let mut slot = pet(kind, 480.0, 480.0);
             let before = slot.clone();
             let mut rng = RecordRng::default();
-            assert!(!tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(!arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
             assert_eq!(slot.pos, before.pos);
             assert_eq!(slot.vel, before.vel);
             assert_eq!(slot.time_left, before.time_left);
@@ -552,7 +552,7 @@ mod tests {
         let w = world();
         let mut slot = pet(SKELETRON_PET, 480.0, 480.0);
         let mut rng = RecordRng::default();
-        assert!(tick(&mut slot, &w, None, &mut rng));
+        assert!(arm_tick(&mut slot, &w, None, &mut rng));
         assert!(!slot.active);
     }
 
@@ -566,11 +566,11 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, pos.x, pos.y);
         p.pet_flags[usize::from(SKELETRON_PET)] = true;
         let mut rng = RecordRng::default();
-        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
         assert_eq!(slot.time_left, 2, "the standing flag pins");
         slot.time_left = 18000;
         p.dead = true;
-        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
         assert!(!p.pet_flags[usize::from(SKELETRON_PET)], "death clears");
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
@@ -585,7 +585,7 @@ mod tests {
             let mut slot = pet(SKELETRON_PRIME_PET, pos.x, pos.y);
             slot.ai[0] = state;
             let mut rng = RecordRng::default();
-            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
             assert_eq!(slot.time_left, 2, "ai[0] = {state}");
         }
     }
@@ -602,7 +602,7 @@ mod tests {
         let mut s885 = pet(SKELETRON_PET, hover.x + 200.0, hover.y);
         s885.local_ai[0] = 2.0;
         s885.rot = std::f32::consts::PI * 2.0 - 0.1;
-        assert!(tick(&mut s885, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut s885, &w, Some(&mut p), &mut rng));
         assert_eq!(s885.frame, 6);
         assert_eq!(s885.frame_counter, 0);
         assert_eq!(s885.local_ai[0], 0.0, "the 885 resets");
@@ -616,7 +616,7 @@ mod tests {
         let hover = hover_pos(&p, SKELETRON_PRIME_PET);
         let mut s889 = pet(SKELETRON_PRIME_PET, hover.x + 200.0, hover.y);
         s889.local_ai[0] = 99.0;
-        assert!(tick(&mut s889, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut s889, &w, Some(&mut p), &mut rng));
         assert_eq!(s889.local_ai[0], 100.0, "the 889 caps at 100");
         assert!(rng.draws.is_empty(), "the spin draws no rand");
     }
@@ -633,7 +633,7 @@ mod tests {
         let mut rng = RecordRng::default();
         let mut ladder = Vec::new();
         for tick in 1..=40 {
-            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
             // Re-pin the hover point: the arm integrates the (zero)
             // velocity, so the pet stays put — but keep the fixture
             // explicit.
@@ -668,7 +668,7 @@ mod tests {
         slot.local_ai[0] = 7.0;
         let mut rng = RecordRng::default();
         for expected in [4.0f32, 1.0, 0.0, 0.0] {
-            assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+            assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
             slot.pos = pos;
             assert_eq!(slot.local_ai[0], expected);
         }
@@ -767,7 +767,7 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, pos.x, pos.y);
         slot.vel = Vec2::new(0.0, -10.0);
         let mut rng = RecordRng::default();
-        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
         // -10 → clamp -6 → damping ×0.9 = -5.4 (accel 0 inside 10 px).
         assert!(
             (slot.vel.y - (-5.4)).abs() < 1e-4,
@@ -790,7 +790,7 @@ mod tests {
         let mut slot = pet(SKELETRON_PET, hover.x + 50.0, hover.y);
         slot.vel = Vec2::new(8.2, 0.0);
         let mut rng = RecordRng::default();
-        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+        assert!(arm_tick(&mut slot, &w, Some(&mut p), &mut rng));
         // dx = -8: 8.2 > -8 → -= 0.15 → 8.05 > 0 → -= 0.15 → 7.9.
         assert!((slot.vel.x - 7.9).abs() < 1e-4, "vel.x = {}", slot.vel.x);
         // `:61174-61175` — the head faces against the owner.

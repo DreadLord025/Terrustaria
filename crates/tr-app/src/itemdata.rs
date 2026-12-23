@@ -99,8 +99,8 @@ pub struct ItemDef {
     /// `Item.cs`): `WorldItem` hard-codes 16×16 (`WorldItem.cs:138`) and the
     /// draw box comes from the texture (`Item.GetDrawHitbox`,
     /// `Item.cs:41787-41824`). Kept as an intentional fallback for the port's
-    /// icon-lookup miss path (`world_sim/editing.rs`, `def.width`); generator
-    /// drift (`tools/GenItemData/gen.py --check`) is tracked separately
+    /// icon-lookup miss path (`world_sim/editing.rs`, `def.width`); the values
+    /// are pinned in `LEGACY_1458_SIZES` so `gen.py --check` reproduces them
     /// (a12-083).
     pub width: i32,
     /// Legacy 1.4.5.8 item height — as `width`.
@@ -7443,53 +7443,53 @@ pub static VARIANT_OVERRIDES: &[VariantOverride] = &[
     VariantOverride { id: 5688, variant: ItemVariant::Weaker, condition: Some(SeedCondition::Skyblock), set: &[] },
     // Item.cs:2495 (delta)
     VariantOverride { id: 112, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Rare, VVal::Int(6)), VOp::Set(VField::Value, VVal::Int(500000)), VOp::Set(VField::Damage, VVal::Int(85)), VOp::Set(VField::UseAnimation, VVal::Int(12)), VOp::Set(VField::UseTime, VVal::Int(12))] },
-    // Item.cs:3270 (delta)
+    // Item.cs:2959 (delta)
     VariantOverride { id: 157, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(250000)), VOp::Set(VField::Rare, VVal::Int(8)), VOp::Set(VField::Damage, VVal::Int(90)), VOp::Set(VField::UseAnimation, VVal::Int(10)), VOp::Set(VField::UseTime, VVal::Int(5))] },
-    // Item.cs:3826 (delta)
+    // Item.cs:3435 (delta)
     VariantOverride { id: 197, variant: ItemVariant::Rebalanced, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(49)), VOp::Set(VField::UseTime, VVal::Int(13))] },
-    // Item.cs:7559 (delta)
+    // Item.cs:6536 (delta)
     VariantOverride { id: 517, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(5000)), VOp::Set(VField::Rare, VVal::Int(1)), VOp::Set(VField::Damage, VVal::Int(14)), VOp::Set(VField::UseAnimation, VVal::Int(15)), VOp::Set(VField::UseTime, VVal::Int(15)), VOp::Set(VField::Mana, VVal::Int(5)), VOp::Set(VField::AutoReuse, VVal::Bool(false))] },
-    // Item.cs:7873 (restore)
+    // Item.cs:6796 (restore)
     VariantOverride { id: 544, variant: ItemVariant::DisabledBossSummon, condition: None, set: &[VOp::Set(VField::UseStyle, VVal::Int(0)), VOp::Set(VField::Consumable, VVal::Bool(false)), VOp::Set(VField::UseAnimation, VVal::Int(100)), VOp::Set(VField::UseTime, VVal::Int(100)), VOp::Set(VField::Material, VVal::Bool(true))] },
-    // Item.cs:8005 (restore)
+    // Item.cs:6900 (restore)
     VariantOverride { id: 556, variant: ItemVariant::DisabledBossSummon, condition: None, set: &[VOp::Set(VField::UseStyle, VVal::Int(0)), VOp::Set(VField::Consumable, VVal::Bool(false)), VOp::Set(VField::UseAnimation, VVal::Int(100)), VOp::Set(VField::UseTime, VVal::Int(100)), VOp::Set(VField::Material, VVal::Bool(true))] },
-    // Item.cs:8018 (restore)
+    // Item.cs:6911 (restore)
     VariantOverride { id: 557, variant: ItemVariant::DisabledBossSummon, condition: None, set: &[VOp::Set(VField::UseStyle, VVal::Int(0)), VOp::Set(VField::Consumable, VVal::Bool(false)), VOp::Set(VField::UseAnimation, VVal::Int(100)), VOp::Set(VField::UseTime, VVal::Int(100)), VOp::Set(VField::Material, VVal::Bool(true))] },
-    // Item.cs:9440 (delta)
+    // Item.cs:8111 (delta)
     VariantOverride { id: 683, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(125000)), VOp::Set(VField::Rare, VVal::Int(3)), VOp::Set(VField::Damage, VVal::Int(77)), VOp::Set(VField::Mana, VVal::Int(9))] },
-    // Item.cs:9876 (delta)
+    // Item.cs:8469 (delta)
     VariantOverride { id: 725, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(100000)), VOp::Set(VField::Rare, VVal::Int(1)), VOp::Set(VField::Damage, VVal::Int(8)), VOp::Set(VField::UseAnimation, VVal::Int(17)), VOp::Set(VField::UseTime, VVal::Int(17))] },
-    // Item.cs:16282 (delta)
+    // Item.cs:13699 (delta)
     VariantOverride { id: 1314, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Rare, VVal::Int(4)), VOp::Set(VField::Value, VVal::Int(175000)), VOp::Set(VField::Damage, VVal::Int(18)), VOp::Set(VField::UseAnimation, VVal::Int(25)), VOp::Set(VField::UseTime, VVal::Int(25)), VOp::Set(VField::KnockBack, VVal::Float(5.0)), VOp::Set(VField::AutoReuse, VVal::Bool(false))] },
-    // Item.cs:16344 (delta)
+    // Item.cs:13751 (delta)
     VariantOverride { id: 1319, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(250000)), VOp::Set(VField::Rare, VVal::Int(5)), VOp::Set(VField::Damage, VVal::Int(22)), VOp::Set(VField::UseAnimation, VVal::Int(6)), VOp::Set(VField::UseTime, VVal::Int(6))] },
-    // Item.cs:16428 (delta)
+    // Item.cs:13823 (delta)
     VariantOverride { id: 1325, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Rare, VVal::Int(4)), VOp::Set(VField::Value, VVal::Int(175000)), VOp::Set(VField::Damage, VVal::Int(60)), VOp::Set(VField::UseAnimation, VVal::Int(15)), VOp::Set(VField::UseTime, VVal::Int(15)), VOp::Set(VField::AutoReuse, VVal::Bool(true))] },
-    // Item.cs:25693 (delta)
+    // Item.cs:21618 (delta)
     VariantOverride { id: 2623, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Rare, VVal::Int(2)), VOp::Set(VField::Value, VVal::Int(87500)), VOp::Set(VField::Damage, VVal::Int(5))] },
-    // Item.cs:28415 (delta)
+    // Item.cs:23950 (delta)
     VariantOverride { id: 3069, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(250000)), VOp::Set(VField::Rare, VVal::Int(4)), VOp::Set(VField::Damage, VVal::Int(40)), VOp::Set(VField::UseAnimation, VVal::Int(10)), VOp::Set(VField::UseTime, VVal::Int(10)), VOp::Set(VField::Mana, VVal::Int(6)), VOp::Set(VField::ShootSpeed, VVal::Float(12.0)), VOp::Set(VField::AutoReuse, VVal::Bool(true))] },
-    // Item.cs:35677 (delta)
+    // Item.cs:30249 (delta)
     VariantOverride { id: 4060, variant: ItemVariant::Rebalanced, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(54)), VOp::Set(VField::UseTime, VVal::Int(19))] },
-    // Item.cs:41120 (delta)
+    // Item.cs:34800 (delta)
     VariantOverride { id: 5147, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(252500)), VOp::Set(VField::Rare, VVal::Int(4)), VOp::Set(VField::Damage, VVal::Int(42)), VOp::Set(VField::UseAnimation, VVal::Int(10)), VOp::Set(VField::UseTime, VVal::Int(10)), VOp::Set(VField::Mana, VVal::Int(6)), VOp::Set(VField::ShootSpeed, VVal::Float(12.0)), VOp::Set(VField::AutoReuse, VVal::Bool(true))] },
-    // Item.cs:41878 (delta)
+    // Item.cs:35406 (delta)
     VariantOverride { id: 5279, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Defense, VVal::Int(1))] },
-    // Item.cs:41888 (delta)
+    // Item.cs:35414 (delta)
     VariantOverride { id: 5280, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Defense, VVal::Int(1))] },
-    // Item.cs:41898 (delta)
+    // Item.cs:35422 (delta)
     VariantOverride { id: 5281, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Defense, VVal::Int(1))] },
-    // Item.cs:41917 (delta)
+    // Item.cs:35439 (delta)
     VariantOverride { id: 5282, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(6)), VOp::Set(VField::UseAnimation, VVal::Int(29)), VOp::Set(VField::UseTime, VVal::Int(29))] },
-    // Item.cs:41939 (delta)
+    // Item.cs:35459 (delta)
     VariantOverride { id: 5283, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(4)), VOp::Set(VField::Hammer, VVal::Int(35))] },
-    // Item.cs:41958 (delta)
+    // Item.cs:35476 (delta)
     VariantOverride { id: 5284, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(8)), VOp::Set(VField::UseAnimation, VVal::Int(23)), VOp::Set(VField::UseTime, VVal::Int(23))] },
-    // Item.cs:42307 (delta)
+    // Item.cs:35765 (delta)
     VariantOverride { id: 5334, variant: ItemVariant::Enabled, condition: None, set: &[VOp::Set(VField::UseStyle, VVal::Int(4)), VOp::Set(VField::Consumable, VVal::Bool(true)), VOp::Set(VField::UseAnimation, VVal::Int(45)), VOp::Set(VField::UseTime, VVal::Int(45))] },
-    // Item.cs:44686 (delta)
+    // Item.cs:37746 (delta)
     VariantOverride { id: 5687, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(9))] },
-    // Item.cs:44694 (delta)
+    // Item.cs:37754 (delta)
     VariantOverride { id: 5688, variant: ItemVariant::Weaker, condition: None, set: &[VOp::Set(VField::Damage, VVal::Int(12))] },
 ];
 

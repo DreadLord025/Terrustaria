@@ -329,7 +329,7 @@ pub(crate) fn drain_town_spawn_requests(
     state: &mut ArrivalState,
     statics: &mut TownSpawnStatics,
     player: Option<(f32, f32, f32, f32)>,
-    unlocked_truffle_spawn: bool,
+    _unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
     mut naming: Option<&mut TownSpawnNaming<'_>>,
 ) -> TownSpawnDrain {
@@ -338,6 +338,11 @@ pub(crate) fn drain_town_spawn_requests(
         arrivals: Vec::new(),
     };
     for &(x, y) in requests {
+        // `WorldGen.cs:5490`: `NPC.unlockedTruffleSpawn` is the live static —
+        // read it per request, not once before the drain: a Truffle arrival
+        // inside this loop flips `world.unlocked_truffle_spawn` for the next
+        // request (audit c25119).
+        let unlocked_truffle_spawn = world.unlocked_truffle_spawn;
         // `:75710`: `WorldGen.SpawnTownNPC(x, y)` — the default
         // `canSpawnNewTownNPC: true`.
         let before = npcs.len();
@@ -377,6 +382,58 @@ pub(crate) fn drain_town_spawn_requests(
         }
     }
     drained
+}
+
+/// The inline per-request form of the walker drain (audit c25114-c25118):
+/// runs the full `WorldGen.SpawnTownNPC(x, y)` (`WorldGen.cs:5317-5524`) with
+/// its caller-side follow-ups (`:5576` NO_HOBO on `Successful`/
+/// `RelocatedHomeless`, `:5580` Truffle → IT_CAN_TALK 18, `:5609` the roster
+/// achievement on `Successful`) AT THE C# call point inside the tile loop
+/// (`:73303`/`:74628`), so the room-scoring and naming draws debit the
+/// `UpdateWorldGen` stream before the next tile pick.
+pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32) {
+    // `:5490`: the live `NPC.unlockedTruffleSpawn` flag is read per call.
+    let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
+    let player = app
+        .player
+        .as_ref()
+        .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+    let before = app.npcs.len();
+    let mut seam = TownSpawnNameDraw {
+        rng: app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        shimmered: Some(&app.shimmered_npcs),
+    };
+    let out = spawn_town_npc(
+        &mut app.world,
+        &mut app.npcs,
+        &mut app.town_rooms,
+        &mut app.town_arrival,
+        &mut app.town_spawn,
+        x,
+        y,
+        true,
+        player,
+        unlocked_truffle_spawn,
+        &mut app.chat,
+        Some(&mut seam),
+    );
+    match out {
+        TownNpcSpawnResult::Successful => {
+            let kind = app.npcs.get(before).map(|n| n.kind);
+            // `:5576`: one NO_HOBO (8) per arrival.
+            let _ = app.notify_progression_net(8);
+            // `:5580`: the Truffle's arrival fires IT_CAN_TALK (18).
+            if kind == Some(NpcKind::Truffle) {
+                let _ = app.notify_progression_net(18);
+            }
+            // `:5609`: every Successful arrival re-runs the roster achievement.
+            crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
+        }
+        TownNpcSpawnResult::RelocatedHomeless => {
+            let _ = app.notify_progression_net(8);
+        }
+        _ => {}
+    }
 }
 
 /// The roofline span around a home tile (`WorldGen.cs:5006-5018`, the

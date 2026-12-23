@@ -3203,12 +3203,13 @@ fn princess_weapon_sparkle(app: &mut App, item_animation: i32) {
     );
 }
 
-thread_local! {
+std::thread_local! {
     /// c23974/c23977 — `(app identity, forced one-tick right-click use,
-    /// previous tick's effective controlUseItem)` for `update_editing`:
-    /// `controlUseItem` is a polled value in the C# (`TriggersSet.cs:837-843`
-    /// `CopyInto`), the right-click force lasts one tick, and the port's
-    /// `app.mine_down` is the persistent physical mouse button.
+    /// previous tick's UI-suppressed controlUseItem flag)` for
+    /// `update_editing`: `controlUseItem` is a polled value in the C#
+    /// (`TriggersSet.cs:837-843` `CopyInto`), the right-click force lasts one
+    /// tick, and the port's `app.mine_down` is the persistent physical mouse
+    /// button.
     static EDIT_USE_TICK: std::cell::Cell<(usize, bool, bool)> =
         const { std::cell::Cell::new((0, false, false)) };
 }
@@ -3224,13 +3225,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // force (`Player.cs:31938`) and read last tick's effective controlUseItem
     // (`releaseUseItem = !controlUseItem`, `Player.cs:43239`).
     let app_id = &*app as *const App as usize;
-    let (use_tick_owner, forced_last_tick, prev_effect) =
+    let (use_tick_owner, forced_last_tick, prev_use_ui_suppressed) =
         EDIT_USE_TICK.with(|c| c.replace((app_id, false, false)));
     let prev_effective_use = if use_tick_owner == app_id {
         if forced_last_tick {
+            // Restore the physical left button: the right-click force is one tick.
             app.mine_down = app.mouse_down;
         }
-        prev_effect
+        !prev_use_ui_suppressed && (app.mine_prev_down || forced_last_tick)
     } else {
         app.mine_prev_down
     };
@@ -3274,6 +3276,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.edit_target = None;
         app.mine_target = None;
         app.mine_timer = 0.0;
+        // A CCed tick zeroes `controlUseItem` (`Player.cs:25423`): next tick's
+        // `releaseUseItem = !controlUseItem` reads true.
+        EDIT_USE_TICK.with(|c| c.set((app_id, false, true)));
         return;
     }
     // `Player.ItemCheck`'s countdown order (`Player.cs:43059-43081`,
@@ -3579,10 +3584,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.alt_function_use = 0;
     }
     // This tick's effective controlUseItem (after the optional force): the
-    // `pendingItemReuse` arm (`:43229`) and the press edge read it, and it
-    // becomes next tick's `releaseUseItem = !controlUseItem` (`:43239`).
+    // `pendingItemReuse` arm (`:43229`) and the press edge read it, and its
+    // UI-suppression bit feeds next tick's `releaseUseItem = !controlUseItem`
+    // (`:43239`).
     let effective_use_after = app.mine_down && !use_ui_suppressed;
-    EDIT_USE_TICK.with(|c| c.set((app_id, forced_right_click_use, effective_use_after)));
+    EDIT_USE_TICK.with(|c| c.set((app_id, forced_right_click_use, use_ui_suppressed)));
     // `ItemCheck_AutoReuseLogic` (`Player.cs:53540-53566`): an `autoReuse`
     // item held with the button down forces `releaseUseItem = true`
     // (`:53548`) — the start gate's release half is satisfied every tick, so
@@ -8497,7 +8503,7 @@ fn fire_non_ammo_shot(
             return false;
         };
         // W4-d9 wiring — `Player.ItemCheck_Shoot`'s ClingerStaff arm
-        // (`Player.cs:48591-48642`): the cursed-flame wall. The point
+        // (`Player.cs:49174-49226`): the cursed-flame wall. The point
         // walks from the exact `RotatedRelativePoint(MountedCenter)`
         // (`Player.cs:47196` — the anchor, NO generic `+dir*10` lead)
         // along the aim while the line of sight to it holds, clamped to
@@ -8941,10 +8947,10 @@ fn fire_non_ammo_shot(
     // run in order on the `UpdatePlayers` stream, each gated by its flag and
     // each consuming its draw even when an earlier roll already saved the
     // stack (the C# `if`s are independent, no short-circuit):
-    //   huntressAmmoCost90 → Next(10)==0  (`:43285`)
-    //   chloroAmmoCost80   → Next(5)==0   (`:43289`)
-    //   ammoCost80         → Next(5)==0   (`:43293`)
-    //   ammoCost75         → Next(4)==0   (`:43297`)
+    //   huntressAmmoCost90 → Next(10)==0  (`:43696`)
+    //   chloroAmmoCost80   → Next(5)==0   (`:43700`)
+    //   ammoCost80         → Next(5)==0   (`:43704`)
+    //   ammoCost75         → Next(4)==0   (`:43708`)
     // The three water bottles carry no `ranged` flag, so they skip the roll
     // chain and always consume.
     // W4-c36 — `ItemCheck_Shoot`'s achievement tail (`Player.cs:49454-49461`):
@@ -29693,7 +29699,7 @@ mod tests {
     /// so the throw rides the GENERIC non-ammo tail (`Player.cs:49437`):
     /// the aim normalized to 6, the centre+10 spawn, damage −1 through
     /// `GetWeaponDamage`'s `damage <= 0` early return (`:53424-53427`),
-    /// then the consumable decrement (`:43280-43326` — no ranged flag, so
+    /// then the consumable decrement (`:43691-43737` — no ranged flag, so
     /// no not-consume rolls). The projectile side is d4's landed
     /// `beach_ball_step` (aiStyle 32, `d9324e5f`).
     #[test]
@@ -30949,6 +30955,35 @@ mod tests {
         );
     }
 
+    /// c24108 — Daybloom Staff (6152 -> projectile 1114): the generic tail's
+    /// `projToShoot == 1114` block (`Player.cs:50040-50046`) consumes
+    /// NextVector2Circular(4, 4) (angle, radial) + RotatedByRandom's two
+    /// NextDouble draws, spawns the 1114 centred on the jittered point with
+    /// the PROJ-1114 row (8x8, aiStyle 24) instead of dropping the shot.
+    #[test]
+    fn c24108_daybloom_staff_6152_fires_the_jittered_1114() {
+        let mut app = staff_app(6152, "Daybloom Staff");
+        app.player.as_mut().unwrap().mana = 100;
+        let seed = 0x1114_6152i32;
+        seed_stream(&mut app, seed);
+        fire_once(&mut app);
+        let shots: Vec<_> = app.projectiles.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(shots.len(), 1, "the Daybloom Staff fires one 1114 shard");
+        assert_eq!(shots[0].kind, 1114, "Item 6152 shoots 1114");
+        assert_eq!((shots[0].w, shots[0].h), (8.0, 8.0), "the 1114 row's box");
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        assert!(
+            ((shots[0].pos.x + 4.0) - cx).abs() <= 4.0001
+                && ((shots[0].pos.y + 4.0) - cy).abs() <= 4.0001,
+            "the shard stays within the circular(4, 4) jitter around the centre"
+        );
+        assert_eq!(
+            stream_of(&mut app),
+            draws_after(seed, 4),
+            "circular (angle, radial) + rotated-by-random (two NextDouble) = 4 draws"
+        );
+    }
+
     /// The Sparkle Guitar with no chaseable target spends crit + the circular
     /// pair (24) + the edge angle + (maybe) the Y-fix draw
     /// (`Player.cs:47994-48025`); the note's ai0/ai1 carry the control point.
@@ -31494,7 +31529,7 @@ mod tests {
 /// second loaf: no re-arm, no consume. The `NetMessage.SendData(4)` sync
 /// (`:45222`) rides the port's identity push (`client_send_identity`'s
 /// `flags3` bit 6, `NetMessage.cs:195`). The consumable decrement is the
-/// generic `ItemCheck` tail (`:43280-43326`, `item.consumable`), folded
+/// generic `ItemCheck` tail (`:43691-43737`, `item.consumable`), folded
 /// onto this tick like the food arm's; the empty slot clears (the port's
 /// food-arm shape). The +4 reach the flag feeds is already the C#'s
 /// formula (`craft.rs::tile_reach`, `Player.cs:35671`).
@@ -31534,7 +31569,7 @@ pub(crate) fn use_artisan_loaf(app: &mut App) -> bool {
 /// CombatBookUsed}` alias). The netMode!=0 `SendData(61, ..., -11/-17)`
 /// sync has no port message (the world flags ride the world save + the
 /// WorldInfo push). The consumable decrement is the generic `ItemCheck`
-/// tail (`:43280-43326`), folded onto this tick like the loaf's.
+/// tail (`:43691-43737`), folded onto this tick like the loaf's.
     // [merge-P] duplicate fn use_combat_book removed (same-scope duplicate; longest implementation kept)
 
 /// `Player.ItemCheck_UsePeddlersSatchel` (`Player.cs:45368-45383`): the
@@ -31575,7 +31610,7 @@ pub(crate) fn use_peddlers_satchel(app: &mut App) -> bool {
 /// (`:45417-45422`, `usedAmbrosia` — the +5% speed triple). Every arm:
 /// the `!used…` once-ever gate, `ApplyItemTime` (the 45-tick cadence), the
 /// flag, the `SendData(4)` sync (the port's identity push carries the
-/// flags3 bits) and the generic consumable tail (`:43280-43326`).
+/// flags3 bits) and the generic consumable tail (`:43691-43737`).
     // [merge-P] duplicate fn use_shimmer_permanent_item removed (same-scope duplicate; longest implementation kept)
 
 /// `Player.ItemCheck_UseBossSpawners`'s eye arm (`Player.cs:43759-43771`):
@@ -31920,7 +31955,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
 /// ctor `:56080` and the file round-trip `:54783`/`:55257`); the regen
 /// engine's two read arms landed with W4-d117 (`:19430-19433` delay −0.05,
 /// `:19453-19456` regen +max/50). The stack pays one through the generic
-/// consumable tail (`:43280-43326` — `consumable: true`, no ForceConsumption
+/// consumable tail (`:43691-43737` — `consumable: true`, no ForceConsumption
 /// row, `CanConsumeConsumableItem` true): the tail gate is `itemTimeMax != 0
 /// && itemTime == itemTimeMax`, which the flag arm's `ApplyItemTime` arms on
 /// the FIRST use only — an already-used crystal's refused flag arm leaves
@@ -33948,7 +33983,7 @@ mod use_loop_tests {
     /// W4-g89 — the 5338 Aegis Fruit use arm
     /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45393-45398`):
     /// ONE press unlocks `usedAegisFruit` permanently, pays one from the
-    /// stack (the generic consumable tail `:43280-43326`) and re-arms the
+    /// stack (the generic consumable tail `:43691-43737`) and re-arms the
     /// action cadence at the 45-tick useTime (`ApplyItemTime` `:45395`,
     /// `Item.cs:42350`). A second fruit is REFUSED — the `!usedAegisFruit`
     /// gate (`:45393`) leaves the stack intact, once ever.
@@ -34087,7 +34122,7 @@ mod use_loop_tests {
     /// W4-g89e — the 5336 Combat Book Volume Two use arm
     /// (`ItemCheck_UseCombatBook`, `Player.cs:45337-45348`): ONE press
     /// latches the WORLD flag `NPC.combatBookVolumeTwoWasUsed` (`:45342`),
-    /// pays one from the stack (the generic consumable tail `:43280-43326`,
+    /// pays one from the stack (the generic consumable tail `:43691-43737`,
     /// `Item.cs:42326-42335` consumable) and re-arms the 45-tick cadence
     /// (`ApplyItemTime` `:45339`). A second book is REFUSED — the
     /// `!NPC.combatBookVolumeTwoWasUsed` gate (`:45337`) keeps the stack.
@@ -34821,9 +34856,8 @@ mod use_loop_tests {
     /// generic tail's origin in C# is `pointPosition = RotatedRelativePoint
     /// (MountedCenter)` (`Player.cs:47692-47693`) — the plain player centre,
     /// with NO `+ aim * 10` shift (`:50047` passes `pointPosition`
-    /// verbatim). The port's generic arm carries the recorded M4-PROJ-3
-    /// `+ aim*10` lead (docs/ANALYSIS.md), so the spawn pin below is a
-    /// DEVIATION witness, not a C# contract (c2748). The buff-152 arm's
+    /// verbatim); the port's generic arm now matches (the M4-PROJ-3 lead was
+    /// removed). The buff-152 arm's
     /// keep-alive + the aiStyle-90 machine ride `buff_effects_accessory.rs`
     /// / `projectile_ai_style90.rs`. WRITTEN, NOT RUN (code-only mode).
     #[test]
@@ -34862,8 +34896,8 @@ mod use_loop_tests {
         );
     }
 
-    /// W4-d9 wiring — the ClingerStaff 3014 USE path (`Player.cs:48591-
-    /// 48642`): the cursed-flame wall. A corridor fixture — the player at
+    /// W4-d9 wiring — the ClingerStaff 3014 USE path (`Player.cs:49174-
+    /// 49226`): the cursed-flame wall. A corridor fixture — the player at
     /// column 33 row 297 (centre row 298), a stone floor at row 300 (the
     /// app_with_staff floor) and a stone ceiling at row 290 over columns
     /// 36-44; the cursor sits right at (648, 4773) so the aim is pure +X.
@@ -37389,7 +37423,7 @@ mod s1_p_i08_throw_tests {
     // WRITTEN NOT RUN (code-only mode). `ItemCheck_UseArtisanLoaf`
     // (`Player.cs:45216-45224`): the 5326 use sets `ateArtisanBread` ONCE —
     // the `!ateArtisanBread` gate refuses every later loaf, the stack pays
-    // one through the generic consumable tail (`:43280-43326`), and the
+    // one through the generic consumable tail (`:43691-43737`), and the
     // flag is permanent (no `ResetEffects` clear — `Player.cs:2048`).
 
     /// The press consumes ONE loaf, raises the flag and re-arms the action
@@ -37678,7 +37712,7 @@ mod s1_p_i08_throw_tests {
 /// keep-one (research/105 §9.1): the volley arm is d17's `8a9e035e`
 /// standalone form (with f40's exact-centre graft); the lantern's
 /// exact-centre point rides the generic tail's `release_spawn` override.
-/// Both then take the `ItemCheck` consumable arm (`:43280-43326`: no
+/// Both then take the `ItemCheck` consumable arm (`:43691-43737`: no
 /// ranged roll chain, always consume, the stack-empty
 /// `itemTime = itemAnimation` latch). The aiStyle-166 flight + the 851/855
 /// `proj_data` rows are the d17 lane's claim — on THIS branch the spawn

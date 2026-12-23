@@ -433,8 +433,8 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
             5 => Some(5135),
             _ => None,
         },
-        // `case 546: case 557: dropItem = 4422;` (`WorldGen.cs:64994-64996`).
-        557 => Some(4422),
+        // `WorldGen.cs:64994-64996`: `case 546: case 557: dropItem = 4422;`.
+        546 | 557 => Some(4422),
         // `case 571: dropItem = 4564;` (`:65019-65021`) — the C# also rolls
         // `dropItemStack = genRand.Next(1, 3)`; this id-only accessor does not
         // carry the stack count.

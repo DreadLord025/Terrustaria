@@ -299,7 +299,7 @@ pub(crate) fn ai_tower_orb(
         value8.y += rng.next_range(-50, 51) as f32;
         value8.x *= rng.next_range(80, 121) as f32 * 0.01;
         value8.y *= rng.next_range(80, 121) as f32 * 0.01;
-        let mut vector113 = safe_normalize(value8);
+        let mut vector113 = crate::bow_launch::safe_normalize(value8, Vec2::ZERO);
         if vector113.is_nan() || vector113 == Vec2::ZERO {
             vector113 = Vec2::Y;
         }
@@ -560,7 +560,7 @@ pub(crate) fn ai_spore_sac(
     }
     if flag2 {
         let mut vector2 = vector - center;
-        vector2 = safe_normalize(vector2);
+        vector2 = crate::bow_launch::safe_normalize(vector2, Vec2::ZERO);
         vector2 *= 4.0;
         p.vel = (p.vel * 40.0 + vector2) / 41.0;
     } else if p.vel.length() > 0.2 {
@@ -751,7 +751,7 @@ pub(crate) fn ai_nebula_sphere(
                     let dd = d.pool.slot_mut(idx);
                     dd.no_gravity = true;
                     if dd.position != center {
-                        dd.velocity = safe_normalize(dd.position - center) * 3.0;
+                        dd.velocity = crate::bow_launch::safe_normalize(dd.position - center, Vec2::ZERO) * 3.0;
                     }
                 }
             }
@@ -767,7 +767,7 @@ pub(crate) fn ai_nebula_sphere(
             let c = slot_center(p);
             let target = Vec2::new(px, py);
             if (c - target).length() > num803 {
-                let mut vector114 = safe_normalize(target - c);
+                let mut vector114 = crate::bow_launch::safe_normalize(target - c, Vec2::ZERO);
                 if vector114.is_nan() || vector114 == Vec2::ZERO {
                     vector114 = Vec2::Y;
                 }
@@ -785,7 +785,7 @@ pub(crate) fn ai_nebula_sphere(
     }
 }
 
-/// `AI()`'s aiStyle-109 block (`Projectile.cs:34026-34065`) — the 582
+/// `AI()`'s aiStyle-109 block (`Projectile.cs:34593-34632`) — the 582
 /// MechanicWrench: the first-tick speed latch (`localAI[1] =
 /// velocity.Length()`), the 30-tick outbound wait (`ai[0] == 0`,
 /// `localAI[0]++`), then the return leg (`ai[0] == 1`): the Mechanic
@@ -795,7 +795,7 @@ pub(crate) fn ai_nebula_sphere(
 ///
 /// `host` is the pool-resolved `ai[1]` NPC slot (the C#
 /// `Main.npc[(int)ai[1]]`). W4-d11 DOC-SWEEP: the
-/// `lazyNPCOwnedProjectileSearchArray` write (`:34050`) rides the
+/// `lazyNPCOwnedProjectileSearchArray` write (`:34617`) rides the
 /// `wants_owned_latch` intent (the pool cannot borrow the array from a
 /// slot arm) — the dispatch writes `[ai[1]] = who_am_i` after the call
 /// when the return leg ran (`ai[0] == 1` and the slot still active, the
@@ -803,7 +803,7 @@ pub(crate) fn ai_nebula_sphere(
 /// ZERO `Main.rand` draws.
 ///
 /// Movement: the 582 rides `HandleMovement`'s aiStyle-109 arm
-/// (`:19512-19571`) — the tile bounce (reverse BOTH axes + `ai[0] = 1` +
+/// (`:19531-19592`) — the tile bounce (reverse BOTH axes + `ai[0] = 1` +
 /// netUpdate + the Dig thud), NOT the generic kill. This fn integrates
 /// its own movement (the `ai_boomerang` precedent); the dispatch must
 /// NOT call `kill_step` for it.
@@ -856,7 +856,7 @@ pub(crate) fn ai_mechanic_wrench(
             wrench_movement(p, world);
             return;
         }
-        value9 = safe_normalize(value9);
+        value9 = crate::bow_launch::safe_normalize(value9, Vec2::ZERO);
         value9 *= num820;
         p.vel = Vec2::lerp(p.vel, value9, 0.04);
     }
@@ -970,7 +970,7 @@ pub(crate) fn ai_nurse_syringe(
     } else {
         // `:34094-34102` — the seek: normalize to the latched speed, the
         // Y floor + the ++, the 0.04 lerp, the spin.
-        value10 = safe_normalize(value10);
+        value10 = crate::bow_launch::safe_normalize(value10, Vec2::ZERO);
         value10 *= num821;
         if value10.y < p.vel.y {
             value10.y = p.vel.y;
@@ -1160,8 +1160,8 @@ mod tests {
         n
     }
 
-    /// The three orb rows + the 576 laser row (`Projectile.cs:6142-6150`,
-    /// `:6230-6238`, `:6239-6247`, `:6258-6269`).
+    /// The three orb rows + the 576 laser row (`Projectile.cs:6182-6190`,
+    /// `:6270-6278`, `:6279-6287`, `:6298-6309`).
     #[test]
     fn w4_d11_102_the_orb_rows_carry_their_styles() {
         let d = proj_data(539).unwrap();
@@ -1170,16 +1170,16 @@ mod tests {
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate, d.time_left), (102, 18.0, 30.0, -1, 600));
         let d = proj_data(574).unwrap();
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate, d.time_left), (102, 18.0, 18.0, 1, 600));
-        assert!(!d.tile_collide, ":6246");
+        assert!(!d.tile_collide, ":6286");
         let d = proj_data(576).unwrap();
         assert_eq!(d.ai_style, 1);
         assert_eq!((d.w, d.h, d.extra_updates, d.alpha), (4.0, 4.0, 2, 255));
-        assert_eq!(d.scale, 1.2, ":6267");
-        assert_eq!(crate::projectile::proj_frames(539), 4, "Main.cs:8549");
-        assert_eq!(crate::projectile::proj_frames(574), 2, "Main.cs:8551");
+        assert_eq!(d.scale, 1.2, ":6307");
+        assert_eq!(crate::projectile::proj_frames(539), 4, "Main.cs:8835");
+        assert_eq!(crate::projectile::proj_frames(574), 2, "Main.cs:8837");
     }
 
-    /// `:33266-33275` — the 574's host lock: no live 420 host -> Kill;
+    /// `:33822-33831` — the 574's host lock: no live 420 host -> Kill;
     /// a live host pins timeLeft = 2.
     #[test]
     fn w4_d11_102_the_eye_dies_without_its_host() {
@@ -1193,12 +1193,12 @@ mod tests {
         p.time_left = 600;
         ai_tower_orb(&mut p, &w, Some((0, &h)), Some((900.0, 400.0)), false, 0, &mut rng);
         assert!(p.active);
-        assert_eq!(p.time_left, 2, ":33274");
-        assert_eq!(p.ai[0], 1.0, ":33276");
+        assert_eq!(p.time_left, 2, ":33830");
+        assert_eq!(p.ai[0], 1.0, ":33832");
     }
 
-    /// `:33293-33299` — the 539's sign-homing accel (0.15, 0.075) under
-    /// the 6-px clamp; the host drag rides oldPos (`:33285`).
+    /// `:33851-33855` — the 539's sign-homing accel (0.15, 0.075) under
+    /// the 6-px clamp; the host drag rides oldPos (`:33841`).
     #[test]
     fn w4_d11_102_the_jellyfish_homes_with_the_sign_accel() {
         let w = world();
@@ -1216,8 +1216,22 @@ mod tests {
         // (the y sign rides the centre delta, not zero).
         assert!(p.vel.x > 0.0 && p.vel.x <= 0.15 + 1e-5);
         assert!(p.vel.length() <= 6.0 + 1e-5, "the 6-px clamp");
-        // The hold-state dust gate rolled Next(12).
-        assert_eq!(rng.ranges, vec![(0, 12)], ":33303");
+        // The hold-state dust gate rolled Next(12); the taken gate spends
+        // the type-180 dust's six `Dust.NewDust` internals (`Dust.cs:177-197`,
+        // 8x8 box: Next(4) x2, Next(-20,21) x2, Next(3), Next(-20,21)).
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 12),
+                (0, 4),
+                (0, 4),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21)
+            ],
+            "the hold dust gate + the six NewDust internals"
+        );
     }
 
     /// `:33355-33401` — the 574's release tick: the four jitter draws in
@@ -1230,7 +1244,7 @@ mod tests {
         let mut p = proj(574);
         p.ai[0] = 179.0; // one tick under the release
         ai_tower_orb(&mut p, &w, Some((0, &h)), Some((900.0, 400.0)), false, 0, &mut rng);
-        assert_eq!(p.ai[0], 0.0, ":33400's reset");
+        assert_eq!(p.ai[0], 0.0, ":33957's reset");
         assert_eq!(p.wants_dart_spawns.len(), 1, "the 576 fires");
         let (kind, x, y, _vx, _vy, dmg, kb, ..) = p.wants_dart_spawns[0];
         assert_eq!(kind, 576);
@@ -1239,24 +1253,24 @@ mod tests {
         // the 576 row is 4x4 (`:6300-6301`), so `Center - (2, 2)`.
         let c = slot_center(&p);
         assert_eq!((x, y), (c.x - 2.0, c.y - 2.0), "the 576 spawn is centred on Center");
-        assert_eq!(dmg, 65, ":33258 (non-expert)");
-        assert_eq!(kb, 1.0, ":33398");
+        assert_eq!(dmg, 65, ":33814 (non-expert)");
+        assert_eq!(kb, 1.0, ":33955");
         // The jitter census: the hold block is skipped (the counter
         // reaches the release tick), so only the four release draws.
         assert_eq!(
             rng.ranges,
             vec![(-50, 51), (-50, 51), (80, 121), (80, 121)],
-            ":33380-33383"
+            ":33937-33940"
         );
         // Expert damage 50.
         let mut rng = census();
         let mut p = proj(574);
         p.ai[0] = 179.0;
         ai_tower_orb(&mut p, &w, Some((0, &h)), Some((900.0, 400.0)), true, 0, &mut rng);
-        assert_eq!(p.wants_dart_spawns[0].5, 50, ":33261");
+        assert_eq!(p.wants_dart_spawns[0].5, 50, ":33817");
     }
 
-    /// `:33389-33392` — the 539/573 turn THEMSELVES into the shot at
+    /// `:33946-33949` — the 539/573 turn THEMSELVES into the shot at
     /// release (velocity = normalized jitter * speed, netUpdate).
     #[test]
     fn w4_d11_102_the_jellyfish_turns_itself_at_release() {
@@ -1274,8 +1288,29 @@ mod tests {
         assert!((p.vel.length() - 16.0).abs() < 1e-3, ":33391 speed 16");
         assert_eq!(
             rng.ranges,
-            vec![(-50, 51), (-50, 51), (80, 121), (80, 121), (0, 2), (0, 50), (0, 3), (0, 50)],
-            "the release jitter + the flight dust census (the hold block is skipped)"
+            vec![
+                (-50, 51),
+                (-50, 51),
+                (80, 121),
+                (80, 121),
+                (0, 2),
+                (0, 14),
+                (0, 26),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (0, 50),
+                (0, 3),
+                (0, 14),
+                (0, 26),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (0, 50),
+            ],
+            "the release jitter + the flight dust census (4 jitter + 2 x [gate + 6 NewDust internals (18x30) + Next(50)]; the hold block is skipped)"
         );
         assert_eq!(rng.floats, 2, "the two fadeIn draws");
     }

@@ -1,22 +1,22 @@
-//! `WorldGen`'s "Living Trees" pass (`WorldGen.cs:15476-15715`) and
-//! `GrowLivingTree` (`WorldGen.cs:27973-28627`): the big hollow trees built
+//! `WorldGen`'s "Living Trees" pass (`WorldGen.cs:15562-15802`) and
+//! `GrowLivingTree` (`WorldGen.cs:28254-28897`): the big hollow trees built
 //! from living wood (tile 191) and leaf blocks (tile 192), with wall 244
 //! (`LivingWoodUnsafe`) lining the interiors, the descending passage and the
 //! wood-tree walls.
 //!
 //! Simplifications against the source, all recorded here:
-//! * The skyblock ground relocation (`:28267-28273`) and the remix room-chest
-//!   arm (`:29609-29643`) are modelled; the remaining seed layout legs are
+//! * The skyblock ground relocation (`:28269-28283`) and the remix room-chest
+//!   arm (`:29609-29639`) are modelled; the remaining seed layout legs are
 //!   not. The tree-count ladder
-//!   (`WorldGen.cs:15494-15515`) and the per-side patch-count ladder
-//!   (`:15620-15639`) carry every C# arm: `extraLivingTrees`, bees +
+//!   (`WorldGen.cs:15580-15601`) and the per-side patch-count ladder
+//!   (`:15706-15725`) carry every C# arm: `extraLivingTrees`, bees +
 //!   tenth-anniversary, drunk, tenth-anniversary, remix and the patch ladder's
 //!   1.4.5 micro seed `error`. The `Main.wallDungeon` checks are modelled (canopy,
 //!   upper trunk and taper writes). The M5-SEED-1 drunk arms are the
-//!   tree-count ladder (`WorldGen.cs:15504`, `num4 += (int)(2.0 * num3)`) and
-//!   the per-side patch count (`:15628`, `num8 += genRand.Next(2, 5)`); the
-//!   M5-SEED-2 `extraLivingTrees` arms (`:15494-15499`, `:15588-15592`,
-//!   `:15620-15623`) are the `num4 += 30*num3` / `3*num3` count ladder with the
+//!   tree-count ladder (`WorldGen.cs:15590`, `num4 += (int)(2.0 * num3)`) and
+//!   the per-side patch count (`:15714`, `num8 += genRand.Next(2, 5)`); the
+//!   M5-SEED-2 `extraLivingTrees` arms (`:15580-15585`, `:15674-15678`,
+//!   `:15706-15709`) are the `num4 += 30*num3` / `3*num3` count ladder with the
 //!   `Variations.extraLivingTreesReducedAmount` switch (`:217-231`), the
 //!   `num = 150` spawn-exclusion half-width, the cloud tiles
 //!   (189/196/460/717/718/719) no longer invalidating a site, the
@@ -24,11 +24,11 @@
 //!   `num8 += genRand.Next(5, 11)`. They are flag-gated on
 //!   [`crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES`], so a classic world
 //!   (and a drunk world) keeps exactly its M5-SEED-1 draws.
-//! * `WorldGen.cs:15554` / `:15624` — drunk's other two "arms" are pure
+//! * `WorldGen.cs:15640` / `:15710` — drunk's other two "arms" are pure
 //!   exclusions: drunk is barred from the `notTheBees && tenthAnniversaryWorldGen`
-//!   branches of the anchor ground-type test (`:15554`'s
+//!   branches of the anchor ground-type test (`:15640`'s
 //!   `(notTheBees && type == 60) || (notTheBees && anniversary && !drunk)`)
-//!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The
+//!   and of `GrowLivingTree`'s trunk widening (`:28322`, `:28348`). The
 //!   `GrowLivingTree` widening arms ARE carried (A4-1): `extraLivingTrees`
 //!   spends `Next(0, 3)` twice per trunk and `notTheBees && !drunk` spends
 //!   `Next(0, 2)` twice. The anchor ground-type test arm (`:15640`) is
@@ -95,8 +95,9 @@ pub(crate) const WALL_LIVING_WOOD: u16 = 244;
 /// return false;
 /// ```
 ///
-/// `activeSecretSeedCount` counts both registries, so the port folds the
-/// classic `SeedFlags` population in through
+/// `activeSecretSeedCount` is bumped only by the registered micro SecretSeeds
+/// (`SecretSeed.activeSecretSeedCount` — the classic `WorldSeedOption` flags
+/// never touch it), so the port passes only `world.micro_seeds` to
 /// [`crate::seeds::active_secret_seed_count`]. The `activeSecretSeedCount < 6`
 /// branch reads the [`crate::seeds::MicroSeedFlags::NO_SURFACE`] bit —
 /// `SecretSeed.noSurface.Enabled` verbatim; the `>= 6` branch is exact.
@@ -113,14 +114,14 @@ fn extra_living_trees_reduced_amount(world: &World) -> bool {
     }
 }
 
-/// `WorldGen.cs:15482-15515`: the full-tree count — `num3` (the world-width
+/// `WorldGen.cs:15570-15601`: the full-tree count — `num3` (the world-width
 /// unit), the base roll, the zero rescue and the seed-count ladder's arms.
 /// The draws stay in vanilla's order (the base roll, then the rescue, then
 /// the ladder's own addition) so a classic world's stream is untouched.
 ///
-/// The ladder is an if/else-if chain in the C# (`extraLivingTrees` `:15494` /
-/// `notTheBees && anniversary && !drunk` `:15500` / `drunk` `:15504` /
-/// `tenthAnniversaryWorld` `:15508` / `remixWorldGen` `:15512`); the port
+/// The ladder is an if/else-if chain in the C# (`extraLivingTrees` `:15580` /
+/// `notTheBees && anniversary && !drunk` `:15586` / `drunk` `:15590` /
+/// `tenthAnniversaryWorld` `:15594` / `remixWorldGen` `:15598`); the port
 /// carries every arm. None of these arms draw from `rng`.
 fn living_tree_count(world: &World, rng: &mut Rng) -> i32 {
     let num3 = world.width as f64 / 4200.0;
@@ -128,7 +129,7 @@ fn living_tree_count(world: &World, rng: &mut Rng) -> i32 {
     if count == 0 && rng.chance(2) {
         count += 1;
     }
-    // `WorldGen.cs:15494-15499`: the extraLivingTrees arm —
+    // `WorldGen.cs:15580-15585`: the extraLivingTrees arm —
     // `num4 += (int)(30.0 * num3)`, or `+ (int)(3.0 * num3)` under
     // `Variations.extraLivingTreesReducedAmount`. Flag-gated (and ahead of the
     // drunk arm, exactly as the C# chain orders it), so a classic and a drunk
@@ -147,33 +148,33 @@ fn living_tree_count(world: &World, rng: &mut Rng) -> i32 {
         && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
         && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
     {
-        // `WorldGen.cs:15500-15503`: the bees + tenth-anniversary arm —
+        // `WorldGen.cs:15586-15589`: the bees + tenth-anniversary arm —
         // `num4 += (int)(10.0 * num3)`.
         count += (10.0 * num3) as i32;
     } else if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
-        // `WorldGen.cs:15504-15507`: the drunk arm — `num4 += (int)(2.0 * num3)`,
+        // `WorldGen.cs:15590-15593`: the drunk arm — `num4 += (int)(2.0 * num3)`,
         // two extra trees per 4200-column world-width unit.
         count += (2.0 * num3) as i32;
     } else if world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-        // `WorldGen.cs:15508-15511`: `num4 += (int)(3.0 * num3)`.
+        // `WorldGen.cs:15594-15597`: `num4 += (int)(3.0 * num3)`.
         count += (3.0 * num3) as i32;
     } else if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
-        // `WorldGen.cs:15512-15515`: `num4 += (int)(2.0 * num3)`.
+        // `WorldGen.cs:15598-15601`: `num4 += (int)(2.0 * num3)`.
         count += (2.0 * num3) as i32;
     }
     count
 }
 
-/// `WorldGen.cs:15619-15639`: the per-side patch-tree count — `num8 =
+/// `WorldGen.cs:15705-15725`: the per-side patch-tree count — `num8 =
 /// genRand.Next(4)`, then the ladder's arms. Same chain as the count above
-/// (`extraLivingTrees` +`Next(5, 11)` `:15620`, `notTheBees && anniversary &&
-/// !drunk` +`Next(3, 7)` `:15624`, `drunk || anniversary` +`Next(2, 5)`
-/// `:15628`, `remixWorldGen` +`Next(1, 6)` `:15632`, `errorWorld`
-/// +`Next(1, 4)` `:15636`); the port carries every arm, so each side costs
+/// (`extraLivingTrees` +`Next(5, 11)` `:15706`, `notTheBees && anniversary &&
+/// !drunk` +`Next(3, 7)` `:15710`, `drunk || anniversary` +`Next(2, 5)`
+/// `:15714`, `remixWorldGen` +`Next(1, 6)` `:15718`, `errorWorld`
+/// +`Next(1, 4)` `:15722`); the port carries every arm, so each side costs
 /// exactly one ladder draw (`Next(4)` plus the matching arm).
 fn patch_tree_count(world: &World, rng: &mut Rng) -> i32 {
     let mut attempts = rng.range(0, 4);
-    // `WorldGen.cs:15620-15623`: `if (SecretSeed.extraLivingTrees.Enabled)
+    // `WorldGen.cs:15706-15709`: `if (SecretSeed.extraLivingTrees.Enabled)
     // num8 += genRand.Next(5, 11)` — six extra attempts per side.
     if world
         .micro_seeds
@@ -184,29 +185,29 @@ fn patch_tree_count(world: &World, rng: &mut Rng) -> i32 {
         && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
         && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
     {
-        // `WorldGen.cs:15624-15627`: `else if (WorldGen.notTheBees &&
+        // `WorldGen.cs:15710-15713`: `else if (WorldGen.notTheBees &&
         // WorldGen.tenthAnniversaryWorldGen && !WorldGen.drunkWorldGen)
         // num8 += genRand.Next(3, 7)`.
         attempts += rng.range(3, 7);
     } else if world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
         || world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
     {
-        // `WorldGen.cs:15628-15631`: `else if (drunkWorldGen ||
+        // `WorldGen.cs:15714-15717`: `else if (drunkWorldGen ||
         // Main.tenthAnniversaryWorld) num8 += genRand.Next(2, 5)`.
         attempts += rng.range(2, 5);
     } else if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
-        // `WorldGen.cs:15632-15635`: `else if (WorldGen.remixWorldGen)
+        // `WorldGen.cs:15718-15721`: `else if (WorldGen.remixWorldGen)
         // num8 += genRand.Next(1, 6)`.
         attempts += rng.range(1, 6);
     } else if world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ERROR_WORLD) {
-        // `WorldGen.cs:15636-15639`: `else if (SecretSeed.errorWorld.Enabled)
+        // `WorldGen.cs:15722-15725`: `else if (SecretSeed.errorWorld.Enabled)
         // num8 += genRand.Next(1, 4)`.
         attempts += rng.range(1, 4);
     }
     attempts
 }
 
-/// `WorldGen.cs:15482` / `:15496`: the spawn-area exclusion half-width,
+/// `WorldGen.cs:15568` / `:15583`: the spawn-area exclusion half-width,
 /// `num = 200` — narrowed to `num = 150` under `extraLivingTrees`. Factored
 /// out of the pass so the arm is directly testable; the anchor and the patch
 /// gate both read it.
@@ -221,7 +222,7 @@ fn living_tree_exclusion(world: &World) -> i32 {
     }
 }
 
-/// `WorldGen.FindLowestCloud` (`WorldGen.cs:25636-25657`): the lowest row that
+/// `WorldGen.FindLowestCloud` (`WorldGen.cs:25636-25660`): the lowest row that
 /// holds an active cloud tile, or `150` under `noSurface` (`:25638-25641`).
 ///
 /// Mirrors [`super::micro_surface`]'s private `find_lowest_cloud` — that helper
@@ -248,7 +249,7 @@ fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
     lowest
 }
 
-/// The "Living Trees" pass (`WorldGen.cs:15476-15715`). The beach anchors
+/// The "Living Trees" pass (`WorldGen.cs:15562-15802`). The beach anchors
 /// are the vanilla GenVars pair (`GenVars.cs:90-92`): placements stay inland
 /// of both beaches.
 pub(crate) fn plant_living_trees(
@@ -297,7 +298,7 @@ pub(crate) fn plant_living_trees_ctx(
     #[cfg(test)]
     let mut placed_trees = 0u32;
     let half = world.width / 2;
-    // `WorldGen.cs:15532`: the vanilla anchor is
+    // `WorldGen.cs:15618`: the vanilla anchor is
     // `genRand.Next(WorldGen.beachDistance, Main.maxTilesX - WorldGen.beachDistance)`
     // with `beachDistance = 380` — NOT the actual beach-end anchors (those are
     // only used to place the ocean; the audit's A4-2). The sub-vanilla fallback
@@ -311,11 +312,11 @@ pub(crate) fn plant_living_trees_ctx(
         (right_beach_start, left_beach_end)
     };
     let anchor_hi = anchor_hi.max(anchor_lo + 1);
-    // `WorldGen.cs:15543-15608`: the anchor loop closes with the 50×50 site
+    // `WorldGen.cs:15629-15694`: the anchor loop closes with the 50×50 site
     // scan (the ebonstone/cloud switch) and the `GenVars.numMCaves` ±50
     // proximity veto. The anchors come from `pass_mount_caves` via
     // [`plant_living_trees_ctx`]; a site within ±50 of an `mCaveX` is rejected
-    // unless `extraLivingTrees` is on (`:15597-15599`).
+    // unless `extraLivingTrees` is on (`:15684-15694`).
     let extra_living = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
@@ -1459,7 +1460,7 @@ fn make_passage(
             if num4 > world.height - 200 + rng.range(15, 31) {
                 num6 = 0;
             }
-            // `WorldGen.cs:28921-28925`: the extraLivingTrees passage abort when
+            // `WorldGen.cs:29222-29226`: the extraLivingTrees passage abort when
             // the passage centre comes within 120 px of `GenVars.shimmerPosition`.
             if extra_living {
                 if let Some((shimmer_x, shimmer_y)) = shimmer_position {
@@ -1476,7 +1477,7 @@ fn make_passage(
         num6 -= 1;
         num5 -= 1;
         let num10 = (minl + minr) / 2;
-        // `WorldGen.cs:28931`: both wall-244 edge columns open → stop.
+        // `WorldGen.cs:29232`: both wall-244 edge columns open → stop.
         let edge_open = |world: &World, x: i32, y: i32| {
             world.tile(x, y).is_none_or(|t| !t.active()) && wall_at(world, x, y) == WALL_LIVING_WOOD
         };
@@ -1693,7 +1694,7 @@ fn make_passage(
     }
 }
 
-/// `GrowLivingTreePassageRoom` (`WorldGen.cs:29135-29343`): the wide
+/// `GrowLivingTreePassageRoom` (`WorldGen.cs:29436-29644`): the wide
 /// furniture room the passage carves once the `num5` countdown expires. The
 /// RNG ledger is verbatim:
 ///
@@ -2153,7 +2154,7 @@ fn place_room_chest(
     }
 }
 
-/// `GrowLivingTree_HorizontalTunnel` (`WorldGen.cs:28629-28863`): scans both
+/// `GrowLivingTree_HorizontalTunnel` (`WorldGen.cs:28921-29162`): scans both
 /// directions for a wall-244 exit or an open 3×3 pocket, then carves the
 /// 3-wide tunnel between them. Returns `false` when no exit was found (the
 /// caller then draws `Next(2,11)` instead of `Next(5,21)`).
@@ -2889,7 +2890,7 @@ mod tests {
     /// pair AFTER it. The pre-fix port drew no base pair and drew the patch
     /// pair twice around the taper, so both the resulting edges and the
     /// post-block stream position diverge here (the reference below is the
-    /// literal `WorldGen.cs:28025-28069` classic ledger).
+    /// literal `WorldGen.cs:28310-28354` classic ledger).
     #[test]
     fn a4_1_the_trunk_edges_consume_the_csharp_width_ledger() {
         let w = World::new("lt".into(), 4200, 1200);

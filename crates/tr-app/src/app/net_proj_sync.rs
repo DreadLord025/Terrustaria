@@ -58,7 +58,7 @@ pub(crate) const NET_HOST: u8 = 2;
 /// host keeps its local player at `local_id` (slot 0) AND sends the C#
 /// server-owned bodies (`owner == 255`, `Main.myPlayer == 255` on the vanilla
 /// server, `Netplay.cs:327`). On a client/SP only `local_id` owns the slot.
-fn owned_locally(owner: u8, local_id: u8, net_mode: u8) -> bool {
+pub(crate) fn owned_locally(owner: u8, local_id: u8, net_mode: u8) -> bool {
     owner == local_id || (net_mode == NET_HOST && owner == 255)
 }
 
@@ -161,6 +161,14 @@ pub(crate) fn sync_ignores_sections(
 }
 
 impl ProjSync {
+    /// `Projectile.ClearAll()`'s sync half (`WorldGen.cs:7141`): every
+    /// slot's `netUpdate` / `netSpam` bookkeeping returns to a fresh slot.
+    pub(crate) fn reset(&mut self) {
+        for s in self.slots.iter_mut() {
+            *s = SlotNet::default();
+        }
+    }
+
     /// Marks a slot dirty — the port-side stand-in for the C# AI arms'
     /// `this.netUpdate = true` writes (337 sites). The AI-arm wiring is the
     /// follow-up; until then only tests and explicit callers set it.

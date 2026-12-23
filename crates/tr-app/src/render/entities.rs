@@ -150,6 +150,19 @@ pub(crate) struct PlayerAssets {
     /// strip (the Wolf's `Extra_254`, Rudolph's `Rudolph_2`, the Scutlix eye
     /// glow, the Santank turret, the Velociraptor's `Extra_272`).
     pub(crate) mount_front_extra: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.backTextureGlow` (`Mount.cs:133`): the drawType-0 glow
+    /// overlay drawn right after the base strip (`Mount.cs:5579-5580`,
+    /// `:5998-6002`).
+    pub(crate) mount_back_glow: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.backTextureExtraGlow` (`Mount.cs:137`): drawType-1 glow
+    /// overlay (no row sets a sheet — `mount.rs` `back_extra_glow_sheet`).
+    pub(crate) mount_back_extra_glow: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.frontTextureGlow` (`Mount.cs:141`): the drawType-2 glow
+    /// overlay (Drill seat, mech cart, Bat, shroom cart).
+    pub(crate) mount_front_glow: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.frontTextureExtraGlow` (`Mount.cs:145`): the drawType-3
+    /// glow overlay (the Drill diode's glow).
+    pub(crate) mount_front_extra_glow: [Option<BgTex>; crate::mount::MOUNT_COUNT],
     /// W4-f50 deviation 3 — `TextureAssets.Beetle` (`Images/BeetleOrb`,
     /// `AssetInitializer.cs:578`): the Beetle orb's 3-frame wing sheet
     /// (`DrawPlayer_37_BeetleBuff`, `PlayerDrawLayers.cs:4007-4031`).
@@ -239,6 +252,10 @@ impl Default for PlayerAssets {
             mount_front: [None; crate::mount::MOUNT_COUNT],
             mount_back_extra: [None; crate::mount::MOUNT_COUNT],
             mount_front_extra: [None; crate::mount::MOUNT_COUNT],
+            mount_back_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_back_extra_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_front_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_front_extra_glow: [None; crate::mount::MOUNT_COUNT],
             beetle_orb: None,
             acc_shield: [None; 13],
             acc_back: [None; 42],
@@ -415,6 +432,45 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
                 }
             })
         }),
+        // `Mount.Draw`'s second glow pass (`Mount.cs:5579-5596`,
+        // `:5998-6002`): the four `*TextureGlow` sheets, resolved by the
+        // rows' own glow names.
+        mount_back_glow: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.back_glow_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.back_glow_sheet, None)
+                }
+            })
+        }),
+        mount_back_extra_glow: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.back_extra_glow_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.back_extra_glow_sheet, None)
+                }
+            })
+        }),
+        mount_front_glow: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.front_glow_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.front_glow_sheet, None)
+                }
+            })
+        }),
+        mount_front_extra_glow: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.front_extra_glow_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.front_extra_glow_sheet, None)
+                }
+            })
+        }),
         // W4-f50 deviation 3 — `TextureAssets.Beetle` loads `Images/BeetleOrb`
         // (`AssetInitializer.cs:578`); a missing file stays `None`.
         beetle_orb: sky_tex(atlas, "BeetleOrb", None),
@@ -551,9 +607,9 @@ pub(crate) struct NpcAssets {
     pub(crate) pumpking_face: Option<BgTex>,
     /// F491 c2107 (a16-096) — `TextureAssets.WraithEye` (`Images/Wraith_Eyes`,
     /// `AssetInitializer.cs:627`): the Wraith's eye overlay + nine trail
-    /// copies (`Main.cs:26298-26305`). The `assets.rs` `STATIC_SHEET_NAMES`
-    /// row is still pending, so it rides `npc_tex_if_packed` (the F459/F462
-    /// EyeLaser precedent) and no-draws until that row lands.
+    /// copies (`Main.cs:26298-26305`). Packed in `assets.rs`'s
+    /// `STATIC_SHEET_NAMES` (the AUDIT 3 follow-up row), so
+    /// `npc_tex_if_packed` resolves it from the packed atlas.
     pub(crate) wraith_eye: Option<BgTex>,
     /// `TextureAssets.Dest[0..2]` (`Images/Dest1..3`,
     /// `AssetInitializer.cs:699-701`): the Destroyer segments' glow strips
@@ -573,9 +629,9 @@ pub(crate) struct NpcAssets {
     pub(crate) eye_laser: Option<BgTex>,
     /// F533 c2111 (a16-100) - `TextureAssets.Extra[289]` (`Images/Extra_289`,
     /// `Main.cs:23267`): the Librarian Skeleton's (693) book-circle ring
-    /// (`Main.cs:23262-23295`). The `assets.rs` `STATIC_SHEET_NAMES` row is
-    /// still pending, so it rides `npc_tex_if_packed` (the F459/F462/F491
-    /// precedent) and no-draws until that row lands.
+    /// (`Main.cs:23262-23295`). Packed in `assets.rs`'s
+    /// `STATIC_SHEET_NAMES` (the AUDIT 3 follow-up row), so
+    /// `npc_tex_if_packed` resolves it from the packed atlas.
     pub(crate) extra_289: Option<BgTex>,
     /// `Images/Glow_224` — the DD2 Wither Beasts' (568/569) glow mask
     /// (`Main.cs:23911-23924`, gated on `localAI[3] >= 60`).
@@ -795,9 +851,16 @@ pub(crate) struct NpcAssets {
     /// `NPC_548` — the Etheria Crystal (40x40).
     pub(crate) tavern: Option<BgTex>,
     pub(crate) crystal: Option<BgTex>,
+    /// `GlowMask[239]` — the Etheria Crystal's glow mask (`Main.cs:24553-24563`).
+    pub(crate) glow_crystal: Option<BgTex>,
+    /// `Extra[89]` — the Etheria Crystal's rune (`Main.cs:24564-24575`).
+    pub(crate) extra_89: Option<BgTex>,
     /// `NPC_439` — the Lunatic Cultist (`NPCID.CultistBoss`): a 46x1024
     /// strip of sixteen 46x64 rows (`Main.npcFrameCount[439]` = 16).
     pub(crate) cultist: Option<BgTex>,
+    /// `Extra[30]` — the Lunatic Cultist's oldPos trail / ring
+    /// (`Main.cs:25072-25141`).
+    pub(crate) extra_30: Option<BgTex>,
     /// `NPC_493/507/517/422` — the four Lunar pillars (single-frame
     /// 174x364 sheets — the frame overhangs the 130x270 box on every
     /// side, so the draw is Centre-anchored). The v1 shared one field
@@ -900,8 +963,8 @@ pub(crate) struct NpcAssets {
     pub(crate) leech: Option<BgTex>,
     /// `NPC_118.xnb` — the Leech BODY (`NPCID.LeechBody = 118`).
     pub(crate) leech_body: Option<BgTex>,
-    /// `NPC_119.xnb` — the Leech TAIL (`NPCID.LeechTail = 119`). The retail
-    /// file exists; the `assets.rs` packing row is still pending (F459).
+    /// `NPC_119.xnb` — the Leech TAIL (`NPCID.LeechTail = 119`), packed in
+    /// `assets.rs`'s `STATIC_SHEET_NAMES` (the AUDIT 3 follow-up row).
     pub(crate) leech_tail: Option<BgTex>,
 }
 
@@ -915,9 +978,9 @@ impl NpcAssets {
 
 /// F459 c2083 (a16-015) — the Leech segment sheet (`NPCID.LeechHead/Body/
 /// Tail = 117/118/119`, `NPCID.cs:11305-11309`), keyed per kind exactly as
-/// `TextureAssets.Npc[type]` (`Main.cs:26089`). The head sheet is the
-/// fallback while NPC_119's packing row is pending in `assets.rs` (NPC_118
-/// is packed).
+/// `TextureAssets.Npc[type]` (`Main.cs:26089`). NPC_119 is packed in
+/// `assets.rs`'s `STATIC_SHEET_NAMES`; the `.or(head)` tail chain stays as a
+/// decode-failure guard only.
 fn leech_sheet(assets: &NpcAssets, kind: NpcKind) -> Option<&BgTex> {
     match kind {
         NpcKind::LeechHead => assets.leech.as_ref(),
@@ -929,9 +992,9 @@ fn leech_sheet(assets: &NpcAssets, kind: NpcKind) -> Option<&BgTex> {
 
 /// F459 c2085 (a16-218) — `TextureAssets.Npc[247]`/`[248]` per Golem fist
 /// (`NPCID.GolemFistLeft/Right = 247/248`, `NPCID.cs:11565-11567`; the
-/// generic draw keys the sheet on `type`, `Main.cs:26089`). The right
-/// fist's own NPC_248 sheet is still pending in `assets.rs`, so it falls
-/// back to NPC_247 until the packing row lands.
+/// generic draw keys the sheet on `type`, `Main.cs:26089`). NPC_248 is packed
+/// in `assets.rs`'s `STATIC_SHEET_NAMES`; the `.or(NPC_247)` fallback stays as
+/// a decode-failure guard only.
 fn golem_fist_sheet(assets: &NpcAssets, kind: NpcKind) -> Option<&BgTex> {
     if kind == NpcKind::GolemFistRight {
         assets
@@ -954,11 +1017,11 @@ fn npc_tex(atlas: &Atlas, name: &str) -> Option<BgTex> {
     sky_tex(atlas, name, None)
 }
 
-/// `npc_tex` for a retail sheet whose `assets.rs` packing row is still in
-/// flight (F459 c2082/c2083/c2085: `Arm_Bone`, `Arm_Bone_3`, `NPC_119`,
-/// `NPC_248`). Returns `None` while the name is absent from
-/// `STATIC_SHEET_NAMES` (no debug-assert trip); once the packing row lands
-/// it resolves through the normal `npc_tex` path.
+/// `npc_tex` for a retail sheet looked up by name in `STATIC_SHEET_NAMES`.
+/// Every AUDIT 3 follow-up row (`Wraith_Eyes`, `Eye_Laser`, `Arm_Bone`,
+/// `Arm_Bone_3`, `NPC_119`, `NPC_248`, `Extra_289`) is packed now, so the
+/// lookups resolve through the normal `npc_tex` path; the membership guard
+/// only keeps a future un-packed name from tripping the debug assert.
 fn npc_tex_if_packed(atlas: &Atlas, name: &str) -> Option<BgTex> {
     if crate::assets::STATIC_SHEET_NAMES.contains(&name) {
         npc_tex(atlas, name)
@@ -1508,7 +1571,10 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dd2_ogres_t3: npc_tex(atlas, "NPC_577"),
         tavern: npc_tex(atlas, "NPC_550"),
         crystal: npc_tex(atlas, "NPC_548"),
+        glow_crystal: npc_tex(atlas, "Glow_239"),
+        extra_89: npc_tex(atlas, "Extra_89"),
         cultist: npc_tex(atlas, "NPC_439"),
+        extra_30: npc_tex(atlas, "Extra_30"),
         tower_stardust: npc_tex(atlas, "NPC_493"),
         tower_nebula: npc_tex(atlas, "NPC_507"),
         tower_solar: npc_tex(atlas, "NPC_517"),
@@ -7641,6 +7707,349 @@ fn slime_self_color_tint(k: [u8; 4], light: [f32; 3]) -> [f32; 4] {
 // arm — so a duplicate is a hard error here. c2113 (a16-032): this attribute
 // used to sit on `draw_npc_health_bars`, leaving `draw_npcs`'s 42 duplicate
 // kinds as warnings; the dead arms were removed and the guard moved here.
+/// `Main.cs:24456-24577` (`else if (type == 548)`) — the Eternia Crystal's
+/// dedicated draw: `Bottom` anchor, `origin = (fw/2 - 1, fh/2 + 38)`, the two
+/// 4-copy pulsing halo rings (`num122 = 0.625 + sin(t·TAU·0.75 [+PI])·0.125`,
+/// additive `A = 0`), the `ai[1] == 2` flash and the `alpha < 255`
+/// `GlowMask[239]` / `Extra[89]` rune pass. `Filters.Scene["CrystalWin"]`
+/// (`:24505-24514`) has no port scene-filter hook (deviation).
+#[allow(clippy::too_many_arguments)]
+fn draw_eternia_crystal(
+    r: &mut SpriteRenderer,
+    n: &Npc,
+    assets: &NpcAssets,
+    tex: &BgTex,
+    tint: [f32; 4],
+    anim_time: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let mut quads = 0u32;
+    let (w, h) = n.size();
+    let scale = n.scale;
+    // `vector24 = rCurrentNPC.Bottom - screenPos`.
+    let bottom = [n.x + w, n.y + h];
+    // `origin14 = rectangle11.Size() / 2f; origin14.Y += 30f; origin14.Y += 8f;
+    // origin14.X--;` on the full 40x40 `Frame()` (`npcFrameCount[548]` = 1).
+    let origin = [(tex.w * 0.5 - 1.0) * scale, (tex.h * 0.5 + 38.0) * scale];
+    let size = [tex.w * scale, tex.h * scale];
+    // `spriteEffects ^ SpriteEffects.FlipHorizontally`, where `spriteEffects`
+    // is the generic flip on `spriteDirection == 1` (`Main.cs:23566-23570`).
+    let flip = n.sprite_dir != 1;
+    let uv = flip_uv(tex.uv, flip);
+    let rot = n.rotation;
+    let global = anim_time % 3600.0;
+    // `num46 + num47 + gfxOffY` (0 + 0 + gfxOffY for 548).
+    let gfx = n.gfx_off_y + npc_anchor_nudge(n);
+    let tau = std::f32::consts::TAU;
+    // Rear halo: 4 copies, `num122 = 0.625 + sin(t·TAU·0.75 + PI)·0.125`,
+    // colour `alpha3` with `A = 0` (additive) `* (1 - num122)`.
+    let pulse_rear = 0.625 + (global * tau * 0.75 + std::f32::consts::PI).sin() * 0.125;
+    for i in 0..4u32 {
+        let a = i as f32 / 4.0 * tau;
+        let (sa, ca) = a.sin_cos();
+        let k = 1.0 - pulse_rear;
+        let col = [tint[0] * k, tint[1] * k, tint[2] * k, 0.0];
+        push_centered(
+            r,
+            [
+                bottom[0] + ca * 4.0 * pulse_rear,
+                bottom[1] + gfx + sa * 4.0 * pulse_rear,
+            ],
+            size,
+            origin,
+            uv,
+            col,
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+    }
+    // The body: `Draw(value31, vector24, rectangle11, alpha3, rotation,
+    // origin14, scale, spriteEffects ^ FlipHorizontally, 0f)`.
+    push_centered(r, bottom, size, origin, uv, tint, rot, camera, zoom, screen);
+    quads += 1;
+    // `ai[1] == 2`: the white flash (`new Color(1,1,1,0) * min(1, ai[0]/120)`).
+    if n.ai[1] == 2.0 {
+        let num126 = (n.ai[0] / 120.0).min(1.0);
+        push_centered(
+            r,
+            bottom,
+            size,
+            origin,
+            uv,
+            [num126, num126, num126, 0.0],
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+    }
+    // Front halo: 4 copies, `num122 = 0.625 + sin(t·TAU·0.75)·0.125`,
+    // colour `* 0.3 * (1 - num122)`, `A = 0`.
+    let pulse_front = 0.625 + (global * tau * 0.75).sin() * 0.125;
+    for i in 0..4u32 {
+        let a = i as f32 / 4.0 * tau;
+        let (sa, ca) = a.sin_cos();
+        let k = 0.3 * (1.0 - pulse_front);
+        let col = [tint[0] * k, tint[1] * k, tint[2] * k, 0.0];
+        push_centered(
+            r,
+            [
+                bottom[0] + ca * 4.0 * pulse_front,
+                bottom[1] + gfx + sa * 4.0 * pulse_front,
+            ],
+            size,
+            origin,
+            uv,
+            col,
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+    }
+    // `if (rCurrentNPC.alpha < 255)`: the GlowMask[239] and Extra[89] rune.
+    if n.alpha < 255 {
+        let num128 = (global % 3.0) / 3.0;
+        let mut num129 = num128;
+        if num129 > 0.5 {
+            num129 = 1.0 - num128;
+        }
+        if num129 < 0.0 {
+            num129 = 0.0;
+        }
+        let num130 = (num128 + 0.5) % 1.0;
+        let mut num131 = num130;
+        if num131 > 0.5 {
+            num131 = 1.0 - num130;
+        }
+        if num131 < 0.0 {
+            num131 = 0.0;
+        }
+        // `position21 = vector24 + new Vector2(0f, -40f)`.
+        let pos21 = [bottom[0], bottom[1] - 40.0];
+        // `color28 = new Color(140, 50, 255, 0) * 0.6f`.
+        let color28 = [140.0 / 255.0 * 0.6, 50.0 / 255.0 * 0.6, 0.6, 0.0];
+        if let Some(pre) = assets.glow_crystal.as_ref() {
+            let guv = flip_uv(pre.uv, flip);
+            let gorigin = [pre.w * 0.5, pre.h * 0.5];
+            let mut draw_pre =
+                |r: &mut SpriteRenderer, quads: &mut u32, sc: f32, col: [f32; 4]| {
+                    push_centered(
+                        r,
+                        pos21,
+                        [pre.w * sc, pre.h * sc],
+                        [gorigin[0] * sc, gorigin[1] * sc],
+                        guv,
+                        col,
+                        rot,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    *quads += 1;
+                };
+            draw_pre(r, &mut quads, scale * 0.75, color28);
+            draw_pre(
+                r,
+                &mut quads,
+                scale * 0.75 * (1.0 + num128 * 0.75),
+                [
+                    color28[0] * num129,
+                    color28[1] * num129,
+                    color28[2] * num129,
+                    0.0,
+                ],
+            );
+            draw_pre(
+                r,
+                &mut quads,
+                scale * 0.75 * (1.0 + num130 * 0.75),
+                [
+                    color28[0] * num131,
+                    color28[1] * num131,
+                    color28[2] * num131,
+                    0.0,
+                ],
+            );
+        }
+        if let Some(rune) = assets.extra_89.as_ref() {
+            // `scale6 = new Vector2(0.75f, 1f + num122) * 1.5f` with
+            // `num122 = 1f + num130 * 0.75f`.
+            let sx = 0.75 * 1.5;
+            let mut sy = (1.0 + (1.0 + num130 * 0.75)) * 1.5;
+            if n.dont_take_damage_from_hostiles {
+                sy *= 0.6;
+            }
+            // `position21.Y -= 6f`.
+            let pos = [bottom[0], bottom[1] - 46.0];
+            let ruv = flip_uv(rune.uv, flip);
+            let ro = [rune.w * 0.5, rune.h * 0.5];
+            push_centered(
+                r,
+                pos,
+                [rune.w * sx, rune.h * sy],
+                [ro[0] * sx, ro[1] * sy],
+                ruv,
+                [
+                    color28[0] * num131,
+                    color28[1] * num131,
+                    color28[2] * num131,
+                    0.0,
+                ],
+                rot + std::f32::consts::FRAC_PI_2,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+            let lerp = |a: f32, b: f32| a + (b - a) * 0.5;
+            push_centered(
+                r,
+                pos,
+                [rune.w * 1.5, rune.h * 1.5],
+                [ro[0] * 1.5, ro[1] * 1.5],
+                ruv,
+                [
+                    lerp(color28[0], 1.0),
+                    lerp(color28[1], 1.0),
+                    lerp(color28[2], 1.0),
+                    lerp(color28[3], 1.0),
+                ],
+                rot + std::f32::consts::FRAC_PI_2,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+        }
+    }
+    quads
+}
+
+/// `Main.cs:25067-25146` (`case 439/440`) — the Lunatic Cultist's `Extra[30]`
+/// overlays drawn AHEAD of the body: the oldPos trail (`ai[0] == -1 && ai[1] in
+/// [320, 960)` → 6 copies, `ai[0] == 1` → 4 copies, step 2 from 1, `A = 100`,
+/// fade `(num323 - i) / num323`) and the `ai[0] == 5` four-copy radius-70
+/// ring. The rect is the `row >= 4` / upper half of `Extra[30]`.
+#[allow(clippy::too_many_arguments)]
+fn draw_cultist_extra(
+    r: &mut SpriteRenderer,
+    n: &Npc,
+    extra_30: &BgTex,
+    c: [f32; 3],
+    fade: f32,
+    rot: f32,
+    flip: bool,
+    tex_w: f32,
+    frame_h: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let mut quads = 0u32;
+    let (w, h) = n.size();
+    let scale = n.scale;
+    let half = [tex_w * 0.5, frame_h * 0.5];
+    let row = if n.frame() >= 4 { 1u32 } else { 0u32 };
+    let ew = extra_30.w;
+    let eh = extra_30.h * 0.5;
+    let euv = flip_uv(strip_row_uv(extra_30, 2, row), flip);
+    // `num46 + num47 + gfxOffY`.
+    let nudge = npc_anchor_nudge(n) + n.gfx_off_y;
+    let mut amount10 = 0.0f32;
+    let mut num323 = 0i32;
+    let mut num324 = 0i32;
+    let mut num325 = 0i32;
+    if n.ai[0] == -1.0 {
+        if n.ai[1] >= 320.0 && n.ai[1] < 960.0 {
+            amount10 = 0.5;
+            num323 = 6;
+            num324 = 2;
+            num325 = 1;
+        }
+    } else if n.ai[0] == 1.0 {
+        amount10 = 0.5;
+        num323 = 4;
+        num324 = 2;
+        num325 = 1;
+    }
+    let white = [1.0f32, 1.0, 1.0];
+    let mut i = num325;
+    while i < num323 {
+        let k = (num323 - i) as f32 / num323 as f32;
+        let col = [
+            (c[0] + (white[0] - c[0]) * amount10) * fade * k,
+            (c[1] + (white[1] - c[1]) * amount10) * fade * k,
+            (c[2] + (white[2] - c[2]) * amount10) * fade * k,
+            100.0 / 255.0,
+        ];
+        let op = n.old_pos[i as usize];
+        let pos = [
+            op.x + w * 0.5 - ew * scale * 0.5 + half[0] * scale,
+            op.y + h * 0.5 - eh * scale * 0.5 + half[1] * scale + nudge,
+        ];
+        push_centered(
+            r,
+            pos,
+            [ew * scale, eh * scale],
+            [half[0] * scale, half[1] * scale],
+            euv,
+            col,
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+        i += num324;
+    }
+    let mut num327 = 0i32;
+    let mut num328 = 0.0f32;
+    let mut num329 = 0.0f32;
+    if n.ai[0] == 5.0 && n.ai[1] >= 0.0 && n.ai[1] < 30.0 {
+        num327 = 4;
+        num328 = 1.0 - (n.ai[1] / 30.0 * std::f32::consts::PI).cos();
+        num328 /= 2.0;
+        num329 = 70.0;
+    }
+    let (cx, cy) = n.center();
+    for j in 0..num327 {
+        let a = j as f32 / num327 as f32 * std::f32::consts::TAU + rot;
+        let (sa, ca) = a.sin_cos();
+        let k = 1.0 - num328;
+        let col = [
+            (c[0] + (white[0] - c[0]) * amount10) * fade * k,
+            (c[1] + (white[1] - c[1]) * amount10) * fade * k,
+            (c[2] + (white[2] - c[2]) * amount10) * fade * k,
+            fade * k,
+        ];
+        // `position32 = Center + rotvec * 70 * num328`; the `- frame*scale/2
+        // + halfSize*scale` pair cancels (frame == halfSize * 2).
+        let pos = [cx + ca * num329 * num328, cy + sa * num329 * num328 + nudge];
+        push_centered(
+            r,
+            pos,
+            [ew * scale, eh * scale],
+            [half[0] * scale, half[1] * scale],
+            euv,
+            col,
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+    }
+    quads
+}
+
 #[deny(unreachable_patterns)]
 pub(crate) fn draw_npcs(
     r: &mut SpriteRenderer,
@@ -7983,9 +8392,9 @@ pub(crate) fn draw_npcs(
             // three distinct Leech sheets (`NPCID.LeechHead/Body/Tail =
             // 117/118/119`, `NPCID.cs:11305-11309`); the generic draw keys
             // `TextureAssets.Npc[type]` on the type (`Main.cs:26089`).
-            // NPC_118 is packed; NPC_119's packing row is still pending in
-            // `assets.rs`, and the body/tail fall back to the head sheet
-            // while their own sheet is `None` (the old shared-sheet draw).
+            // NPC_117/118/119 are all packed in `assets.rs`'s
+            // `STATIC_SHEET_NAMES`; the body/tail still fall back to the head
+            // sheet when their own field is `None` (decode-failure guard).
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => {
                 boss_draw(leech_sheet(assets, n.kind), 1, n, w, h)
             }
@@ -8265,16 +8674,20 @@ pub(crate) fn draw_npcs(
                     [n.x + w * 0.5 - 9.0, n.y + h * 0.5 - fh * 0.5],
                 )
             }
-            // The crystal: the NPC_548 strip over the 40x40 frames.
+            // The crystal: a single 40x40 frame (`Main.npcFrameCount[548]` = 1).
+            // The body itself is drawn by the dedicated `Main.cs:24456-24577`
+            // block (`draw_eternia_crystal`: Bottom anchor, origin
+            // `(fw/2 - 1, fh/2 + 38)`, the pulsing 4+4 halos and the
+            // `alpha < 255` GlowMask[239]/Extra[89] pass) further below.
             NpcKind::DD2EterniaCrystal => (
                 assets.crystal.as_ref(),
                 assets.crystal.as_ref().map_or(40.0, |t| t.h),
                 [40.0, 40.0],
-                [n.x, n.y],
+                [n.x + w - 19.0, n.y + h - 58.0],
             ),
             // The Lunatic Cultist: NPC_439's sixteen 46x64 rows
             // (`Main.npcFrameCount[439]` = 16, `Main.cs:2047-2119`; the dedicated
-            // arm `Main.cs:24519-24584` draws the frame at `Center` with
+            // arm `Main.cs:25067-25146` draws the frame at `Center` with
             // `origin = halfSize`). The v1 stood him on NPC_422's
             // (LunarTowerVortex) 174x364 art with a 130x270 quad — the bug
             // was a TOWER sprite attacking.
@@ -8285,7 +8698,13 @@ pub(crate) fn draw_npcs(
                     assets.cultist.as_ref(),
                     fh,
                     [fw, fh],
-                    [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+                    // `Main.cs:25142-25145`: `Center - frame*scale/2 +
+                    // halfSize*scale + (0, num46 + num47 + gfxOffY)` with
+                    // `halfSize = frame/2` (the arm excludes the generic shift).
+                    [
+                        n.x + w * 0.5 - fw * 0.5,
+                        n.y + h * 0.5 - fh * 0.5 + npc_anchor_nudge(n) + n.gfx_off_y,
+                    ],
                 )
             }
             // The four pillars: `Main.cs:24159-24263`'s dedicated arm
@@ -10782,6 +11201,15 @@ pub(crate) fn draw_npcs(
         } else {
             (size, uv)
         };
+        // `Main.cs:24456-24577` (`else if (type == 548)`): the Eternia Crystal
+        // is a dedicated draw (Bottom anchor, 4+4 pulsing halos, ai[1]==2
+        // flash, alpha<255 glow/rune) — it replaces the generic body path.
+        if n.kind == NpcKind::DD2EterniaCrystal {
+            quads += draw_eternia_crystal(
+                r, n, assets, tex, tint, anim_time, camera, zoom, screen,
+            );
+            continue;
+        }
         // fix12-boss-draw — the C# `DrawNPCDirect` extras drawn AHEAD of the
         // body quad. The Skeletron Prime limbs' two arm bones
         // (`Main.cs:22786-22824`, the `aiStyle 33..36` block): each limb
@@ -11321,6 +11749,26 @@ pub(crate) fn draw_npcs(
         } else {
             None
         };
+        // `Main.cs:25067-25146` (`case 439/440`): the Lunatic Cultist's
+        // `Extra[30]` oldPos trail and `ai[0] == 5` ring, drawn before the body.
+        if n.kind == NpcKind::AncientCultist {
+            if let Some(extra) = assets.extra_30.as_ref() {
+                quads += draw_cultist_extra(
+                    r,
+                    n,
+                    extra,
+                    c,
+                    fade,
+                    n.rotation,
+                    flip_dir > 0,
+                    tex.w,
+                    frame_h,
+                    camera,
+                    zoom,
+                    screen,
+                );
+            }
+        }
         // F533 c2110 (a16-099) — `Main.cs:26007-26041` (`case 685`): the
         // BoundTownSlimeOld's oldPos[9] jelly wobble + grounded X snap.
         if n.kind == NpcKind::BoundTownSlimeOld {
@@ -12177,7 +12625,7 @@ mod anchor_tests {
             leech_sheet(&a, NpcKind::LeechBody).unwrap(),
             a.leech_body.as_ref().unwrap()
         ));
-        // NPC_119's packing row is pending: the tail falls back to the head.
+        // NPC_119 is packed; a None tail still falls back to the head sheet.
         assert!(std::ptr::eq(
             leech_sheet(&a, NpcKind::LeechTail).unwrap(),
             a.leech.as_ref().unwrap()
@@ -12200,7 +12648,7 @@ mod anchor_tests {
             golem_fist_sheet(&a, NpcKind::GolemFistLeft).unwrap(),
             a.golem_fist.as_ref().unwrap()
         ));
-        // NPC_248 pending: the right fist falls back to NPC_247.
+        // NPC_248 is packed; a None right fist still falls back to NPC_247.
         assert!(std::ptr::eq(
             golem_fist_sheet(&a, NpcKind::GolemFistRight).unwrap(),
             a.golem_fist.as_ref().unwrap()

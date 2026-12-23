@@ -3771,26 +3771,15 @@ fn death_bursts(
             }
         }
         // `:77273-77340` — the 9/503 else-branch: 10× (503 → 40, vel/=2)
-        // dust-58 speed vel×0.1 alpha 150 scale 1.2; 3× (503 → 2) gore
-        // rows: the Next(16,18) type draw is UNCONDITIONAL (`:77321`), the
-        // 503 only overrides the RESULT to 16 (`:77324`) — g16's
-        // `kill9_503_gores` rolls-then-overrides the same way; then kicks.
+        // dust-58 speed vel×0.1 alpha 150 scale 1.2; the 3× (503 → 2) gores
+        // (`:77319-77326`) are `gore_death_arms`'s STARFURY / 503 rows
+        // (`kill9_503_gores`, which draws Next(16,18) then overrides 503 to
+        // 16) — the live gore body carries the draws, no census here.
         9 | 503 => {
-            let (count, gores) = if s.kind == 503 { (40, 2) } else { (10, 3) };
+            let count = if s.kind == 503 { 40 } else { 10 };
             let vel = if s.kind == 503 { s.vel / 2.0 } else { s.vel };
             for _ in 0..count {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 58, vel.x * 0.1, vel.y * 0.1, 150, Color::default(), 1.2);
-            }
-            // MERGER DROP (346 §2c hunk 25): the 9's gores are g16's STARFURY
-            // row (×3) - live body carries the draws. The 503 is UNROWED in
-            // g16: its 2 rows keep the census INCLUDING the unconditional
-            // Next(16,18) roll-then-override (the 16c7e9d8a stream fix).
-            if s.kind == 503 {
-                for _ in 0..gores {
-                    let _ = rng.next_range(16, 18);
-                    let _ = rng.next_range(10, 31);
-                    let _ = rng.next_range(-20, 21);
-                }
             }
         }
         // `:77276-77327` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
@@ -3830,26 +3819,11 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
                 num += 0.25;
             }
-            // `:77296-77303` — the 7 gores are gated on the int-truncated
-            // padded-screen hitbox (`CenteredRectangle(screenPosition + size/2,
-            // size + 400)`: left/top = screenPosition − 200). Same predicate as
-            // `ProjectilePool::trail_on_screen`; an off-screen death skips the
-            // whole 4-draw ×7 block.
-            let rx = (ctx.screen_position.x - 200.0) as i32;
-            let ry = (ctx.screen_position.y - 200.0) as i32;
-            let rw = (ctx.screen_size.x + 400.0) as i32;
-            let rh = (ctx.screen_size.y + 400.0) as i32;
-            let hx = s.pos.x as i32;
-            let hy = s.pos.y as i32;
-            let on_screen = hx < rx + rw && hx + s.w > rx && hy < ry + rh && hy + s.h > ry;
-            if on_screen {
-                for _ in 0..7 {
-                    let _ = rng.next_float();
-                    let _ = rng.next_from_slice(&[16, 17, 17, 17, 17, 17, 17, 17]);
-                    let _ = rng.next_range(10, 31);
-                    let _ = rng.next_range(-20, 21);
-                }
-            }
+            // `:77296-77303` — the screen-gated 7 star gores are
+            // `gore_death_arms`'s NATURAL_FALLING_STAR arm (`kill12_star_gores`,
+            // gated on `trail_on_screen`: the same int-truncated padded-screen
+            // `CenteredRectangle(screenPosition + size/2, size + 400)` test) —
+            // the live gore body carries the 4-draw ×7 block, no census here.
             // (The C# `damage < 100` block (`:77328-77337`) never runs: the
             // only live type-12 spawn passes damage 1000, `:54042`.)
         }
@@ -4162,6 +4136,7 @@ fn death_bursts(
                         d.scale *= ramp;
                         d.fade_in = (0.6 + rng.next_float() * 0.4) * ramp;
                         d.no_light = true;
+                        d.no_light_emittance = true; // `:72596` noLightEmittance = (noLight = true)
                     }
                 }
             }
@@ -4172,12 +4147,14 @@ fn death_bursts(
                 d.velocity = next_vector2_circular(rng, 1.0, 1.0) * 1.5;
                 d.scale = 1.2 + rng.next_float() * 0.5;
                 d.no_light = true;
+                d.no_light_emittance = true; // `:72606`
                 d.velocity += s.vel * 0.01;
                 d.position += d.velocity * rng.next_range(1, 16) as f32;
                 let idx = dust.new_dust_direct(rng, ctx, world, s.pos, s.w, s.h, 15, 0.0, 0.0, 100, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
                 d.velocity *= 1.2;
                 d.no_light = true;
+                d.no_light_emittance = true; // `:72614`
                 d.velocity += s.vel * 0.01;
                 d.scale *= 0.8 + rng.next_float() * 0.2;
                 d.position += d.velocity * rng.next_range(1, 16) as f32;
@@ -6053,6 +6030,27 @@ mod tests {
         assert!(active.iter().all(|d| d.position == center));
     }
 
+    /// c18863-c18865 — the 873 Prismatic Bolt enrage gate in a remix world
+    /// reads the sticky `world.empress_rage_mode` latch
+    /// (`NPC.ShouldEmpressBeEnraged`, `NPC.cs:46486-46512`): day_time alone
+    /// does not enrage a remix world; the latch picks the OurFavoriteColor
+    /// lerp (`Projectile.cs:46375-46383`).
+    #[test]
+    fn w4_g65_the_873_remix_enrage_reads_the_empress_latch() {
+        let mut remix = world();
+        remix.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut s = snap(873);
+        s.ai1 = 0.25;
+        let mut calm = DustPool::new();
+        drain(&[s], &mut calm, &mut UnifiedRandom::new(7), &ctx(), &remix);
+        remix.empress_rage_mode = true;
+        let mut enraged = DustPool::new();
+        drain(&[s], &mut enraged, &mut UnifiedRandom::new(11), &ctx(), &remix);
+        let c0 = calm.slots().iter().find(|d| d.active && d.alpha == 100).unwrap().color;
+        let c1 = enraged.slots().iter().find(|d| d.active && d.alpha == 100).unwrap().color;
+        assert_ne!(c0, c1, "remix day_time alone is calm; the latch is enraged");
+    }
+
     /// The 659 spirit-flame ring: gated ai[0] >= 0; 30 dust-27 (15 ring at
     /// the centre + 15 scatter) + 10 dust-31, all noGravity. ai[0] < 0 →
     /// nothing.
@@ -7418,9 +7416,10 @@ mod tests {
         }
     }
 
-    /// The 1023/312: 40 dust-31 / 30 dust-31 + 40 dust-6 = 70; determinism
-    /// over the dust-only arms (the gores are `gore_death_arms`'s
-    /// `barrel_gores` / `kill312_gores`).
+    /// The 1023/312: 40 dust-31 (+ the 7 dust-267 of the barrel explosion
+    /// orchestrator, c18894) / 30 dust-31 + 40 dust-6 = 70; determinism over
+    /// the dust-only arms (the gores are `gore_death_arms`'s `barrel_gores` /
+    /// `kill312_gores`).
     #[test]
     fn w4_g65_the_1023_312_bursts() {
         let w = world();
@@ -7428,8 +7427,9 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         drain(&[snap(1023)], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.len(), 40);
-        assert!(active.iter().all(|d| d.dust_type == 31));
+        assert_eq!(active.iter().filter(|d| d.dust_type == 31).count(), 40);
+        assert_eq!(active.iter().filter(|d| d.dust_type == 267).count(), 7);
+        assert_eq!(active.len(), 47);
         let mut dust2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(7);
         drain(&[snap(1023)], &mut dust2, &mut rng2, &ctx(), &w);
@@ -7569,33 +7569,25 @@ mod tests {
         assert_eq!(active.iter().filter(|d| d.dust_type == 57).count(), 0);
     }
 
-    /// The 503 star's gore census draws `Next(16,18)` UNCONDITIONALLY: the
-    /// C# `:75729-75733` rolls `num726 = Main.rand.Next(16, 18)` first and
-    /// only then OVERRIDES the value to 16 for the 503 — the draw is not
-    /// skipped (g16's `kill9_503_gores` ports the same roll-then-override).
-    /// Two 503 gores therefore cost 2 type draws + 2 kick pairs, exactly
-    /// like the 9's three. A census that gates the draw on `kind != 503`
-    /// lands 2 steps behind the C# stream.
+    /// The 503 star's two gores (`:77319-77326`) are `gore_death_arms`'s
+    /// `kill9_503_gores(…, 2, true, …)` (which draws `Next(16,18)`
+    /// unconditionally then overrides to 16); the dust lane no longer
+    /// censuses them: the drain spends ONLY the 40 dust-58 internals.
     #[test]
     fn w4_g65_the_503_gore_census_draws_the_type_it_overrides() {
         let w = world();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
         drain(&[snap(503)], &mut dust, &mut rng, &ctx(), &w);
-        // The twin: the 40 spawns at the halved velocity, then the two
-        // gore rows each taking the type draw (overridden) + the kicks.
+        // The 40 spawns at the halved velocity, no gore census draws.
         let mut witness = DustPool::new();
         let mut wrng = UnifiedRandom::new(7);
         let vel = Vec2::new(4.0, -2.0) / 2.0;
         for _ in 0..40 {
             witness.new_dust(&mut wrng, &ctx(), &w, Vec2::new(100.0, 100.0), 10, 10, 58, vel.x * 0.1, vel.y * 0.1, 150, Color::default(), 1.2);
         }
-        for _ in 0..2 {
-            let _ = wrng.next_range(16, 18);
-            let _ = wrng.next_range(10, 31);
-            let _ = wrng.next_range(-20, 21);
-        }
-        assert_eq!(rng, wrng, "the 503 takes BOTH overridden type draws");
+        assert_eq!(rng, wrng, "the 503 drain spends only the 40 dust internals");
+        assert_eq!(dust.slots(), witness.slots());
     }
 
     /// The 283 venom: 30 dust-171 (three 10-loops), all noGravity fadeIn

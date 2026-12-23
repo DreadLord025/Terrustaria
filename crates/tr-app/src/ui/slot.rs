@@ -3353,14 +3353,17 @@ mod tests {
 
     /// c2594 — `ItemSlot.cs:2862-2871`: the 5644 scrying orb forces
     /// `frameCounterOverride = 0` outside context 31; context 31 (`UIItemIcon`,
-    /// `UIItemIcon.cs:24`) reads the live `DrawAnimation` frame (its
-    /// `Main.rand` state machine is unported, `item.rs:1531`, so it stays
-    /// frame 0 here), and the ordinary `DrawAnimationVertical` set is live in
-    /// every context.
+    /// `UIItemIcon.cs:24`) reads the live `DrawAnimationScryingOrb` frame
+    /// ([`update_item_animations`]), and the ordinary `DrawAnimationVertical`
+    /// set is live in every context.
     #[test]
     fn c2594_the_5644_context_31_frame_rule_and_live_pulse() {
         assert_eq!(item_anim_frame_ctx(5644, 63, 13), Some(0), "override 0");
-        assert_eq!(item_anim_frame_ctx(5644, 63, 31), Some(0), "unported orb state");
+        assert_eq!(
+            item_anim_frame_ctx(5644, 63, 31),
+            Some(scrying_orb_frame()),
+            "live DrawAnimationScryingOrb frame"
+        );
         assert_eq!(item_anim_frame_ctx(3580, 6, 31), Some(1));
         assert_eq!(item_anim_frame_ctx(3580, 6, 13), Some(1));
         // The live pulse (`UIItemIcon`'s seam, `draw_item_icon_32_pulse`)
@@ -3373,6 +3376,47 @@ mod tests {
         };
         assert_eq!(item_anim_tick(pulse), 66);
         assert_eq!(item_anim_frame_ctx(3580, item_anim_tick(pulse), 31), Some(3));
+    }
+
+    /// c23219 — `DrawAnimationScryingOrb` (`DrawAnimationScryingOrb.cs:21-66`):
+    /// `TicksPerFrame = 7`, `FrameCount = 9`; the first state flip fires on the
+    /// 7th `Update`, `Moving` walks `Frame += _dir` with wraparound
+    /// (`>= 9` → 1, `<= 0` → 8), `FrozenCenter` draws frame 0, and only the
+    /// state transitions draw `Main.rand` (`Next(3,9)`, `Next(4)`, `Next(4)`,
+    /// `Next(7,10)`).
+    #[test]
+    fn c23219_the_scrying_orb_state_machine_walks_frames() {
+        let mut rng = tr_core::UnifiedRandom::new(12345);
+        let mut orb = ScryingOrbAnim {
+            state: 0,
+            next_state_counter: 0,
+            dir: 1,
+            frame: 0,
+            frame_counter: 0,
+        };
+        for _ in 0..6 {
+            orb.update(&mut rng);
+        }
+        assert_eq!(orb.frame_counter, 6, "6 ticks < TicksPerFrame 7");
+        assert_eq!(orb.state, 0);
+        // 7th tick: FrameCounter resets, --_nextStateCounter (-1) <= 0, the
+        // Moving arm draws Next(4) + Next(7, 10).
+        orb.update(&mut rng);
+        assert_eq!(orb.frame_counter, 0);
+        assert!(orb.state == 1 || orb.state == 2, "Frozen arms");
+        assert!((7..10).contains(&orb.next_state_counter));
+        let mut seen_nonzero = false;
+        for _ in 0..4000 {
+            orb.update(&mut rng);
+            if orb.state == 2 {
+                assert_eq!(orb.frame_y(), 0, "FrozenCenter draws frame 0");
+            }
+            assert!(orb.frame_y() < 9, "0..FrameCount");
+            if orb.frame_y() > 0 {
+                seen_nonzero = true;
+            }
+        }
+        assert!(seen_nonzero, "the orb walks frames 1..8 while Moving");
     }
 
     /// c2592 — `ItemSlot.cs:2955-2961`: the third `DrawItemIcon` tail —

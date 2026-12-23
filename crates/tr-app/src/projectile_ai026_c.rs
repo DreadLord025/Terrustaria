@@ -910,7 +910,8 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
     if !p.tile_collide {
         // `:17476`'s gate - no tile pass, just the integrate (the
         // fly-out arm's `tileCollide = false` tick).
-        p.pos += crate::projectile_wet::free_move_velocity(p);
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     // `:17479-17487` - `flag6`: projPet starts false, the owner's feet

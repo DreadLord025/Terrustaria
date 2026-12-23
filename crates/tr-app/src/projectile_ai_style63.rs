@@ -17,7 +17,7 @@
 //! data.rs:4505, so the whip-tag gate already treats it as a summon shot).
 //! This module landed UNWIRED (the d5 / `npc_ai_style25` precedent) and is
 //! now WIRED (the W4-d7 rows+wiring round): the 379 `proj_data` row + the
-//! dispatch's aiStyle-63 arm route here; [`spider_movement`] is the
+//! dispatch's aiStyle-63 arm route here; [`spider_movement_rng`] is the
 //! `HandleMovement` half and [`spider_kill_draws`] the retired death-hook
 //! shim (the census runs in the g65 death-dust lane).
 //! 379 is NOT `Main.projPet` (no `projPet[379]` write,
@@ -315,9 +315,12 @@ fn slope_apply(
 /// flagged-move `Main.rand.Next(3)` draw (`:17964`, see the module RNG
 /// contract), the type-379 bounce ([`spider_bounce`], `:18470-18480`), and
 /// `UpdatePosition`'s integrate (`:20460-20466`: `wetVelocity` while wet,
-/// `velocity` dry; 63 is not in the `:20456` skip list). `SwitchTiles` and
-/// the tile-cut loops are omitted (`CanCutTiles` excludes 379, `:15336-15342`,
-/// so neither body runs; the `Next(3)` draw still does).
+/// `velocity` dry; 63 is not in the `:20456` skip list). The tile-cut loops
+/// are omitted (`CanCutTiles` excludes 379, `:15336-15342`, so the bodies
+/// never run; the `Next(3)` draw still does); the `:17803-17806` per-step
+/// and `:19879-19884` tail `SwitchTiles(..., 4)` calls are parked on
+/// `wants_boulder_switches` for the world-sim drain (`flag4` is false for
+/// 379: it is not in `ForcePlateDetection`).
 pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     // `:17023` — `oldPosition = position` immediately before
     // `HandleMovement` (`:17025`): the AI (incl. StepUp) has already run, so
@@ -546,18 +549,6 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
     }
 }
 
-/// Legacy two-argument entry used by `projectile.rs`'s aiStyle-63 arm
-/// (`projectile.rs:42966`): the caller does not thread `rng` yet (a
-/// cross-file edit outside F055's files), so the blocked-move `Next(3)`
-/// draw lands on a throwaway stream. The draw changes no observable state
-/// for 379 (`CanCutTiles()` is false, `Projectile.cs:15329`); the pass
-/// stream slot is restored once the caller switches to
-/// [`spider_movement_rng`] with the `UpdateProjectiles` rng.
-pub fn spider_movement(p: &mut Projectile, world: &World) {
-    let mut scratch = tr_core::UnifiedRandom::new(0);
-    spider_movement_rng(p, world, &mut scratch);
-}
-
 /// `StatusNPC`'s type-379 arm (`Projectile.cs:11428-11431`): Venom (70)
 /// for `60 * Next(2,5)` ticks — ONE kept draw, unconditional.
 pub fn spider_status_npc(npc: &mut Npc, rng: &mut dyn DropRng) {
@@ -776,14 +767,15 @@ mod tests {
         assert_eq!(r.vel.y, 0.0, "1.5 <= 2 keeps the zeroed Y");
     }
 
-    /// W4-d7 wiring — `spider_movement`'s free integrate: a `tileCollide =
+    /// W4-d7 wiring — `spider_movement_rng`'s free integrate: a `tileCollide =
     /// false` slot steps straight forward (the `:17476` gate), no bounce.
     #[test]
     fn w4_d7_s63_the_movement_free_integrate() {
         let w = world();
         let mut p = spider(Vec2::new(100.0, 100.0), Vec2::new(3.0, 1.0));
         p.tile_collide = false;
-        spider_movement(&mut p, &w);
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut p, &w, &mut rng);
         assert_eq!(p.pos, Vec2::new(103.0, 101.0));
         assert_eq!(p.vel, Vec2::new(3.0, 1.0), "no tile pass — velocity holds");
     }
@@ -810,6 +802,26 @@ mod tests {
         assert_eq!(p.vel.y, 0.0);
         assert!((p.pos.x - 156.4).abs() < 1e-5, "160 + (−3.6)");
         assert_eq!(p.pos.y, 304.0);
+        assert_eq!(p.wants_boulder_switches.len(), 1, "the :19879 tail switch");
+        let req = p.wants_boulder_switches[0];
+        assert!((req.0 - 156.4).abs() < 1e-4 && req.1 == 304.0, "moved box");
+        assert_eq!((req.2, req.3, req.4, req.5, req.6), (160.0, 304.0, 14, 10, 4));
+    }
+
+    /// `:20460-20463` — a wet free move (`tileCollide = false`) integrates
+    /// the `:16775` pre-AI `wetVelocity` capture, not the post-AI velocity.
+    #[test]
+    fn w4_d7_s63_the_wet_free_move_integrates_the_capture() {
+        let w = world();
+        let mut p = spider(Vec2::new(100.0, 100.0), Vec2::new(3.0, 1.0));
+        p.tile_collide = false;
+        p.wet = true;
+        p.wet_capture = Some(Vec2::new(1.0, 0.5));
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(p.pos, Vec2::new(101.0, 100.5));
+        assert_eq!(p.vel, Vec2::new(3.0, 1.0), "velocity untouched");
+        assert!(rng.draws.is_empty());
     }
 
     /// F055/c1974 — the `!correctSlopeCollision` slope pass
@@ -956,5 +968,52 @@ mod tests {
         egg.kind = BABY_SPIDER;
         assert!(egg_hatch(&egg, 0, &mut rng).is_empty());
         assert!(rng.draws.is_empty());
+    }
+
+    /// `:17626-17713` + `:20460-20466` — a wet 379 runs the liquid arm: the
+    /// full-velocity `TileCollision` (free here) then the drag ×0.5 water /
+    /// ×0.25 honey / ×0.375 shimmer, and `UpdatePosition` integrates the
+    /// wetVelocity; the velocity itself is unchanged (no flag, no draw).
+    #[test]
+    fn w4_d7_s63_the_wet_arm_drags_into_the_integrate() {
+        let w = world();
+        for (honey, shimmer, want) in [
+            (false, false, Vec2::new(102.0, 101.0)),
+            (true, false, Vec2::new(101.0, 100.5)),
+            (false, true, Vec2::new(101.5, 100.75)),
+        ] {
+            let mut p = spider(Vec2::new(100.0, 100.0), Vec2::new(4.0, 2.0));
+            p.wet = true;
+            p.honey_wet = honey;
+            p.shimmer_wet = shimmer;
+            let mut rng = ScriptRng::with_rolls(&[]);
+            spider_movement_rng(&mut p, &w, &mut rng);
+            assert_eq!(p.vel, Vec2::new(4.0, 2.0), "free wet move keeps velocity");
+            assert_eq!(p.pos, want, "UpdatePosition adds wetVelocity");
+            assert!(rng.draws.is_empty(), "an unflagged wet move draws nothing");
+        }
+    }
+
+    /// `:17626-17713` + `:18470-18480` — a wet blocked move restores the
+    /// blocked axis raw (`wet_drag`), draws `Next(3)` on the changed
+    /// velocity, bounces `velocity` ×−0.6, and integrates the PRE-bounce
+    /// `wetVelocity` (`:20460-20463`): px 160 + 2 = 162.
+    #[test]
+    fn w4_d7_s63_the_wet_blocked_move_bounces_and_integrates_pre_bounce_wet_velocity() {
+        let mut w = world();
+        for ty in [19, 20] {
+            let idx = w.index(11, ty);
+            w.tiles[idx].kind = 1;
+            w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = spider(Vec2::new(160.0, 304.0), Vec2::new(6.0, 0.0));
+        p.wet = true;
+        let mut rng = ScriptRng::with_rolls(&[0]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "one Next(3) on the blocked wet move");
+        assert!((p.vel.x - (-3.6)).abs() < 1e-6, "6 × −0.6");
+        assert_eq!(p.vel.y, 0.0);
+        assert!((p.pos.x - 162.0).abs() < 1e-5, "160 + wetVelocity 2");
+        assert_eq!(p.pos.y, 304.0);
     }
 }

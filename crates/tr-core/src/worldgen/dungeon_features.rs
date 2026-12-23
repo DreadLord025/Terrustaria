@@ -34,7 +34,8 @@ use crate::world::World;
 
 use super::dungeon::HallSeed;
 use super::dungeon_room_content::{
-    is_considered_dungeon_wall, style_at, style_for_wall, DungeonTileSets, RoomStyle,
+    is_considered_dungeon_tile, is_considered_dungeon_wall, style_at, style_for_wall, DungeonTileSets,
+    RoomStyle,
 };
 
 /// `TileID.Spike` — the wooden dungeon spike.
@@ -820,7 +821,7 @@ fn solid_kind(kind: u16) -> bool {
     super::dungeon_room_content::CrackedSolidity(false).solid_kind(kind)
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:69957-69969`): active, solid,
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): active, solid,
 /// non-solid-top, not a half brick, no slope.
 fn solid(world: &World, x: i32, y: i32) -> bool {
     if !in_world(world, x, y, 0) {
@@ -885,7 +886,7 @@ fn can_hit(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
     }
 }
 
-/// `WorldGen.Place1x2Top` (`WorldGen.cs:46681-46704`): a lantern hanging under
+/// `WorldGen.Place1x2Top` (`WorldGen.cs:47138-47161`): a lantern hanging under
 /// a solid tile, two rows tall, `style * 36` into the sheet.
 fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !in_world(world, x, y, 0) || !in_world(world, x, y + 1, 0) {
@@ -909,7 +910,7 @@ fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     }
 }
 
-/// `WorldGen.PlaceChand` (`WorldGen.cs:52721-52800`): the 3x3 chandelier.
+/// `WorldGen.PlaceChand` (`WorldGen.cs:53260-53331`): the 3x3 chandelier.
 fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !in_world(world, x - 1, y, 0) || !in_world(world, x + 1, y + 2, 0) {
         return;
@@ -1026,18 +1027,26 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
     54
 }
 
-/// `DungeonGlobalLights.Lights_GenerateSwitch` (`DungeonGlobalLights.cs:187-211`):
+/// `DungeonGlobalLights.Lights_GenerateSwitch` (`DungeonGlobalLights.cs:161-211`):
 /// find a reachable spot below the light, place a switch (136), wire the
 /// L-shaped path to the light's tile and sometimes flip the light's frames
 /// (`Next(3) > 0`).
-fn lights_generate_switch(world: &mut World, x: i32, y: i32, r: &mut HallSeed) {
+fn lights_generate_switch(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    sets: &[DungeonTileSets],
+    r: &mut HallSeed,
+) {
+    let is_wall = |w: u16| is_considered_dungeon_wall(sets, 0, w, false);
+    let is_tile = |k: u16| is_considered_dungeon_tile(sets, 0, k, false);
     for _ in 0..1000 {
         let sx = x + r.range(0, 25) as i32 - 12;
         let sy = y + r.range(3, 21) as i32;
         if active(world, sx, sy)
             || active(world, sx, sy + 1)
-            || !is_dungeon_tile(kind_at(world, sx - 1, sy))
-            || !is_dungeon_tile(kind_at(world, sx + 1, sy))
+            || !is_tile(kind_at(world, sx - 1, sy))
+            || !is_tile(kind_at(world, sx + 1, sy))
             || !can_hit(world, sx, sy, x, y)
         {
             continue;
@@ -1046,10 +1055,14 @@ fn lights_generate_switch(world: &mut World, x: i32, y: i32, r: &mut HallSeed) {
             || (solid(world, sx + 1, sy) && kind_at(world, sx + 1, sy) != 10)
             || solid(world, sx, sy + 1);
         if supported
-            && is_dungeon_wall(world.tiles[world.index(sx, sy)].wall)
-            && (is_dungeon_tile(kind_at(world, sx - 1, sy))
-                || is_dungeon_tile(kind_at(world, sx + 1, sy)))
+            && is_wall(world.tiles[world.index(sx, sy)].wall)
+            && (is_tile(kind_at(world, sx - 1, sy)) || is_tile(kind_at(world, sx + 1, sy)))
         {
+            // `WorldGen.PlaceTile(num, num2, 136, mute: true)`
+            // (`WorldGen.cs:60070-60073`) opens with the inactive-cell
+            // `tile.Clear(Tile|TilePaint|Slope)` before case 136 activates and
+            // frames the switch (`:60353-60372`).
+            place_tile_clear_inactive(world, sx, sy);
             let frame_x = switch_frame_x(world, sx, sy);
             let i = world.index(sx, sy);
             world.tiles[i].kind = SWITCH;
@@ -1104,6 +1117,12 @@ fn lights_generate_switch(world: &mut World, x: i32, y: i32, r: &mut HallSeed) {
 ///
 /// `entrance` is `data.dungeonEntrance.Bounds` — the port's entrance shaft.
 /// Returns the number of lights placed (the C#'s `num4`).
+///
+/// The classic-world wrapper: `dungeonGenerationStyles` is the single style-0
+/// wrapper (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`:
+/// `Style = 0`, empty item arrays) and there are no generated feature bounds.
+/// The live call uses [`place_lights_scoped`] with the real `style_list` and
+/// `trap_bounds` (`dungeon.rs:3172`).
 #[allow(clippy::too_many_arguments)]
 pub fn place_lights(
     world: &mut World,
@@ -1113,9 +1132,207 @@ pub fn place_lights(
     global_feature_scalar: f64,
     r: &mut HallSeed,
 ) -> usize {
+    place_lights_scoped(
+        world,
+        fp,
+        entrance,
+        styles,
+        global_feature_scalar,
+        &LightGate {
+            styles: &[CLASSIC_LIGHT_STYLE],
+            feature_bounds: &[],
+        },
+        r,
+    )
+}
+
+/// `genVars.dungeonGenerationStyles` on a classic world
+/// (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`): `Style = 0`,
+/// non-null empty `ChandelierItemTypes`/`LanternItemTypes`, `BrickWallType` is
+/// the dungeon's `wallDungeon` brick. The ids the wrapper's `BrickTileType` /
+/// `BrickWallType` / windows carry are the real ones in the C#, but
+/// `GetStyleForWall`'s style-0 arm (`Main.wallDungeon[wall]`,
+/// `DungeonGenerationStyles.cs:749-752`) resolves every dungeon wall to it
+/// first, so the placeholder `u16::MAX` ids here are never matched by
+/// `wall_is_in_style` and keep `DungeonTileSets::build` from adding a bogus 0
+/// to the set.
+const CLASSIC_LIGHT_STYLE: RoomStyle = RoomStyle {
+    style: 0,
+    brick_tile: u16::MAX,
+    brick_grass_tile: None,
+    brick_cracked_tile: u16::MAX,
+    brick_wall: u16::MAX,
+    extra_tiles: &[],
+    extra_walls: &[],
+    pit_trap_tile: u16::MAX,
+    window_glass_wall: u16::MAX,
+    window_closed_glass_wall: u16::MAX,
+    window_edge_wall: u16::MAX,
+    platform_items: &[],
+    bookshelf_min_max: None,
+    sub_styles: &[],
+};
+
+/// `DungeonData.CanGenerateFeatureAt`'s generated-feature term
+/// (`DungeonData.cs:145-156`) plus `data.genVars.dungeonGenerationStyles`
+/// (`DungeonGlobalLights.cs:77-139`) for the lights pass.
+pub(crate) struct LightGate<'a> {
+    /// `genVars.dungeonGenerationStyles` (`DungeonCrawler.cs:111-128`): the
+    /// single style-0 wrapper on a classic world, the quad `[Cavern, evil,
+    /// Jungle, current]` under `dualDungeons`.
+    pub styles: &'a [RoomStyle],
+    /// Generated `DungeonFeature.Bounds` that refuse `DungeonGlobalLights`
+    /// (`DungeonData.cs:145-156`): `DungeonPitTrap` (`DungeonPitTrap.cs:33-40`),
+    /// `DungeonDropTrap` (`DungeonDropTrap.cs:28-31`) and `DungeonWindow`
+    /// (`DungeonWindow.cs:11-18`) all return false for the lights pass.
+    /// `DungeonPillar`/`DungeonTileClump` return true. Rooms never veto lights
+    /// (every `DungeonGenerationStyleData.CanGenerateFeatureAt` override
+    /// returns true for `DungeonGlobalLights`), and the entrance term is true
+    /// for all three entrance types (`DungeonEntrance.cs:39-46`,
+    /// `DomeDungeonEntrance.cs:31-38`, `TowerDungeonEntrance.cs:31-38`).
+    pub feature_bounds: &'a [(i32, i32, i32, i32)],
+}
+
+/// `DungeonGenerationStyleData.ChandelierItemTypes` per style id
+/// (`DungeonGenerationStyles.cs`). `None` mirrors the C# `null` row (the
+/// chandelier arm is skipped with no draw, `DungeonGlobalLights.cs:78`);
+/// `Some(&[])` is the style-0 wrapper's `new int[0]` (`:700`), which takes the
+/// `chandelierItemType` fallback (`:81-88`).
+fn chandelier_items_for_style(style: u8) -> Option<&'static [i32]> {
+    match style {
+        0 => Some(&[]),
+        1 => Some(&[106, 107, 108, 710, 711, 712, 5885]),
+        2 => Some(&[2059, 5804]),
+        3 => Some(&[4305]),
+        4 => Some(&[2056, 3964, 5762]),
+        5 => Some(&[2142, 2057, 5783]),
+        6 => Some(&[2061, 3894]),
+        7 => Some(&[2543]),
+        8 => Some(&[2060]),
+        9 => Some(&[2058]),
+        10 => Some(&[2062]),
+        11 => Some(&[5555]),
+        12 => Some(&[106, 107, 108, 710, 711, 712]),
+        13 | 14 => Some(&[2141]),
+        15 => Some(&[3894]),
+        _ => None,
+    }
+}
+
+/// `DungeonGenerationStyleData.LanternItemTypes` per style id
+/// (`DungeonGenerationStyles.cs`). `None` mirrors the C# `null` row: the
+/// lantern arm is skipped WITHOUT the loop break
+/// (`DungeonGlobalLights.cs:115`, `:148`) and the scan continues upward.
+fn lantern_items_for_style(style: u8) -> Option<&'static [i32]> {
+    match style {
+        0 => Some(&[]),
+        1 => Some(&[2037, 5890]),
+        2 => Some(&[5810]),
+        3 => Some(&[4309]),
+        4 => Some(&[2033, 3970, 5768]),
+        5 => Some(&[2146, 2034, 5789]),
+        6 => Some(&[2039, 3891]),
+        7 => Some(&[2546]),
+        8 => Some(&[2038, 4578]),
+        9 => Some(&[2035]),
+        10 => Some(&[2041]),
+        11 => Some(&[5560]),
+        12 => Some(&[2037]),
+        13 | 14 => Some(&[2145]),
+        15 => Some(&[3891]),
+        _ => None,
+    }
+}
+
+/// `ItemID.Sets.DerivedPlacementDetails[item]` (`ItemID.cs:1422-1443`) — the
+/// item's `(createTile, placeStyle)` from `Item.cs` (`DefaultToPlaceableTile`
+/// or `createTile`/`placeStyle` in `SetDefaults`) for every chandelier (tile
+/// 34) and lantern (tile 42) item the style rows name:
+/// 106/107/108/710/711/712 = 34/0-5, 2033-2041 lanterns = 42/11-19,
+/// 2055-2065 chandeliers = 34/8-14 (2056..2062 = 8..14), 2141-2144
+/// chandeliers = 34/18-21, 2145-2148 lanterns = 42/22-25, 2543 = 34/24,
+/// 2546 = 42/28, 2652-2657 chandeliers = 34/27-32, 3891 = 42/37,
+/// 3894 = 34/37, 3964 = 34/39, 3970 = 42/39, 4305 = 34/44, 4309 = 42/44,
+/// 4578 = 42/45, 5555 = 34/49, 5560 = 42/49, 5744 = 34/53, 5762 = 34/54,
+/// 5768 = 42/54, 5783 = 34/55, 5789 = 42/55, 5804 = 34/56, 5810 = 42/56,
+/// 5885 = 34/60, 5890 = 42/60.
+fn light_item_placement(item: i32) -> Option<(u16, i32)> {
+    Some(match item {
+        106 => (CHANDELIER, 0),
+        107 => (CHANDELIER, 1),
+        108 => (CHANDELIER, 2),
+        710 => (CHANDELIER, 3),
+        711 => (CHANDELIER, 4),
+        712 => (CHANDELIER, 5),
+        2033 => (LANTERN, 11),
+        2034 => (LANTERN, 12),
+        2035 => (LANTERN, 13),
+        2037 => (LANTERN, 15),
+        2038 => (LANTERN, 16),
+        2039 => (LANTERN, 17),
+        2040 => (LANTERN, 18),
+        2041 => (LANTERN, 19),
+        2056 => (CHANDELIER, 8),
+        2057 => (CHANDELIER, 9),
+        2058 => (CHANDELIER, 10),
+        2059 => (CHANDELIER, 11),
+        2060 => (CHANDELIER, 12),
+        2061 => (CHANDELIER, 13),
+        2062 => (CHANDELIER, 14),
+        2141 => (CHANDELIER, 18),
+        2142 => (CHANDELIER, 19),
+        2145 => (LANTERN, 22),
+        2146 => (LANTERN, 23),
+        2543 => (CHANDELIER, 24),
+        2546 => (LANTERN, 28),
+        2652 => (CHANDELIER, 27),
+        2653 => (CHANDELIER, 28),
+        2654 => (CHANDELIER, 29),
+        3891 => (LANTERN, 37),
+        3894 => (CHANDELIER, 37),
+        3964 => (CHANDELIER, 39),
+        3970 => (LANTERN, 39),
+        4305 => (CHANDELIER, 44),
+        4309 => (LANTERN, 44),
+        4578 => (LANTERN, 45),
+        5555 => (CHANDELIER, 49),
+        5560 => (LANTERN, 49),
+        5744 => (CHANDELIER, 53),
+        5762 => (CHANDELIER, 54),
+        5768 => (LANTERN, 54),
+        5783 => (CHANDELIER, 55),
+        5789 => (LANTERN, 55),
+        5804 => (CHANDELIER, 56),
+        5810 => (LANTERN, 56),
+        5885 => (CHANDELIER, 60),
+        5890 => (LANTERN, 60),
+        _ => return None,
+    })
+}
+
+/// `DungeonGlobalLights.Lights` (`DungeonGlobalLights.cs:27-159`) with the
+/// full `data.CanGenerateFeatureAt(this, num6, num8)` gate (the generated
+/// pit/drop-trap/window bounds) and the `dungeonGenerationStyles` /
+/// `GetStyleForWall` / `ChandelierItemTypes` / `LanternItemTypes` arms.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_lights_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    entrance: Option<(i32, i32, i32, i32)>,
+    styles: &DungeonLightStyles,
+    global_feature_scalar: f64,
+    gate: &LightGate<'_>,
+    r: &mut HallSeed,
+) -> usize {
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
+    // `DungeonCrawler.cs:133-183` — the per-dungeon wall/tile sets
+    // (`GenVars.CurrentDungeonGenVars.isDungeonWall`/`isDungeonTile`): the base
+    // `Main.wallDungeon`/`Main.tileDungeon` plus, under DualDungeon, every
+    // style/sub-style brick and extra wall/tile. The classic wrapper's
+    // placeholder row adds nothing.
+    let wall_sets = [DungeonTileSets::build(gate.styles, true)];
     // `(int)((double)(28f * num) * scalar)` — the product is f32 in the C#
     // (`DungeonGlobalLights.cs:31`), then widened to the f64 scalar.
     let num2 = world.width as f32 / 4200.0;
@@ -1127,14 +1344,25 @@ pub fn place_lights(
         attempts += 1;
         let x = r.range(fp.left as u32, fp.right as u32) as i32;
         let y = r.range(fp.top as u32, fp.bottom as u32) as i32;
-        if is_dungeon_wall(world.tiles[world.index(x, y)].wall) {
+        if is_considered_dungeon_wall(&wall_sets, 0, wall_at(world, x, y), false) {
             let mut y2 = y;
             while y2 > fp.top {
                 let ok = active(world, x, y2 - 1)
-                    && is_dungeon_tile(kind_at(world, x, y2 - 1))
+                    && is_considered_dungeon_tile(
+                        &wall_sets,
+                        0,
+                        kind_at(world, x, y2 - 1),
+                        false,
+                    )
                     && fp.can_generate_at(world, x, y2)
+                    && !in_hitbox(gate.feature_bounds, x, y2)
                     && (entrance.is_some_and(|e| x >= e.0 && x < e.2 && y2 >= e.1 && y2 < e.3)
-                        || is_dungeon_wall(world.tiles[world.index(x, y2)].wall));
+                        || is_considered_dungeon_wall(
+                            &wall_sets,
+                            0,
+                            wall_at(world, x, y2),
+                            false,
+                        ));
                 if !ok {
                     y2 -= 1;
                     continue;
@@ -1171,8 +1399,9 @@ pub fn place_lights(
                 if flag {
                     break;
                 }
-                // The chandelier arm (`:64-86`): a 1-in-7 roll where a 15-row
+                // The chandelier arm (`:64-107`): a 1-in-7 roll where a 15-row
                 // clearance below opens the 3x3.
+                let mut flag2 = false;
                 if r.next(7) == 0 {
                     let mut blocked = false;
                     for k in 0..15 {
@@ -1182,37 +1411,91 @@ pub fn place_lights(
                         }
                     }
                     if !blocked {
-                        // `DungeonGlobalLights.cs:84-87`: on a painted wall
-                        // (94..=105) the fallback item is 5744, whose
-                        // `DerivedPlacementDetails` is tile 34 / style 53
-                        // (`Item.cs:45029-45030`), not the colour's 27/28/29.
-                        let mut chandelier_style = styles.chandelier_style;
-                        if (94..=105).contains(&world.tiles[world.index(x, y2)].wall) {
-                            chandelier_style = 53;
-                        }
-                        place_chand(world, x, y2, CHANDELIER, chandelier_style);
-                        if kind_at(world, x, y2) == CHANDELIER {
-                            attempts = 0;
-                            placed += 1;
-                            lights_generate_switch(world, x, y2, r);
-                            break;
+                        let wall = world.tiles[world.index(x, y2)].wall;
+                        if let Some(s) = style_for_wall(gate.styles, wall)
+                            .map(|idx| style_at(gate.styles, idx))
+                        {
+                            // `:78` — a null `ChandelierItemTypes` row skips
+                            // the arm with no draw.
+                            if let Some(items) = chandelier_items_for_style(s.style) {
+                                // `:81-92`: empty list or Style == 0 falls
+                                // back to `chandelierItemType` (5744 -> tile
+                                // 34 / style 53 on the painted wall band
+                                // 94..=105, `Item.cs:45029-45030`); otherwise
+                                // the item pick draws `Next(length)`.
+                                let placement = if items.is_empty() || s.style == 0 {
+                                    let style = if (94..=105).contains(&wall) {
+                                        53
+                                    } else {
+                                        styles.chandelier_style
+                                    };
+                                    Some((CHANDELIER, style))
+                                } else {
+                                    let item = items[r.next(items.len() as u32) as usize];
+                                    light_item_placement(item)
+                                };
+                                if let Some((kind, tile_style)) = placement {
+                                    place_chand(world, x, y2, kind, tile_style);
+                                    if kind_at(world, x, y2) == CHANDELIER {
+                                        flag2 = true;
+                                        attempts = 0;
+                                        placed += 1;
+                                        lights_generate_switch(world, x, y2, r);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                // The lantern arm (`:87-139`).
+                if flag2 {
+                    break;
+                }
+                // The lantern arm (`:112-149`).
                 let wall = world.tiles[world.index(x, y2)].wall;
-                let mut style = styles.lantern[0];
-                if wall == styles.wall_variants[1] {
-                    style = styles.lantern[1];
-                }
-                if wall == styles.wall_variants[2] {
-                    style = styles.lantern[2];
-                }
-                if r.next(3) == 0 && (94..=105).contains(&wall) {
-                    style = 53;
-                }
-                place_1x2_top(world, x, y2, LANTERN, style);
-                if kind_at(world, x, y2) == LANTERN {
+                let resolved2 =
+                    style_for_wall(gate.styles, wall).map(|idx| style_at(gate.styles, idx));
+                // `:115` — `if (styleForWall2 == null || styleForWall2.LanternItemTypes != null)`:
+                // a null item list skips the arm and does NOT break the scan.
+                let lantern_items = match resolved2 {
+                    None => Some(&[][..]),
+                    Some(s) => lantern_items_for_style(s.style),
+                };
+                let Some(resolved_items) = lantern_items else {
+                    y2 -= 1;
+                    continue;
+                };
+                let (kind, style) = match resolved2 {
+                    // `:117` — `Style == 0 || Length == 0` takes the
+                    // `lanternStyles` fallback (the `Next(3)` painted-wall
+                    // roll).
+                    Some(s)
+                        if s.style != 0 && !resolved_items.is_empty() =>
+                    {
+                        let item = resolved_items[r.next(resolved_items.len() as u32) as usize];
+                        match light_item_placement(item) {
+                            Some((tile, tile_style)) => (tile, tile_style),
+                            None => {
+                                y2 -= 1;
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {
+                        let mut style = styles.lantern[0];
+                        if wall == styles.wall_variants[1] {
+                            style = styles.lantern[1];
+                        }
+                        if wall == styles.wall_variants[2] {
+                            style = styles.lantern[2];
+                        }
+                        if r.next(3) == 0 && (94..=105).contains(&wall) {
+                            style = 53;
+                        }
+                        (LANTERN, style)
+                    }
+                };
+                place_1x2_top(world, x, y2, kind, style);
+                if kind_at(world, x, y2) == kind {
                     attempts = 0;
                     placed += 1;
                     lights_generate_switch(world, x, y2, r);
@@ -1237,7 +1520,7 @@ pub const SWITCH: u16 = 136;
 
 
 /// `DungeonGlobalWallVariants.SpreadWallDungeon`
-/// (`DungeonGlobalWallVariants.cs:66-128`): a flood fill that repaints the
+/// (`DungeonGlobalWallVariants.cs:55-127`): a flood fill that repaints the
 /// dungeon's base brick wall with one of its painted variants.
 ///
 /// The fill stops at cells whose wall is not the base brick wall (inside the
@@ -1307,7 +1590,7 @@ pub fn spread_wall_dungeon(
 }
 
 /// `DungeonGlobalWallVariants.WallVariants`
-/// (`DungeonGlobalWallVariants.cs:32-64`): five rounds over the dungeon's wall
+/// (`DungeonGlobalWallVariants.cs:24-53`): five rounds over the dungeon's wall
 /// variants, each a disc of `Next(40, 240)` radius squared-off by the C#'s
 /// own loop, seeding a `SpreadWallDungeon` fill at every dungeon-wall cell
 /// inside the disc's inner 40%.
@@ -1472,7 +1755,7 @@ fn trap_can_continue(world: &World, x: i32, y: i32) -> bool {
     world.tiles[world.index(x, y)].wall != UNBREAKABLE_WALL
 }
 
-/// `WorldGen.IsTileNearby` (`WorldGen.cs:8862-8884`).
+/// `WorldGen.IsTileNearby` (`WorldGen.cs:8810-8832`).
 fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
     let step = if kind == 235 { 3 } else { 1 };
     let mut i = x - distance;
@@ -1487,7 +1770,7 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bo
     false
 }
 
-/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11029-11049`).
+/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11055-11075`).
 fn can_generate_pressure_plate_at(world: &World, i: i32, j: i32) -> bool {
     if !in_world(world, i, j, 3) {
         return false;

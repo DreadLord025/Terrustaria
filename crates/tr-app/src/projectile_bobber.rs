@@ -904,4 +904,107 @@ mod tests {
         assert!(q.active, "a foreign bobber is not killed by the local snapshot");
         assert!(!q.wants_shimmered_buff);
     }
+
+    /// p00725 — `:54737-54740`: the local owner holding the Truffle Worm
+    /// (bait 2673) writes the FishingWarning every tick that reaches the
+    /// settled test; a foreign-owned slot writes nothing.
+    #[test]
+    fn p00725_truffle_worm_sets_the_fishing_warning() {
+        let w = world();
+        let mut rng = FastRandom::new(1);
+        let mut ins = inputs();
+        ins.bait_type = 2673;
+        let mut p = bobber(100.0, 100.0);
+        bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0);
+        assert_eq!(p.wants_fishing_info, Some(FishingInfoText::FishingWarning));
+        let mut q = bobber(100.0, 100.0);
+        q.owner = 3;
+        bobber_step(&mut q, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0);
+        assert_eq!(q.wants_fishing_info, None);
+    }
+
+    /// p00725 — `TryBuildFishingContext`'s `displayedFishingInfo` writes
+    /// (`:20641` NotEnoughWater, `:20648` FishingWarning, `:20676`/`:20698`
+    /// FishingPower / FullFishingPower).
+    #[test]
+    fn p00725_fishing_check_sets_the_displayed_info() {
+        // Dry world: the 75-tile floor refuses with NotEnoughWater.
+        let dry = world();
+        let mut rng = FastRandom::new(1);
+        let ins = inputs();
+        let mut p = bobber(30.0 * 16.0, 100.0 * 16.0);
+        fishing_check(&mut p, &dry, &ins, &mut rng, &|_, _| 0);
+        assert_eq!(p.wants_fishing_info, Some(FishingInfoText::NotEnoughWater));
+
+        // A 41x20 pond (820 water tiles): the Truffle Worm writes the warning.
+        let mut w = world();
+        for x in 20..61 {
+            for y in 100..120 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let mut worm = ins;
+        worm.bait_type = 2673;
+        let mut p = bobber(30.0 * 16.0, 105.0 * 16.0 - 7.0);
+        fishing_check(&mut p, &w, &worm, &mut rng, &|_, _| 0);
+        assert_eq!(p.wants_fishing_info, Some(FishingInfoText::FishingWarning));
+
+        // A normal bait takes the hit-roll path and writes the power row.
+        let mut p = bobber(30.0 * 16.0, 105.0 * 16.0 - 7.0);
+        fishing_check(&mut p, &w, &ins, &mut rng, &|_, _| 0);
+        assert!(matches!(
+            p.wants_fishing_info,
+            Some(FishingInfoText::FishingPower(_))
+                | Some(FishingInfoText::FullFishingPower(_, _))
+        ));
+    }
+
+    /// p00725 — `SpawnFakeFishInWater` (`:20498-20606`) draw census: one
+    /// eligible water column takes Next(5) … Next(9)×2 in the C# order
+    /// before the hit roll; an empty displayable list draws nothing.
+    #[test]
+    fn p00725_spawn_fake_fish_takes_the_rng_census() {
+        struct LogRng(Vec<String>);
+        impl DropRng for LogRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.0.push(format!("r({min},{max})"));
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.0.push("f".to_string());
+                0.0
+            }
+        }
+        let mut w = world();
+        // A 5-deep single-column pond at column 30 (rows 10..15).
+        for y in 10..15 {
+            let i = w.index(30, y);
+            w.tiles[i].liquid = 255;
+        }
+        let mut rules = fishing::FishDropRuleList { rules: Vec::new() };
+        rules.add(fishing::FishRarity::Any, 1, 1, &[2300], &[]);
+        let ctx = fishing::FishingContext::default();
+        let mut rng = LogRng(Vec::new());
+        fishing::spawn_fake_fish_in_water(&w, &ctx, &rules, 30, 10, &mut rng);
+        assert_eq!(
+            rng.0,
+            vec![
+                "r(0,5)", "r(4,13)", "r(20,77)", "f", "r(0,10)", "r(4,13)", "r(20,77)", "f",
+                "r(0,4)", "r(30,31)", "r(30,31)", "r(1,4)", "r(64,112)", "r(0,9)", "r(0,9)",
+            ]
+        );
+        // No displayable drops: the early return draws nothing.
+        let mut none = fishing::FishDropRuleList { rules: Vec::new() };
+        none.add(
+            fishing::FishRarity::Any,
+            1,
+            1,
+            &[2300],
+            &[fishing::FishCondition::InLava],
+        );
+        let mut rng = LogRng(Vec::new());
+        fishing::spawn_fake_fish_in_water(&w, &ctx, &none, 30, 10, &mut rng);
+        assert!(rng.0.is_empty(), "empty displayable list: no draws");
+    }
 }

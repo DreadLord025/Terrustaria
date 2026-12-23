@@ -1457,20 +1457,20 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// The 698 row is verbatim `SetDefaults` (`Projectile.cs:7385-7401`).
+    /// The 698 row is verbatim `SetDefaults` (`Projectile.cs:7429-7445`).
     #[test]
     fn the_698_row_is_verbatim() {
         let d = proj_data(MONK_STAFF_T1_EXPLOSION).expect("the 698 row");
-        assert_eq!((d.w, d.h), (75.0, 200.0), ":7387-7388");
-        assert_eq!(d.ai_style, 141, ":7389");
-        assert_eq!(d.alpha, 255, ":7390");
-        assert!(!d.tile_collide, ":7391");
-        assert!(d.ignore_water, ":7392");
-        assert_eq!(d.time_left, 5, ":7393");
-        assert_eq!(d.penetrate, -1, ":7395");
-        assert!(d.uses_local_immunity, ":7396");
-        assert_eq!(d.local_hit_cooldown, -1, ":7397");
-        assert!(d.melee, ":7398");
+        assert_eq!((d.w, d.h), (75.0, 200.0), ":7431-7432");
+        assert_eq!(d.ai_style, 141, ":7433");
+        assert_eq!(d.alpha, 255, ":7434");
+        assert!(!d.tile_collide, ":7435");
+        assert!(d.ignore_water, ":7436");
+        assert_eq!(d.time_left, 5, ":7437");
+        assert_eq!(d.penetrate, -1, ":7439");
+        assert!(d.uses_local_immunity, ":7440");
+        assert_eq!(d.local_hit_cooldown, -1, ":7441");
+        assert!(d.melee, ":7442");
     }
 
     /// Tick 1 over ONE exposed dirt tile: amount 3 × 8 = 24 → the first
@@ -1571,33 +1571,33 @@ mod tests {
     }
 
     /// The 699/708/709 rows are verbatim `SetDefaults`
-    /// (`Projectile.cs:7402-7418`/`:7491-7507`/`:7508-7520`).
+    /// (`Projectile.cs:7446-7462`/`:7535-7551`/`:7552-7564`).
     #[test]
     fn the_monk_staff_rows_are_verbatim() {
         let d = proj_data(MONK_STAFF_T2).expect("the 699 row");
-        assert_eq!((d.w, d.h, d.ai_style), (24.0, 24.0, 142), ":7404-7406");
-        assert_eq!(d.penetrate, -1, ":7409");
-        assert_eq!(d.alpha, 255, ":7410");
-        assert!(!d.tile_collide && d.ignore_water, ":7413-7414");
-        assert!(d.uses_id_static_immunity && !d.uses_local_immunity, ":7415");
-        assert_eq!(d.id_static_hit_cooldown, 10, ":7416");
-        assert!(d.melee, ":7408");
+        assert_eq!((d.w, d.h, d.ai_style), (24.0, 24.0, 142), ":7448-7450");
+        assert_eq!(d.penetrate, -1, ":7453");
+        assert_eq!(d.alpha, 255, ":7454");
+        assert!(!d.tile_collide && d.ignore_water, ":7457-7458");
+        assert!(d.uses_id_static_immunity && !d.uses_local_immunity, ":7459");
+        assert_eq!(d.id_static_hit_cooldown, 10, ":7460");
+        assert!(d.melee, ":7452");
         let d = proj_data(MONK_STAFF_T3_ALT).expect("the 708 row");
-        assert_eq!((d.w, d.h, d.ai_style), (24.0, 24.0, 142), ":7493-7495");
-        assert!(d.uses_local_immunity && !d.uses_id_static_immunity, ":7504");
-        assert_eq!(d.local_hit_cooldown, 6, ":7505");
+        assert_eq!((d.w, d.h, d.ai_style), (24.0, 24.0, 142), ":7537-7539");
+        assert!(d.uses_local_immunity && !d.uses_id_static_immunity, ":7548");
+        assert_eq!(d.local_hit_cooldown, 6, ":7549");
         let d = proj_data(MONK_STAFF_T3_ALT_SHOT).expect("the 709 row");
-        assert_eq!((d.w, d.h, d.ai_style), (12.0, 12.0, 1), ":7510-7512");
-        assert_eq!(d.alpha, 255, ":7515");
-        assert_eq!(d.extra_updates, 1, ":7517");
-        assert_eq!(d.scale, 0.6, ":7519");
-        assert!(d.melee, ":7514");
-        assert!(d.ignore_water, ":7516");
+        assert_eq!((d.w, d.h, d.ai_style), (12.0, 12.0, 1), ":7554-7556");
+        assert_eq!(d.alpha, 255, ":7559");
+        assert_eq!(d.extra_updates, 1, ":7561");
+        assert_eq!(d.scale, 0.6, ":7563");
+        assert!(d.melee, ":7558");
+        assert!(d.ignore_water, ":7560");
     }
 
     /// The head block: the Centre pins on the anchor, the facing rides
     /// the owner, heldProj claims the slot; a dead owner kills ahead of
-    /// the type arms (`:69819-69828`).
+    /// the type arms (`:70891-70900`).
     #[test]
     fn the_head_block_pins_the_centre_and_the_dead_owner_kills() {
         let o = owner(20, 20);
@@ -1605,20 +1605,20 @@ mod tests {
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = census();
         let tick = ai_monk_staff_t2_and_3(&mut p, 7, &o, 0, &mut rng);
-        assert_eq!(tick.held_proj, Some(7), ":69822");
+        assert_eq!(tick.held_proj, Some(7), ":70894");
         let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         // The swing arc moves the position AFTER the pin; with ai[0] = 0
         // and anim == max (num = 0) the spin is π·(1,0)·(len,0) rotated
         // by 0 → (−12, 0), plus (len+22, 0) → (+34, 0): net +22 X.
         assert!((c.x - (o.anchor.x + 22.0)).abs() < 1e-3, "the arc kick");
         assert!((c.y - o.anchor.y).abs() < 1e-3);
-        assert_eq!(p.direction, 1, ":69821");
+        assert_eq!(p.direction, 1, ":70893");
         let mut dead_o = o;
         dead_o.dead = true;
         let mut p2 = proj(MONK_STAFF_T2);
         let mut rng2 = census();
         let tick2 = ai_monk_staff_t2_and_3(&mut p2, 3, &dead_o, 0, &mut rng2);
-        assert!(!p2.active, ":69826");
+        assert!(!p2.active, ":70898");
         assert_eq!(tick2.held_proj, Some(3), "the claim precedes the kill");
         assert_eq!(rng2.floats, 0, "the dead arm draws nothing");
     }
@@ -1635,17 +1635,17 @@ mod tests {
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = census();
         let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
-        assert_eq!(rng.floats, 4, ":69865 ×2 + :69876-69877");
-        assert_eq!(rng.ranges, vec![(0, 3)], ":69871");
-        assert_eq!(p.alpha, 128, ":69835-69839");
-        assert_eq!(p.local_ai[0], 4.0, ":69840-69843");
+        assert_eq!(rng.floats, 4, ":70938 ×2 + :70949-70950");
+        assert_eq!(rng.ranges, vec![(0, 3)], ":70944");
+        assert_eq!(p.alpha, 128, ":70907-70911");
+        assert_eq!(p.local_ai[0], 4.0, ":70912-70915");
         assert!(p.active);
         assert!(tick.reuse_delay.is_none());
         // The animation-end tick.
         let end_o = owner(2, 20);
         let tick = ai_monk_staff_t2_and_3(&mut p, 0, &end_o, 0, &mut rng);
-        assert!(!p.active, ":69965");
-        assert_eq!(tick.reuse_delay, Some(2), ":69966");
+        assert!(!p.active, ":71039");
+        assert_eq!(tick.reuse_delay, Some(2), ":71040");
     }
 
     /// The frozen owner holds the pose: no type-arm writes, no draws,
@@ -1675,14 +1675,14 @@ mod tests {
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = gate_census();
         let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
-        assert_eq!(rng.doubles, 2, ":69909 — NextVector2Square(-0.2, 0.2)");
+        assert_eq!(rng.doubles, 2, ":70983 — NextVector2Square(-0.2, 0.2)");
         assert_eq!(
             rng.ranges,
             vec![(0, 4), (0, 6), (0, 3), (0, 6), (0, 3)],
-            ":69923 then the k=0/2 gates :69944/:69954"
+            ":70997 then the k=0/2 gates :71018/:71028"
         );
-        assert_eq!(rng.floats, 2, ":69948 ×2");
-        assert_eq!(tick.shots.len(), 1, ":69924");
+        assert_eq!(rng.floats, 2, ":71022 ×2");
+        assert_eq!(tick.shots.len(), 1, ":70998");
         let s = tick.shots[0];
         assert_eq!(s.kind, MONK_STAFF_T3_ALT_SHOT);
         assert_eq!(s.damage, 42);
@@ -1697,7 +1697,7 @@ mod tests {
     }
 
     /// A foreign-owned 708 skips the volley (the `owner == Main.myPlayer`
-    /// gate, `:69907`) but keeps the dust gates; no reuseDelay write.
+    /// gate, `:70981`) but keeps the dust gates; no reuseDelay write.
     #[test]
     fn the_foreign_owner_skips_the_volley_and_the_reuse_write() {
         let o = owner(2, 20);
@@ -1706,25 +1706,25 @@ mod tests {
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = gate_census();
         let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
-        assert!(tick.shots.is_empty(), ":69907");
+        assert!(tick.shots.is_empty(), ":70981");
         assert_eq!(rng.doubles, 0);
         assert_eq!(rng.ranges, vec![(0, 6), (0, 3), (0, 6), (0, 3)]);
-        assert!(p.active, ":69963 — the local-owner gate");
+        assert!(p.active, ":71037 — the local-owner gate");
         assert!(tick.reuse_delay.is_none());
     }
 
-    /// The 700 row is verbatim `SetDefaults` (`Projectile.cs:7419-7432`).
+    /// The 700 row is verbatim `SetDefaults` (`Projectile.cs:7463-7476`).
     #[test]
     fn the_700_row_is_verbatim() {
         let d = proj_data(MONK_STAFF_T2_GHAST).expect("the 700 row");
-        assert_eq!((d.w, d.h, d.ai_style), (40.0, 40.0, 143), ":7421-7423");
-        assert_eq!(d.alpha, 255, ":7424");
-        assert_eq!(d.penetrate, -1, ":7425");
-        assert!(d.melee, ":7427");
-        assert!(d.uses_local_immunity, ":7428");
-        assert_eq!(d.local_hit_cooldown, -1, ":7429");
-        assert!(d.ignore_water && !d.tile_collide, ":7430-7431");
-        assert_eq!(crate::projectile::proj_frames(MONK_STAFF_T2_GHAST), 4, "Main.cs:8473");
+        assert_eq!((d.w, d.h, d.ai_style), (40.0, 40.0, 143), ":7465-7467");
+        assert_eq!(d.alpha, 255, ":7468");
+        assert_eq!(d.penetrate, -1, ":7469");
+        assert!(d.melee, ":7471");
+        assert!(d.uses_local_immunity, ":7472");
+        assert_eq!(d.local_hit_cooldown, -1, ":7473");
+        assert!(d.ignore_water && !d.tile_collide, ":7474-7475");
+        assert_eq!(crate::projectile::proj_frames(MONK_STAFF_T2_GHAST), 4, "Main.cs:8759");
     }
 
     /// The alpha ramps: −25 down to the 100 floor while ai[0] <= 50,
@@ -2140,7 +2140,7 @@ mod tests {
         // The velocity ladder: 2 → 4 → 8 → 12 → 16 → 16 (clamped).
         for want in [4.0, 8.0, 12.0, 16.0, 16.0] {
             ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
-            assert_eq!(p.vel.y, want, ":71487-71498");
+            assert_eq!(p.vel.y, want, ":71487-71494");
         }
         assert_eq!(p.local_ai[0], 0.0, "the floor holds");
     }
@@ -2159,23 +2159,27 @@ mod tests {
         put(&mut w, bx, by, 1);
         p.vel.y = 5.0;
         let mut rng = census();
-        ai_book_staff_storm(&mut p, &w, &mut rng);
-        assert_eq!(p.vel.y, -2.0, ":70365-70372 — zero then −2");
-        ai_book_staff_storm(&mut p, &w, &mut rng);
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+        assert_eq!(p.vel.y, -2.0, ":71459-71466 — zero then −2");
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
         assert_eq!(p.vel.y, -4.0);
-        ai_book_staff_storm(&mut p, &w, &mut rng);
-        assert_eq!(p.vel.y, -8.0, ":70373-70377 — the −4 arm");
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+        assert_eq!(p.vel.y, -8.0, ":71467-71471 — the −4 arm");
         assert_eq!(p.local_ai[0], 2.0, "the counter += 2");
         for _ in 0..2 {
-            ai_book_staff_storm(&mut p, &w, &mut rng);
+            ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
         }
-        assert_eq!(p.vel.y, -16.0, ":70378-70381 — the clamp");
+        assert_eq!(p.vel.y, -16.0, ":71472-71475 — the clamp");
         assert_eq!(p.local_ai[0], 6.0);
     }
 
     /// The fast-forward: localAI[0] >= 16 jumps ai[0] to 285, then ++ →
-    /// 286; the swirl window (< 270) is closed, only the gore gates
-    /// draw. The 300-tick kill lands 14 ticks later.
+    /// 286; the swirl window (< 270) is closed, so only the 4×6 base-ring
+    /// internals and the gore gates draw. The 300-tick kill lands 14 ticks
+    /// later.
     #[test]
     fn the_storm_fast_forward_and_kill() {
         let w = world();
@@ -2183,32 +2187,45 @@ mod tests {
         p.local_ai[0] = 16.0;
         p.ai[0] = 50.0;
         let mut rng = census();
-        ai_book_staff_storm(&mut p, &w, &mut rng);
-        assert_eq!(p.ai[0], 286.0, ":70344-70348");
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+        assert_eq!(p.ai[0], 286.0, ":71438-71442");
         assert_eq!(
             rng.floats,
             3 * 3,
             "the swirl is closed — 3 × (1 gore velocity float + 2 SpecialAI==3 floats)"
         );
+        assert_eq!(
+            rng.ranges.len(),
+            24 + 3 + 15,
+            "4 × 6 base-ring internals + the 3 gates + 3 gore rows (no swirl dust)"
+        );
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            4,
+            "the base ring still spawns with the swirl closed"
+        );
         for _ in 0..13 {
-            ai_book_staff_storm(&mut p, &w, &mut rng);
+            ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
         }
         assert!(p.active, "299 stays live");
-        ai_book_staff_storm(&mut p, &w, &mut rng);
-        assert!(!p.active, ":70349-70352 — the 300 kill");
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+        assert!(!p.active, ":71443-71446 — the 300 kill");
     }
 
-    /// The 713 row is verbatim `SetDefaults` (`Projectile.cs:7560-7571`);
+    /// The 713 row is verbatim `SetDefaults` (`Projectile.cs:7604-7615`);
     /// the AI body is empty (`:54890-54892`) — the arm writes nothing.
     #[test]
     fn the_713_row_and_the_empty_body() {
         use crate::projectile::DD2_VICTORY;
         let d = proj_data(DD2_VICTORY).expect("the 713 row");
-        assert_eq!((d.w, d.h, d.ai_style), (10.0, 10.0, 146), ":7562-7564");
-        assert_eq!(d.alpha, 255, ":7565");
-        assert!(!d.tile_collide && d.ignore_water, ":7566-7567");
-        assert_eq!(d.time_left, 900, ":7568");
-        assert_eq!(d.penetrate, -1, ":7570");
+        assert_eq!((d.w, d.h, d.ai_style), (10.0, 10.0, 146), ":7606-7608");
+        assert_eq!(d.alpha, 255, ":7609");
+        assert!(!d.tile_collide && d.ignore_water, ":7610-7611");
+        assert_eq!(d.time_left, 900, ":7612");
+        assert_eq!(d.penetrate, -1, ":7614");
         let mut p = proj(DD2_VICTORY);
         p.vel = Vec2::new(1.0, -2.0);
         p.ai = [3.0, 4.0, 0.0, 0.0];

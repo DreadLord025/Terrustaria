@@ -1019,33 +1019,83 @@ impl BitsByte {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-/// A `NetworkText` in the wire's literal mode (`NetworkText.cs:65-70`:
-/// mode byte + the string; the substitution list is written for the other
-/// modes only). The port has no keyed-text *write* layer (every message we
-/// send is a literal); on read the mode is honoured — a `LocalizationKey`
-/// resolves through `Language.GetTextValue` and a `Formattable` formats with
-/// its substitutions, mirroring `NetworkText.ToString()`
-/// (`Localization/NetworkText.cs:132-177`) — so the UI never sees a raw
-/// localization key (AUDIT a14-n02-1).
+/// A `NetworkText` (`Localization/NetworkText.cs:6-90`): mode byte
+/// (0 Literal / 1 Formattable / 2 LocalizationKey) + text, and for modes 1/2
+/// the substitution count byte and each substitution recursively
+/// (`NetworkText.cs:65-82`). The raw mode/key/template/substitutions are
+/// KEPT (wrapped as [`crate::chat::WireText`], the shared NetworkText model)
+/// so a keyed server text (`Lang.mp[i]`, `CLI.ServerIsFull`,
+/// `LegacyInterface.44`) is written as mode 2 and `IsFromKey` is
+/// reproducible (`NetworkText.cs:123-130`). Resolution happens on demand via
+/// [`Self::resolve`] / [`Self::resolve_with`] (C# `ToString()`,
+/// `NetworkText.cs:132-177`), including the `Crossplay.UPNPMessage`
+/// `Main.HidePassword` masking (`NetworkText.cs:146-165`); the UI never sees
+/// a raw localization key (AUDIT a14-n02-1, c6949, c6950).
 #[derive(Clone, Debug, PartialEq)]
-pub struct NetText(pub String);
+pub struct NetText(pub crate::chat::WireText);
 
 impl NetText {
-    /// The literal-mode wire form: the mode byte, then the string
-    /// (`NetworkText.cs:65-70`).
+    /// `NetworkText.FromLiteral` (`NetworkText.cs:52-55`): mode 0.
+    pub fn literal(s: impl Into<String>) -> Self {
+        Self(crate::chat::WireText::literal(s))
+    }
+    /// `NetworkText.FromKey` (`NetworkText.cs:57-63`): mode 2.
+    pub fn from_key(key: &str, subs: Vec<crate::chat::WireText>) -> Self {
+        Self(crate::chat::WireText::key(key, subs))
+    }
+    /// `NetworkText.FromFormattable` (`NetworkText.cs:44-50`): mode 1.
+    pub fn from_formattable(template: &str, subs: Vec<crate::chat::WireText>) -> Self {
+        Self(crate::chat::WireText::formattable(template, subs))
+    }
+    /// `NetworkText.IsFromKey` (`NetworkText.cs:123-130`).
+    pub fn is_from_key(&self, key: &str) -> bool {
+        matches!(&self.0, crate::chat::WireText::Key { key: k, .. } if k == key)
+    }
+    /// `NetworkText.ToString()` (`NetworkText.cs:132-177`) with the local
+    /// `Main.HidePassword` setting (`Settings::hide_password`): a
+    /// `Crossplay.UPNPMessage` LocalizationKey masks each LITERAL
+    /// substitution with one `*` per UTF-16 code unit before
+    /// `Language.GetTextValue` (`NetworkText.cs:146-165`, c6950).
+    pub fn resolve_with(&self, hide_password: bool) -> String {
+        match &self.0 {
+            crate::chat::WireText::Key { key, subs }
+                if hide_password && key == "Crossplay.UPNPMessage" =>
+            {
+                let masked: Vec<String> = subs
+                    .iter()
+                    .map(|s| match s {
+                        crate::chat::WireText::Literal(t) => {
+                            "*".repeat(t.encode_utf16().count())
+                        }
+                        other => other.resolve(),
+                    })
+                    .collect();
+                crate::lang::text_args(key, &masked)
+            }
+            other => other.resolve(),
+        }
+    }
+    /// `NetworkText.ToString()` (`NetworkText.cs:132-177`) with
+    /// `HidePassword` off.
+    pub fn resolve(&self) -> String {
+        self.0.resolve()
+    }
+    /// `NetworkText.Serialize` (`NetworkText.cs:65-82`): the mode byte, the
+    /// text, and — for modes 1/2 — the substitution count byte plus each
+    /// substitution recursively.
     pub fn write_to(self, w: NetWriter) -> NetWriter {
-        w.u8(0).str(&self.0)
+        self.0.write_to(w)
     }
     /// `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:104-114`):
     /// mode, string, then — for every non-literal mode — a substitution
     /// count byte and that many recursively serialized substitutions. The
-    /// list is consumed either way (the following field stays aligned,
-    /// `9 Status`, `107 SmartText`, `2 Disconnect`); the result is the
-    /// *resolved* text, the same string `NetworkText.ToString()` yields.
+    /// raw mode/key/substitutions are kept (the caller resolves when it
+    /// displays the text), so the following field stays aligned and the key
+    /// survives (`9 Status`, `107 SmartText`, `2 Disconnect`).
     pub fn read_from(r: &mut NetReader) -> Option<Self> {
         let mode = r.u8()?;
         let s = r.str()?;
-        let mut subs: Vec<String> = Vec::new();
+        let mut subs: Vec<crate::chat::WireText> = Vec::new();
         if mode != 0 {
             let count = r.u8()?;
             for _ in 0..count {
@@ -1053,16 +1103,32 @@ impl NetText {
             }
         }
         let text = match mode {
-            // `Mode.LocalizationKey` → `Language.GetTextValue(_text, subs)`
-            // (`NetworkText.cs:146-165`).
-            2 => crate::lang::text_args(&s, &subs),
-            // `Mode.Formattable` → `string.Format(_text, subs)`
-            // (`NetworkText.cs:140-145`).
-            1 => format_mode_text(&s, &subs),
+            // `Mode.LocalizationKey` (`NetworkText.cs:57-63`).
+            2 => crate::chat::WireText::Key { key: s, subs },
+            // `Mode.Formattable` (`NetworkText.cs:44-50`).
+            1 => crate::chat::WireText::Formattable { template: s, subs },
             // `Mode.Literal` and anything unknown: the text as sent.
-            _ => s,
+            _ => crate::chat::WireText::Literal(s),
         };
         Some(Self(text))
+    }
+}
+
+impl From<String> for NetText {
+    fn from(s: String) -> Self {
+        Self::literal(s)
+    }
+}
+
+impl From<&str> for NetText {
+    fn from(s: &str) -> Self {
+        Self::literal(s)
+    }
+}
+
+impl Default for NetText {
+    fn default() -> Self {
+        Self::literal(String::new())
     }
 }
 
@@ -1070,6 +1136,7 @@ impl NetText {
 /// (`Localization/NetworkText.cs:140-145`): the shared `string.Format` clone
 /// (`tr_core::localization::format_net`) — `{index[,alignment][:spec]}`
 /// placeholders and the `{{`/`}}` escapes (AUDIT 18/a18-202).
+#[allow(dead_code)]
 fn format_mode_text(template: &str, subs: &[String]) -> String {
     tr_core::localization::format_net(template, subs)
 }
@@ -1548,6 +1615,22 @@ pub struct PlayerNet {
     /// pat-arm pose; the port's peer render keeps the flag pair only.
     pub petting: bool,
     pub pet_small: bool,
+    /// `13 PlayerState` control/state bits mirrored from the peer's own frame
+    /// (`MessageBuffer.cs:1016-1042` stores them on `Main.player[n]`):
+    /// bitsByte26 (`controlUp..controlDash`, `direction == 1`), bitsByte27
+    /// (`pulley/pulleyDir2/velocity/vortexStealth/gravDir/shieldRaised/ghost`),
+    /// bitsByte28 (`hovering/voidVault/sitting/downedDD2/petting/petSmall`)
+    /// and bitsByte29 (`sleeping/autoReuse/controlDownHold/operatingEntity/
+    /// controlUseTile/lastUseSuccess/snapStone`). Re-emitted by the host's
+    /// `13` relay and join burst (`NetMessage.cs:456-495`).
+    pub control_flags_a: BitsByte,
+    pub control_flags_b: BitsByte,
+    pub control_flags_c: BitsByte,
+    pub control_flags_d: BitsByte,
+    /// `Player.gravDir` — decoded from bitsByte27 bit 4
+    /// (`MessageBuffer.cs:1039`: +1 when set, -1 when clear); 1.0 = normal
+    /// gravity (the `Player` ctor default).
+    pub grav_dir: f32,
     /// `Player.hostile` (`Player.cs:2554`) — fed by `30 TogglePVP`
     /// (`MessageBuffer.cs:1859`, W4-g48); the `117` hurt gate's mutual-PvP
     /// term reads it (`MessageBuffer.cs:3870`; W4-g50).
@@ -1779,6 +1862,11 @@ impl Default for PlayerNet {
             chest: None,
             petting: false,
             pet_small: false,
+            control_flags_a: BitsByte::new(),
+            control_flags_b: BitsByte::new(),
+            control_flags_c: BitsByte::new(),
+            control_flags_d: BitsByte::new(),
+            grav_dir: 1.0,
             hostile: false,
             team: 0,
             spawn_x: -1,
@@ -7029,9 +7117,17 @@ impl S2c {
                 item,
             } => write_synced_inventory(w, *player_id, *slot, item),
             Self::WorldInfo(wi) => wi.write_to(w),
-            Self::Status { text, max, flags } => NetText(text.clone())
-                .write_to(w.i32(*max))
-                .u8(*flags),
+            // `MessageBuffer.cs:858`: the server sends `Lang.inter[44]`
+            // (`LegacyInterface.44`) as a `NetworkText` LocalizationKey (mode
+            // 2), not a literal; other Status texts stay mode 0 (c6949).
+            Self::Status { text, max, flags } => {
+                let w = if *text == crate::lang::inter(44) {
+                    write_keyed_text(w, "LegacyInterface.44", &[])
+                } else {
+                    w.u8(0).str(text)
+                };
+                w.i32(*max).u8(*flags)
+            }
             // `NetMessage.cs:427-432` — four (short)s, verbatim order.
             Self::TileFrameSection(t) => w.i16(t.start_x).i16(t.start_y).i16(t.end_x).i16(t.end_y),
             Self::ServerInfo(s) => s.write_to(w),
@@ -7613,9 +7709,7 @@ impl S2c {
     #[deny(unreachable_patterns)]
     pub fn decode(msg_id: u8, r: &mut NetReader) -> Option<Self> {
         Some(match msg_id {
-            id::DISCONNECT => {
-                Self::Disconnect(DisconnectReason::Literal(NetText::read_from(r)?.0))
-            }
+            id::DISCONNECT => Self::Disconnect(NetText::read_from(r)?.into_disconnect_reason()),
             id::PASSWORD_REQUEST => Self::PasswordRequest,
             id::PLAYER_ID => {
                 let player_id = r.u8()?;
@@ -7648,7 +7742,7 @@ impl S2c {
             id::WORLD_INFO => Self::WorldInfo(Box::new(WorldInfo::read_from(r)?)),
             id::STATUS => {
                 let max = r.i32()?;
-                let text = NetText::read_from(r)?.0;
+                let text = NetText::read_from(r)?.resolve();
                 // `MessageBuffer.cs:928-933`: bits 0/1 are saved in
                 // `ServerSpecialFlags` (HideStatusTextPercent / StatusTextHasShadows).
                 let flags = r.u8()?;
@@ -11642,7 +11736,7 @@ mod tests {
         // key is missing from the table, so `GetTextValue` returns it as-is
         // (`localization/mod.rs`'s `get_text_value` fallback), like the C#.
         assert_eq!(
-            NetText::read_from(&mut r).expect("text").0,
+            NetText::read_from(&mut r).expect("text").resolve(),
             "Key first Nested.Key"
         );
         assert_eq!(r.u32(), Some(sentinel), "the next field is aligned");
@@ -17133,7 +17227,7 @@ mod tests {
             x: -12.5,
             y: 900.75,
             color: Rgb(255, 160, 80), // CombatText.DamagedHostile
-            text: NetText("Belsin was slain...".into()),
+            text: NetText::literal("Belsin was slain..."),
         };
         let f = S2c::CombatTextString(t.clone()).encode();
         assert_eq!(f[2], 119);
@@ -17912,7 +18006,7 @@ mod tests {
     fn w4_g50_smart_text_round_trips() {
         let t = SmartText {
             color: Rgb(255, 200, 150),
-            text: NetText("A wave is approaching...".into()),
+            text: NetText::literal("A wave is approaching..."),
             width_limit: 400,
         };
         let f = S2c::SmartText(t.clone()).encode();
@@ -20184,7 +20278,7 @@ mod tests {
             x: 123.75,
             y: -45.5,
             color: Rgb(255, 240, 20),
-            text: NetText("Immune!".to_string()),
+            text: NetText::literal("Immune!"),
         };
         let f = S2c::CombatTextString(c.clone()).encode();
         assert_eq!(f[2], 119);
@@ -21096,8 +21190,8 @@ mod tests {
             (90, S2c::SpawnInstancedItem(Box::new(ItemState { slot: 0, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, stack: 0, prefix: 0, kind: 0, shimmered: false, shimmer_time: 0.0, enemy_grab_delay: 0, ownership: 0 })).msg_id()),
             (94, S2c::DevCommands(DevCommands { command: String::new(), number: 0, number2: 0.0, number3: 0.0 }).msg_id()),
             (104, S2c::ShopOverride(ShopOverride { slot: 0, kind: 0, stack: 0, prefix: 0, value: 0, buy_once: false }).msg_id()),
-            (107, S2c::SmartText(SmartText { color: Rgb(0, 0, 0), text: NetText(String::new()), width_limit: 0 }).msg_id()),
-            (119, S2c::CombatTextString(CombatTextString { x: 0.0, y: 0.0, color: Rgb(0, 0, 0), text: NetText(String::new()) }).msg_id()),
+            (107, S2c::SmartText(SmartText { color: Rgb(0, 0, 0), text: NetText::default(), width_limit: 0 }).msg_id()),
+            (119, S2c::CombatTextString(CombatTextString { x: 0.0, y: 0.0, color: Rgb(0, 0, 0), text: NetText::default() }).msg_id()),
             (121, S2c::DisplayDollSync(DisplayDollSync { player_id: 0, entity_id: 0, item_index: 0, command: 2, data: DollSyncData::Pose(0) }).msg_id()),
             (122, S2c::TileEntityInteraction(TileEntityInteraction { entity_id: -1, player_id: 0 }).msg_id()),
             (124, S2c::HatRackItemSync(HatRackItemSync { player_id: 0, entity_id: 0, wire_slot: 0, item: TeItem::default() }).msg_id()),

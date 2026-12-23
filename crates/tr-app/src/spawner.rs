@@ -2578,11 +2578,19 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
 /// `NPC.SpawnAnNPC`'s terminal `this.SpawnNPC(x, y, type)` (`NPC.cs:1282`,
 /// the `:5255` wrapper): every successful selection arm returns a `NewNPC`
 /// product, which leaves with `timeLeft = (int)(activeTime * 1.25)` = 937
-/// (`NPC.cs:80772`, `activeTime = 750` `:95186`). Stamping here — at the
+/// (`NPC.cs:81751`, `activeTime = 750` `:6195`). Stamping here — at the
 /// natural spawner's return — matches `NewNPC` and keeps the C# order.
 ///
-/// Bosses (`SpawnBoss`, `:80661-80714`) and the AI's internal parts never
-/// reach this path: the boss caller multiplies the window by 20 via
+/// The `NewNPC` For-the-Worthy block (`NPC.cs:81731-81741`) also rides this
+/// point: on a `Main.getGoodWorld` world every `NewNPC` draws
+/// `Main.rand.Next(3)` and, when it is nonzero, remaps Type 46 (Bunny) →
+/// 614 (ExplosiveBunny) and 62 (Demon) → 66 (VoodooDemon) before
+/// `SetDefaults`. The draw rides the spawner stream after the selection
+/// ladder (the C# order), and the remap re-creates the NPC from the swapped
+/// kind at the same bottom-centre anchor (`NewNPC`'s `Bottom = (X, Y)`).
+///
+/// Bosses (`SpawnBoss`, `NPC.cs:81640-81693`) and the AI's internal parts
+/// never reach this path: the boss caller multiplies the window by 20 via
 /// `stamp_boss_spawn`, and internal parts keep the raw `Npc::new` `-1`
 /// sentinel (`DoesntDespawnToInactivity`, `:77788-77892`). I5-7.
 fn spawn_npc_at(
@@ -2595,6 +2603,35 @@ fn spawn_npc_at(
     spawn_friendly: bool,
 ) -> Option<Npc> {
     spawn_npc_at_raw(ctx, rng, x, y, sky_mob, no_worms, spawn_friendly).map(|mut n| {
+        // `NPC.NewNPC`'s For-the-Worthy block (`NPC.cs:81731-81741`):
+        // `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
+        // Type = 614; if (Type == 62) Type = 66; }` — the draw runs for every
+        // NewNPC on a getGoodWorld world, even when the kind is not remapped.
+        if ctx
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            && rng.next_max(3) != 0
+        {
+            let target = match n.kind {
+                NpcKind::Bunny => Some(NpcKind::ExplosiveBunny),
+                NpcKind::Demon => Some(NpcKind::VoodooDemon),
+                _ => None,
+            };
+            if let Some(kind) = target {
+                let (ow, oh) = n.kind.size();
+                let (nw, nh) = kind.size();
+                let bottom_x = n.x + ow * 0.5;
+                let bottom_y = n.y + oh;
+                n = Npc::new(
+                    kind,
+                    bottom_x - nw * 0.5,
+                    bottom_y - nh,
+                    n.facing,
+                    0.0,
+                );
+            }
+        }
         n.stamp_new_npc_window();
         n
     })

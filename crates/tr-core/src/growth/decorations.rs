@@ -172,7 +172,7 @@ pub fn check_cat_tail(
     x: i32,
     j: i32,
     rng: &mut UnifiedRandom,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn crate::growth::GrowthSink>,
 ) {
     if cell(world, x, j).is_none() {
         return;
@@ -306,8 +306,8 @@ pub fn check_cat_tail(
                 // W4-g83: the cascade rides the caller's ACTIVE genRand
                 // stream (the growth tick's UpdateWorldGen).
                 if let Some(kill) = crate::edit::kill_tile(world, x, i, false, rng) {
-                    if let Some(q) = kills.as_deref_mut() {
-                        q.push(kill);
+                    if let Some(sink) = kills.as_mut() {
+                        sink.kill(world, rng, kill);
                     }
                 }
                 // `SquareTileFrame(x, i)` (`:59488`, `:81694-81705`): the 3×3

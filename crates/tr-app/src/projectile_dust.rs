@@ -891,17 +891,17 @@ pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust)
 
 // ---------------------------------------------------------------------------
 // Batch 4 — the aiStyle-6 first-tick burst (`Projectile.cs:24304-24359`),
-// the aiStyle-8 magic-bolt chain (`:24441-24515`) and the STAGED aiStyle-152
-// emitters (`:22428-22484` — the machine is the pushed W4-d16 lane's
-// `projectile_ai_misc::ai_super_star_slash`; these emitters replace its
-// count-only skip blocks at the merge, the e2 "staged emitters" precedent).
+// the aiStyle-8 magic-bolt chain (`:24441-24515`) and the aiStyle-152
+// emitters (`:22428-22484` — the machine is `projectile_ai_misc::
+// ai_super_star_slash`, which calls these emitters on the live pool; WIRED,
+// see the aiStyle-152 section note below).
 //
 // KEEP-ONE (1051 vs W4-d1, tip e271b5bc): d1's `projectile_ai_powder::step`
 // owns the FULL aiStyle-6 machine (the rows 10/11/463/1019/1051, the tile
 // scan / Convert, the sapling-growth defer, the free move) but its burst is
 // count-only — the 1051 keeps ONLY the 50 per-dust `Next(3)` picks on the
 // stream, the bodies + `NewDust` internals skip. This `style6_burst` is the
-// full-bodied twin: SAME explicit draw (`:24132` first, one per dust, loop
+// full-bodied twin: SAME explicit draw (`:24336` first, one per dust, loop
 // order) PLUS the pool internals + the flag2 post-arms. At the merge keep
 // d1's machine + rows and feed THIS emitter through its burst loop (replace
 // the count-only `for` body); retire the e3 `ai_style6` duplicate arm + its
@@ -1130,29 +1130,15 @@ pub(crate) fn style8_default(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 152 — the SuperStarSlash (`Projectile.cs:22230-22351`). STAGED:
-// the machine + dispatch + kind rows are the pushed W4-d16 lane's
-// (`projectile_ai_misc::ai_super_star_slash`, verified still count-only at
-// its tip e122a6b2 — the aiStyle-160 Kites commit); these emitters replace
-// its dust skip blocks at the merge. DROP-IN CONTRACT (three edits on the
-// d16 side, ANALYSIS "the W4-e3 window census"):
-// 1. thread `&mut DustPool` + `&SpawnCtx` into `ai_super_star_slash` and
-//    build the `ProjDust` bundle (the dispatch already carries both — the
-//    `ai_ball_of_fire` 8-arm precedent);
-// 2. REPLACE the `Next(8)` block (977/1045, `:22292-22313`) with ONE
-//    `star_slash_dust` call per kind arm — the emitter re-draws the gate
-//    itself; leaving d16's `(next_float, next_float)` pair beside the call
-//    DOUBLE-DRAWS the circular pair;
-// 3. REPLACE the `Next(3)` + `localAI[1]` blocks (`:22334-22347`) with ONE
-//    `star_slash_976` call — the emitter draws the `Next(3)` gate and sets the
-//    `localAI[1] = 1.0` latch itself (the C# latches before the loop but the
-//    loop is inside the emitter), so d16 must NOT latch it again. The
-//    `NextFloat` pair loop must go — the emitter draws it per dust.
+// aiStyle 152 — the SuperStarSlash (`Projectile.cs:22366-22488`). WIRED:
+// `projectile_ai_misc::ai_super_star_slash` now takes `DustPool` + `SpawnCtx`,
+// builds the `ProjDust` bundle and calls `star_slash_dust` /
+// `star_slash_976` (the dispatch at `projectile.rs` `152 =>` threads both).
 // Draw order per dust: the `NewDustDirect` internals FIRST, then the
-// velocity overwrite's draws (`:22300` / `:22345` evaluate after the call).
+// velocity overwrite's draws (`:22436` / `:22482` evaluate after the call).
 // ---------------------------------------------------------------------------
 
-/// `:22292-22312` — the 977/1045 Zenith slash's dust: the `Next(8)` gate,
+/// `:22428-22449` — the 977/1045 Zenith slash's dust: the `Next(8)` gate,
 /// then the dust-172 (977) / dust-229 (1045) at the centre (noGravity, the
 /// `NextVector2Circular(1,1)` + 0.5·vel velocity). The caller owns the
 /// ×0.96 drag.
@@ -5070,7 +5056,7 @@ mod tests {
                     - mirror.next_double() * 1.5707963705062866;
                 let dir = crate::bow_launch::rotated_by(
                     crate::bow_launch::rotated_by(Vec2::X, angle),
-                    p.vel.y.atan2(p.vel.x) as f64,
+                    ((p.vel.y as f64).atan2(p.vel.x as f64) as f32) as f64,
                 );
                 let idx = mpool.new_dust(
                     &mut mirror, &c, &w, p.pos, 10, 10, 58,

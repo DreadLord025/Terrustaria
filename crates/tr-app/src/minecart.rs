@@ -1020,13 +1020,13 @@ fn get_wheels_positions(
     height: i32,
     follow_down: bool,
     follow_up: bool,
+    settings: MinecartSettings,
 ) -> (Vec2, Vec2) {
-    let settings = MinecartSettings::default();
     let mut last_boost = (0, 0);
     // The left wheel (`Minecart.cs:1290-1292`).
     let mut left = position;
     let mut velocity = settings.wheel_offset * Vec2::new(-1.0, 1.0);
-    track_collision(
+    track_collision_with(
         world,
         &mut left,
         &mut velocity,
@@ -1037,12 +1037,13 @@ fn get_wheels_positions(
         follow_up,
         0,
         true,
+        settings,
     );
     left += velocity;
     // The right wheel (`Minecart.cs:1293-1295`).
     let mut right = position;
     let mut velocity = settings.wheel_offset;
-    track_collision(
+    track_collision_with(
         world,
         &mut right,
         &mut velocity,
@@ -1053,6 +1054,7 @@ fn get_wheels_positions(
         follow_up,
         0,
         true,
+        settings,
     );
     right += velocity;
     (left, right)
@@ -1069,8 +1071,29 @@ pub(crate) fn track_rotation(
     follow_down: bool,
     follow_up: bool,
 ) -> (f32, f32) {
+    track_rotation_with(
+        world,
+        position,
+        width,
+        height,
+        follow_down,
+        follow_up,
+        MinecartSettings::default(),
+    )
+}
+
+/// [`track_rotation`] with an explicit `MinecartSettings`.
+pub(crate) fn track_rotation_with(
+    world: &World,
+    position: Vec2,
+    width: i32,
+    height: i32,
+    follow_down: bool,
+    follow_up: bool,
+    settings: MinecartSettings,
+) -> (f32, f32) {
     let (left, right) =
-        get_wheels_positions(world, position, width, height, follow_down, follow_up);
+        get_wheels_positions(world, position, width, height, follow_down, follow_up, settings);
     let dy = right.y - left.y; // `num`
     let dx = right.x - left.x; // `num2`
     let slope = dy / dx; // `num3`
@@ -1979,9 +2002,35 @@ pub(crate) fn wheel_sparks(
     rotation: f32,
     variant: SparkVariant,
 ) {
+    wheel_sparks_with(
+        sparks,
+        rng,
+        position,
+        width,
+        height,
+        spark_count,
+        rotation,
+        variant,
+        MinecartSettings::default(),
+    );
+}
+
+/// [`wheel_sparks`] with an explicit `MinecartSettings` (`Minecart.cs:1640`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn wheel_sparks_with(
+    sparks: &mut Vec<SparkSpawn>,
+    rng: &mut u64,
+    position: Vec2,
+    width: i32,
+    height: i32,
+    spark_count: u32,
+    rotation: f32,
+    variant: SparkVariant,
+    settings: MinecartSettings,
+) {
     // `:1642-1643` — `Position + (Width/2 − TextureWidth/2, Height/2) +
     // MagnetOffset`, the same arithmetic as `GetMagnetPosition` (`:1307-1311`).
-    let at = magnet_position(position, width, height);
+    let at = magnet_position_with(position, width, height, settings);
     for _ in 0..spark_count {
         // The TerraFart branch pick (`DelegateMethods.cs:350`) draws FIRST;
         // the Fart arm then re-rolls its OWN side offset (`:330`, the C#
@@ -2036,6 +2085,37 @@ pub(crate) fn rolling_wheel_sparks(
     rotation: f32,
     variant: SparkVariant,
 ) {
+    rolling_wheel_sparks_with(
+        sounds,
+        sparks,
+        rng,
+        position,
+        width,
+        height,
+        velocity,
+        max_run_speed,
+        rotation,
+        variant,
+        MinecartSettings::default(),
+    );
+}
+
+/// [`rolling_wheel_sparks`] with an explicit `MinecartSettings`
+/// (`Player.cs:19981-20075` passes the live `MinecartSettings`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rolling_wheel_sparks_with(
+    sounds: &mut Vec<CartCue>,
+    sparks: &mut Vec<SparkSpawn>,
+    rng: &mut u64,
+    position: Vec2,
+    width: i32,
+    height: i32,
+    velocity: Vec2,
+    max_run_speed: f32,
+    rotation: f32,
+    variant: SparkVariant,
+    settings: MinecartSettings,
+) {
     // `:19983/:20041`: Item55 plays on every gate-passing tick, before the
     // rolls, at `(int)position + (width/2, height/2)`.
     sounds.push(CartCue {
@@ -2051,7 +2131,7 @@ pub(crate) fn rolling_wheel_sparks(
     // `position + velocity*0.66/0.33/position`.
     if (velocity.x.abs() as f64) > (max_run_speed as f64) * 0.66 {
         if next_int(rng, 2) == 0 {
-            wheel_sparks(
+            wheel_sparks_with(
                 sparks,
                 rng,
                 position + velocity * 0.66,
@@ -2060,10 +2140,11 @@ pub(crate) fn rolling_wheel_sparks(
                 1,
                 rotation,
                 variant,
+                settings,
             );
         }
         if next_int(rng, 2) == 0 {
-            wheel_sparks(
+            wheel_sparks_with(
                 sparks,
                 rng,
                 position + velocity * 0.33,
@@ -2072,16 +2153,17 @@ pub(crate) fn rolling_wheel_sparks(
                 1,
                 rotation,
                 variant,
+                settings,
             );
         }
         if next_int(rng, 2) == 0 {
-            wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
+            wheel_sparks_with(sparks, rng, position, width, height, 1, rotation, variant, settings);
         }
     }
     // `:20001-20011`: `> 0.33·max` — two 2-in-3 rolls at `*0.5`/`position`.
     else if (velocity.x.abs() as f64) > (max_run_speed as f64) * 0.33 {
         if next_int(rng, 3) != 0 {
-            wheel_sparks(
+            wheel_sparks_with(
                 sparks,
                 rng,
                 position + velocity * 0.5,
@@ -2090,15 +2172,16 @@ pub(crate) fn rolling_wheel_sparks(
                 1,
                 rotation,
                 variant,
+                settings,
             );
         }
         if next_int(rng, 3) != 0 {
-            wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
+            wheel_sparks_with(sparks, rng, position, width, height, 1, rotation, variant, settings);
         }
     }
     // `:20012-20015`: the guaranteed single spark at `position`.
     else {
-        wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
+        wheel_sparks_with(sparks, rng, position, width, height, 1, rotation, variant, settings);
     }
 }
 

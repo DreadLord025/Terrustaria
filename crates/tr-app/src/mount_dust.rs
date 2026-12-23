@@ -2953,8 +2953,8 @@ pub(crate) fn drain_mount_dust(
                 hitbox_w, hitbox_h, dust_amount, vel, center,
             } => failed_dismount_dust(
                 kind, spawn_dust, spawn_dust_no_gravity, hitbox_top_left,
-                hitbox_w, hitbox_h, dust_amount, vel, player_name, center,
-                rng, dust, ctx, world,
+                hitbox_w, hitbox_h, dust_amount, vel, player.grav_dir, player_name,
+                center, rng, dust, ctx, world,
             ),
         }
     }
@@ -4032,7 +4032,7 @@ mod tests_union_b {
         let mut rng = UnifiedRandom::new(23);
         // Bat 56, spawnDust 31, noGravity false, 3 dusts.
         failed_dismount_dust(
-            56, 31, false, tl, 40, 62, 3, vel, "Player", Vec2::new(500.0, 500.0),
+            56, 31, false, tl, 40, 62, 3, vel, 1.0, "Player", Vec2::new(500.0, 500.0),
             &mut rng, &mut pool, &c, &w,
         );
         let mut mpool = DustPool::new();
@@ -4176,7 +4176,7 @@ mod tests_union_b {
         let mut cart_gore = GorePool::new();
         let mut crng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            6, 213, false, true, false, tl, 1, tl, 60, 42, vel, "Player", center,
+            6, 213, false, true, false, tl, 1, tl, 60, 42, vel, 1.0, "Player", center,
             &mut cart_gore, &mut crng, &mut cart, &c, &w,
         );
         assert!(active(&cart).is_empty(), "the cart arm spawns no dust");
@@ -4199,7 +4199,7 @@ mod tests_union_b {
         let mut skate_gore = GorePool::new();
         let mut srng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            57, 31, false, false, false, tl, 1, tl, 40, 10, vel, "Player", center,
+            57, 31, false, false, false, tl, 1, tl, 40, 10, vel, 1.0, "Player", center,
             &mut skate_gore, &mut srng, &mut skate, &c, &w,
         );
         let mut smpool = DustPool::new();
@@ -4237,7 +4237,7 @@ mod tests_union_b {
         let mut pixie_gore = GorePool::new();
         let mut prng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            61, 0, false, false, false, tl, 1, tl, 40, 10, vel, "Player", center,
+            61, 0, false, false, false, tl, 1, tl, 40, 10, vel, 1.0, "Player", center,
             &mut pixie_gore, &mut prng, &mut pixie, &c, &w,
         );
         let pixie_count = active(&pixie).len();
@@ -4297,9 +4297,12 @@ mod tests_union_b {
         assert_eq!(rng.next(), drng.next(), "the drain changes no draws");
     }
 
-    /// W4-f6 WIRING — the movement drain: a Basilisk request runs the run
-    /// pair THEN the charge dust (the C# :4129/:4151 order), byte-identical
-    /// to the direct emitter pair on the same stream.
+    /// W4-f6 WIRING — the split movement drains: a Basilisk request runs the
+    /// run pair via `drain_basilisk_run`, then the caller's FloorVisuals
+    /// sandwich (`Mount.cs:4143`), then the charge dust via
+    /// `drain_basilisk_trail` — byte-identical to the direct emitter pair on
+    /// the same stream. (`drain_mount_dust` refuses the combined variant:
+    /// `Mount.cs:4140-4169` puts FloorVisuals between the two batches.)
     #[test]
     fn w4_f6_drain_basilisk_matches_the_direct_pair() {
         let w = world();
@@ -4319,10 +4322,9 @@ mod tests_union_b {
             run_speed: 8.0,
         };
         let mut pool = DustPool::new();
-        let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(53);
-        let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
+        drain_basilisk_run(&req, &mut rng, &mut pool, &c, &w);
+        drain_basilisk_trail(&req, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(53);
         basilisk_run_dust(bottom_left, 20, 6.0, 0.0, 8.0, &mut drng, &mut dpool, &c, &w);
@@ -4367,7 +4369,7 @@ mod tests_union_b {
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(101);
         failed_dismount_dust(
-            56, 31, false, tl, 40, 38, 40, vel, "Terrarian", center,
+            56, 31, false, tl, 40, 38, 40, vel, 1.0, "Terrarian", center,
             &mut drng, &mut dpool, &c, &w,
         );
         // `Mount.cs:6411`: `for (int i = 0; i < dustAmount; i++)` with
@@ -4452,7 +4454,7 @@ mod tests_union_b {
         for seed in 0..16i32 {
             let mut rng = UnifiedRandom::new(seed + 1);
             generic_spawn_dust(
-                6, 213, false, true, false, tl, 1, tl, 60, 42, vel, "Player", center,
+                6, 213, false, true, false, tl, 1, tl, 60, 42, vel, 1.0, "Player", center,
                 &mut gore, &mut rng, &mut dust, &c, &w,
             );
             // The mirror: the full pool makes NewGore return 600 before its

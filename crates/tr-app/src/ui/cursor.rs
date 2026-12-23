@@ -753,15 +753,16 @@ pub(crate) fn gamepad_cursor_sprites(
         let (rect, columns) = if smart_arm {
             (lookups.cursor_gamepad_smart, 2)
         } else {
-            (lookups.cursor_gamepad, 1)
+            (gamepad_cursor_rect(lookups), 1)
         };
         if let Some(rect) = rect {
             if let Some((uv, size)) = gamepad_frame(lookups, &rect, columns) {
                 let ring_scale = scale * 1.1;
-                // `vector = Vector2.One`; origin `Frame.Size()/2`, already
-                // scaled into screen pixels.
-                let origin = [size[0] * ring_scale / 2.0, size[1] * ring_scale / 2.0];
-                let top_left = [pos.x + 1.0 - origin[0], pos.y + 1.0 - origin[1]];
+                // `vector = Vector2.One`; origin `Frame.Size()/2` scaled by
+                // `cursorScale * 1.1`, i.e. the centre-origin top-left of the
+                // chosen frame (`Cursors[13]`'s frame size under the smart arm).
+                let top_left =
+                    gamepad_cursor_geometry([pos.x, pos.y], size, scale, [bonus.x, bonus.y]).ring;
                 let mut tint_bytes = border_color;
                 for _ in 0..4 {
                     // `mouseBorderColor *= GamepadCursorAlpha` sits inside the
@@ -831,13 +832,16 @@ pub(crate) fn gamepad_cursor_sprites(
     } else {
         // `:49375-49379`: the plain white `Cursors[15]` at the raw mouse +
         // bonus (not `t`), whole sheet, centre origin.
-        if let Some(rect) = lookups.cursor_gamepad {
+        if let Some(rect) = gamepad_cursor_rect(lookups) {
             if let Some((uv, size)) = gamepad_frame(lookups, &rect, 1) {
-                let anchor = [pos.x + bonus.x, pos.y + bonus.y];
-                let origin = [size[0] * scale / 2.0, size[1] * scale / 2.0];
+                let geometry =
+                    gamepad_cursor_geometry([pos.x, pos.y], size, scale, [bonus.x, bonus.y]);
                 out.push(GamepadSprite {
-                    pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
-                    size: [size[0] * scale, size[1] * scale],
+                    pos: geometry.main,
+                    size: [
+                        geometry.size[0] * scale,
+                        geometry.size[1] * scale,
+                    ],
                     uv,
                     tint: [1.0, 1.0, 1.0, 1.0],
                     rot: 0.0,

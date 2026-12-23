@@ -3228,6 +3228,10 @@ impl App {
                             0
                         },
                         world_revision: world.revision,
+                        // `Main.gfxQuality` (`TileDrawing.cs:479-486`): the sliced-block
+                        // light tiers (`render/tiles.rs:1082-1083`) pick the slice arm
+                        // from the adaptive quality; a change must invalidate the cache.
+                        gfx_quality: self.gfx_quality.quality.to_bits(),
                         // W4-d127 — the WoF draw inputs inside the cached
                         // world range (`Main.DrawWoF`, `Main.cs:38377-38525`):
                         // the mouth clock, the band statics and the tongue
@@ -7810,8 +7814,9 @@ impl App {
                         if let Some(family) = targets_parked.as_mut() {
                             let compositor = compositor_parked
                                 .get_or_insert_with(|| tr_render::TargetCompositor::new(&gpu.device));
-                            let remote_vec: Vec<_> =
+                            let mut remote_vec: Vec<_> =
                                 remote_players.values().cloned().collect();
+                            remote_vec.sort_by_key(|rp| rp.id);
                             let held = match render_player.as_ref() {
                                 Some(_)
                                     if *swing > 0.0

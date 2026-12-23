@@ -592,14 +592,22 @@ pub(crate) fn coins_split(count: u64) -> [i64; 4] {
 /// (`ItemSlot.cs:3652-3684`): four coin icons at `+ (24*i + 45, 50)` with
 /// the stack counts under them (the 999 cap, `:3672-3675`). The empty
 /// label's `DrawBorderStringFourWay` draws nothing.
+///
+/// `ui_scale` is `Main.UIScale`: the C# batch is `UIScaleMatrix`-scaled
+/// (`Main.cs:57523-57524`), so every position and size is multiplied by it.
+/// The minimap/overlay callers ride the renderer's own HUD scale and pass
+/// `1.0`; the fullscreen-map tail pins the renderer's `ui_scale` to 1.0 and
+/// passes the applied `Main.UIScale`.
 pub(crate) fn draw_revenge_mouse_over(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     coins_value: u64,
     mouse: Vec2,
     draw_scale: f32,
+    ui_scale: f32,
 ) {
     let base = [mouse.x / draw_scale - 28.0 + 4.0, mouse.y / draw_scale];
+    let s = ui_scale;
     let split = coins_split(coins_value);
     let line = match &lookups.item_font {
         Some(f) => f.line_spacing,
@@ -616,8 +624,11 @@ pub(crate) fn draw_revenge_mouse_over(
             let fh = sheet.height / 8;
             let uv = lookups.health_bar_uv(&sheet, 0, 0, sheet.width, fh);
             r.push_ui_sprite(
-                [v[0] - sheet.width as f32 * 0.5, v[1] - fh as f32 * 0.5],
-                [sheet.width as f32, fh as f32],
+                [
+                    v[0] * s - sheet.width as f32 * 0.5 * s,
+                    v[1] * s - fh as f32 * 0.5 * s,
+                ],
+                [sheet.width as f32 * s, fh as f32 * s],
                 uv,
                 [1.0; 4],
             );
@@ -632,10 +643,15 @@ pub(crate) fn draw_revenge_mouse_over(
             r,
             lookups,
             crate::ui::text::BorderFont::Item,
-            tx,
-            ty,
-            0.75,
-            &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
+            tx * s,
+            ty * s,
+            0.75 * s,
+            &[
+                [-2.0 * s, 0.0],
+                [2.0 * s, 0.0],
+                [0.0, -2.0 * s],
+                [0.0, 2.0 * s],
+            ],
             [1.0; 4],
             &text,
         );

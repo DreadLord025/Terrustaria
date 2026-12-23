@@ -182,12 +182,12 @@ pub fn confetti_slime_ambient_gore(
 }
 
 /// E7 — one Betsy fire-breath sweep cell (`NPC.cs:62928-62935`): the
-/// `num37 > 0 && Next(3) != 0` gate, then `NewGoreDirect` of
-/// `61 + Next(3)` at `base.position`, velocity zero, scale
-/// `1 - num36*0.15 + num38*0.5` where `num36` is the sweep's LITERAL 4
-/// (`:62904`, never written) and `num38 = |point.X - i| / (num34/2)`
-/// is INTEGER division (num34 = 30 → 15). Post-writes:
-/// `velocity.Y -= 0.1 + num36*0.5 + num38*num36`, then
+/// `num43 > 0 && Next(3) != 0` gate (the `num37` argument), then
+/// `NewGoreDirect` of `61 + Next(3)` at `base.position`, velocity zero,
+/// scale `1 - num42*0.15 + num44*0.5` where `num42` is the sweep's
+/// LITERAL 4 (`:62904`, never written) and `num44 = |point.X - i| /
+/// (num40/2)` is INTEGER division (num40 = 30 → 15). Post-writes:
+/// `velocity.Y -= 0.1 + num42*0.5 + num44*num42`, then
 /// `velocity.Y *= NextFloat()`, then the position snap to
 /// `(i*16+20, j*16+20)`. The two tile-dust loops draw BEFORE this arm.
 pub fn betsy_sweep_cell_gore(

@@ -1779,8 +1779,8 @@ impl Rain {
     /// The `Rain.Update` splash recipe (`Rain.cs:122-134`, g67 `40128e5d`
     /// transplanted per docs/research/83 §3): one
     /// `Dust.NewDust(position - velocity, 2, 2, Dust.dustWater())` through the
-    /// shared pool (the d50 contract — its rolls ride Rain's own stream via
-    /// `SplitmixRand`, the WEATHER-2 per-consumer convention), then the eight
+    /// shared pool (the d50 contract — its rolls ride Rain's `UnifiedRandom`
+    /// stream via the `DustRng` impl), then the eight
     /// slot writes on the returned index — the refused sentinel included
     /// (`Main.dust[6000]`, the sand.rs convention). The caller rolled the
     /// `Next(100) < gfxQuality * 100` gate (`:123`).
@@ -1795,7 +1795,7 @@ impl Rain {
     ) {
         // `Dust.dustWater()` (`Dust.cs:410-426`): the per-water-style splash id.
         let idx = pool.new_dust(
-            &mut crate::app::SplitmixRand(&mut self.rng),
+            &mut self.rng,
             ctx,
             world,
             pos - vel,

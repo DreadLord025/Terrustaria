@@ -17933,6 +17933,10 @@ impl Player {
         let was_on_track = self.on_track; // `:28287` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
         self.on_track = false; // `:28288`
         let mut hit_switch_flag = false; // `flag33`
+        // `Mount.UpdateEffects` 57-60 (`Mount.cs:5233-5242`) + `Player.cs:18930`:
+        // the live `MinecartSettings` of the mounted type (roller skates override
+        // the defaults; every cart keeps `Default`).
+        let cart_settings = crate::minecart::MinecartSettings::for_mount(self.mount.kind());
         // c1316 — `Player.cs:28290`: the TrackCollision block is gated on
         // `mount.Active && mount.AnyTrackRider` (carts AND the roller skates
         // 57-60 via `CanRideMinecartTracks`), not the cart-only latch.
@@ -17968,7 +17972,7 @@ impl Player {
             vel *= scale;
             // `:28315` — `controlDown`/`controlUp` are the follow flags
             // (`control_up` is live from `input.up`).
-            let flags = minecart::track_collision(
+            let flags = minecart::track_collision_with(
                 world,
                 &mut pos,
                 &mut vel,
@@ -17979,6 +17983,7 @@ impl Player {
                 self.control_up,
                 self.fall_start2,
                 false,
+                cart_settings,
             );
             vel /= scale;
             // `:28317-28321` — a non-cart rider whose call tripped none of the
@@ -22393,8 +22398,8 @@ impl Player {
     /// first non-cart saddle (`QuickMount_GetItemToUse` `:6165-6184`: the
     /// `miscEquips[3]` slot first, then the inventory). The `QuickMinecartSnap`
     /// track-hook branch (`:6066`, `:6131-6163`) and the `QuickMinecart`
-    /// fallback (`:6082`) are unported (M2-MOUNT-3 / grapple) — constants-off,
-    /// so `flag` stays true. `trying_to_use_item` is the caller's
+    /// fallback (`:6082`, `:6098-6129`) queue `LaunchMinecartHook`
+    /// (`pending_minecart_hook`, drained on the pool). `trying_to_use_item` is the caller's
     /// `TryingToUseItem()` read (`:6067`); the `DismountsOnItemUse` mount
     /// refuses to equip while an item use is in flight. Returns the saddle
     /// item kind used (for the use animation).
@@ -22486,17 +22491,22 @@ impl Player {
                 })
             });
         let Some((kind, m)) = pick else {
-            return None; // `:6082` `QuickMinecart` — M2-MOUNT-3
+            // `:6080-6083` — the else arm: `QuickMinecart()` (c13349/c13350/c13351).
+            self.quick_minecart(world);
+            return None;
         };
         // `:6064`: `CanMount && ItemCheck_TryStartUse`. For a saddle the
         // TryStartUse cascade reduces to the noItems gate (no mana/potion/
         // shoot) — the full cascade rides the editing.rs use path.
         if !self.can_mount(world, m) || !self.can_use_item_past_no_items(world, false) {
+            // `:6080-6083` — the `&&` short-circuit failure falls to the else arm.
+            self.quick_minecart(world);
             return None;
         }
-        // `:6066-6070`: `flag = !QuickMinecartSnap()` (unported → true); a
+        // `:6066-6070`: `flag = !QuickMinecartSnap()` — a snapped track hook
+        // (which queued `LaunchMinecartHook`) suppresses `SetMount`; a
         // dismounts-on-item-use mount refuses while an item use is in flight.
-        let mut flag = true;
+        let mut flag = !self.quick_minecart_snap(world);
         if crate::mount::mount_data(m).is_some_and(|d| d.dismounts_on_item_use)
             && trying_to_use_item
         {
@@ -22511,6 +22521,102 @@ impl Player {
             Some(kind)
         } else {
             None
+        }
+    }
+
+    /// `Player.QuickMinecart` (`Player.cs:6098-6129`): the no-saddle fallback —
+    /// scan the `TileReachCheckSettings.Simple` region (clamped 10..max-10) for
+    /// an active minecart track (tile 314), pick the nearest one with line of
+    /// sight (`Collision.CanHitLine(Center, 0, 0, vector, 0, 0)`) and queue
+    /// `LaunchMinecartHook` on it (c13349/c13350/c13351).
+    fn quick_minecart(&mut self, world: &World) {
+        let (lx, ly, hx, hy) = crate::world_sim::smart_interact::simple_tile_region(self);
+        // `:6101-6104` — `Utils.Clamp(v, 10, Main.maxTilesX/Y - 10)` (max tested first).
+        let clamp = |v: i32, max: i32| if v > max { max } else if v < 10 { 10 } else { v };
+        let (lx, ly) = (clamp(lx, world.width - 10), clamp(ly, world.height - 10));
+        let (hx, hy) = (clamp(hx, world.width - 10), clamp(hy, world.height - 10));
+        let tiles = tr_core::wind::get_tiles_in(
+            world,
+            (lx as f32 * 16.0, ly as f32 * 16.0),
+            (hx as f32 * 16.0, hy as f32 * 16.0),
+        );
+        if tiles.is_empty() {
+            return; // `:6106-6109`
+        }
+        let (cx, cy) = self.center();
+        let dist = |x: i32, y: i32| {
+            let dx = x as f32 * 16.0 + 8.0 - cx;
+            let dy = y as f32 * 16.0 + 8.0 - cy;
+            (dx * dx + dy * dy).sqrt() // Entity.Distance = Vector2.Distance(Center, other)
+        };
+        let mut point: Option<(i32, i32)> = None;
+        for &(x, y) in &tiles {
+            let Some(t) = world.tile(x, y) else { continue };
+            if t.active() && t.kind == 314 {
+                let vx = x as f32 * 16.0 + 8.0;
+                let vy = y as f32 * 16.0 + 8.0;
+                let closer = match point {
+                    None => true,
+                    Some((px, py)) => dist(x, y) < dist(px, py),
+                };
+                if closer
+                    && crate::projectile::can_hit_line(world, cx, cy, 0.0, 0.0, vx, vy, 0.0, 0.0)
+                {
+                    point = Some((x, y));
+                }
+            }
+        }
+        if let Some((x, y)) = point {
+            self.pending_minecart_hook = Some((x, y)); // `:6127` LaunchMinecartHook
+        }
+    }
+
+    /// `Player.QuickMinecartSnap` (`Player.cs:6131-6163`): the mounted-saddle
+    /// rail snap — scans the hitbox inflated by 24 px for an active tile 314,
+    /// nearest with line of sight (`oldStyleParkour` keeps the first candidate
+    /// until a closer/hit one is found), queues `LaunchMinecartHook` and
+    /// returns `true` (which makes `flag = false`, skipping `SetMount`).
+    fn quick_minecart_snap(&mut self, world: &World) -> bool {
+        let tiles = tr_core::wind::get_tiles_in(
+            world,
+            (self.x - 24.0, self.y - 24.0),
+            (self.x + self.width + 24.0, self.y + self.height + 24.0),
+        );
+        if tiles.is_empty() {
+            return false; // `:6135`
+        }
+        let (cx, cy) = self.center();
+        let dist = |x: i32, y: i32| {
+            let dx = x as f32 * 16.0 + 8.0 - cx;
+            let dy = y as f32 * 16.0 + 8.0 - cy;
+            (dx * dx + dy * dy).sqrt()
+        };
+        let mut point: Option<(i32, i32)> = None;
+        for &(x, y) in &tiles {
+            let Some(t) = world.tile(x, y) else { continue };
+            if t.active() && t.kind == 314 {
+                // `:6146-6149` — the old-style parkour first-candidate latch.
+                if self.old_style_parkour && point.is_none() {
+                    point = Some((x, y));
+                }
+                let vx = x as f32 * 16.0 + 8.0;
+                let vy = y as f32 * 16.0 + 8.0;
+                let closer = match point {
+                    None => true,
+                    Some((px, py)) => dist(x, y) < dist(px, py),
+                };
+                if closer
+                    && crate::projectile::can_hit_line(world, cx, cy, 0.0, 0.0, vx, vy, 0.0, 0.0)
+                {
+                    point = Some((x, y));
+                }
+            }
+        }
+        if let Some((x, y)) = point {
+            self.pending_minecart_hook = Some((x, y)); // `:6158` LaunchMinecartHook
+            true
+        } else {
+            false
         }
     }
 

@@ -4448,7 +4448,7 @@ pub(super) mod tests {
             true,
             &mut rng,
             None,
-            Some(&mut kills),
+            Some(kill_queue_sink(&mut kills)),
         );
         assert!(!kills.is_empty(), "the SlowlyDies kill queued its record");
 
@@ -4469,7 +4469,7 @@ pub(super) mod tests {
             true,
             &mut rng,
             None,
-            Some(&mut kills),
+            Some(kill_queue_sink(&mut kills)),
         );
         assert!(!kills.is_empty(), "the 530 kill queued its record");
     }
@@ -4731,7 +4731,7 @@ pub(super) mod tests {
             false,
             &mut rng,
             None,
-            Some(&mut kills),
+            Some(kill_queue_sink(&mut kills)),
             &[],
         );
         assert!(
@@ -4809,7 +4809,7 @@ pub(super) mod tests {
                 true,
                 &mut rng,
                 None,
-                Some(&mut kills),
+                Some(kill_queue_sink(&mut kills)),
                 &[],
             );
             if w.tile(101, 101).is_some_and(|t| t.active() && t.kind == 444) {
@@ -4841,7 +4841,7 @@ pub(super) mod tests {
             true,
             &mut rng2,
             None,
-            Some(&mut kills2),
+            Some(kill_queue_sink(&mut kills2)),
             &players,
         );
         assert!(
@@ -4876,7 +4876,7 @@ pub(super) mod tests {
             true,
             &mut rng,
             None,
-            Some(&mut kills),
+            Some(kill_queue_sink(&mut kills)),
         );
         assert!(!w.tile(2000, 200).is_some_and(|t| t.active()), "the dry oat dies");
         assert!(
@@ -4903,7 +4903,14 @@ pub(super) mod tests {
         put(&mut w, 1000, 99, 529, 0);
         let mut rng = UnifiedRandom::new(11);
         let mut kills = Vec::new();
-        place_oasis_plant_runtime(&mut w, 1000, 100, 530, &mut rng, Some(&mut kills));
+        place_oasis_plant_runtime(
+            &mut w,
+            1000,
+            100,
+            530,
+            &mut rng,
+            Some(kill_queue_sink(&mut kills)),
+        );
         assert!(
             w.tile(1000, 100).is_some_and(|t| t.active() && t.kind == 530),
             "the 530 body was written"

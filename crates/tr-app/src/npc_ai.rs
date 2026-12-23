@@ -127,6 +127,12 @@ pub fn walker_step(
     // the NPC centre flips the vertical facing up).
     npc.direction_y = if target_y < cy { -1 } else { 1 };
     npc.vx = npc.facing as f32 * params.speed;
+    // `AI_003_Fighters`' `flag5` ground probe + probe ladder
+    // (`NPC.cs:60525-60834`) at the C# pre-integration position for the
+    // aiStyle-3 kinds (the generic stand-in rides the fighter tail).
+    if npc.kind.ai_style() == 3 {
+        fighter_ground_probe(npc, world, w, h, false);
+    }
     walker_integrate(npc, world, params, gravity, max_fall);
 }
 
@@ -304,9 +310,9 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
 /// `flag` half of the gate is the scarecrow 305-309 ladder's hop flag
 /// (`fx.hop_flag`), which the shared integrate does not receive — the gate
 /// here is `vy == 0` only.
-fn fighter_ground_probe(npc: &mut Npc, world: &World, w: f32, h: f32) {
+fn fighter_ground_probe(npc: &mut Npc, world: &World, w: f32, h: f32, hop_flag: bool) {
     let mut flag5 = false;
-    if npc.vy == 0.0 {
+    if npc.vy == 0.0 || hop_flag {
         let num187 = (npc.y + h + 7.0) as i32 / 16;
         let num188 = (npc.y - 9.0) as i32 / 16;
         let num189 = npc.x as i32 / 16;
@@ -434,14 +440,6 @@ pub(crate) fn walker_integrate(
     max_fall: f32,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    // `AI_003_Fighters`' `flag5` ground probe + probe ladder
-    // (`NPC.cs:60525-60834`) runs at the AI tail, BEFORE the `UpdateNPC`
-    // gravity/collision, every grounded tick — not only after a blocked
-    // horizontal move (the old blocked-X call made the gap leap unreachable
-    // while walking toward a drop). `velocity.Y == 0f` is the C# gate.
-    if npc.kind.ai_style() == 3 {
-        fighter_ground_probe(npc, world, w, h);
-    }
     // I2-5 — the flat default pair (`GRAVITY`/`MAX_FALL`) is a surface-only
     // shortcut: the C# `UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`)
     // scales gravity by the depth factor (0.25..1) and carries the wet
@@ -668,8 +666,16 @@ pub fn walker_step_ladder(
     // if-chain in the C# and runs EVERY tick (also in the discouraged arm,
     // as `npc_ai_style3::fighter_core_step`); the direct `facing * speed`
     // fallback stays chase-only so declined kinds keep their velocity.
-    if run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead).is_none() && chasing {
+    let ladder = run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead);
+    if ladder.is_none() && chasing {
         npc.vx = npc.facing as f32 * params.speed;
+    }
+    // `AI_003_Fighters`' `flag5` ground probe + probe ladder
+    // (`NPC.cs:60525-60834`) at the C# pre-integration position (after the
+    // ladder, before the gravity/collision): the walker entry has no
+    // separate scan call, so the ladder's `hop_flag` rides the ground gate.
+    if npc.kind.ai_style() == 3 {
+        fighter_ground_probe(npc, world, w, h, ladder.unwrap_or(false));
     }
     walker_integrate(npc, world, params, gravity, max_fall);
 }
@@ -1064,9 +1070,10 @@ pub struct HoverParams {
     /// (42) are in the excluded set and never get the extra add.
     pub double_add: bool,
     /// `noTileCollide` (`SetDefaults`) — the kinds that fly through the
-    /// tiles (type 23 is the only hover kind whose `SetDefaults` sets it,
-    /// `NPC.cs:9103-9117`; 6/173 are `noGravity`-only, `:8773-8802` /
-    /// `:11208-11233`). W4-d22: this gates the WRAPPER's integration tail
+    /// tiles: the hover kinds whose `SetDefaults` sets it are type 5
+    /// (`NPC.cs:8771`), type 23 (`:9103-9117`) and type 139 (`:10773`);
+    /// 6/173 are `noGravity`-only (`:8773-8802` / `:11208-11233`).
+    /// W4-d22: this gates the WRAPPER's integration tail
     /// (raw `position += velocity` vs the flyer collision), NOT the bounce
     /// arm — the C# bounce list (`:51258`) holds the colliding kinds too,
     /// and only the noTileCollide ones skip it because the raw integration
@@ -1081,16 +1088,17 @@ pub struct HoverParams {
     /// `flag4`'s ±0.023 `ai[0]` bob drift (`NPC.cs:51044-51071`) with the
     /// ALWAYS-true gate (`(num7 > 100f) | flag4`, `:51048` — `flag4` lists
     /// 619 at `:51044`). `true` only for the BloodSquid; the num8 kinds
-    /// (6/94/173/205) and the other flag4 kinds run their drift through the
-    /// `drift: HoverDrift` arm below, and the bees run theirs kind-locally
+    /// (6/139/173/205) and the other flag4 kinds (42/94/176/231-235) run
+    /// their drift through the `drift: HoverDrift` arm below, and the bees
+    /// run theirs kind-locally
     /// in `update_bee_hover`.
     pub bob_drift: bool,
     /// The <150px approach boost (`NPC.cs:51072-51076`): `velocity +=
     /// num4/num5 * 0.007` on the normalized aim when the snapped distance
     /// `num7 < 150f` — the C# gate lists {6, 94, 173, 619}. Only the
-    /// BloodSquid's preset uses this flag; the num8 kinds 6/94/173 carry
-    /// the same blend through `drift: HoverDrift::EaterOfSouls` (205 is
-    /// num8 without the near pass).
+    /// BloodSquid's preset uses this flag; the 6/173 pair (num8) and 94
+    /// (flag4) carry the same blend through `drift: HoverDrift` (205 is
+    /// num8 without the near pass; 139 is num8 without it too).
     pub close_boost: bool,
     /// The BloodSquid's −0.3 rise (`NPC.cs:51083-51086`): the ELSE-if of
     /// the dead-target flee — `type == 619 && Center.Y > targetData.Center.Y
@@ -1560,8 +1568,8 @@ pub(crate) fn snap8(value: f32) -> f32 {
 /// `:51258`'s bounce-list membership: 6/619/23/42/94/139/173/176/205/
 /// 210/211/231-235. The Parrot (252) is NOT in it — the C# never enters
 /// the bounce block (and its dust arm is excluded at `:51297`/`:51310`),
-/// so it must not reflect off tiles. Only type 23 (the sole noTileCollide
-/// hover kind) never latches `collideX/Y`, so the gate is inert for it;
+/// so it must not reflect off tiles. The noTileCollide kinds (5/23/139)
+/// never latch `collideX/Y`, so the gate is inert for them;
 /// type 6/173 collide and their 0.4 bounce is live (`:51266-51277`).
 fn hover_in_bounce_list(kind: NpcKind) -> bool {
     matches!(
@@ -1745,8 +1753,9 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // `:51044`): `bob_drift` is true only for 619, so the inner
     // `(num7 > 100f) | flag4` gate (`:51048`) is ALWAYS true here and the
     // ±0.023 bob runs every tick. Its `close_boost` carries the <150 blend
-    // for 619 only; the num8 kinds (6/94/173/205) run the same drift and
-    // near blend through the `HoverDrift` arm just below.
+    // for 619 only; the num8 kinds (6/139/173/205) and the flag4 kinds
+    // (42/94/176/231-235) run the same drift and near blend through the
+    // `HoverDrift` arm just below.
     if params.bob_drift {
         // `:51050-51070` — the shared `ai[0]` bob (±0.023, the ±100 band,
         // the 200 wrap); the gate above is ALWAYS true for 619.
@@ -1761,8 +1770,8 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // `:51043-51077` — the `num8 | flag4` drift (the num8 half): the
     // ai[0] counter's ±0.023 nudges (Y by the counter's sign, X by the
     // ±100 band, the 200 wrap), gated on `num7 > 100` for the num8 kinds
-    // and unconditional for flag4; then the num8 kinds' <150 near blend
-    // (×0.007 of the normalized aim). The bees' old stand-in ran the
+    // and unconditional for flag4; then the listed kinds' <150 near blend
+    // (6/94/173/619; ×0.007 of the normalized aim). The bees' old stand-in ran the
     // drift BEFORE the normalize (a zero-distance deviation) — the C#
     // order is restored.
     let drift_runs = match params.drift {
@@ -1846,8 +1855,8 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // `collideX`/`collideY` latches and `oldVelocity` (`NPC.cs:92538`'s
     // capture, the port's integration tail) — the `npc_ai_eye` bounce
     // precedent. `num14` = 0.4 for the types 6/173, 0.7 for the rest.
-    // The noTileCollide kind (23 — the only hover kind with that
-    // `SetDefaults` row) never latches, so the arm is inert for it;
+    // The noTileCollide kinds (5/23/139 — the hover `SetDefaults` rows)
+    // never latch `collideX/Y`, so the arm is inert for them;
     // types 6/173 collide and bounce (the C# shape kept verbatim).
     if hover_in_bounce_list(npc.kind) && npc.collide_x {
         npc.net_update = true;

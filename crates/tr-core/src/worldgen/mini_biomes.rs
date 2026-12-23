@@ -3536,7 +3536,10 @@ fn place_campsite(
     }
     let num8 = (num - 3) * if flag { -1 } else { 1 };
     if rng.next() % 10 != 0 {
-        put(world, ox + num8, num4, 186);
+        // `CampsiteBiome.cs:92`: `WorldGen.PlaceTile(origin.X + num8, num4, 186)`
+        // → `Place3x2` (`WorldGen.cs:60591-60600`), style 0 (the PlaceTile
+        // default), with the PlaceTile gates and the frame-important mark.
+        let _ = house_place_tile(world, rng, ox + num8, num4, 186, 0, false);
     }
     if rng.next() % 10 != 0 {
         // `:94-103`: `PlaceTile(origin.X, num4, 215, ...)` → `Place3x2`, with
@@ -4109,11 +4112,21 @@ pub(crate) fn pass_sword_shrines_protected(
                 continue;
             }
             // `:89-90`: `Slime(20, num5, 1.0)` + `Blotches(2, 0.4)` → ClearTile.
-            let mut shape: BTreeSet<(i32, i32)> = BTreeSet::new();
+            // C# `ShapeData` is a `HashSet<Point16>` (`ShapeData.cs:11`) that
+            // `ModShapes.All` (`ModShapes.cs:17`) walks in insertion order, so
+            // `shape`/`shape2` keep emission order (`Vec` + membership set)
+            // instead of a sorted `BTreeSet` — the vine/grass RNG draws bind
+            // per cell in that order.
+            let mut shape: Vec<(i32, i32)> = Vec::new();
+            let mut shape_set: std::collections::HashSet<(i32, i32)> =
+                std::collections::HashSet::new();
             for_slime(
                 |sx, sy| {
                     blotches(rng, sx, sy, 2, 2, 2, 2, 0.4, |bx, by| {
-                        shape.insert((bx - point.0, by - point.1));
+                        let rel = (bx - point.0, by - point.1);
+                        if shape_set.insert(rel) {
+                            shape.push(rel);
+                        }
                         clear_tile_keep(world, bx, by);
                     });
                 },
@@ -4124,12 +4137,17 @@ pub(crate) fn pass_sword_shrines_protected(
                 1.0,
             );
             // `:91-92`: `Mound(14,14)` + `Blotches(2,1,0.8)` → SetTile(0).
-            let mut shape2: BTreeSet<(i32, i32)> = BTreeSet::new();
+            let mut shape2: Vec<(i32, i32)> = Vec::new();
+            let mut shape2_set: std::collections::HashSet<(i32, i32)> =
+                std::collections::HashSet::new();
             for_mound(
                 |sx, sy| {
                     blotches(rng, sx, sy, 2, 1, 2, 1, 0.8, |bx, by| {
                         set_tile_clear(world, bx, by, 0);
-                        shape2.insert((bx - point2.0, by - point2.1));
+                        let rel = (bx - point2.0, by - point2.1);
+                        if shape2_set.insert(rel) {
+                            shape2.push(rel);
+                        }
                     });
                 },
                 point2.0,
@@ -4137,10 +4155,12 @@ pub(crate) fn pass_sword_shrines_protected(
                 14,
                 14,
             );
-            // `:93`: `shapeData.Subtract(shapeData2, point, point2)`.
+            // `:93`: `shapeData.Subtract(shapeData2, point, point2)` — the
+            // removals keep the surviving cells' insertion order.
             for &(sx, sy) in &shape2 {
-                shape.remove(&(point2.0 - point.0 + sx, point2.1 - point.1 + sy));
+                shape_set.remove(&(point2.0 - point.0 + sx, point2.1 - point.1 + sy));
             }
+            shape.retain(|c| shape_set.contains(c));
             // `:94`: the inner outline → tile 2.
             let outline: Vec<(i32, i32)> = shape
                 .iter()
@@ -4148,7 +4168,7 @@ pub(crate) fn pass_sword_shrines_protected(
                 .filter(|&(sx, sy)| {
                     neighbour_dirs(true)
                         .iter()
-                        .any(|(dx, dy)| !shape.contains(&(sx + dx, sy + dy)))
+                        .any(|(dx, dy)| !shape_set.contains(&(sx + dx, sy + dy)))
                 })
                 .collect();
             for (sx, sy) in outline {
@@ -4175,7 +4195,13 @@ pub(crate) fn pass_sword_shrines_protected(
                     let len = rng.range(3, 6);
                     let mut i = 0;
                     while i < len && world.tile(px, py + 1 + i).is_none_or(|t| !t.active()) {
-                        put(world, px, py + 1 + i, 382);
+                        // `ActionVines.cs:25-28`: only `type = 382` and
+                        // `active(true)`; liquid, frames, paint/slope and
+                        // wall frames are left untouched (no put()/Clear).
+                        if let Some(t) = world.tile_mut(px, py + 1 + i) {
+                            t.kind = 382;
+                            t.flags |= FLAG_ACTIVE;
+                        }
                         i += 1;
                     }
                 }

@@ -127,9 +127,9 @@
 //!   per-machine, so a non-town machine's state 14 must never light.
 //!   Only the five `MagicAuraColor` rows (54/108/160/20/663) carry a
 //!   colour; every other type's aura is the set's `Color.White` default
-//!   (`NPCID.cs:10475`), but only those five reach the attack arms
-//!   (`NPCID.Sets.AttackType == 2`, `:10473`) and only the Dryad 20 the
-//!   arrival pose (`HaveDryadDoStardewAnimation`, `:19184-19194`) — the
+//!   (`NPCID.cs:4859`), but only those five reach the attack arms
+//!   (`NPCID.Sets.AttackType == 2`, `:4855`) and only the Dryad 20 the
+//!   arrival pose (`HaveDryadDoStardewAnimation`). The
 //!   `None` fold for unrowed types is unreachable, recorded here.
 //! * The slime content lights 75/ore/314 (`:61041`/`:61455`/`:61592`)
 //!   are fed SIM-SIDE: `npc_ai_slime::ai_001_slimes` pushes the 75-lantern
@@ -165,7 +165,7 @@ pub(crate) type Light = (i32, i32, [f32; 3]);
 
 /// The C# `this.type` for the light arms: the hand table (`cs_id`) plus
 /// the folded-se bestiary ids the light sites read — the Probe 139
-/// (`NPCID.cs:10955`; the bestiary folds it onto the Destroyer head,
+/// (`NPCID.cs:11349`; the bestiary folds it onto the Destroyer head,
 /// `npc_ai_style37.rs`'s `family_type` precedent), the Golem parts
 /// 246/247/248 (`NPCID.cs`' GolemHead/Fists; the bestiary folds them onto
 /// 245). No Hungry row: `TheHungryII` 116 is a real kind whose `cs_id()`
@@ -300,7 +300,7 @@ pub(crate) fn probe_light(n: &Npc, world: &World) -> Option<Light> {
 }
 
 /// `NPC.GetMagicAuraColor` (`NPC.cs:53529-53545`) + the
-/// `NPCID.Sets.MagicAuraColor` rows (`NPCID.cs:10475`): the per-type
+/// `NPCID.Sets.MagicAuraColor` rows (`NPCID.cs:4859`): the per-type
 /// colour bytes /255 (XNA `Color.ToVector3`), the variation-1 swaps for
 /// the Truffle (BGR), the Dryad (90, 20, 210) and the Princess
 /// (255, 0, 77). The set's default is `Color.White`; the princess's base
@@ -578,7 +578,7 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
 /// pass (`app/frame/draw.rs`). NO double-feed here — the site is recorded
 /// for the census only.
 
-/// `NPCID.Sets.TrailingMode` (`NPCID.cs:10430`, `CreateIntSet(-1, ...)`):
+/// `NPCID.Sets.TrailingMode` (`NPCID.cs:4769`, `CreateIntSet(-1, ...)`):
 /// mode 4 is exactly {120 ChaosElemental, 137 IlluminantBat, 138
 /// IlluminantSlime}. Every other ported kind defaults -1 (no trail).
 fn trailing_mode(t: i32) -> i32 {

@@ -141,6 +141,10 @@ pub(crate) struct AccessorySlots {
     /// Floating Tube (item 4404) arms the `Extra[105]` overlay
     /// (`PlayerDrawSet.cs:1797`).
     pub has_floating_tube: bool,
+    /// `Player.hasUnicornHorn`/`hasAngelHalo` (`Player.cs:1998-2000`,
+    /// `:37325-37332`): visible items 4563 / 1987.
+    pub has_unicorn_horn: bool,
+    pub has_angel_halo: bool,
     pub hand_on: i16,
     pub hand_off: i16,
     pub face: i16,
@@ -169,6 +173,9 @@ pub(crate) struct AccessorySlots {
     /// `Player.cFloatingTube` (`Player.cs:2940`, `:9800-9803`): the Floating
     /// Tube overlay's dye cache.
     pub c_floating_tube: u32,
+    /// `Player.cUnicornHorn`/`cAngelHalo` (`Player.cs:9806-9813`).
+    pub c_unicorn_horn: u32,
+    pub c_angel_halo: u32,
     pub c_hand_on: u32,
     pub c_hand_off: u32,
     pub c_face: u32,
@@ -285,6 +292,13 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if kind == 4404 {
             out.c_floating_tube = c;
         }
+        // `Player.cs:9806-9813`: items 4563/1987 fold `cUnicornHorn`/`cAngelHalo`.
+        if kind == 4563 {
+            out.c_unicorn_horn = c;
+        }
+        if kind == 1987 {
+            out.c_angel_halo = c;
+        }
         if item.balloon_slot > 0 {
             // `Player.cs:9779-9789`: the front-layer slot (18,
             // `DrawInFrontOfBackArmLayer`) folds into its own `cBalloonFront`.
@@ -384,6 +398,14 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         // `hasFloatingTube` (`PlayerDrawSet.cs:1797`).
         if kind == 4404 {
             out.has_floating_tube = true;
+        }
+        // `Player.cs:37325-37332`: a visible Unicorn Horn (4563) / Angel Halo
+        // (1987) arms the 22_FaceAcc extra layers.
+        if kind == 4563 {
+            out.has_unicorn_horn = true;
+        }
+        if kind == 1987 {
+            out.has_angel_halo = true;
         }
         if item.shield_slot > 0 {
             out.shield = item.shield_slot;
@@ -1121,6 +1143,10 @@ pub(crate) struct PlayerCompositeState {
     /// Floating Tube overlay (`Extra[105]`) draws when set (`PlayerDrawSet.cs:
     /// 1797`).
     pub(crate) has_floating_tube: bool,
+    /// `Player.hasUnicornHorn`/`hasAngelHalo` (`Player.cs:37325-37332`): the
+    /// 22_FaceAcc `Extra[143]` horn and `AccFace[7]` halo (`:2860-2884`).
+    pub(crate) has_unicorn_horn: bool,
+    pub(crate) has_angel_halo: bool,
     pub(crate) hand_on: i16,
     pub(crate) hand_off: i16,
     /// `Player.cBack/cBackpack/cTail/cFront/cWaist/cShoe/cBalloon/cHandOn/
@@ -1138,6 +1164,9 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.cFloatingTube` (`Player.cs:2940`, `:9800-9803`): the Floating
     /// Tube overlay's dye shader.
     pub(crate) c_floating_tube: u32,
+    /// `Player.cUnicornHorn`/`cAngelHalo` (`Player.cs:9806-9813`).
+    pub(crate) c_unicorn_horn: u32,
+    pub(crate) c_angel_halo: u32,
     pub(crate) c_hand_on: u32,
     pub(crate) c_hand_off: u32,
     pub(crate) c_face: u32,
@@ -4742,7 +4771,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
     let headgear = headgear_offset(s.body_frame);
     let remaining = s.swing;
     match s.use_style {
-        // `:50936-50976` (EatFood): the item rides the front hand — the
+        // `:51649-51690` (EatFood): the item rides the front hand — the
         // `num11` table follows the composite arm's stretch.
         2 => (
             [
@@ -4751,7 +4780,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             ],
             0.0,
         ),
-        // `:51031-51063` (Thrust, S1-P-i05): the item extends forward
+        // `:51745-51778` (Thrust, S1-P-i05): the item extends forward
         // through the stab — the verbatim shared port
         // (`player.rs::thrust_item_placement`): the 0.666 wind-up gate,
         // the `GetAdjustedItemScale` factor, the snap-to-±8 clamps and
@@ -4771,7 +4800,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             0.0,
             s.item_type,
         ),
-        // `:51065-51090` (HoldUp): the item is held up beside the shoulder
+        // `:51779-51804` (HoldUp): the item is held up beside the shoulder
         // (`(frame.W/2 - 9 - itemRotation*14*dir - 4 - num15)*dir`,
         // `frame.H/2 + 4 + num16`), num15 = 10 for 3601/5114/5120 and
         // num16 = −2 for 5114.
@@ -4790,16 +4819,16 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 0.0,
             )
         }
-        // `:51093-51098` (Shoot): the Spirit Flame 3779 is pinned upright at
+        // `:51807-51812` (Shoot): the Spirit Flame 3779 is pinned upright at
         // `Center + (6*dir, 0)` on `MountedCenter.Y + 6` with rotation 0 -
         // ahead of the staff/generic arms (it is not `Item.staff`).
         5 if s.item_type == 3779 => ([center_x + 6.0 * dir, mounted_center[1] + 6.0], 0.0),
-        // `:51099-51106` (Shoot): the Mystic Coil Snake 4262 mirrors that at
+        // `:51813-51840` (Shoot): the Mystic Coil Snake 4262 mirrors that at
         // `Center - (6*dir, 0)` on `MountedCenter.Y - 6`, rotation 0.
         5 if s.item_type == 4262 => ([center_x - 6.0 * dir, mounted_center[1] - 6.0], 0.0),
-        // `:51091-51141` (Shoot): the generic arm — the item hangs off the
+        // `:51805-51888` (Shoot): the generic arm — the item hangs off the
         // body's centre, turned by the aim (`Player.itemRotation`).
-        // `:51123-51131` (Shoot): the staff arm anchors at `MountedCenter`
+        // `:51841-51850` (Shoot): the staff arm anchors at `MountedCenter`
         // pushed `num18` along the aim (`6`, the Staff of Regrowth 3476
         // `14`), each component floored - NOT the generic hand anchor below.
         5 if is_staff(s.item_type) => {
@@ -4809,15 +4838,15 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             loc[1] += (s.item_rotation.sin() * num18 * dir).floor();
             (loc, s.item_rotation)
         }
-        // `:51132-51136` (Shoot): the generic arm - the item hangs off the
+        // `:51851-51855` (Shoot): the generic arm - the item hangs off the
         // body's centre, turned by the aim (`Player.itemRotation`).
         5 => (
             [pos_x + 10.0 - dir * 2.0, mounted_y - h * 0.5],
             s.item_rotation,
         ),
-        // `:50912-50934` (DrinkLong): the bottle rises with the drink. The Y
+        // `:51624-51648` (DrinkLong): the bottle rises with the drink. The Y
         // multiplier is 4 only while `num9 >= 0.5`; the tail of the drink uses
-        // x1 (`:50923` vs `:50928`).
+        // x1 (`:51635` vs `:51640`).
         6 => {
             let num9 = ((1.0 - remaining) * 6.0).min(1.0);
             let rot = (1.0 - num9) * dir * 2.0 - 1.4 * dir;
@@ -4831,7 +4860,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 rot,
             )
         }
-        // `:50866-50883` (DrinkOld): the bottle tips over the head.
+        // `:51574-51592` (DrinkOld): the bottle tips over the head.
         7 => {
             let rot = remaining * dir * 2.0 - 1.4 * dir;
             if remaining < 0.5 {
@@ -4852,7 +4881,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 )
             }
         }
-        // `:50885-50911` (DrinkLiquid/bow): the bow rides the front hand —
+        // `:51593-51623` (DrinkLiquid/bow): the bow rides the front hand —
         // `GetFrontHandPosition`, pulled back by the draw's lerp.
         9 => {
             let progress = 1.0 - remaining;
@@ -4873,7 +4902,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             loc[0] += dir * (8.0 + (2.0 - 8.0) * lerp);
             (loc, rot)
         }
-        // `:50978-51030` (MowTheLawn): the mower rides the front hand — the
+        // `:51691-51744` (MowTheLawn): the mower rides the front hand — the
         // `num13` table follows the composite arm's stretch.
         11 => (
             [
@@ -4882,13 +4911,13 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             ],
             0.0,
         ),
-        // `:51275-51320` (Guitar): the instrument hangs at the hip.
+        // `:51993-52069` (Guitar): the instrument hangs at the hip.
         12 => ([center_x - 8.0 * dir, pos_y + 40.0 + headgear], 0.0),
-        // `:51349-51360` (useStyle 14): the item sits at the body's centre.
+        // `:52070-52083` (useStyle 14): the item sits at the body's centre.
         14 => ([center_x + 6.0 * dir, pos_y + 40.0 - 8.0 + headgear], 0.0),
-        // `:51361-51375` (useStyle 15): the item sits at the body's centre.
+        // `:52084-52099` (useStyle 15): the item sits at the body's centre.
         // The Petalstorm 6154 nudges `(-4*dir, +4)` after the headgear shift
-        // (`:51367-51370`).
+        // (`:52090-52093`).
         15 => {
             let mut loc = [center_x + 6.0 * dir, pos_y + 30.0 - 2.0 + headgear];
             if s.item_type == 6154 {
@@ -4897,14 +4926,14 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             }
             (loc, 0.0)
         }
-        // `:51197-51273` (useStyle 8, the throw): three phases. The wind-up
+        // `:51913-51992` (useStyle 8, the throw): three phases. The wind-up
         // (the first tick, `itemAnimation` at the item's `useAnimation`) pulls
         // the item back over the shoulder; the swing arc carries it forward.
         8 => {
             let anim = s.swing_anim_ticks;
             let use_anim = s.use_animation as f32;
             if anim >= use_anim - 1.0 && anim <= use_anim {
-                // `:51201-51224`: the wind-up.
+                // `:51917-51940`: the wind-up.
                 let mut item_rot = 10.0f32.atan2(10.0 * dir) + std::f32::consts::FRAC_PI_4;
                 if dir < 0.0 {
                     item_rot += std::f32::consts::FRAC_PI_2;
@@ -4922,7 +4951,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                     item_rot,
                 )
             } else if anim > use_anim {
-                // `:51226-51244`: the follow-through after the use window —
+                // `:51942-51960`: the follow-through after the use window —
                 // `num23 = -GetLerpValue(itemAnimationMax, itemAnimationMax*5,
                 // itemAnimation, clamped)`, the aim snap and the (10·dir,
                 // -6·num23) nudge, whole position floored.
@@ -4939,7 +4968,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                     item_rot,
                 )
             } else {
-                // `:51246-51271`: the swing arc.
+                // `:51962-51987`: the swing arc.
                 let num26 = 1.0 - anim / s.swing_max_ticks.max(1.0);
                 let num27 = -(std::f32::consts::PI / 10.0)
                     * if dir < 0.0 { -1.0 } else { 1.0 }
@@ -4967,7 +4996,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 )
             }
         }
-        // `:51174-51196` (useStyle 13, the rapier): the branch sets no
+        // `:51889-51912` (useStyle 13, the rapier): the branch sets no
         // location — the item keeps the hold-style anchor and is turned by
         // the aim (`itemRotation`, `:47378`).
         13 => {
@@ -4977,7 +5006,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
         // `Player.cs:52100-52106` (useStyle 16): the Unicorn on a Stick keeps
         // the at-rest hold placement for the whole use.
         16 => hold_item_placement(s, dir, w, h),
-        // The default arc — useStyle 1 (`:50686-50864`): the third-walk +
+        // The default arc — useStyle 1 (`:51389-51573`): the third-walk +
         // the `(anim/max - 0.5) * -dir * 3.5 - dir * 0.3` rotation, through
         // the shared `melee_swing` module (S1-P-i04 — the raw tick counters,
         // the per-item nudges, the claw arm).
@@ -6522,13 +6551,22 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         // front passes (2/3) only; drawType 0/1 are outside it.
         + if draw_type >= 2 { seat_drop(s) } else { 0.0 };
     let pos = [cx - tex.w / 2.0, cy - frame_h / 2.0];
-    // `Mount.cs:5791-5824`: the per-type `drawColor` overrides. Type 9
-    // (Scutlix) additionally needs `_abilityCharge` (not in the draw state)
-    // and type 61's `drawType 3` reads the local player's `whoAmI` name.
+    // `Mount.cs:5791-5824`: the per-type `drawColor` overrides; type 61's
+    // `drawType 3` reads the local player's `whoAmI` name.
     let base = [s.light[0], s.light[1], s.light[2], 1.0];
     let mut color = base;
     match (m.id, draw_type) {
         (0, 3) => color = [1.0, 1.0, 1.0, 1.0],
+        // `:5799-5808`: Scutlix (9) drawType 3 — draw nothing while
+        // `_abilityCharge == 0`, else `Color.Multiply(Color.White, charge /
+        // abilityChargeMax)` with `A = 0` (byte-truncated like `Color.Multiply`).
+        (9, 3) => {
+            if m.ability_charge_ratio <= 0.0 {
+                return None;
+            }
+            let r = ((255.0 * m.ability_charge_ratio).min(255.0) as i32) as f32 / 255.0;
+            color = [r, r, r, 0.0];
+        }
         (7, 3) => {
             // `:5810-5815`: `new Color(250, 250, 250, 255) * stealth * (1 - shadow)`.
             let sc = s.stealth * (1.0 - s.shadow);
@@ -12096,7 +12134,6 @@ mod player_draw_tests {
             PlayerPart::TorsoSkin,
             PlayerPart::Head,
             PlayerPart::LegsSkin,
-            PlayerPart::Hair,
         ] {
             let v: Vec<_> = out.iter().filter(|l| l.part == part).collect();
             assert!(
@@ -12109,6 +12146,13 @@ mod player_draw_tests {
                 v.iter().map(|l| l.color).collect::<Vec<_>>()
             );
         }
+        // `PlayerDrawLayers.cs:2102-2117`/`:2143`/`:2162`/`:2422`: `flag4` is
+        // false on the Wolf (`MountID.Sets.PlayerIsHidden[52]`), so the head
+        // layer adds neither the helmet nor any hair arm.
+        assert!(
+            !out.iter().any(|l| l.part == PlayerPart::Hair),
+            "flag4 drops the hair arm on the Wolf"
+        );
         assert!(
             out.iter()
                 .any(|l| l.part == PlayerPart::Mount && l.color != [0.0, 0.0, 0.0, 0.0]),
@@ -12140,9 +12184,16 @@ mod player_draw_tests {
             );
             v.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0])
         };
-        assert!(hidden(PlayerPart::Head), "54 owns the head");
-        assert!(hidden(PlayerPart::EyeWhites));
-        assert!(hidden(PlayerPart::Eyes));
+        // `DrawPlayer_21_Head_TheFace` (`PlayerDrawLayers.cs:2579-2639`): on the
+        // Velociraptor (`mountHandlesHeadDraw`) the first branch runs and the
+        // skin head/eye-whites/eyes arm is an else-if, so those three layers
+        // are never pushed.
+        for part in [PlayerPart::Head, PlayerPart::EyeWhites, PlayerPart::Eyes] {
+            assert!(
+                !out.iter().any(|l| l.part == part),
+                "{part:?} must not be pushed on mount 54"
+            );
+        }
         assert!(hidden(PlayerPart::TorsoSkin));
         assert!(hidden(PlayerPart::LegsSkin));
         assert!(

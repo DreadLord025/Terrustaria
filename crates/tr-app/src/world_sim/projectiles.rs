@@ -481,11 +481,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Main.cs:17775-17777`'s `SwapRandom` wraps the walk, dust included).
     let dust_spawn_ctx = app.spawn_ctx();
     // S1-P-i06 — the spear family's owner snapshot (`AI_019_Spears`'s
-    // `Main.player[owner]` reads, `Projectile.cs:45859-45868`). The C# reads
+    // `Main.player[owner]` reads, `Projectile.cs:46681-46690`). The C# reads
     // the live `itemAnimation`/`itemAnimationMax` integers; the port's swing
     // timers run in seconds, so the counts derive from `app.swing` /
     // `app.swing_max` (the `ticks_of` convention, `world_sim/editing.rs`).
-    // The anchor is `RotatedRelativePoint(MountedCenter)` (`:45860`).
+    // The anchor is `RotatedRelativePoint(MountedCenter)` (`:46682`).
     let spear_owner = app.player.as_ref().map(|p| {
         let (mcx, mcy) = p.mounted_center();
         let anchor = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
@@ -822,6 +822,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let use_animation = crate::registry::get(held).map_or(0, |d| d.use_animation as i32);
         crate::projectile_ai_golf::GolfContext {
             golf_state: app.golf_state.clone(),
+            // `Main.gameTimeCache.TotalGameTime.TotalSeconds` — the port's
+            // game clock (`anim_time`, the same seconds the camera's
+            // `try_get_camera_tracking_position` compares against).
+            game_time_seconds: app.anim_time as f64,
             mouse_world: Vec2::new(
                 app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
                 app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
@@ -1615,11 +1619,20 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // shape — both draw-free, the volume rides the queue).
             app.audio.play_shatter_sound(x, y, volume_scale);
         } else if id == 6 {
-            // S1-E-21h d77 — the spore cloud's Grass rustle
-            // (`Projectile.cs:74517`, `PlaySound(6, pos)`): the wall-break
-            // façade's int arm (`LegacySoundPlayer.cs:706-716`, one
-            // `Next(-30, 31)` pitch), attenuation gate first.
-            app.audio.play_wall_break_sound((id, 1), x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+            // c18583 — style 2 marks the aiStyle-43/227 cue whose case-6
+            // pitch roll (`LegacySoundPlayer.cs:714`, `Next(-30, 31)`) was
+            // consumed inline BEFORE its 8× dust burst
+            // (`Projectile.cs:28197` precedes `:28198-28207`); the pre-rolled
+            // value rides the `pitch_offset` term, so nothing more is drawn.
+            if style == 2 {
+                app.audio.play_grass_prepitched(x, y, pitch_offset as i32);
+            } else {
+                // S1-E-21h d77 — the spore cloud's Grass rustle
+                // (`Projectile.cs:74517`, `PlaySound(6, pos)`): the wall-break
+                // façade's int arm (`LegacySoundPlayer.cs:706-716`, one
+                // `Next(-30, 31)` pitch), attenuation gate first.
+                app.audio.play_wall_break_sound((id, 1), x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+            }
         } else if id == 15 {
             // The yoyo-shot's rare roar (`:36821`, `PlaySound(15, …, 0,
             // 0.35f, jitter)`): case 15 draws nothing (the slot guard is the

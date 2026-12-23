@@ -5413,6 +5413,27 @@ impl Audio {
         Some("Grass")
     }
 
+    /// c18583 — the aiStyle-43/227 Grass play with case 6's pitch roll
+    /// (`LegacySoundPlayer.cs:714`, `Main.rand.Next(-30, 31) * 0.01f`)
+    /// already consumed inline at the `PlaySound` site (`Projectile.cs:28197`
+    /// precedes the 8× dust burst): the attenuation gate first, then the
+    /// pre-rolled pitch, drawing nothing more on the stream.
+    pub fn play_grass_prepitched(
+        &mut self,
+        x: f32,
+        y: f32,
+        pitch_roll: i32,
+    ) -> Option<&'static str> {
+        if sound::play_sound(6, x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pitch = pitch_roll as f32 * 0.01;
+        let sink = self.emit("Grass", x, y, 1.0, pitch.clamp(-1.0, 1.0));
+        self.replace_single("Grass", sink);
+        Some("Grass")
+    }
+
     /// S1-E-21i — one wall-break cue (`tr_core::edit::kill_wall_sound`, the
     /// `WorldGen.KillWall_PlaySounds` table `WorldGen.cs:61024-61036`,
     /// played from `KillWall` `:60385` BEFORE the dust and the drop).

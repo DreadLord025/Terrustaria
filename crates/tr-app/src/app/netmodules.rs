@@ -2274,4 +2274,101 @@ mod tests {
         assert_eq!(back.text, crate::lang::text("LegacyMultiplayer.10"));
         assert_eq!(back.color, color);
     }
+
+    /// AUDIT 4 / p00118 (c3556) — the host command relay serializes the
+    /// command's `NetworkText` instead of a Literal (`NetTextModule.cs:24-31`,
+    /// `NetworkText.Serialize` `:65-82`): `/roll` is
+    /// `FromFormattable("*{0} {1} {2}", name, Lang.mp[9].ToNetworkText(), num)`
+    /// (`RollCommand.cs:14`), `/death` is
+    /// `FromKey("LegacyMultiplayer.23"/"25", name, deaths)` (`DeathCommand.cs:
+    /// 13-18`), `/help` is the Formattable template with one `FromKey`
+    /// `ChatCommandDescription.*` substitution per row (`HelpCommand.cs:40-54`).
+    #[test]
+    fn host_command_relay_keeps_the_network_text_mode_keys_and_substitutions() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(1);
+        let from = ids[0];
+        let mut host = host_app();
+        let send = |host: &mut App, command: &str| {
+            host.host_module(
+                &server,
+                from,
+                module_id::TEXT,
+                &ChatMessage {
+                    command: command.into(),
+                    text: String::new(),
+                }
+                .encode(),
+            );
+        };
+        let recv_body = |client: &net::Client| -> Vec<u8> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match client.events.recv_timeout(left) {
+                    Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                        if module == module_id::TEXT =>
+                    {
+                        return body;
+                    }
+                    Ok(_) => {}
+                    Err(_) => panic!("no TEXT frame"),
+                }
+            }
+        };
+        let contains = |hay: &[u8], needle: &[u8]| {
+            hay.windows(needle.len()).any(|w| w == needle)
+        };
+        // `/roll`: Mode.Formattable (1), 3 substitutions, the middle one a
+        // nested `FromKey("LegacyMultiplayer.9")` (mode 2, 19 bytes, 0 subs).
+        send(&mut host, "Roll");
+        let body = recv_body(&clients[0]);
+        assert_eq!(body[0], 255, "BroadcastChatMessage author");
+        assert_eq!(body[1], 1, "NetworkText Mode.Formattable");
+        assert_eq!(body[2], 12);
+        assert_eq!(&body[3..15], b"*{0} {1} {2}");
+        assert_eq!(body[15], 3, "three substitutions");
+        assert!(contains(&body, b"\x00\x07client1"), "literal name sub");
+        assert!(
+            contains(&body, b"\x02\x13LegacyMultiplayer.9\x00"),
+            "nested Lang.mp[9] FromKey (mode 2, 19 bytes, 0 subs)"
+        );
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("roll");
+        assert!(
+            back.text.starts_with("*client1 rolls a "),
+            "resolved roll: {}",
+            back.text
+        );
+        // `/death`: Mode.LocalizationKey (2) + LegacyMultiplayer.23 + two
+        // literal substitutions (name, deaths).
+        send(&mut host, "Death");
+        let body = recv_body(&clients[0]);
+        assert_eq!(body[0], 255);
+        assert_eq!(body[1], 2, "NetworkText Mode.LocalizationKey");
+        assert_eq!(body[2], 20);
+        assert_eq!(&body[3..23], b"LegacyMultiplayer.23");
+        assert_eq!(body[23], 2, "two substitutions");
+        assert!(contains(&body, b"\x00\x07client1"), "literal name sub");
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("death");
+        assert_eq!(back.text, "*client1 was slain 0 times.");
+        // `/help` (targeted to the requester): Mode.Formattable template
+        // "{0}\n…{11}\n" (50 bytes) + 12 `FromKey` substitutions, the first
+        // `ChatCommandDescription.Party` (mode 2, 28 bytes).
+        send(&mut host, "Help");
+        let body = recv_body(&clients[0]);
+        assert_eq!(body[0], 255);
+        assert_eq!(body[1], 1, "Help compose is FromFormattable");
+        assert_eq!(body[2], 50);
+        assert_eq!(&body[3..13], b"{0}\n{1}\n{2}");
+        assert_eq!(body[53], 12, "one substitution per command row");
+        assert_eq!(body[54], 2, "First sub is FromKey");
+        assert_eq!(body[55], 28);
+        assert_eq!(&body[56..84], b"ChatCommandDescription.Party");
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("help");
+        assert!(
+            back.text.ends_with('\n'),
+            "the C# template ends every row with '\\n'"
+        );
+    }
 }

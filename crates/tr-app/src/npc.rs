@@ -7238,22 +7238,15 @@ impl Npc {
     }
 
     /// Spawns a caster standing on the found ground tile (`SpawnNPC`'s
-    /// `Bottom = (x * 16 + 8, y * 16)` semantics, `NPC.cs:4934`): the feet
-    /// on the ground tile's top, the X centred on the tile.
-    pub fn spawn_caster(world: &World, x_tile: i32, ground_y: i32, kind: NpcKind) -> Option<Self> {
+    /// `Bottom = (x * 16 + 8, y * 16)` semantics, `NPC.cs:81749`): the feet
+    /// on the ground tile's top, the X centred on the tile. `NewNPC` never
+    /// checks collisions and leaves `direction` 0 (the ctor default,
+    /// `NPC.cs:8390-8394`): no `collides_rect` refusal, no parity facing.
+    pub fn spawn_caster(_world: &World, x_tile: i32, ground_y: i32, kind: NpcKind) -> Option<Self> {
         let (w, h) = kind.size();
         let x = x_tile as f32 * TILE_PX + 8.0 - w * 0.5;
         let y = ground_y as f32 * TILE_PX - h;
-        if collides_rect(world, x, y, w, h) {
-            return None;
-        }
-        Some(Self::new(
-            kind,
-            x,
-            y,
-            if (x_tile % 2) as i32 == 0 { 1 } else { -1 },
-            0.0,
-        ))
+        Some(Self::new(kind, x, y, 0, 0.0))
     }
 
     /// Spawns a worm head standing on the found ground tile (`SpawnNPC`'s
@@ -8681,7 +8674,7 @@ impl Npc {
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
-        gore: Option<&mut tr_core::gore::GorePool>,
+        mut gore: Option<&mut tr_core::gore::GorePool>,
         ticker: u64,
         audio: Option<&mut crate::audio::Audio>,
     ) {
@@ -9985,15 +9978,30 @@ impl Npc {
         // Head's case-23 dust (`:74955-74961`) ride the same `UpdateNPCs`
         // stream and pool as the frame machine. This is the LIVE tail;
         // `find_frame_dust` is the separate (style-75) seam.
-        self.find_frame_bat_dust(rng, dust, dust_ctx, world);
-        self.find_frame_meteor_dust(rng, dust, dust_ctx, world);
-        let prev_frame = self.frame;
-        self.find_frame_world_player(world, player, rng);
-        // F204 c0888 — `NPC.cs:68794-68846`: the DD2 Kobold Flyers' FindFrame
-        // dust (row-9 ignition burst + the ai[0] < 3 trail) rides right after
-        // the frame machine and BEFORE `UpdateNPC_UpdateTrails` shifts
-        // `oldPos` (`:91750-91751`). No-op for every other kind.
-        self.find_frame_kobold_flyer_dust(world, rng, dust, dust_ctx, prev_frame);
+        if self.kind == NpcKind::MoonLordCore {
+            // `NPC.FindFrame` case 398 (`NPC.cs:72864-72882`): the open burst
+            // (the four 619-622 gores + the 50 dust-209 `NewDust` draws on
+            // `frame.Y == 0`) needs the live dust/gore pools — the dust-aware
+            // arm runs here instead of the frame-only `find_frame_world_player`
+            // arm, so case 398 executes exactly once on the live path.
+            match gore {
+                Some(g) => self.moon_core_open_burst(world, rng, dust, dust_ctx, g),
+                None => {
+                    let mut scratch = tr_core::gore::GorePool::new();
+                    self.moon_core_open_burst(world, rng, dust, dust_ctx, &mut scratch);
+                }
+            }
+        } else {
+            self.find_frame_bat_dust(rng, dust, dust_ctx, world);
+            self.find_frame_meteor_dust(rng, dust, dust_ctx, world);
+            let prev_frame = self.frame;
+            self.find_frame_world_player(world, player, rng);
+            // F204 c0888 — `NPC.cs:68794-68846`: the DD2 Kobold Flyers' FindFrame
+            // dust (row-9 ignition burst + the ai[0] < 3 trail) rides right after
+            // the frame machine and BEFORE `UpdateNPC_UpdateTrails` shifts
+            // `oldPos` (`:91750-91751`). No-op for every other kind.
+            self.find_frame_kobold_flyer_dust(world, rng, dust, dust_ctx, prev_frame);
+        }
         // `NPC.cs:90512` — `UpdateNPC_UpdateTrails` runs for every NPC after
         // FindFrame; the mode table decides which kinds shift (I1-9).
         self.update_trails();
@@ -18318,8 +18326,12 @@ impl Npc {
             // + the `Transform(426)`, the headcrab's roll + the
             // `Transform(427)`.
             NpcKind::VortexHunter => self.update_vortex_hunter(world, player, rng),
-            NpcKind::VortexAlien => self.update_vortex_alien(world, player, rng),
-            NpcKind::VortexHeadcrab => self.update_vortex_headcrab(world, player, rng),
+            NpcKind::VortexAlien => {
+                self.update_vortex_alien_with_dust(world, player, rng, dust, dust_ctx)
+            }
+            NpcKind::VortexHeadcrab => {
+                self.update_vortex_headcrab_with_dust(world, player, rng, dust, dust_ctx)
+            }
             // The pillar shards: the aiStyle-95/96/85/26 machines and the
             // Vortex pair's aiStyle-3 riders.
             // W4-g9: the three claim the style axis above (95 / 96 / the
@@ -27212,12 +27224,18 @@ impl Npc {
         // `:50250-50253` — the target re-pick (always-true gate).
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
+        // `NPC.GetTargetData` (`NPC.cs:6932-6943`, `HasValidTarget`
+        // `:6688-6702`): a stale/sentinel target or a dead/ghost player
+        // reports `NPCTargetType.None` — the default struct (centre 0,0,
+        // zero box), and the C# `flag` at `:50893-50898` stays false.
+        let target_is_player =
+            self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
         let (pcx, pcy) = player.center();
         let target = crate::npc_ai::HoverTarget {
-            center_x: pcx,
-            center_y: pcy,
+            center_x: if target_is_player { pcx } else { 0.0 },
+            center_y: if target_is_player { pcy } else { 0.0 },
             top_y: player.y,
-            dead: player.hp <= 0,
+            valid: target_is_player,
         };
         let params = HoverParams::SERVANT_OF_CTHULHU;
         crate::npc_ai::hover_step(self, world, target, params);
@@ -28388,14 +28406,17 @@ impl Npc {
         // Captured BEFORE the wet re-pick (`:51354`), like the C#.
         let target_is_player =
             self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
-        // `NPC.GetTargetData`: the centre drives the velocity aim, the top
-        // edge (`Player.position.Y`) the surface-damping gate (`NPC.cs:50354`),
-        // and the dead flag the flee vector (`:50299`/`:50480-50484`).
+        // `NPC.GetTargetData`: the centre drives the velocity aim (default
+        // 0,0 when `Type == None`), the top edge (`Player.position.Y`) the
+        // surface-damping gate (`NPC.cs:50354`). The C# `flag = player.dead`
+        // (`:50896`) is unreachable (a dead player reports `Type None`), so
+        // there is no dead-target flee vector — the aim stays the default
+        // target's snapped origin.
         let target = crate::npc_ai::HoverTarget {
-            center_x: pcx,
-            center_y: pcy,
+            center_x: if target_is_player { pcx } else { 0.0 },
+            center_y: if target_is_player { pcy } else { 0.0 },
             top_y: player.y,
-            dead: player.hp <= 0,
+            valid: target_is_player,
         };
         crate::npc_ai::hover_step(self, world, target, params);
         crate::npc_ai::hover_dust_wet(self, world, params, rng, dust, dust_ctx);
@@ -28491,10 +28512,12 @@ impl Npc {
         player: &Player,
         rng: &mut UnifiedRandom,
     ) {
-        // `!flag` — the C# `flag` is `player.dead`.
-        if player.hp <= 0 {
-            return;
-        }
+        // `:51480` — `type == 619 && !flag`: the C# `flag` is the `:50893`
+        // local (`flag = player.dead`), set only when
+        // `targetData.Type == Player`; a dead/ghost/inactive player reports
+        // `Type None` (`GetTargetData` default, `NPC.cs:6934-6937`), so
+        // `flag` is unreachable-false and this gate is unconditional — a
+        // dead player still ticks `localAI[0]` and resets it to 50 below.
         // `:50878-50882` — the justHit +10 and the per-tick counter.
         if self.just_hit {
             self.local_ai[0] += 10.0;
@@ -28503,11 +28526,14 @@ impl Npc {
         if self.local_ai[0] < 120.0 {
             return;
         }
-        // `:50885` — `targetData.Type != None`: with no live target (the
-        // 255 sentinel) `GetTargetData` reports `None`, the inner gate
-        // falls through and the refusal sets `localAI[0] = 50` (no bolt,
-        // no shot). The solo port's only valid target is the player slot.
-        if self.target > 254 {
+        // `:51489` — `targetData.Type != None`: with no live target (the
+        // 255 sentinel, or a dead/ghost player) `GetTargetData` reports
+        // `None`, the inner gate falls through and the refusal sets
+        // `localAI[0] = 50` (no bolt, no shot). The solo port's only valid
+        // target is the player slot.
+        let target_is_player =
+            self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
+        if !target_is_player {
             self.local_ai[0] = 50.0;
             return;
         }
@@ -31568,14 +31594,28 @@ impl Npc {
             self.frame = 0;
             self.frame_counter = 0.0;
             // W4-c10 final — `Transform`'s visuals half (`TransformVisuals`,
-            // `NPC.cs:81136` → `:80991-81007`): the 406→405 growth ring,
-            // Next(10,21) count + NextFloat angle + count×(6 NewDust
-            // internals + scale/fadeIn floats) on the UpdateNPCs stream.
-            // The dust bodies stay the documented visual skip; the draw
-            // census keeps the stream order (the waterfowl silence pair).
-            // The NEW type's box (44x44) — the body runs after SetDefaults;
-            // the ring passes Center with w/h 0 so the box is unused here.
-            let cue = crate::npc_transform_visuals::transform_visuals(406, 405, 44, 44, rng);
+            // `NPC.cs:81136` → `:80991-81007`): the 406→405 growth ring on
+            // the UpdateNPCs stream over the LIVE dust pool — the real
+            // `Dust.NewDust` bodies (position/velocity/scale/noGravity/
+            // fadeIn), the off-screen cull (`Dust.cs:102-108`), the pressure
+            // bands (`:121-155`) and the low-slot `dCount = 0` reset
+            // (`:156-159`) all run through `DustPool::new_dust`
+            // (audit-4 p00412). The NEW type's box (44x44); the ring passes
+            // Center with w/h 0 so the box is unused for the internals.
+            let cue = crate::npc_transform_visuals::transform_visuals_live(
+                406,
+                405,
+                44,
+                44,
+                (self.x + self.net_offset.x, self.y + self.net_offset.y),
+                (self.vx, self.vy),
+                self.scale,
+                rng,
+                dust,
+                dust_ctx,
+                None,
+                world,
+            );
             debug_assert_eq!(cue, None, "the stardust growth is cue-free");
             // The `UpdateNPC` tail still runs after the AI's `return`
             // (`NPC.cs:91729-91742`); 406 is noGravity-only, so this is
@@ -34808,7 +34848,15 @@ impl Npc {
             aggro_y: 0.0,
         };
         if self.ai[2] <= 0.0 {
-            crate::npc_ai::walker_step_fighter(self, world, player, params, GRAVITY, MAX_FALL);
+            crate::npc_ai::walker_step_fighter_rng(
+                self,
+                world,
+                player,
+                params,
+                GRAVITY,
+                MAX_FALL,
+                rng,
+            );
         } else {
             crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
         }
@@ -35057,6 +35105,26 @@ impl Npc {
     /// the 0.05 separation), the leap arm (`velocity.Y = -5`) and the
     /// 1200-tick `Transform(426)` behind the empty 5x5 box.
     fn update_vortex_alien(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // The dust-only seam (unit tests / scratch callers): a fresh
+        // 6000-slot pool + the permissive ctx, so the live `Dust.NewDust`
+        // path rolls the same stream as the old pool-less census.
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = permissive_dust_ctx(world);
+        self.update_vortex_alien_with_dust(world, player, rng, &mut dust, &dust_ctx);
+    }
+
+    /// [`Self::update_vortex_alien`] over the LIVE `Main.dust` pool +
+    /// `SpawnCtx` (the `update_kind_ai` arm threads the sim's pools): the
+    /// `Transform(426)` ring's `Dust.NewDust` cull, pressure bands and
+    /// bodies are live (audit-4 p00412).
+    fn update_vortex_alien_with_dust(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
@@ -35099,12 +35167,24 @@ impl Npc {
                 self.frame_counter = 0.0;
                 self.local_ai[0] = 0.0;
                 // W4-c10 final — `TransformVisuals` (`NPC.cs:81020-81031`):
-                // the 427→426 queen ring, 30×(SelectRandom Next(3) type pick
-                // + 6 NewDust internals + scale NextFloat) = 240 draws on
-                // the UpdateNPCs stream; the dust bodies stay the documented
-                // visual skip. The NEW type's box (50x62) feeds the internals.
-                let cue =
-                    crate::npc_transform_visuals::transform_visuals(427, 426, 50, 62, rng);
+                // the 427→426 queen ring over the LIVE dust pool — the real
+                // `Dust.NewDust` bodies, cull, pressure bands and low-slot
+                // reset run through `DustPool::new_dust` (audit-4 p00412).
+                // The NEW type's box (50x62).
+                let cue = crate::npc_transform_visuals::transform_visuals_live(
+                    427,
+                    426,
+                    50,
+                    62,
+                    (self.x + self.net_offset.x, self.y + self.net_offset.y),
+                    (self.vx, self.vy),
+                    self.scale,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    None,
+                    world,
+                );
                 debug_assert_eq!(cue, None, "the queen ring is cue-free");
                 return;
             }
@@ -35202,6 +35282,24 @@ impl Npc {
     /// generic walker (no speed override in the C#) and `Transform(427)`s
     /// on the 300-tick counter behind the empty 3x2 box above its centre.
     fn update_vortex_headcrab(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // The dust-only seam (unit tests / scratch callers): a fresh
+        // 6000-slot pool + the permissive ctx (the pool-less parity path).
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = permissive_dust_ctx(world);
+        self.update_vortex_headcrab_with_dust(world, player, rng, &mut dust, &dust_ctx);
+    }
+
+    /// [`Self::update_vortex_headcrab`] over the LIVE `Main.dust` pool +
+    /// `SpawnCtx`: the `Transform(427)` ring's `Dust.NewDust` cull,
+    /// pressure bands and bodies are live (audit-4 p00412).
+    fn update_vortex_headcrab_with_dust(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let (pcx, pcy) = player.center();
         let _ = (pcx, pcy);
         // The shared AI_003_Fighters core: head flip, TargetClosest at the
@@ -35266,12 +35364,24 @@ impl Npc {
                 self.frame_counter = 0.0;
                 self.caster_counter = 0;
                 // W4-c10 final — `TransformVisuals` (`NPC.cs:81008-81019`):
-                // the 428→427 larva ring, 20×(SelectRandom Next(2) type pick
-                // + 6 NewDust internals + scale NextFloat) = 160 draws on
-                // the UpdateNPCs stream; the dust bodies stay the documented
-                // visual skip. The NEW type's box (40x28) feeds the internals.
-                let cue =
-                    crate::npc_transform_visuals::transform_visuals(428, 427, 40, 28, rng);
+                // the 428→427 larva ring over the LIVE dust pool — the real
+                // `Dust.NewDust` bodies, cull, pressure bands and low-slot
+                // reset run through `DustPool::new_dust` (audit-4 p00412).
+                // The NEW type's box (40x28).
+                let cue = crate::npc_transform_visuals::transform_visuals_live(
+                    428,
+                    427,
+                    40,
+                    28,
+                    (self.x + self.net_offset.x, self.y + self.net_offset.y),
+                    (self.vx, self.vy),
+                    self.scale,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    None,
+                    world,
+                );
                 debug_assert_eq!(cue, None, "the larva ring is cue-free");
             }
         }
@@ -43097,7 +43207,7 @@ mod tests {
                 center_x: npc.x + npc.size().0 * 0.5,
                 center_y: npc.y + npc.size().1 * 0.5,
                 top_y: npc.y + 400.0,
-                dead: false,
+                valid: true,
             };
             crate::npc_ai::hover_step(&mut npc, &w, target, params);
             npc.vy
@@ -43125,7 +43235,7 @@ mod tests {
             center_x: 1004.0,
             center_y: 1400.0,
             top_y: 1400.0,
-            dead: false,
+            valid: true,
         };
         crate::npc_ai::hover_step(
             &mut npc,
@@ -43154,7 +43264,7 @@ mod tests {
                 center_x: 160.0 * 16.0,
                 center_y: npc.y + npc.size().1 * 0.5,
                 top_y: npc.y,
-                dead: false,
+                valid: true,
             };
             crate::npc_ai::hover_step(&mut npc, &w, target, params);
             npc.vx
@@ -43188,7 +43298,7 @@ mod tests {
             center_x: 1004.0,
             center_y: 1400.0,
             top_y: 1400.0,
-            dead: false,
+            valid: true,
         };
         crate::npc_ai::hover_step(
             &mut eater,
@@ -43210,7 +43320,7 @@ mod tests {
             center_x: hornet.x + hornet.size().0 * 0.5,
             center_y: hornet.y + hornet.size().1 * 0.5,
             top_y: hornet.y,
-            dead: false,
+            valid: true,
         };
         crate::npc_ai::hover_step(&mut hornet, &w, target, crate::npc_ai::HoverParams::HORNET);
         assert_eq!(hornet.sprite_dir, -1, "the sprite direction follows vx");
@@ -43225,7 +43335,7 @@ mod tests {
             center_x: meteor.x + 400.0,
             center_y: meteor.y + meteor.size().1 * 0.5,
             top_y: meteor.y,
-            dead: false,
+            valid: true,
         };
         crate::npc_ai::hover_step(
             &mut meteor,
@@ -43257,7 +43367,7 @@ mod tests {
             center_x: npc.x + npc.size().0 * 0.5 + 4.0,
             center_y: npc.y + npc.size().1 * 0.5,
             top_y: npc.y,
-            dead: false,
+            valid: true,
         };
         // The Hornet: the wall blocks the move and the velocity bounces.
         let mut hornet = Npc::new(NpcKind::Hornet, 260.0, 32.0 * 16.0, 1, 0.0);
@@ -67347,6 +67457,44 @@ mod f040_tests {
         assert!((shot.2 - (cy + shot.4)).abs() < 1e-4, "spawn Y = centre + velocity");
         let speed = (shot.3 * shot.3 + shot.4 * shot.4).sqrt();
         assert!((speed - 11.0).abs() < 1e-3, "the 11 speed: {speed}");
+    }
+
+    /// c11373 — the bound ritual archer pose (`NPC.cs:56847-56880`): while
+    /// `ai[3] < 0` the archer stands down (`damage_override = Some(0)`),
+    /// faces the owner tablet, runs the `ai[0]` 1000..1300 cycle, returns
+    /// before the shooter block (no 81 arrow), and a `justHit` arms the
+    /// owner release request. Release (`ai[3] == 0`) resets `ai[0]` /
+    /// damage and resumes the shooter.
+    #[test]
+    fn c11373_bound_cultist_archer_holds_the_ritual_pose() {
+        let w = air_world();
+        let player = player_at(&w, 400.0, 300.0);
+        let mut archer = Npc::new(NpcKind::CultistArcherBlue, 100.0, 100.0, 1, 0.0);
+        archer.target = 0;
+        archer.ai = [0.0, 41.0, 1.0, -1.0]; // bound owner = slot 0 + 1
+        archer.facing = 1;
+        archer.sprite_dir = 1;
+        archer.vx = 2.0;
+        // The owner tablet sits to the left of the archer (Centre.X 50).
+        archer.ritual_owner_center_x = Some(50.0);
+        archer.just_hit = true;
+        let mut rng = UnifiedRandom::new(11);
+        archer.update_cultist_archer(&w, &player, &mut rng);
+        assert_eq!(archer.damage_override, Some(0), "damage = 0 while bound");
+        assert_eq!(archer.facing, -1, "faces the owner tablet");
+        assert_eq!(archer.sprite_dir, 1, "direction only — not spriteDirection");
+        assert_eq!(archer.direction_y, -1, "directionY = -1");
+        assert_eq!(archer.ai[0], 1001.0, "ai[0] pinned to 1000 then ++");
+        assert!(archer.vx == 0.0, "the facing flip zeroes velocity.X");
+        assert!(archer.wants_ritual_owner_release, "justHit arms the release request");
+        assert!(archer.wants_hostile_shot.is_empty(), "no shot while bound");
+        // Released (`ai[3] = 0`): ai[0] resets and the damage comes back.
+        archer.ai[3] = 0.0;
+        archer.just_hit = false;
+        archer.wants_ritual_owner_release = false;
+        archer.update_cultist_archer(&w, &player, &mut rng);
+        assert_eq!(archer.ai[0], 0.0, "the released ai[0] reset (:56881-56884)");
+        assert_eq!(archer.damage_override, None, "damage = defDamage once released");
     }
 
     /// F040 c0889 — `NPC.FindFrame` cases 572/573 (`NPC.cs:68370-68435`):

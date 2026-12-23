@@ -1194,9 +1194,11 @@ fn coins_split(count: i64) -> [i64; 4] {
 /// The clear pass (`:1749-1755`) is `TurnToAir`, which also clears the item's
 /// `favorited` bit (`SetDefaults(0)` → `ResetStats`, `Item.cs:42080`, `:41237`);
 /// the port's `EMPTY_SLOT` cannot reach `App.favorite_slots`, so the caller owns
-/// that half (`app/clicks.rs::sort_inventory_click` records the coin indexes
-/// before the sort and prunes `favorite_slots`, a09-IS04-1).
-fn sort_coins(inv: &mut InvView<'_>) -> Vec<(u16, u32)> {
+/// that half — the indices actually cleared here are returned alongside the
+/// overflow (`app/clicks.rs::sort_inventory_click` prunes only those,
+/// a09-IS04-1; the occupied<needed bail below clears nothing and returns an
+/// empty list, `:1745-1748`).
+fn sort_coins(inv: &mut InvView<'_>) -> (Vec<(u16, u32)>, Vec<usize>) {
     let count = coins_count(inv);
     let common_max = crate::item::COMMON_MAX_STACK as i64; // 9999
     let mut split = coins_split(count);
@@ -1225,13 +1227,16 @@ fn sort_coins(inv: &mut InvView<'_>) -> Vec<(u16, u32)> {
         }
     }
     if occupied < needed {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    // Clear every coin stack (`:1808-1814`).
+    // Clear every coin stack (`:1808-1814`); these are the slots whose
+    // `favorited` bit `TurnToAir` resets.
+    let mut cleared = Vec::new();
     for i in 0..58 {
         let s = *inv.get(i);
         if (71..=74).contains(&s.kind) && s.count > 0 {
             inv.set(i, EMPTY_SLOT);
+            cleared.push(i);
         }
     }
     // Refill largest tier first, coin rows 50..54 then grid 0..50 (`:1815-1864`).
@@ -1281,7 +1286,7 @@ fn sort_coins(inv: &mut InvView<'_>) -> Vec<(u16, u32)> {
         }
         break;
     }
-    overflow
+    (overflow, cleared)
 }
 
 /// `Player.DoCoins` (`Player.cs:39635-39651`): a copper/silver/gold stack that
@@ -1519,7 +1524,10 @@ fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, 
 /// The overflow is what `Player.GetItem` leaves after its coin rows/grid fill
 /// (`deposit_coin_overflow`); the void-vault tail (`Player.cs:39784-39787`) is
 /// not threaded here (cross-file: `clicks.rs` owns `bank4`/`void_vault_enabled`)
-/// — see the deviation note on `deposit_coin_overflow`.
+/// — see the deviation note on `deposit_coin_overflow`. The third element is
+/// the coin slots whose `TurnToAir` clear actually ran (`SortCoins`, `:1749-1755`;
+/// empty when the occupied<needed bail returned first or `has_coin_gun`), so the
+/// caller prunes `favorite_slots` only for those.
 pub fn sort_inventory(
     grid: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -1527,29 +1535,37 @@ pub fn sort_inventory(
     fav: &dyn Fn(usize) -> bool,
     has_coin_gun: bool,
     mult: [f32; 4],
-) -> (Vec<(u16, u32)>, Vec<(usize, f32)>) {
+) -> (Vec<(u16, u32)>, Vec<(usize, f32)>, Vec<usize>) {
     let mut inv = InvView { grid, coins, ammo };
     let mut overflow = Vec::new();
+    let mut cleared = Vec::new();
     if !has_coin_gun {
         // The `QuickSpawnItem` overflow tail (`ItemSorting.cs:1811-1817`) runs
         // inside `SortCoins`, i.e. BEFORE `SortAmmo`/`Sort` (`:1566-1569`), and
         // its `GetItem` (`Player.cs:39719-39789`) deposits the coins straight
         // back into the coin rows/grid — so whatever fits is sorted with the
         // rest. Only the true remainder goes back to the caller (a world drop).
-        for (kind, count) in sort_coins(&mut inv) {
+        let (spawns, coin_cleared) = sort_coins(&mut inv);
+        cleared = coin_cleared;
+        for (kind, count) in spawns {
             let left = deposit_coin_overflow(&mut inv, kind, count);
             if left > 0 {
                 overflow.push((kind, left));
             }
         }
     }
-    let mut glow = sort_ammo(&mut inv, fav);
+    // A cleared coin slot was `TurnToAir`'d (`SetDefaults(0)` resets
+    // `favorited`, `Item.cs:42080`), so the live item reads non-favorited in
+    // the C# `Sort` pass even though `App.favorite_slots` still holds the
+    // pre-sort snapshot until the caller prunes it.
+    let fav_live = |i: usize| !cleared.contains(&i) && fav(i);
+    let mut glow = sort_ammo(&mut inv, &fav_live);
     // The grid sort over the storage rows only: build a 50-slot view with the
     // hotbar/coin/ammo rows ignored. The C# passes the whole 59-slot array with
     // ignoreSlots {0..9, 50..58}; the port sorts the grid slice with {0..9}.
     let ignore: Vec<usize> = (0..10).collect();
-    glow.extend(sort_fav(inv.grid, &ignore, true, mult, &|i| fav(i)));
-    (overflow, glow)
+    glow.extend(sort_fav(inv.grid, &ignore, true, mult, &|i| fav_live(i)));
+    (overflow, glow, cleared)
 }
 
 #[cfg(test)]
@@ -1576,8 +1592,9 @@ mod tests {
         grid[10] = slot(71, 100);
         grid[11] = slot(71, 50);
         let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
-        let overflow = sort_coins(&mut inv);
+        let (overflow, cleared) = sort_coins(&mut inv);
         assert!(overflow.is_empty());
+        assert_eq!(cleared, vec![10, 11], "the two cleared grid coin slots");
         assert!(is_empty(inv.get(10)), "the grid coin stacks cleared");
         assert!(is_empty(inv.get(11)));
         // 150 copper = 1 silver (100) + 50 copper, largest tier first in the
@@ -1597,7 +1614,7 @@ mod tests {
         let mut coins = [EMPTY_SLOT; crate::inv::COINS];
         let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
         grid[10] = slot(2, 30);
-        let (_overflow, glow) =
+        let (_overflow, glow, _cleared) =
             sort_inventory(&mut grid, &mut coins, &mut ammo, &|_| false, false, [1.0; 4]);
         for i in 54..58 {
             assert!(glow.contains(&(i, 0.31)), "ammo row {i} must arm the 0.31 glow");
@@ -1718,9 +1735,27 @@ mod tests {
         grid[10] = slot(71, 9999);
         let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
         let before = *inv.get(10);
-        let overflow = sort_coins(&mut inv);
+        let (overflow, cleared) = sort_coins(&mut inv);
         assert!(overflow.is_empty());
+        assert!(cleared.is_empty(), "the bail cleared no slot and reset no favorite");
         assert_eq!(*inv.get(10), before, "the consolidation bailed, nothing moved");
+    }
+
+    /// `SortCoins`' bail (`:1745-1748`) returns before `TurnToAir`, so no coin
+    /// slot favorite is cleared (`sort_inventory`'s cleared list stays empty).
+    #[test]
+    fn w4_g21_sort_inventory_bail_clears_no_coin_favorite() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        grid[10] = slot(71, 9999);
+        let before = grid[10];
+        // The favorite predicate reports grid[10] (a starred coin stack).
+        let awkward_fav = |i: usize| i == 10;
+        let (_overflow, _glow, cleared) =
+            sort_inventory(&mut grid, &mut coins, &mut ammo, &awkward_fav, false, [1.0; 4]);
+        assert!(cleared.is_empty(), "occupied < needed bailed before TurnToAir");
+        assert_eq!(grid[10], before, "the favorite coin stack survived the bail");
     }
 
     /// `SortInventory` ignores the hotbar 0..9 (`:1625`): a hotbar stack stays

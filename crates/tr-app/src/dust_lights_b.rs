@@ -1043,8 +1043,13 @@ mod tests {
             // generic burn-out tail (`:2204`) then takes another -0.01.
             let snap = d.light_scale_sample;
             assert!((snap - (-0.01)).abs() < 1e-6, "post-wet AddLight scale, got {snap}");
-            assert!(record <= snap - 0.0099 && record < 0.0, "fade tail after the snapshot, got {record}");
-            let n = snap * 0.3 + 0.4;
+            // The generic burn-out tail (`:2204`, -0.01) runs AFTER the
+            // AddLight snapshot (`:2069`), so the record is snap - 0.01.
+            assert!(
+                (record - (snap - 0.01)).abs() < 1e-5,
+                "fade tail follows the snapshot: record {record}, snap {snap}"
+            );
+            let n = snap * 0.3 + 0.4; // C# num73 at :2069: (-0.01)*0.3 + 0.4 = 0.397
             assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
         }
         // Dry probe: `:2030-2033` sets scale = 0 (the `-0.01` shrink only runs
@@ -1288,13 +1293,15 @@ mod tests {
 
     #[test]
     fn the_feed_leaves_the_update_stream_untouched() {
-        // The RNG witness (the dust_lights.rs form): two identical pools, two
-        // identical streams; feed the chain lights on ONE between updates and
-        // compare the streams afterwards — the feed takes no RNG. The update
-        // runs the LIVE hook (`tr_core::dust_physics::type_chain`, a18-dlb2-7)
-        // on both sides: a `|_, _| false` stub drew nothing, so the old
-        // comparison was between two pristine seed-42 streams and could never
-        // fail. Now any future `Main.rand` draw inside the feed would show up.
+        // Two identical pools, two identical streams; both sides run the live
+        // update hook (`tr_core::dust_physics::type_chain`, a18-dlb2-7) and the
+        // chain-light feed runs on ONE of them between updates. The feed takes
+        // no RNG — its signature has no `UnifiedRandom` and it borrows the pool
+        // by `&` — so the stream equality below is guaranteed by the type /
+        // borrow system (the feed's purity is enforced statically, not detected
+        // at runtime). The `moved` check at the end proves the live hook draws
+        // from the stream, so the equality is not between two pristine seed-42
+        // streams.
         use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
         use tr_core::world::World;
 

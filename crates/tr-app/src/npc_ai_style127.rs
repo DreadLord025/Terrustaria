@@ -140,7 +140,7 @@ pub struct Style127Env<'a> {
     pub ticker: u64,
 }
 
-/// A `NPC.NewNPC` request — the captor spawn (`:42949`).
+/// A `NPC.NewNPC` request - the captor spawn (`:43433`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PalCaptorSpawn {
     /// The vanilla type — always 111 (the GoblinArcher).
@@ -321,12 +321,12 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     let idx = if npc_type == 696 { 1 } else { 0 };
-    // `:42931-42932` — the head.
+    // `:43414-43415` - the head.
     if !env.players.is_empty() {
         target_closest(npc, env.world, env.players, true, 127, env.ticker);
     }
     npc.sprite_dir = -npc.facing;
-    // `:42933-42977` — the non-client spawn + wait.
+    // `:43418-43464` - the non-client spawn + wait.
     let mut just_spawned = false;
     if env.net_mode != 1 {
         if npc.local_ai[0] == 0.0 {
@@ -346,8 +346,8 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                     return out;
                 }
                 Some(spots) => {
-                    // `:42949` — the two `NPC.NewNPC(111)` requests, in
-                    // C# order. `ai[1+i] = slot+1` (`:42950`) needs the
+                    // `:43433` - the two `NPC.NewNPC(111)` requests, in
+                    // C# order. `ai[1+i] = slot+1` (`:43434`) needs the
                     // slot `NewNPC` returns, which only the caller's
                     // spawn pass can resolve; [`Style127Outcome::spawns`]
                     // carries them in order and the sim writes
@@ -424,11 +424,11 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
             return out;
         }
     }
-    // `:43015-43018` — the 696 light.
+    // `:43503-43506` - the 696 light.
     if npc_type == 696 {
         out.light = Some((center.x, center.y, [0.5, 0.3, 0.1]));
     }
-    // `:43019-43023` — the X damp + the double-compare zero-snap.
+    // `:43507-43511` - the X damp + the double-compare zero-snap.
     npc.vx *= 0.93;
     if (npc.vx as f64) > -0.1 && (npc.vx as f64) < 0.1 {
         npc.vx = 0.0;
@@ -436,7 +436,7 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
     out
 }
 
-/// `NPC.FindFrame` cases 695/696 (`NPC.cs:66707-66766`). 695 is the
+/// `NPC.FindFrame` cases 695/696 (`NPC.cs:67578-67637`). 695 is the
 /// pure ai[0] → row map (returns the row, the counter untouched). 696
 /// is the raw-`frame.Y` band machine — `frame_y` is the RAW pixel
 /// offset (the single-strip sheet), the counter advances per the
@@ -444,7 +444,7 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
 /// for 695 (the caller multiplies 695's row by the sheet height).
 pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32) -> (i32, f32) {
     if npc_type == 695 {
-        // `:66707-66720` — the pure row map.
+        // `:67578-67591` - the pure row map.
         let row = if ai0 == 1.0 {
             2
         } else if ai0 == 2.0 {
@@ -458,7 +458,7 @@ pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32)
     let mut y = frame_y;
     let mut counter = frame_counter;
     if ai0 == 1.0 {
-        // `:66722-66737` — the 0..8 cycle at 4 ticks.
+        // `:67593-67607` - the 0..8 cycle at 4 ticks.
         if !(0..8).contains(&y) {
             y = 0;
         }
@@ -471,7 +471,7 @@ pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32)
             }
         }
     } else if ai0 == 2.0 {
-        // `:66738-66753` — the 45..53 cycle at 4 ticks.
+        // `:67609-67623` - the 45..53 cycle at 4 ticks.
         if !(45..53).contains(&y) {
             y = 45;
         }
@@ -484,7 +484,7 @@ pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32)
             }
         }
     } else {
-        // `:66754-66765` — the 9..17 cycle at 10 ticks.
+        // `:67625-67636` - the 9..17 cycle at 10 ticks.
         if !(9..17).contains(&y) {
             y = 9;
         }
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(ACTIVE_TIME, 750);
     }
 
-    /// `:42931-42932` — the head: spriteDirection = -direction.
+    /// `:43414-43415` - the head: spriteDirection = -direction.
     #[test]
     fn w4_d33_s127_the_head_facing() {
         let w = air();
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(n.sprite_dir, -n.facing);
     }
 
-    /// `:42956-42969` — the wait: both captors gone → state 1; else
+    /// `:43440-43453` - the wait: both captors gone → state 1; else
     /// timeLeft = 750.
     #[test]
     fn w4_d33_s127_the_captor_wait() {
@@ -618,7 +618,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:42970-42976` — the near-player cheer → state 2.
+    /// `:43454-43463` - the near-player cheer → state 2.
     #[test]
     fn w4_d33_s127_the_near_cheer() {
         let w = air();
@@ -636,13 +636,13 @@ mod tests {
         };
         let _ = style127_step(&mut n, 695, &mut env);
         assert_eq!(n.ai[0], 2.0);
-        // The cheer block runs in the same tick (`:42990`, right after the
-        // `:42970` latch) and its `++ai[1]` leaves 1.
+        // The cheer block runs in the same tick (`:43478`, right after the
+        // `:43454` latch) and its `++ai[1]` leaves 1.
         assert_eq!(n.ai[1], 1.0);
         assert_eq!(n.ai[2], 0.0);
     }
 
-    /// `:42978-42989` — the pain cry: Next(600,1800) + the per-type
+    /// `:43466-43477` - the pain cry: Next(600,1800) + the per-type
     /// trackable.
     #[test]
     fn w4_d33_s127_the_pain_cry() {
@@ -650,7 +650,7 @@ mod tests {
         let players = [cand(100000.0, 100000.0)];
         let mut rng = UnifiedRandom::new(127);
         let mut oracle = UnifiedRandom::new(127);
-        // `:42956` — the wait must hold state 0 so the `:42978` pain block
+        // `:43440` - the wait must hold state 0 so the `:43466` pain block
         // runs: keep the slot-0 captor alive.
         let captors = [Some(true)];
         let mut n = pal(100.0, 100.0);
@@ -687,7 +687,7 @@ mod tests {
         assert!(out.sounds.iter().any(|&(n, _, _)| n == "pal_foxparks_pain"));
     }
 
-    /// `:42990-43014` — the cheer expiry: the joy cue once, the 120
+    /// `:43478-43502` - the cheer expiry: the joy cue once, the 120
     /// tick → the reward + death.
     #[test]
     fn w4_d33_s127_the_cheer_reward() {
@@ -730,12 +730,12 @@ mod tests {
         };
         let out = style127_step(&mut n, 696, &mut env);
         assert_eq!(out.reward.map(|(t, _, _)| t), Some(5664));
-        // `:43004-43012` — the 120th cheer returns before the `:43015`
+        // `:43492-43500` - the 120th cheer returns before the `:43503`
         // 696 light block, so no light is emitted on the reward tick.
         assert!(out.light.is_none(), "the 120 reward returns before the light");
     }
 
-    /// `:43019-43023` — the X damp + the double-compare zero-snap.
+    /// `:43507-43511` - the X damp + the double-compare zero-snap.
     #[test]
     fn w4_d33_s127_the_x_damp() {
         let w = air();
@@ -767,7 +767,7 @@ mod tests {
         assert!((n.vx - 1.86).abs() < 1e-6);
     }
 
-    /// `NPC.cs:66707-66766` — the 695 row map + the 696 band cycles.
+    /// `NPC.cs:67578-67637` - the 695 row map + the 696 band cycles.
     #[test]
     fn w4_d33_s127_the_find_frame() {
         // 695: the pure row map.
@@ -785,7 +785,7 @@ mod tests {
         assert_eq!(pal_find_frame(696, 16, 9.0, 0.0), (9, 0.0), "the 17 wrap");
     }
 
-    /// `CultistRitual.cs:133-162` — CheckFloor2 finds two spots on a
+    /// `GameContent/Events/CultistRitual.cs:133-162` - CheckFloor2 finds two spots on a
     /// flat floor, none in the air.
     #[test]
     fn w4_d33_s127_the_floor_check() {

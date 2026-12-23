@@ -1262,6 +1262,13 @@ impl App {
                 // W4-g10 FINAL — `MessageBuffer.cs:1043-1044`.
                 entry.petting = ps.flags_c.get(4);
                 entry.pet_small = ps.flags_c.get(5);
+                // `MessageBuffer.cs:1016-1042`: the control/state bits land on
+                // `Main.player[n]` and are re-emitted by the relay/join burst.
+                entry.control_flags_a = ps.flags_a;
+                entry.control_flags_b = ps.flags_b;
+                entry.control_flags_c = ps.flags_c;
+                entry.control_flags_d = ps.flags_d;
+                entry.grav_dir = if ps.flags_b.get(4) { 1.0 } else { -1.0 };
                 let mut relay = ps.clone();
                 relay.player_id = id as u8;
                 // The C# never echoes a snapshot back to its sender
@@ -7419,7 +7426,13 @@ impl App {
             platform_name: None,
             host: false,
         }));
-        out.push(S2c::PlayerState(Box::new(self.player_state_of(snap))));
+        let mut ps = self.player_state_of(snap);
+        if snap.id == self.local_id {
+            // `NetMessage.cs:456-495`: the host's own `13` writes the live
+            // control bits, not the stored peer snapshot defaults.
+            crate::app::net_player_sync::apply_control_bits(&mut ps, &self.control_state_of());
+        }
+        out.push(S2c::PlayerState(Box::new(ps)));
         if snap.hp <= 0 {
             out.push(S2c::DeadPlayer { player_id: pid });
         }
@@ -8143,6 +8156,29 @@ impl App {
                 // it would wipe what the burst already rebuilt.
                 self.npcs.clear();
                 self.items.clear();
+                // `WorldGen.clearWorld`'s slot half (`WorldGen.cs:7134-7142`):
+                // `Main.item[] = new WorldItem()`, `NPC.ClearAll()`,
+                // `Projectile.ClearAll()` — the client's slot stores from a
+                // previous session must not survive into the next world (a
+                // stale `net_npcs`/`net_items` would reappear on the first
+                // `23`/`21` dirty rebuild, and `net_reserved` would block the
+                // host's new item slots). Cleared here, before the join burst
+                // lands, exactly like the state-4 `clearWorld` in the C#.
+                self.net_npcs.clear();
+                self.net_npcs_dirty = false;
+                self.net_items.clear();
+                self.net_items_dirty = false;
+                self.net_reserved.clear();
+                self.net_npc_gen.clear();
+                self.net_npc_slots.clear();
+                self.net_proj_prev.clear();
+                self.proj_sync.reset();
+                self.net_proj_outbox.clear();
+                for p in self.projectiles.slots_mut() {
+                    p.active = false;
+                    p.time_left = 0;
+                }
+                self.projectiles.clear_net_update_flags();
                 // `Netplay.cs:766-768`: the client runs `FindSpawn()`
                 // (`Player.cs:55315-55332`) against the incoming
                 // `Main.worldName` / `Main.worldID` (`MessageBuffer.cs:516-517`):
@@ -8439,6 +8475,13 @@ impl App {
                 // W4-g10 FINAL — `MessageBuffer.cs:1043-1044`.
                 entry.petting = ps.flags_c.get(4);
                 entry.pet_small = ps.flags_c.get(5);
+                // `MessageBuffer.cs:1016-1042`: mirror the peer's control/state
+                // bits so a later join/replay `13` carries them (`NetMessage.cs:456-495`).
+                entry.control_flags_a = ps.flags_a;
+                entry.control_flags_b = ps.flags_b;
+                entry.control_flags_c = ps.flags_c;
+                entry.control_flags_d = ps.flags_d;
+                entry.grav_dir = if ps.flags_b.get(4) { 1.0 } else { -1.0 };
             }
             S2c::Time { time, day } => {
                 self.world.time = time;
@@ -9515,7 +9558,7 @@ impl App {
                     })
                     .buffs = pb.buffs; // the `60`-tick times are not part of the port's peer record
             }
-            // `case 54` тАФ an NPC's buff pairs (`MessageBuffer.cs:2577-2593`):
+            // `case 54` тАФ an NPC's buff pairs (`MessageBuffer.cs:2659-2675`):
             // the client's copy of the NPC gets exactly the listed debuffs.
             S2c::NpcBuffs(nb) => {
                 let Some(npc) = self.net_npcs.get_mut(&(nb.npc as u32)) else {
@@ -9527,7 +9570,7 @@ impl App {
                 }
                 for (i, (id, time)) in nb.buffs.iter().enumerate() {
                     if i >= crate::npc_buffs::NPC_MAX_BUFFS {
-                        break; // the C# array bound (`:2586-2587`)
+                        break; // the C# array bound (`:2668-2673`)
                     }
                     npc.buffs.buff_type[i] = *id as i32;
                     npc.buffs.buff_time[i] = *time as i32;
@@ -9543,26 +9586,26 @@ impl App {
                 if slot >= 0 && (slot as usize) < MAX_NPCS {
                     if let Some((name, variation)) = info.info {
                         if let Some(npc) = self.net_npcs.get_mut(&(slot as u32)) {
-                            npc.given_name = name; // `:2620`
-                            npc.variation_index = variation; // `:2622`
+                            npc.given_name = name; // `:2702`
+                            npc.variation_index = variation; // `:2704`
                             self.net_npcs_dirty = true;
                         }
                     }
                 }
             }
-            // `case 60` тАФ an NPC's household banner (`MessageBuffer.cs:2695-2739`):
-            // the client sets homeless/homeTile (`:2708-2713`) and, for a
+            // `case 60` тАФ an NPC's household banner (`MessageBuffer.cs:2777-2821`):
+            // the client sets homeless/homeTile (`:2792-2794`) and, for a
             // town-like NPC, runs the TownManager kick-out/room arm
-            // (`:2718-2728`).
+            // (`:2804-2809`).
             S2c::NpcHouse(h) => {
                 let slot = h.npc as i32;
                 if slot < 0 || slot as usize >= MAX_NPCS {
-                    return; // `:2703-2707` тАФ the cheating boot gate
+                    return; // `:2783-2787` тАФ the cheating boot gate
                 }
                 let Some(kind) = self.net_npcs.get(&(slot as u32)).map(|n| n.kind) else {
                     return; // the port's store has no fixed 200 array
                 };
-                // `:2709-2712` тАФ homeless / homeTileX / homeTileY, verbatim.
+                // `:2790-2794` тАФ homeless / homeTileX / homeTileY, verbatim.
                 let home = if h.status == 1 {
                     None
                 } else {
@@ -9572,21 +9615,21 @@ impl App {
                     npc.home = home;
                 }
                 self.net_npcs_dirty = true;
-                // `:2715-2728` тАФ the town-like gate + the book arms.
+                // `:2800-2809` тАФ the town-like gate + the book arms.
                 if kind.is_town_npc_like() {
                     let net_id = kind.net_id();
                     match h.status {
-                        1 => self.town_rooms.kick_out(net_id), // `:2721-2723`
+                        1 => self.town_rooms.kick_out(net_id), // `:2804-2806`
                         2 => {
                             self.town_rooms
                                 .set_room(net_id, h.home_x as i32, h.home_y as i32);
-                        } // `:2725-2727`
+                        } // `:2807-2809`
                         _ => {}
                     }
                 }
             }
             // `case 63` тАФ the host's tile paint/coat relay
-            // (`MessageBuffer.cs:2909-2928`): the client applies the same
+            // (`MessageBuffer.cs:2991-3009`): the client applies the same
             // paint/coat to its world copy.
             S2c::TilePaint(p) => {
                 if p.coat == 0 {
@@ -9597,7 +9640,7 @@ impl App {
                 self.world_key = None;
             }
             // `case 64` тАФ the host's wall paint/coat relay
-            // (`MessageBuffer.cs:2929-2948`): the client applies the same
+            // (`MessageBuffer.cs:3011-3030`): the client applies the same
             // paint/coat to its world copy.
             S2c::WallPaint(p) => {
                 if p.coat == 0 {
@@ -9742,7 +9785,7 @@ impl App {
                 }
             }
             // `case 59` тАФ a peer tripped a switch: replay it locally
-            // (`MessageBuffer.cs:2682-2693`).
+            // (`MessageBuffer.cs:2764-2776`).
             S2c::HitSwitch(hs) => {
                 // `MessageBuffer.cs:2768-2770`: the replay's cannon owner is
                 // `local_id` (a14-g04-8); the trailing no-arg
@@ -9780,14 +9823,14 @@ impl App {
                     }
                 }
             }
-            // `case 155` тАФ a chest's `maxItems` (`MessageBuffer.cs:4429-4438`):
+            // `case 155` тАФ a chest's `maxItems` (`MessageBuffer.cs:4535-4544`):
             // `Chest.Resize` grows/shrinks the slot list. The C# client always
             // has the whole `Main.chest[8000]` array from the world load; the
             // port ships chests lazily, so the slot is materialised here first
             // (the `33`/`69` arms fill the tile in).
             S2c::ChestSize(cs) => {
                 if cs.chest < 0 || cs.chest as usize >= crate::chest::MAX_CHESTS {
-                    return; // `num31 >= 0 && num31 < 8000` (`:4433`)
+                    return; // `num43 >= 0 && num43 < 8000` (`:4539`)
                 }
                 let Some(c) = Self::materialise_chest_slot(&mut self.world_chests, cs.chest as usize)
                 else {
@@ -9801,10 +9844,10 @@ impl App {
                     c.slots.resize(size, crate::item::EMPTY_SLOT);
                 }
             }
-            // `case 69` тАФ a chest's new name (`MessageBuffer.cs:3059-3078`).
+            // `case 69` тАФ a chest's new name (`MessageBuffer.cs:3141-3183`).
             S2c::ChestName(cn) => {
                 if cn.chest < 0 || cn.chest as usize >= crate::chest::MAX_CHESTS {
-                    return; // `num18 >= 0 && num18 < 8000` (`:3063`)
+                    return; // `num10 >= 0 && num10 < 8000` (`:3148`)
                 }
                 let idx = cn.chest as usize;
                 // `MessageBuffer.cs:3146-3159`: `Chest.CreateWorldChest` builds
@@ -9823,9 +9866,9 @@ impl App {
                             c.max_items = crate::chest::DEFAULT_MAX_ITEMS as usize;
                         }
                     }
-                    Some(_) => {} // `chest.x != num19 || chest.y != num20 -> break` (`:3073`)
+                    Some(_) => {} // `chest.x != num11 || chest.y != num12 -> break` (`:3155`)
                     None => {
-                        // `Chest.CreateWorldChest(num18, num19, num20)` (`:3071`).
+                        // `Chest.CreateWorldChest(num10, num11, num12)` (`:3153`).
                         if idx < crate::chest::MAX_CHESTS {
                             while self.world_chests.len() < idx {
                                 self.world_chests.push(crate::chest::WorldChest {
@@ -11492,6 +11535,18 @@ impl App {
         info
     }
 
+    /// `NetMessage.SendData(4, -1, -1, null, myPlayer)` under `netMode == 1`
+    /// (`Main.cs:42336-42339` pet/light tick, `:42362-42365` super-cart tick,
+    /// `:42532-42535` accessory-visibility tick): a client re-sends its live
+    /// `4 PlayerInfo` (`NetMessage.cs:161-199`, carrying `hideMisc` and
+    /// `enabledSuperCart`) to the server; single-player and host are no-ops.
+    pub(crate) fn send_player_info(&self) {
+        if let NetRole::Client(client) = &self.net {
+            let info = self.own_player_info(self.local_id as u8);
+            client.send(&C2s::PlayerInfo(info));
+        }
+    }
+
     /// `Main.clientUUID` (`Main.cs:10618`): `Guid.NewGuid().ToString()`, one
     /// per process, pushed in the `3` join burst (`MessageBuffer.cs:273`).
     /// The port has no settings store for it, so the value is minted on first
@@ -11883,37 +11938,45 @@ impl App {
         self.world_key = None;
         self.net_info = None;
         self.net_pending_sections.clear();
-        if let Some(old) = self.player.as_ref() {
+        if let Some(p) = self.player.as_mut() {
             // The C# client keeps the SAME `Main.player[Main.myPlayer]`
-            // across the world install; `Spawn(SpawningIntoWorld)` only
-            // moves the body and leaves the character's team / death
-            // counters / respawn timer / life intact (`Player.cs:37882-
-            // 37967`). Carry them over the fresh body so the join `12`
-            // below reports the player's own values.
-            let kept = (
-                old.team,
-                old.deaths_pve,
-                old.deaths_pvp,
-                old.respawn_timer,
-                old.dead,
-                old.hp,
-                old.max_hp,
-                old.mana,
-                old.mana_max,
-                old.hostile,
-            );
-            let mut fresh = player::Player::spawn(&self.world);
-            fresh.team = kept.0;
-            fresh.deaths_pve = kept.1;
-            fresh.deaths_pvp = kept.2;
-            fresh.respawn_timer = kept.3;
-            fresh.dead = kept.4;
-            fresh.hp = kept.5;
-            fresh.max_hp = kept.6;
-            fresh.mana = kept.7;
-            fresh.mana_max = kept.8;
-            fresh.hostile = kept.9;
-            self.player = Some(fresh);
+            // across the world install (`MessageBuffer.cs:264-271`, case 7
+            // never recreates it; `WorldGen.clearWorld` leaves `Main.player`
+            // alone). `49 InitialSpawn` runs
+            // `Player.Spawn(SpawningIntoWorld)` on that same object
+            // (`MessageBuffer.cs:2522-2527`, `Player.cs:37882-38020`), which
+            // resets only the spawn-transient body fields — hair, colours,
+            // difficulty, equipment, banks, loadouts, buffs and unlock flags
+            // survive. Keep the hydrated Player and re-place/reset it in
+            // place instead of rebuilding it with `Player::spawn`.
+            let (tx, ty) = match self.world.bed_spawn {
+                Some((bx, by))
+                    if crate::world_sim::editing::bed_spawn_valid(&self.world, bx, by).is_ok() =>
+                {
+                    (
+                        bx as f32 * TILE_PX + 8.0 - player::WIDTH * 0.5,
+                        by as f32 * TILE_PX - player::HEIGHT,
+                    )
+                }
+                _ => {
+                    let (fx, fy, _) = crate::recall_teleport::spawn_get_position_at_spawn(
+                        &self.world,
+                        self.world.spawn_x,
+                        self.world.spawn_y,
+                    );
+                    crate::recall_teleport::spawn_set_position(
+                        fx,
+                        fy,
+                        player::WIDTH,
+                        player::HEIGHT,
+                    )
+                }
+            };
+            p.x = tx;
+            p.y = ty;
+            let (dead, respawn_timer) = (p.dead, p.respawn_timer);
+            p.spawn_into_world(dead, respawn_timer, 0, 0);
+            self.talk_npc = None;
         }
         // The net install enters the world exactly like the single-player
         // `Main.LoadWorld` tail does (`App::enter_loaded_world`).
@@ -12921,6 +12984,10 @@ impl App {
     /// until the 337 AI `netUpdate` sites land (recorded in ANALYSIS).
     fn proj_sync_cadence(&mut self) {
         let net_mode = self.net_mode();
+        // c2626 — drain the `Projectile.Despawn()` key queue every step (SP
+        // too, so the queue cannot grow); the gone-key loop routes those keys
+        // through `despawn_sync` (the silent NaN `29` body).
+        let despawned = self.projectiles.take_despawned_keys();
         if net_mode == 0 {
             return; // `NetMessage.cs:83-86` тАФ SendData's netMode gate.
         }
@@ -12991,8 +13058,12 @@ impl App {
         // after the cadence read it (the budget's own tail clear runs in
         // `ProjSync::step` below; this mirrors it onto the pool field).
         self.projectiles.clear_net_update_flags();
-        // Kill site: a key that left the local set gets one `29` with the entry
-        // (last-known) position (`Projectile.cs:77254-77257`, `:70648`).
+        // Kill site: a key that left the local set gets one `29`
+        // (`Projectile.cs:71767-71785`). The C# snapshots `key` and `position`
+        // at Kill ENTRY (`:71773-71774`, after this tick's movement), sends
+        // only when the key is unchanged (`:71777`) and
+        // `owner == Main.myPlayer` (`:71780`); `Despawn()` (`:71742-71753`)
+        // sends the silent `(key, NaN, NaN)` body (c2626/c2631/c2637).
         let gone: Vec<i32> = self
             .net_proj_prev
             .keys()
@@ -13001,30 +13072,51 @@ impl App {
             .collect();
         for key in gone {
             let (owner, slot, _gen) = net::projectile_key_parts(key);
-            let entry = self
+            let prev_pos = self
                 .net_proj_prev
                 .get(&key)
                 .map(|st| (st.x, st.y))
                 .unwrap_or((0.0, 0.0));
-            // The Kill site (`Projectile.cs:77254-77257`) carries the DYING
-            // occupant's key. If the slot was recycled this tick, `key_of` now
-            // names the NEW occupant тАФ emit the gone key directly and leave the
-            // fresh slot's bookkeeping alone (kill_sync would reset it).
+            let is_despawn = despawned.contains(&key);
+            // The Kill site carries the DYING occupant's key. If the slot was
+            // recycled this tick, `key_of` now names the NEW occupant — leave
+            // the fresh slot's bookkeeping alone (spawn_sync resets it).
             if slot < crate::projectile::MAX_PROJECTILES
                 && self.projectiles.key_of(slot) == key
             {
-                if let Some(send) =
+                let send = if is_despawn {
                     self.proj_sync
-                        .kill_sync(&self.projectiles, slot, entry, owner, net_mode)
-                {
+                        .despawn_sync(&self.projectiles, slot, local, net_mode)
+                } else {
+                    // The slot still holds the dead occupant: its live `pos`
+                    // is the Kill-entry position (`:71774`), not the previous
+                    // cadence's `net_proj_prev` snapshot (c2631).
+                    let p = &self.projectiles.slots()[slot];
+                    let entry = (p.pos.x, p.pos.y);
+                    self.proj_sync.kill_sync_checked(
+                        &self.projectiles,
+                        slot,
+                        key,
+                        entry,
+                        local,
+                        net_mode,
+                    )
+                };
+                if let Some(send) = send {
                     self.net_proj_outbox.push(send);
                 }
-            } else if net_mode != 0 {
+            } else if net_mode != 0
+                && crate::app::net_proj_sync::owned_locally(owner, local, net_mode)
+            {
+                // The slot was recycled before the cadence read it: the dead
+                // key is no longer in the pool. The owner gate is the C#
+                // `owner == Main.myPlayer` (`:71780`); a despawn carries the
+                // NaN body, a kill the last known entry position.
                 self.net_proj_outbox
                     .push(crate::app::net_proj_sync::ProjSend::Kill {
                         key,
-                        x: entry.0,
-                        y: entry.1,
+                        x: if is_despawn { f32::NAN } else { prev_pos.0 },
+                        y: if is_despawn { f32::NAN } else { prev_pos.1 },
                     });
             }
             self.net_proj_prev.remove(&key);
@@ -14632,21 +14724,32 @@ impl App {
     /// Builds the `13 PlayerState` body for a stored peer snapshot (the
     /// host-side relay and the join bundle).
     fn player_state_of(&self, p: &net::PlayerNet) -> net::PlayerState {
-        let mut flags_a = net::BitsByte::new();
+        let mut flags_a = p.control_flags_a;
         flags_a.set(6, p.facing > 0);
-        let mut flags_b = net::BitsByte::new();
+        let mut flags_b = p.control_flags_b;
         flags_b.set(2, p.vx != 0.0 || p.vy != 0.0);
+        // `NetMessage.cs:471`: bitsByte27[4] = `gravDir == 1f` (normal
+        // gravity; `MessageBuffer.cs:1039` decodes a clear bit as -1).
+        flags_b.set(4, p.grav_dir == 1.0);
+        // No mount sim: the `mount.Type` body gate stays off
+        // (`NetMessage.cs:502-505`).
+        flags_b.set(7, false);
         // W4-g10 FINAL тАФ bitsByte23[4]/[5]: petting/petSmall
         // (`NetMessage.cs:475-476`).
-        let mut flags_c = net::BitsByte::new();
+        let mut flags_c = p.control_flags_c;
         flags_c.set(4, p.petting);
         flags_c.set(5, p.pet_small);
+        // No PotionOfReturn position sim: the two-Vector2 gate stays off.
+        flags_c.set(6, false);
+        let mut flags_d = p.control_flags_d;
+        // No netCameraTarget sim: the Vector2 gate stays off (`NetMessage.cs:511-514`).
+        flags_d.set(5, false);
         net::PlayerState {
             player_id: p.id as u8,
             flags_a,
             flags_b,
             flags_c,
-            flags_d: net::BitsByte::new(),
+            flags_d,
             selected_item: p.selected as u8,
             x: p.x,
             y: p.y,

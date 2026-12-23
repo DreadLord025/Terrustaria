@@ -78,9 +78,9 @@ pub const CARD_PADDING: [f32; 4] = [6.0; 4];
 pub const BUTTON_PLAY: usize = 0;
 /// The favourite toggle (`:80-87`).
 pub const BUTTON_FAVORITE: usize = 1;
-/// The cloud-save button (`:90-100`) — hover labels `UI.MoveToCloud`
-/// (`CloudMouseOver`, `:158-168`) but the click is inert: the port has no
-/// cloud saves (`a11-cs-01-1`).
+/// The cloud-save button ordinal (`:90-100`) — kept only for
+/// [`button_label_with_cloud`], the full C# label table; the button itself is
+/// not created in the port (`SocialAPI.Cloud == null`, `a11-cs-01-1`).
 pub const BUTTON_CLOUD: usize = 2;
 /// The rename button (`:101-107`).
 pub const BUTTON_RENAME: usize = 3;
@@ -766,8 +766,8 @@ pub fn button_label_with_cloud(
 // two sheets, so the rename ordinal (3) lands on sheet 3 and the delete on
 // sheet 4. Indexing the array with a raw ordinal drew the wrong sprite
 // (Task 3b review fix 1), so every card button draw resolves its sheet there.
-// The cloud button has no `card_buttons` sheet at all — it draws
-// `Lookups::card_cloud[1]` (inactive).
+// The cloud button has no `card_buttons` sheet and is not created under
+// `SocialAPI.Cloud == null`; `Lookups::card_cloud` stays unused.
 
 // --- Hit-testing -----------------------------------------------------------------
 
@@ -1603,17 +1603,16 @@ mod tests {
         // The 59x58 preview at Left 4 (`:66-67`).
         assert_eq!(c.preview, [497.0, 238.0, 59.0, 58.0]);
         // The buttons: VAlign 1 -> bottom of the inner 322 - 22; pitch 24 with
-        // the cloud at 52 (`SocialAPI.Cloud != null`, `:71-108`), rename 76;
-        // delete HAlign 1 (`:109-113`).
+        // the cloud slot skipped (`SocialAPI.Cloud == null`, `:90-101`), so
+        // rename is at 52 (`:102-108`); delete HAlign 1 (`:109-113`).
         assert_eq!(c.play, [497.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.favorite, [521.0, 300.0, 22.0, 22.0]);
-        assert_eq!(c.cloud, [545.0, 300.0, 22.0, 22.0]);
-        assert_eq!(c.rename, [569.0, 300.0, 22.0, 22.0]);
+        assert_eq!(c.rename, [545.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.delete, [1085.0, 300.0, 22.0, 22.0]);
-        // The labels: Left 104 (4+24*4+4, `:71-127`), Top -3 + VAlign 1 with
+        // The labels: Left 80 (4+24*3+4, `:71-127`), Top -3 + VAlign 1 with
         // the 16-tall empty `UIText` (`UIText.cs:186-189`); the delete label's
         // right edge anchors 30 px in (`:128-133`).
-        assert_eq!(c.label, [597.0, 303.0, 0.0, 16.0]);
+        assert_eq!(c.label, [573.0, 303.0, 0.0, 16.0]);
         assert_eq!(c.delete_label, [1077.0, 303.0, 0.0, 16.0]);
         // DrawSelf extras (`:317-380`).
         assert_eq!(c.name_pos, [562.0, 236.0]); // preview right 556 + 6 / 238 - 2
@@ -1639,7 +1638,6 @@ mod tests {
         assert_eq!(b.preview, [a.preview[0], a.preview[1] + dy, 59.0, 58.0]);
         assert_eq!(b.play, [a.play[0], a.play[1] + dy, 22.0, 22.0]);
         assert_eq!(b.favorite, [a.favorite[0], a.favorite[1] + dy, 22.0, 22.0]);
-        assert_eq!(b.cloud, [a.cloud[0], a.cloud[1] + dy, 22.0, 22.0]);
         assert_eq!(b.rename, [a.rename[0], a.rename[1] + dy, 22.0, 22.0]);
         assert_eq!(b.delete, [a.delete[0], a.delete[1] + dy, 22.0, 22.0]);
         assert_eq!(b.label, [a.label[0], a.label[1] + dy, 0.0, 16.0]);
@@ -1685,57 +1683,33 @@ mod tests {
     }
 
     #[test]
-    fn the_cloud_button_is_an_inert_press() {
-        // `UICharacterListItem.cs:90-100`: the cloud button is appended between
-        // the favourite and the rename; a press is inert but must not reach the
-        // card body's play double-click (`a11-cs-01-1`).
+    fn the_cloud_button_is_absent_and_rename_owns_the_slot() {
+        // `UICharacterListItem.cs:90-101`: the cloud button exists only when
+        // `SocialAPI.Cloud != null`; the port has no cloud account
+        // (`a11-cs-01-1`), so the slot is skipped and rename sits at Left 52.
         let l = resolved_layout(Vec2::new(1600.0, 900.0), 100.0, 7);
         let favorites = [false; 7];
         let c0 = card_layout(l.list, 0);
-        assert_eq!(c0.cloud[0], c0.favorite[0] + 24.0);
-        assert_eq!(c0.rename[0], c0.cloud[0] + 24.0);
+        assert_eq!(c0.rename[0], c0.favorite[0] + 24.0);
+        assert_eq!(c0.label[0], c0.rename[0] + 24.0 + 4.0);
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.cloud), false),
-            (Some(0), None)
+            card_hit(&l, &favorites, center(c0.rename), false),
+            (Some(0), Some(CardAction::Rename(0)))
         );
+        // The old cloud centre is now the rename button, never an inert hit.
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.cloud), true),
-            (Some(0), None)
+            hit_element(&l, &favorites, center(c0.rename)),
+            Some(select_hit::card_part(0, select_hit::PART_RENAME))
         );
-    }
-
-    #[test]
-    fn c2448_the_cloud_ids_form_the_trailing_block_flow_must_mark_sounding() {
-        // AUDIT-3 c2448: the cloud element ids are the trailing block after
-        // the extra children (`select_hit::card_extra(cards, cards, 0) + i`).
-        // `front_hit_sounds` (`app/flow.rs`, cross-file) rejects every
-        // `hit >= extra_base`, so the cloud hover is silent while the C#
-        // `UIImageButton` plays sound 12 on MouseOver (`UIImageButton.cs:58-62`,
-        // subscribed `UICharacterListItem.cs:96`). This pins the id contract
-        // the flow.rs arm has to accept.
-        let cards = 3usize;
-        let l = resolved_layout(SCREEN, 100.0, cards);
-        let favorites = vec![false; cards];
-        let extra_end = select_hit::card_extra(cards, cards, 0);
-        assert_eq!(cloud_id(0, cards), extra_end);
-        for i in 0..cards {
-            let id = cloud_id(i, cards);
-            assert_eq!(id, extra_end + i as u32);
-            // Every extra child id stays below the cloud block.
-            for slot in 0..select_hit::EXTRA_PARTS {
-                assert!(select_hit::card_extra(i, cards, slot) < extra_end);
-            }
-            let c = card_layout(l.list, i);
-            assert_eq!(hit_element(&l, &favorites, center(c.cloud)), Some(id));
-        }
     }
 
     #[test]
     fn c2447_card_snap_points_match_the_csharp_table_and_order() {
-        // `UICharacterListItem.cs:135-138` and `:99`: each button registers
-        // `SetSnapPoint("Play"|"Favorite"|"Cloud"|"Rename"|"Delete", orderInList)`
-        // with the `UIElement.SetSnapPoint` defaults (`UIElement.cs:128-139`:
-        // centre anchor, zero offset); `orderInList` is the row index
+        // `UICharacterListItem.cs:135-138`: each present button registers
+        // `SetSnapPoint("Play"|"Favorite"|"Rename"|"Delete", orderInList)` with
+        // the `UIElement.SetSnapPoint` defaults (`UIElement.cs:128-139`:
+        // centre anchor, zero offset; the cloud `:99` is absent under
+        // `SocialAPI.Cloud == null`); `orderInList` is the row index
         // (`UICharacterSelect.cs:152-156`).
         let cards = 2usize;
         let l = resolved_layout(SCREEN, 100.0, cards);
@@ -1750,12 +1724,10 @@ mod tests {
             vec![
                 (select_hit::card_part(0, select_hit::PART_PLAY), "Play", 0),
                 (select_hit::card_part(0, select_hit::PART_FAVORITE), "Favorite", 0),
-                (cloud_id(0, cards), "Cloud", 0),
                 (select_hit::card_part(0, select_hit::PART_RENAME), "Rename", 0),
                 (select_hit::card_part(0, select_hit::PART_DELETE), "Delete", 0),
                 (select_hit::card_part(1, select_hit::PART_PLAY), "Play", 1),
                 (select_hit::card_part(1, select_hit::PART_FAVORITE), "Favorite", 1),
-                (cloud_id(1, cards), "Cloud", 1),
                 (select_hit::card_part(1, select_hit::PART_RENAME), "Rename", 1),
                 (select_hit::card_part(1, select_hit::PART_DELETE), "Delete", 1),
             ]
@@ -1778,12 +1750,10 @@ mod tests {
             vec![
                 ("Play", 0),
                 ("Favorite", 0),
-                ("Cloud", 0),
                 ("Rename", 0),
                 ("Delete", 0),
                 ("Play", 1),
                 ("Favorite", 1),
-                ("Cloud", 1),
                 ("Rename", 1),
                 ("Delete", 1),
             ]
@@ -1792,9 +1762,8 @@ mod tests {
         let mid = |r: [f32; 4]| [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
         assert_eq!(resolved[0].position, mid(c0.play));
         assert_eq!(resolved[1].position, mid(c0.favorite));
-        assert_eq!(resolved[2].position, mid(c0.cloud));
-        assert_eq!(resolved[3].position, mid(c0.rename));
-        assert_eq!(resolved[4].position, mid(c0.delete));
+        assert_eq!(resolved[2].position, mid(c0.rename));
+        assert_eq!(resolved[3].position, mid(c0.delete));
     }
 
     #[test]
@@ -1954,13 +1923,11 @@ mod tests {
         assert_eq!(l.back, [475.0, 805.0, 315.0, 50.0]); // y 805-855
         assert_eq!(l.new, [810.0, 805.0, 315.0, 50.0]);
         let favorites = [false; 6];
-        // Card 5's rename button and Back share (580, 815) — Back wins.
-        // The rename sits at `Left 76` (`UICharacterListItem.cs:102-104`) because
-        // the cloud button (`:90-101`, `SocialAPI.Cloud != null` on Steam,
-        // `Social/SocialAPI.cs:107`) takes 52 and pushes it one 24 px step right;
-        // card 5's inner x is 493, so rename spans 569-591 (the 550 of the old
-        // pre-cloud layout is now inside the cloud button at 545-567).
-        let p = Vec2::new(580.0, 815.0);
+        // Card 5's rename button and Back share (550, 815) — Back wins.
+        // On the no-cloud branch rename sits at `Left 52`
+        // (`UICharacterListItem.cs:90-108`); card 5's inner x is 493, so rename
+        // spans 545-567 (and the old cloud slot is not drawn at all).
+        let p = Vec2::new(550.0, 815.0);
         assert!(in_rect(p, c5.rename));
         assert!(in_rect(p, l.back));
         assert_eq!(card_hit(&l, &favorites, p, false), (None, Some(CardAction::Back)));
@@ -2454,20 +2421,64 @@ mod tests {
     }
 
     #[test]
-    fn c2451_the_cloud_button_hover_shows_the_move_to_cloud_label() {
+    fn c2451_hovered_card_buttons_follow_the_ctor_order() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let l = resolved_layout(SCREEN, 100.0, 2);
         let c = card_layout(l.list, 0);
-        // `CloudMouseOver` (`UICharacterListItem.cs:158-168`) subscribed on the
-        // cloud button (`:96`): hovering it selects the cloud arm.
+        // `UICharacterListItem.cs:73-121` without the cloud button
+        // (`SocialAPI.Cloud == null`): play/favorite/rename/delete only.
         assert_eq!(hovered_card_button(center(c.play), true, &c), Some(BUTTON_PLAY));
         assert_eq!(hovered_card_button(center(c.favorite), true, &c), Some(BUTTON_FAVORITE));
-        assert_eq!(hovered_card_button(center(c.cloud), true, &c), Some(BUTTON_CLOUD));
         assert_eq!(hovered_card_button(center(c.rename), true, &c), Some(BUTTON_RENAME));
         assert_eq!(hovered_card_button(center(c.delete), true, &c), Some(BUTTON_DELETE));
-        assert_eq!(hovered_card_button(center(c.cloud), false, &c), None);
-        let button = hovered_card_button(center(c.cloud), true, &c).unwrap();
-        assert_eq!(button_label(button, false), "Move to cloud");
+        assert_eq!(hovered_card_button(center(c.delete), false, &c), None);
+        let button = hovered_card_button(center(c.rename), true, &c).unwrap();
+        assert_eq!(button_label(button, false), "Rename");
+    }
+
+    #[test]
+    fn c22175_the_card_hover_uses_the_last_drawn_scroll() {
+        // `UserInterface.Update` resolves the hover BEFORE `UIList.DrawSelf`
+        // lifts the rows (`UIList.cs:179-186`), so on a scroll change the
+        // highlighted card is the one at the LAST DRAWN offset (`a11-cs-02-5`)
+        // while the card is painted at the live one.
+        let l = resolved_layout(SCREEN, 100.0, 8);
+        let live = l.with_scroll(120.0, 8);
+        let drawn = live.with_drawn_scroll(40.0, 8);
+        // A point at y 280 is inside card 0's drawn box (232-40=192..288) and
+        // card 1's live box (232-120+101=213..309): card 0 is hovered.
+        let p = Vec2::new(drawn.input_list()[0] + 300.0, 280.0);
+        assert_eq!(hover_state(&drawn, 8, 0, p).0, true);
+        assert_eq!(hover_state(&drawn, 8, 1, p).0, false);
+        // A point inside the drawn card 1 (293..389) but only card 0's live
+        // box: the drawn snapshot picks card 1, not card 0.
+        let q = Vec2::new(drawn.input_list()[0] + 300.0, 350.0);
+        assert_eq!(hover_state(&drawn, 8, 1, q).0, true);
+        assert_eq!(hover_state(&drawn, 8, 0, q).0, false);
+        // Without a snapshot the live offset stands (`input_scroll` fallback):
+        // q 350 is card 2's live box (314..410), not card 1's (213..309).
+        assert_eq!(hover_state(&live, 8, 1, q).0, false);
+        assert_eq!(hover_state(&live, 8, 2, q).0, true);
+    }
+
+    #[test]
+    fn c22178_the_card_preview_pet_shoot_gates_on_hide_misc_and_air() {
+        // `PreparePetProjectiles` (`UICharacter.cs:55-66`): `hideMisc[0]` and
+        // an air `miscEquips[0]` suppress the pet; otherwise its shoot id is
+        // the dummy projectile.
+        let mut a = save_list::Appearance::default();
+        assert_eq!(a.pet_shoot(), None, "air miscEquips[0] has no pet");
+        a.misc[0] = (1959, 0, 0, 0); // Baby Grinch Mischief Whistle -> shoot 353
+        assert_eq!(a.pet_shoot(), Some(353), "an equipped pet yields a dummy projectile");
+        assert_eq!(a.armor_kinds(), [0, 0, 0]);
+        a.hide_misc = 1;
+        assert_eq!(a.pet_shoot(), None, "hideMisc[0] hides the pet");
+        // The -10 px shift `GetPlayerPosition` applies with a pet (`:122-130`).
+        let preview = [497.0, 238.0, 59.0, 58.0];
+        let no_pet = crate::ui::char_creation::preview_anchor_with_pet(preview, false);
+        let pet = crate::ui::char_creation::preview_anchor_with_pet(preview, true);
+        assert_eq!(no_pet[0] - pet[0], 10.0);
+        assert_eq!(no_pet[1], pet[1]);
     }
 }

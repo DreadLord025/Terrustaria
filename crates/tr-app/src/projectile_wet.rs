@@ -1123,7 +1123,7 @@ mod tests {
     /// falling-block arm (`:17606-17625`, its own `TileCollision` chain never
     /// writes `wetVelocity`) skip the drag: the helper keeps the un-scaled
     /// velocity. All of these kinds set `ignoreWater = true` in `SetDefaults`
-    /// (`Projectile.cs:5151`/`:5255`/`:6581`/`:5399`/`:6341`/`:6940`), so the
+    /// (`Projectile.cs:5151`/`:5255`/`:6581`/`:5436`/`:6341`/`:6940`), so the
     /// `wet = true` states below are forced (synthetic helper-level shapes;
     /// the machine never latches them wet).
     #[test]

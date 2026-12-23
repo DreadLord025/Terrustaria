@@ -330,11 +330,12 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
 - **`.plr` `.bak` promotion only for real corruption (D3-3)**: `read_player_file`
   promotes only when `LoadPlayer` would report a damaged file
   (`Player.GetFileData:55871`). `LaterVersion` is listed, not replaced
-  (`:55088-55093`), and the port's `Unsupported("pre-135")` is a valid vanilla
-  shape the C# reads (`:55080-55087` + `:55506-55569`) — neither may overwrite a
-  newer valid character with an older `.bak`. A release-<135 header that cannot
-  even deliver `Deserialize`'s name/difficulty/hair head (`:55137-55158`) is
-  reported as `Truncated` instead (damage), so the restore still runs for it.
+  (`:55088-55093`), and the port's `Unsupported` shape is never produced for a
+  body the reader walks (the pre-38 legacy string-item body is walked and
+  loaded since c13959) — neither may overwrite a
+  newer valid character with an older `.bak`. A pre-38 body whose `Deserialize`
+  walk cannot complete (e.g. only a name/difficulty/hair head, `:55137-55158`)
+  is reported as `Truncated` instead (damage), so the restore still runs for it.
 
 ## Autotiling
 
@@ -14938,6 +14939,18 @@ RNG census; the deliberate deviations:
   corpse velocity ×1.9/×1.6 per dust; the hoik path's slope pass keeps
   `base.position` stationary via the `vector12 = base.position - vector`
   offset trick (`UpdatePosition` integrates once at the tail).
+- **The 1055 Ghoulder chase blend keeps `normalize_or_zero`**
+  (`projectile_ai_boulder.rs:26191-26195` / `Projectile.cs:26478-26481`):
+  XNA `Vector2.Normalize()` divides by a zero length and yields (NaN, NaN)
+  when the boulder centre coincides exactly with the player's centre,
+  turning the C# `velocity` NaN; the port steers with a zero direction and
+  keeps a finite velocity (the house `normalize_or_zero` convention) — a
+  deliberate degenerate-case deviation.
+- **The 1047 ShimmerBlock body stays skipped** (the particle layer), but
+  its 3 unconditional `Main.rand.NextFloat` rolls
+  (`ParticleOrchestrator.cs:2370/2374/2375` — hue, rotation, scale) are
+  consumed right after the settings `NextVector2CircularEdge` draw so the
+  `UpdateProjectiles` stream keeps the C# draw count.
 
 CODE-ONLY MODE: the module's 25 witnesses are WRITTEN NOT RUN (no compiler
 invoked on this branch); every expected value is hand-derived from the cited

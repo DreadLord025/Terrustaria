@@ -77,6 +77,12 @@ pub(crate) struct DrawScratch {
     /// block — the direct-screen `PostDrawTiles` half — exactly like
     /// [`Self::vine_roots`]; the fused default drains them at its own seam.
     pub(crate) multi_tile_vines: Vec<VineCellDeferred>,
+    /// W4-g83 / c20948-c20953: the reverse-vine (549) roots the split
+    /// `NonSolid` callback crawled — parked here like [`Self::vine_roots`]
+    /// and drained by the `ScreenExtras` half's `DrawReverseVines`
+    /// (`TileDrawing.cs:435`), the tail of the same `PostDrawTiles(false)`
+    /// batch the fused seam draws.
+    pub(crate) reverse_vine_roots: Vec<(i32, i32)>,
     /// S1-G-13 consumers (GATE RNG fix): the shared leaf-roll stream the
     /// gated halves continue (`TileDrawing._rand` is ONE `UnifiedRandom`
     /// across every `Draw`/`PostDrawTiles` call, `TileDrawing.cs:104,191`).
@@ -2434,27 +2440,42 @@ pub(crate) fn draw_tiles(
                 let biome_hit = sight_color.is_some()
                     && active_and_not_paused
                     && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
-                let vision = tr_render::animated_tiles::vision_changer_light(
-                    [
-                        (tile_light[0] * 255.0).min(255.0) as u8,
-                        (tile_light[1] * 255.0).min(255.0) as u8,
-                        (tile_light[2] * 255.0).min(255.0) as u8,
-                        255,
-                    ],
-                    danger,
-                    spelunk,
-                    sight_color,
-                    active_and_not_paused,
-                    true,
-                    danger_hit,
-                    spelunker_hit,
-                    biome_hit,
-                );
-                let tile_light = [
-                    vision.light[0] as f32 / 255.0,
-                    vision.light[1] as f32 / 255.0,
-                    vision.light[2] as f32 / 255.0,
-                ];
+                let vision = if skip_single {
+                    // c20896: the cell never enters DrawSingleTile — no vision
+                    // chain (and no `_rand` roll); its special branch draws
+                    // from the plain cell light.
+                    tr_render::animated_tiles::VisionLight {
+                        light: [
+                            (raw_l[0] * 255.0).min(255.0) as u8,
+                            (raw_l[1] * 255.0).min(255.0) as u8,
+                            (raw_l[2] * 255.0).min(255.0) as u8,
+                            255,
+                        ],
+                        dust: [None, None, None],
+                    }
+                } else {
+                    // c20886: C# quantises `Lighting.GetColor` (raw ×
+                    // GlobalBrightness × 255, truncated — `Lighting.cs:230-233`)
+                    // BEFORE the vision floors (`TileDrawing.cs:879` →
+                    // `:897-963`), and `GetFinalLight` multiplies only the
+                    // white tint so the floored bytes draw verbatim. Feed the
+                    // brightness-applied bytes here; `cell_in` below converts
+                    // back to the raw space `cell_light` expects (its
+                    // `style.shade` re-applies the single ×brightness).
+                    let vision_in =
+                        tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
+                    tr_render::animated_tiles::vision_changer_light(
+                        [vision_in[0], vision_in[1], vision_in[2], 255],
+                        danger,
+                        spelunk,
+                        sight_color,
+                        active_and_not_paused,
+                        true,
+                        danger_hit,
+                        spelunker_hit,
+                        biome_hit,
+                    )
+                };
                 // The `Dust.NewDust` requests (`:913`/`:932`/`:957`), in the
                 // chain's source order, on `Main.rand` (`orb_main_rand`).
                 for d in vision.dust.into_iter().flatten() {
@@ -2502,12 +2523,37 @@ pub(crate) fn draw_tiles(
                             remix_world,
                         },
                     );
+                // c20886: `vision.light` is the brightness-applied
+                // `Lighting.GetColor` byte colour for a drawn cell, while
+                // `cell_light` takes the raw pre-GlobalBrightness bytes
+                // (`style.shade` multiplies by `style.brightness` once, and its
+                // 61/703/83/84/262-268 arms divide their absolute byte writes
+                // by that). Divide the brightness back out here; a
+                // `skip_single` cell skipped the vision chain and keeps the
+                // plain raw-space bytes.
+                let br = if style.brightness > 0.0 { style.brightness } else { 1.0 };
+                let back_to_raw = |v: u8| (v as f32 / br).round().min(255.0) as u8;
+                let cell_in = if skip_single {
+                    [
+                        (raw_l[0] * 255.0).min(255.0) as u8,
+                        (raw_l[1] * 255.0).min(255.0) as u8,
+                        (raw_l[2] * 255.0).min(255.0) as u8,
+                        255,
+                    ]
+                } else {
+                    [
+                        back_to_raw(vision.light[0]),
+                        back_to_raw(vision.light[1]),
+                        back_to_raw(vision.light[2]),
+                        255,
+                    ]
+                };
                 let (override_bytes, raw_light_bytes, l) = cell_light(
                     tile.kind,
                     eff_frame_x,
                     eff_frame_y,
                     tile.fullbright_block(),
-                    vision.light,
+                    cell_in,
                     params.mouse_text_color,
                     params.global_time,
                     herb_harvestable,
@@ -2553,7 +2599,8 @@ pub(crate) fn draw_tiles(
                 // derivation (no stream state); the arm gates ride `leaf_rng`
                 // (the `_rand` stand-in) and the NewDust/NewGore internals ride
                 // `orb_main_rand` (the Main.rand stand-in).
-                if active
+                if !skip_single
+                    && active
                     && crate::render::orb_draw::emit_entry_gate(
                         // a16-t02-2: `FocusHelper.AllowTileDrawingToEmitEffects`
                         // (`TileDrawing.cs:474`), not `Main.gamePaused`.
@@ -2575,11 +2622,12 @@ pub(crate) fn draw_tiles(
                     )
                 {
                     // The battery receives `drawData.tileLight` (`:967`) —
-                    // the spelunker-lifted light, NOT the raw map colour.
+                    // the vision-adjust / override byte colour (`vision.light`,
+                    // brightness-applied, c20886), NOT the raw map colour.
                     let light_bytes = tr_core::particles::Color::new(
-                        (tile_light[0] * 255.0).min(255.0) as u8,
-                        (tile_light[1] * 255.0).min(255.0) as u8,
-                        (tile_light[2] * 255.0).min(255.0) as u8,
+                        vision.light[0],
+                        vision.light[1],
+                        vision.light[2],
                         255,
                     );
                     // The `Main` statics the body reads (`EmitCtx`). Per-tile
@@ -2762,7 +2810,16 @@ pub(crate) fn draw_tiles(
                 // fullbright wall. The old hand-rolled test missed all four
                 // sets (and the dead `keep_quad` above it was never read).
                 let glow_mask_id = crate::render::tile_glow_mask::glow_mask_id(tile.kind);
-                let gate = tr_render::animated_tiles::tile_draw_gate(
+                let gate = if skip_single {
+                    // c20896: the C# switch (`TileDrawing.cs:539-728`)
+                    // continued before `DrawSingleTile` — no `flag`/DrawBlack
+                    // gate ran for a special-point kind; its branch draws.
+                    tr_render::animated_tiles::DrawGate {
+                        draw: true,
+                        draw_black: false,
+                    }
+                } else {
+                tr_render::animated_tiles::tile_draw_gate(
                     tile.kind,
                     tile.frame_y,
                     tile.wall,
@@ -2773,7 +2830,8 @@ pub(crate) fn draw_tiles(
                     world.invisible_block(tx, ty),
                     show_invisible_blocks,
                     true,
-                );
+                )
+                };
                 // `TileDrawing.DrawSingleTile` (`:988-991`) paints the tile's
                 // `!flag` black. B02: the WALL black is the independent
                 // `WallDrawing.DrawWalls` strip now (`:104-115`, emitted by
@@ -3031,9 +3089,10 @@ pub(crate) fn draw_tiles(
                 // `SettingsEnabled_TilesSwayInWind` switch FIRST (`:7857-7860`),
                 // then the table, then the five type-227 frame exceptions: with
                 // the setting off the cell takes `DrawSingleTile` and consumes
-                // no `DrawGrass` `_rand.Next(4)` (`:8527`) (c2242).
-                let windy_grass =
-                    should_sway_in_wind(wind.sway_enabled, tile.kind, tile.frame_x);
+                // no `DrawGrass` `_rand.Next(4)` (`:8527`) (c2242). The
+                // `windy_grass` predicate is hoisted above the vision chain
+                // (c20896: a windy-grass cell is a special point and never
+                // enters DrawSingleTile).
                 let sway = if windy_grass {
                     let mut num3 = wind.cycle(tx, ty, grass_wind_counter);
                     if !tr_core::wind::wall_allows_wind(tile.wall) {
@@ -6766,8 +6825,8 @@ mod tests {
             "the fused black split lifts the white flag before the black test (J1-5)"
         );
         assert!(
-            fused.contains("&& !wall_white"),
-            "the wall black test exempts fullbright/echo walls (J1-5)"
+            fused.contains("wall_white,"),
+            "the wall white flag feeds the tile-black gate (J1-5, c20889)"
         );
         // The standalone wall layer.
         let layer = &src[src.find("pub(crate) fn draw_wall_layer(").unwrap()..];
@@ -6886,11 +6945,11 @@ mod tests {
             .unwrap_or(fused.len());
         let wall_half = &fused[wall_half..wall_half_end];
         assert!(
-            wall_half.contains("let tile_black = active && !flame_tile && !wall_white;"),
-            "R-2: the flame exclusion applies to the tile arm only"
+            wall_half.contains("let is_tile_black = active && {"),
+            "R-2: the wall target evaluates the DrawSingleTile black gate itself"
         );
         assert!(
-            wall_half.contains("if light_is_zero(raw_l, style.brightness) && tile_black {"),
+            wall_half.contains("if is_tile_black {"),
             "B02: the wall target's black arm is the tile black only"
         );
         assert!(

@@ -522,6 +522,7 @@ pub(crate) fn player_input(
             down: false,
             up: false,
             hook: false,
+            dash: false,
             item_in_use,
             held_use_turn,
             water_style: app.water_style() as i32,
@@ -539,6 +540,25 @@ pub(crate) fn player_input(
     let any = |action: crate::input_map::Action| {
         crate::input_map::is_bound_hold(binds, action, app.keys.iter(), mouse)
     };
+    // The dedicated `Dash` trigger (`TriggersSet.cs:825`: `controlDash =
+    // Dash`; `Player.cs:21723-21768`): the live manage-controls profile's
+    // `Dash` row — keyboard keys plus the tracked mouse buttons (the same
+    // joined-list rule as `is_bound_hold`).
+    let dash_keys = app
+        .ingame_options
+        .controls
+        .registry
+        .current()
+        .keys(crate::input_profiles::InputMode::Keyboard, "Dash");
+    let dash_held = app
+        .keys
+        .iter()
+        .any(|code| dash_keys.iter().any(|k| crate::input_map::parse_key(k) == Some(*code)))
+        || (mouse.left && dash_keys.iter().any(|k| k == "Mouse1"))
+        || (mouse.right && dash_keys.iter().any(|k| k == "Mouse2"))
+        || (mouse.middle && dash_keys.iter().any(|k| k == "Mouse3"))
+        || (mouse.back && dash_keys.iter().any(|k| k == "Mouse4"))
+        || (mouse.forward && dash_keys.iter().any(|k| k == "Mouse5"));
     PlayerInput {
         left: any(crate::input_map::Action::Left),
         right: hold_right || any(crate::input_map::Action::Right),
@@ -555,6 +575,7 @@ pub(crate) fn player_input(
         // `G` is not a vanilla grapple key (`grep Keys.G` in Player.cs is
         // empty) and could not be rebound away, so the hard-coded extra is gone.
         hook: any(crate::input_map::Action::Hook),
+        dash: dash_held,
         item_in_use,
         held_use_turn,
         water_style: app.water_style() as i32,
@@ -2392,6 +2413,59 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 Some(&app.inventory),
                 Some(&app.equip.misc_equips),
             );
+            // `Player.cs:21278-21392` — drain the `DashMovement` Solar (dash 3)
+            // and mount (dash 6) NPC hits queued on the tick: `StrikeNPC` via
+            // the pool (ApplyDamageToNPC's 608 / 5665 hitSource), the Solar 608
+            // flare blast at the player's centre, `nPC.immune[whoAmI]` and
+            // `GiveImmuneTimeForCollisionAttack`.
+            let dash_strikes = p.take_dash_strikes();
+            if !dash_strikes.is_empty() {
+                let expert = p.buffs.expert_mode;
+                let owner = app.local_id as u8;
+                for s in dash_strikes {
+                    if s.npc >= app.npcs.len() {
+                        continue;
+                    }
+                    let prev_hurt_cd = app.npcs[s.npc].hurt_cd;
+                    // ApplyDamageToNPC has no melee `hurt_cd` gate — restore
+                    // the port's melee lockout after the strike.
+                    let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
+                        &mut app.npcs,
+                        s.npc,
+                        s.amount,
+                        s.knockback,
+                        s.crit,
+                        Some(owner),
+                        expert,
+                        s.direction,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                    if landed {
+                        app.npcs[s.npc].hurt_cd = prev_hurt_cd;
+                    }
+                    if let Some((center, damage)) = s.solar_blast {
+                        let dolls = p.doll_flags();
+                        let luck = p.luck();
+                        app.projectiles.solar_flare_blast(
+                            center,
+                            damage,
+                            owner,
+                            &mut app.npcs,
+                            dolls,
+                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                            luck,
+                            &mut app.dust,
+                            &spawn_ctx,
+                            &app.world,
+                            &mut app.gore,
+                        );
+                    }
+                    if let Some(n) = app.npcs.get_mut(s.npc) {
+                        n.immune[owner as usize] = s.immune;
+                    }
+                    p.give_immune_time_for_collision_attack(s.collision_immune);
+                }
+            }
             // `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`):
             // `update_mount_effects` queued the Super Cart's 591 volley; the
             // pool + NPC roster + `UpdatePlayers` stream are here.
@@ -2435,7 +2509,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 app.world.frame_rng = gen_rng;
                 let owner = app.local_id as u8;
                 for idx in 0..app.npcs.len() {
-                    let dir = {
+                    let (dir, dmg) = {
                         let n = &app.npcs[idx];
                         if n.hp <= 0 || n.friendly || n.dont_take_damage {
                             continue;
@@ -2457,15 +2531,30 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         if v.length() > gp.radius {
                             continue;
                         }
+                        // `ApplyDamageToNPC` banner arm (`Player.cs:20584-20587`):
+                        // `damage = (int)(damage * effect.DamageDealt.Sample(Main.Difficulty))`.
+                        let mut dmg = 30;
+                        let net_id = crate::banners::npc_banner_net_id(n);
+                        let banner = tr_core::bestiary::npc_to_banner(net_id);
+                        if banner > 0
+                            && p.npc_banner_buff
+                                .get(banner as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert_now);
+                            dmg = (dmg as f32 * dealt) as i32;
+                        }
                         // `int num2 = (vector.X > 0f) ? 1 : (-1)` (`:29046`).
-                        if v.x > 0.0 { 1 } else { -1 }
+                        (if v.x > 0.0 { 1 } else { -1 }, dmg)
                     };
                     // `ApplyDamageToNPC(nPC, 30, knockback, num2, crit, null, 5465)`
-                    // (`:29047`): the strike core.
+                    // (`:29047`): the strike core (the port's `OnHit` /
+                    // armor-penetration adds are the shared OnHit lane's).
                     crate::npc::Npc::strike_projectile_with_hit_direction(
                         &mut app.npcs,
                         idx,
-                        30,
+                        dmg,
                         gp.knockback,
                         gp.crit,
                         Some(owner),

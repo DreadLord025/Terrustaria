@@ -4637,25 +4637,50 @@ impl App {
     /// with every category on (`OnActivate`'s `SetState(true)`) and scrolls
     /// to the row's index in the visible list.
     pub(crate) fn open_achievements_and_goto(&mut self, name: &str) {
+        // `UserInterface.SetState` (`UserInterface.cs:280-285`): when the state
+        // is already `_currentState` it returns before `OnActivate`/
+        // `InitializePage` (`UIAchievementsMenu.cs:177-195`), so the category
+        // filters, the order snapshot, the scroll and the hover latches stay
+        // untouched (and `OpenUIState`'s `CloseAll` is gated on
+        // `!Main.inFancyUI`, `IngameFancyUI.cs:73-76`).
+        let already_open = self.achievements_open;
         // `OpenAchievements` -> `OpenUIState` (`IngameFancyUI.cs:69-79`):
         // `ClearChat` + `IngameUIWindows.CloseAll(quiet: true)` (the inventory
         // too, `IngameUIWindows.cs:58-65`) — the in-game arm only;
         // `Main.gameMenu` routes through `Main.MenuUI` instead.
-        if self.menu.is_none() && self.front.is_none() {
-            self.close_all_ingame_windows();
-            self.inventory_open = false;
+        if !already_open {
+            if self.menu.is_none() && self.front.is_none() {
+                self.close_all_ingame_windows();
+                self.inventory_open = false;
+            }
+            self.achievements_open = true;
+            self.achievements_categories = [true; 4];
+            // `OnActivate` -> `UpdateOrder` (`UIAchievementsMenu.cs:190`):
+            // snapshot the completed-first/id order once at the open.
+            self.achievements_order = ui::achievements::sorted_row_snapshot(&self.achievements);
+            // `OnActivate` -> `InitializePage` (`UIAchievementsMenu.cs:28-40`):
+            // fresh `UIList`/`UIScrollbar`, so `ViewPosition` starts at 0.
+            self.achievements_scroll = 0.0;
+            self.achievements_scroll_drag = None;
+            self.achievements_back_sounded = false;
+            self.achievements_back_faded = false;
+            self.achievements_handle_hover = false;
         }
-        self.achievements_open = true;
-        self.achievements_categories = [true; 4];
-        self.achievements_scroll_drag = None;
-        self.achievements_back_sounded = false;
-        self.achievements_back_faded = false;
-        self.achievements_handle_hover = false;
-        let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
-        let idx = rows
+        let rows = ui::achievements::visible_rows_from_order(
+            &self.achievements_order,
+            &self.achievements,
+            &self.achievements_categories,
+        );
+        // `UIAchievementsMenu.GotoAchievement` (`:139-142`) -> `UIList.Goto`
+        // (`UIList.cs:70-80`): searches only the current filtered `_items`
+        // (a row hidden by a category toggle is not found) and a miss leaves
+        // `ViewPosition` unchanged — no fallback to row 0.
+        let Some(idx) = rows
             .iter()
             .position(|&i| self.achievements.list[i].name == name)
-            .unwrap_or(0);
+        else {
+            return;
+        };
         let (screen, _pointer) = self.interface_space();
         let panel = ui::achievements::panel_rect(screen, (self.menu.is_some() || self.front.is_some()));
         let list = ui::achievements::list_rect(&panel);
@@ -4710,9 +4735,23 @@ impl App {
             return;
         };
         self.ui_right_press = false; // `Main.mouseRightRelease = false` (`:40826`)
-        // `WorldGen.kickOut` (`WorldGen.cs:4869-4879`): the NPC goes homeless,
-        // the look-for-home timer arms (3600), the registered room drops.
-        if let Some(npc) = self.npcs.get_mut(npc_idx) {
+        // `WorldGen.kickOut` (`WorldGen.cs:4776-4786`): the client arm
+        // (`Main.netMode == 1`, `:4778-4782`) sends message 60 (`n`, x 0, y 0,
+        // status 1) and returns WITHOUT mutating the local NPC/room — the host
+        // applies `TownManager.KickOut` and relays the `60`, and the client's
+        // own S2c arm (`MessageBuffer.cs:2715-2728`) applies it.
+        if self.is_client() {
+            if let NetRole::Client(client) = &self.net {
+                client.send(&net::C2s::NpcHouse(net::NpcHouse {
+                    npc: npc_idx as i16,
+                    home_x: 0,
+                    home_y: 0,
+                    status: 1,
+                }));
+            }
+        } else if let Some(npc) = self.npcs.get_mut(npc_idx) {
+            // Host/single-player tail (`:4783-4785`): the NPC goes homeless,
+            // the look-for-home timer arms (3600), the registered room drops.
             crate::town::kick_out(&mut self.town_rooms, npc);
         }
         self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:40828`)
@@ -5297,7 +5336,14 @@ impl App {
         // press-edge refusal (`ItemSlot.cs:900`) and reaches the ctx-15
         // `HandleShopSlot` repeat-buy (`:928-931`, `:2020`), so the shop
         // probe below must stay reachable while `mine_down` is held.
-        if !left && !right && !(self.mine_down && self.shop_slot_at_mouse().is_some()) {
+        // The closed hotbar (`!inventory_open`) reads the HELD left button
+        // below (`GUIHotbarDrawInner`'s `mouseLeft`, `Main.cs:44766`), so a
+        // held button keeps the handler alive even without a fresh press edge.
+        if !left
+            && !right
+            && !(self.mine_down
+                && (!self.inventory_open || self.shop_slot_at_mouse().is_some()))
+        {
             return;
         }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
@@ -6056,9 +6102,11 @@ impl App {
                         target.kind,
                         target.count,
                     );
-                } else if can_take {
-                    // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`):
-                    // the paced one-per-transfer `PickupItemIntoMouse` split.
+                } else if can_take && self.stack_split <= 1 && !target.is_air() {
+                    // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`
+                    // `:1700-1713`): the `stackSplit > 1 || inv[slot].IsAir`
+                    // gate returns before the paced one-per-transfer
+                    // `PickupItemIntoMouse` split; there is no place-one arm.
                     target = self.right_click_split(
                         target,
                         if bi == 3 { 32 } else { 4 },
@@ -6073,23 +6121,6 @@ impl App {
                         target.kind,
                         target.count,
                     );
-                } else if right_edge {
-                    // The port's press-edge place-one carry (research/20 §5)
-                    // — not the C#'s pickup direction, kept on the edge so a
-                    // held button cannot spam it.
-                    if target.count == 0 {
-                        target = ItemSlot {
-                            kind: held.kind,
-                            name: held.name,
-                            count: 1,
-                            prefix: held.prefix,
-                        };
-                        held.count -= 1;
-                        if held.count == 0 {
-                            held = crate::item::EMPTY_SLOT;
-                        }
-                        self.mouse_item = held;
-                    }
                 }
                 if let Some(p) = self.player.as_mut() {
                     p.banks[bi][bank_idx] = target;
@@ -6208,7 +6239,16 @@ impl App {
         // 58/59): the pet/light tick (rows 0/1) and the super-cart tick (row 2)
         // are checked before the misc slot grid — the C# tick box sits over the
         // slot's right edge (`flag3`, `:41284`), gated on `mouseItem.IsAir`.
-        if left && self.inventory_open && self.equip_page == ui::inventory::EQUIP_PAGE_MISC {
+        // `Main.cs:42320-42343`/`:42353-42368`: `flag3` is set on HOVER over
+        // the tick box with an air cursor regardless of which button is held,
+        // and `:42370` then skips `ItemSlot.Handle` for the underlying misc
+        // cell; only the left press edge (`mouseLeft && mouseLeftRelease`)
+        // flips the state. `!PlayerInput.IgnoreMouseInterface` gates the tick
+        // like the rest of `DrawInventory`.
+        if self.inventory_open
+            && self.equip_page == ui::inventory::EQUIP_PAGE_MISC
+            && !self.ignore_mouse_interface()
+        {
             let (sw, sh) = self.hud_screen_size();
             let base_y = ui::inventory::equip_page_base_y(
                 sh,
@@ -6226,24 +6266,28 @@ impl App {
             if let Some((m, super_cart)) = ui::inventory::misc_tick_click(
                 sw, base_y, self.hud_pointer(), tick, air, unlocked,
             ) {
-                if let Some(p) = self.player.as_mut() {
-                    if super_cart {
-                        // `Main.cs:41273`: `enabledSuperCart = !enabledSuperCart`.
-                        p.enabled_super_cart = !p.enabled_super_cart;
-                    } else if m == 0 {
-                        p.toggle_pet(self.equip.misc_equips[0].kind); // `:41242`
-                    } else {
-                        p.toggle_light(self.equip.misc_equips[1].kind); // `:41246`
+                if left {
+                    if let Some(p) = self.player.as_mut() {
+                        if super_cart {
+                            // `Main.cs:41273`: `enabledSuperCart = !enabledSuperCart`.
+                            p.enabled_super_cart = !p.enabled_super_cart;
+                        } else if m == 0 {
+                            p.toggle_pet(self.equip.misc_equips[0].kind); // `:41242`
+                        } else {
+                            p.toggle_light(self.equip.misc_equips[1].kind); // `:41246`
+                        }
                     }
+                    // `SoundEngine.PlaySound(12)` (`Main.cs:41249/:41275`).
+                    self.audio.play_menu("Menu_Tick");
+                    // `NetMessage.SendData(4, -1, -1, null, myPlayer)` in MP
+                    // (`Main.cs:41250-41253/:41276-41279`): the port's
+                    // `PlayerInfo` already carries `hide_misc` and
+                    // `enabled_super_cart` (`net.rs`, `own_player_info`).
+                    self.send_player_info();
                 }
-                // `SoundEngine.PlaySound(12)` (`Main.cs:41249/:41275`).
-                self.audio.play_menu("Menu_Tick");
-                // `SendData(4)` in MP (`:41250-41253/:41276-41279`) — the
-                // player-info packet carries no hideMisc/superCart field in
-                // the port's `net.rs`, so the flip stays local (ANALYSIS).
-                // `Main.cs:42370-42375` guards the underlying misc cell with
-                // `!flag3`: a tick hit has consumed the press, so the misc
-                // equip slot must not also run `ItemSlot.Handle`.
+                // `flag3`: a tick hit (hover or click, any button) suppresses
+                // `ItemSlot.Handle` for the underlying misc cell (`:42370`), so
+                // the press must not also reach `equip_cell_at`.
                 return;
             }
         }
@@ -6361,14 +6405,19 @@ impl App {
             return;
         };
         if !self.inventory_open {
-            if left {
-                // S1-P-i54 — `GUIHotbarDrawInner` (`Main.cs:43616-43623`):
-                // the click latches `changeItem`, which `Player.Update`
-                // feeds to `Select` (`Player.cs:25087-25091`) — buffered,
-                // not immediate. The hover gate (`:43616`) refuses the
-                // locked hotbar (`hbLocked`, W4-g21 batch 5 host 71), the
-                // torch auto-select hold and an active channel
-                // ([`Self::hotbar_claim_suppressed`]); `Main.blockMouse`
+            // `GUIHotbarDrawInner` (`Main.cs:44762-44769`): the hover gate
+            // (`!hbLocked && !IgnoreMouseInterface && !controlTorch && ...
+            // && !channel`) frames the loop and `if (mouseLeft && !hbLocked &&
+            // !blockMouse) changeItem = i` latches the slot on the HELD button
+            // every frame, so dragging across the closed hotbar re-selects
+            // each hovered slot and `Player.Update` feeds `Select`
+            // (`Player.cs:25087-25091`). `App::mine_down` is `Main.mouseLeft`.
+            if self.mine_down {
+                // S1-P-i54 — the click latches `changeItem`, which
+                // `Player.Update` feeds to `Select` — buffered, not immediate.
+                // The hover gate refuses the locked hotbar (`hbLocked`, W4-g21
+                // batch 5 host 71), the torch auto-select hold and an active
+                // channel ([`Self::hotbar_claim_suppressed`]); `Main.blockMouse`
                 // (`:43620`) blocks the held button after a mid-use switch.
                 if !self.hotbar_claim_suppressed() && !self.block_mouse {
                     // `Player.cs:482`: `player.inventory[item].IsAir` — the
@@ -6464,95 +6513,18 @@ impl App {
         }
         let mut held = self.mouse_item;
         let mut target = self.inventory[slot];
-        // The busy gates (S1-P-i48): `LeftClick` refuses while
-        // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:922-926`),
-        // `RightClick` while `itemAnimation > 0` (`:1644-1647`).
-        if (left && (self.swing > 0.0 || self.item_time > 0.0))
-            || (!left && self.swing > 0.0)
-        {
+        // `ItemSlot.Handle` (`ItemSlot.cs:560-569`) calls `LeftClick` and then
+        // `RightClick` independently on the same cell, so a left press-edge
+        // coinciding with a held right button runs both (LeftClick first, then
+        // RightClick on the post-move state). `LeftClick` refuses while
+        // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:922-926`);
+        // `RightClick` only on `itemAnimation > 0` (`:1644-1647`).
+        // `App::swing` is `player.itemAnimation > 0`, `App::item_time` the
+        // `player.itemTime` countdown.
+        if self.swing > 0.0 {
             return;
         }
-        // The `:1707` pickup gate: an air cursor, or the same kind/prefix with
-        // cursor room. `RightClick` has no place/merge arm — the source loop
-        // (`ItemSlot.cs:1685-1691`) only runs `PickupItemIntoMouse`.
-        let can_stack = crate::bank::can_stack(&held, &target);
-        let can_take = held.count == 0 || (can_stack && held.count < registry::max_stack(target.kind));
-        // `RightClick`'s `OpenableBag` arm (`ItemSlot.cs:1660-1667`, W4-f35):
-        // an air cursor or one that cannot stack with the cell opens the
-        // container on the press edge (`Main.mouseRightRelease`) — BEFORE
-        // the `HasItemSwap` cycle (`:1668`). The arm RETURNS on every held
-        // frame too (no split pickup while a bag sits under the pointer).
-        // The C# set is `ItemID.Sets.OpenableBag` (`ItemID.cs:1384`): the
-        // boss bags + the fishing crates + the presents + the misc bags —
-        // every kind now has a ported opener (the four family modules).
-        if !left
-            && (held.count == 0 || !can_stack)
-            && (crate::boss_bags::is_boss_bag(target.kind)
-                || crate::fishing_crates::is_fishing_crate(target.kind)
-                || crate::misc_bags::is_misc_bag(target.kind)
-                || target.kind == crate::presents::GOODIE_BAG
-                || target.kind == crate::presents::PRESENT
-                || crate::presents::is_legacy_present(target.kind))
-        {
-            if right_edge {
-                if crate::boss_bags::is_boss_bag(target.kind) {
-                    self.open_boss_bag_click(slot);
-                } else {
-                    self.open_container_click(slot);
-                }
-            }
-            return;
-        }
-        // `RightClick`'s `HasItemSwap` arm (`ItemSlot.cs:1668-1675`,
-        // S1-P-i48): a single variant-swap kind (`ItemID.cs:1385`) cycles
-        // in place on the press edge — BEFORE the `SwapEquip` ladder
-        // (`:1685-1697`), so an Ammo Cycler right-click changes its mode
-        // instead of equipping.
-        if !left
-            && (held.count == 0 || !can_stack)
-            && target.count == 1
-            && crate::sortdata::HAS_ITEM_SWAP.get(target.kind)
-        {
-            if right_edge {
-                if let Some(new_kind) = crate::app::equip_swap::try_item_swap(&mut target) {
-                    self.inventory[slot] = target;
-                    // `AfterItemSwap` (`:1997-2009`). W4-d79 — case 22 Unlock
-                    // draw-free pool, case 7 Grab pitch + pool, bare stream.
-                    match crate::app::equip_swap::after_item_swap_cue(new_kind) {
-                        "Unlock" => {
-                            self.audio.play_single_voice("Unlock", -1.0, -1.0);
-                        }
-                        _ => {
-                            self.audio
-                                .play_grab_sound(-1.0, -1.0, self.rngs.global());
-                        }
-                    }
-                    self.stack_split = 30; // `:2007`
-                    self.ui_right_press = false; // `:2008`
-                }
-            }
-            return;
-        }
-        // `RightClick`'s swap ladder (`ItemSlot.cs:1658,1685-1697`): an air
-        // cursor or one that cannot stack with the cell enters the swap block
-        // first, and a single wearable / dye jumps to its equipment row on the
-        // press edge (`Main.mouseRightRelease`) instead of being picked up.
-        if !left
-            && (held.count == 0 || !can_stack)
-            && target.count == 1
-            && target.kind > 0
-            && (crate::app::equip_swap::can_be_equipped(&target)
-                || registry::get(target.kind).is_some_and(|d| d.dye > 0))
-        {
-            if right_edge {
-                let mut item = target;
-                if self.swap_equip_click(Some(slot), &mut item) {
-                    self.inventory[slot] = item;
-                }
-            }
-            return;
-        }
-        if left {
+        if left && self.item_time <= 0.0 {
             // The action-0 movement shared with the chest grid
             // (`left_click_movement`); the C# plays 7 when an item sits on
             // either side after the move (`ItemSlot.cs:1004-1011`).
@@ -6572,19 +6544,107 @@ impl App {
                 self.inventory[slot].kind,
                 self.inventory[slot].count,
             );
-        } else if can_take && self.stack_split <= 1 && !target.is_air() {
-            // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`,
-            // `:1700-1713`): the `stackSplit > 1 || inv[slot].IsAir` gate
-            // returns before the paced one-per-transfer
-            // `PickupItemIntoMouse` split (held-repeat included); the
-            // `ForceSlotState` tail (`:1725`) runs per actual pickup only.
-            self.inventory[slot] = self.right_click_split(target, 0, slot as i32);
-            self.coin_slot.force_slot_state(
-                slot as i32,
-                0,
-                self.inventory[slot].kind,
-                self.inventory[slot].count,
-            );
+        }
+        // `RightClick` (`ItemSlot.cs:1614-1693`) runs after `LeftClick` and
+        // re-reads the cursor/cell (`Main.mouseRight` gates it; the press-edge
+        // arms use `right_edge`).
+        if right {
+            let held = self.mouse_item;
+            let target = self.inventory[slot];
+            // The `:1707` pickup gate: an air cursor, or the same kind/prefix
+            // with cursor room. `RightClick` has no place/merge arm — the
+            // source loop (`ItemSlot.cs:1685-1691`) only runs
+            // `PickupItemIntoMouse`.
+            let can_stack = crate::bank::can_stack(&held, &target);
+            let can_take =
+                held.count == 0 || (can_stack && held.count < registry::max_stack(target.kind));
+            // `RightClick`'s `OpenableBag` arm (`ItemSlot.cs:1660-1667`, W4-f35):
+            // an air cursor or one that cannot stack with the cell opens the
+            // container on the press edge (`Main.mouseRightRelease`) — BEFORE
+            // the `HasItemSwap` cycle (`:1668`). The arm RETURNS on every held
+            // frame too (no split pickup while a bag sits under the pointer).
+            // The C# set is `ItemID.Sets.OpenableBag` (`ItemID.cs:1384`): the
+            // boss bags + the fishing crates + the presents + the misc bags —
+            // every kind now has a ported opener (the four family modules).
+            if (held.count == 0 || !can_stack)
+                && (crate::boss_bags::is_boss_bag(target.kind)
+                    || crate::fishing_crates::is_fishing_crate(target.kind)
+                    || crate::misc_bags::is_misc_bag(target.kind)
+                    || target.kind == crate::presents::GOODIE_BAG
+                    || target.kind == crate::presents::PRESENT
+                    || crate::presents::is_legacy_present(target.kind))
+            {
+                if right_edge {
+                    if crate::boss_bags::is_boss_bag(target.kind) {
+                        self.open_boss_bag_click(slot);
+                    } else {
+                        self.open_container_click(slot);
+                    }
+                }
+                return;
+            }
+            // `RightClick`'s `HasItemSwap` arm (`ItemSlot.cs:1668-1675`,
+            // S1-P-i48): a single variant-swap kind (`ItemID.cs:1385`) cycles
+            // in place on the press edge — BEFORE the `SwapEquip` ladder
+            // (`:1685-1697`), so an Ammo Cycler right-click changes its mode
+            // instead of equipping.
+            if (held.count == 0 || !can_stack)
+                && target.count == 1
+                && crate::sortdata::HAS_ITEM_SWAP.get(target.kind)
+            {
+                if right_edge {
+                    let mut target = target;
+                    if let Some(new_kind) = crate::app::equip_swap::try_item_swap(&mut target) {
+                        self.inventory[slot] = target;
+                        // `AfterItemSwap` (`:1997-2009`). W4-d79 — case 22 Unlock
+                        // draw-free pool, case 7 Grab pitch + pool, bare stream.
+                        match crate::app::equip_swap::after_item_swap_cue(new_kind) {
+                            "Unlock" => {
+                                self.audio.play_single_voice("Unlock", -1.0, -1.0);
+                            }
+                            _ => {
+                                self.audio
+                                    .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                            }
+                        }
+                        self.stack_split = 30; // `:2007`
+                        self.ui_right_press = false; // `:2008`
+                    }
+                }
+                return;
+            }
+            // `RightClick`'s swap ladder (`ItemSlot.cs:1658,1685-1697`): an air
+            // cursor or one that cannot stack with the cell enters the swap block
+            // first, and a single wearable / dye jumps to its equipment row on the
+            // press edge (`Main.mouseRightRelease`) instead of being picked up.
+            if (held.count == 0 || !can_stack)
+                && target.count == 1
+                && target.kind > 0
+                && (crate::app::equip_swap::can_be_equipped(&target)
+                    || registry::get(target.kind).is_some_and(|d| d.dye > 0))
+            {
+                if right_edge {
+                    let mut item = target;
+                    if self.swap_equip_click(Some(slot), &mut item) {
+                        self.inventory[slot] = item;
+                    }
+                }
+                return;
+            }
+            if can_take && self.stack_split <= 1 && !target.is_air() {
+                // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`,
+                // `:1700-1713`): the `stackSplit > 1 || inv[slot].IsAir` gate
+                // returns before the paced one-per-transfer
+                // `PickupItemIntoMouse` split (held-repeat included); the
+                // `ForceSlotState` tail (`:1725`) runs per actual pickup only.
+                self.inventory[slot] = self.right_click_split(target, 0, slot as i32);
+                self.coin_slot.force_slot_state(
+                    slot as i32,
+                    0,
+                    self.inventory[slot].kind,
+                    self.inventory[slot].count,
+                );
+            }
         }
         // The slot arm fell through: layer 38 still runs after `DrawInventory`
         // (`Main.cs:46063-46067`) — a non-air cursor drops the carried housing
@@ -6938,7 +6998,11 @@ impl App {
             // modal rename keyboard parks the world routes, so the
             // editing-state arms (`Save`/`Cancel` clicks) are the overlay
             // shape's revive point.
-            if left {
+            // `ChestUI.DrawButton` gates its hover/click on
+            // `!PlayerInput.IgnoreMouseInterface` (`ChestUI.cs:272-278`), and
+            // `ChestUI.DrawSlots` gates every ctx-3 cell the same way
+            // (`ChestUI.cs:378-382`).
+            if left && !self.ignore_mouse_interface() {
                 if let Some(id) = ui::chest::chest_button_hit(
                     &self.lookups,
                     self.hud_pointer(),
@@ -6967,7 +7031,9 @@ impl App {
                 self.hud_pointer(),
                 self.chest_scroll_row,
                 max_items,
-            ) {
+            )
+            .filter(|_| !self.ignore_mouse_interface())
+            {
                 self.chest_slot_click(abs, left, right_held);
                 self.ui_left_press = false;
                 self.ui_right_press = false;

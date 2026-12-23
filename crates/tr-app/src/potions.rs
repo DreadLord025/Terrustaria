@@ -736,19 +736,32 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     if let Some(amount) = mana_text {
         spawn_mana_text_on(app, amount, crate::app::RngKey::UpdatePlayers);
     }
+    // `:43280` / `:43292` / `:43298` / `:43368`: `ApplyItemTime(item)` ->
+    // `SetItemTime(sItem.useTime)` (`:4394-4407`), i.e. `itemTime =
+    // itemTimeMax = useTime` (17 ticks for the potion rows), applied AFTER
+    // the heal arm's `UndoSlowMagicUse` (`:43279`) so the press-tick drink
+    // keeps that arm a no-op (`itemTime` was 0 there). `ItemTimeIsZero`
+    // stays closed for the action cadence.
+    if def.heal_life > 0 || def.heal_mana > 0 || def.buff_type > 0 || def.id == 678 {
+        let t = crate::life_fruit::use_time_secs(held);
+        app.item_time = t;
+        app.item_time_max = t;
+    }
     // `:43691-43737`: the generic consumable tail — one per use; the
     // ForceConsumption set (`ItemID.cs:159-173`) does not touch the drink
     // kinds, `CanConsumeConsumableItem` is `return true` (`:5491-5494`).
-    // The C# leaves the 0-stack slot until the next tick's IsAir check
-    // (`:43234-43238` `TurnToAir`) — `item.IsAir` is `stack <= 0`
-    // (`Item.cs:379-389`), so the use gates already refuse it; the port
-    // folds the TurnToAir onto the consume tick (the food arm's convention).
+    // `:43728-43735`: only the stack decrements here; the 0-stack slot keeps
+    // its type (`item.IsAir` is `stack <= 0`, `Item.cs:379-389`) through the
+    // swing, and `itemTime = itemAnimation` (the remaining swing) locks the
+    // cadence. The head `TurnToAir` (`:43234-43238`) clears it once
+    // `itemAnimation == 0` (`potion_item_check_tick`).
     let slot = &mut app.inventory[app.selected];
     if slot.count > 0 {
         slot.count -= 1; // `:43728-43731`
     }
-    if slot.count == 0 {
-        *slot = crate::item::EMPTY_SLOT; // `:43234-43238`
+    let now_empty = slot.count == 0;
+    if now_empty {
+        app.item_time = app.swing; // `:43732-43735` `itemTime = itemAnimation`
     }
     if drowning {
         // HandleSpecialEvent(25) → DRINK_BOTTLED_WATER_WHILE_DROWNING "Use"
@@ -1754,6 +1767,21 @@ pub(crate) fn emit_drink_particles(app: &mut App, def: &ItemDef) {
     );
     let scale = 0.8 + 0.2 * rng.next_float();
     mouth_particle(app, mouth + jitter, spin * 1.3, color, scale);
+}
+
+/// `Player.ItemCheck`'s animation head (`Player.cs:43234-43238`): a consumed
+/// 0-stack drink slot stays `IsAir` (`stack <= 0`, `Item.cs:379-389`) with its
+/// type intact until `itemAnimation == 0` (`app.swing <= 0` AFTER the head
+/// decay), when `TurnToAir` clears it. Called every tick from
+/// `update_editing` right after the animation/itemTime head decay.
+pub(crate) fn potion_item_check_tick(app: &mut App) {
+    let held = app.inventory[app.selected];
+    if held.count > 0 || held.kind == 0 || app.swing > 0.0 {
+        return;
+    }
+    if registry::get(held.kind).is_some_and(drinkable) {
+        app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+    }
 }
 
 /// `ItemID.Sets.FoodParticleColors` (`ItemID.cs:264-582`): the sparse

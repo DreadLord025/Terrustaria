@@ -506,11 +506,11 @@ pub enum PlayerFileError {
     WrongFileType,
     LaterVersion(i32),
     Truncated(&'static str),
-    /// A VALID file shape the port does not model — currently the pre-38
-    /// (release < 38) legacy string-item body, which the C# reads
-    /// (`Player.cs:55804-55811` + `:56230-56293`). Port-only refusal: unlike
+    /// A VALID file shape the port does not model (port-only refusal): unlike
     /// [`Self::Truncated`], it does not mean the bytes are damaged, so
     /// `Player.GetFileData`'s `.bak` promotion (`:56596-56604`) must NOT run.
+    /// The pre-38 legacy string-item body that used to claim it is now walked
+    /// (c13959); the variant stays for the anti-restore gate.
     Unsupported(&'static str),
 }
 
@@ -626,9 +626,8 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
         Ok(file) => Ok(file),
         Err(e) => {
             // `:56598`: `StatusID.Ok`/`LaterVersion` skip the restore; the port
-            // adds its own valid-but-unported shape (`Unsupported`, pre-38) —
-            // the C# reads those, so restoring would overwrite a newer valid
-            // character with an older `.bak`.
+            // also keeps its own `Unsupported` shape (no longer produced by the
+            // pre-38 walk, c13959) from promoting a `.bak` over a valid file.
             if !e.may_restore_from_backup() || !promote_backup(path) {
                 return Err(e);
             }
@@ -6234,20 +6233,21 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c1451 — `LoadPlayer` has NO lower release bound (`Player.cs:55803-55819`:
-    /// it only compares `>= 135` and `> 329`), and `Deserialize`'s `release < 38`
-    /// gates apply to every non-positive release too. A fully readable release-0
-    /// / negative legacy body is the valid-but-unmodelled shape (`Unsupported`,
-    /// no `.bak` promotion); a truncated head is damage (`Truncated`).
+    /// c1451 / c13959 — `LoadPlayer` has NO lower release bound
+    /// (`Player.cs:55803-55819`: it only compares `>= 135` and `> 329`), and
+    /// `Deserialize`'s `release < 38` gates apply to every non-positive release
+    /// too. A fully readable release-0 / negative legacy body loads (the
+    /// legacy string-item walk); a truncated head is damage (`Truncated`).
     #[test]
     fn c1451_a_nonpositive_release_legacy_body_is_recognised() {
         for version in [0, -5] {
             let body = legacy_pre_38_body(version, "Zero");
             assert!(looks_like_legacy_player(&body), "release {version} full body");
-            assert!(matches!(
-                read_player_bytes(&body),
-                Err(PlayerFileError::Unsupported("pre-38 legacy string items"))
-            ));
+            let loaded = read_player_bytes(&body)
+                .expect("a valid non-positive-release legacy body loads (c13959)");
+            assert_eq!(loaded.name, "Zero");
+            assert_eq!(loaded.hair, 1);
+            assert_eq!(loaded.super_cart, 2);
             let mut short = Writer::new();
             short.i32(version);
             short.cs_string("Zero");

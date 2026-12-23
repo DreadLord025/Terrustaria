@@ -570,9 +570,14 @@ pub struct World {
     /// `_tempCoinRain`): the coin-rain event's remaining value. `StartRain`
     /// (`Main.cs:64672-64673`) rolls `Next(75,151)*100*100 * maxTilesX/4200f`
     /// on a luck hit; `StopRain` (`:64651`) zeroes it; `SpawnFallingObjects`
-    /// (`WorldGen.cs:71781-71821`) drains it per coin. The coin projectiles are
-    /// unported, so the value round-trips + the rain arms set it (W4-f45).
+    /// (`WorldGen.cs:71781-71821`) drains it per coin. The coin spawner is
+    /// ported in `world_sim/growth.rs` (`spawn_falling_objects`).
     pub coin_rain: i32,
+    /// `WorldGen._isRainingBoulders` (`WorldGen.cs:4327`, clearWorld `:6884`):
+    /// the storm boulder rain latch (`drunkWorld && getGoodWorld &&
+    /// !remixWorld && IsItStorming`, `:72454`). Runtime-only; cleared with
+    /// the event schedulers. Readers: `SpawnFallingObjects` (`:72465`/`:72469`).
+    pub is_raining_boulders: bool,
     /// `Star.starfallBoost` (`Star.cs:35`): the night's natural-starfall
     /// rate multiplier. `Star.NightSetup` (`Star.cs:41-60`, called from
     /// `UpdateTime_StartNight` `Main.cs:65223`) re-rolls it every dusk:
@@ -1300,6 +1305,7 @@ impl World {
             spawn_meteor: false,
             meteor_shower_count: 0,
             coin_rain: 0,
+            is_raining_boulders: false,
             starfall_boost: 1.0,
             golem_x: 0.0,
             skeletron_x: 0.0,
@@ -1688,6 +1694,7 @@ impl World {
         self.lantern_night_next_night_is_genuine = false;
         self.meteor_shower_count = 0;
         self.coin_rain = 0;
+        self.is_raining_boulders = false;
     }
 
     /// `NPC.MoonEventRequiredPointsPerWaveLookup` (`NPC.cs:95289-95300`):

@@ -6803,6 +6803,8 @@ pub(crate) mod front_flow_tests {
             bg_style: 0,
             bg_delay: 0,
             bg_instant: 0,
+            black_fade_in: 0,
+            render_now: false,
             bg_alpha_front: [0.0; 16],
             bg_alpha_far: [0.0; 16],
             forest_hills: [[7, 8]; 4],

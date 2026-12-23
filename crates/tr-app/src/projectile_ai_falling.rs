@@ -351,7 +351,8 @@ pub(crate) fn step(
         // The first-tick free move (the owner latch dropped tileCollide).
         // `UpdatePosition` `:20460-20467`: wet integrates the `:16775`
         // pre-AI capture, dry the post-AI velocity.
-        p.pos += crate::projectile_wet::free_move_velocity(p);
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     let last = p.vel;

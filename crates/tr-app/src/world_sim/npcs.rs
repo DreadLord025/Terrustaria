@@ -4471,7 +4471,7 @@ fn update_worms_ctx(
             // num*8, −1) at the 7-arg defaults (alpha 0, default
             // colour, scale 1f). ZERO explicit draws — type 5 hits no
             // per-type tweak; no posts. The burst reads the PRE-move
-            // box (the C# runs it at AI_006's head, before `:90498`).
+            // box (the C# runs it at AI_006's head, before `:91737`).
             // `num = 1` (or -1 when velocity.X < 0, `:51576-51579`); each
             // `Dust.NewDust((pos.X - 20, pos.Y - 20), width + 40,
             // height + 40, 5, num * 8, -1f)` (`:51582`) rolls the shared
@@ -4506,7 +4506,7 @@ fn update_worms_ctx(
             }
         }
         // The tails (9/12/15) sit outside the chain-spawn lists
-        // (`:51393`/`:51436`) — they end the chain.
+        // (`:51908`/`:51957`) - they end the chain.
         if !kind.is_worm_head() && !kind.is_worm_mid() {
             i += 1;
             continue;
@@ -4520,7 +4520,7 @@ fn update_worms_ctx(
                 // `update_destroyers` (R55's wiring — `is_worm()` excludes
                 // the family, so it never reaches this match): no draw
                 // here, the routing stays byte-identical.
-                // The crawltipede's fixed 30-link spawn (`:51369-51392`,
+                // The crawltipede's fixed 30-link spawn (`:51976-51999`,
                 // `num34 = 30`) draws NOTHING — outside the budget list.
                 NpcKind::SolarCrawltipedeHead => 29,
                 // a04-s158-4 — the Blood Eel head's fixed 16-link block
@@ -4533,16 +4533,16 @@ fn update_worms_ctx(
                 // ride `cultist_dragon_child_kind` below.
                 NpcKind::CultistDragonHead => 29,
                 // W4-d41 — the Dune Splicer head's own fixed-budget spawn
-                // (`NPC.cs:51259`, `num24 = Main.rand.Next(12, 21)`): ONE
-                // draw, outside the shared `:51301` budget list (the
+                // (`NPC.cs:51866`, `num25 = Main.rand.Next(12, 21)`): ONE
+                // draw, outside the shared `:51908` budget list (the
                 // crawltipede precedent — no discarded Next(8,13)). C#'s
                 // `num24` counts the CHILDREN including the tail
-                // (`:51263`), one more than this chain's body budget.
+                // (`:51870`), one more than this chain's body budget.
                 NpcKind::DuneSplicerHead => rng.next_range(12, 21).saturating_sub(1) as u32,
                 // W4-d41 — the Tomb Crawler head's own fixed-budget spawn
-                // (`NPC.cs:51235`, `num19 = Main.rand.Next(6, 10)`): ONE
-                // draw, outside the shared `:51301` budget list; the count
-                // is again children-including-tail (`:51239`).
+                // (`NPC.cs:51842`, `num20 = Main.rand.Next(6, 10)`): ONE
+                // draw, outside the shared `:51908` budget list; the count
+                // is again children-including-tail (`:51843`).
                 NpcKind::TombCrawlerHead => rng.next_range(6, 10).saturating_sub(1) as u32,
                 _ => {
                     // The budget roll (`NPC.cs:51908-51975`): EVERY head
@@ -4628,7 +4628,7 @@ fn update_worms_ctx(
         };
         let (w, h) = npcs[i].size();
         let (cw, ch) = child_kind.size();
-        // The child spawn placement (`NPC.cs:51347` + `NewNPC`'s
+        // The child spawn placement (`NPC.cs:51954` + `NewNPC`'s
         // `nPC.Bottom = (X, Y)` `:81749`, the setter `Entity.cs:128-131`):
         // X = `(int)(pos.X + (float)(width / 2))` — the width is an INT,
         // so `width / 2` is integer division — and the child's BOTTOM
@@ -4654,7 +4654,7 @@ fn update_worms_ctx(
     // EACH link's own `AI_006` (slot order) — invoked per link in the head
     // and follower walks below, not as a whole-pool pre-pass (a batch here
     // would spend every dragon/eel link's draws before earlier-slot heads).
-    // The `realLife` pool pass (`NPC.cs:81374-81378`): the CARRIER owns the
+    // The `realLife` pool pass (`NPC.cs:82358-82363`): the CARRIER owns the
     // life of a linked segment. The strikes that run without the NPC list
     // (the EoC shield-dash and the thorns reflect inside `Npc::contact`)
     // park their damage on the segment; the carrier pays it here.
@@ -4669,7 +4669,7 @@ fn update_worms_ctx(
         };
         npcs[carrier].hp -= dmg;
     }
-    // The mirror (`NPC.cs:81377-81378`): a segment shows the carrier's
+    // The mirror (`NPC.cs:82362-82363`): a segment shows the carrier's
     // `life`/`lifeMax` — the pool is one number, the whole chain's.
     for i in 0..npcs.len() {
         if !npcs[i].has_carrier() {
@@ -4683,13 +4683,13 @@ fn update_worms_ctx(
     }
     // The heads FIRST (`AI_006` runs inside each NPC's `Update` in slot
     // order and `NewNPC`'s `Start = whoAmI` gives every child a HIGHER
-    // slot than its parent, `NPC.cs:51347`/`:80763` — the head moves
+    // slot than its parent, `NPC.cs:51954`/`:81742` — the head moves
     // first, the followers snap to the leader's SAME-TICK position).
     // The old followers-before-heads order trailed the head's
     // previous-tick position — a one-tick lag along the whole chain
     // (audit W-A2-1 / T2c). The player snapshot carries the surface
     // gate's inputs (`:51717-51755`) and the corruption escape's zones
-    // (`:52614-52660`).
+    // (`:52615-52627`).
     let mut despawn_chains: Vec<(u32, u32)> = Vec::new();
     for i in 0..npcs.len() {
         // The TruffleWormDigger (375) is EXCLUDED here: its AI_006 runs once
@@ -4717,6 +4717,38 @@ fn update_worms_ctx(
         {
             eow_expert_spit_roll(npcs, i, world, &ctx, rng, get_good_world);
         }
+        // `NPC.cs:52043-52084` / `:52098-52107` — the link follower guard
+        // runs BEFORE the head AI/tile scan (`:52132+`, whose `Next(100)`
+        // crumble draw at `:52197` must not be spent by an orphaned head):
+        // every chain head in the type switch (7/10/13/39/95/98/117/412/
+        // 454/510/513/621) dies when its follower `ai[0]` is not active.
+        // The port's `seg_index + 1` link stands in for `ai[0]`; the EoW
+        // head's expert roll above precedes the death, matching the C#
+        // order (`:51703-51715` before `:52098`).
+        if matches!(
+            npcs[i].kind,
+            NpcKind::EaterOfWorldsHead
+                | NpcKind::DevourerHead
+                | NpcKind::GiantWormHead
+                | NpcKind::BoneSerpentHead
+                | NpcKind::DiggerHead
+                | NpcKind::SeekerHead
+                | NpcKind::LeechHead
+                | NpcKind::SolarCrawltipedeHead
+                | NpcKind::CultistDragonHead
+                | NpcKind::DuneSplicerHead
+                | NpcKind::TombCrawlerHead
+                | NpcKind::BloodEelHead
+        ) {
+            let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
+            let follower_alive = npcs
+                .iter()
+                .any(|n| n.worm_id == wid && n.seg_index == seg + 1 && n.hp > 0);
+            if !follower_alive {
+                npcs[i].hp = 0;
+                continue;
+            }
+        }
         // The `None` seam (the W-A2-1 dust-free ledger) still rolls the
         // caller's stream: the step draws into a scratch pool.
         // a05-S05-102-2 — the crawltipede's same-type separation push reads
@@ -4740,7 +4772,7 @@ fn update_worms_ctx(
             despawn_chains.push((npcs[i].worm_id, npcs[i].seg_index));
         }
     }
-    // The corruption escape's chain despawn (`NPC.cs:52638-52657`): the
+    // The corruption escape's chain despawn (`NPC.cs:52639-52658`): the
     // head sets `active = false` and walks its `ai[0]` chain deactivating
     // every DOWNSTREAM segment — no `checkDead`, so no loot/death events.
     // The port's stable `worm_id`/`seg_index` link stands in for the index
@@ -4755,8 +4787,8 @@ fn update_worms_ctx(
             }
         }
     }
-    // The follower trail (`:51867-51922`) + the chain death
-    // (`:51425-51433`). Ascending slot order = ascending `seg_index`
+    // The follower trail (`:52477-52521`) + the chain death
+    // (`:52032-52039`). Ascending slot order = ascending `seg_index`
     // within a chain (the spawn pushes head→tail), so each follower
     // reads its leader's already-updated same-tick position.
     for i in 0..npcs.len() {
@@ -4772,7 +4804,7 @@ fn update_worms_ctx(
             }
         }
         // The surface gate's dead-target arm runs for EVERY segment
-        // (`:51141-51148` — the `flag` types are heads only, but the
+        // (`:51748-51750` - the `flag` types are heads only, but the
         // `player.dead` term is family-wide): `EncourageDespawn(300)`.
         if let Some(ctx) = head_ctx {
             if ctx.dead {
@@ -4815,6 +4847,17 @@ fn update_worms_ctx(
             // `checkDead`), and so does the Destroyer's (`AI_037`'s
             // `NPC.cs:49820-49828`).
             if npcs[i].kind == NpcKind::EaterOfWorldsBody {
+                // `NPC.cs:52088-52097` — BOTH neighbours gone (the leader is
+                // gone here; check the follower too): the body dies instead
+                // of transforming into a head (`:52118` runs only while the
+                // follower link is alive).
+                let follower_alive = npcs
+                    .iter()
+                    .any(|n| n.worm_id == wid && n.seg_index == seg + 1 && n.hp > 0);
+                if !follower_alive {
+                    npcs[i].hp = 0;
+                    continue;
+                }
                 // W-A2-3 (T3b): the FULL `Transform(13, ai[0])` semantics
                 // (`NPC.cs:82064-82125`; the EoW checkActive split calls at
                 // `:52118-52125`), not a bare kind swap: the
@@ -6143,6 +6186,11 @@ pub(crate) fn update_destroyers(app: &mut App) {
         let (pw, ph) = NpcKind::Probe.size();
         let mut probe = Npc::new(NpcKind::Probe, ax - pw * 0.5, ay - ph, 1, 0.0);
         probe.hp = probe.max_hp;
+        probe.net_update = true;
+        // `NPC.NewNPC(..., 139)` (`NPC.cs:90497` → `:81751`) stamps
+        // `timeLeft = (int)(activeTime * 1.25)` = 937, so the Probe drains
+        // to inactivity once no Destroyer (134) lives.
+        probe.stamp_new_npc_window();
         app.npcs.push(probe);
     }
     if players.is_empty() {
@@ -6399,11 +6447,16 @@ pub(crate) fn update_wyverns(app: &mut App) {
     );
 }
 
-/// `WorldItem.CheckLavaDeath`'s voodoo arm (`WorldItem.cs:681-763`): the
+/// `WorldItem.CheckLavaDeath`'s voodoo arm (`WorldItem.cs:710-765`): the
 /// Guide Voodoo Doll (267) that touches lava is consumed, strikes every
 /// town NPC dead (the Guide first, then the stack's remainder across the
 /// other town NPCs) and calls `NPC.SpawnWOF` at the drop's position.
 pub(crate) fn voodoo_doll_lava_death(app: &mut App, pos: Vec2, stack: u32) {
+    // `WorldItem.VoodooDollLavaDeath` (`WorldItem.cs:712-716`): a client
+    // asks the owner (`FindOwner(forceAssignToServer: true)`) and returns.
+    if app.is_client() {
+        return;
+    }
     let mut num = stack.max(1) as i32;
     // The Guide first (`Main.npc[i].type == 22`'s loop, `:709-722`): the
     // `StrikeNPCNoInteraction(9999, 10f, -direction)` — the port kills
@@ -6446,26 +6499,30 @@ pub(crate) fn voodoo_doll_lava_death(app: &mut App, pos: Vec2, stack: u32) {
     }
 }
 
-/// `NPC.SpawnWOF` (`NPC.cs:80315-80378`): the underworld gates (the depth
+/// `NPC.SpawnWOF` (`NPC.cs:81290-81369`): the underworld gates (the depth
 /// `maxTilesY - 205`, no living wall), the 1200-px player-clearance scan
 /// (`num2` steps 16 px away from the world's centre side), the free-row
 /// search (`SolidTile || liquid >= 100` blocked, expanding `num6` up/down
 /// 1000 steps), the `UnderworldLayer+10..+80` row clamp and the spawn +
 /// the `Announcement.HasAwoken` broadcast.
-/// W4-g17 wiring — `NPC.SpawnOnPlayer(plr, 222)` (`NPC.cs:80475-80628`)
-/// for the Queen Bee, the larva break's claim (`WorldGen.cs:53253-53256`
+/// W4-g17 wiring — `NPC.SpawnOnPlayer(plr, 222)` (`NPC.cs:81451-81612`)
+/// for the Queen Bee, the larva break's claim (`WorldGen.cs:53770-53796`
 /// → `world_gore_a::larva_gores`). The generic boss arm: the 500×50
 /// candidate scan over `GetSpawnArea` (the `Main.rand` draws ride the
 /// caller's stream — the larva break runs under the `UpdatePlayers`
 /// swap), the solid/house-wall refusal, the ground descent, the
 /// safe-area + spawn-space + off-screen gates, then `SpawnBoss`
-/// (`:80660-80712`): the NPC at `(x*16+8, y*16)`, `timeLeft *= 20` and
+/// (`:81640-81693`): the NPC at `(x*16+8, y*16)`, `timeLeft *= 20` and
 /// the `Announcement.HasAwoken` broadcast. The port's single player is
-/// the target; the skyblock midair arm (`:80583`) and the type-50
-/// clearance special (`:80605-80617`) never fire for 222. The
+/// the target; the skyblock midair arm (`:81558`) and the type-50
+/// clearance special (`:81581-81591`) never fire for 222. The
 /// `wallHouse` refusal is unmodelled (the port has no house-wall table
 /// — the `try_spawn_an_npc` convention).
 pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
+    // `NPC.SpawnOnPlayer` (`NPC.cs:81453-81456`): a client returns.
+    if app.is_client() {
+        return false;
+    }
     let Some(p) = app.player.as_ref() else {
         return false;
     };

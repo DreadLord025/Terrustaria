@@ -11595,6 +11595,41 @@ mod tests {
         }
     }
 
+    /// c17368/c17369/c17371 — the hostile EyeLaser 83 (`Projectile.cs:1663-1676`,
+    /// 4x4 pre-scale) and CursedFlameHostile 96 (`:1834-1846`, 16x16 pre-scale)
+    /// reach `SetDefaults`' post-scale box tail (`:10727-10728`):
+    /// (int)(4 * 1.7) = 6x6 and (int)(16 * 1.3) = 20x20.
+    #[test]
+    fn c17368_c17369_c17371_eye_laser_and_cursed_flame_are_post_scaled() {
+        for (kind, bw, bh, scale, side) in [
+            (EYE_LASER, 4.0f32, 4.0f32, 1.7f32, 6.0f32),
+            (CURSED_FLAME, 16.0, 16.0, 1.3, 20.0),
+        ] {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!((d.w, d.h), (side, side), "kind {kind} post-scale box");
+            assert_eq!(d.scale, scale, "kind {kind} scale");
+            assert_eq!(d.w, (bw * scale) as i32 as f32, "kind {kind} width");
+            assert_eq!(d.h, (bh * scale) as i32 as f32, "kind {kind} height");
+        }
+    }
+
+    /// c17367 — `Projectile.cs:3461-3474`: SetDefaults(259) writes no
+    /// `timeLeft`, so the row keeps the stock 3600 (`:787`); the Golem's 300
+    /// is the call-site override (`NPC.cs:31567`) applied post-spawn.
+    /// c17370 — `Projectile.cs:1677-1690`: PinkLaser 84 sets `light = 0.75f`
+    /// (`:1684`).
+    #[test]
+    fn c17367_c17370_rows_keep_the_stock_life_and_the_probe_light() {
+        let beam = proj_data(GOLEM_EYE_BEAM).expect("the 259 row");
+        assert_eq!(beam.time_left, TIME_LEFT_DEFAULT, "no SetDefaults timeLeft write");
+        assert_eq!((beam.w, beam.h, beam.scale), (8.0, 8.0, 1.1), ":3465-3471");
+        assert_eq!(set_defaults_light(GOLEM_EYE_BEAM), 0.3, ":3470");
+        let probe = proj_data(PROBE_LASER).expect("the 84 row");
+        assert_eq!(set_defaults_light(PROBE_LASER), 0.75, ":1684");
+        assert_eq!(probe.light, 0.75, "the spawn copies the SetDefaults light");
+        assert_eq!((probe.w, probe.h, probe.scale), (4.0, 4.0, 1.2), "post-scale 4x4");
+    }
+
     /// F455 c1855/c1864 — the hostile predicate and the Wisp light:
     /// * C# `SetDefaults` `hostile = true` under the default world flags:
     ///   the unconditional 174-kind set, including the 326..=328 range arm

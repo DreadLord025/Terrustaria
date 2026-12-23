@@ -2941,6 +2941,16 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
                 );
             }
         }
+        // `:37812-37820` — the map-refresh / immediate-render burst:
+        // `if (num > 0.1f || Style != 0) { if (Main.mapTime < 5) Main.mapTime = 5;
+        // Main.maxQ = true; Main.renderNow = true; }` (`num` = req.mult).
+        if req.mult > 0.1 || req.style != 0 {
+            if let Some(m) = app.map.as_mut() {
+                m.raise_map_time(5);
+            }
+            app.gfx_quality.arm_max_q();
+            app.render_now = true;
+        }
     }
     // `:37829` — `PressurePlateHelper.UpdatePlayerPosition(this)` after the
     // move: `PlayerLastPosition` is the OLD box (the `:37792` call above

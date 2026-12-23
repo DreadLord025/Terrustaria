@@ -339,15 +339,19 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
 
 /// `Main.BlackFadeCameraTeleport` (`Main.cs:64258-64276`): the scene reset both
 /// `BlackFadeDist` snap arms run — the pan snap (`:64422`) and the long
-/// teleport (`:64297`). The port's fade overlay itself (`BlackFadeIn = 255`,
-/// `renderNow`'s forced lighting redraw) is M6 cinematics and stays unported;
-/// every live port state the helper resets is here.
+/// teleport (`:64297`). `renderNow`/`BlackFadeIn` are armed here and consumed
+/// by the next world draw (`app/frame/draw.rs`). `NPC.offSetDelayTime = 180`
+/// (`NPC.cs:91531`) has no port field.
 pub(crate) fn black_fade_camera_teleport(app: &mut App) {
+    // `:64260` — `renderNow = true`.
+    app.render_now = true;
     // `:64261-64262` — `NPC.ResetNetOffsets()` / `Player.ResetNetOffsets()`:
     // the port's players carry no net offset; the NPC pool does.
     for npc in app.npcs.iter_mut() {
         npc.net_offset = Vec2::ZERO;
     }
+    // `:64263` — `BlackFadeIn = 255`.
+    app.black_fade_in = 255;
     // `:64264-64267` — `if (mapTime < 5) mapTime = 5;`.
     if let Some(m) = app.map.as_mut() {
         m.raise_map_time(5);
@@ -1054,7 +1058,7 @@ mod tests {
         assert_eq!(app.bg_delay, 0, "bgDelay = 0");
         assert_eq!(app.bg_style, app.preferred_bg_style(), "bgStyle re-picks");
         assert!(app.scene_state.skip_transitions, "SceneState.skipTransitions = true");
-        assert!(state.camera_lerp == 0.0, "the far arm snaps instead of lerping");
+        assert_eq!(state.camera_lerp, 0.0, "the far arm snaps instead of lerping");
     }
 
     /// c23812 / c23817 — the far-pan snap arm (`CurrentPan = targetPan`) runs
@@ -1087,18 +1091,7 @@ mod tests {
     fn camera_modifiers_apply_before_truncation_and_expire() {
         let screen = Vec2::new(1280.0, 720.0);
         let mut stack = CameraModifierStack::default();
-        let punch = PunchCameraModifier::new(
-            Vec2::new(1600.0, 1600.0),
-            Vec2::new(1.0, 0.0),
-            5.0,
-            6.0,
-            15,
-            -1.0,
-            Some("NoMoreTargets"),
-        );
-        stack.add_punch(punch, false);
-        assert!(stack.modifiers.is_empty(), "screen shake is dropped when UseScreenShake is off");
-        stack.add_punch(
+        let make_punch = || {
             PunchCameraModifier::new(
                 Vec2::new(1600.0, 1600.0),
                 Vec2::new(1.0, 0.0),
@@ -1107,9 +1100,16 @@ mod tests {
                 15,
                 -1.0,
                 Some("NoMoreTargets"),
-            ),
-            true,
-        );
+            )
+        };
+        stack.add_punch(make_punch(), false);
+        assert!(stack.modifiers.is_empty(), "screen shake is dropped when UseScreenShake is off");
+        let mut quiet = make_punch();
+        quiet.set_screen_shake(false);
+        stack.add_punch(quiet, false);
+        assert_eq!(stack.modifiers.len(), 1, "non-shake modifiers are kept with the setting off");
+        stack.add_punch(make_punch(), true);
+        assert_eq!(stack.modifiers.len(), 1, "the identical identity is replaced");
         let mut center = Vec2::new(1600.0, 1600.0);
         stack.apply_to(&mut center, screen);
         assert_eq!(center, Vec2::new(1605.0, 1600.0), "frame 0 offset is direction * strength");

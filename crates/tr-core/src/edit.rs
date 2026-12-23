@@ -1847,8 +1847,20 @@ fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) -> Vec<crate:
 /// larger square runs `clear_inactive_tile_frame` over cells the C# never
 /// visits.
 fn after_edit_3x3(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
+    after_edit_3x3_with(world, x, y, false)
+}
+
+/// [`after_edit_3x3`] with the C# `SquareTileFrame(i, j, resetFrame)` flag
+/// threaded: the radius-1 (3x3) tile-only tail matching `WorldGen.SquareTileFrame`'s
+/// nine `TileFrame` calls (`WorldGen.cs:81694-81705`) for reset=true callers.
+fn after_edit_3x3_with(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    reset: bool,
+) -> Vec<crate::torch::TorchKill> {
     world.recompute_column_surface(x);
-    framing::reframe_tiles_area(world, x, y, 1, false)
+    framing::reframe_tiles_area(world, x, y, 1, reset)
 }
 
 

@@ -188,6 +188,16 @@ pub(crate) struct App {
     /// `Main.instantBGTransitionCounter`: forces `bgStyle` on the first frames
     /// after a world load so the background starts on the right biome.
     pub(crate) bg_instant: i32,
+    /// `Main.BlackFadeIn` (`Main.cs:562`): the teleport black fade overlay.
+    /// Armed 255 by `BlackFadeCameraTeleport` (`:64263`); the world draw paints
+    /// `Color(0, 0, 0, min(BlackFadeIn, 255))` and decrements it by 25 per
+    /// drawn frame (`:64124-64137`).
+    pub(crate) black_fade_in: i32,
+    /// `Main.renderNow` (`Main.cs:598`): one-shot forced full rebuild/relight.
+    /// Armed by `Player.Teleport` (`:37819`) and `BlackFadeCameraTeleport`
+    /// (`:64260`); the next world draw (`:63546-63558`) drops the frame cache
+    /// (`world_key = None`) and clears it.
+    pub(crate) render_now: bool,
     /// `Main.bgAlphaFrontLayer` (16 slots): per-front-layer cross-fade alpha.
     pub(crate) bg_alpha_front: [f32; 16],
     /// `Main.bgAlphaFarBackLayer` (16 slots): per far-back (mountain) layer alpha.
@@ -6468,6 +6478,11 @@ impl App {
                     // Super Cart ride (`player.rs:9500`) consume the flags.
                     p.extra_accessory = saved.extra_accessory;
                     p.unlocked_super_cart = saved.unlocked_super_cart;
+                    // c12883: the super-cart enable toggle rides the `dh`
+                    // line's third token (C# BitsByte bit 1, save
+                    // `Player.cs:55638-55642` / load `:56436-56438`); older
+                    // sidecars load the ctor default true (`:2038`).
+                    p.enabled_super_cart = saved.enabled_super_cart;
                     // W4-g89 — the permanent Aegis Fruit unlock rides the
                     // sidecar's v7 line (`Player.usedAegisFruit` load,
                     // `Player.cs:55256`); the booster pass re-adds the +4
@@ -7492,6 +7507,9 @@ impl App {
             // (`Main.cs:816`); world entry's `Player.Spawn` sets 10
             // (`Player.cs:37917`, applied in `Player::spawn`).
             bg_instant: 2,
+            // `Main.BlackFadeIn` (static default 0) and `Main.renderNow`.
+            black_fade_in: 0,
+            render_now: false,
             bg_alpha_front: {
                 let mut a = [0.0; 16];
                 a[0] = 1.0;

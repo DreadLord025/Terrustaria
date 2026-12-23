@@ -5604,13 +5604,15 @@ mod liquid_delwater {
 
     #[test]
     fn lava_retirement_burns_the_grass_ring() {
-        // `Liquid.cs:1532-1560`: the retired lava cell's 3×3 ring turns the
+        // `Liquid.cs:1540-1572`: the retired lava cell's 3×3 ring turns the
         // grass family (2/23/109/199/477/492) to dirt 0 and the mud/ash
         // family (60/70/661/662) to 59. Interior coordinates keep the
-        // SquareTileFrame 5-tile margin clear. The C# ring (`:1552-1571`)
+        // SquareTileFrame 5-tile margin clear. The C# ring (`:1552-1569`)
         // writes the kind + `SquareTileFrame` only — no `KillTile`, no loot —
         // so the port's `square_tile_frame_record` cascades are a port-only
-        // carrier (research/252's g46 seam) and must stay EMPTY.
+        // carrier (research/252's g46 seam) and must stay payload-empty; the
+        // carrier count itself is port-only (the C# emits no kill record at
+        // all), so it is not pinned.
         let mut w = floor_world(17, 120, 8);
         put_as(&mut w, 14, 13, 255, 1);
         put_tile(&mut w, 13, 13, 2);
@@ -5626,7 +5628,6 @@ mod liquid_delwater {
         assert_eq!(w.tiles[w.index(14, 12)].kind, 0, "hallowed grass -> dirt");
         assert_eq!(w.tiles[w.index(14, 14)].kind, 59, "the ring mud -> 59");
         let recs = sys.drain_edit_kills();
-        assert_eq!(recs.len(), 4, "one port-only record per convert");
         assert!(
             recs.iter().all(|k| k.object_drops.is_empty()
                 && k.cell_kills.is_empty()
@@ -6050,7 +6051,7 @@ mod liquid_addwater_guards {
     fn the_grate_546_is_carved_out_of_the_solid_refusal() {
         // `Liquid.cs:1172`'s `tile.type != 546`: an active solid grate WITH
         // liquid queues even outside the pass (stock `tileSolid[546] =
-        // true`, `Main.cs:10124`); a plain solid stone cell does not.
+        // true`, `Main.cs:10410`); a plain solid stone cell does not.
         let mut w = guarded_world();
         object(&mut w, 10, 10, 546);
         wet(&mut w, 10, 10, 100, 0);
@@ -6089,7 +6090,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn the_death_arms_read_different_flags() {
-        // `Liquid.cs:1188-1198`: the lava arm reads `CheckLavaDeath`, the
+        // `Liquid.cs:1196-1215`: the lava arm reads `CheckLavaDeath`, the
         // else-arm `CheckWaterDeath` — DIFFERENT flags on the same cell.
         // Torch 4 style 0 (registry D_4: `water_death: true`, `lava_death:
         // true`) dies in both; the water-torch sub-tile 8 at frameY 176
@@ -6143,7 +6144,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn honey_and_shimmer_ride_the_water_death_arm() {
-        // `Liquid.cs:1188-1198`: only `tile.lava()` takes the lava arm —
+        // `Liquid.cs:1196-1215`: only `tile.lava()` takes the lava arm —
         // honey (2) and shimmer (3) both fall to `CheckWaterDeath`. The
         // torch's `water_death: true` kills it under either kind.
         for kind in [2u8, 3] {
@@ -6161,7 +6162,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn an_open_water_cell_survives_and_queues() {
-        // `Liquid.cs:1183-1186`: `!tile.active()` returns right after the
+        // `Liquid.cs:1192-1195`: `!tile.active()` returns right after the
         // queue — no death check reads an empty cell.
         let mut w = guarded_world();
         wet(&mut w, 10, 10, 100, 0);
@@ -6174,7 +6175,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn generation_queues_without_the_death_check() {
-        // `Liquid.cs:1183`'s `WorldGen.isGeneratingOrLoadingWorld`: during
+        // `Liquid.cs:1192`'s `WorldGen.isGeneratingOrLoadingWorld`: during
         // generation the queue lands but the kill never runs (the port's
         // `generating` field IS that flag — armed during the LOAD settle
         // too, the g47c reconciliation).
@@ -6190,9 +6191,9 @@ mod liquid_addwater_guards {
 
     #[test]
     fn the_promotion_runs_the_death_check_too() {
-        // `Liquid.cs:1127-1128`: the cycle-end promotion calls AddWater —
-        // so a buffered torch cell dies when it promotes, exactly like a
-        // direct wake. Cap 2: one survivor + one film; the sweep retires
+        // `Liquid.cs:1134-1139` (AddWater at `:1137`): the cycle-end
+        // promotion calls AddWater — so a buffered torch cell dies when it
+        // promotes, exactly like a direct wake. Cap 2: one survivor + one film; the sweep retires
         // the film, freeing the slot the torch promotes into.
         let mut w = guarded_world();
         wet(&mut w, 8, 10, 100, 0); // survivor: open below, keep-alive
@@ -6223,7 +6224,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn the_promotion_count_is_pinned_before_the_loop() {
-        // `Liquid.cs:1120-1129`: `num8 = min(numLiquid, numLiquidBuffer)`
+        // `Liquid.cs:1129-1139`: `num8 = min(numLiquid, numLiquidBuffer)`
         // is pinned BEFORE the loop and the loop runs unconditionally.
         // A buffered cell that went DRY while buffered is refused by
         // AddWater (`:1172`'s `liquid == 0`), but its promotion slot still
@@ -6285,7 +6286,7 @@ mod liquid_addwater_guards {
 
 /// R-12-5 driver 3 witnesses: the f25 gen-module export surface carried onto
 /// the g47 machinery (research/252 step 6) + the shared gen settle-loop
-/// driver (`WorldGen.cs:16158-16206`). Union re-pin: the fixtures ride the
+/// driver (`WorldGen.cs:16254-16302`). Union re-pin: the fixtures ride the
 /// (+6,+6) embed past AddWater's 5-tile border. Written, NOT run (code-only
 /// mode).
 #[cfg(test)]
@@ -6348,7 +6349,7 @@ mod liquid_gen_driver {
         }
         sys.world_gen_tiles_ignore_water(false);
         let t = Tile { kind: 10, flags: FLAG_ACTIVE, ..Default::default() };
-        assert!(sys.tile_is_solid(&t), ":16207 restores the family");
+        assert!(sys.tile_is_solid(&t), ":16302 restores the family");
     }
 
     #[test]
@@ -6366,9 +6367,9 @@ mod liquid_gen_driver {
         assert_eq!(sys.num_liquid_total(), 2);
         sys.set_skip(10, 16, true);
         sys.clear_pending_liquid();
-        assert_eq!(sys.num_liquid_total(), 0, ":80510-80511");
-        assert!(!sys.is_checking(10, 16), ":80503");
-        assert!(!sys.is_checking(10, 26), ":80508");
+        assert_eq!(sys.num_liquid_total(), 0, ":82019-82020");
+        assert!(!sys.is_checking(10, 16), ":82012");
+        assert!(!sys.is_checking(10, 26), ":82017");
         assert!(sys.is_skip(10, 16), "the C# leaves the skip bit");
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 100, "no tile mutation");
         sys.clear_pending_liquid(); // the empty-pair early return
@@ -6376,7 +6377,7 @@ mod liquid_gen_driver {
 
     #[test]
     fn the_gen_settle_loop_drains_the_lists_and_drops_quick_settle() {
-        // `WorldGen.cs:16158-16206`: WaterCheck re-registers, the 10-round
+        // `WorldGen.cs:16254-16302`: WaterCheck re-registers, the 10-round
         // budget loop drains numLiquid to 0, WaterCheck runs between the
         // rounds, ClearPendingLiquid + quickSettle=false close it. The
         // caller arms the gen context + QuickWater pre-settle first.
@@ -6390,8 +6391,8 @@ mod liquid_gen_driver {
         sys.world_gen_tiles_ignore_water(true);
         sys.quick_water(&mut w, &mut rng(), 9, -1);
         sys.gen_settle_loop(&mut w, &mut rng());
-        assert!(!sys.quick_settle(), ":16206");
-        assert_eq!(sys.num_liquid_total(), 0, ":16205 + the exit invariant");
+        assert!(!sys.quick_settle(), ":16301");
+        assert_eq!(sys.num_liquid_total(), 0, ":16300 + the exit invariant");
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 0, "the origin drained");
         let total: i32 = w.tiles.iter().map(|t| t.liquid as i32).sum();
         assert_eq!(total, 200, "the gen settle conserves the mass");
@@ -6401,10 +6402,11 @@ mod liquid_gen_driver {
 
     #[test]
     fn the_gen_settle_loop_on_a_diffusing_film_still_clears_the_tail() {
-        // `WorldGen.cs:16162-16205`: whatever the rounds do — drain to 0
-        // or break on the `num3 * 5` budget (`:16167-16178`, ported
-        // verbatim; the extraLiquid bump is the special-seed arm) — the
-        // tail ALWAYS runs ClearPendingLiquid + quickSettle=false. A wide
+        // `WorldGen.cs:16256-16299`: whatever the rounds do — drain to 0
+        // or break on the `num3 * 5` budget (`:16261-16272`, ported
+        // verbatim; the extraLiquid bump is the special-seed arm at
+        // `:16267-16270`) — the tail ALWAYS runs ClearPendingLiquid +
+        // quickSettle=false. A wide
         // alternating film exercises the diffusion wakes between rounds.
         // W4-g45: the film sits at x 10..42 in the widened 52x42 world.
         let mut w = World::new("liquid_budget".into(), 52, 42);
@@ -6656,8 +6658,10 @@ mod cworld_p1_liquid_tests {
     /// `KillTile` + `PlaceTile` only when the cell is inactive or a gate
     /// refuses. A grate 546 (in `tileObsidianKill`, non-solid for the pass)
     /// is a valid solid once the swap lands, so ReplaceTile succeeds: the
-    /// cell becomes obsidian 56 and no `KillTile(546)` loot record is queued
-    /// (the old forced fallback queued one).
+    /// cell becomes obsidian 56 and the ONLY queued record is the replaced
+    /// grate's `KillTile_DropItems(..., includeLargeObjectDrops: true)`
+    /// (`WorldGen.cs:63185` — `case 546: dropItem = 4422`, `:64994-64996`),
+    /// not the old forced fallback's `KillTile(546)` cascade.
     #[test]
     fn c3081_active_grate_merge_cell_takes_the_replace_tile_path() {
         let mut w = World::new("c3081_grate".into(), 40, 40);
@@ -6679,17 +6683,33 @@ mod cworld_p1_liquid_tests {
         sys.liquid_check(&mut w, 10, 10, 1, false, &mut rng());
         assert_eq!(w.tiles[here].kind, 56, "the grate merged into obsidian");
         assert_eq!(w.tiles[here].liquid, 0, "the lava consumed");
-        assert!(
-            sys.drain_edit_kills().is_empty(),
-            "ReplaceTile succeeded — no KillTile(546) fallback record"
+        let kills = sys.drain_edit_kills();
+        assert_eq!(
+            kills.len(),
+            1,
+            "ReplaceTile's replaced-cell drop record only — no KillTile(546) cascade"
+        );
+        assert_eq!(kills[0].kind, 546, "the replaced grate cell");
+        assert_eq!(
+            kills[0].cell_kills,
+            vec![crate::edit::CellKillEvent {
+                x: 10,
+                y: 10,
+                kind: 546,
+                frame_x: 0,
+                frame_y: 0,
+            }],
+            "the old grate cell resolves to item 4422 through cell_drops"
         );
     }
 
     /// F438 c3081 (`Liquid.cs:1372`/`:1374-1375`): with the container flag the
     /// down arm reaches an active solid merge cell; `WorldGen.ReplaceTile`
-    /// rewrites it in place and runs `ReplaceTile_EliminateNaturalExtras`'
-    /// `KillTile(x, y+1)` (`WorldGen.cs:63263-63270`) — the lane below is
-    /// queued on `edit_kills`, and no `KillTile` of the old stone cell runs.
+    /// rewrites it in place: `KillTile_DropItems(..., includeLargeObjectDrops:
+    /// true)` drops the old stone cell (`WorldGen.cs:63185` — `case 1: dropItem
+    /// = 3`, `:64763-64765`) and `ReplaceTile_EliminateNaturalExtras`'
+    /// `KillTile(x, y+1)` (`WorldGen.cs:63263-63270`) kills the lane below —
+    /// both ride `edit_kills` in C# order (drop first, extras second).
     #[test]
     fn c3081_replace_tile_extras_kill_queues_and_skips_the_old_cell_kill() {
         let mut w = World::new("c3081_extras".into(), 40, 40);
@@ -6726,13 +6746,25 @@ mod cworld_p1_liquid_tests {
         let kills = sys.drain_edit_kills();
         assert_eq!(
             kills.len(),
-            1,
-            "only the extras kill queued — no fallback KillTile(1)"
+            2,
+            "the replaced cell's drop record + the extras kill"
         );
-        assert_eq!(kills[0].kind, 52, "the record is the killed lane cell");
+        assert_eq!(kills[0].kind, 1, "the replaced stone cell drops item 3");
+        assert_eq!(
+            kills[0].cell_kills,
+            vec![crate::edit::CellKillEvent {
+                x: 10,
+                y: 11,
+                kind: 1,
+                frame_x: 0,
+                frame_y: 0,
+            }],
+            "the old stone cell rides cell_kills (`KillTile_DropItems`)"
+        );
+        assert_eq!(kills[1].kind, 52, "the record is the killed lane cell");
     }
 
-    /// C3-1 (`Liquid.cs:1447`): the 7×7 underground-desert lava strip is
+    /// C3-1 (`Liquid.cs:1458`): the 7×7 underground-desert lava strip is
     /// gated on the STRICT `WorldGen.generatingWorld`, not the
     /// `isGeneratingOrLoadingWorld` load flag. A load settle
     /// (`generating` up, `generating_world` down) must never run it.

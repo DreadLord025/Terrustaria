@@ -410,7 +410,7 @@ fn spear_dust(
     match seam.as_mut() {
         Some((dust, ctx)) => {
             let _ = dust.new_dust(
-                &mut crate::projectile_trail_dust::DustDraw(rng),
+                &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
                 &**ctx,
                 world,
                 position,

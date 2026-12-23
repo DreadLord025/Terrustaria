@@ -327,11 +327,11 @@ pub enum Cycle {
     SmartCursorPriority,
     /// `UI.SmartDoors{Disabled,Gamepad,Enabled}` — `DoorOpeningHelper`'s
     /// `PreferenceSettings` (`IngameOptions.cs:656-668`,
-    /// `DoorOpeningHelper.cs:262-276`). PARKED (c2501): persisted
-    /// (`DoorAutoOpeningMode`), labelled and cycled as vanilla, but no runtime
-    /// code reads `settings.smart_doors` yet — `DoorOpeningHelper.Update` /
-    /// `ShouldTryOpeningDoors` (`DoorOpeningHelper.cs:239-260`, `:252-260`) are
-    /// unported (`docs/ANALYSIS.md` deviation).
+    /// `DoorOpeningHelper.cs:262-276`). DISABLED (c22495): persisted
+    /// (`DoorAutoOpeningMode`) and labelled as vanilla, but the runtime
+    /// consumer `DoorOpeningHelper.Update` / `ShouldTryOpeningDoors`
+    /// (`DoorOpeningHelper.cs:239-260`, `:252-260`) is unported, so the row is
+    /// drawn inert (`row_inert`) until it is — no click, no hover.
     SmartDoors,
     /// `UI.HoverControlSettingIs{Hold,Click}` — `Player.Settings.HoverControl`
     /// (`:659-675`, `Player.cs:379-383`).
@@ -352,7 +352,16 @@ pub enum Cycle {
     LockOnPriority,
 }
 
-/// The page table for a category (`:400-1441`). Rows are in the vanilla order and
+/// c22495 — a row whose runtime consumer is not ported: the Smart Doors
+/// preference is persisted and labelled as vanilla, but nothing reads
+/// `settings.smart_doors` in play (`DoorOpeningHelper.Update`,
+/// `DoorOpeningHelper.cs:239-260`, is unported), so the row stays inert
+/// instead of pretending to toggle. Drop this gate once the helper is ported.
+fn row_inert(row: &Row) -> bool {
+    matches!(row.act, RowAct::Cycle(Cycle::SmartDoors))
+}
+
+/// The page table for a category (`:411-1466`). Rows are in the vanilla order and
 /// every one carries its C# line range on its [`RowAct`] variant.
 pub fn page(category: u8) -> &'static [Row] {
     match category {
@@ -436,8 +445,9 @@ static GENERAL: &[Row] = &[
         act: RowAct::Toggle(Toggle::ReversedArmorBonuses),
     },
     // 14 the door-opening preference (`IngameOptions.cs:656-668`) — a cycle
-    // over `DoorAutoOpeningMode`. PARKED (c2501): stored and cycled as vanilla
-    // but unread until `DoorOpeningHelper` is ported.
+    // over `DoorAutoOpeningMode`. DISABLED (c22495): stored and labelled as
+    // vanilla, but the row is inert (`row_inert`) until `DoorOpeningHelper`
+    // is ported — nothing reads `settings.smart_doors` in play yet.
     Row {
         label: Label::Blank,
         act: RowAct::Cycle(Cycle::SmartDoors),
@@ -748,8 +758,8 @@ pub struct IngameOptions {
     pub color_state_synced: bool,
     /// `IngameOptions.leftScale` (`:22`).
     pub left_scale: [f32; LEFT_SLOTS],
-    /// `IngameOptions.rightScale` (`:24`, the static ctor's `new float[20]`,
-    /// `:1583-1587`) — 20 slots, so the General page's 18th row (the trailing
+    /// `IngameOptions.rightScale` (`:24-28`, the static initialiser's
+    /// `new float[20]`) — 20 slots, so the General page's 18th row (the trailing
     /// spacer) has its own.
     pub right_scale: [f32; 20],
     /// `Main.exitScale` (`Main.cs:45541`): the Settings button's animated scale,
@@ -877,7 +887,7 @@ impl IngameOptions {
 
 /// The `Main.PendingResolutionWidth/Height` (`Main.cs:1901-1903`),
 /// `Main.PendingBorderlessState` (`:1905`) and `Main.graphics.IsFullScreen`
-/// state the Video page's display rows read and write (`:876-908`).
+/// state the Video page's display rows read and write (`:899-934`).
 ///
 /// `width`/`height` are the *pending windowed* resolution, exactly like the
 /// C# statics: entering fullscreen does not overwrite them, so leaving it
@@ -1320,7 +1330,7 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     let (maximized, form_none) = display_form_flags(
         cfg!(windows),
         window.as_ref().is_some_and(|w| w.is_maximized()),
-        window.as_ref().is_some_and(|w| !w.is_decorated()),
+        window.as_ref().is_some_and(|w| w.is_decorated()),
     );
     // `Screen.FromPoint(form.Location).Bounds` (`:53722`/`:53734`): the monitor
     // the form currently sits on; `primary_monitor` is the boot fallback.
@@ -1331,14 +1341,26 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     let mut h = height.min(i32::MAX as u32) as i32;
     let mut borderless_bounds: Option<winit::dpi::PhysicalPosition<i32>> = None;
     if d.borderless || maximized || exclusive {
+        // `:68141-68151`: `PlayerInput.SteamDeckIsUsed` (`flag3`) forces
+        // 1280x800 + `TryPickingDefaultUIScale(800f)` while both the old
+        // `IsFullScreen` and the target `fullscreen` are false, and skips
+        // `SetDisplayModeAsBorderless` (`:68155`).
+        let flag3 = steam_deck_used();
+        if flag3 && !exclusive {
+            w = 1280;
+            h = 800;
+            app.settings.try_picking_default_ui_scale(800.0);
+        }
         // `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`, called at
-        // `:68155-68158` when `!fullscreen`): the armed borderless resize takes
-        // the current monitor's bounds.
-        if !exclusive && borderless_resize && d.borderless {
+        // `:68155-68158` when `!fullscreen && !flag3`): the armed borderless
+        // resize takes the current monitor's bounds and picks the default UI
+        // scale from their height (`:53725`).
+        if !exclusive && !flag3 && borderless_resize && d.borderless {
             if let Some(m) = monitor.as_ref() {
                 let size = m.size();
                 w = size.width.min(i32::MAX as u32) as i32;
                 h = size.height.min(i32::MAX as u32) as i32;
+                app.settings.try_picking_default_ui_scale(h as f32);
                 borderless_bounds = Some(m.position());
             }
         }
@@ -1378,7 +1400,7 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     // model) while the window takes the monitor bounds (`ApplyBorderlessResolution`,
     // `Main.cs:53729-53740`).
     let borderless_apply = borderless_bounds.is_some();
-    if !borderless_apply {
+    {
         let d = &mut app.ingame_options.display;
         d.width = new_width;
         d.height = new_height;
@@ -1755,8 +1777,8 @@ pub fn right_anchor(screen: Vec2, category: u8) -> [f32; 2] {
     [x, o[1] + COLUMN_ANCHOR_Y]
 }
 
-/// `vector7 = (0, vector2.Y - num3 * 3) / (num11 + 1)` (`:361`), with the video
-/// page's own `Y -= 2f` (`:362-365`).
+/// `vector7 = (0, vector2.Y - num4 * 3) / (num13 + 1)` (`:372`), with the video
+/// page's own `Y -= 2f` (`:373-376`).
 pub fn right_pitch(category: u8) -> f32 {
     let p = (PANEL_H - PAD * 3.0) / (right_slots(category) as f32 + 1.0);
     if category == 2 { p - 2.0 } else { p }
@@ -2572,7 +2594,7 @@ pub fn row_label_live(
         // The colour bars draw blank labels — the bars carry the meaning
         // (`DrawRightSide(sb, "", ...)`, `:1079` etc.).
         RowAct::ColorBar(_) => return String::new(),
-        // The live display rows (`:876-908`).
+        // The live display rows (`:899-934`).
         RowAct::Display(DisplayRow::Fullscreen) => {
             return crate::lang::menu(if display.fullscreen { 49 } else { 50 });
         }
@@ -3951,10 +3973,10 @@ mod tests {
         assert!((left_pitch() - 47.5).abs() < 1e-6);
     }
 
-    /// `num11` per category (`:296-330`) and the video page's own -2 px tweak
-    /// (`:362-365`).
+    /// `num13` per category (`:326-354`) and the video page's own -2 px tweak
+    /// (`:373-376`).
     #[test]
-    fn the_right_slots_are_the_c_sharp_num11_and_video_is_two_px_tighter() {
+    fn the_right_slots_are_the_c_sharp_num13_and_video_is_two_px_tighter() {
         assert_eq!(right_slots(0), 17);
         assert_eq!(right_slots(1), 14);
         assert_eq!(right_slots(2), 14);
@@ -3966,18 +3988,18 @@ mod tests {
     }
 
     /// Every page's row count is the C#'s — the tables are the port of the
-    /// `:400-1441` sequential `DrawRightSide` calls.
+    /// `:411-1466` sequential `DrawRightSide` calls.
     #[test]
     fn every_page_draws_the_vanillas_row_count() {
-        // `General` ends with the `""` separator at index 17 (`:685-689`), so it
-        // draws 18 rows over `num11 = 17` — the same "last index" shape as the
+        // `General` ends with the `""` separator at index 17 (`:698-700`), so it
+        // draws 18 rows over `num13 = 17` — the same "last index" shape as the
         // video page.
-        assert_eq!(page(0).len(), 18, "General (`:400-689`)");
-        assert_eq!(page(1).len(), 14, "Interface (`:690-872`)");
-        assert_eq!(page(2).len(), 15, "Video draws 15 rows (`:873-1064`)");
-        assert_eq!(page(3).len(), 15, "Controls (`:1065-1441`)");
+        assert_eq!(page(0).len(), 18, "General (`:411-701`)");
+        assert_eq!(page(1).len(), 14, "Interface (`:702-898`)");
+        assert_eq!(page(2).len(), 15, "Video draws 15 rows (`:899-1091`)");
+        assert_eq!(page(3).len(), 15, "Controls (`:1092-1456`)");
         // The drawn count is what the pitch divides by, except the pages whose
-        // `num11` is the *last index* (the video page's documented quirk and
+        // `num13` is the *last index* (the video page's documented quirk and
         // General's trailing separator).
         for cat in [1u8, 3] {
             assert_eq!(page(cat).len(), right_slots(cat), "category {cat}");
@@ -4826,8 +4848,8 @@ mod tests {
         assert!(contains(Vec2::new(a[0] + 5.0, a[1]), r));
     }
 
-    /// Every right row's anchor: `vector6 + vector7 * (1 + i)` (`:360-361`,
-    /// `:1490`) with the per-category pitch (`num11 + 1` divisor, the video
+    /// Every right row's anchor: `vector6 + vector7 * (1 + i)` (`:371-372`,
+    /// `:1517`) with the per-category pitch (`num13 + 1` divisor, the video
     /// `-2f`) and the bar rows' 70 px left shift (`vector6.X -= num`).
     #[test]
     fn the_right_row_anchors_follow_the_per_category_pitch() {
@@ -4858,7 +4880,7 @@ mod tests {
             }
         }
         // The C# divisors: General 17+1, Interface 14+1, Video 14+1 (minus the
-        // 2f nudge), Controls 15+1 (`num11` at `:331-353`, `:361-365`).
+        // 2f nudge), Controls 15+1 (`num13` at `:326-354`, `:372-376`).
         assert!((right_pitch(0) - 420.0 / 18.0).abs() < 1e-4);
         assert!((right_pitch(1) - 420.0 / 15.0).abs() < 1e-4);
         assert!((right_pitch(2) - 26.0).abs() < 1e-4);
@@ -4975,7 +4997,7 @@ mod tests {
         assert_eq!(rows[9].act, RowAct::ColorBar(ColorBar::BorderAlpha));
         assert_eq!(rows[11].act, RowAct::Cycle(Cycle::LockOnPriority));
         assert_eq!(rows[12].act, RowAct::Cycle(Cycle::SmartBlocks));
-        // The video page's window-mode/resolution pair is live now (`:876-908`).
+        // The video page's window-mode/resolution pair is live now (`:899-934`).
         assert_eq!(page(2)[0].act, RowAct::Display(DisplayRow::Fullscreen));
         assert_eq!(page(2)[1].act, RowAct::Display(DisplayRow::Resolution));
     }

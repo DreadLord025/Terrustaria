@@ -168,12 +168,14 @@ fn v28_side_bytes(app: &App) -> usize {
         .filter(|n| tr_core::wld::sections::npcs::SAVES_AND_LOADS.contains(&n.kind.net_id()))
         .count();
     let rooms = app.town_rooms.to_wld_rooms().len();
-    let ids = |it: &mut dyn Iterator<Item = &str>| it.map(|s| 4 + s.len()).sum::<usize>();
-    4 * shimmered
-        + 10 * towers
-        + 12 * rooms
-        + ids(&mut app.bestiary.sight_ids())
-        + ids(&mut app.bestiary.chat_ids())
+    let mut bytes = 4 * shimmered + 10 * towers + 12 * rooms;
+    for id in app.bestiary.sight_ids() {
+        bytes += 4 + id.len();
+    }
+    for id in app.bestiary.chat_ids() {
+        bytes += 4 + id.len();
+    }
+    bytes
 }
 
 /// The exact v21 Angler section length the `.trwld` writer emits for a world's
@@ -588,8 +590,8 @@ impl App {
             // homelessness and the home tile. The shimmered-town block A
             // (`WorldFile.cs:1731-1739`) rides `side.shimmered` below for the
             // `.trwld` (v28) and `data.npcs.shimmered` for the `.wld`; the
-            // `SavesAndLoads` passives (block C) ride C# arrays the port does
-            // not model.
+            // `SavesAndLoads` passives (block C) ride `side.towers` for the
+            // `.trwld` (v28, mirrored from `npc::to_wld`'s tower arm).
             let npcs: Vec<save::NpcRecord> = self
                 .npcs
                 .iter()

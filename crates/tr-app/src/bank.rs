@@ -141,6 +141,7 @@ pub(crate) fn can_stack(a: &ItemSlot, b: &ItemSlot) -> bool {
 /// banks ride the default `LootAllFromBank`, :55, and pass `None`): the
 /// overflow then fills the void vault as `GetItem`'s per-item last resort
 /// (`Player.cs:39395-39398`) via the landed `void_vault_take`.
+#[cfg(test)]
 pub(crate) fn loot_all(
     container: &mut [ItemSlot],
     inventory: &mut [ItemSlot; crate::item::INV],

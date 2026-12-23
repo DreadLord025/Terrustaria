@@ -394,6 +394,44 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000), "stream re-aligned");
     }
 
+    /// c18583 — `Projectile.cs:28197` (`SoundEngine.PlaySound(6, (int)X,
+    /// (int)Y)`) precedes the 8× dust loop (`:28198-28207`): case 6's pitch
+    /// roll (`LegacySoundPlayer.cs:714`, `Next(-30, 31)`) is drawn INLINE
+    /// first, so the first tick's stream is [pitch, 8× (NewDust internals +
+    /// POST-spawn NextFloat)].
+    #[test]
+    fn w4_d5_s43_the_first_tick_draws_the_grass_pitch_before_the_burst() {
+        let (w, c) = (world(), ctx());
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(43);
+        let mut p = shot(Vec2::new(12.0, 0.0));
+        leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
+        // Oracle: the pitch first, then the burst's draw-for-draw mirror.
+        let mut oracle = UnifiedRandom::new(43);
+        let pitch = oracle.next_range(-30, 31);
+        assert_eq!(
+            p.wants_sound,
+            Some((6, 2, (p.pos.x as i32) as f32, (p.pos.y as i32) as f32, pitch as f32, 1.0))
+        );
+        let mut mpool = DustPool::new();
+        for _ in 0..8 {
+            let idx = mpool.new_dust(
+                &mut oracle, &c, &w, p.pos, 14, 14, 157,
+                0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            let md = mpool.slot_mut(idx);
+            md.no_gravity = true;
+            md.velocity *= 3.0;
+            md.scale = 1.5;
+            md.velocity += p.vel * oracle.next_float();
+        }
+        for i in 0..8 {
+            assert_eq!(dust.slot(i).position, mpool.slot(i).position, "dust {i} position");
+            assert_eq!(dust.slot(i).velocity, mpool.slot(i).velocity, "dust {i} velocity");
+        }
+        assert_eq!(rng.next_range(0, 1000), oracle.next_range(0, 1000), "stream re-aligned");
+    }
+
     /// `:28214-28227` — the localAI[0] accumulator: `velocity.Length()`
     /// every sub-step, the request at ≥ 12 (a speed-2 shot refreshes every
     /// 6 steps). The C# has no `frameCounter` write in this arm.
@@ -484,7 +522,10 @@ mod tests {
         let mut p = shot(Vec2::new(12.0, 0.0));
         p.pos = Vec2::new(100.9, 50.2);
         leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
-        assert_eq!(p.wants_sound, Some((6, 1, 100.0, 50.0, 0.0, 1.0)));
+        // c18583 — the AI cue carries the inline pre-rolled pitch (style 2).
+        let mut probe = UnifiedRandom::new(43);
+        let pitch = probe.next_range(-30, 31);
+        assert_eq!(p.wants_sound, Some((6, 2, 100.0, 50.0, pitch as f32, 1.0)));
         assert_eq!(p.sound_delay, -1);
         // Negative truncation is toward zero on both sides (`(int)-3.7f == -3`).
         p.pos = Vec2::new(-3.7, 9.99);

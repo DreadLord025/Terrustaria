@@ -1652,8 +1652,8 @@ fn create_ground_explosion(
     }
 }
 
-/// `AI_148_StarSpawner` (`Projectile.cs:53094-53128`) — the invisible
-/// starfall spawner (720, W4-g70 lane 8). The day kill (`:53096-53100`),
+/// `AI_148_StarSpawner` (`Projectile.cs:54010-54044`) - the invisible
+/// starfall spawner (720, W4-g70 lane 8). The day kill (`:54012-54016`),
 /// the `ai[0] += dayRate` age, the one-shot `localAI[0]` latch that calls
 /// `Star.StarFall(position.X)` while the local player is above the surface
 /// (`:53102-53109`), and the 180-tick conversion into the natural falling
@@ -1765,16 +1765,16 @@ pub(crate) fn ai_bubble(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.alpha = 50;
         }
     }
-    // `:30466` — the ×0.96 drag.
+    // `:30905` — the ×0.96 drag.
     p.vel *= 0.96;
-    // `:30467-30471` — the one-shot scale roll (`netUpdate = true`).
+    // `:30906-30910` — the one-shot scale roll (`netUpdate = true`).
     if p.ai[1] == 0.0 {
         p.ai[1] = rng.next_range(60, 121) as f32 / 100.0;
         p.net_update = true;
     }
-    // `:30472` — the scale follows the roll every tick.
+    // `:30911` — the scale follows the roll every tick.
     p.scale = p.ai[1];
-    // `:30473-30478` — the centre-anchored box resize: `position = Center`,
+    // `:30912-30917` — the centre-anchored box resize: `position = Center`,
     // `width = height = (int)(14 * ai[1])`, then `position -= (width/2,
     // height/2)`. The C# `width / 2` is INTEGER division (the box is an
     // int), so the port truncates the half-box.
@@ -1786,7 +1786,7 @@ pub(crate) fn ai_bubble(p: &mut Projectile, rng: &mut dyn DropRng) {
     p.pos = Vec2::new(cx - (size as i32 / 2) as f32, cy - (size as i32 / 2) as f32);
 }
 
-/// `AI()`'s aiStyle-73 arm (`Projectile.cs:30480-30604`) — the firework
+/// `AI()`'s aiStyle-73 arm (`Projectile.cs:30919-31066`) — the firework
 /// fountains (419-422). The tile-338 anchor kill, then the four per-kind
 /// dust choreographies. The fountain never damages: the C# keeps
 /// `friendly = true` (`:4956`) but the tile-interaction spawn passes
@@ -1812,7 +1812,7 @@ pub(crate) fn ai_fountain_dust(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:30482-30489` — the tile anchor: `ai[0]`/`ai[1]` name the fountain
+    // `:30921-30928` — the tile anchor: `ai[0]`/`ai[1]` name the fountain
     // tile; a missing / inactive / non-338 tile kills the projectile.
     let tx = p.ai[0] as i32;
     let ty = p.ai[1] as i32;
@@ -1827,10 +1827,10 @@ pub(crate) fn ai_fountain_dust(
     }
     // The per-kind dust choreographies are the g64 lane's emitters
     // (`proj_trail_dust::trail_419/420/421/422`), re-armed on the live
-    // pool in the C# statement order (`:30496-30603`).
+    // pool in the C# statement order (`:30935-31065`).
     match p.kind {
         419 => {
-            // `:30496-30515` — the yellow: two dust-222, the ±π/2 rotation.
+            // `:30935-30959` — the yellow: two dust-222, the ±π/2 rotation.
             crate::proj_trail_dust::trail_419(
                 p.pos,
                 p.w as i32,
@@ -1843,7 +1843,7 @@ pub(crate) fn ai_fountain_dust(
             );
         }
         420 => {
-            // `:30516-30541` — the red: two dust-219 (1-in-5 dust-222).
+            // `:30960-30990` — the red: two dust-219 (1-in-5 dust-222).
             crate::proj_trail_dust::trail_420(
                 p.pos,
                 p.w as i32,
@@ -1856,7 +1856,7 @@ pub(crate) fn ai_fountain_dust(
             );
         }
         421 => {
-            // `:30542-30582` — the blue: two dust-221 (the ±π/4 rotation),
+            // `:30991-31039` — the blue: two dust-221 (the ±π/4 rotation),
             // then the timeLeft%10 burst's nine dust-222.
             crate::proj_trail_dust::trail_421(
                 p.pos,
@@ -1870,7 +1870,7 @@ pub(crate) fn ai_fountain_dust(
             );
         }
         422 => {
-            // `:30583-30603` — the rainbow: two dust-(219 + Next(5)).
+            // `:31040-31065` — the rainbow: two dust-(219 + Next(5)).
             crate::proj_trail_dust::trail_422(
                 p.pos,
                 p.w as i32,
@@ -1937,12 +1937,12 @@ pub(crate) fn ai_super_star(
     rng: &mut dyn DropRng,
     screen: Option<(Vec2, Vec2)>,
 ) {
-    // `:22140-22145` тАФ the alpha ramp and its floor.
+    // `:22263-22268` — the alpha ramp and its floor.
     p.alpha -= 10;
     if p.alpha < 100 {
         p.alpha = 100;
     }
-    // `:22146-22150` тАФ the cue re-arm (the pool decrements soundDelay
+    // `:22269-22273` — the cue re-arm (the pool decrements soundDelay
     // ahead of the AI, `:16768-16771`; the `-1` latch convention holds).
     if p.sound_delay == 0 {
         p.sound_delay = 20 + rng.next_range(0, 40);
@@ -6556,6 +6556,7 @@ mod tests {
         // The golf context carries the flint's player snapshot + mouse.
         let ctx = crate::projectile_ai_golf::GolfContext {
             golf_state: tr_core::golf_state::GolfState::default(),
+            game_time_seconds: 0.0,
             mouse_world: Vec2::new(1700.0, 800.0),
             mouse_right: false,
             mouse_right_release: false,
@@ -6598,6 +6599,7 @@ mod tests {
         pl.held_item_kind = 5451;
         let ctx = crate::projectile_ai_golf::GolfContext {
             golf_state: tr_core::golf_state::GolfState::default(),
+            game_time_seconds: 0.0,
             mouse_world: Vec2::new(1700.0, 800.0),
             mouse_right: false,
             mouse_right_release: false,

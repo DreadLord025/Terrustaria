@@ -184,6 +184,21 @@ def _collect_calls(st, out):
         _collect_calls(part, out)
 
 
+def test_dye_and_legacy_size_tables():
+    """The 1.4.6.2 DyeInitializer replay and the pinned 1.4.5.8 sizes."""
+    armor, hair = gen.parse_dye_shader_ids()
+    check(armor.get(1969) == 85, "Team Dye 1969 armor shader 85 (DyeInitializer.cs:92)")
+    check([hair.get(i) for i in range(1977, 1987)] == list(range(1, 11)),
+          "hair dyes 1977-1986 = 1..10 (DyeInitializer.cs:153-395)")
+    check(hair.get(2863) == 11 and hair.get(3259) == 12,
+          "legacy hair dyes 2863=11, 3259=12")
+    sizes = gen.parse_legacy_sizes()
+    check(sizes.get(1125) == (12, 12), "legacy 1.4.5.8 size 1125 = 12x12")
+    check(sizes.get(1178) == (24, 18), "legacy 1.4.5.8 size 1178 = 24x18")
+    check(sizes.get(1935) == (18, 18), "legacy 1.4.5.8 size 1935 = 18x18")
+    print("ok dye shader maps (1969=85, 1977-1986=1..10) + legacy sizes")
+
+
 def test_dw_1_4_form_coverage():
     item_lines = gen.read_lines(gen.DEC / "Item.cs")
 
@@ -301,6 +316,7 @@ def main():
     test_dw_1_2_spot_sample()
     test_dw_1_2_variants()
     test_dw_1_3_unknown_form_fails_loud()
+    test_dye_and_legacy_size_tables()
     test_dw_1_4_form_coverage()
     test_audit4_material_dye_hooks()
     test_dw_1_5_committed_table_is_current()
